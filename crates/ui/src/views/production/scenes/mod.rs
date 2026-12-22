@@ -474,6 +474,14 @@ impl ScenesRail {
         self.pane
     }
 
+    /// Whether the focus is on a list or on the rail's background, and not
+    /// on one of its buttons or in the display picker.
+    fn lists_have_focus(&self, window: &Window) -> bool {
+        [&self.focus.scenes, &self.focus.sources, &self.focus.rail]
+            .into_iter()
+            .any(|focus| focus.is_focused(window))
+    }
+
     // ----- Scenes -----
 
     /// The user picked `scene`: it becomes the active scene. The pick is
@@ -1153,6 +1161,13 @@ impl ScenesRail {
     // ----- Keyboard actions -----
 
     fn on_rename(&mut self, _: &RenameAction, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Return renames on macOS, and it also presses the button that has
+        // the focus. A binding runs before the button hears the key, so on
+        // anything but the lists and the rail itself it is let through.
+        if keys::RENAME_KEYS.contains(&"enter") && !self.lists_have_focus(window) {
+            cx.propagate();
+            return;
+        }
         match self.focused_pane(window, cx) {
             Pane::Scenes => {
                 if let Some(scene) = self.active {

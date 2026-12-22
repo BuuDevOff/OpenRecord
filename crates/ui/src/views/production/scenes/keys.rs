@@ -25,6 +25,10 @@
 //! Cmd+G and Ctrl+G mean Find Next on macOS and GNOME.
 //! See the references of ADR-0026.
 //!
+//! Return also presses the focused button, so on macOS it renames only
+//! while a list, or the rail itself, has the focus; on a button of the
+//! rail or a display of the picker it goes on to that control.
+//!
 //! An item's own shortcuts (ADR-0168) follow the editors streamers know:
 //! Shift+Ctrl+H shows or hides it, as in Figma; Ctrl+L locks or unlocks
 //! it; Ctrl+F fits it to the canvas and Ctrl+R resets its transform, as

@@ -25,6 +25,7 @@ use openrecord_domain::source::{CaptureTarget, Source, SourceKind, SourceRegion}
 
 use super::{DisplayPicker, Placed, Still};
 use crate::services::UiServices;
+use crate::test_keys;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::menus::Command;
 use crate::views::production::scenes::menus::MenuLine;
@@ -250,6 +251,21 @@ fn the_picker_places_the_displays_and_pictures_the_chosen_one() {
     let picture = bounds(&mut o, "display-picture");
     let ratio = f32::from(picture.size.width) / f32::from(picture.size.height);
     assert!((ratio - 16.0 / 9.0).abs() < 0.02, "{ratio}");
+}
+
+#[test]
+fn enter_chooses_the_focused_display_and_renames_nothing() {
+    let mut o = open_picker(false);
+    let picker = picker(&o).expect("the picker is open");
+    picker.update_in(&mut o.cx, |picker, window, cx| {
+        window.focus(&picker.tiles[1], cx);
+    });
+    frames(&mut o.cx, 1);
+    // On macOS Return is also the rail's Rename.
+    test_keys::press(&mut o.cx, "enter");
+    frames(&mut o.cx, 2);
+    assert_eq!(stored(&o).0, display_kind(TWO, true));
+    assert!(o.rail.read_with(&o.cx, |rail, _| rail.rename.is_none()));
 }
 
 #[test]

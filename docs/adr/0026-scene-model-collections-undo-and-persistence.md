@@ -485,6 +485,9 @@ or the removal question has focus:
   macOS and in GNOME.
 - Alt+Up/Down is a convention; GNOME uses Alt+Up for "Up" in file
   browsers, so it is scoped to the rail.
+- Return also presses the focused button, so on macOS it renames only
+  while a list, or the rail itself, has the focus; on a button of the
+  rail or a display of the picker it goes on to that control.
 - Escape is bound in `SceneRail` without `!TextInput`. It cancels the
   rename, the menu or the removal question, and propagates when there is
   nothing to cancel, so drawers still close.
