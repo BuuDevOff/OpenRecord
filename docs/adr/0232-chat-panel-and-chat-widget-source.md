@@ -59,9 +59,11 @@ is saved with the scene.
    only when it was at the bottom.
 5. **The panel asks, the service does not call.** While it is drawn,
    the panel asks the service for its revision every 250 ms and reads
-   the view again on a change. Once a redraw it asked for is not drawn
-   (the drawer is hidden), it stops asking until drawn again, so a
-   hidden chat costs nothing.
+   the view again on a change; it also reads it as the drawer opens.
+   Once a redraw it asked for is not drawn (the drawer is hidden), it
+   stops asking until drawn again. A hidden chat therefore reads one
+   revision number every 250 ms until the next change arrives, and
+   nothing after it.
 6. **Title and filters.** The title follows `ChatTitle` (ADR-0087) and
    is said through the catalog: "Chat Global", or "Twitch Chat" /
    "Chat Twitch" when exactly Twitch is selected. Platform chips list
@@ -112,9 +114,12 @@ is saved with the scene.
   Joining the Twitch adapter (ADR-0214) for the linked channels, a
   `LocalClock` over the system's time zone and handing the chat to the
   program canvas belong to the app-wiring lane.
-- The scene inputs report a chat widget as not drawn on the canvas yet:
-  feeding the program canvas from the chat service, drawing again on a
-  new revision or at `next_expiry`, is the next step.
+- The scene inputs report a chat widget added from the Sources menu as
+  not drawn on the canvas yet. The tests show that the renderer's frame
+  composites as a layer on the CPU compositor, not that a scene holding
+  the source draws it: feeding the scene inputs from the chat service,
+  drawing again on a new revision or at `next_expiry`, is the next
+  step.
 - Not built here: the detachable chat window, avatars, emote images,
   author badges in the panel, the widget editor (fonts, colours and the
   rest are saved but not yet editable), animations, per-canvas layouts
