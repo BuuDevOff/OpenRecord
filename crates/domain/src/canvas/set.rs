@@ -317,6 +317,24 @@ impl CanvasSet {
         Ok(Self { canvases, next_id })
     }
 
+    /// A set from stored canvases, as [`Self::from_canvases`], that gives
+    /// the next added canvas the identifier `next_id`, or one past the
+    /// highest stored identifier when that is higher. Storing
+    /// [`Self::next_id`] beside the canvases keeps an identifier from
+    /// coming back after its canvas was removed and the set saved.
+    pub fn from_stored(canvases: Vec<ConfiguredCanvas>, next_id: u64) -> Result<Self, CanvasError> {
+        let mut set = Self::from_canvases(canvases)?;
+        set.next_id = set.next_id.max(next_id);
+        Ok(set)
+    }
+
+    /// The raw identifier the next added canvas gets: higher than that of
+    /// every canvas the set holds or held.
+    #[must_use]
+    pub const fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
     /// Every canvas, in order.
     #[must_use]
     pub fn canvases(&self) -> &[ConfiguredCanvas] {

@@ -466,3 +466,38 @@ fn a_configured_canvas_describes_its_canvas() {
     assert_eq!(canvas.size, size(1080, 1920));
     assert_eq!(canvas.frame_rate, FrameRate::FPS_60);
 }
+
+#[test]
+fn a_stored_set_keeps_its_next_identifier() {
+    let mut set = CanvasSet::standard();
+    let added = set
+        .add(
+            "Square",
+            CanvasSettings::preset(AspectPreset::Square, FrameRate::FPS_30),
+            true,
+        )
+        .unwrap();
+    set.remove(added).unwrap();
+    assert_eq!(set.next_id(), added.get() + 1);
+
+    // Read back with the stored counter: the removed identifier stays used.
+    let mut read = CanvasSet::from_stored(set.canvases().to_vec(), set.next_id()).unwrap();
+    assert_eq!(read, set);
+    let again = read
+        .add(
+            "Square",
+            CanvasSettings::preset(AspectPreset::Square, FrameRate::FPS_30),
+            true,
+        )
+        .unwrap();
+    assert_ne!(again, added);
+
+    // A counter lower than the canvases' identifiers is raised past them.
+    let low = CanvasSet::from_stored(set.canvases().to_vec(), 0).unwrap();
+    assert_eq!(low.next_id(), 3);
+    // The rules of `from_canvases` still apply.
+    assert_eq!(
+        CanvasSet::from_stored(Vec::new(), 9),
+        Err(CanvasError::Empty)
+    );
+}
