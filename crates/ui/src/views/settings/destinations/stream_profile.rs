@@ -229,15 +229,16 @@ pub(in crate::views::settings) fn summary(
         size.width, size.height,
     );
     for note in &resolved.notes {
-        line.push(' ');
-        line.push_str(&match note {
+        let said = match note {
             // The canvas is streamed at its own rate, never a lower one.
             ProfileNote::FrameRateLowered { platform, fps: max } => format!(
                 "{platform} takes at most {max} frames per second: lower the canvas's rate in \
                  Settings > Video."
             ),
             note => sentence(&note.to_string()),
-        });
+        };
+        line.push(' ');
+        line.push_str(&said);
     }
     line
 }
