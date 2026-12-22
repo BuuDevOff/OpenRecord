@@ -310,7 +310,7 @@ impl PreviewStage {
         let toggle = modifiers.secondary(cx);
         self.log_latency();
         let turned = (!toggle)
-            .then(|| arrange::knob_under(&self.layout, &selected, at, reach, knob))
+            .then(|| arrange::knob_under(&self.layout, &selected, at, reach, knob, CANVAS))
             .flatten()
             .map(|item| Press::Select {
                 item,

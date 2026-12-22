@@ -42,9 +42,9 @@ pub(super) struct Outline {
     /// Its handles and the cursor each shows; none for a group or a
     /// locked item.
     handles: Vec<(PointF, CursorStyle)>,
-    /// The middle of its top edge and its centre, which place the
-    /// rotation knob; none for a group or a locked item.
-    knob: Option<(PointF, PointF)>,
+    /// The middles of its top and bottom edges and its centre, which
+    /// place the rotation knob; none for a group or a locked item.
+    knob: Option<[PointF; 3]>,
 }
 
 impl Outline {
@@ -62,7 +62,7 @@ impl Outline {
             Vec::new()
         };
         let knob = (placed.shape == Shape::Box && !placed.locked)
-            .then(|| (placed.point((0.5, 0.0)), placed.point((0.5, 0.5))));
+            .then(|| [(0.5, 0.0), (0.5, 1.0), (0.5, 0.5)].map(|at| placed.point(at)));
         Self {
             corners: placed.corners(),
             handles,
@@ -70,11 +70,12 @@ impl Outline {
         }
     }
 
-    /// Where its knob is drawn, on the canvas, at `scale` screen pixels
-    /// per canvas pixel.
-    fn knob(&self, scale: f64) -> Option<(PointF, PointF)> {
-        let (top, centre) = self.knob?;
-        knob_at(top, centre, KNOB_OFFSET / scale).map(|at| (top, at))
+    /// Where its knob is drawn on a canvas of `canvas` pixels, at
+    /// `scale` screen pixels per canvas pixel, and the edge point its
+    /// stem starts from.
+    fn knob(&self, scale: f64, canvas: CanvasSize) -> Option<(PointF, PointF)> {
+        let [top, bottom, centre] = self.knob?;
+        knob_at(top, bottom, centre, KNOB_OFFSET / scale, canvas)
     }
 }
 
@@ -186,10 +187,10 @@ impl Overlay {
                 true,
                 self.line,
             );
-            if let Some((top, at)) = outline.knob(view.scale) {
+            if let Some((edge, at)) = outline.knob(view.scale, self.canvas) {
                 stroke(
                     window,
-                    &[view.screen(top), view.screen(at)],
+                    &[view.screen(edge), view.screen(at)],
                     false,
                     self.line,
                 );
@@ -232,7 +233,7 @@ impl Overlay {
             let on_knob = self
                 .outlines
                 .iter()
-                .filter_map(|outline| outline.knob(view.scale))
+                .filter_map(|outline| outline.knob(view.scale, self.canvas))
                 .any(|(_, at)| near(&at));
             let over = self
                 .outlines

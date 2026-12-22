@@ -984,6 +984,15 @@ fn turned_about(point: PointF, centre: PointF, degrees: f64) -> PointF {
         .apply(point)
 }
 
+/// The spot 20 px beyond the middle of the top edge of `placed`, where
+/// its knob sits when it is on the canvas.
+fn above(placed: &Placed) -> PointF {
+    let (top, centre) = (placed.point((0.5, 0.0)), placed.point((0.5, 0.5)));
+    let (dx, dy) = (top.x - centre.x, top.y - centre.y);
+    let length = dx.hypot(dy);
+    PointF::new(top.x + dx / length * 20.0, top.y + dy / length * 20.0)
+}
+
 /// A 200 × 100 colour as item 1 inside group 2, mirrored left to right.
 fn mirrored(transform: Transform) -> Placed {
     let group_transform = Transform {
@@ -1001,21 +1010,21 @@ fn mirrored(transform: Transform) -> Placed {
 
 #[test]
 fn a_turn_keeps_the_centre_and_brings_the_knob_onto_the_pointer() {
-    use super::rotate::{knob, rotated};
+    use super::rotate::rotated;
 
     let starts = variants()
         .into_iter()
         .flat_map(|t| [single(t), grouped(t), mirrored(t)]);
     for start in starts {
         let centre = start.point((0.5, 0.5));
-        let from = knob(&start, 20.0).unwrap();
+        let from = above(&start);
         for sweep in [30.0, -75.0, 179.0] {
             let to = turned_about(from, centre, sweep);
             let transform = rotated(&start, from, to, None).unwrap();
             let after = relaid(&start, transform);
             assert_close(after.point((0.5, 0.5)), centre, "centre");
             // The size does not change, so the knob lands on the pointer.
-            assert_close(knob(&after, 20.0).unwrap(), to, "knob");
+            assert_close(above(&after), to, "knob");
             assert!(transform.rotation_deg > -180.0 && transform.rotation_deg <= 180.0);
             assert_eq!(transform.scale, start.transform.scale);
             assert_eq!(transform.crop, start.transform.crop);
@@ -1053,11 +1062,11 @@ fn a_turn_follows_the_pointer_wherever_it_is_grabbed() {
 
 #[test]
 fn shift_turns_in_steps_and_a_quarter_turn_snaps_again() {
-    use super::rotate::{knob, rotated, ROTATE_STEP};
+    use super::rotate::{rotated, ROTATE_STEP};
 
     let start = single(transform(Alignment::Center, 0.0, Vec2::new(1.0, 1.0), None));
     let centre = start.point((0.5, 0.5));
-    let from = knob(&start, 20.0).unwrap();
+    let from = above(&start);
     for (sweep, expected) in [
         (8.0, 15.0),
         (6.0, 0.0),
@@ -1090,7 +1099,7 @@ fn shift_turns_in_steps_and_a_quarter_turn_snaps_again() {
 
 #[test]
 fn turns_wrap_into_a_half_turn_either_way() {
-    use super::rotate::{knob, rotated};
+    use super::rotate::rotated;
 
     let start = single(transform(
         Alignment::Center,
@@ -1099,7 +1108,7 @@ fn turns_wrap_into_a_half_turn_either_way() {
         None,
     ));
     let centre = start.point((0.5, 0.5));
-    let from = knob(&start, 20.0).unwrap();
+    let from = above(&start);
     let to = turned_about(from, centre, 20.0);
     let transform = rotated(&start, from, to, None).unwrap();
     assert!((transform.rotation_deg + 170.0).abs() < 1e-3);
@@ -1129,21 +1138,87 @@ fn only_selected_unlocked_boxes_have_a_knob_to_grab() {
     );
     let layout = lay_out(&collection);
     let first = layout.item(id(1)).unwrap();
-    let at = knob(first, 20.0).unwrap();
+    let (edge, at) = knob(first, 20.0, CANVAS).unwrap();
+    assert_close(edge, first.point((0.5, 0.0)), "stem");
     // 20 px above the middle of the top edge of the box at (640, 360),
     // 170 px wide once cropped.
     assert_close(at, PointF::new(725.0, 340.0), "knob");
-    assert_eq!(knob_under(&layout, &[id(1)], at, 6.0, 20.0), Some(id(1)));
-    assert_eq!(knob_under(&layout, &[], at, 6.0, 20.0), None);
+    assert_eq!(
+        knob_under(&layout, &[id(1)], at, 6.0, 20.0, CANVAS),
+        Some(id(1))
+    );
+    assert_eq!(knob_under(&layout, &[], at, 6.0, 20.0, CANVAS), None);
     let near = PointF::new(at.x + 5.0, at.y);
-    assert_eq!(knob_under(&layout, &[id(1)], near, 6.0, 20.0), Some(id(1)));
+    assert_eq!(
+        knob_under(&layout, &[id(1)], near, 6.0, 20.0, CANVAS),
+        Some(id(1))
+    );
     let far = PointF::new(at.x + 7.0, at.y);
-    assert_eq!(knob_under(&layout, &[id(1)], far, 6.0, 20.0), None);
+    assert_eq!(knob_under(&layout, &[id(1)], far, 6.0, 20.0, CANVAS), None);
     // A group has no knob; a locked box shows none to grab.
-    assert_eq!(knob(layout.item(id(2)).unwrap(), 20.0), None);
+    assert_eq!(knob(layout.item(id(2)).unwrap(), 20.0, CANVAS), None);
     let locked = layout.item(id(3)).unwrap();
-    let locked_knob = knob(locked, 20.0).unwrap();
-    assert_eq!(knob_under(&layout, &[id(3)], locked_knob, 6.0, 20.0), None);
+    let (_, locked_knob) = knob(locked, 20.0, CANVAS).unwrap();
+    assert_eq!(
+        knob_under(&layout, &[id(3)], locked_knob, 6.0, 20.0, CANVAS),
+        None
+    );
+}
+
+#[test]
+fn the_knob_stays_on_the_canvas() {
+    use super::rotate::knob;
+
+    // At the top of the canvas: the knob goes below the bottom edge.
+    let top = single(Transform::IDENTITY);
+    let (edge, at) = knob(&top, 20.0, CANVAS).unwrap();
+    assert_close(edge, PointF::new(100.0, 100.0), "bottom edge");
+    assert_close(at, PointF::new(100.0, 120.0), "below");
+    // As large as the canvas: inside, below the top edge.
+    let full = single(Transform {
+        scale: Vec2::new(9.6, 10.8),
+        ..Transform::IDENTITY
+    });
+    let (edge, at) = knob(&full, 20.0, CANVAS).unwrap();
+    assert_close(edge, PointF::new(960.0, 0.0), "top edge");
+    assert_close(at, PointF::new(960.0, 20.0), "inside");
+    // Turned upside down at the bottom of the canvas: its top edge faces
+    // down, off the canvas, so the knob goes beyond its bottom edge,
+    // which faces up.
+    let flipped = single(Transform {
+        position: Vec2::new(500.0, 1075.0),
+        rotation_deg: 180.0,
+        ..Transform::IDENTITY
+    });
+    let (edge, at) = knob(&flipped, 20.0, CANVAS).unwrap();
+    assert_close(edge, PointF::new(400.0, 975.0), "bottom edge, turned");
+    assert_close(at, PointF::new(400.0, 955.0), "above, turned");
+    // A press there grabs it.
+    let layout = Layout {
+        items: vec![top.clone()],
+    };
+    assert_eq!(
+        knob_under(
+            &layout,
+            &[id(1)],
+            PointF::new(100.0, 121.0),
+            6.0,
+            20.0,
+            CANVAS
+        ),
+        Some(id(1))
+    );
+    assert_eq!(
+        knob_under(
+            &layout,
+            &[id(1)],
+            PointF::new(100.0, -20.0),
+            6.0,
+            20.0,
+            CANVAS
+        ),
+        None
+    );
 }
 
 #[test]

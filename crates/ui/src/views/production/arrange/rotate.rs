@@ -1,12 +1,16 @@
 //! Turning a box on the canvas by its rotation knob (ADR-0119).
 //!
 //! A selected, unlocked source or nested scene shows a knob beyond the
-//! middle of its top edge. Dragging the knob turns the box about its
+//! middle of its top edge; when that spot is off the canvas, where it
+//! could be neither seen nor pressed, beyond the middle of its bottom
+//! edge, and when that one is off the canvas too, inside the box below
+//! its top edge. Dragging the knob turns the box about its
 //! centre, which stays where it is; Shift turns it in steps of
 //! [`ROTATE_STEP`] degrees. The angle is measured in the axes of the
 //! item's parent, so a member of a turned or mirrored group follows the
 //! pointer too. Groups have no knob.
 
+use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::limits::MAX_ROTATION_DEG;
 use openrecord_domain::scene::{Affine2, PointF, Transform, Vec2};
@@ -19,30 +23,58 @@ pub const KNOB_OFFSET: f64 = 20.0;
 /// The step of a turn with Shift held, in degrees.
 pub const ROTATE_STEP: f64 = 15.0;
 
-/// Where the knob of a box sits: `offset` canvas pixels beyond `top`, the
-/// middle of its top edge, away from `centre`. `None` when the two
-/// points meet.
+/// Where a box's knob sits, `offset` canvas pixels from its edge, on a
+/// canvas of `canvas` pixels: beyond `top`, the middle of its top edge,
+/// away from `centre`; else beyond `bottom`, the middle of its bottom
+/// edge; else inside the box, below `top`. Returns the edge point its
+/// stem starts from and the knob. `None` when `top` and `centre` meet.
 #[must_use]
-pub fn knob_at(top: PointF, centre: PointF, offset: f64) -> Option<PointF> {
+pub fn knob_at(
+    top: PointF,
+    bottom: PointF,
+    centre: PointF,
+    offset: f64,
+    canvas: Size,
+) -> Option<(PointF, PointF)> {
     let (dx, dy) = (top.x - centre.x, top.y - centre.y);
     let length = dx.hypot(dy);
-    (length > 0.0 && length.is_finite())
-        .then(|| PointF::new(top.x + dx / length * offset, top.y + dy / length * offset))
+    if !(length > 0.0 && length.is_finite()) {
+        return None;
+    }
+    let (ux, uy) = (dx / length * offset, dy / length * offset);
+    let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
+    let seen = |at: PointF| (0.0..=width).contains(&at.x) && (0.0..=height).contains(&at.y);
+    let above = PointF::new(top.x + ux, top.y + uy);
+    let below = PointF::new(bottom.x - ux, bottom.y - uy);
+    Some(if seen(above) {
+        (top, above)
+    } else if seen(below) {
+        (bottom, below)
+    } else {
+        (top, PointF::new(top.x - ux, top.y - uy))
+    })
 }
 
-/// The knob of `placed`, `offset` canvas pixels beyond its top edge;
-/// `None` for a group.
+/// The knob of `placed` on a canvas of `canvas` pixels, `offset` canvas
+/// pixels from its edge, and the edge point its stem starts from; `None`
+/// for a group.
 #[must_use]
-pub fn knob(placed: &Placed, offset: f64) -> Option<PointF> {
+pub fn knob(placed: &Placed, offset: f64, canvas: Size) -> Option<(PointF, PointF)> {
     if placed.shape != Shape::Box {
         return None;
     }
-    knob_at(placed.point((0.5, 0.0)), placed.point((0.5, 0.5)), offset)
+    knob_at(
+        placed.point((0.5, 0.0)),
+        placed.point((0.5, 1.0)),
+        placed.point((0.5, 0.5)),
+        offset,
+        canvas,
+    )
 }
 
 /// The front-most selected, unlocked box whose knob, `offset` canvas
-/// pixels beyond its top edge, is within `reach` canvas pixels of
-/// `point`.
+/// pixels from its edge on a canvas of `canvas` pixels, is within
+/// `reach` canvas pixels of `point`.
 #[must_use]
 pub fn knob_under(
     layout: &Layout,
@@ -50,6 +82,7 @@ pub fn knob_under(
     point: PointF,
     reach: f64,
     offset: f64,
+    canvas: Size,
 ) -> Option<SceneItemId> {
     layout
         .items()
@@ -57,7 +90,8 @@ pub fn knob_under(
         .rev()
         .filter(|placed| selected.contains(&placed.id) && !placed.locked)
         .find(|placed| {
-            knob(placed, offset).is_some_and(|at| (at.x - point.x).hypot(at.y - point.y) <= reach)
+            knob(placed, offset, canvas)
+                .is_some_and(|(_, at)| (at.x - point.x).hypot(at.y - point.y) <= reach)
         })
         .map(|placed| placed.id)
 }
