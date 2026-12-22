@@ -1,6 +1,6 @@
 //! Seeded random edit sequences (ADR-0026, verification).
 //!
-//! Each of 300 fixed seeds drives up to 40 random intents, valid or not,
+//! Each of 300 fixed seeds drives up to 48 random intents, valid or not,
 //! with undos and redos mixed in, over a seeded collection with nested
 //! scenes, a group, a shared source, a hidden and a locked item. After
 //! every step the test checks that:
@@ -24,7 +24,8 @@ use std::sync::Arc;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Alignment, Bounds, BoundsFit, Crop, ItemLocation, SceneCollection, SceneItem, Transform, Vec2,
+    Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
+    ItemLocation, MaskChannel, SceneCollection, SceneItem, SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag};
 
@@ -33,8 +34,8 @@ use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::SceneDocument;
 
 const SEEDS: u64 = 300;
-const MAX_STEPS: usize = 40;
-const ACTIONS: usize = 25;
+const MAX_STEPS: usize = 48;
+const ACTIONS: usize = 30;
 
 /// xorshift64* (Vigna, "An experimental exploration of Marsaglia's
 /// xorshift generators, scrambled", 2016).
@@ -78,8 +79,9 @@ impl Rng {
 }
 
 /// A collection with three scenes, two of them placing a third, a group,
-/// a source placed twice, a hidden item, a locked item and a capture
-/// source with no target, behind a fresh history.
+/// a source placed twice, a hidden item, a locked item blended in Screen
+/// with two filters (the first switched off, both copied with the item)
+/// and a capture source with no target, behind a fresh history.
 fn seeded_service() -> SceneService {
     let setup = SceneService::in_memory();
     let main = setup.add_scene(Some("Main")).unwrap();
@@ -87,6 +89,18 @@ fn seeded_service() -> SceneService {
     let side = setup.add_scene(Some("Side")).unwrap();
     let color = SourceKindTag::Color.default_kind();
     let (_, backdrop) = setup.add_source(main, color, Some("Backdrop")).unwrap();
+    setup
+        .set_item_blend(main, backdrop, BlendMode::Screen)
+        .unwrap();
+    for filter in [
+        SourceFilter::ChromaKey(ChromaKey::default()),
+        SourceFilter::ColorCorrection(ColorCorrection::default()),
+    ] {
+        setup.add_item_filter(main, backdrop, filter).unwrap();
+    }
+    setup
+        .set_item_filter_enabled(main, backdrop, 0, false)
+        .unwrap();
     let (_, camera) = setup
         .add_source(main, SourceKindTag::VideoDevice.default_kind(), None)
         .unwrap();
@@ -176,6 +190,64 @@ fn some_items(rng: &mut Rng, collection: &SceneCollection, scene: SceneId) -> Ve
         .filter(|_| rng.chance(30))
         .map(|item| item.id)
         .collect()
+}
+
+/// A filter, out of its ranges one time in ten.
+fn filter(rng: &mut Rng) -> SourceFilter {
+    let shares = [0.0, 0.25, 0.5, 1.0, 1.5, f32::NAN];
+    let share = |rng: &mut Rng| {
+        if rng.chance(90) {
+            rng.pick(&shares[..4]).unwrap()
+        } else {
+            rng.pick(&shares[4..]).unwrap()
+        }
+    };
+    match rng.below(3) {
+        0 => SourceFilter::ColorCorrection(ColorCorrection {
+            brightness: share(rng) - 0.5,
+            contrast: share(rng) * 2.0,
+            ..ColorCorrection::default()
+        }),
+        1 => SourceFilter::ChromaKey(ChromaKey {
+            similarity: share(rng),
+            spill: share(rng),
+            ..ChromaKey::default()
+        }),
+        _ => SourceFilter::ImageMask(ImageMask {
+            file: rng.chance(50).then(|| "C:/masks/oval.png".to_owned()),
+            channel: MaskChannel::Luma,
+            invert: rng.chance(50),
+        }),
+    }
+}
+
+/// An item with filters most of the time, when there is one; otherwise
+/// any item.
+fn filtered_item(rng: &mut Rng, collection: &SceneCollection) -> (SceneId, SceneItemId) {
+    let filtered: Vec<(SceneId, SceneItemId)> = collection
+        .scenes()
+        .iter()
+        .flat_map(|scene| {
+            scene
+                .walk()
+                .filter(|item| !item.filters.is_empty())
+                .map(|item| (scene.id, item.id))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    match rng.pick(&filtered) {
+        Some(found) if rng.chance(85) => found,
+        _ => any_item(rng, collection),
+    }
+}
+
+/// How many filters `item` of `scene` has, plus one, for indices that
+/// are sometimes past the chain.
+fn filter_slots(collection: &SceneCollection, scene: SceneId, item: SceneItemId) -> usize {
+    collection
+        .item(scene, item)
+        .map_or(0, |found| found.filters.len())
+        + 1
 }
 
 fn name(rng: &mut Rng) -> String {
@@ -458,6 +530,46 @@ fn act(
             any
         }
         23 => service.rename_collection(&name(rng)).is_ok(),
+        25 => {
+            let (scene, item) = any_item(rng, c);
+            let blend = rng.pick(&BlendMode::ALL).unwrap();
+            service.set_item_blend(scene, item, blend).is_ok()
+        }
+        26 => {
+            let (scene, item) = any_item(rng, c);
+            service.add_item_filter(scene, item, filter(rng)).is_ok()
+        }
+        27 => {
+            let (scene, item) = filtered_item(rng, c);
+            let index = rng.below(filter_slots(c, scene, item));
+            service.remove_item_filter(scene, item, index).is_ok()
+        }
+        28 => {
+            let (scene, item) = filtered_item(rng, c);
+            let slots = filter_slots(c, scene, item);
+            let (from, to) = (rng.below(slots), rng.below(slots));
+            if rng.chance(50) {
+                service.move_item_filter(scene, item, from, to).is_ok()
+            } else {
+                service
+                    .set_item_filter_enabled(scene, item, from, rng.chance(50))
+                    .is_ok()
+            }
+        }
+        29 => {
+            // A slider drag on one filter: several values, one gesture.
+            let (scene, item) = filtered_item(rng, c);
+            let index = rng.below(filter_slots(c, scene, item));
+            let key = Some(*gesture.get_or_insert_with(|| service.begin_gesture()));
+            let mut any = false;
+            for _ in 0..=rng.below(4) {
+                let value = filter(rng);
+                any |= counting_merges(service, stats, || {
+                    service.set_item_filter(scene, item, index, value, key)
+                });
+            }
+            any
+        }
         _ => {
             // Alt+Up or Alt+Down held: several moves of one scene.
             let scene = any_scene(rng, c);

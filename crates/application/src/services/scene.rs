@@ -14,6 +14,7 @@
 
 mod collections;
 mod edit;
+mod effects;
 mod history;
 mod import;
 mod items;

@@ -315,7 +315,7 @@ impl SceneService {
 
     /// Run an intent: `plan` reads the collection and hands out
     /// identifiers, and returns the edit and the intent's result.
-    fn run<T>(
+    pub(super) fn run<T>(
         &self,
         label: EditLabel,
         key: Option<CoalesceKey>,
@@ -333,7 +333,7 @@ impl SceneService {
         Ok(output)
     }
 
-    fn key(target: CoalesceTarget, gesture: Option<GestureId>) -> Option<CoalesceKey> {
+    pub(super) fn key(target: CoalesceTarget, gesture: Option<GestureId>) -> Option<CoalesceKey> {
         gesture.map(|gesture| CoalesceKey { target, gesture })
     }
 

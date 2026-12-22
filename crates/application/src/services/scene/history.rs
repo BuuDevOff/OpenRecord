@@ -98,6 +98,20 @@ pub enum EditLabel {
     Import,
     /// The collection was renamed.
     RenameCollection,
+    /// The blend mode of an item changed (ADR-0127).
+    BlendItem,
+    /// A filter was added to an item.
+    AddFilter,
+    /// A filter was removed from an item.
+    RemoveFilter,
+    /// A filter was moved in its item's chain.
+    MoveFilter,
+    /// The settings of a filter changed.
+    EditFilter,
+    /// A filter was switched on (ADR-0144).
+    EnableFilter,
+    /// A filter was switched off (ADR-0144).
+    DisableFilter,
 }
 
 impl EditLabel {
@@ -127,6 +141,13 @@ impl EditLabel {
             Self::EditSource => "Edit source",
             Self::Import => "Import scenes",
             Self::RenameCollection => "Rename collection",
+            Self::BlendItem => "Change blend mode",
+            Self::AddFilter => "Add filter",
+            Self::RemoveFilter => "Remove filter",
+            Self::MoveFilter => "Move filter",
+            Self::EditFilter => "Edit filter",
+            Self::EnableFilter => "Turn filter on",
+            Self::DisableFilter => "Turn filter off",
         }
     }
 }
@@ -368,5 +389,7 @@ mod tests {
     fn every_label_reads_as_a_short_phrase() {
         assert_eq!(EditLabel::RenameScene.text(), "Rename scene");
         assert_eq!(EditLabel::Import.text(), "Import scenes");
+        assert_eq!(EditLabel::BlendItem.text(), "Change blend mode");
+        assert_eq!(EditLabel::DisableFilter.text(), "Turn filter off");
     }
 }

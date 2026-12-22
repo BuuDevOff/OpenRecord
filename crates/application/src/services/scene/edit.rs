@@ -8,7 +8,10 @@
 //! [`Edit::Batch`].
 
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
-use openrecord_domain::scene::{Scene, SceneCollection, SceneError, SceneItem, Transform};
+use openrecord_domain::scene::{
+    BlendMode, DisabledFilters, Scene, SceneCollection, SceneError, SceneItem, SourceFilter,
+    Transform,
+};
 use openrecord_domain::source::{Source, SourceKind};
 
 /// One change to a scene collection.
@@ -115,6 +118,27 @@ pub enum Edit {
         /// The new transform.
         transform: Transform,
     },
+    /// Set how an item is mixed with the items under it (ADR-0127).
+    SetItemBlend {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new mode.
+        blend: BlendMode,
+    },
+    /// Replace the filter chain of an item and which of its filters are
+    /// switched off (ADR-0127, ADR-0144).
+    SetItemFilters {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new chain, in order.
+        filters: Vec<SourceFilter>,
+        /// Which filters of the new chain are switched off.
+        disabled: DisabledFilters,
+    },
     /// Several edits applied in order, all or none.
     Batch(Vec<Edit>),
 }
@@ -122,6 +146,7 @@ pub enum Edit {
 impl Edit {
     /// Apply the edit to `collection` and return its inverse. On error the
     /// collection is unchanged, batches included.
+    #[allow(clippy::too_many_lines)] // one arm per edit
     pub fn apply(self, collection: &mut SceneCollection) -> Result<Self, SceneError> {
         Ok(match self {
             Self::RenameCollection { name } => {
@@ -204,6 +229,25 @@ impl Edit {
                     scene,
                     item,
                     transform,
+                }
+            }
+            Self::SetItemBlend { scene, item, blend } => {
+                let blend = collection.set_item_blend(scene, item, blend)?;
+                Self::SetItemBlend { scene, item, blend }
+            }
+            Self::SetItemFilters {
+                scene,
+                item,
+                filters,
+                disabled,
+            } => {
+                let (filters, disabled) =
+                    collection.set_item_filter_chain(scene, item, filters, disabled)?;
+                Self::SetItemFilters {
+                    scene,
+                    item,
+                    filters,
+                    disabled,
                 }
             }
             Self::Batch(edits) => {
