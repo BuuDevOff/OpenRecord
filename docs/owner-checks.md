@@ -72,8 +72,10 @@ and GPU, media output, audio; main gets everything".
 
 - [ ] Production with studio mode on: the row above the preview shows
   the switch, the canvas choice, each canvas's Preview and Program, Swap
-  and Transition, and Ctrl+Shift+S, T, X and K work. In this build the
-  preview, recordings and streams still show the Preview.
+  and Transition, and Ctrl+Shift+S, T, X and K work. The stage preview
+  shows the Preview; since the first cross-section round the Program
+  view shows beside it, and with NVENC recordings and streams show the
+  PC Program.
 - [ ] Channels panel with one destination throttled: "Congested · ... ·
   N dropped" and the amber dot read well at the narrowest rail, and the
   Go Live summary turns amber.
@@ -205,13 +207,107 @@ app").
   heard in the running app.
 - [ ] The audio track benchmarks of `docs/benchmarks/audio-tracks.md` on
   an idle machine with real devices and the mixer in MMCSS Pro Audio.
-- [ ] Once the app wires them: the System section of Settings > Advanced
-  on this machine (Windows 11, Direct3D 11_1, WGC and duplication, NVENC
-  API 13.x, no notices); ADR-0164's webcam plan; a projector on a second
-  display (edges, 100 and 150 %, Escape and Alt+F4, an unplug); the
-  virtual camera in the Camera app or Teams at each size, at 30 and 60
-  fps; a recording split by one minute and by size with NVENC; NVENC at
-  canvas sizes such as ultrawide, 4:5 and 8K.
+- [ ] Wired since rounds 5 and 6 and the first cross-section round: the
+  System section of Settings > Advanced on this machine (Windows 11,
+  Direct3D 11_1, WGC and duplication, NVENC API 13.x, no notices);
+  ADR-0164's webcam plan, as far as the device menu goes (no camera is
+  opened yet); the virtual camera in the Camera app or Teams at each
+  size, at 30 and 60 fps; a recording split by one minute and by size
+  with NVENC; NVENC at canvas sizes such as ultrawide, 4:5 and 8K.
+- [ ] Once the app wires it: a projector on a second display (edges, 100
+  and 150 %, Escape and Alt+F4, an unplug).
+
+## Rounds 5 and 6 and the first cross-section round: on screen
+
+Each line below comes from the entry "Rounds 5 and 6 of the workflows
+and the first cross-section round".
+
+- [ ] Turn a Windows contrast theme on and off (in Windows Settings,
+  Accessibility, Contrast themes) while Open Record is open: when its
+  window comes back to the front, the palette turns opaque and unlit,
+  then back.
+- [ ] Settings > Appearance > Display at 80 and 150 %: every page fits
+  and reads well. The preview canvases are not yet placed right away
+  from 100 % (the stage fix is not committed); note what you see. Turn
+  Windows animation effects off with Motion on System: switches and
+  entrances jump to their end. Restart: the preview quality is kept.
+- [ ] Choose Français: the Settings pages, "Lancer le direct" /
+  "Arrêter le direct", the stream summary, the routing matrix, the
+  mixer strips and the patchbay read naturally and fit, among them
+  "Baie de brassage" and "Ret+" on a strip.
+- [ ] Settings > Hotkeys: change a Production shortcut, also to one
+  with Shift and a digit and to one with Ctrl+Alt on a French keyboard;
+  the new keys work, the old ones do nothing, and a taken key is refused
+  with its holder's name.
+- [ ] While recording, the transport bar shows the free space; the
+  readout's amber and red lines and each figure's tooltip read well at
+  1200 px and at the narrowest window.
+- [ ] The mixer at 100 and 150 %, also at the smallest dock height: each
+  strip's send lines (Pre/Post, level, mute) and its "N aux" line with
+  the monitor dot; the name button's menu (Rename…, the seven colours);
+  a strip shows its sends twice, the count and the lines: keep both or
+  one.
+- [ ] Settings > Audio: the track rows with the layout choice, bitrate
+  and Record switch; a 7.1 track says a recording cannot start. The
+  routing matrix footer: M and the Mute button, a monitoring bus feeding
+  a track named under the grid. The patchbay: the Arrange section with
+  two and three boxes selected, and P on a link.
+- [ ] Settings > Recording > Canvases and tracks: pick two tracks and
+  record; the file holds those two. Mobile and Both are refused with a
+  sentence. A file name with `{scene}` carries the scene on air.
+- [ ] Studio mode: the Program view beside the Preview, a fade and a
+  wipe mixed in it, and one display shown in both views.
+- [ ] The source tree: close a captured window and check the row's
+  icon, tooltip and menu; Reconnect is greyed out in this build.
+- [ ] The Library: Export stems on a recording with sound, the progress
+  and Cancel, and the message naming the folder.
+- [ ] Settings > Destinations: the Title section of a Twitch, YouTube and
+  Kick destination; it says the title is not sent yet.
+
+## Rounds 5 and 6 and the first cross-section round: hardware and devices
+
+From the same entry.
+
+- [ ] On the NVIDIA machine, with studio mode on: Record and Go Live
+  show the PC Program, and a Transition changes what they show (as a cut
+  for fades and wipes).
+- [ ] On the NVIDIA machine: a scene with a Screen layer and a colour
+  correction on a display capture is recorded filtered; a canvas set of
+  1080x1920 at 60 fps; a split recording on NVENC; a disk that fills up
+  during an NVENC recording stops it with the file whole; the startup
+  log line of the encoder probe.
+- [ ] A window source after the captured program restarts: it is found
+  again by its program and title.
+- [ ] On a machine without NVENC, a stream profile left automatic still
+  saves in Settings > Destinations.
+- [ ] `cargo test -p openrecord-audio-devices --test wasapi_streams_live
+  -- --ignored` (it turns on the microphone indicator) and `--test
+  wasapi_render_live -- --ignored` (500 ms of silence on the default
+  playback device, 0 underruns). Note which Windows 10 builds below
+  20348 offer process loopback.
+- [ ] Once the app opens the monitor output: listen to the Monitor bus
+  on headphones over a long session for drift skips.
+- [ ] With real devices: two paths of different latency summed on a bus
+  with no comb filtering, and ducking through a sidechain, by ear.
+- [ ] Stems of real recordings (a six-track AAC fragmented MP4, a PCM or
+  FLAC Matroska) in a DAW, lined up with the video; 5.1 AAC channel
+  order by ear.
+- [ ] A Go Live to Twitch with a VOD track: Twitch takes it as the
+  second audio track over RTMP and RTMPS.
+- [ ] `cargo test -p openrecord-compositor --test
+  d3d11_preview_transitions` and `--test kept_filter_copies` on the RTX
+  3090 Ti.
+- [ ] `OPENRECORD_SOAK_MINUTES=30 cargo test --release -p
+  openrecord-streaming --test soak -- --ignored --nocapture
+  recording_and_streaming_stay_bounded_for_minutes` on a quiet machine.
+- [ ] Linux and macOS: the first CI run on `main` of `soak`, `upgrade`,
+  `open_handles_follow_files_opened_and_closed` and `process_plugin`;
+  high contrast and motion are not read there yet.
+- [ ] Once wired: the display picker on several monitors (the
+  arrangement, the still picture, an area snapped to even pixels); an
+  H.264 or HEVC MP4 and an MKV as video file sources; Reconnect and a
+  window that sets `WDA_MONITOR` or `WDA_EXCLUDEFROMCAPTURE` saying
+  Protected or Excluded.
 
 ## Install and virtual camera
 
@@ -370,3 +466,98 @@ app").
   - Proposed `TASK.md` sub-items: 5.1b (collection menu), 5.4c (rotation
     knob, safe areas, canvas menus), 6.4b (sync offset), 11.7h (Audio
     page) and 11.7i (General, Advanced and Privacy).
+- ADR acceptance, rounds 5 and 6 and the first cross-section round: 29
+  ADRs were proposed.
+  - ADR-0157 High-contrast palette following the system.
+  - ADR-0158 Localization coverage and text made off the draw path.
+  - ADR-0159 Settings archive: export, import and reset.
+  - ADR-0160 Changeable shortcuts of the Production tab.
+  - ADR-0161 Interface scale and motion in the display settings.
+  - ADR-0162 Transport bar resource and output indicators.
+  - ADR-0181 Enhanced RTMP multitrack audio for the VOD track.
+  - ADR-0182 Colours on every node, and track labels edited from the
+    mixer and the matrix.
+  - ADR-0183 Audio devices in Settings.
+  - ADR-0184 Sends to Aux buses, before and after the fader.
+  - ADR-0186 Routing views follow each other's changes and share gesture
+    numbers.
+  - ADR-0189 OAuth sign-in with PKCE and a loopback redirect.
+  - ADR-0190 Stream titles per destination, and platform terms on
+    simultaneous streams.
+  - ADR-0191 Which canvases and audio tracks a recording records.
+  - ADR-0193 Video file sources.
+  - ADR-0194 The Program view of studio mode, its shared captures and
+    its stingers.
+  - ADR-0195 Fades and wipes in the program preview.
+  - ADR-0196 Display regions and the display picker.
+  - ADR-0197 Source statuses in the source tree and the inspector.
+  - ADR-0198 Cheaper CPU source filters, and filtered copies kept
+    between preview frames.
+  - ADR-0199 The monitor playback output.
+  - ADR-0200 Routing node kinds, and latency compensation run by the
+    engine.
+  - ADR-0201 WASAPI device periods and process loopback streams.
+  - ADR-0204 Stem export of recorded audio tracks (no row in the ADR
+    index yet).
+  - ADR-0212 The packet store's medium port, cursors, retention and
+    hand-off.
+  - ADR-0213 The delayed output timeline in whole frames, and audio at
+    splices.
+  - ADR-0214 Chat providers, moderation, sanitizing and rate limits.
+  - ADR-0215 The plugin host interface, a versioned protocol on standard
+    input and output.
+  - ADR-0216 Upgrade fixtures, soak and leak tests, and the hardware test
+    plan.
+  - Amended, still Proposed: ADR-0084 and ADR-0118 (the app's wiring),
+    ADR-0109 (the patchbay shares the stale rule), ADR-0163 (by ADR-0195
+    and ADR-0198), ADR-0169 (by ADR-0182), ADR-0156 (by ADR-0200),
+    ADR-0087 (by ADR-0214) and ADR-0095 (by ADR-0161); ADR-0213 refines
+    ADR-0089. ADR-0200 also amends the accepted ADR-0021.
+  - "Amended by" lines were added to the header of the accepted ADRs
+    0002, 0008, 0010, 0012, 0013, 0017, 0018, 0019, 0021, 0022 and 0025,
+    though the index calls accepted ADRs immutable; no decision text
+    changed. Keep the convention and write it into the index or the
+    template, or ask for it to be undone.
+- Choices to confirm, rounds 5 and 6 and the first cross-section round:
+  - A canvas set never saved now gives Record and Go Live 60 fps (the
+    standard set), where they used 30 fps before.
+  - With the studio row's target on Mobile only, clicking a scene no
+    longer changes what the PC outputs compose.
+  - Whether fades and wipes on Record and Go Live need a transition
+    port to match the preview's mixing (ADR-0195); today they are cuts.
+  - Twitch taking a second RTMP audio track (the VOD track): no official
+    page backs it; confirm it, or set Twitch's `rtmp_audio_tracks` back
+    to 1 (ADR-0181).
+  - The Enhanced RTMP fields written from memory: `capsEx` 0x02 and
+    `audioFourCcInfoMap` in `connect`, a legacy track 0 beside
+    multitrack track 1, and no MultichannelConfig packet; check each row
+    of ADR-0181's table against the specification.
+  - The stream title APIs (`METADATA_APIS`: Twitch, Kick, YouTube) and
+    each platform's terms on simultaneous streams, written without
+    reading their pages (ADR-0190); whether a title failure shows in
+    the Channels panel.
+  - OAuth: register the app with each platform as
+    `docs/accounts/oauth.md` says, and accept its adapters in
+    `openrecord-updates` (ADR-0189).
+  - The Twitch chat details and `docs/accounts/chat-providers.md`,
+    written from memory (ADR-0214).
+  - A WebAssembly runtime (wasmtime's long-term-support line) as a new
+    dependency, a bin target for the example plugin in an adapter crate,
+    and confinement of process plugins (ADR-0215).
+  - A reset deletes the stream keys before keeping the old destinations
+    file, and an imported destination list keeps its profile identifier
+    (ADR-0159).
+  - The indicator thresholds (85 and 95 % for CPU, GPU and the encoder,
+    90 and 95 % for memory, 1 % of frames dropped) and four figures in
+    the full bar (ADR-0162).
+  - Lowering the interface scale above 100 % in windows smaller than
+    1440 x 900 (ADR-0161).
+  - "N aux" as the strip's wording, and whether a strip shows its sends
+    twice (ADR-0184, ADR-0186).
+  - Padding every audio output to the slowest path, at the cost of
+    latency (ADR-0200).
+  - A 1200 s delay keeps about 1206 s of content (1262 s at the largest
+    margin), where 17.2b says at most 1200 s; and a byte medium port in
+    place of ADR-0089's record port (ADR-0212).
+  - French key names (Maj, Suppr), the decimal comma in decibel
+    readouts, and the effects editor's strings, still English.
