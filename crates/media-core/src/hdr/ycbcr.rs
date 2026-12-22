@@ -12,7 +12,7 @@
 //!
 //! Codes are clamped to `0..=2^n − 1`.
 
-use openrecord_media_core::{ColorRange, MatrixCoefficients};
+use crate::{ColorRange, MatrixCoefficients};
 
 /// The non-constant-luminance matrix of `Kr`, `Kb` (`Kg = 1 − Kr − Kb`).
 #[derive(Debug, Clone, Copy, PartialEq)]

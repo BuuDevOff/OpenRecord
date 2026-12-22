@@ -43,6 +43,13 @@ pub enum CompositorError {
     InvalidFrame(String),
 }
 
+impl From<openrecord_media_core::hdr::HdrError> for CompositorError {
+    fn from(error: openrecord_media_core::hdr::HdrError) -> Self {
+        let openrecord_media_core::hdr::HdrError::Unsupported(why) = error;
+        Self::Unsupported(why)
+    }
+}
+
 /// Renders a single source frame onto a canvas: scaled to fit while
 /// keeping its aspect ratio, centered on black, and converted to the
 /// canvas pixel format and color space. The output keeps the input's

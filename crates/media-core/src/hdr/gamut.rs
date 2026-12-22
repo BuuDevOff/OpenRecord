@@ -1,7 +1,7 @@
 //! Colour primaries: RGB to CIE XYZ and conversions between primaries, in
 //! linear light (ADR-0105).
 
-use openrecord_media_core::ColorPrimaries;
+use crate::ColorPrimaries;
 
 /// A 3×3 matrix applied to column vectors, rows first.
 pub type Matrix3 = [[f64; 3]; 3];
