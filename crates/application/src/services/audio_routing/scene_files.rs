@@ -122,11 +122,7 @@ fn shown(collection: &SceneCollection, active: Option<SceneId>) -> BTreeSet<Sour
     }) else {
         return BTreeSet::new();
     };
-    list.layers
-        .iter()
-        .map(|layer| layer.source)
-        .chain(list.unsized_sources.iter().copied())
-        .collect()
+    list.sources().collect()
 }
 
 impl AudioRoutingService {

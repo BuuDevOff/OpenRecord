@@ -386,7 +386,57 @@ fn empty_and_flattened_layers_are_skipped() {
             ],
         )],
     );
-    assert_eq!(paths(&render(&collection, 10)), [vec![15]]);
+    let list = render(&collection, 10);
+    assert_eq!(paths(&list), [vec![15]]);
+    // Its source is still one of the scene's, told once.
+    assert_eq!(list.undrawn_sources, [SourceId::from_raw(1)]);
+}
+
+#[test]
+fn the_sources_of_a_scene_do_not_depend_on_their_sizes() {
+    let capture = |id: u64| {
+        Source::new(
+            SourceId::from_raw(id),
+            "Screen",
+            SourceKindTag::Display.default_kind(),
+        )
+    };
+    let cropped = Transform {
+        crop: Crop {
+            left: 800,
+            ..Crop::NONE
+        },
+        ..Transform::IDENTITY
+    };
+    let collection = collection(
+        vec![capture(1), capture(2)],
+        vec![scene(
+            10,
+            vec![
+                placed(11, 1, cropped),
+                placed(12, 1, cropped),
+                placed(13, 2, Transform::IDENTITY),
+            ],
+        )],
+    );
+    // Not opened yet, large enough for the crop, then smaller than it.
+    for size in [
+        None,
+        Some(Size::new(1600, 900)),
+        Some(Size::new(700, 900)),
+        Some(Size::new(800, 900)),
+    ] {
+        let list =
+            render_list(&collection, SceneId::from_raw(10), CANVAS, &|_| size).expect("a list");
+        let mut sources: Vec<_> = list.sources().collect();
+        sources.sort_unstable();
+        sources.dedup();
+        assert_eq!(
+            sources,
+            [SourceId::from_raw(1), SourceId::from_raw(2)],
+            "{size:?}"
+        );
+    }
 }
 
 #[test]

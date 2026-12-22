@@ -245,6 +245,7 @@ mod tests {
             canvas: Size::new(1920, 1080),
             layers,
             unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
             truncated: false,
         }
     }

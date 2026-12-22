@@ -52,6 +52,7 @@ pub(super) fn effect_scene(
             canvas: list.canvas,
             layers: vec![layer.clone()],
             unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
             truncated: false,
         };
         let (drawn, mut why) = preview_scene(&single, scale, background, frame_of);
@@ -119,6 +120,7 @@ mod tests {
             canvas: Size::new(1920, 1080),
             layers,
             unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
             truncated: false,
         }
     }

@@ -775,12 +775,7 @@ impl Inner {
         }
         let needed: HashSet<SourceId> = laid
             .iter()
-            .flat_map(|(_, (list, _))| {
-                list.layers
-                    .iter()
-                    .map(|layer| layer.source)
-                    .chain(list.unsized_sources.iter().copied())
-            })
+            .flat_map(|(_, (list, _))| list.sources())
             .collect();
         if needed.iter().any(|source| asked.contains(source)) {
             // Closed here, opened again just below.
@@ -805,6 +800,12 @@ impl Inner {
                 list.layers
                     .iter()
                     .map(|layer| (layer.source, layer.source_size)),
+            );
+            // A source its crop leaves nothing of has a size all the same.
+            prepared.sizes.extend(
+                list.undrawn_sources
+                    .iter()
+                    .filter_map(|&source| Some((source, inputs.size_of(source)?))),
             );
             let mut built = effect_scene(
                 list,

@@ -14,7 +14,9 @@
 //!   intermediate render target. Clips are listed outermost first.
 //! - Hidden items and everything below them are dropped, as are layers
 //!   whose cropped content is empty or whose transform is degenerate
-//!   (a zero scale).
+//!   (a zero scale). The sources of such layers are listed in
+//!   `undrawn_sources` once each: what they show can change size, so
+//!   whoever opens sources keeps them open.
 //! - Sources the resolver cannot size, and that have no size of their
 //!   own, are listed in `unsized_sources` once each and not drawn.
 //! - At most [`MAX_RENDER_LAYERS`] layers are produced and
@@ -77,8 +79,26 @@ pub struct RenderList {
     pub layers: Vec<RenderLayer>,
     /// Sources that could not be sized, once each, in draw order.
     pub unsized_sources: Vec<SourceId>,
+    /// Sources with a size of which an item draws nothing now, once each,
+    /// in draw order: its crop leaves no pixel, or its transform flattens
+    /// it. Another item may still draw one of them.
+    pub undrawn_sources: Vec<SourceId>,
     /// Whether layers were dropped because a cap was reached.
     pub truncated: bool,
+}
+
+impl RenderList {
+    /// Every source a visible item shows, drawn or not, each as many times
+    /// as the list names it: the sources to keep open to draw the scene.
+    /// It does not depend on the sizes the list was made with, so opening
+    /// a source, which gives its size, never makes it leave.
+    pub fn sources(&self) -> impl Iterator<Item = SourceId> + '_ {
+        self.layers
+            .iter()
+            .map(|layer| layer.source)
+            .chain(self.unsized_sources.iter().copied())
+            .chain(self.undrawn_sources.iter().copied())
+    }
 }
 
 /// The render list of the scene `scene` on a canvas of `canvas` pixels.
@@ -116,6 +136,7 @@ pub fn render_list_with_effects(
             canvas,
             layers: Vec::new(),
             unsized_sources: Vec::new(),
+            undrawn_sources: Vec::new(),
             truncated: false,
         },
         effects: Vec::new(),
@@ -211,13 +232,16 @@ impl Walker<'_> {
             return;
         };
         let crop = item.transform.crop;
-        let Some(content_size) = crop.apply(source_size) else {
+        let drawn = crop.apply(source_size).and_then(|content_size| {
+            let transform = parent.compose(item.transform.matrix(extent(content_size)));
+            usable(transform).then_some((content_size, transform))
+        });
+        let Some((content_size, transform)) = drawn else {
+            if !self.list.undrawn_sources.contains(&source) {
+                self.list.undrawn_sources.push(source);
+            }
             return;
         };
-        let transform = parent.compose(item.transform.matrix(extent(content_size)));
-        if !usable(transform) {
-            return;
-        }
         self.list.layers.push(RenderLayer {
             path: path.to_vec(),
             source,

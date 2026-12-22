@@ -120,11 +120,7 @@ impl Other {
 
     /// The sources it shows, sized or not.
     pub(super) fn sources(&self) -> impl Iterator<Item = SourceId> + '_ {
-        self.list
-            .layers
-            .iter()
-            .map(|layer| layer.source)
-            .chain(self.list.unsized_sources.iter().copied())
+        self.list.sources()
     }
 
     /// The layer effects whose masks a frame needs: `effects`, those of

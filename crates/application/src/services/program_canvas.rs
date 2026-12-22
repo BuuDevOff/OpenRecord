@@ -775,12 +775,7 @@ impl Runner {
                 return (background, 0);
             }
         };
-        let mut needed: HashSet<SourceId> = list
-            .layers
-            .iter()
-            .map(|layer| layer.source)
-            .chain(list.unsized_sources.iter().copied())
-            .collect();
+        let mut needed: HashSet<SourceId> = list.sources().collect();
         let other = Other::of(collection, shot, canvas, &|source| inputs.size_of(source));
         needed.extend(other.iter().flat_map(Other::sources));
         if let Some(reconnects) = &self.reconnects {

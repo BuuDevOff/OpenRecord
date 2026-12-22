@@ -273,6 +273,54 @@ fn a_text_source_is_composed_once_the_canvas_has_a_rasterizer() {
     opened.session.stop().unwrap();
 }
 
+/// [`BlockText`], counting the texts it draws.
+#[derive(Default)]
+struct CountedText(std::sync::atomic::AtomicUsize);
+
+impl TextRasterizer for CountedText {
+    fn rasterize(&self, layout: &crate::ports::text::TextLayout) -> Result<VideoFrame, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        BlockText.rasterize(layout)
+    }
+}
+
+#[test]
+fn a_source_smaller_than_its_crop_stays_open() {
+    use openrecord_domain::scene::{Crop, Transform};
+
+    let f = fixture();
+    let (_, item) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Text.default_kind(), None)
+        .unwrap();
+    // The text is 3 pixels wide: the crop leaves nothing of it.
+    let cropped = Transform {
+        crop: Crop {
+            left: 10,
+            ..Crop::NONE
+        },
+        ..Transform::IDENTITY
+    };
+    f.scenes
+        .set_item_transform(f.scene, item, cropped, None)
+        .unwrap();
+    let text = Arc::new(CountedText::default());
+    let canvas = (*f.canvas).clone().with_text(Arc::clone(&text) as _);
+    let mut opened = block_on(canvas.open(
+        &canvas.descriptor(),
+        config(FrameRate { num: 200, den: 1 }, 512),
+    ))
+    .expect("it opens");
+    opened.session.start().unwrap();
+    // The canvas composes while the text is ready and not drawn.
+    wait_for("frames without the text", || {
+        f.composed.lock().unwrap().len() >= 60
+    });
+    opened.session.stop().unwrap();
+    assert_eq!(canvas.shown().layers, 0);
+    assert_eq!(text.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 #[test]
 fn a_full_queue_drops_frames_and_says_so_on_the_next() {
     let f = fixture();

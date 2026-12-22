@@ -238,17 +238,14 @@ pub fn plan<P: Clone + Eq>(
 
 /// The captures a canvas draws: the capture sources of `list` (the
 /// canvas's render list, built at its own size), once each: the drawn
-/// ones in draw order, then the ones not sized yet. Sources without a chosen target and kinds that capture
-/// nothing are left out; hidden items are already out of the list.
+/// ones in draw order, then the ones not sized yet, then the ones whose
+/// crop leaves nothing of them now. Sources without a chosen target and
+/// kinds that capture nothing are left out; hidden items are already out
+/// of the list.
 #[must_use]
 pub fn captures_in(collection: &SceneCollection, list: &RenderList) -> Vec<CaptureKey> {
     let mut keys = Vec::new();
-    let sources = list
-        .layers
-        .iter()
-        .map(|layer| layer.source)
-        .chain(list.unsized_sources.iter().copied());
-    for source in sources {
+    for source in list.sources() {
         let Some(key) = collection
             .source(source)
             .and_then(|found| CaptureKey::of(&found.kind))

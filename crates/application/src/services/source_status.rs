@@ -215,8 +215,9 @@ fn statuses_of(
         return HashMap::new();
     };
     let mut statuses = HashMap::new();
-    for layer in &list.layers {
-        statuses.insert(layer.source, SourceStatus::Open);
+    let sized = list.layers.iter().map(|layer| layer.source);
+    for source in sized.chain(list.undrawn_sources.iter().copied()) {
+        statuses.insert(source, SourceStatus::Open);
     }
     for source in &list.unsized_sources {
         // An audio file is heard, never drawn: it waits for no picture.
