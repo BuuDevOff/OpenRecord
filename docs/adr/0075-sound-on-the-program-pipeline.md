@@ -15,6 +15,8 @@
   `apps/desktop/src/sound.rs` (`AppAudio::program_audio`),
   `apps/desktop/src/recording/windows.rs` (`WindowsProgram`).
 - **Supersedes / superseded by:** none.
+- **Amended by:** ADR-0090 (if accepted, section 5: Record and Go Live
+  share one encoder on the program pipeline).
 
 ## Context
 

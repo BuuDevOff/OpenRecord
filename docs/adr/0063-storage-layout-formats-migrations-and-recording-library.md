@@ -14,6 +14,8 @@
   `feat/recordings-folder` (commit `8fc904f`). ADR-0064 (plugin data)
   and ADR-0065 (platform ports).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0159 (carries out "Backup, reset, import and
+  export" and departs from it where it says so).
 
 ## Context
 

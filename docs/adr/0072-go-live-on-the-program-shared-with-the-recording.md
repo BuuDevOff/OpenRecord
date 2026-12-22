@@ -21,6 +21,8 @@
   `crates/ui/src/views/production/` (`live.rs`, `controls.rs`,
   `transport.rs`, `channels.rs`, `stream_status.rs`).
 - **Supersedes / superseded by:** none.
+- **Amended by:** ADR-0090 (if accepted, section 4: while a stream runs,
+  the encoder uses the stream's rate).
 
 ## Context
 

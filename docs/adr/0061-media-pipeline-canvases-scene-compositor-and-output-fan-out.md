@@ -19,6 +19,9 @@
 - **Supersedes / superseded by:** none. This ADR builds on proposed
   ADR-0023, ADR-0026 and ADR-0028; if one of them changes before it is
   accepted, the matching section here changes with it.
+- **Amended by:** ADR-0078 (studio mode, which section 4 left out);
+  ADR-0089 (if accepted, the replay ring of section 6 becomes one reader
+  of a shared packet store).
 
 ## Context
 
