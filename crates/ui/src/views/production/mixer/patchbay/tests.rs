@@ -1,0 +1,453 @@
+//! The patchbay in a headless window (1200 x 800) over an in-memory
+//! routing: drawn into memory, nothing on screen. The tests drive it with
+//! simulated pointer, wheel and key events and check the routing's draft,
+//! its undo history, the viewport and what the last frame drew.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    Window,
+};
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::node_editor::geometry::point;
+use openrecord_domain::audio_routing::node_editor::{auto_layout, Camera, Item, Size, ZOOM_STEP};
+use openrecord_domain::audio_routing::{
+    default_document, AudioRoutingState, BusKind, ChannelLayout, NodeRef, Point, RoutingDocument,
+};
+
+use super::paint::{MINIMAP, MINIMAP_MARGIN};
+use super::PatchbayView;
+use crate::theme::{Appearance, ThemeSettings};
+
+/// One display frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
+const VIEW: Size = Size::new(1200.0, 800.0);
+
+struct Rig {
+    cx: VisualTestContext,
+    view: Entity<PatchbayView>,
+    routing: Arc<AudioRoutingService>,
+}
+
+/// The default routing (Desktop Audio into Master into Track 1, six
+/// tracks, every node placed) with an auxiliary bus at (320, 200), the
+/// view centred on it all (x 0 to 816, y 0 to 544).
+fn document() -> RoutingDocument {
+    let mut document = default_document();
+    document
+        .add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo)
+        .apply(&mut document)
+        .expect("a bus");
+    let aux = NodeRef::Bus(document.buses.last().expect("the aux").id);
+    document.editor.positions.push((aux, point(320.0, 200.0)));
+    document.editor.viewport.center = point(408.0, 272.0);
+    document
+}
+
+/// A spot of the window kept empty in every test: the bottom-left
+/// corner, away from the boxes and the minimap.
+const EMPTY_SPOT: (f32, f32) = (20.0, 780.0);
+
+fn open(document: RoutingDocument) -> Rig {
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document,
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }));
+    let routing = Arc::new(
+        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+            .expect("the routing opens"),
+    );
+    let mut app = TestAppContext::single();
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let shared = Arc::clone(&routing);
+    let window = app.open_window(size(px(VIEW.width), px(VIEW.height)), move |_, cx| {
+        PatchbayView::new(shared, cx)
+    });
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    frames(&mut cx, 3);
+    Rig { cx, view, routing }
+}
+
+fn frames(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+impl Rig {
+    fn camera(&self) -> Camera {
+        Camera::new(self.view.read_with(&self.cx, |v, _| v.viewport()), VIEW)
+    }
+
+    /// The window position of canvas point `p`.
+    fn screen(&self, p: Point) -> gpui::Point<gpui::Pixels> {
+        let s = self.camera().to_screen(p);
+        gpui::point(px(s.x), px(s.y))
+    }
+
+    fn stats(&self) -> super::PaintStats {
+        self.view.read_with(&self.cx, |v, _| v.stats())
+    }
+
+    fn press(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>, modifiers: Modifiers) {
+        self.cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers,
+            button,
+            click_count: 1,
+            first_mouse: false,
+        });
+    }
+
+    fn move_to(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_event(MouseMoveEvent {
+            position: at,
+            pressed_button: Some(button),
+            modifiers: Modifiers::none(),
+        });
+    }
+
+    fn release(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_event(MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button,
+            click_count: 1,
+        });
+        frames(&mut self.cx, 1);
+    }
+
+    /// Press at `from`, move to `to` in four steps, release there.
+    fn drag(&mut self, button: MouseButton, from: Point, to: Point) {
+        let (from, to) = (self.screen(from), self.screen(to));
+        self.press(button, from, Modifiers::none());
+        for step in 1..=4_u8 {
+            let t = f32::from(step) / 4.0;
+            let at = gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            self.move_to(button, at);
+        }
+        self.release(button, to);
+    }
+
+    /// Click an empty spot: focuses the view and clears the selection.
+    fn focus(&mut self) {
+        let at = gpui::point(px(EMPTY_SPOT.0), px(EMPTY_SPOT.1));
+        self.press(MouseButton::Left, at, Modifiers::none());
+        self.release(MouseButton::Left, at);
+    }
+
+    fn click(&mut self, at: Point) {
+        let at = self.screen(at);
+        self.press(MouseButton::Left, at, Modifiers::none());
+        self.release(MouseButton::Left, at);
+    }
+
+    fn key(&mut self, key: &'static str) {
+        let keystroke = Keystroke::parse(key).expect("a keystroke");
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(KeyUpEvent { keystroke });
+        frames(&mut self.cx, 1);
+    }
+
+    fn position(&self, node: NodeRef) -> Option<Point> {
+        self.routing
+            .draft()
+            .editor
+            .positions
+            .iter()
+            .find(|(n, _)| *n == node)
+            .map(|(_, p)| *p)
+    }
+}
+
+fn close(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() < 1e-2 && (a.y - b.y).abs() < 1e-2
+}
+
+#[gpui::test]
+fn every_node_and_link_in_view_is_drawn_and_the_rest_culled() {
+    let mut rig = open(document());
+    let document = rig.routing.draft();
+    let stats = rig.stats();
+    assert!(stats.paints > 0, "the canvas painted");
+    assert_eq!(stats.nodes, document.nodes().count());
+    assert_eq!(stats.links, document.connections.len());
+    // Panned far right with a trackpad: nothing in view, nothing drawn.
+    rig.cx.simulate_event(ScrollEvent {
+        position: rig.screen(point(0.0, 0.0)),
+        delta: ScrollDelta::Pixels(gpui::point(px(-5000.0), px(0.0))),
+        ..ScrollEvent::default()
+    });
+    frames(&mut rig.cx, 1);
+    assert_eq!((rig.stats().nodes, rig.stats().links), (0, 0));
+    // F fits the graph back into view.
+    rig.focus();
+    rig.key("f");
+    let camera = rig.camera();
+    let bounds = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().bounds())
+        .unwrap();
+    assert!(camera.visible().contains_rect(&bounds));
+    assert_eq!(rig.stats().nodes, document.nodes().count());
+    // A part of the graph: the first column only.
+    let paints = rig.stats().paints;
+    rig.cx.simulate_event(ScrollEvent {
+        position: rig.screen(point(0.0, 0.0)),
+        delta: ScrollDelta::Lines(gpui::point(0.0, 12.0)),
+        ..ScrollEvent::default()
+    });
+    frames(&mut rig.cx, 1);
+    let stats = rig.stats();
+    assert!(stats.paints > paints);
+    assert!(
+        stats.nodes > 0 && stats.nodes < document.nodes().count(),
+        "{stats:?}"
+    );
+}
+
+#[gpui::test]
+fn the_wheel_zooms_about_the_pointer() {
+    let mut rig = open(document());
+    let anchor = gpui::point(px(700.0), px(300.0));
+    let under = rig.camera().to_canvas(point(700.0, 300.0));
+    rig.cx.simulate_event(ScrollEvent {
+        position: anchor,
+        delta: ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+        ..ScrollEvent::default()
+    });
+    frames(&mut rig.cx, 1);
+    assert!((rig.camera().viewport.zoom - ZOOM_STEP).abs() < 1e-5);
+    assert!(close(rig.camera().to_canvas(point(700.0, 300.0)), under));
+    // Ctrl with a trackpad zooms out; without it, it pans.
+    rig.cx.simulate_event(ScrollEvent {
+        position: anchor,
+        delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(-48.0))),
+        modifiers: Modifiers::control(),
+        ..ScrollEvent::default()
+    });
+    frames(&mut rig.cx, 1);
+    assert!((rig.camera().viewport.zoom - 1.0).abs() < 1e-5);
+    assert!(close(rig.camera().to_canvas(point(700.0, 300.0)), under));
+    // The zoom stays in the editor's range.
+    for _ in 0..40 {
+        rig.cx.simulate_event(ScrollEvent {
+            position: anchor,
+            delta: ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            ..ScrollEvent::default()
+        });
+    }
+    frames(&mut rig.cx, 1);
+    assert_eq!(rig.camera().viewport.zoom, 8.0);
+    // Nothing of this is a routing edit.
+    assert!(!rig.routing.can_undo());
+}
+
+#[gpui::test]
+fn the_middle_button_and_the_arrows_pan() {
+    let mut rig = open(document());
+    let before = rig.camera().viewport.center;
+    rig.drag(
+        MouseButton::Middle,
+        point(-100.0, -50.0),
+        point(-50.0, -20.0),
+    );
+    let after = rig.camera().viewport.center;
+    assert!(
+        close(after, point(before.x - 50.0, before.y - 30.0)),
+        "{after:?}"
+    );
+    rig.focus();
+    let before = rig.camera().viewport.center;
+    rig.key("left");
+    assert!(close(
+        rig.camera().viewport.center,
+        point(before.x - 64.0, before.y)
+    ));
+    assert!(!rig.routing.can_undo());
+}
+
+#[gpui::test]
+fn a_node_drag_is_snapped_and_one_undo_step() {
+    let mut rig = open(document());
+    let input = NodeRef::Input(rig.routing.draft().inputs[0].id);
+    assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
+    let builds = rig.view.read_with(&rig.cx, |v, _| v.builds());
+    let grab = point(30.0, 10.0);
+    let from = rig.screen(grab);
+    rig.press(MouseButton::Left, from, Modifiers::none());
+    rig.move_to(MouseButton::Left, rig.screen(point(80.0, 30.0)));
+    // While the button is held, only the drawing moves.
+    assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
+    assert!(rig.view.read_with(&rig.cx, |v, _| v.builds()) > builds);
+    let to = rig.screen(point(130.0, 47.0));
+    rig.move_to(MouseButton::Left, to);
+    rig.release(MouseButton::Left, to);
+    // Moved by (100, 37), the box's corner snapped to the grid.
+    assert_eq!(rig.position(input), Some(point(96.0, 32.0)));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(input))));
+    rig.key("ctrl-z");
+    assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
+    assert!(!rig.routing.can_undo(), "the whole drag was one step");
+    rig.key("ctrl-y");
+    assert_eq!(rig.position(input), Some(point(96.0, 32.0)));
+}
+
+#[gpui::test]
+fn a_link_is_drawn_between_ports_and_a_loop_is_refused() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let input = NodeRef::Input(draft.inputs[0].id);
+    let aux = NodeRef::Bus(draft.buses.last().unwrap().id);
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    let track = NodeRef::Track(draft.tracks[0].id);
+    let links = draft.connections.len();
+    // Desktop Audio's output port to the Aux bus's input port.
+    rig.drag(MouseButton::Left, point(176.0, 40.0), point(320.0, 240.0));
+    let draft = rig.routing.draft();
+    assert_eq!(draft.connections.len(), links + 1);
+    assert!(draft
+        .connections
+        .iter()
+        .any(|c| c.from == input && c.to == aux));
+    assert_eq!(
+        rig.view
+            .read_with(&rig.cx, |v, _| v.notice().map(str::to_owned)),
+        None
+    );
+    // Track 1 back into the Master that feeds it: refused, with why.
+    rig.drag(MouseButton::Left, point(816.0, 40.0), point(320.0, 40.0));
+    assert_eq!(rig.routing.draft().connections.len(), links + 1);
+    let notice = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.notice().map(str::to_owned));
+    assert!(notice.unwrap().contains("feedback"));
+    assert!(!rig
+        .routing
+        .draft()
+        .connections
+        .iter()
+        .any(|c| c.from == track && c.to == master));
+    // One undo removes the new link.
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().connections.len(), links);
+}
+
+#[gpui::test]
+fn a_clicked_link_is_selected_muted_and_deleted() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    let link = draft
+        .connections
+        .iter()
+        .find(|c| c.from == master)
+        .unwrap()
+        .id;
+    // Between Master (ends at x 496) and Track 1 (starts at x 640).
+    rig.click(point(568.0, 40.0));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_link(link)));
+    rig.key("m");
+    assert!(rig.routing.draft().connection(link).unwrap().muted);
+    rig.key("delete");
+    assert!(rig.routing.draft().connection(link).is_none());
+    rig.key("ctrl-z");
+    rig.key("ctrl-z");
+    let restored = rig.routing.draft();
+    assert!(!restored.connection(link).unwrap().muted);
+}
+
+#[gpui::test]
+fn copy_paste_and_duplicate_add_new_nodes() {
+    let mut rig = open(document());
+    let buses = rig.routing.draft().buses.len();
+    rig.click(point(400.0, 30.0));
+    rig.key("ctrl-c");
+    rig.key("ctrl-v");
+    let draft = rig.routing.draft();
+    assert_eq!(draft.buses.len(), buses + 1);
+    let copy = draft.buses.last().unwrap();
+    assert_eq!(copy.kind, BusKind::Submix, "one Master only");
+    let selected = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
+    assert!(selected.has_item(Item::Node(NodeRef::Bus(copy.id))));
+    rig.key("ctrl-d");
+    assert_eq!(rig.routing.draft().buses.len(), buses + 2);
+    rig.key("ctrl-z");
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().buses.len(), buses);
+}
+
+#[gpui::test]
+fn a_rectangle_selects_what_it_touches() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    rig.drag(MouseButton::Left, point(-50.0, -50.0), point(520.0, 80.0));
+    let selection = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
+    assert!(selection.has_item(Item::Node(NodeRef::Input(draft.inputs[0].id))));
+    assert!(selection.has_item(Item::Node(NodeRef::Bus(draft.master().unwrap().id))));
+    assert_eq!(selection.items().len(), 2, "{selection:?}");
+    assert_eq!(selection.links().len(), 1);
+    // Ctrl+A takes everything.
+    rig.key("ctrl-a");
+    let all = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
+    assert_eq!(all.items().len(), draft.nodes().count());
+}
+
+#[gpui::test]
+fn l_lays_the_graph_out_in_one_step() {
+    let mut rig = open(document());
+    rig.focus();
+    rig.key("l");
+    let draft = rig.routing.draft();
+    assert_eq!(draft.editor.positions, auto_layout(&draft));
+    rig.key("ctrl-z");
+    assert_eq!(
+        rig.routing.draft().editor.positions,
+        document().editor.positions
+    );
+}
+
+#[gpui::test]
+fn a_click_in_the_minimap_moves_the_view() {
+    let mut rig = open(document());
+    let before = rig.camera().viewport.center;
+    let corner = point(
+        VIEW.width - MINIMAP_MARGIN - MINIMAP.width * 0.1,
+        VIEW.height - MINIMAP_MARGIN - MINIMAP.height * 0.1,
+    );
+    let at = gpui::point(px(corner.x), px(corner.y));
+    rig.press(MouseButton::Left, at, Modifiers::none());
+    rig.release(MouseButton::Left, at);
+    let after = rig.camera().viewport.center;
+    assert!(
+        after.x > before.x && after.y > before.y,
+        "{before:?} -> {after:?}"
+    );
+    assert!(rig.view.read_with(&rig.cx, |v, _| v.selection().is_empty()));
+    rig.key("n");
+    // Hidden, the same click is a click on the background.
+    rig.press(MouseButton::Left, at, Modifiers::none());
+    rig.release(MouseButton::Left, at);
+    assert!(close(rig.camera().viewport.center, after));
+}

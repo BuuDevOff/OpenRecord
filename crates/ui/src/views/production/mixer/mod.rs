@@ -14,6 +14,10 @@ mod fader;
 mod meter;
 mod pan;
 mod panel;
+// The patchbay (TASK.md 6.1y): not mounted yet, only its headless tests
+// open it.
+#[allow(dead_code)]
+mod patchbay;
 mod preset_files;
 mod rows;
 #[cfg(test)]
