@@ -51,13 +51,17 @@ use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::monitor_output::{BackendPlaybackDevices, MonitorOutputs};
+use openrecord_application::services::multi_canvas::MAX_STREAMS_BESIDE;
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::device_settings::EngineDeviceSettings;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
-use openrecord_domain::audio_routing::{default_document, validate, ValidatedRouting};
+use openrecord_domain::audio_routing::{
+    default_document, validate, AudioCodecChoice, ValidatedRouting,
+};
 use openrecord_domain::canvas::MAX_CANVASES;
-use openrecord_media_core::MediaClock;
+use openrecord_domain::stream::profile::{AudioChannels, AudioProfile};
+use openrecord_media_core::{ChannelLayout, MediaClock};
 use openrecord_ui::UiServices;
 use tracing::{info, warn};
 
@@ -256,10 +260,35 @@ pub fn kept_buffer_sizes() -> Arc<dyn BufferSizeStore> {
 }
 
 /// The taps the engine needs for `per_pipeline` on every canvas a set
-/// may run at once, each on a pipeline of its own (ADR-0276), and one
-/// for the monitor output. A closed tap costs an empty slot.
+/// may run at once, each on a pipeline of its own (ADR-0276), on every
+/// stream with an encode of its own (ADR-0321), and one for the monitor
+/// output. A closed tap costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
-    per_pipeline * MAX_CANVASES + 1
+    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1
+}
+
+/// Encode every AAC mix of `audio` as `wanted` says: its channels, and the
+/// bitrate the encoder takes nearest to its own (ADR-0321). A mix already
+/// in mono stays in mono.
+fn encode_as(audio: &mut ProgramAudio, wanted: AudioProfile) {
+    let codec = AudioCodecChoice::AacLc;
+    for track in &mut audio.audio.plan.tracks {
+        if !track.streamable() {
+            continue;
+        }
+        let layout = match (wanted.channels, track.encoder.channels) {
+            (AudioChannels::Stereo, 2) => ChannelLayout::Stereo,
+            _ => ChannelLayout::Mono,
+        };
+        track.encoder.channels = layout.channel_count();
+        let nearest = codec
+            .bitrates_kbps(layout)
+            .iter()
+            .min_by_key(|kbps| kbps.abs_diff(wanted.bitrate_kbps));
+        if let Some(kbps) = nearest {
+            track.encoder.bitrate_kbps = *kbps;
+        }
+    }
 }
 
 /// The default routing, validated.
@@ -498,6 +527,25 @@ impl AppAudio {
         program.recorded = 0;
         program.streamed = Some(0);
         Ok(program)
+    }
+
+    /// [`Self::program_audio`] of a stream with an encode of its own, its
+    /// mixes encoded as `wanted` says when its destinations ask for it
+    /// (ADR-0321).
+    ///
+    /// # Errors
+    ///
+    /// Why the stream has no sound.
+    pub fn stream_audio(
+        &self,
+        wait: Duration,
+        wanted: Option<AudioProfile>,
+    ) -> Result<ProgramAudio, NoSound> {
+        let mut audio = self.program_audio(wait)?;
+        if let Some(wanted) = wanted {
+            encode_as(&mut audio, wanted);
+        }
+        Ok(audio)
     }
 
     /// The audio of a program pipeline that Record and Go Live share
@@ -1310,6 +1358,41 @@ mod tests {
         let monitor = engine.open_tap(TapId::Bus(master), TapConfig::default());
         assert!(monitor.is_ok());
         drop((open, monitor));
+        assert!(audio.stop());
+    }
+
+    #[test]
+    fn a_destinations_audio_choice_reaches_every_mix_of_its_stream() {
+        let audio = audio_of(
+            routing_with_destination_mixes(),
+            AudioEngineConfig::default(),
+        );
+        let wait = Duration::from_secs(10);
+        let encoders = |wanted| {
+            let program = audio
+                .stream_audio(wait, wanted)
+                .expect("the stream's sound");
+            program.audio.plan.validate().expect("the encoder takes it");
+            let tracks = &program.audio.plan.tracks;
+            assert_eq!(tracks.len(), 5);
+            tracks
+                .iter()
+                .map(|track| (track.encoder.channels, track.encoder.bitrate_kbps))
+                .collect::<Vec<_>>()
+        };
+        let own = encoders(None);
+        let mono = AudioProfile {
+            bitrate_kbps: 96,
+            channels: AudioChannels::Mono,
+        };
+        assert_eq!(encoders(Some(mono)), [(1, 96); 5]);
+        // A bitrate the encoder has not: the nearest it has.
+        let high = AudioProfile {
+            bitrate_kbps: 320,
+            channels: AudioChannels::Stereo,
+        };
+        assert_eq!(encoders(Some(high)), [(2, 192); 5]);
+        assert_eq!(encoders(None), own, "nothing asked for changes nothing");
         assert!(audio.stop());
     }
 

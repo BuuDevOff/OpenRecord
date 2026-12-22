@@ -733,6 +733,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateHelp, "Frames a second, such as 30 or 59.94."),
     (Key::VideoReading, "Reading the canvases…"),
     (
+        Key::VideoCanvasesDrawnSmall,
+        "Record and Go Live draw these canvases once the scene on air holds a source; a \
+         change applies at their next start. The software encoder of this computer takes \
+         them made smaller: 640×360 for a 1920×1080 canvas, at most 30 frames per second.",
+    ),
+    (
         Key::VideoCanvasesDrawn,
         "Record and Go Live draw these canvases once the scene on air holds a source; a \
          change applies at their next start.",
@@ -744,8 +750,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::VideoUsedAtStart,
-        "With NVENC, Record and Go Live draw these canvases, read each time they start; \
-         without it, they keep the canvas chosen for this computer.",
+        "Record and Go Live draw these canvases, read each time they start; without \
+         NVENC, the software encoder takes them made smaller.",
     ),
     (Key::VideoPcOnly, "PC only"),
     (Key::VideoMobileOnly, "Mobile only"),

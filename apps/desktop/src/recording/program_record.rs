@@ -44,8 +44,8 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
 use openrecord_application::services::program_output::{
-    OutputError, ProgramLauncher, ProgramOutputs, ProgramRecordingReport, RecordingClock,
-    RecordingSplit, RecordingTarget,
+    OutputError, ProgramLauncher, ProgramOutputs, ProgramRate, ProgramRecordingReport,
+    RecordingClock, RecordingSplit, RecordingTarget,
 };
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{PartFiles, RecordingOutput};
@@ -115,9 +115,12 @@ impl ProgramSide for WindowsProgram {
         ProgramLauncher::setup(self)
     }
 
-    /// Record runs on the program with NVENC H.264 only.
+    /// NVENC's H.264; the AV1 of a canvas beside the program without it.
     fn video_codec(&self) -> VideoCodec {
-        VideoCodec::H264
+        VideoPath::choose(WindowsProgram::records(self))
+            .encoder(ProgramRate::Recording)
+            .1
+            .codec
     }
 
     fn encode(&self) -> ProgramEncode {
@@ -310,8 +313,14 @@ impl RecordingLauncher for ProgramRecorder {
             return self.launch_with(&beside, path, container, split, &choice.tracks);
         }
         let placement = self.placement(container, true);
+        // The program's canvas, whatever its mode, is that launcher's own
+        // picture.
+        let tracks = RecordingChoice {
+            canvas: None,
+            tracks: choice.tracks.clone(),
+        };
         if let Some(own) = self.launch_own(&placement, |own| {
-            own.launch_selected(path, container, split.clone(), choice)
+            own.launch_selected(path, container, split.clone(), &tracks)
         }) {
             return own;
         }

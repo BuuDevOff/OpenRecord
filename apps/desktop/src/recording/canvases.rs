@@ -3,9 +3,10 @@
 //!
 //! [`canvases`] gives each enabled canvas other than the program's a
 //! pipeline of its own, composed beside the program on its device
-//! (Windows with NVENC). Record writes a chosen canvas on its pipeline,
+//! (Windows). Record writes a chosen canvas on its pipeline,
 //! and Go Live ([`canvas_live`]) streams each destination from the
-//! canvas its profile takes, every canvas's statuses read together.
+//! canvas its profile takes, every canvas's statuses read together, with
+//! an encode of its own when it asks for one (ADR-0321).
 //! Without them, or on a build that composes one canvas, everything runs
 //! on the program as before.
 //!
@@ -64,12 +65,16 @@ pub fn canvases(
     program: &super::Program,
     preferences: Arc<dyn PreferencesStore>,
 ) -> Option<Arc<Canvases>> {
-    let pipelines = Arc::new(pipelines_beside(
+    let pipelines = pipelines_beside(
         preferences,
         Arc::clone(&program.windows),
         Arc::clone(&program.outputs),
         super::windows::canvases::launchers_beside(Arc::clone(&program.windows)),
-    ));
+    )
+    .with_stream_launchers(super::windows::stream_launchers(Arc::clone(
+        &program.windows,
+    )));
+    let pipelines = Arc::new(pipelines);
     Some(Arc::new(Canvases {
         outputs: Arc::clone(&pipelines) as Arc<dyn CanvasOutputs>,
         recording: pipelines,

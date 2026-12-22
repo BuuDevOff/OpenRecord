@@ -18,6 +18,7 @@ use crate::views::settings::{SettingsCategory, SettingsView};
 fn path(whole: bool) -> ProgramFacts {
     ProgramFacts {
         draws_canvases: whole,
+        encodes_small: false,
         shares_encoder: whole,
     }
 }
@@ -151,6 +152,16 @@ fn each_path_has_its_own_sentences() {
     let said = |facts| text(canvases_used(facts), Language::English);
     assert!(said(Some(path(true))).contains("draw these canvases"));
     assert!(said(Some(path(false))).contains("do not draw these canvases"));
+    // The software encoder draws them too, smaller.
+    let small = ProgramFacts {
+        encodes_small: true,
+        shares_encoder: false,
+        ..path(true)
+    };
+    assert_eq!(recorded_picture(Some(small)), Key::RecordingFactScene);
+    for language in Language::ALL {
+        assert!(text(canvases_used(Some(small)), language).contains("640"));
+    }
     assert_eq!(encoder_shared(None), None);
     assert_eq!(encoder_shared(Some(path(true))), Some(Key::StatusShared));
     assert_eq!(encoder_shared(Some(path(false))), Some(Key::StatusSeparate));

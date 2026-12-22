@@ -146,13 +146,12 @@ impl VideoPath {
         }
     }
 
-    /// What the program captures when it composes the active scene
-    /// (ADR-0061 section 14), in one sentence for the user.
+    /// How the encoder is named to the user.
     #[must_use]
-    pub const fn scene_setup(self) -> &'static str {
+    pub const fn encoder_name(self) -> &'static str {
         match self {
-            Self::NvencH264 => "The active scene, 1920×1080 at 30 fps, H.264 (NVENC).",
-            Self::SoftwareAv1 => "The active scene, 640×360 at 30 fps, AV1 (software).",
+            Self::NvencH264 => "H.264 (NVENC)",
+            Self::SoftwareAv1 => "AV1 (software)",
         }
     }
 
@@ -181,6 +180,46 @@ impl VideoPath {
         match self {
             Self::NvencH264 => PixelFormat::Nv12,
             Self::SoftwareAv1 => PixelFormat::I420,
+        }
+    }
+
+    /// The size a scene canvas of `width` × `height` is encoded at: its
+    /// own with NVENC; with rav1e, which keeps real time at about
+    /// 640×360, the canvas's shape within as many pixels (a 9:16 canvas is
+    /// encoded at 360×640), its sides even (ADR-0321).
+    #[must_use]
+    pub fn encoded_size(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let (most_wide, most_high) = self.size();
+        let budget = f64::from(most_wide) * f64::from(most_high);
+        let pixels = f64::from(width) * f64::from(height);
+        if self == Self::NvencH264 || pixels <= budget {
+            return (width, height);
+        }
+        let scale = (budget / pixels).sqrt();
+        // Rounded sides of at most the canvas's: no value is cut.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let even = |side: u32| ((f64::from(side) * scale / 2.0).round().max(8.0) as u32) * 2;
+        (even(width), even(height))
+    }
+
+    /// The rate a scene canvas of `rate` is composed and encoded at: its
+    /// own with NVENC; with rav1e, one frame of every few so that at most
+    /// [`FRAME_RATE`] are encoded.
+    #[must_use]
+    pub fn encoded_rate(self, rate: FrameRate) -> FrameRate {
+        if self == Self::NvencH264 || !rate.is_valid() || !rate.exceeds(FRAME_RATE) {
+            return rate;
+        }
+        let most = u64::from(FRAME_RATE.num) * u64::from(rate.den);
+        let every = (u64::from(rate.num) * u64::from(FRAME_RATE.den)).div_ceil(most);
+        let den = u32::try_from(u64::from(rate.den) * every).unwrap_or(u32::MAX);
+        let (mut common, mut rest) = (rate.num, den);
+        while rest != 0 {
+            (common, rest) = (rest, common % rest);
+        }
+        FrameRate {
+            num: rate.num / common,
+            den: den / common,
         }
     }
 
@@ -557,6 +596,32 @@ mod tests {
         assert_eq!(backend.as_str(), RAV1E_BACKEND_ID);
         assert_eq!(rav1e.codec, VideoCodec::Av1);
         assert_eq!(rav1e.input_pixel_format, PixelFormat::I420);
+    }
+
+    #[test]
+    fn the_software_path_encodes_a_canvas_small_and_slow_enough_in_its_own_shape() {
+        let software = VideoPath::SoftwareAv1;
+        for (canvas, encoded) in [
+            ((1920, 1080), (640, 360)),
+            ((1080, 1920), (360, 640)),
+            ((3840, 2160), (640, 360)),
+            ((1080, 1080), (480, 480)),
+            ((320, 180), (320, 180)),
+        ] {
+            assert_eq!(software.encoded_size(canvas), encoded, "{canvas:?}");
+            assert_eq!(VideoPath::NvencH264.encoded_size(canvas), canvas);
+        }
+        let rate = |num, den| FrameRate { num, den };
+        for (canvas, encoded) in [
+            (rate(60, 1), rate(30, 1)),
+            (rate(60_000, 1_001), rate(30_000, 1_001)),
+            (rate(144, 1), rate(144, 5)),
+            (rate(30, 1), rate(30, 1)),
+            (rate(24, 1), rate(24, 1)),
+        ] {
+            assert_eq!(software.encoded_rate(canvas), encoded, "{canvas:?}");
+            assert_eq!(VideoPath::NvencH264.encoded_rate(canvas), canvas);
+        }
     }
 
     #[test]

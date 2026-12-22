@@ -120,9 +120,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "Sous Windows avec un encodeur NVIDIA, l’enregistrement capture la scène à \
-         l’antenne dès qu’elle contient une source\u{a0}; sinon, il capture l’écran \
-         principal.",
+        "Sous Windows, l’enregistrement capture la scène à l’antenne dès qu’elle \
+         contient une source\u{a0}; sinon, il capture l’écran principal.",
     ),
     (
         Key::RecordingFactScene,

@@ -28,9 +28,10 @@ pub(super) fn recorded_picture(facts: Option<ProgramFacts>) -> Key {
 
 /// What Record and Go Live do with the canvases, for the Video page.
 pub(super) fn canvases_used(facts: Option<ProgramFacts>) -> Key {
-    match facts.map(|facts| facts.draws_canvases) {
-        Some(true) => Key::VideoCanvasesDrawn,
-        Some(false) => Key::VideoCanvasesNotDrawn,
+    match facts {
+        Some(facts) if !facts.draws_canvases => Key::VideoCanvasesNotDrawn,
+        Some(facts) if facts.encodes_small => Key::VideoCanvasesDrawnSmall,
+        Some(_) => Key::VideoCanvasesDrawn,
         None => Key::VideoUsedAtStart,
     }
 }

@@ -36,7 +36,10 @@ fn without_a_store_the_path_keeps_its_own_canvas_and_plan() {
     assert_eq!(shape.canvas, NVENC.canvas());
     assert_eq!(shape.frame_rate, FRAME_RATE);
     // Its sentence and its plan are the ones the program always had.
-    assert_eq!(shape.setup(NVENC), NVENC.scene_setup());
+    assert_eq!(
+        shape.setup(NVENC),
+        "The active scene, 1920×1080 at 30 fps, H.264 (NVENC)."
+    );
     for rate in [
         ProgramRate::Recording,
         ProgramRate::Stream {
@@ -110,6 +113,30 @@ fn the_first_enabled_canvas_of_the_saved_set_is_composed() {
     assert_eq!(plan.capture.frame_rate, ntsc);
     // 2 s at 29.97 fps, rounded up: 59.94 frames.
     assert_eq!(plan.encoder.gop.keyframe_interval_frames, 60);
+}
+
+#[test]
+fn the_software_path_composes_the_canvas_whole_and_encodes_it_small() {
+    let software = VideoPath::SoftwareAv1;
+    let store = InMemoryPreferencesStore::default();
+    // The standard PC canvas, whether a set can be read or not.
+    for shape in [
+        SceneShape::read(software, Some(&store)),
+        SceneShape::read(software, None),
+    ] {
+        assert_eq!((shape.canvas.width, shape.canvas.height), (1920, 1080));
+        assert_eq!(
+            shape.setup(software),
+            "The active scene, 640×360 at 30 fps, AV1 (software)."
+        );
+        let plan = shape.apply(program_plan(software, ProgramRate::Recording, source()));
+        assert_eq!(plan.capture.frame_rate, FrameRate::FPS_30);
+        assert_eq!(plan.encoder.frame_rate, FrameRate::FPS_30);
+        assert_eq!((plan.encoder.width, plan.encoder.height), (640, 360));
+        // Composed by Direct3D 11, which draws NV12.
+        assert_eq!(plan.encoder.input_pixel_format, PixelFormat::Nv12);
+        assert_eq!(plan.encoder.gop.keyframe_interval_frames, KEYFRAME_INTERVAL);
+    }
 }
 
 #[test]

@@ -174,6 +174,7 @@ fn a_display_captured_on_the_canvas_device_is_drawn_in_the_program() {
             color_space: ColorSpace::BT709_SDR,
         },
         frame_rate: FrameRate::FPS_30,
+        encoded: SIZE,
     };
     let capture = Arc::new(WhiteDisplay {
         device: Arc::clone(&device),

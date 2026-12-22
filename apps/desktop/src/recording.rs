@@ -1,10 +1,10 @@
 //! What the Record and Go Live controls capture, and where the files go
 //! (ADR-0027, ADR-0072, ADR-0074).
 //!
-//! - On Windows, [`program`] captures the primary display: NVENC H.264 at
-//!   1920×1080 when an NVIDIA GPU offers it, rav1e AV1 at 640×360
-//!   otherwise, 30 fps. Record writes it with the tracks the audio
-//!   routing records in AAC next to it into a fragmented MP4 with its
+//! - On Windows, [`program`] composes the scene on air, or captures the
+//!   primary display until it holds a source: NVENC H.264 when an NVIDIA
+//!   GPU offers it, rav1e AV1 made smaller otherwise (ADR-0321). Record
+//!   writes it with the tracks the audio routing records in AAC next to it into a fragmented MP4 with its
 //!   recovery journal; without sound the recording still starts and says
 //!   why. Go Live captures and encodes it on the program pipeline
 //!   ([`program`]) and sends the packets, with the routed sound, to every
@@ -188,7 +188,8 @@ pub fn launcher(
     let own = Arc::new(
         launch::AvLauncher::new(
             windows::WgcVideo::new(windows::EncoderChoice::Auto)
-                .with_output_settings(program.windows.preferences()),
+                .with_output_settings(program.windows.preferences())
+                .recording_scene_of(Arc::clone(&program.windows)),
             Some(sound),
             clock,
         )
@@ -265,10 +266,11 @@ pub struct Program {
     windows: Arc<windows::WindowsProgram>,
 }
 
-/// The program of this system: with NVENC, the active scene of `scenes`
-/// composed on the GPU (ADR-0061 section 14) at the first enabled canvas
-/// of Settings > Video, kept in `preferences` and read at each start
-/// (ADR-0130); otherwise the primary display. With `followed`, the
+/// The program of this system: the active scene of `scenes` composed on
+/// the GPU (ADR-0061 section 14) at the first enabled canvas of Settings >
+/// Video, kept in `preferences` and read at each start (ADR-0130), and
+/// made smaller for the software encoder without NVENC (ADR-0321); the
+/// primary display until a scene holds an item. With `followed`, the
 /// scene composed is that studio canvas's Program, its stinger played
 /// over its stinger transitions (ADR-0141), instead of the active scene.
 /// A source asked for through the Reconnect of `links` is opened again

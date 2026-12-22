@@ -1,16 +1,13 @@
 //! The Stream section of the destination form (TASK.md 9.4b, ADR-0178):
-//! the canvas a destination takes, its video codec and its bitrate.
-//!
-//! A profile also keeps a frame rate and an audio bitrate and layout, but
-//! Go Live applies none of them: every destination of a canvas gets that
-//! canvas's frames and the routed audio, encoded once. The form offers no
-//! choice that would change nothing (ADR-0292), and saving it drops the
-//! ones an older build saved.
+//! the canvas a destination takes, its video codec, bitrate and frame
+//! rate, and its audio. Go Live applies each of them: a destination that
+//! asks for what its canvas's encoder does not make gets an encoder of its
+//! own (ADR-0321).
 //!
 //! Every choice starts automatic. The choices offered are the ones the
-//! platform catalog allows (H.264 only outside a custom server), and the
-//! form checks
-//! the whole profile against the canvas set as the destination service
+//! platform catalog allows (H.264 only outside a custom server, frame
+//! rates up to the platform's documented maximum) and the audio encoder
+//! makes, and the form checks the whole profile against the canvas set as the destination service
 //! does before saving, so a refusal is said under the section. The
 //! service checks it again, with the encoders of this computer, when the
 //! form is saved.
@@ -19,11 +16,12 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, Context, Div, Entity, SharedString};
 use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
+use openrecord_domain::audio_routing::{AudioCodecChoice, ChannelLayout};
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::platform::PlatformInfo;
 use openrecord_domain::stream::profile::{
-    automatic_canvas, platform_takes_codec, AudioProfile, CanvasChoice, DestinationProfile,
-    ProfileNote, ResolvedProfile, StreamCodec,
+    automatic_canvas, platform_takes_codec, AudioChannels, AudioProfile, CanvasChoice,
+    DestinationProfile, ResolvedProfile, StreamCodec,
 };
 
 use crate::components::{field, segmented, FieldMessage, OnChange, TextInput};
@@ -33,6 +31,9 @@ use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
 
 use super::Flow;
+
+/// Whole frame rates offered, before the platform's maximum cuts them.
+pub(in crate::views::settings) const FRAME_RATES: [u32; 6] = [24, 25, 30, 48, 50, 60];
 
 /// Longest text the video bitrate field takes, in bytes.
 pub(in crate::views::settings) const VIDEO_KBPS_FIELD_BYTES: usize = 12;
@@ -55,11 +56,7 @@ impl StreamChoices {
     /// The section for the `saved` profile, before the canvases are read.
     pub fn new(saved: DestinationProfile) -> Self {
         Self {
-            profile: DestinationProfile {
-                frame_rate: None,
-                audio: AudioProfile::default(),
-                ..saved
-            },
+            profile: saved,
             saved,
             canvases: None,
             error: None,
@@ -125,18 +122,44 @@ impl StreamChoices {
         options
     }
 
+    /// The frame rate choices on `platform`: automatic, then the rates of
+    /// [`FRAME_RATES`] up to its documented maximum, and a saved rate
+    /// that is not among them.
+    pub fn frame_rate_options(&self, platform: &PlatformInfo) -> Vec<Option<u32>> {
+        let max = platform.limits.map_or(u32::MAX, |limits| limits.max_fps);
+        let mut options: Vec<Option<u32>> = vec![None];
+        options.extend(FRAME_RATES.into_iter().filter(|fps| *fps <= max).map(Some));
+        if !options.contains(&self.profile.frame_rate) {
+            options.push(self.profile.frame_rate);
+        }
+        options
+    }
+
+    /// The audio bitrates the encoder makes, and a saved one that is not
+    /// among them.
+    pub fn audio_bitrate_options(&self) -> Vec<u32> {
+        let mut options = AudioCodecChoice::AacLc
+            .bitrates_kbps(ChannelLayout::Stereo)
+            .to_vec();
+        if !options.contains(&self.profile.audio.bitrate_kbps) {
+            options.push(self.profile.audio.bitrate_kbps);
+        }
+        options
+    }
+
     /// The help under the bitrate field on `platform`.
     pub fn video_kbps_help(platform: &PlatformInfo) -> String {
-        match platform.limits {
+        let empty = match platform.limits {
             Some(limits) => format!(
-                "kbit/s. Empty uses {}'s documented maximum, {} kbit/s. Destinations on one \
-                 canvas share its encoder, at the lowest bitrate among them.",
+                "Empty uses {}'s documented maximum, {} kbit/s, or less",
                 platform.name, limits.max_video_kbps
             ),
-            None => "kbit/s. Empty lets Open Record choose. Destinations on one canvas \
-                     share its encoder, at the lowest bitrate among them."
-                .to_owned(),
-        }
+            None => "Empty lets Open Record choose".to_owned(),
+        };
+        format!(
+            "kbit/s. {empty}: destinations on one canvas share its encoder, at the lowest \
+             bitrate they all take. A choice made here can cost this computer one more encoder."
+        )
     }
 
     /// Check the section with `video_kbps` as typed, against `platform`
@@ -197,8 +220,8 @@ pub(in crate::views::settings) fn sentence(text: &str) -> String {
 }
 
 /// What a resolved profile streams, in one line, on the video path of
-/// `facts`: the canvas at its own rate, or the primary display where the
-/// canvases are not drawn.
+/// `facts`: the canvas at the rate streamed, made smaller for the software
+/// encoder, or the primary display where the canvases are not drawn.
 pub(in crate::views::settings) fn summary(
     resolved: &ResolvedProfile,
     canvas: &str,
@@ -217,28 +240,36 @@ pub(in crate::views::settings) fn summary(
              computer does not draw the canvases."
         );
     }
+    // The default is the sound as the routing encodes it.
+    let audio = if resolved.audio == AudioProfile::default() {
+        "the routed sound".to_owned()
+    } else {
+        format!(
+            "sound at {} kbit/s in {}",
+            resolved.audio.bitrate_kbps,
+            resolved.audio.channels.name().to_lowercase()
+        )
+    };
+    if facts.is_some_and(|facts| facts.encodes_small) {
+        return format!(
+            "Streams {canvas} made smaller by the software encoder of this computer (640x360 for \
+             a 1920x1080 canvas, 30 fps at most), {video} in {codec}, {audio}."
+        );
+    }
     let size = resolved.canvas_settings.size;
-    let rate = resolved.canvas_settings.frame_rate;
+    let rate = resolved.frame_rate;
     let fps = if rate.den == 1 {
         rate.num.to_string()
     } else {
         format!("{:.2}", f64::from(rate.num) / f64::from(rate.den))
     };
     let mut line = format!(
-        "Streams {canvas} at {}x{}, {fps} fps, {video} in {codec}.",
+        "Streams {canvas} at {}x{}, {fps} fps, {video} in {codec}, {audio}.",
         size.width, size.height,
     );
     for note in &resolved.notes {
-        let said = match note {
-            // The canvas is streamed at its own rate, never a lower one.
-            ProfileNote::FrameRateLowered { platform, fps: max } => format!(
-                "{platform} takes at most {max} frames per second: lower the canvas's rate in \
-                 Settings > Video."
-            ),
-            note => sentence(&note.to_string()),
-        };
         line.push(' ');
-        line.push_str(&said);
+        line.push_str(&sentence(&note.to_string()));
     }
     line
 }
@@ -291,6 +322,43 @@ impl SettingsView {
             palette,
             cx,
         );
+        let rates = stream.frame_rate_options(&platform);
+        let labels = rates
+            .iter()
+            .map(|fps| fps.map_or_else(|| "Automatic".to_owned(), |fps| fps.to_string()))
+            .collect();
+        let rate = self.choice_field(
+            ("stream-frame-rate", "Frame rate"),
+            rates,
+            labels,
+            profile.frame_rate,
+            |profile, fps| profile.frame_rate = fps,
+            palette,
+            cx,
+        );
+        let bitrates = stream.audio_bitrate_options();
+        let labels = bitrates.iter().map(ToString::to_string).collect();
+        let audio = self.choice_field(
+            ("stream-audio-bitrate", "Audio bitrate (kbit/s)"),
+            bitrates,
+            labels,
+            profile.audio.bitrate_kbps,
+            |profile, kbps| profile.audio.bitrate_kbps = kbps,
+            palette,
+            cx,
+        );
+        let channels = self.choice_field(
+            ("stream-audio-channels", "Audio channels"),
+            AudioChannels::ALL.to_vec(),
+            AudioChannels::ALL
+                .iter()
+                .map(|channels| channels.name().to_owned())
+                .collect(),
+            profile.audio.channels,
+            |profile, channels| profile.audio.channels = channels,
+            palette,
+            cx,
+        );
         let section = div()
             .id("stream-profile")
             .flex()
@@ -309,7 +377,10 @@ impl SettingsView {
                 video_kbps,
                 FieldMessage::Help(StreamChoices::video_kbps_help(&platform).into()),
                 palette,
-            ));
+            ))
+            .child(rate)
+            .child(audio)
+            .child(channels);
         let facts = program_facts::current(cx);
         div().child(section.child(outcome(
             &stream, &platform, &text, attempted, facts, palette,

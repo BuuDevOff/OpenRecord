@@ -8,15 +8,16 @@ use super::super::plan::VideoPath;
 use super::WindowsProgram;
 
 impl VideoPath {
-    /// NVENC composes the canvases and serves Record and Go Live with one
-    /// encoder, whose rate switches while it runs; the software path
-    /// captures the primary display, each on its own (ADR-0090,
-    /// ADR-0262).
+    /// Both paths compose the canvases (ADR-0321). NVENC serves Record and
+    /// Go Live with one encoder, whose rate switches while it runs; the
+    /// software encoder takes the canvases small, one for each output
+    /// (ADR-0090, ADR-0262).
     #[must_use]
     pub const fn program_facts(self) -> ProgramFacts {
         let nvenc = matches!(self, Self::NvencH264);
         ProgramFacts {
-            draws_canvases: nvenc,
+            draws_canvases: true,
+            encodes_small: !nvenc,
             shares_encoder: nvenc,
         }
     }
@@ -50,8 +51,15 @@ mod tests {
                 "{path:?}"
             );
         }
-        assert!(VideoPath::NvencH264.program_facts().draws_canvases);
-        assert!(!VideoPath::SoftwareAv1.program_facts().draws_canvases);
+        for (path, canvas) in [
+            (VideoPath::NvencH264, (1920, 1080)),
+            (VideoPath::SoftwareAv1, (640, 360)),
+        ] {
+            let facts = path.program_facts();
+            assert!(facts.draws_canvases);
+            assert_eq!(path.encoded_size((1920, 1080)), canvas);
+            assert_eq!(facts.encodes_small, canvas != (1920, 1080));
+        }
     }
 
     #[test]

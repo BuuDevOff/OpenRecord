@@ -88,15 +88,19 @@ fn only_the_codecs_the_platform_takes_are_offered() {
         .contains(&Some(StreamCodec::Av1)));
 }
 
-/// Go Live streams a canvas at its own rate with the routed audio, so a
-/// rate or an audio an older build saved is not kept as if it applied.
 #[test]
-fn what_go_live_does_not_apply_is_dropped_from_the_form() {
-    use openrecord_domain::stream::profile::AudioChannels;
-
+fn the_rates_the_platform_takes_and_the_audio_the_encoder_makes_are_offered() {
+    let choices = loaded();
+    // LinkedIn documents 30 fps at most.
+    assert_eq!(
+        choices.frame_rate_options(platform("linkedin")),
+        [None, Some(24), Some(25), Some(30)]
+    );
+    assert_eq!(choices.frame_rate_options(&CUSTOM).len(), 7);
+    assert_eq!(choices.audio_bitrate_options(), [96, 128, 160, 192]);
+    // A saved choice that is not offered any more stays, as it was chosen.
     let saved = DestinationProfile {
-        video_kbps: Some(4500),
-        frame_rate: Some(24),
+        frame_rate: Some(60),
         audio: AudioProfile {
             bitrate_kbps: 64,
             channels: AudioChannels::Mono,
@@ -104,14 +108,11 @@ fn what_go_live_does_not_apply_is_dropped_from_the_form() {
         ..DestinationProfile::default()
     };
     let choices = StreamChoices::new(saved);
-    assert_eq!(choices.saved, saved);
-    assert_eq!(
-        choices.profile,
-        DestinationProfile {
-            video_kbps: Some(4500),
-            ..DestinationProfile::default()
-        }
-    );
+    assert_eq!((choices.profile, choices.saved), (saved, saved));
+    assert!(choices
+        .frame_rate_options(platform("linkedin"))
+        .contains(&Some(60)));
+    assert_eq!(choices.audio_bitrate_options(), [96, 128, 160, 192, 64]);
 }
 
 #[test]
@@ -188,13 +189,14 @@ fn the_summary_says_what_is_streamed_and_what_the_catalog_does_not_document() {
     let resolved = resolved.unwrap();
     assert_eq!(
         summary(&resolved, "PC", None),
-        "Streams PC at 1920x1080, 60 fps, at most 6000 kbit/s in the program's codec. LinkedIn \
-         takes at most 30 frames per second: lower the canvas's rate in Settings > Video."
+        "Streams PC at 1920x1080, 30 fps, at most 6000 kbit/s in the program's codec, the routed \
+         sound. LinkedIn takes at most 30 frames per second, so 30 are streamed."
     );
     // Without NVENC no canvas is drawn, and the line says so.
     let path = |whole| {
         Some(ProgramFacts {
             draws_canvases: whole,
+            encodes_small: false,
             shares_encoder: whole,
         })
     };
@@ -207,12 +209,25 @@ fn the_summary_says_what_is_streamed_and_what_the_catalog_does_not_document() {
         summary(&resolved, "PC", path(true)),
         summary(&resolved, "PC", None)
     );
+    let small = path(true).map(|facts| ProgramFacts {
+        encodes_small: true,
+        ..facts
+    });
+    assert_eq!(
+        summary(&resolved, "PC", small),
+        "Streams PC made smaller by the software encoder of this computer (640x360 for a \
+         1920x1080 canvas, 30 fps at most), at most 6000 kbit/s in the program's codec, the routed \
+         sound."
+    );
     choices.profile.canvas = CanvasChoice::Canvas(CanvasId::from_raw(2));
     choices.profile.codec = Some(StreamCodec::H264);
+    choices.profile.frame_rate = Some(24);
+    choices.profile.audio.channels = AudioChannels::Mono;
     let (_, resolved) = choices.check(&CUSTOM, "3000").unwrap();
     assert_eq!(
         summary(&resolved.unwrap(), "Mobile", None),
-        "Streams Mobile at 1080x1920, 60 fps, at most 3000 kbit/s in H.264."
+        "Streams Mobile at 1080x1920, 24 fps, at most 3000 kbit/s in H.264, sound at 160 kbit/s \
+         in mono."
     );
 }
 

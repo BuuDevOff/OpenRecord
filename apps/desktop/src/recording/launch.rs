@@ -31,6 +31,7 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
     RecordingContainer, RecordingLauncher, SplitRequest, ONLY_FRAGMENTED_MP4, ONLY_PC_CANVAS,
 };
+use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{
     PartFiles, Recording, RecordingError, RecordingOutput, RecordingPlan, RecordingReport,
@@ -72,6 +73,9 @@ pub struct VideoParts {
     pub encoding: Box<dyn EncodingPort>,
     /// Draws captured frames on the encoder's canvas.
     pub converter: Box<dyn FrameConverter>,
+    /// The scene canvas captured, which says what it does not draw;
+    /// `None` when a display is recorded.
+    pub canvas: Option<Arc<ProgramCanvas>>,
 }
 
 /// The picture half of a launcher.
@@ -186,6 +190,10 @@ pub(super) fn create_part(
     Ok(output)
 }
 
+/// What an attempt started: the recording, and the scene canvas it
+/// records when it records one.
+type Started = (Recording, Option<Arc<ProgramCanvas>>);
+
 /// Why one attempt did not start.
 enum Attempt {
     /// Before the pipeline: the file, the canvas or the source.
@@ -286,7 +294,7 @@ impl<V: VideoSide> AvLauncher<V> {
         container: RecordingContainer,
         audio: Option<RecordingAudio>,
         split: Option<&SplitRequest>,
-    ) -> Result<Recording, Attempt> {
+    ) -> Result<Started, Attempt> {
         let mut parts = self
             .video
             .open(&self.clock, session)
@@ -303,6 +311,7 @@ impl<V: VideoSide> AvLauncher<V> {
             ))));
         }
         parts.plan.container = container.container();
+        let canvas = parts.canvas.take();
         let mut created = Created::default();
         let output = create_output_in(path, session, container.journaled(), &mut created)
             .map_err(Attempt::Launch)?;
@@ -339,7 +348,7 @@ impl<V: VideoSide> AvLauncher<V> {
         };
         let recording = started.map_err(Attempt::Pipeline)?;
         created.keep();
-        Ok(recording)
+        Ok((recording, canvas))
     }
 
     /// How recording `session`, whose first file is `path`, moves on to
@@ -410,8 +419,8 @@ impl<V: VideoSide> AvLauncher<V> {
             }
         };
         let tracks = audio.as_ref().map_or(0, |audio| audio.plan.tracks.len());
-        let recording = match self.attempt(path, session, container, audio, split) {
-            Ok(recording) => recording,
+        let (recording, canvas) = match self.attempt(path, session, container, audio, split) {
+            Ok(started) => started,
             Err(Attempt::Launch(error)) => return Err(error),
             Err(Attempt::Pipeline(error)) if tracks == 0 => {
                 log_start_failure(&error, false);
@@ -424,7 +433,7 @@ impl<V: VideoSide> AvLauncher<V> {
                 log_start_failure(&error, true);
                 note = Some(NoSound::TracksFailed);
                 match self.attempt(path, session, container, None, split) {
-                    Ok(recording) => recording,
+                    Ok(started) => started,
                     Err(Attempt::Launch(error)) => return Err(error),
                     Err(Attempt::Pipeline(error)) => {
                         log_start_failure(&error, false);
@@ -445,6 +454,7 @@ impl<V: VideoSide> AvLauncher<V> {
             path: path.to_owned(),
             video: self.video.name(),
             note,
+            canvas,
             recording,
             #[cfg(test)]
             audio_reports: self.audio_reports.clone(),
@@ -518,6 +528,8 @@ struct LiveRecording {
     video: &'static str,
     /// Why it has no sound.
     note: Option<NoSound>,
+    /// The scene canvas it records, if it records one.
+    canvas: Option<Arc<ProgramCanvas>>,
     recording: Recording,
     #[cfg(test)]
     audio_reports: Option<std::sync::mpsc::Sender<AudioRecordingReport>>,
@@ -529,7 +541,11 @@ impl LaunchedRecording for LiveRecording {
     }
 
     fn note(&self) -> Option<String> {
-        self.note.map(|reason| reason.sentence().to_owned())
+        // A black picture matters more than missing sound.
+        self.canvas
+            .as_deref()
+            .and_then(super::windows::picture_note)
+            .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
     }
 
     fn is_paused(&self) -> bool {

@@ -917,6 +917,7 @@ keys! {
     VideoReading = "settings.video.reading",
     /// Record and Go Live draw the canvases, on this computer.
     VideoCanvasesDrawn = "settings.video.canvases_drawn",
+    VideoCanvasesDrawnSmall = "settings.video.canvases_drawn_small",
     /// They do not, on this computer.
     VideoCanvasesNotDrawn = "settings.video.canvases_not_drawn",
     /// Whether they do, while this computer's encoder is not known.
@@ -984,11 +985,11 @@ keys! {
     SystemNoticeRemuxFailed = "notifications.system.remux_failed",
     /// Its body.
     SystemNoticeRemuxFailedBody = "notifications.system.remux_failed_body",
-    /// What the system shows of a live channel that dropped.
     /// What the system shows of a title not set at Go Live.
     SystemNoticeTitleNotSet = "notifications.system.title_not_set",
     /// Its body.
     SystemNoticeTitleNotSetBody = "notifications.system.title_not_set_body",
+    /// What the system shows of a live channel that dropped.
     SystemNoticeChannelDropped = "notifications.system.channel_dropped",
     /// Its body.
     SystemNoticeChannelDroppedBody = "notifications.system.channel_dropped_body",

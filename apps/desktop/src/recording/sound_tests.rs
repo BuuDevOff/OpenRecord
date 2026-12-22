@@ -87,6 +87,9 @@ const RECORD_FOR: Duration = Duration::from_secs(3);
 /// Classic MP4 and MOV recordings finished in place (ADR-0264).
 mod finish;
 
+/// Go Live on the app's own pipelines to a server on loopback, with sound.
+mod live;
+
 // ---------------------------------------------------------------------------
 // Synthetic devices
 // ---------------------------------------------------------------------------
@@ -412,6 +415,7 @@ impl VideoSide for PatternVideo {
             converter: Box::new(CpuConverter::new(canvas).map_err(|error| {
                 LaunchError::Failed(format!("the test canvas failed: {error}"))
             })?),
+            canvas: None,
         })
     }
 }

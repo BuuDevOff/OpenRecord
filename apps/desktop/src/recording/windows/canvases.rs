@@ -3,7 +3,7 @@
 //!
 //! The program composes the first enabled canvas of the set. Each other
 //! enabled canvas gets a [`WindowsProgram`] of its own made *beside* it
-//! ([`launchers_beside`]): the same NVIDIA device, so its sources are
+//! ([`launchers_beside`]): the same device, so its sources are
 //! captured, composed and encoded where the program's are, the same scene
 //! source and audio engine, the canvas's own size, frame rate and colour,
 //! and the Program studio mode puts on air on the studio canvas of its
@@ -17,9 +17,8 @@
 //! a source both canvases show is captured once, at the rate of the
 //! fastest enabled canvas.
 //!
-//! Without NVENC the program captures the primary display and composes no
-//! scene: no canvas is made beside it, so the destinations and recordings
-//! of other canvases stay on the program, as before.
+//! Without NVENC the canvases are composed the same way, each encoded by
+//! a rav1e of its own at the size that encoder keeps up with (ADR-0321).
 //!
 //! Nothing here probes the hardware or opens anything when it is built:
 //! the program is probed at the first start that asks for a canvas.
@@ -116,10 +115,10 @@ impl WindowsProgram {
 
     /// A program composing `canvas` beside this one, following the
     /// Program this one follows on the studio canvas of `canvas`'s mode;
-    /// `None` when this program composes no scene (no NVENC). Probes the
-    /// hardware once, as a start does.
-    fn beside(&self, canvas: &ConfiguredCanvas) -> Option<Self> {
-        if self.prepared().path != VideoPath::NvencH264 {
+    /// `None` when this computer composes no scene. Probes the hardware
+    /// once, as a start does.
+    pub(super) fn beside(&self, canvas: &ConfiguredCanvas) -> Option<Self> {
+        if !self.prepared().composes() {
             return None;
         }
         let mut beside = Self::new(self.choice, self.sound.clone(), Arc::clone(&self.clock));
@@ -175,10 +174,24 @@ impl WindowsProgram {
     /// [`NO_SCENE_BESIDE`] for a canvas beside the program with no scene
     /// on air on it.
     pub(super) fn refuses_display(&self, prepared: &Prepared) -> Result<(), String> {
-        if self.canvas_id.is_some() && self.scene_in_use(prepared).is_none() {
+        let Some(id) = self.canvas_id else {
+            return Ok(());
+        };
+        // A stream of the program's own canvas shows what the program
+        // does (ADR-0321).
+        let own = self.encode.is_some() && self.is_primary(id);
+        if !own && self.scene_in_use(prepared).is_none() {
             return Err(NO_SCENE_BESIDE.to_owned());
         }
         Ok(())
+    }
+
+    /// Whether canvas `id` is the one the program composes: the first
+    /// enabled canvas of the set kept in its preferences.
+    fn is_primary(&self, id: CanvasId) -> bool {
+        saved_set(self.canvases.as_deref())
+            .and_then(|set| set.enabled().next().map(ConfiguredCanvas::id))
+            == Some(id)
     }
 }
 
@@ -202,12 +215,16 @@ impl SceneShape {
 /// the standard set when none is saved; `None` when it is gone, turned
 /// off or cannot be read.
 fn settings_of(preferences: Option<&dyn PreferencesStore>, id: CanvasId) -> Option<CanvasSettings> {
-    let set = preferences?
-        .canvas_set()
-        .ok()?
-        .unwrap_or_else(CanvasSet::standard);
+    let set = saved_set(preferences)?;
     let canvas = set.get(id).filter(|canvas| canvas.enabled())?;
     Some(canvas.settings())
+}
+
+/// The set kept in `preferences`, the standard one when none is saved;
+/// `None` without a store or when it cannot be read.
+fn saved_set(preferences: Option<&dyn PreferencesStore>) -> Option<CanvasSet> {
+    let set = preferences?.canvas_set().ok()?;
+    Some(set.unwrap_or_else(CanvasSet::standard))
 }
 
 /// Makes, for each canvas other than the primary one, a program beside

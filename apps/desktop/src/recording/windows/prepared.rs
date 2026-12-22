@@ -9,11 +9,72 @@
 //! being installed), the lost one is kept, so that start fails and the
 //! next one tries again.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use tracing::warn;
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use tracing::{info, warn};
 
 use super::Prepared;
+
+/// The device the software path composes a scene on (ADR-0321): made at
+/// the first start that composes one, never by a probe or a status.
+#[derive(Debug, Clone)]
+pub(super) struct SceneDevice {
+    /// The adapter asked for; WARP when it makes no device.
+    adapter: AdapterPreference,
+    made: OnceLock<Option<Arc<D3d11Device>>>,
+}
+
+impl Default for SceneDevice {
+    fn default() -> Self {
+        Self::on(AdapterPreference::Default)
+    }
+}
+
+impl SceneDevice {
+    /// A device on `adapter`, not made yet.
+    pub(super) const fn on(adapter: AdapterPreference) -> Self {
+        Self {
+            adapter,
+            made: OnceLock::new(),
+        }
+    }
+
+    /// `device`, made already.
+    pub(super) fn holding(device: Arc<D3d11Device>) -> Self {
+        Self {
+            adapter: AdapterPreference::Default,
+            made: OnceLock::from(Some(device)),
+        }
+    }
+
+    /// The device, made the first time; `None` when Direct3D 11 makes
+    /// none here, the software rasterizer included.
+    pub(super) fn get(&self) -> Option<&Arc<D3d11Device>> {
+        self.made
+            .get_or_init(|| {
+                D3d11Device::create(self.adapter)
+                    .or_else(|error| {
+                        info!(%error, "no Direct3D 11 adapter: scenes are composed by WARP");
+                        D3d11Device::create(AdapterPreference::Warp)
+                    })
+                    .inspect_err(|error| warn!(%error, "no Direct3D 11 device composes the scene"))
+                    .ok()
+            })
+            .as_ref()
+    }
+
+    /// Whether a scene is composed here, as far as is known without
+    /// making the device.
+    pub(super) fn may_compose(&self) -> bool {
+        !matches!(self.made.get(), Some(None))
+    }
+
+    /// Whether the device made was removed, hung or reset.
+    fn is_lost(&self) -> bool {
+        matches!(self.made.get(), Some(Some(device)) if device.removed_reason().is_err())
+    }
+}
 
 /// The [`Prepared`] of a launcher. Clones share it: the canvases beside
 /// the program record on the program's device.
@@ -73,7 +134,7 @@ impl PreparedSlot {
         }
         warn!("the GPU device was lost: this start makes a new one");
         let fresh = prepare();
-        if fresh.device.is_none() {
+        if kept.device.is_some() && fresh.device.is_none() {
             warn!("no GPU device can be made yet");
             return kept;
         }
@@ -87,12 +148,11 @@ fn is_lost(prepared: &Prepared) -> bool {
         .device
         .as_ref()
         .is_some_and(|device| device.removed_reason().is_err())
+        || prepared.scene_device.is_lost()
 }
 
 #[cfg(test)]
 mod tests {
-    use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
-
     use super::super::super::plan::VideoPath;
     use super::super::DisplayBackend;
     use super::*;
@@ -105,6 +165,7 @@ mod tests {
             device: Some(device),
             display: DisplayBackend::Duplication,
             nvenc: None,
+            scene_device: SceneDevice::on(AdapterPreference::Warp),
         }
     }
 
@@ -114,6 +175,7 @@ mod tests {
             device: None,
             display: DisplayBackend::Duplication,
             nvenc: None,
+            scene_device: SceneDevice::on(AdapterPreference::Warp),
         }
     }
 
@@ -128,10 +190,24 @@ mod tests {
         let first = slot.for_start(on_a_device);
         assert!(Arc::ptr_eq(&first, &slot.for_start(never)));
         assert!(Arc::ptr_eq(&first, &slot.get_or_prepare(never)));
-        // The software path has no device to lose.
+        // The software path keeps its device too, once a scene made one.
         let software = PreparedSlot::default();
         let first = software.for_start(without_a_device);
         assert!(Arc::ptr_eq(&first, &software.for_start(never)));
+        let device = Arc::clone(first.scene_device.get().expect("WARP ships with Windows"));
+        assert!(first.scene_device.may_compose());
+        let again = software.for_start(never);
+        assert!(Arc::ptr_eq(&device, again.scene_device.get().unwrap()));
+    }
+
+    #[test]
+    fn a_lost_software_scene_device_is_made_again() {
+        let slot = PreparedSlot::default();
+        let lost = slot.for_start(without_a_device);
+        let device = Arc::clone(lost.scene_device.get().unwrap());
+        let fresh = slot.usable(without_a_device, |_| true);
+        assert!(!Arc::ptr_eq(&fresh, &lost));
+        assert!(!Arc::ptr_eq(&device, fresh.scene_device.get().unwrap()));
     }
 
     /// Direct3D 11 has no call that removes a device, so the loss is told.

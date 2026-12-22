@@ -25,6 +25,7 @@ use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_muxing::Muxer;
 
 use super::super::super::plan::VideoPath;
+use super::super::prepared::SceneDevice;
 use super::super::{DisplayBackend, EncoderChoice, Prepared, SceneSource, WindowsProgram};
 use super::{launchers_beside, NO_SCENE_BESIDE};
 
@@ -77,6 +78,7 @@ fn probed_with_nvenc(program: &WindowsProgram) -> Arc<D3d11Device> {
         device: Some(Arc::clone(&device)),
         display: DisplayBackend::Duplication,
         nvenc: None,
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
     };
     program.prepared.keep(prepared);
     device
@@ -180,6 +182,7 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
         device: Some(Arc::clone(&replacement)),
         display: DisplayBackend::Duplication,
         nvenc: None,
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let prepared = beside.prepared.get().expect("shared with the program");
     assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &replacement));
@@ -220,7 +223,7 @@ fn a_canvas_beside_the_program_with_no_scene_on_air_does_not_fall_back_to_the_di
 }
 
 #[test]
-fn without_nvenc_no_canvas_is_composed_beside_the_program() {
+fn without_nvenc_a_canvas_beside_the_program_is_encoded_small() {
     let s = on_air();
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let program = program(&s, &preferences);
@@ -229,9 +232,20 @@ fn without_nvenc_no_canvas_is_composed_beside_the_program() {
         device: None,
         display: DisplayBackend::Duplication,
         nvenc: None,
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let set = CanvasSet::standard();
-    assert!(program.beside(mobile(&set)).is_none());
+    let beside = program.beside(mobile(&set)).expect("composed by Direct3D");
+    assert_eq!(
+        ProgramLauncher::setup(&beside).unwrap(),
+        "The active scene, 360×640 at 30 fps, AV1 (software)."
+    );
+    // One device composes both, made by the first start.
+    let device = |program: &WindowsProgram| {
+        let prepared = program.prepared.get().unwrap();
+        Arc::clone(prepared.composer().expect("WARP ships with Windows"))
+    };
+    assert!(Arc::ptr_eq(&device(&program), &device(&beside)));
 }
 
 #[test]
@@ -267,16 +281,21 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
     );
     assert!(program.prepared.get().is_none(), "still nothing probed");
 
-    // A software build composes the program alone.
+    // Without NVENC the canvas is made the same way, no device with it.
     program.prepared.keep(Prepared {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
         nvenc: None,
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let mobile_id = CanvasSet::standard().canvases()[1].id();
+    assert!(pipelines.outputs(mobile_id).is_ok());
+    assert_eq!(pipelines.made(), vec![mobile_id]);
     assert_eq!(
-        pipelines.outputs(mobile_id).unwrap_err(),
-        CanvasRefusal::NotComposed
+        pipelines
+            .outputs(openrecord_domain::ids::CanvasId::from_raw(9))
+            .unwrap_err(),
+        CanvasRefusal::Unknown
     );
 }

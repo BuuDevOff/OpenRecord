@@ -19,16 +19,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
-    RegionCapturePort, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
+    RegionCapturePort, VideoCaptureConfig, VideoCapturePort, VideoCaptureSourceDescriptor,
+    VideoSourceKind,
 };
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, SceneComposer};
 use openrecord_application::ports::encoding::{
-    AudioCodec, EncodingPort, RateControlMode, VideoCodec,
+    AudioCodec, EncodingPort, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
 use openrecord_application::services::encoder_settings::output::EncoderControls;
+use openrecord_application::services::multi_canvas::StreamEncode;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
 };
@@ -46,7 +48,7 @@ use openrecord_compositor::{CpuConverter, D3d11Compositor, SystemFontText};
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-use openrecord_media_core::{FrameRate, FrameStorage, MediaClock};
+use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
@@ -68,12 +70,19 @@ mod prepared;
 mod program_facts;
 #[cfg(test)]
 mod program_follow_tests;
+mod readback;
 #[cfg(test)]
 mod scene_canvas_tests;
 #[cfg(test)]
 mod scene_inputs_tests;
 #[cfg(test)]
 mod scene_shape_tests;
+mod software_scene;
+#[cfg(test)]
+pub(super) mod software_scene_tests;
+mod stream_encode;
+#[cfg(test)]
+mod stream_encode_tests;
 mod studio_canvas;
 #[cfg(test)]
 mod studio_canvas_tests;
@@ -94,9 +103,10 @@ use super::plan::{
 use crate::preview_media::devices;
 use crate::sound::{AppAudio, NoSound};
 use crate::widgets::Widgets;
-use prepared::PreparedSlot;
+use prepared::{PreparedSlot, SceneDevice};
 
 pub use output_settings::ProgramEncoder;
+pub use stream_encode::stream_launchers;
 
 /// Under Record when the active scene draws nothing.
 pub const SCENE_EMPTY: &str = "The scene shows nothing: the recording is black.";
@@ -127,6 +137,28 @@ struct Prepared {
     display: DisplayBackend,
     /// What NVENC offers on that device (ADR-0245), from its probe.
     nvenc: Option<EncoderControls>,
+    /// What composes the scenes [`VideoPath::SoftwareAv1`] encodes
+    /// (ADR-0321).
+    scene_device: SceneDevice,
+}
+
+impl Prepared {
+    /// Whether this path composes scenes; no device is made to say it.
+    fn composes(&self) -> bool {
+        match self.path {
+            VideoPath::NvencH264 => self.device.is_some(),
+            VideoPath::SoftwareAv1 => self.scene_device.may_compose(),
+        }
+    }
+
+    /// The device the scenes are composed on: the encoder's own with
+    /// NVENC, one made now otherwise.
+    fn composer(&self) -> Option<&Arc<D3d11Device>> {
+        match self.path {
+            VideoPath::NvencH264 => self.device.as_ref(),
+            VideoPath::SoftwareAv1 => self.scene_device.get(),
+        }
+    }
 }
 
 /// What captures the displays (ADR-0140).
@@ -208,6 +240,9 @@ pub struct WgcVideo {
     prepared: PreparedSlot,
     /// Where the saved encoder settings are read at each start (ADR-0263).
     output: output_settings::SavedSettings,
+    /// The program whose scene is recorded on a pipeline of its own
+    /// (ADR-0321); the primary display alone without it.
+    program: Option<Arc<WindowsProgram>>,
 }
 
 impl WgcVideo {
@@ -219,6 +254,7 @@ impl WgcVideo {
             choice,
             prepared: PreparedSlot::default(),
             output: output_settings::SavedSettings::default(),
+            program: None,
         }
     }
 
@@ -248,6 +284,7 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         device,
         display: backend,
         nvenc,
+        scene_device: SceneDevice::default(),
     }
 }
 
@@ -279,7 +316,10 @@ fn nvenc_h264_device() -> Option<(Arc<D3d11Device>, EncoderControls)> {
 
 impl VideoSide for WgcVideo {
     fn setup(&self) -> Result<String, String> {
-        Ok(self.prepared().path.setup().to_owned())
+        match &self.program {
+            Some(program) => ProgramLauncher::setup(program.as_ref()),
+            None => Ok(self.prepared().path.setup().to_owned()),
+        }
     }
 
     fn name(&self) -> &'static str {
@@ -287,6 +327,9 @@ impl VideoSide for WgcVideo {
     }
 
     fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError> {
+        if let Some(scene) = self.scene_parts(session) {
+            return scene;
+        }
         let prepared = self.prepared.for_start(|| prepare(self.choice));
         let parts =
             assemble(&prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
@@ -295,6 +338,7 @@ impl VideoSide for WgcVideo {
             capture: parts.capture,
             encoding: parts.encoding,
             converter: parts.converter,
+            canvas: None,
         })
     }
 }
@@ -471,8 +515,12 @@ fn device_canvas(
 /// Video (ADR-0130), in the pixel format of the video path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SceneShape {
+    /// The canvas composed: the scene is laid out in its pixels.
     canvas: CanvasFormat,
     frame_rate: FrameRate,
+    /// Width and height of the encoded picture: the canvas's, smaller on
+    /// the software path (ADR-0321).
+    encoded: (u32, u32),
 }
 
 /// Seconds between two keyframes of the program, whatever its rate: the
@@ -486,21 +534,37 @@ impl SceneShape {
         Self {
             canvas: path.canvas(),
             frame_rate: FRAME_RATE,
+            encoded: path.size(),
         }
     }
 
     /// The canvas of `settings` on `path`: its size, frame rate and
-    /// output colour, in the path's pixel format.
+    /// output colour, composed in NV12. The software path encodes it
+    /// smaller, at 30 frames per second at most, in SDR BT.709
+    /// (ADR-0321).
     fn of_settings(path: VideoPath, settings: CanvasSettings) -> Self {
-        let canvas = path.canvas();
+        let size = (settings.size.width, settings.size.height);
         Self {
             canvas: CanvasFormat {
-                width: settings.size.width,
-                height: settings.size.height,
-                color_space: settings.color,
-                ..canvas
+                width: size.0,
+                height: size.1,
+                pixel_format: PixelFormat::Nv12,
+                color_space: match path {
+                    VideoPath::NvencH264 => settings.color,
+                    VideoPath::SoftwareAv1 => path.canvas().color_space,
+                },
             },
-            frame_rate: settings.frame_rate,
+            frame_rate: path.encoded_rate(settings.frame_rate),
+            encoded: path.encoded_size(size),
+        }
+    }
+
+    /// The canvas a scene is composed at when no set can be read: the
+    /// path's own with NVENC, the standard PC canvas otherwise.
+    fn unread(path: VideoPath) -> Self {
+        match (path, CanvasSet::standard().enabled().next()) {
+            (VideoPath::SoftwareAv1, Some(pc)) => Self::of_settings(path, pc.settings()),
+            _ => Self::of_path(path),
         }
     }
 
@@ -510,18 +574,18 @@ impl SceneShape {
     /// store or it cannot be read.
     fn read(path: VideoPath, preferences: Option<&dyn PreferencesStore>) -> Self {
         let Some(preferences) = preferences else {
-            return Self::of_path(path);
+            return Self::unread(path);
         };
         let set = match preferences.canvas_set() {
             Ok(set) => set.unwrap_or_else(CanvasSet::standard),
             Err(error) => {
                 warn!(%error, "the canvases could not be read; the program keeps its own");
-                return Self::of_path(path);
+                return Self::unread(path);
             }
         };
         let first = set.enabled().next().map(ConfiguredCanvas::settings);
         first.map_or_else(
-            || Self::of_path(path),
+            || Self::unread(path),
             |settings| Self::of_settings(path, settings),
         )
     }
@@ -529,33 +593,35 @@ impl SceneShape {
     /// What the program captures at this shape, in one sentence for the
     /// user.
     fn setup(self, path: VideoPath) -> String {
-        if path != VideoPath::NvencH264 {
-            return path.scene_setup().to_owned();
-        }
         format!(
-            "The active scene, {}×{} at {} fps, H.264 (NVENC).",
-            self.canvas.width,
-            self.canvas.height,
-            fps_text(self.frame_rate)
+            "The active scene, {}×{} at {} fps, {}.",
+            self.encoded.0,
+            self.encoded.1,
+            fps_text(self.frame_rate),
+            path.encoder_name()
         )
     }
 
-    /// `plan` at this shape: the canvas paced at its rate, the encoder at
-    /// its size, rate and colour, a keyframe every [`KEYFRAME_SECONDS`].
+    /// `plan` at this shape.
     fn apply(self, mut plan: ProgramPlan) -> ProgramPlan {
-        plan.capture.frame_rate = self.frame_rate;
-        plan.encoder.width = self.canvas.width;
-        plan.encoder.height = self.canvas.height;
-        plan.encoder.frame_rate = self.frame_rate;
-        plan.encoder.color_space = self.canvas.color_space;
-        let rate = self.frame_rate;
-        plan.encoder.gop.keyframe_interval_frames = (u64::from(KEYFRAME_SECONDS)
-            * u64::from(rate.num))
-        .div_ceil(u64::from(rate.den.max(1)))
-        .clamp(1, u64::from(u32::MAX))
-        .try_into()
-        .unwrap_or(u32::MAX);
+        self.apply_to(&mut plan.capture, &mut plan.encoder);
         plan
+    }
+
+    /// The canvas paced at its rate, the encoder at its size, format,
+    /// rate and colour, a keyframe every [`KEYFRAME_SECONDS`].
+    fn apply_to(self, capture: &mut VideoCaptureConfig, encoder: &mut VideoEncoderConfig) {
+        capture.frame_rate = self.frame_rate;
+        (encoder.width, encoder.height) = self.encoded;
+        encoder.input_pixel_format = self.canvas.pixel_format;
+        encoder.frame_rate = self.frame_rate;
+        encoder.color_space = self.canvas.color_space;
+        let rate = self.frame_rate;
+        encoder.gop.keyframe_interval_frames = (u64::from(KEYFRAME_SECONDS) * u64::from(rate.num))
+            .div_ceil(u64::from(rate.den.max(1)))
+            .clamp(1, u64::from(u32::MAX))
+            .try_into()
+            .unwrap_or(u32::MAX);
     }
 }
 
@@ -617,6 +683,9 @@ pub struct WindowsProgram {
     canvas_id: Option<openrecord_domain::ids::CanvasId>,
     /// The capture port shared with the canvases beside it (ADR-0276).
     shared_capture: Option<Arc<canvases::CanvasCapture>>,
+    /// What the encoder of a stream with an encode of its own differs by
+    /// (ADR-0321); `None` for a canvas's shared program.
+    encode: Option<StreamEncode>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -650,6 +719,7 @@ impl WindowsProgram {
             program: None,
             canvas_id: None,
             shared_capture: None,
+            encode: None,
         }
     }
 
@@ -676,16 +746,17 @@ impl WindowsProgram {
 
     /// The shape the active scene is composed at when it starts now.
     fn scene_shape(&self, path: VideoPath) -> SceneShape {
-        match self.canvas_id {
+        let shape = match self.canvas_id {
             Some(id) => SceneShape::of_canvas(path, self.canvases.as_deref(), id),
             None => SceneShape::read(path, self.canvases.as_deref()),
-        }
+        };
+        self.slowed(shape)
     }
 
-    /// Compose the active scene of `scene` with NVENC instead of capturing
-    /// the primary display (ADR-0061 section 14), once there is an active
-    /// scene with at least one item: a new installation, which has no
-    /// scene, keeps recording the display. rav1e keeps the display.
+    /// Compose the active scene of `scene` instead of capturing the
+    /// primary display (ADR-0061 section 14; for rav1e ADR-0321), once
+    /// there is an active scene with at least one item: a new
+    /// installation, which has no scene, keeps recording the display.
     #[must_use]
     pub fn with_scene(mut self, scene: SceneSource) -> Self {
         self.scene = Some(scene);
@@ -701,10 +772,13 @@ impl WindowsProgram {
         studio_canvas::followed_on(self.program.as_ref(), self.canvases.as_deref())
     }
 
-    /// The scene to compose when the program starts now: with NVENC, and
-    /// an active scene, or the Program followed, that holds an item.
+    /// The scene to compose when the program starts now: an active scene,
+    /// or the Program followed, that holds an item, on a path that
+    /// composes.
     fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
-        prepared.device.as_ref()?;
+        if !prepared.composes() {
+            return None;
+        }
         let scene = self.scene.as_ref()?;
         let followed = self.followed();
         let active = match &followed {
@@ -733,16 +807,7 @@ impl WindowsProgram {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()?;
-        let shown = canvas.shown();
-        match (shown.layers, shown.not_drawn.len()) {
-            // Sources still opening are not a black picture yet.
-            (0, 0) if shown.waiting > 0 => None,
-            (0, 0) => Some(SCENE_EMPTY.to_owned()),
-            (0, _) => Some(SCENE_NOT_DRAWN.to_owned()),
-            (_, 0) => None,
-            (_, 1) => Some("1 source of the scene is not drawn.".to_owned()),
-            (_, count) => Some(format!("{count} sources of the scene are not drawn.")),
-        }
+        picture_note(&canvas)
     }
 
     /// Whether Record runs on this program (ADR-0090): with NVENC, whose
@@ -780,35 +845,22 @@ impl WindowsProgram {
         rate: ProgramRate,
         audio: Option<ProgramAudio>,
     ) -> Result<ProgramPipeline, String> {
-        let followed = self.followed();
-        let in_use = self.scene_in_use(prepared);
         *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        let (parts, shape) = match (&prepared.device, in_use) {
-            (Some(device), Some(scene)) => {
-                let shape = self.scene_shape(prepared.path);
-                let (parts, canvas) = assemble_scene(
-                    device,
-                    (
-                        prepared.display,
-                        self.capture_port(prepared.display, device),
-                    ),
-                    &self.clock,
-                    scene,
-                    followed.as_ref(),
-                    shape,
-                );
-                *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
-                (parts, shape)
-            }
-            _ => (
+        let (parts, shape) = if let Some((parts, canvas, shape)) = self.compose(prepared) {
+            *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
+            (parts, shape)
+        } else {
+            self.refuses_display(prepared)?;
+            (
                 assemble(prepared, &self.clock).map_err(str::to_owned)?,
-                SceneShape::of_path(prepared.path),
-            ),
+                self.slowed(SceneShape::of_path(prepared.path)),
+            )
         };
         let sound = audio.is_some();
-        let plan = self.settled(
-            prepared,
+        let plan = self.own_encode(
+            prepared.path,
             shape.apply(program_plan(prepared.path, rate, parts.source)),
+            |plan| self.settled(prepared, plan, rate),
             rate,
         )?;
         block_on(ProgramPipeline::start_with_audio(
@@ -823,6 +875,32 @@ impl WindowsProgram {
             log_start_failure(&error, sound);
             start_failure(&error).to_owned()
         })
+    }
+
+    /// The scene in use composed on `prepared`'s path, its canvas and its
+    /// shape; `None` when the primary display is captured instead.
+    fn compose(&self, prepared: &Prepared) -> Option<(Assembly, Arc<ProgramCanvas>, SceneShape)> {
+        let scene = self.scene_in_use(prepared)?;
+        let device = prepared.composer()?;
+        let shape = self.scene_shape(prepared.path);
+        let capture = (
+            prepared.display,
+            self.capture_port(prepared.display, device),
+        );
+        let followed = self.followed();
+        let assemble = match prepared.path {
+            VideoPath::NvencH264 => assemble_scene,
+            VideoPath::SoftwareAv1 => software_scene::assemble,
+        };
+        let (parts, canvas) = assemble(
+            device,
+            capture,
+            &self.clock,
+            scene,
+            followed.as_ref(),
+            shape,
+        );
+        Some((parts, canvas, shape))
     }
 
     fn prepared(&self) -> Arc<Prepared> {
@@ -845,11 +923,14 @@ impl ProgramLauncher for WindowsProgram {
         let prepared = self.prepared.for_start(|| prepare(self.choice));
         self.refuses_display(&prepared)?;
         // A program Record runs on encodes the recorded tracks too; one
-        // Go Live alone streams from encodes the streamed mix alone.
-        let shared = prepared.path == VideoPath::NvencH264;
+        // Go Live alone streams from encodes the streamed mix alone. With
+        // rav1e, Record runs on the canvases beside the program.
+        let shared = prepared.path == VideoPath::NvencH264 || self.canvas_id.is_some();
         self.set_no_sound(None);
         let audio = match self.sound.as_ref().map(|sound| {
-            if shared {
+            if let Some(encode) = &self.encode {
+                sound.stream_audio(AUDIO_WAIT, encode.audio)
+            } else if shared {
                 sound.shared_audio(AUDIO_WAIT)
             } else {
                 sound.program_audio(AUDIO_WAIT)
@@ -879,7 +960,27 @@ impl ProgramLauncher for WindowsProgram {
     /// a stream never joins its constant quality.
     fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
         let prepared = self.prepared();
-        (prepared.path == VideoPath::NvencH264).then(|| self.settled_rate(&prepared, rate))
+        (prepared.path == VideoPath::NvencH264)
+            .then(|| self.own_rate(prepared.path, self.settled_rate(&prepared, rate), rate))
+    }
+
+    fn stream_codecs(&self) -> Vec<VideoCodec> {
+        stream_encode::codecs(&self.prepared())
+    }
+}
+
+/// What Record should say of the picture `canvas` composes: see
+/// [`WindowsProgram::canvas_note`].
+pub(super) fn picture_note(canvas: &ProgramCanvas) -> Option<String> {
+    let shown = canvas.shown();
+    match (shown.layers, shown.not_drawn.len()) {
+        // Sources still opening are not a black picture yet.
+        (0, 0) if shown.waiting > 0 => None,
+        (0, 0) => Some(SCENE_EMPTY.to_owned()),
+        (0, _) => Some(SCENE_NOT_DRAWN.to_owned()),
+        (_, 0) => None,
+        (_, 1) => Some("1 source of the scene is not drawn.".to_owned()),
+        (_, count) => Some(format!("{count} sources of the scene are not drawn.")),
     }
 }
 

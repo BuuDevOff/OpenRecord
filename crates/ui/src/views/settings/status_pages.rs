@@ -360,6 +360,7 @@ mod tests {
     fn encoder(shared: bool) -> ProgramFacts {
         ProgramFacts {
             draws_canvases: shared,
+            encodes_small: false,
             shares_encoder: shared,
         }
     }

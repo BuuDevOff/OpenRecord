@@ -95,8 +95,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "On Windows with an NVIDIA encoder, Record captures the scene on air once it \
-         holds a source; otherwise it captures the primary display.",
+        "On Windows, Record captures the scene on air once it holds a source; \
+         otherwise it captures the primary display.",
     ),
     (
         Key::RecordingFactScene,

@@ -25,20 +25,20 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{
-    CanvasFormat, CompositorError, ProgramTransition, Scene, SceneComposer, SceneFilterer,
-    TransitionComposer,
+    CanvasFormat, SceneComposer, SceneFilterer, TransitionComposer,
 };
 use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas, TransitionComposerFactory,
 };
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
-use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer, D3d11Compositor};
+use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer};
 use openrecord_domain::studio::StudioCanvas;
-use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
-use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat};
 use tracing::{info, warn};
 
+use super::readback::ReadBack;
 use super::{with_scene_inputs, DisplayBackend, SceneSource};
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
@@ -120,8 +120,13 @@ fn format_canvas(
             Arc::new(CpuSceneFilterer::new()),
         ),
     };
-    let canvas = ProgramCanvas::new(
+    // Texts, slideshows and video files are drawn as on Record and Go
+    // Live.
+    let canvas = super::scene_canvas(
         Arc::clone(&scene.scenes),
+        program
+            .map(|program| program.on(studio_canvas_of(format)))
+            .as_ref(),
         ports,
         CanvasConfig {
             canvas,
@@ -131,10 +136,6 @@ fn format_canvas(
     )
     .with_transitions(transitions)
     .with_filterer(filterer);
-    let canvas = match program {
-        Some(program) => canvas.with_program(program.on(studio_canvas_of(format))),
-        None => canvas,
-    };
     with_scene_inputs(
         canvas,
         scene,
@@ -158,8 +159,8 @@ fn gpu_ports(
         capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
         images: Arc::clone(&scene.images),
         composer: Arc::new(move |format| {
-            D3d11Compositor::new(Arc::clone(&composer_device), format)
-                .map(|inner| Box::new(ReadBack { inner }) as Box<dyn SceneComposer>)
+            ReadBack::new(&composer_device, format)
+                .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
                 .map_err(|error| {
                     warn!(%error, "the camera's canvas could not be prepared");
                     NO_CANVAS.to_owned()
@@ -173,8 +174,8 @@ fn gpu_ports(
 fn gpu_transitions(device: &Arc<D3d11Device>) -> TransitionComposerFactory {
     let device = Arc::clone(device);
     Arc::new(move |format| {
-        D3d11Compositor::new(Arc::clone(&device), format)
-            .map(|inner| Box::new(ReadBack { inner }) as Box<dyn TransitionComposer>)
+        ReadBack::new(&device, format)
+            .map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
             .map_err(|error| {
                 warn!(%error, "the camera's canvas could not be prepared");
                 NO_CANVAS.to_owned()
@@ -211,73 +212,6 @@ fn cpu_ports(scene: &SceneSource, clock: &Arc<dyn MediaClock>) -> CanvasPorts {
     }
 }
 
-/// The Direct3D 11 compositor, its frames read back to the CPU.
-#[derive(Debug)]
-struct ReadBack {
-    inner: D3d11Compositor,
-}
-
-impl SceneComposer for ReadBack {
-    fn canvas(&self) -> CanvasFormat {
-        SceneComposer::canvas(&self.inner)
-    }
-
-    fn compose(
-        &mut self,
-        scene: &Scene,
-        sources: &[VideoFrame],
-        pts: Timestamp,
-    ) -> Result<VideoFrame, CompositorError> {
-        let frame = SceneComposer::compose(&mut self.inner, scene, sources, pts)?;
-        read_back(self.inner.device(), &frame)
-    }
-}
-
-impl TransitionComposer for ReadBack {
-    fn compose_transition(
-        &mut self,
-        frame: &ProgramTransition<'_>,
-        sources: &[VideoFrame],
-        pts: Timestamp,
-    ) -> Result<VideoFrame, CompositorError> {
-        let mixed = TransitionComposer::compose_transition(&mut self.inner, frame, sources, pts)?;
-        read_back(self.inner.device(), &mixed)
-    }
-}
-
-/// `frame`, an NV12 texture of `device`, copied to the CPU with the
-/// texture's row pitch as stride. A CPU frame is returned as it is.
-fn read_back(device: &D3d11Device, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
-    let VideoFrame::Gpu {
-        format,
-        width,
-        height,
-        handle,
-        color_space,
-        pts,
-    } = frame
-    else {
-        return Ok(frame.clone());
-    };
-    let failed = |error: openrecord_gpu::GpuError| {
-        CompositorError::Unsupported(format!("the camera's frame cannot be read: {error}"))
-    };
-    let texture = PooledTexture::from_handle(handle, device).map_err(failed)?;
-    let image = {
-        let guard = device.lock_context();
-        read_texture(&guard, texture.texture()).map_err(failed)?
-    };
-    Ok(VideoFrame::Cpu {
-        format: *format,
-        width: *width,
-        height: *height,
-        stride: image.stride,
-        data: Arc::from(image.data.into_boxed_slice()),
-        color_space: *color_space,
-        pts: *pts,
-    })
-}
-
 #[cfg(test)]
 #[path = "camera_transition_tests.rs"]
 mod transition_tests;
@@ -303,7 +237,7 @@ mod tests {
         CameraFeed, FeedStatus, FeedTiming,
     };
     use openrecord_application::ApplicationError;
-    use openrecord_media_core::{FrameRate, SystemMediaClock};
+    use openrecord_media_core::{FrameRate, SystemMediaClock, VideoFrame};
 
     use super::*;
 

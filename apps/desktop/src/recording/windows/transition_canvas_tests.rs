@@ -144,6 +144,7 @@ fn assert_mixed(studio_transition: Transition, kind: TransitionKind) {
     let shape = SceneShape {
         canvas: CANVAS,
         frame_rate: FrameRate::FPS_30,
+        encoded: (CANVAS.width, CANVAS.height),
     };
     let test_clock = Arc::new(Clock::default());
     let clock: Arc<dyn MediaClock> = Arc::clone(&test_clock) as Arc<dyn MediaClock>;

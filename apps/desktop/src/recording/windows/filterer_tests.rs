@@ -118,6 +118,7 @@ fn the_program_canvas_composes_filtered_layers_on_the_device() {
     let shape = SceneShape {
         canvas: CANVAS,
         frame_rate: FrameRate::FPS_30,
+        encoded: (CANVAS.width, CANVAS.height),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let canvas = device_canvas(&warp(), &source, None, None, shape, &clock);

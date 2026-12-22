@@ -821,6 +821,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateHelp, "Images par seconde, comme 30 ou 59.94."),
     (Key::VideoReading, "Lecture des canevas…"),
     (
+        Key::VideoCanvasesDrawnSmall,
+        "L’enregistrement et le direct dessinent ces canevas dès que la scène à \
+         l’antenne contient une source\u{a0}; un changement s’applique à leur prochain \
+         démarrage. L’encodeur logiciel de cet ordinateur les reçoit réduits\u{a0}: \
+         640×360 pour un canevas de 1920×1080, 30 images par seconde au plus.",
+    ),
+    (
         Key::VideoCanvasesDrawn,
         "L’enregistrement et le direct dessinent ces canevas dès que la scène à \
          l’antenne contient une source\u{a0}; un changement s’applique à leur prochain \
@@ -834,8 +841,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::VideoUsedAtStart,
-        "Avec NVENC, l’enregistrement et le direct dessinent ces canevas, lus à chaque \
-         démarrage\u{a0}; sans NVENC, ils gardent le canevas choisi pour cet ordinateur.",
+        "L’enregistrement et le direct dessinent ces canevas, lus à chaque démarrage\u{a0}; \
+         sans NVENC, l’encodeur logiciel les reçoit réduits.",
     ),
     (Key::VideoPcOnly, "PC seul"),
     (Key::VideoMobileOnly, "Mobile seul"),

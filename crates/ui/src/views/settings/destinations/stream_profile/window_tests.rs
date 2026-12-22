@@ -12,7 +12,9 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
 use openrecord_domain::ids::CanvasId;
 use openrecord_domain::platform::{self, PlatformId, CUSTOM};
-use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile, StreamCodec};
+use openrecord_domain::stream::profile::{
+    AudioProfile, CanvasChoice, DestinationProfile, StreamCodec,
+};
 use openrecord_domain::stream::Protocol;
 
 use super::super::form::FormModel;
@@ -128,7 +130,13 @@ fn a_new_destination_is_saved_with_the_profile_chosen_in_the_form() {
         });
     assert_eq!(canvases, Some(CanvasSet::standard()));
     // Every choice of the section was drawn, each one Tab stop.
-    for id in ["stream-canvas", "stream-codec"] {
+    for id in [
+        "stream-canvas",
+        "stream-codec",
+        "stream-frame-rate",
+        "stream-audio-bitrate",
+        "stream-audio-channels",
+    ] {
         let drawn = rig
             .view
             .read_with(&rig.cx, |view, _| view.focus.existing(id, 0).is_some());
@@ -140,6 +148,8 @@ fn a_new_destination_is_saved_with_the_profile_chosen_in_the_form() {
             |profile| {
                 profile.codec = Some(StreamCodec::Av1);
                 profile.canvas = CanvasChoice::Canvas(CanvasId::from_raw(2));
+                profile.frame_rate = Some(30);
+                profile.audio.bitrate_kbps = 96;
             },
             cx,
         );
@@ -156,7 +166,11 @@ fn a_new_destination_is_saved_with_the_profile_chosen_in_the_form() {
             canvas: CanvasChoice::Canvas(CanvasId::from_raw(2)),
             codec: Some(StreamCodec::Av1),
             video_kbps: Some(4500),
-            ..DestinationProfile::default()
+            frame_rate: Some(30),
+            audio: AudioProfile {
+                bitrate_kbps: 96,
+                ..AudioProfile::default()
+            },
         })
     );
 

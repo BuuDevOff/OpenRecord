@@ -227,6 +227,7 @@ supersede an earlier one; we never edit history.
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
+| [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | proposed |
 | [0322](0322-library-index-in-the-data-folder.md) | The recordings library keeps an index in the data folder | proposed |
 | [0323](0323-sources-added-in-settings-application-audio-and-keyed-nodes.md) | Sources added in Settings, application audio, and keyed and conditional nodes | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
