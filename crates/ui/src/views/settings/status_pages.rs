@@ -344,7 +344,7 @@ mod tests {
     }
 
     fn sentences(page: &StatusPage) {
-        assert!(!page.now.is_empty());
+        assert_ne!(page.now.len(), 0);
         for line in page
             .now
             .iter()
@@ -357,11 +357,11 @@ mod tests {
     }
 
     /// The facts of a path whose encoder is shared, or not.
-    fn encoder(shared: bool) -> Option<ProgramFacts> {
-        Some(ProgramFacts {
+    fn encoder(shared: bool) -> ProgramFacts {
+        ProgramFacts {
             draws_canvases: shared,
             shares_encoder: shared,
-        })
+        }
     }
 
     #[test]
@@ -374,8 +374,8 @@ mod tests {
             assert!(page.later.is_empty(), "its settings are on the page");
             page.now[1..].join(" ")
         };
-        assert!(said(encoder(true)).contains("share one capture"));
-        assert!(said(encoder(false)).contains("each have a capture"));
+        assert!(said(Some(encoder(true))).contains("share one capture"));
+        assert!(said(Some(encoder(false))).contains("each have a capture"));
         assert_eq!(said(None), "", "not known: nothing is said");
     }
 
