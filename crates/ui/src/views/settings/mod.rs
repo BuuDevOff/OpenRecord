@@ -69,6 +69,7 @@ use gpui::{
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
+pub(crate) use delay::DelaySettingsSaved;
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;

@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, Action, Anchor, App, ClickEvent, Context, Div,
-    Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Task, Toggled,
-    Window,
+    Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Subscription,
+    Task, Toggled, Window,
 };
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
@@ -57,6 +57,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{control, icon_size, px, radius, spacing};
+use crate::views::settings::DelaySettingsSaved;
 
 /// How often the readout is read while the control is shown.
 const POLL: Duration = Duration::from_millis(250);
@@ -332,6 +333,8 @@ pub(super) struct QuickDelay {
     button_hovered: bool,
     menu: FocusHandle,
     _poll: Option<Task<()>>,
+    /// Reads the settings again after each save of the Instant Delay page.
+    _saves: Option<Subscription>,
 }
 
 impl QuickDelay {
@@ -348,6 +351,9 @@ impl QuickDelay {
                 }
             })
         });
+        let saves = service
+            .is_some()
+            .then(|| cx.observe_global::<DelaySettingsSaved>(Self::load_settings));
         let mut control = Self {
             readout: service
                 .as_ref()
@@ -364,11 +370,10 @@ impl QuickDelay {
             button_hovered: false,
             menu: cx.focus_handle(),
             _poll: poll,
+            _saves: saves,
         };
         control.remember(control.readout.target);
-        if control.service.is_some() {
-            Self::load_settings(cx);
-        }
+        control.load_settings(cx);
         control
     }
 
@@ -407,7 +412,10 @@ impl QuickDelay {
     }
 
     /// Read the saved settings off the UI thread.
-    fn load_settings(cx: &mut Context<'_, Self>) {
+    pub(super) fn load_settings(&mut self, cx: &mut Context<'_, Self>) {
+        if self.service.is_none() {
+            return;
+        }
         let Some(preferences) = cx
             .try_global::<UiServices>()
             .map(|services| Arc::clone(&services.preferences))
@@ -581,7 +589,7 @@ impl QuickDelay {
             self.close_menu(window, cx);
         } else {
             self.notice = None;
-            Self::load_settings(cx);
+            self.load_settings(cx);
             self.open_menu(cx);
         }
     }

@@ -717,3 +717,25 @@ fn return_to_live_and_emergency_name_the_keys_bound_now() {
         ["Ctrl+Alt+L", "Ctrl+Alt+E"]
     );
 }
+
+#[test]
+fn a_preset_saved_in_settings_is_applied_without_opening_the_menu() {
+    let delay = FakeDelay::new(DelayReadout::OFF, false);
+    let Opened { mut cx, view } = open(Some(&delay), 1440.0);
+    cx.update(|_, cx| {
+        let mut settings = DelayPreferences {
+            unit: DelayUnit::MinutesSeconds,
+            ..DelayPreferences::default()
+        };
+        settings.add_preset("Ranked", seconds(100)).unwrap();
+        let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
+        preferences.save_delay_preferences(&settings).unwrap();
+        // What the Instant Delay page does after a save.
+        cx.set_global(DelaySettingsSaved::default());
+    });
+    frames(&mut cx, 2);
+    cx.simulate_keystrokes(keys(crate::views::production::actions::DELAY_PRESET));
+    assert_eq!(delay.sent(), [(DelayCommand::Target(seconds(100)), false)]);
+    let unit = control(&view, &mut cx).read_with(&cx, |control, _| control.settings.unit);
+    assert_eq!(unit, DelayUnit::MinutesSeconds);
+}
