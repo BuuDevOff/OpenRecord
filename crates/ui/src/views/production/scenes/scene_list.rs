@@ -35,6 +35,8 @@ const BUTTON_BORDER: f32 = 1.0;
 pub(super) struct DraggedScene {
     id: SceneId,
     name: SharedString,
+    /// The collection it was dragged in (ADR-0129).
+    epoch: u64,
 }
 
 /// `count` things, as a header reads it.
@@ -84,6 +86,9 @@ impl ScenesRail {
             .min_h(px(0.0))
             .max_h(relative(MAX_SHARE))
             .child(header);
+        if let Some(bar) = self.collection_bar(palette, cx) {
+            panel = panel.child(bar);
+        }
         #[cfg(test)]
         {
             panel = panel.debug_selector(|| "scenes-panel".to_owned());
@@ -222,6 +227,7 @@ impl ScenesRail {
         let dragged = DraggedScene {
             id,
             name: row.name.clone().into(),
+            epoch: self.collection.epoch,
         };
         let drop_fill = palette.raised_hover;
         let drop_edge = palette.shared.accent_edge;
@@ -267,7 +273,10 @@ impl ScenesRail {
                 style.bg(drop_fill).border_color(drop_edge)
             })
             .on_drop(cx.listener(move |rail, dragged: &DraggedScene, _, cx| {
-                rail.drop_scene(dragged.id, id, cx);
+                // A drag begun in another collection names its scenes.
+                if dragged.epoch == rail.collection.epoch {
+                    rail.drop_scene(dragged.id, id, cx);
+                }
             }));
         #[cfg(test)]
         let base = base.debug_selector(move || format!("scene-row-{}", id.get()));
@@ -355,6 +364,10 @@ impl ScenesRail {
         .track_focus(&self.focus.confirm)
         .role(Role::Button)
         .on_click(cx.listener(|rail, _, _, cx| rail.confirm_removal(cx)));
+        #[cfg(test)]
+        {
+            remove = remove.debug_selector(|| "scene-rail-confirm-remove".to_owned());
+        }
         if self.visible_focus.as_ref() == Some(&self.focus.confirm) {
             remove = remove.child(focus_ring(radius::MD, BUTTON_BORDER, palette));
         }

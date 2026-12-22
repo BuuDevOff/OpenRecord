@@ -15,6 +15,9 @@
 
 #[cfg(all(test, debug_assertions))]
 mod accessible_names_tests;
+mod collections;
+#[cfg(all(test, debug_assertions))]
+mod collections_tests;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
 mod files;
@@ -35,6 +38,7 @@ use gpui::{
     div, prelude::*, ClickEvent, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels,
     Point, SharedString, Subscription, Task, Window,
 };
+use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_application::services::scene::{EditLabel, SaveState};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{Scene, SceneCollection, SceneError};
@@ -71,6 +75,8 @@ enum Pane {
 enum RenameTarget {
     Scene(SceneId),
     Item(SceneId, SceneItemId),
+    /// The open scene collection's name (ADR-0129).
+    Collection,
 }
 
 /// An open rename field.
@@ -87,6 +93,8 @@ struct Rename {
 enum Removal {
     Scene(SceneId),
     Items(SceneId, Vec<SceneItemId>),
+    /// A scene collection (ADR-0129).
+    Collection(CollectionKey),
 }
 
 /// Focus handles of the rail.
@@ -138,6 +146,8 @@ pub struct ScenesRail {
     rename: Option<Rename>,
     removal: Option<Removal>,
     menu: Option<OpenMenu>,
+    /// The scene collections and their menu (ADR-0129).
+    collection: collections::CollectionMenu,
     /// Whether the PC canvas shows its safe areas (ADR-0119). UI state
     /// only, not saved.
     safe_areas: bool,
@@ -214,6 +224,7 @@ impl ScenesRail {
             rename: None,
             removal: None,
             menu: None,
+            collection: collections::CollectionMenu::new(cx),
             safe_areas: false,
             dismissed: None,
             captures: CaptureLists::default(),
@@ -271,6 +282,8 @@ impl ScenesRail {
         self.undo = service.undo_label();
         self.redo = service.redo_label();
         self.save = save;
+        // Before the selection is checked: a switch may keep scene ids.
+        self.follow_collection(cx);
 
         if self.selection_scene != self.active {
             self.selection.clear();
@@ -298,6 +311,7 @@ impl ScenesRail {
         if let Some(rename) = &self.rename {
             let alive = match rename.target {
                 RenameTarget::Scene(id) => scene_exists(id),
+                RenameTarget::Collection => true,
                 RenameTarget::Item(scene, item) => {
                     Some(scene) == self.active && item_exists(scene, item)
                 }
@@ -310,6 +324,8 @@ impl ScenesRail {
         if let Some(removal) = &self.removal {
             let alive = match removal {
                 Removal::Scene(id) => scene_exists(*id),
+                // Checked against the list when it comes back.
+                Removal::Collection(_) => true,
                 Removal::Items(scene, items) => {
                     Some(*scene) == self.active
                         && items.iter().all(|item| item_exists(*scene, *item))
@@ -325,7 +341,7 @@ impl ScenesRail {
                 MenuKind::Scene(id) => scene_exists(id),
                 MenuKind::Item(item) => self.active.is_some_and(|scene| item_exists(scene, item)),
                 MenuKind::AddSource => self.active.is_some(),
-                MenuKind::SceneMore | MenuKind::Canvas => true,
+                MenuKind::SceneMore | MenuKind::Canvas | MenuKind::Collections => true,
             };
             if !alive {
                 self.menu = None;
@@ -390,6 +406,7 @@ impl ScenesRail {
         } else if self.focus.scenes.contains_focused(window, cx)
             || self.focus.add_scene.is_focused(window)
             || self.focus.more.is_focused(window)
+            || self.collection.focus.is_focused(window)
         {
             self.pane = Pane::Scenes;
         }
@@ -656,6 +673,7 @@ impl ScenesRail {
                 .snapshot
                 .item(scene, item)
                 .map(|found| model::item_name(&self.snapshot, found)),
+            RenameTarget::Collection => self.library().map(|_| self.snapshot.name().to_owned()),
         };
         let Some(current) = current else {
             return;
@@ -665,6 +683,7 @@ impl ScenesRail {
         let aria = match target {
             RenameTarget::Scene(_) => "Scene name",
             RenameTarget::Item(..) => "Source name",
+            RenameTarget::Collection => "Collection name",
         };
         let input = cx.new(|cx| {
             TextInput::plain("Name", aria, NAME_FIELD_BYTES, cx)
@@ -708,6 +727,10 @@ impl ScenesRail {
         };
         let text = rename.input.read(cx).text().to_owned();
         let target = rename.target;
+        if target == RenameTarget::Collection {
+            self.commit_collection_rename(text, from_key, cx);
+            return;
+        }
         let unchanged = match target {
             RenameTarget::Scene(scene) => self
                 .snapshot
@@ -719,6 +742,7 @@ impl ScenesRail {
                 .snapshot
                 .item(scene, item)
                 .is_some_and(|found| model::item_name(&self.snapshot, found) == text),
+            RenameTarget::Collection => true,
         };
         let result = if unchanged {
             Ok(())
@@ -728,6 +752,7 @@ impl ScenesRail {
                 RenameTarget::Item(scene, item) => {
                     self.service().rename_item(scene, item, Some(&text))
                 }
+                RenameTarget::Collection => Ok(()),
             }
         };
         match result {
@@ -822,6 +847,10 @@ impl ScenesRail {
         let result = match removal {
             Removal::Scene(scene) => self.service().remove_scene(scene),
             Removal::Items(scene, items) => self.service().remove_items(scene, &items),
+            Removal::Collection(key) => {
+                self.remove_collection(key, cx);
+                return;
+            }
         };
         self.apply(result, cx);
         cx.notify();
@@ -967,6 +996,15 @@ impl ScenesRail {
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
+            Command::SwitchCollection(index) => self.switch_collection(index, cx),
+            Command::NewCollection => self.new_collection(cx),
+            Command::DuplicateCollection => self.duplicate_collection(cx),
+            Command::RenameCollection => {
+                self.pane = Pane::Scenes;
+                self.start_rename(RenameTarget::Collection, window, cx);
+            }
+            Command::RemoveCollection(index) => self.ask_remove_collection(index, cx),
+            Command::ImportCollection => self.import_collection(cx),
             Command::ShowSafeAreas(show) => self.safe_areas = show,
         }
         cx.notify();
@@ -1092,6 +1130,7 @@ impl Render for ScenesRail {
         let _probe = crate::probe::enter(crate::probe::View::ScenesRail);
         #[cfg(debug_assertions)]
         self.apply_demo_start(window, cx);
+        self.start_pending_collection_rename(window, cx);
         if let Some(focus) = self.pending_focus.take() {
             // Deferred: the field or menu taking it is drawn by this frame,
             // and Production's own claim on the focus runs before this.

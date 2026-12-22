@@ -41,6 +41,8 @@ pub(super) enum MenuKind {
     AddSource,
     /// More scene actions: import, export, undo, redo.
     SceneMore,
+    /// The scene collections (ADR-0129).
+    Collections,
     /// The menu of the PC canvas where no item is: its guides, undo and
     /// redo.
     Canvas,
@@ -93,6 +95,14 @@ pub(super) enum Command {
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
     Arrange(SceneItemId, Arrangement),
+    /// Open the collection listed at `usize`.
+    SwitchCollection(usize),
+    NewCollection,
+    DuplicateCollection,
+    RenameCollection,
+    /// Ask before removing the collection listed at `usize`.
+    RemoveCollection(usize),
+    ImportCollection,
     /// Show the safe areas on the PC canvas, or hide them.
     ShowSafeAreas(bool),
 }
@@ -140,7 +150,7 @@ pub(super) fn entry(
     entry_unless(label, keys, command, None)
 }
 
-fn entry_unless(
+pub(super) fn entry_unless(
     label: impl Into<String>,
     keys: &'static [&'static str],
     command: Command,
@@ -465,6 +475,7 @@ impl ScenesRail {
                 });
                 more_menu(self.undo, self.redo, unavailable, export)
             }
+            MenuKind::Collections => self.collection_lines(),
             MenuKind::Canvas => canvas_menu(self.safe_areas, self.undo, self.redo),
         }
     }
@@ -574,6 +585,7 @@ impl ScenesRail {
             MenuKind::Item(_) => "Source actions".into(),
             MenuKind::AddSource => "Add to the scene".into(),
             MenuKind::SceneMore => "More scene actions".into(),
+            MenuKind::Collections => "Scene collections".into(),
             MenuKind::Canvas => "Canvas actions".into(),
         };
         let lines = self.menu_lines(kind);
@@ -599,6 +611,11 @@ impl ScenesRail {
                         highlighted: open.highlighted == Some(index),
                     };
                     let mut item = menu_item(("scene-rail-menu-item", index), &look, palette);
+                    #[cfg(test)]
+                    {
+                        let selector = format!("scene-rail-menu-item-{index}");
+                        item = item.debug_selector(move || selector.clone());
+                    }
                     if let Some(aria) = keys::aria(entry.keys) {
                         item = item.aria_keyshortcuts(aria);
                     }

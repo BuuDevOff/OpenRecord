@@ -41,6 +41,8 @@ pub(super) struct DraggedItem {
     id: SceneItemId,
     is_group: bool,
     name: SharedString,
+    /// The collection it was dragged in (ADR-0129).
+    epoch: u64,
 }
 
 impl ScenesRail {
@@ -203,6 +205,7 @@ impl ScenesRail {
             id,
             is_group: matches!(row.kind, RowKind::Group { .. }),
             name: row.name.clone().into(),
+            epoch: self.collection.epoch,
         };
         let drop_fill = palette.raised_hover;
         let drop_edge = palette.shared.accent_edge;
@@ -274,7 +277,10 @@ impl ScenesRail {
                 style.bg(drop_fill).border_color(drop_edge)
             })
             .on_drop(cx.listener(move |rail, dragged: &DraggedItem, _, cx| {
-                rail.drop_item(dragged.id, id, cx);
+                // A drag begun in another collection names its items.
+                if dragged.epoch == rail.collection.epoch {
+                    rail.drop_item(dragged.id, id, cx);
+                }
             }));
         if is_cursor {
             base = base.aria_active_descendant();
