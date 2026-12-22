@@ -205,6 +205,20 @@ pub trait StillImageLoader: Send + Sync {
     fn load(&self, path: &Path) -> Result<VideoFrame, String>;
 }
 
+/// Lists the image files of a folder, for slideshow sources (ADR-0165).
+pub trait ImageFolderReader: Send + Sync {
+    /// The image files of `folder` that [`StillImageLoader`] may accept
+    /// (by extension), in the natural order of their names, at most
+    /// `most` of them. Subfolders are not read.
+    ///
+    /// # Errors
+    ///
+    /// Why the folder cannot be shown, in one sentence for the user that
+    /// repeats neither the path nor a file name: it is missing, it is a
+    /// file, it cannot be read, it holds no image or more than `most`.
+    fn list(&self, folder: &Path, most: usize) -> Result<Vec<std::path::PathBuf>, String>;
+}
+
 /// Draws a scene of layers into BGRA rows.
 pub trait PreviewRenderer: Send + Sync {
     /// Draw `scene`, whose layers name `sources` (CPU BGRA8 or RGBA8
