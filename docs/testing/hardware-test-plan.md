@@ -203,6 +203,7 @@ an otherwise quiet machine.
 | Audio encoding benchmarks (Windows, Media Foundation) | `cargo test --release -p openrecord-audio-codecs --test bench_aac --test bench_tracks --test bench_track_encoding -- --ignored --nocapture --test-threads=1` |
 | Compositor filter benchmark | `cargo test --release -p openrecord-compositor --test bench_filters -- --ignored --nocapture` |
 | CPU compositor and preview timings | `cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture` |
+| The benchmark harness, NVENC and hardware preview included, and the comparison with OBS Studio (one step at a time, [the owner's runs](../benchmarks.md#the-owners-runs-adr-0326)) | `tools\bench\owner-run.ps1 build`, then `harness`, `app`, `obs`, `report`, `quality` |
 
 The soak and leak tests measure the whole process, so they hold a lock
 and run one at a time even when both are selected.

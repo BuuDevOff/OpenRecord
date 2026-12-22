@@ -73,6 +73,7 @@ alpha, the beta or the stable of the gates in
 | WASAPI, one application (process loopback) | fakes | beta | `wasapi_streams_live` |
 | WASAPI output (monitoring) | fakes | beta | `wasapi_render_live`, then headphones |
 | Media Foundation AAC, stereo to 7.1 | component | no | – |
+| Opus (libopus, built with the program) | component: encodes in tests; no recording with it from the app's window | no | – |
 | FLAC and PCM | component, read back by FFmpeg | no | – |
 
 ## Windows: streaming
