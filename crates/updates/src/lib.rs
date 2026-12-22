@@ -6,6 +6,8 @@
 //!   SHA-256 against the release's `SHA256SUMS.txt` and starts it.
 //! - [`oauth`] holds the platform sign-in's adapters (ADR-0189), here
 //!   because this crate already has the HTTPS client and *ring*.
+//! - [`HttpsPictureFetcher`] reads chat emote pictures and avatars from
+//!   the hosts it is given, once the user turned them on (ADR-0280).
 //!
 //! The update check's requests send nothing that identifies the user: no
 //! token, no cookie, no version, a fixed user agent. The sign-in's
@@ -15,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+mod chat_pictures;
 mod checksums;
 #[cfg(test)]
 mod fuzz_tests;
@@ -25,5 +28,6 @@ pub mod oauth;
 #[cfg(test)]
 mod test_server;
 
+pub use chat_pictures::HttpsPictureFetcher;
 pub use github::GithubReleases;
 pub use installer::DownloadingInstaller;
