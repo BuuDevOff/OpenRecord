@@ -399,3 +399,30 @@ fn production_shows_no_recording_configuration_and_no_ingest_address() {
         "an ingest address is exposed"
     );
 }
+
+#[test]
+fn a_screen_reader_changes_nothing_in_the_layout() {
+    // With a screen reader attached, the scenes rail, the stage and the
+    // layout buttons are drawn afresh every frame instead of from their
+    // cache (`views/screen_reader.rs`), in boxes of the same style.
+    let parts = [
+        "stage-host",
+        "scenes-panel",
+        "sources-panel",
+        "right-rail",
+        "channels-panel",
+        "mixer-dock",
+        "layout-left-rail",
+        "layout-menu-button",
+    ];
+    for (width, height) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+        let Opened { mut cx, .. } = open_at(width, height);
+        let before: Vec<_> = parts.iter().map(|part| bounds(&mut cx, part)).collect();
+        cx.simulate_accessibility_activation();
+        frames(&mut cx, 3);
+        for (part, was) in parts.iter().zip(&before) {
+            let now = bounds(&mut cx, part);
+            assert_eq!(now, *was, "{part} at {width} x {height}");
+        }
+    }
+}

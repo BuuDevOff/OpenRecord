@@ -6,6 +6,7 @@ mod projector;
 mod recovery;
 mod routing_matrix;
 mod routing_modes;
+mod screen_reader;
 mod settings;
 mod shell;
 mod title_bar;

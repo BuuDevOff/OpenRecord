@@ -49,6 +49,7 @@ use crate::components::{
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
+use crate::views::screen_reader;
 
 /// The accessible name of the summary's Retry.
 const RETRY_ALL: &str = "Retry the channels that failed";
@@ -229,12 +230,11 @@ pub(super) fn render(
         )
         .child(chat_button(view, palette, window, cx))
         .child(hairline(palette))
-        .child(
-            view.workspace
-                .bar
-                .clone()
-                .cached(LayoutBar::embedded(compact)),
-        )
+        .child(screen_reader::cached(
+            view.workspace.bar.clone(),
+            LayoutBar::embedded(compact),
+            window.is_a11y_active(),
+        ))
 }
 
 /// The status line: it takes what the controls leave, down to an

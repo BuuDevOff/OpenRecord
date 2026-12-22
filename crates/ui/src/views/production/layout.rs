@@ -33,6 +33,7 @@ use crate::components::{
 };
 use crate::theme::Palette;
 use crate::tokens::{design, font_size, px, spacing};
+use crate::views::screen_reader;
 
 /// Render the Production tab. A `compact` window gets the narrow
 /// transport bar.
@@ -82,6 +83,9 @@ struct Parts {
     palette: Palette,
     /// Where the arrangement is written for the splitters' input.
     arranged: Rc<Cell<Option<Arrangement>>>,
+    /// Whether a screen reader is attached: the rail and the stage are
+    /// then drawn afresh every frame (`views/screen_reader.rs`).
+    read: bool,
 }
 
 impl Parts {
@@ -115,6 +119,7 @@ impl Parts {
             splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
             palette: *palette,
             arranged: Rc::clone(&workspace.arranged),
+            read: window.is_a11y_active(),
         }
     }
 
@@ -160,6 +165,7 @@ impl Parts {
             stage,
             right,
             mixer,
+            read,
             ..
         } = self;
 
@@ -182,7 +188,11 @@ impl Parts {
         let mut row = div().size_full().flex();
         if let (Some(width), Some(bar)) = (arranged.left, left_bar) {
             row = row
-                .child(scenes.cached(StyleRefinement::default().w(px(width)).h_full().flex_none()))
+                .child(screen_reader::cached(
+                    scenes,
+                    StyleRefinement::default().w(px(width)).h_full().flex_none(),
+                    read,
+                ))
                 .child(bar);
         }
         let mut centre = div()
@@ -191,7 +201,11 @@ impl Parts {
             .flex_none()
             .flex()
             .flex_col()
-            .child(stage.cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))));
+            .child(screen_reader::cached(
+                stage,
+                StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
+                read,
+            ));
         if let MixerPlace::Bottom(_) = arranged.mixer {
             centre = centre.children(mixer.take());
         }
