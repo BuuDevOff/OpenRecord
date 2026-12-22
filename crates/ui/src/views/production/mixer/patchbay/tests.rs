@@ -35,11 +35,11 @@ use crate::theme::{Appearance, ThemeSettings};
 const FRAME: Duration = Duration::from_micros(16_667);
 const VIEW: Size = Size::new(1200.0, 800.0);
 
-struct Rig {
-    cx: VisualTestContext,
-    view: Entity<PatchbayView>,
-    routing: Arc<AudioRoutingService>,
-    repository: Arc<InMemoryAudioRoutingRepository>,
+pub(super) struct Rig {
+    pub(super) cx: VisualTestContext,
+    pub(super) view: Entity<PatchbayView>,
+    pub(super) routing: Arc<AudioRoutingService>,
+    pub(super) repository: Arc<InMemoryAudioRoutingRepository>,
     meters: Arc<FakeLevels>,
 }
 
@@ -88,7 +88,7 @@ impl AudioMeterLevels for FakeLevels {
 /// The default routing (Desktop Audio into Master into Track 1, six
 /// tracks, every node placed) with an auxiliary bus at (320, 200), the
 /// view centred on it all (x 0 to 816, y 0 to 544).
-fn document() -> RoutingDocument {
+pub(super) fn document() -> RoutingDocument {
     let mut document = default_document();
     document
         .add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo)
@@ -102,9 +102,9 @@ fn document() -> RoutingDocument {
 
 /// A spot of the window kept empty in every test: the bottom-left
 /// corner, away from the boxes and the minimap.
-const EMPTY_SPOT: (f32, f32) = (20.0, 780.0);
+pub(super) const EMPTY_SPOT: (f32, f32) = (20.0, 780.0);
 
-fn open(document: RoutingDocument) -> Rig {
+pub(super) fn open(document: RoutingDocument) -> Rig {
     reopen(Arc::new(InMemoryAudioRoutingRepository::with(
         AudioRoutingState {
             document,
@@ -116,7 +116,7 @@ fn open(document: RoutingDocument) -> Rig {
 
 /// The patchbay of what `repository` holds, in a new app: as after a
 /// restart.
-fn reopen(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
+pub(super) fn reopen(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
     let routing = Arc::new(
         AudioRoutingService::open(repository.clone(), Arc::new(UnavailablePresetCodec))
             .expect("the routing opens"),
@@ -145,7 +145,7 @@ fn reopen(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
     }
 }
 
-fn frames(cx: &mut VisualTestContext, count: u32) {
+pub(super) fn frames(cx: &mut VisualTestContext, count: u32) {
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
@@ -155,12 +155,12 @@ fn frames(cx: &mut VisualTestContext, count: u32) {
 }
 
 impl Rig {
-    fn camera(&self) -> Camera {
+    pub(super) fn camera(&self) -> Camera {
         Camera::new(self.view.read_with(&self.cx, |v, _| v.viewport()), VIEW)
     }
 
     /// The window position of canvas point `p`.
-    fn screen(&self, p: Point) -> gpui::Point<gpui::Pixels> {
+    pub(super) fn screen(&self, p: Point) -> gpui::Point<gpui::Pixels> {
         let s = self.camera().to_screen(p);
         gpui::point(px(s.x), px(s.y))
     }
@@ -169,7 +169,12 @@ impl Rig {
         self.view.read_with(&self.cx, |v, _| v.stats())
     }
 
-    fn press(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>, modifiers: Modifiers) {
+    pub(super) fn press(
+        &mut self,
+        button: MouseButton,
+        at: gpui::Point<gpui::Pixels>,
+        modifiers: Modifiers,
+    ) {
         self.cx.simulate_event(MouseDownEvent {
             position: at,
             modifiers,
@@ -187,7 +192,7 @@ impl Rig {
         });
     }
 
-    fn release(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>) {
+    pub(super) fn release(&mut self, button: MouseButton, at: gpui::Point<gpui::Pixels>) {
         self.cx.simulate_event(MouseUpEvent {
             position: at,
             modifiers: Modifiers::none(),
@@ -210,13 +215,13 @@ impl Rig {
     }
 
     /// Click an empty spot: focuses the view and clears the selection.
-    fn focus(&mut self) {
+    pub(super) fn focus(&mut self) {
         let at = gpui::point(px(EMPTY_SPOT.0), px(EMPTY_SPOT.1));
         self.press(MouseButton::Left, at, Modifiers::none());
         self.release(MouseButton::Left, at);
     }
 
-    fn click(&mut self, at: Point) {
+    pub(super) fn click(&mut self, at: Point) {
         let at = self.screen(at);
         self.press(MouseButton::Left, at, Modifiers::none());
         self.release(MouseButton::Left, at);
@@ -244,12 +249,12 @@ impl Rig {
     }
 
     /// Type `text` into what has the focus.
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         self.cx.simulate_input(text);
         frames(&mut self.cx, 1);
     }
 
-    fn prompt_open(&self) -> bool {
+    pub(super) fn prompt_open(&self) -> bool {
         self.view.read_with(&self.cx, |v, _| v.prompt.is_some())
     }
 
@@ -263,7 +268,7 @@ impl Rig {
         }
     }
 
-    fn key(&mut self, key: &'static str) {
+    pub(super) fn key(&mut self, key: &'static str) {
         let keystroke = Keystroke::parse(key).expect("a keystroke");
         self.cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),
@@ -274,7 +279,7 @@ impl Rig {
         frames(&mut self.cx, 1);
     }
 
-    fn position(&self, node: NodeRef) -> Option<Point> {
+    pub(super) fn position(&self, node: NodeRef) -> Option<Point> {
         self.routing
             .draft()
             .editor

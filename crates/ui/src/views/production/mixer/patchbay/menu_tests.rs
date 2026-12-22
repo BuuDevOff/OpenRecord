@@ -1,0 +1,428 @@
+//! The patchbay's context menus in a headless window (ADR-0169), over
+//! the rig of the patchbay's tests: an in-memory routing, nothing on
+//! screen. Each entry is run from the pointer or the keyboard and its
+//! change checked in the routing's draft, undone in one step.
+
+use gpui::{px, Modifiers, MouseButton, MouseUpEvent, Pixels};
+use openrecord_domain::audio_routing::defaults::TRACK_COLORS;
+use openrecord_domain::audio_routing::node_editor::geometry::point;
+use openrecord_domain::audio_routing::node_editor::{snap_point, Item, Scene, Selection};
+use openrecord_domain::audio_routing::{
+    BusId, ChannelLayout, NodeRef, Point, ProcessorKind, RoutingCommand,
+};
+
+use super::menu::{entry_at, highlight_step, lines, Keys, Line, MenuTarget};
+use super::tests::{document, frames, open, reopen, Rig, EMPTY_SPOT};
+use super::PatchbayView;
+
+/// The Aux bus of the rig's document.
+fn aux(rig: &Rig) -> BusId {
+    rig.routing.draft().buses.last().expect("the aux").id
+}
+
+fn centre_of(rig: &Rig, node: NodeRef) -> Point {
+    rig.view
+        .read_with(&rig.cx, |v, _| {
+            v.scene().node(Item::Node(node)).map(|n| n.rect.center())
+        })
+        .expect("the node is drawn")
+}
+
+fn right_click(rig: &mut Rig, at: gpui::Point<Pixels>) {
+    rig.press(MouseButton::Right, at, Modifiers::none());
+    rig.cx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
+    });
+    frames(&mut rig.cx, 2);
+}
+
+fn right_click_on(rig: &mut Rig, at: Point) {
+    let at = rig.screen(at);
+    right_click(rig, at);
+}
+
+fn target(rig: &Rig) -> Option<MenuTarget> {
+    rig.view
+        .read_with(&rig.cx, |v, _| v.open_menu().map(|m| m.target))
+}
+
+/// The entries of the open menu: label, hint or keys, and whether
+/// available.
+fn entries(rig: &Rig) -> Vec<(String, Option<String>, bool)> {
+    rig.view.read_with(&rig.cx, |v, _| {
+        v.menu_lines()
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Entry(e) => Some((
+                    e.label,
+                    e.keys.map(Keys::label).or(e.hint.map(str::to_owned)),
+                    e.disabled.is_none(),
+                )),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Click the entry labelled `label` in the open menu.
+fn choose(rig: &mut Rig, label: &str) {
+    let index = entries(rig)
+        .iter()
+        .position(|(l, _, _)| l == label)
+        .unwrap_or_else(|| panic!("{label} is in the menu: {:?}", entries(rig)));
+    let selector = format!("patchbay-menu-item-{index}");
+    let at = rig
+        .cx
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .expect("the entry is drawn")
+        .center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    frames(&mut rig.cx, 2);
+}
+
+fn patchbay_focused(rig: &mut Rig) -> bool {
+    let focus = rig.view.read_with(&rig.cx, |v, _| v.focus_handle());
+    rig.cx.update(|window, _| focus.is_focused(window))
+}
+
+fn menu_focused(rig: &mut Rig) -> bool {
+    let focus = rig.view.read_with(&rig.cx, |v, _| v.menu_focus.clone());
+    rig.cx.update(|window, _| focus.is_focused(window))
+}
+
+#[gpui::test]
+fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
+    let mut rig = open(document());
+    let bus = aux(&rig);
+    let node = NodeRef::Bus(bus);
+    let at = centre_of(&rig, node);
+
+    right_click_on(&mut rig, at);
+    assert_eq!(target(&rig), Some(MenuTarget::Node(node)));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(node))));
+    assert!(menu_focused(&mut rig), "the menu takes the focus");
+    let shown = entries(&rig);
+    for label in ["Rename…", "Mute", "Group", "Remove", "Red"] {
+        assert!(
+            shown.iter().any(|(l, _, on)| l == label && *on),
+            "{label}: {shown:?}"
+        );
+    }
+
+    // Mute: one undo step, and the focus is back on the graph.
+    choose(&mut rig, "Mute");
+    assert_eq!(target(&rig), None);
+    assert!(rig.routing.draft().bus(bus).unwrap().strip.muted);
+    assert!(patchbay_focused(&mut rig));
+    rig.key("ctrl-z");
+    assert!(!rig.routing.draft().bus(bus).unwrap().strip.muted);
+
+    // Recolour: kept in the routing document, and shown as current.
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Red");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().color, TRACK_COLORS[3]);
+    right_click_on(&mut rig, at);
+    assert!(entries(&rig).contains(&("Red".to_owned(), Some("Current".to_owned()), true)));
+    rig.key("escape");
+
+    // Rename: the field opens with the name, Enter renames.
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Rename…");
+    assert!(rig.prompt_open());
+    rig.type_text("Effects");
+    rig.key("enter");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Effects");
+
+    // Group: the selection in a new group.
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Group");
+    let groups = rig.routing.draft().editor.groups;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].nodes, vec![node]);
+
+    // The colour and the name come back after a restart.
+    let repository = rig.repository.clone();
+    drop(rig);
+    let mut rig = reopen(repository);
+    let saved = rig.routing.draft();
+    let bus_saved = saved.bus(bus).expect("the bus is kept");
+    assert_eq!(
+        (bus_saved.name.as_str(), bus_saved.color),
+        ("Effects", TRACK_COLORS[3])
+    );
+
+    // Remove, undone in one step.
+    let at = centre_of(&rig, node);
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Remove");
+    assert!(rig.routing.draft().bus(bus).is_none());
+    rig.key("ctrl-z");
+    assert!(rig.routing.draft().bus(bus).is_some());
+}
+
+#[gpui::test]
+fn an_input_has_no_colour_of_its_own() {
+    let mut rig = open(document());
+    let input = NodeRef::Input(rig.routing.draft().inputs[0].id);
+    let at = centre_of(&rig, input);
+    right_click_on(&mut rig, at);
+    assert_eq!(target(&rig), Some(MenuTarget::Node(input)));
+    let shown = entries(&rig);
+    assert!(
+        shown.contains(&("Colour".to_owned(), None, false)),
+        "{shown:?}"
+    );
+    assert!(!shown.iter().any(|(l, _, _)| l == "Red"));
+    // F2 renames the one node selected.
+    rig.key("escape");
+    rig.key("f2");
+    assert!(rig.prompt_open());
+    rig.type_text("Desk");
+    rig.key("enter");
+    assert_eq!(rig.routing.draft().inputs[0].name, "Desk");
+    rig.key("ctrl-z");
+    assert_ne!(rig.routing.draft().inputs[0].name, "Desk");
+}
+
+#[test]
+fn a_processor_cannot_be_muted_or_recoloured() {
+    let mut document = document();
+    let add = document.add_processor_command(
+        "Gain",
+        ChannelLayout::Stereo,
+        ProcessorKind::Gain { gain: 1.0 },
+    );
+    add.apply(&mut document).expect("a processor");
+    let processor = NodeRef::Processor(document.processors[0].id);
+    let scene = Scene::build(&document, &[]);
+    let mut selection = Selection::default();
+    selection.set([Item::Node(processor)], []);
+    let menu = lines(
+        &document,
+        &scene,
+        &selection,
+        MenuTarget::Node(processor),
+        false,
+    );
+    let disabled: Vec<(&str, &str)> = menu
+        .iter()
+        .filter_map(|line| match line {
+            Line::Entry(e) => e.disabled.as_deref().map(|d| (e.label.as_str(), d)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        disabled,
+        vec![
+            ("Mute", "A processor has no fader"),
+            ("Colour", "Only buses and tracks have a colour"),
+        ]
+    );
+    // The keys skip the disabled entries.
+    assert_eq!(highlight_step(&menu, Some(0), "down"), Some(2));
+    assert_eq!(highlight_step(&menu, Some(2), "up"), Some(0));
+    assert_eq!(highlight_step(&menu, None, "end"), Some(3));
+    assert_eq!(entry_at(&menu, 3).map(|e| e.label.as_str()), Some("Remove"));
+}
+
+#[gpui::test]
+fn the_link_menu_resets_the_gain_mutes_and_removes() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    let link = draft
+        .connections
+        .iter()
+        .find(|c| c.from == master)
+        .unwrap()
+        .id;
+    // Between Master (ends at x 496) and Track 1 (starts at x 640).
+    let on_link = point(568.0, 40.0);
+    right_click_on(&mut rig, on_link);
+    assert_eq!(target(&rig), Some(MenuTarget::Link(link)));
+    assert!(entries(&rig).contains(&(
+        "Reset gain to 0 dB".to_owned(),
+        Some("0".to_owned()),
+        false
+    )));
+    choose(&mut rig, "Mute");
+    assert!(rig.routing.draft().connection(link).unwrap().muted);
+    right_click_on(&mut rig, on_link);
+    choose(&mut rig, "Unmute");
+    assert!(!rig.routing.draft().connection(link).unwrap().muted);
+
+    // Raised by 3 dB with the keys, back to 0 dB from the menu.
+    for _ in 0..3 {
+        rig.key("]");
+    }
+    assert!(rig.routing.draft().connection(link).unwrap().gain > 1.0);
+    right_click_on(&mut rig, on_link);
+    choose(&mut rig, "Reset gain to 0 dB");
+    assert_eq!(
+        rig.routing.draft().connection(link).unwrap().gain.to_bits(),
+        1.0_f32.to_bits()
+    );
+    rig.key("ctrl-z");
+    assert!(rig.routing.draft().connection(link).unwrap().gain > 1.0);
+
+    right_click_on(&mut rig, on_link);
+    choose(&mut rig, "Remove");
+    assert!(rig.routing.draft().connection(link).is_none());
+    rig.key("ctrl-z");
+    assert!(rig.routing.draft().connection(link).is_some());
+}
+
+#[gpui::test]
+fn the_background_menu_adds_pastes_and_fits() {
+    let mut rig = open(document());
+    let empty = gpui::point(px(EMPTY_SPOT.0), px(EMPTY_SPOT.1));
+    right_click(&mut rig, empty);
+    let canvas = rig.camera().to_canvas(point(EMPTY_SPOT.0, EMPTY_SPOT.1));
+    assert_eq!(
+        target(&rig),
+        Some(MenuTarget::Background(snap_point(canvas)))
+    );
+    assert!(entries(&rig).contains(&(
+        "Paste".to_owned(),
+        Some(
+            if cfg!(target_os = "macos") {
+                "Cmd+V"
+            } else {
+                "Ctrl+V"
+            }
+            .to_owned()
+        ),
+        false
+    )));
+
+    // Add a node: the creation menu opens for that spot.
+    let known: Vec<NodeRef> = rig.routing.draft().nodes().collect();
+    let before = known.len();
+    choose(&mut rig, "Add a node…");
+    assert!(rig.prompt_open());
+    rig.key("enter");
+    let after = rig.routing.draft();
+    assert_eq!(after.nodes().count(), before + 1);
+    let added = after
+        .nodes()
+        .find(|n| !known.contains(n))
+        .expect("a new node");
+    assert_eq!(rig.position(added), Some(snap_point(canvas)));
+
+    // Paste is offered once something was copied.
+    let aux = NodeRef::Bus(aux(&rig));
+    let at = centre_of(&rig, aux);
+    rig.click(at);
+    rig.key("ctrl-c");
+    right_click(&mut rig, empty);
+    choose(&mut rig, "Paste");
+    assert_eq!(rig.routing.draft().nodes().count(), before + 2);
+
+    // Fit to view brings the graph back after a pan.
+    for _ in 0..12 {
+        rig.key("left");
+    }
+    right_click(&mut rig, empty);
+    choose(&mut rig, "Fit to view");
+    let bounds = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().bounds())
+        .expect("a graph");
+    assert!(rig.camera().visible().contains_rect(&bounds));
+}
+
+#[gpui::test]
+fn the_menu_is_driven_from_the_keyboard() {
+    let mut rig = open(document());
+    let bus = aux(&rig);
+    let at = centre_of(&rig, NodeRef::Bus(bus));
+    rig.click(at);
+
+    // Shift+F10: the selection's menu, its first entry highlighted.
+    rig.key("shift-f10");
+    assert_eq!(target(&rig), Some(MenuTarget::Node(NodeRef::Bus(bus))));
+    assert!(menu_focused(&mut rig));
+    let highlighted = |rig: &Rig| {
+        rig.view
+            .read_with(&rig.cx, |v, _| v.open_menu().and_then(|m| m.highlighted))
+    };
+    assert_eq!(highlighted(&rig), Some(0));
+    rig.key("down");
+    assert_eq!(highlighted(&rig), Some(1));
+    rig.key("enter");
+    assert_eq!(target(&rig), None);
+    assert!(rig.routing.draft().bus(bus).unwrap().strip.muted);
+    assert!(patchbay_focused(&mut rig));
+
+    // The Menu key opens it too; Escape closes it and the graph's keys
+    // work again.
+    rig.key("menu");
+    assert!(target(&rig).is_some());
+    rig.key("escape");
+    assert_eq!(target(&rig), None);
+    assert!(patchbay_focused(&mut rig));
+    rig.key("ctrl-z");
+    assert!(!rig.routing.draft().bus(bus).unwrap().strip.muted);
+
+    // Tab leaves the menu as Escape does; End and Space run the last.
+    rig.key("shift-f10");
+    rig.key("tab");
+    assert_eq!(target(&rig), None);
+    rig.key("shift-f10");
+    rig.key("end");
+    let last = entries(&rig).len() - 1;
+    assert_eq!(highlighted(&rig), Some(last));
+    rig.key("space");
+    assert_eq!(
+        rig.routing.draft().bus(bus).unwrap().color,
+        openrecord_domain::audio_routing::defaults::MASTER_COLOR
+    );
+
+    // With nothing selected, the background's menu.
+    rig.key("escape");
+    rig.focus();
+    rig.key("shift-f10");
+    assert!(matches!(target(&rig), Some(MenuTarget::Background(_))));
+}
+
+#[gpui::test]
+fn a_press_elsewhere_closes_or_moves_the_menu() {
+    let mut rig = open(document());
+    let bus = aux(&rig);
+    let at = centre_of(&rig, NodeRef::Bus(bus));
+    right_click_on(&mut rig, at);
+    assert!(target(&rig).is_some());
+    // A right click on the background: its menu instead.
+    let empty = gpui::point(px(EMPTY_SPOT.0), px(EMPTY_SPOT.1));
+    right_click(&mut rig, empty);
+    assert!(matches!(target(&rig), Some(MenuTarget::Background(_))));
+    // A left click outside: closed, nothing run.
+    let before = rig.routing.draft();
+    rig.click(at);
+    assert_eq!(target(&rig), None);
+    assert_eq!(rig.routing.draft(), before);
+}
+
+#[gpui::test]
+fn the_menu_closes_when_its_node_goes() {
+    let mut rig = open(document());
+    let bus = aux(&rig);
+    let at = centre_of(&rig, NodeRef::Bus(bus));
+    right_click_on(&mut rig, at);
+    assert!(target(&rig).is_some());
+    // Removed elsewhere, in the mixer or the matrix.
+    rig.routing
+        .edit(&RoutingCommand::Remove {
+            node: NodeRef::Bus(bus),
+        })
+        .expect("removed");
+    rig.view.update(&mut rig.cx, PatchbayView::reload);
+    frames(&mut rig.cx, 2);
+    assert_eq!(target(&rig), None);
+    assert!(patchbay_focused(&mut rig));
+}

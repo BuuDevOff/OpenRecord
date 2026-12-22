@@ -29,7 +29,10 @@
 //!   on a group's title band or on a collapsed group collapses or
 //!   expands it;
 //! - search: Ctrl+F finds boxes by title, Shift+A or a double click on
-//!   the background opens the node creation menu ([`prompt`]).
+//!   the background opens the node creation menu ([`prompt`]);
+//! - right button, Shift+F10 or the Menu key: the context menu of a node,
+//!   a group, a link or the background ([`menu`]); F2 renames the one
+//!   node selected.
 //!
 //! Every call to the routing service runs on the background executor,
 //! one at a time and in order ([`jobs`]), since each may write the disk.
@@ -43,6 +46,9 @@
 //! (`super::dock`).
 
 mod jobs;
+mod menu;
+#[cfg(test)]
+mod menu_tests;
 mod meters;
 mod paint;
 mod prompt;
@@ -168,6 +174,12 @@ pub(crate) struct PatchbayView {
     minimap: bool,
     /// The find, add or rename field, when open.
     prompt: Option<Prompt>,
+    /// The context menu, when open.
+    menu: Option<menu::OpenMenu>,
+    /// Menus opened so far.
+    menus: u64,
+    /// The open menu's focus.
+    menu_focus: FocusHandle,
     /// What takes the focus once the next frame is drawn.
     pending_focus: Option<FocusHandle>,
     focus: FocusHandle,
@@ -207,6 +219,9 @@ impl PatchbayView {
             notice: None,
             minimap: true,
             prompt: None,
+            menu: None,
+            menus: 0,
+            menu_focus: cx.focus_handle(),
             pending_focus: None,
             focus: cx.focus_handle(),
             stats: Rc::new(Cell::new(PaintStats::default())),
@@ -302,6 +317,7 @@ impl PatchbayView {
                 self.settling.clear();
             }
             self.rebuild();
+            self.retain_menu();
             if let Some((nodes, links)) = added {
                 let items: Vec<Item> = nodes
                     .iter()
@@ -787,20 +803,36 @@ impl PatchbayView {
         }
     }
 
-    /// A click at `local` in the minimap centres the view there.
-    fn minimap_click(&mut self, local: Point, cx: &mut Context<'_, Self>) -> bool {
+    /// The minimap's panel in the view, when it is shown.
+    fn minimap_panel(&self) -> Option<Rect> {
         if !self.minimap {
-            return false;
+            return None;
         }
         let camera = self.camera();
         let origin = point(
             camera.view.width - paint::MINIMAP.width - paint::MINIMAP_MARGIN,
             camera.view.height - paint::MINIMAP.height - paint::MINIMAP_MARGIN,
         );
-        let panel = Rect::new(origin, paint::MINIMAP.width, paint::MINIMAP.height);
-        if !panel.contains(local) {
+        Some(Rect::new(
+            origin,
+            paint::MINIMAP.width,
+            paint::MINIMAP.height,
+        ))
+    }
+
+    /// Whether `local`, a position in the view, is in the minimap.
+    fn in_minimap(&self, local: Point) -> bool {
+        self.minimap_panel()
+            .is_some_and(|panel| panel.contains(local))
+    }
+
+    /// A click at `local` in the minimap centres the view there.
+    fn minimap_click(&mut self, local: Point, cx: &mut Context<'_, Self>) -> bool {
+        let Some(panel) = self.minimap_panel().filter(|panel| panel.contains(local)) else {
             return false;
-        }
+        };
+        let camera = self.camera();
+        let origin = panel.min;
         let map = Minimap::new(self.scene.bounds(), camera.visible(), paint::MINIMAP);
         let mut camera = camera;
         camera.viewport.center = map.to_canvas(point(local.x - origin.x, local.y - origin.y));
@@ -959,6 +991,8 @@ impl PatchbayView {
                 self.toggle_collapse(groups, cx);
             }
             (false, "f2") => self.open_rename(window, cx),
+            (false, "f10") if modifiers.shift => self.open_menu_from_keys(cx),
+            (false, "menu") => self.open_menu_from_keys(cx),
             (false, "m") => self.toggle_link_mute(cx),
             (false, "[") => self.step_link_gain(Some(-GAIN_STEP_DB), cx),
             (false, "]") => self.step_link_gain(Some(GAIN_STEP_DB), cx),
@@ -1060,6 +1094,7 @@ impl Render for PatchbayView {
             )
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
@@ -1069,6 +1104,9 @@ impl Render for PatchbayView {
             .on_key_down(cx.listener(Self::key_down));
         if let Some(prompt) = self.render_prompt(&palette, cx) {
             root = root.child(prompt);
+        }
+        if let Some(menu) = self.render_menu(&palette, cx) {
+            root = root.child(menu);
         }
         if let Some(notice) = &self.notice {
             root = root.child(

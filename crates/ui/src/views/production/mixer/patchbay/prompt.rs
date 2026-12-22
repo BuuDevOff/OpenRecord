@@ -8,8 +8,9 @@
 //!   lists the node templates matching the text, best first; Enter or a
 //!   click adds the first or the clicked one where the menu was opened,
 //!   as one undo step, and selects it.
-//! - **Rename** (F2 with one group selected): Enter renames the group,
-//!   one undo step.
+//! - **Rename** (F2 with one node selected, or with one group; or the
+//!   context menu's Rename): Enter renames the node or the group, one
+//!   undo step.
 //!
 //! Escape closes the field and gives the focus back to the graph.
 
@@ -20,7 +21,7 @@ use gpui::{
 use openrecord_domain::audio_routing::node_editor::{
     create_command, edit, find_nodes, search, Item, NodeTemplate,
 };
-use openrecord_domain::audio_routing::{GroupId, Point};
+use openrecord_domain::audio_routing::{GroupId, NodeRef, Point};
 
 use super::PatchbayView;
 use crate::components::{TextInput, TextInputEvent};
@@ -44,6 +45,8 @@ pub(super) enum PromptKind {
     },
     /// Rename the group.
     Rename(GroupId),
+    /// Rename the node.
+    RenameNode(NodeRef),
 }
 
 /// The open field.
@@ -75,11 +78,27 @@ impl PatchbayView {
         );
     }
 
-    /// Open the rename field of the one selected group, if one is.
+    /// Open the rename field of the one node selected, or else of the one
+    /// group the selection touches, if there is one.
     pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let items: Vec<Item> = self.selection.items().iter().copied().collect();
+        if let [Item::Node(node)] = items[..] {
+            self.open_rename_node(node, window, cx);
+            return;
+        }
         let [group] = self.selected_groups()[..] else {
             return;
         };
+        self.open_rename_group(group, window, cx);
+    }
+
+    /// Open the rename field of `group`.
+    pub(super) fn open_rename_group(
+        &mut self,
+        group: GroupId,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(name) = self
             .document
             .editor
@@ -91,6 +110,24 @@ impl PatchbayView {
             return;
         };
         self.open_prompt(PromptKind::Rename(group), &name, "Group name", window, cx);
+    }
+
+    /// Open the rename field of `node`.
+    pub(super) fn open_rename_node(
+        &mut self,
+        node: NodeRef,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let name = match node {
+            NodeRef::Input(id) => self.document.input(id).map(|n| n.name.clone()),
+            NodeRef::Bus(id) => self.document.bus(id).map(|n| n.name.clone()),
+            NodeRef::Track(id) => self.document.track(id).map(|n| n.name.clone()),
+            NodeRef::Processor(id) => self.document.processor(id).map(|n| n.name.clone()),
+        };
+        if let Some(name) = name {
+            self.open_prompt(PromptKind::RenameNode(node), &name, "Node name", window, cx);
+        }
     }
 
     fn open_prompt(
@@ -148,7 +185,7 @@ impl PatchbayView {
                 self.selection.set(matches.iter().copied(), []);
             }
             PromptKind::Add { results, .. } => *results = search(&self.document, &text),
-            PromptKind::Rename(_) => {}
+            PromptKind::Rename(_) | PromptKind::RenameNode(_) => {}
         }
         cx.notify();
     }
@@ -183,6 +220,19 @@ impl PatchbayView {
                 self.request_edit(
                     move |draft| {
                         edit::rename_group_command(draft, group, &text)
+                            .map(Some)
+                            .map_err(|e| e.to_string())
+                    },
+                    false,
+                    cx,
+                );
+                self.close_prompt(window, cx);
+            }
+            PromptKind::RenameNode(node) => {
+                let node = *node;
+                self.request_edit(
+                    move |draft| {
+                        edit::rename_node_command(draft, node, &text)
                             .map(Some)
                             .map_err(|e| e.to_string())
                     },
@@ -235,6 +285,7 @@ impl PatchbayView {
             PromptKind::Find { .. } => "Find a node",
             PromptKind::Add { .. } => "Add a node",
             PromptKind::Rename(_) => "Rename the group",
+            PromptKind::RenameNode(_) => "Rename the node",
         };
         let mut panel = div()
             .absolute()
@@ -295,7 +346,7 @@ impl PatchbayView {
                     );
                 }
             }
-            PromptKind::Rename(_) => {}
+            PromptKind::Rename(_) | PromptKind::RenameNode(_) => {}
         }
         Some(panel)
     }
