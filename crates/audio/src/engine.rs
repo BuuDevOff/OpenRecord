@@ -29,7 +29,8 @@ use openrecord_application::ports::audio_engine::AudioFileSource;
 use openrecord_application::ports::audio_engine::RoutingCondition;
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
-    GraphPlan, MixPlan, NodeKey, SourceKey, TapConfig, TapId,
+    GraphPlan, MixPlan, MonitorOutputHandle, MonitorOutputRequest, NodeKey, SourceKey, TapConfig,
+    TapId,
 };
 use openrecord_application::ports::audio_meters::AudioMeterLevels;
 use openrecord_media_core::MediaClock;
@@ -52,6 +53,8 @@ use crate::rt::params::ParamBank;
 use crate::rt::processor::{Planar, Processor, ProcessorLinks};
 use crate::rt::source::SourceRuntime;
 use crate::taps::TapPump;
+
+pub mod monitor_output;
 
 /// Capacity of the device event channel.
 const EVENT_CAPACITY: usize = 64;
@@ -583,5 +586,12 @@ impl AudioEnginePort for AudioEngine {
 
     fn set_condition(&self, condition: RoutingCondition, active: bool) {
         self.inner.core().set_condition(condition, active);
+    }
+
+    fn open_monitor_output(
+        &self,
+        request: MonitorOutputRequest,
+    ) -> Result<Box<dyn MonitorOutputHandle>, AudioEngineError> {
+        Ok(Box::new(self.open_monitor(&request)?))
     }
 }

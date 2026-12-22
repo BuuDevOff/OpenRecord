@@ -33,7 +33,8 @@
 //!   nodes; real-time safe and click-free (ADR-0071);
 //! - [`meters`], [`taps`]: outputs read by other threads;
 //! - [`monitoring`]: the latency of each path to the Monitor bus
-//!   (ADR-0113);
+//!   (ADR-0113); [`MonitorOutput`] plays a bus on a render device
+//!   (ADR-0199);
 //! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
@@ -55,4 +56,5 @@ pub mod taps;
 pub mod testing;
 
 pub use config::{AudioEngineConfig, ResamplerQuality};
+pub use engine::monitor_output::{MonitorOutput, MonitorSource};
 pub use engine::{AudioEngine, ManualDriver};

@@ -29,7 +29,7 @@ use openrecord_application::ports::audio_engine::{
     MixPlan, NodeKey, NodePlan, RoutingCondition, SourceKey, SourceMetrics, SourcePlan,
     SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
 };
-use openrecord_media_core::MediaClock;
+use openrecord_media_core::{ChannelLayout, MediaClock};
 use rtrb::{Consumer, Producer};
 use tracing::{debug, info, warn};
 
@@ -47,7 +47,7 @@ use crate::metrics::{
 use crate::rt::command::{Command, Garbage};
 use crate::rt::params::ParamBank;
 use crate::rt::source::SourceRuntime;
-use crate::rt::tap::tap_ring;
+use crate::rt::tap::{tap_ring, TapRing};
 use crate::taps::TapReader;
 use state::{Action, ControlState, Input, Phase};
 
@@ -75,6 +75,18 @@ struct SourceEntry {
 struct TapEntry {
     tap: TapId,
     counters: Arc<TapCounters>,
+}
+
+/// A tap opened with [`ControlCore::open_ring_tap`].
+pub(crate) struct RingTap {
+    /// Its slot, for [`ControlCore::close_taps`].
+    pub slot: usize,
+    /// Layout of its blocks.
+    pub layout: ChannelLayout,
+    /// The reader half of its ring.
+    pub ring: TapRing,
+    /// Its counters (overflows).
+    pub counters: Arc<TapCounters>,
 }
 
 /// The effect chain of one node, as the control side knows it.
@@ -851,6 +863,45 @@ impl ControlCore {
             sample_rate: ENGINE_SAMPLE_RATE,
             layout,
             frames,
+        })
+    }
+
+    /// Open a tap whose ring the caller reads instead of the pump: the
+    /// monitor output's (ADR-0199). The ring holds `blocks` blocks.
+    /// [`close_taps`](Self::close_taps) closes it.
+    pub(crate) fn open_ring_tap(
+        &mut self,
+        tap: TapId,
+        blocks: usize,
+    ) -> Result<RingTap, AudioEngineError> {
+        if self.shut_down {
+            return Err(AudioEngineError::Stopped);
+        }
+        let Some(layout) = self.graph.tap_node(tap).map(NodePlan::output_layout) else {
+            return Err(AudioEngineError::UnknownTap(tap));
+        };
+        let Some(slot) = self.taps.iter().position(Option::is_none) else {
+            return Err(AudioEngineError::TooManyTaps(self.config.max_taps));
+        };
+        let counters = Arc::new(TapCounters::default());
+        let (writer, ring) = tap_ring(
+            tap,
+            usize::from(layout.channel_count()),
+            BLOCK_FRAMES,
+            blocks.max(1),
+            Arc::clone(&counters),
+        );
+        self.taps[slot] = Some(TapEntry {
+            tap,
+            counters: Arc::clone(&counters),
+        });
+        self.send(Command::SetTap { slot, tap: writer });
+        info!(%tap, "audio ring tap opened");
+        Ok(RingTap {
+            slot,
+            layout,
+            ring,
+            counters,
         })
     }
 
