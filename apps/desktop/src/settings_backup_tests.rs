@@ -149,6 +149,9 @@ fn a_reset_scheduled_in_settings_applies_before_the_stores_open() {
         .store
         .store(stream_key(4), &Secret::new("sample-key"))
         .unwrap();
+    // A channel removed while the routing was closed.
+    let noted = FileRemovedDestinations::new(folder.path().join(REMOVED_DESTINATIONS_FILE));
+    noted.save(&[DestinationId::from_raw(2)]).unwrap();
     let never = |_: &str| -> Arc<dyn CredentialStore> { unreachable!("nothing waits yet") };
     // The section schedules through the archive it was handed.
     let services = applied_in(UiServices::in_memory(), Some(folder.path()), &never);
@@ -168,6 +171,7 @@ fn a_reset_scheduled_in_settings_applies_before_the_stores_open() {
     assert!(!folder.path().join(PENDING_SETTINGS_FILE).exists());
     assert!(!folder.path().join(PREFERENCES_FILE).exists());
     assert!(!folder.path().join(DESTINATIONS_FILE).exists());
+    assert_eq!(noted.list().unwrap(), [], "the routing it was noted for");
     // Each file is kept beside as a copy.
     let copies = names(folder.path());
     assert!(
@@ -196,6 +200,8 @@ fn an_import_scheduled_in_settings_applies_at_the_next_start() {
     let archive = out.path().join("settings.json");
     exported.settings_archive.export(&archive).unwrap();
 
+    let noted = FileRemovedDestinations::new(target.path().join(REMOVED_DESTINATIONS_FILE));
+    noted.save(&[DestinationId::from_raw(2)]).unwrap();
     let services = applied_in(UiServices::in_memory(), Some(target.path()), &never);
     let preview = services.settings_archive.check_import(&archive).unwrap();
     assert_eq!(preview.files.len(), 1);
@@ -211,6 +217,8 @@ fn an_import_scheduled_in_settings_applies_at_the_next_start() {
     let preferences = JsonPreferencesStore::open(target.path().join(PREFERENCES_FILE)).unwrap();
     assert!(!preferences.store.checks_for_updates().unwrap());
     assert!(!target.path().join(PENDING_SETTINGS_FILE).exists());
+    // The audio routing stayed as it was, and so what waits for it.
+    assert_eq!(noted.list().unwrap(), [DestinationId::from_raw(2)]);
 }
 
 #[test]

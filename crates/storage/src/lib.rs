@@ -31,6 +31,8 @@
 //!   import and reset applied at the next start (ADR-0063, ADR-0159);
 //! - [`upload_settings`]: the upload the user entered and the optional
 //!   stream relay in a versioned JSON file, written atomically (ADR-0179);
+//! - [`removed_destinations`]: the destinations removed while the audio
+//!   routing was closed, whose mixes the next start drops (ADR-0265);
 //! - [`delay_ring`]: the ring file of Instant Delay, the packet store's
 //!   medium on disk, with its RAM window, sizing, free-space check and
 //!   removal at stop and after a crash (ADR-0223).
@@ -50,6 +52,7 @@ pub mod oauth_providers;
 pub mod paths;
 pub mod png;
 pub mod preferences;
+pub mod removed_destinations;
 pub mod scenes;
 pub mod screenshot;
 pub mod settings_archive;
@@ -69,6 +72,7 @@ pub use folder_check::FsFolderCheck;
 pub use oauth_providers::{load_oauth_providers, OAuthProvidersFileError, OAUTH_PROVIDERS_FILE};
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
+pub use removed_destinations::{FileRemovedDestinations, REMOVED_DESTINATIONS_FILE};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 pub use screenshot::FsScreenshotWriter;
 pub use settings_archive::{apply_pending, FsSettingsArchive, PENDING_SETTINGS_FILE};

@@ -170,9 +170,10 @@ use openrecord_storage::paths::{
 use openrecord_storage::scenes::JsonSceneLibrary;
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
-    JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
-    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, JsonUploadSettingsStore,
-    OsCredentialStore, AUDIO_ROUTING_FILE, UPLOAD_SETTINGS_FILE,
+    FileRemovedDestinations, JsonAudioPresetCodec, JsonAudioRoutingRepository,
+    JsonDestinationRepository, JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles,
+    JsonUploadSettingsStore, OsCredentialStore, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE,
+    UPLOAD_SETTINGS_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
 use openrecord_ui::{
@@ -207,6 +208,11 @@ fn main() {
         with_audio_routing(services)
     } else {
         (services, None)
+    };
+    let services = if persistent && routing.is_none() {
+        noting_removed_destinations(services)
+    } else {
+        services
     };
     let services = services.with_destination_service();
     // Stream profiles are checked against this computer's encoders once
@@ -1251,7 +1257,8 @@ fn with_audio_routing(services: UiServices) -> (UiServices, Option<Arc<AudioRout
     };
     let destinations =
         RoutingAwareDestinations::new(Arc::clone(&services.destinations), Arc::clone(&routing));
-    match destinations.reconcile() {
+    let removed = FileRemovedDestinations::new(dir.join(REMOVED_DESTINATIONS_FILE));
+    match destinations.reconcile_noted(&removed) {
         Ok(0) => {}
         Ok(removed) => info!(removed, "dropped the audio mixes of deleted destinations"),
         Err(error) => warn!(%error, "could not drop the audio mixes of deleted destinations"),
@@ -1263,6 +1270,25 @@ fn with_audio_routing(services: UiServices) -> (UiServices, Option<Arc<AudioRout
         },
         Some(routing),
     )
+}
+
+/// `services`, whose saved audio routing is closed in this session (a safe
+/// start, or a file that cannot be used), noting each destination removed:
+/// its identifier can go to the next channel added, and the next start
+/// that opens the routing then drops the old mix instead of giving it to
+/// that channel.
+fn noting_removed_destinations(services: UiServices) -> UiServices {
+    let Some(dir) = openrecord_storage::config_dir() else {
+        return services;
+    };
+    let removed = FileRemovedDestinations::new(dir.join(REMOVED_DESTINATIONS_FILE));
+    UiServices {
+        destinations: Arc::new(RoutingAwareDestinations::noting(
+            Arc::clone(&services.destinations),
+            Arc::new(removed),
+        )),
+        ..services
+    }
 }
 
 #[cfg(test)]

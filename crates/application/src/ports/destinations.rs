@@ -78,6 +78,18 @@ pub trait DestinationRepository: Send + Sync {
     }
 }
 
+/// The destinations removed while the audio routing was closed: their
+/// mixes could not be removed with them, and a destination added later
+/// can get the same identifier. The next start that opens the routing
+/// drops those mixes and empties this list.
+pub trait RemovedDestinations: Send + Sync {
+    /// The destinations removed, empty when there are none.
+    fn list(&self) -> Result<Vec<DestinationId>, ApplicationError>;
+
+    /// Keep `removed` in place of the list.
+    fn save(&self, removed: &[DestinationId]) -> Result<(), ApplicationError>;
+}
+
 /// What a stored secret is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CredentialKind {

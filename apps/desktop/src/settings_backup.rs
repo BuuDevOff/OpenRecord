@@ -11,10 +11,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use openrecord_application::ports::destinations::CredentialStore;
+use openrecord_application::ports::destinations::{CredentialStore, RemovedDestinations as _};
+use openrecord_application::ports::settings_archive::SettingsFile;
 use openrecord_application::stand_ins::UnavailableSettingsArchive;
 use openrecord_storage::settings_archive::{PendingSettingsError, SecretsOf};
-use openrecord_storage::{FsSettingsArchive, OsCredentialStore};
+use openrecord_storage::{
+    FileRemovedDestinations, FsSettingsArchive, OsCredentialStore, REMOVED_DESTINATIONS_FILE,
+};
 use openrecord_ui::UiServices;
 use tracing::warn;
 
@@ -58,6 +61,13 @@ pub(crate) fn applied_in(
 /// happens; the storage logs what was applied.
 fn apply_pending(dir: &Path, secrets: SecretsOf<'_>) {
     match openrecord_storage::apply_pending(dir, secrets) {
+        // The mixes to drop were in the routing just replaced.
+        Ok(Some(applied)) if applied.files.contains(&SettingsFile::AudioRouting) => {
+            let noted = FileRemovedDestinations::new(dir.join(REMOVED_DESTINATIONS_FILE));
+            if let Err(error) = noted.save(&[]) {
+                warn!(%error, "the destinations removed before the settings change stay noted");
+            }
+        }
         Ok(_) => {}
         Err(PendingSettingsError::Corrupt { .. }) => {
             warn!("the settings change waiting for this start was damaged and was set aside; nothing was applied");

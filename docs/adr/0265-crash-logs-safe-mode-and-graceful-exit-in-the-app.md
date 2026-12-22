@@ -47,7 +47,10 @@ one after another without a budget, and showed no consent.
      `StartupMode::loads_plugins` is true; they stay turned on for the
      next normal start.
    Nothing a safe start does is written over the saved scenes, layout or
-   routing. Studio mode kept between runs (ADR-0273) is neither read nor
+   routing. A destination removed while the routing is closed is noted in
+   `removed-destinations.txt`, since the next one added can get its
+   identifier (ADR-0014): the next start that opens the routing drops the
+   mixes of the destinations noted, then removes the file. Studio mode kept between runs (ADR-0273) is neither read nor
    written either, as it is kept only beside saved scenes. What a safe
    start still does as a normal one does: the encoder probe on a thread
    of its own (ADR-0178), and the default routing's loopback of the
