@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{Context, PathPromptOptions};
+use gpui::Context;
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::SceneError;
@@ -29,6 +29,7 @@ use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
 use super::{Pane, ScenesRail};
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::views::production::arrange;
 
@@ -636,28 +637,20 @@ impl ScenesRail {
     /// Ask for an image file and show it in an image source.
     pub(super) fn choose_image(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Choose"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |rail, cx| {
                         rail.notice =
                             Some((Pane::Sources, "The system file dialog did not open.".into()));
                         cx.notify();
                     })
                     .ok();
-                    None
+                    return;
                 }
-            };
-            let Some(path) = path else {
-                return;
             };
             this.update(cx, |rail, cx| {
                 let Some(file) = path.to_str() else {
