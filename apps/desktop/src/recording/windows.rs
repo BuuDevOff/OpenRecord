@@ -12,9 +12,10 @@
 //! The two assemblies are those of the live tests
 //! `tests/tests/gpu_recording_live.rs` (GPU) and
 //! `tests/tests/wgc_recording_live.rs` (CPU). Which one each uses is
-//! decided once, by its first setup, and every launch uses it.
+//! decided once, by its first setup, and every launch uses it; a start
+//! after the GPU was reset or removed makes a new device ([`prepared`]).
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
@@ -59,6 +60,7 @@ mod gpu_sources_tests;
 mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;
+mod prepared;
 #[cfg(test)]
 mod program_follow_tests;
 #[cfg(test)]
@@ -81,6 +83,7 @@ use super::plan::{
 };
 use crate::preview_media::devices;
 use crate::sound::{AppAudio, NoSound};
+use prepared::PreparedSlot;
 
 pub use output_settings::ProgramEncoder;
 
@@ -101,7 +104,8 @@ pub enum EncoderChoice {
     Software,
 }
 
-/// What every launch records with, decided once.
+/// What every launch records with, decided once, and again after its
+/// device was lost.
 #[derive(Debug)]
 struct Prepared {
     path: VideoPath,
@@ -190,7 +194,7 @@ impl DisplayBackend {
 #[derive(Debug)]
 pub struct WgcVideo {
     choice: EncoderChoice,
-    prepared: OnceLock<Prepared>,
+    prepared: PreparedSlot,
     /// Where the saved encoder settings are read at each start (ADR-0263).
     output: output_settings::SavedSettings,
 }
@@ -202,13 +206,13 @@ impl WgcVideo {
     pub fn new(choice: EncoderChoice) -> Self {
         Self {
             choice,
-            prepared: OnceLock::new(),
+            prepared: PreparedSlot::default(),
             output: output_settings::SavedSettings::default(),
         }
     }
 
-    fn prepared(&self) -> &Prepared {
-        self.prepared.get_or_init(|| prepare(self.choice))
+    fn prepared(&self) -> Arc<Prepared> {
+        self.prepared.get_or_prepare(|| prepare(self.choice))
     }
 }
 
@@ -272,11 +276,11 @@ impl VideoSide for WgcVideo {
     }
 
     fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError> {
-        let prepared = self.prepared();
+        let prepared = self.prepared.for_start(|| prepare(self.choice));
         let parts =
-            assemble(prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
+            assemble(&prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
         Ok(VideoParts {
-            plan: self.settled(prepared, plan(prepared.path, session, parts.source))?,
+            plan: self.settled(&prepared, plan(prepared.path, session, parts.source))?,
             capture: parts.capture,
             encoding: parts.encoding,
             converter: parts.converter,
@@ -571,7 +575,8 @@ pub struct WindowsProgram {
     choice: EncoderChoice,
     sound: Option<Arc<AppAudio>>,
     clock: Arc<dyn MediaClock>,
-    prepared: OnceLock<Prepared>,
+    /// Shared with the canvases made beside it (ADR-0276).
+    prepared: PreparedSlot,
     /// Why the running pipeline has no sound, for a recording on it.
     no_sound: Mutex<Option<NoSound>>,
     /// The scene composed with NVENC; the primary display without it.
@@ -614,7 +619,7 @@ impl WindowsProgram {
             choice,
             sound,
             clock,
-            prepared: OnceLock::new(),
+            prepared: PreparedSlot::default(),
             no_sound: Mutex::new(None),
             scene: None,
             canvas: Mutex::new(None),
@@ -793,16 +798,16 @@ impl WindowsProgram {
         })
     }
 
-    fn prepared(&self) -> &Prepared {
-        self.prepared.get_or_init(|| prepare(self.choice))
+    fn prepared(&self) -> Arc<Prepared> {
+        self.prepared.get_or_prepare(|| prepare(self.choice))
     }
 }
 
 impl ProgramLauncher for WindowsProgram {
     fn setup(&self) -> Result<String, String> {
         let prepared = self.prepared();
-        self.refuses_display(prepared)?;
-        Ok(if self.scene_in_use(prepared).is_some() {
+        self.refuses_display(&prepared)?;
+        Ok(if self.scene_in_use(&prepared).is_some() {
             self.scene_shape(prepared.path).setup(prepared.path)
         } else {
             prepared.path.setup().to_owned()
@@ -810,8 +815,8 @@ impl ProgramLauncher for WindowsProgram {
     }
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
-        let prepared = self.prepared();
-        self.refuses_display(prepared)?;
+        let prepared = self.prepared.for_start(|| prepare(self.choice));
+        self.refuses_display(&prepared)?;
         // A program Record runs on encodes the recorded tracks too; one
         // Go Live alone streams from encodes the streamed mix alone.
         let shared = prepared.path == VideoPath::NvencH264;
@@ -832,14 +837,14 @@ impl ProgramLauncher for WindowsProgram {
             }
         };
         if audio.is_none() {
-            return self.start(prepared, rate, None);
+            return self.start(&prepared, rate, None);
         }
         // The picture matters more than the sound: once more without
         // the tracks when the pipeline refused them.
-        self.start(prepared, rate, audio).or_else(|_| {
+        self.start(&prepared, rate, audio).or_else(|_| {
             warn!("the program starts again without sound");
             self.set_no_sound(Some(NoSound::TracksFailed));
-            self.start(prepared, rate, None)
+            self.start(&prepared, rate, None)
         })
     }
 
@@ -847,7 +852,7 @@ impl ProgramLauncher for WindowsProgram {
     /// a stream never joins its constant quality.
     fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
         let prepared = self.prepared();
-        (prepared.path == VideoPath::NvencH264).then(|| self.settled_rate(prepared, rate))
+        (prepared.path == VideoPath::NvencH264).then(|| self.settled_rate(&prepared, rate))
     }
 }
 

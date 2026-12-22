@@ -27,7 +27,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -38,9 +38,9 @@ use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_domain::ids::CanvasId;
 use openrecord_domain::studio::StudioCanvas;
-use openrecord_gpu::d3d11::D3d11Device;
+use openrecord_gpu::d3d11::{D3d11Device, DeviceId};
 use openrecord_media_core::MediaClock;
-use tracing::{info, warn};
+use tracing::info;
 
 use super::super::plan::VideoPath;
 use super::{DisplayBackend, Prepared, SceneShape, WindowsProgram};
@@ -50,16 +50,17 @@ use super::{DisplayBackend, Prepared, SceneShape, WindowsProgram};
 pub const NO_SCENE_BESIDE: &str = "No scene is on air on this canvas yet.";
 
 /// The capture port the program and the canvases beside it share, made
-/// on the program's device at the first start that composes a scene.
+/// on the program's device at the first start that composes a scene, and
+/// again when a start has a new device (the last one was lost).
 pub struct CanvasCapture {
     fastest: FastestRate,
-    port: OnceLock<Arc<dyn VideoCapturePort>>,
+    port: Mutex<Option<(DeviceId, Arc<dyn VideoCapturePort>)>>,
 }
 
 impl std::fmt::Debug for CanvasCapture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CanvasCapture")
-            .field("made", &self.port.get().is_some())
+            .field("made", &self.is_made())
             .finish_non_exhaustive()
     }
 }
@@ -68,8 +69,16 @@ impl CanvasCapture {
     fn new(fastest: FastestRate) -> Self {
         Self {
             fastest,
-            port: OnceLock::new(),
+            port: Mutex::new(None),
         }
+    }
+
+    /// Whether a port was made.
+    fn is_made(&self) -> bool {
+        self.port
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     /// The shared port: `display`'s port on `device`, every open raised
@@ -80,10 +89,17 @@ impl CanvasCapture {
         clock: &Arc<dyn MediaClock>,
         device: &Arc<D3d11Device>,
     ) -> Arc<dyn VideoCapturePort> {
-        Arc::clone(self.port.get_or_init(|| {
-            let inner: Arc<dyn VideoCapturePort> = Arc::from(display.port(clock, Some(device)));
-            Arc::new(CanvasCapturePort::new(inner, Arc::clone(&self.fastest)))
-        }))
+        let mut kept = self.port.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((made_on, port)) = kept.as_ref() {
+            if *made_on == device.id() {
+                return Arc::clone(port);
+            }
+        }
+        let inner: Arc<dyn VideoCapturePort> = Arc::from(display.port(clock, Some(device)));
+        let port: Arc<dyn VideoCapturePort> =
+            Arc::new(CanvasCapturePort::new(inner, Arc::clone(&self.fastest)));
+        *kept = Some((device.id(), Arc::clone(&port)));
+        port
     }
 }
 
@@ -103,20 +119,13 @@ impl WindowsProgram {
     /// `None` when this program composes no scene (no NVENC). Probes the
     /// hardware once, as a start does.
     fn beside(&self, canvas: &ConfiguredCanvas) -> Option<Self> {
-        let prepared = self.prepared();
-        if prepared.path != VideoPath::NvencH264 {
+        if self.prepared().path != VideoPath::NvencH264 {
             return None;
         }
         let mut beside = Self::new(self.choice, self.sound.clone(), Arc::clone(&self.clock));
-        let shared = Prepared {
-            path: prepared.path,
-            device: prepared.device.clone(),
-            display: prepared.display,
-            nvenc: prepared.nvenc.clone(),
-        };
-        if beside.prepared.set(shared).is_err() {
-            warn!("a canvas beside the program was prepared twice");
-        }
+        // One slot for both: after a lost device they start on the same
+        // new one.
+        beside.prepared.clone_from(&self.prepared);
         beside.scene.clone_from(&self.scene);
         beside.canvases.clone_from(&self.canvases);
         beside.program.clone_from(&self.program);

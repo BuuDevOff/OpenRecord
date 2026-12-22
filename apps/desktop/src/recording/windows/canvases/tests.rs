@@ -77,7 +77,7 @@ fn probed_with_nvenc(program: &WindowsProgram) -> Arc<D3d11Device> {
         display: DisplayBackend::Duplication,
         nvenc: None,
     };
-    program.prepared.set(prepared).unwrap();
+    program.prepared.keep(prepared);
     device
 }
 
@@ -143,6 +143,22 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
             .unwrap()
             .port(DisplayBackend::Duplication, &clock, &device);
     assert!(Arc::ptr_eq(&first, &again));
+    // Made again for the device that replaces a lost one.
+    let replacement = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let port = |device| shared.port(DisplayBackend::Duplication, &clock, device);
+    let remade = port(&replacement);
+    assert!(!Arc::ptr_eq(&first, &remade));
+    assert!(Arc::ptr_eq(&remade, &port(&replacement)));
+
+    // The device that replaces a lost one is the canvas's too.
+    program.prepared.keep(Prepared {
+        path: VideoPath::NvencH264,
+        device: Some(Arc::clone(&replacement)),
+        display: DisplayBackend::Duplication,
+        nvenc: None,
+    });
+    let prepared = beside.prepared.get().expect("shared with the program");
+    assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &replacement));
 
     // The Mobile canvas's own size and rate; the program keeps the PC's.
     let shape = beside.scene_shape(VideoPath::NvencH264);
@@ -184,15 +200,12 @@ fn without_nvenc_no_canvas_is_composed_beside_the_program() {
     let s = on_air();
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let program = program(&s, &preferences);
-    program
-        .prepared
-        .set(Prepared {
-            path: VideoPath::SoftwareAv1,
-            device: None,
-            display: DisplayBackend::Duplication,
-            nvenc: None,
-        })
-        .unwrap();
+    program.prepared.keep(Prepared {
+        path: VideoPath::SoftwareAv1,
+        device: None,
+        display: DisplayBackend::Duplication,
+        nvenc: None,
+    });
     let set = CanvasSet::standard();
     assert!(program.beside(mobile(&set)).is_none());
 }
@@ -218,7 +231,7 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
         program
             .shared_capture
             .as_ref()
-            .is_some_and(|shared| shared.port.get().is_none()),
+            .is_some_and(|shared| !shared.is_made()),
         "no capture port made"
     );
     // The PC canvas is the program's own; nothing else is made yet.
@@ -231,15 +244,12 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
     assert!(program.prepared.get().is_none(), "still nothing probed");
 
     // A software build composes the program alone.
-    program
-        .prepared
-        .set(Prepared {
-            path: VideoPath::SoftwareAv1,
-            device: None,
-            display: DisplayBackend::Duplication,
-            nvenc: None,
-        })
-        .unwrap();
+    program.prepared.keep(Prepared {
+        path: VideoPath::SoftwareAv1,
+        device: None,
+        display: DisplayBackend::Duplication,
+        nvenc: None,
+    });
     let mobile_id = CanvasSet::standard().canvases()[1].id();
     assert_eq!(
         pipelines.outputs(mobile_id).unwrap_err(),

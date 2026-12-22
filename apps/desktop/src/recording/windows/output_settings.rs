@@ -225,7 +225,7 @@ impl WindowsProgram {
     fn output_encoder_now(&self) -> Option<OutputEncoder> {
         let prepared = self.prepared.get()?;
         let controls = prepared.controls()?;
-        let frame_rate = if self.scene_in_use(prepared).is_some() {
+        let frame_rate = if self.scene_in_use(&prepared).is_some() {
             self.scene_shape(prepared.path).frame_rate
         } else {
             FRAME_RATE
