@@ -145,7 +145,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsWhyInvalid, "it is not a valid Open Record plugin."),
     (Key::PluginsWhyIncompatible, "it needs a different version of Open Record."),
     (Key::PluginsWhyWrongSystem, "it does not run on this system."),
-    (Key::PluginsWhyNotGranted, "it needs permissions that were not granted."),
+    (Key::PluginsWhyNotGranted, "it needs permissions you did not allow for this version. Install it again from its file to allow them."),
     (Key::PluginsWhyNotInstalled, "it is no longer installed."),
     (Key::PluginsWhyStorage, "the plugins folder could not be read or written."),
     (Key::PluginsNoticeStopped, "{name} stopped unexpectedly"),

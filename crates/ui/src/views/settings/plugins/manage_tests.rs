@@ -311,6 +311,18 @@ fn going_back_asks_first_and_says_when_the_plugin_stays_off() {
     assert_eq!(listed[0].manifest.version, PluginVersion::new(1, 0, 0));
     assert_eq!(listed[0].status, PluginStatus::Disabled);
     assert!(matches!(rig.outcome(), Some(Outcome::RolledBackOff { .. })));
+    // Turning it on shows every permission and is still refused: the
+    // reason says what allows them.
+    rig.click("plugin-turn-org.example.notes");
+    rig.click("plugin-consent-check");
+    rig.click("plugin-consent-allow");
+    let refused = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.plugins.refused.clone())
+        .expect("the refusal is said");
+    assert_eq!(refused.error, PluginHostError::NotGranted);
+    assert!(why_text(refused.error, Language::English).contains("Install it again from its file"));
+    assert!(why_text(refused.error, Language::French).contains("Réinstallez-la depuis son fichier"));
     // No version is kept any more: nothing to go back to.
     assert!(!rig.drawn("plugin-roll-back-org.example.notes"));
     assert!(rig.drawn("plugin-uninstall-org.example.notes"));

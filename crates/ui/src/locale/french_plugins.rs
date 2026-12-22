@@ -127,7 +127,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsWhyInvalid, "ce n’est pas une extension Open Record valide."),
     (Key::PluginsWhyIncompatible, "elle demande une autre version d’Open Record."),
     (Key::PluginsWhyWrongSystem, "elle ne fonctionne pas sur ce système."),
-    (Key::PluginsWhyNotGranted, "elle demande des autorisations qui n’ont pas été accordées."),
+    (Key::PluginsWhyNotGranted, "elle demande des autorisations que vous n’avez pas accordées pour cette version. Réinstallez-la depuis son fichier pour les accorder."),
     (Key::PluginsWhyNotInstalled, "elle n’est plus installée."),
     (Key::PluginsWhyStorage, "le dossier des extensions n’a pas pu être lu ou écrit."),
     (Key::PluginsNoticeStopped, "{name} s’est arrêtée de façon inattendue"),
