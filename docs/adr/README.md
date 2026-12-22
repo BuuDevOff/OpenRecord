@@ -109,6 +109,7 @@ supersede an earlier one; we never edit history.
 | [0139](0139-text-sources-drawn-with-the-system-fonts.md) | Text sources drawn with the system fonts | proposed |
 | [0140](0140-window-keys-across-restarts-and-the-pointer-in-duplication.md) | Window keys across restarts, and the pointer in duplication frames | proposed |
 | [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
+| [0144](0144-filter-switches-effect-edits-and-source-inspector.md) | Filter switches, undoable effect edits and the source inspector | proposed |
 | [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
 | [0149](0149-output-choices-in-the-preferences.md) | Output choices in the preferences | proposed |
 | [0152](0152-destination-mixes-on-the-program-pipeline.md) | Destination mixes on the program pipeline | proposed |
