@@ -72,8 +72,9 @@ are in documents only, and are part of the release criteria:
 - **Dependencies:** `cargo deny --offline check licenses bans sources
   advisories` passes at `b681a290`, with libopus in; no linked crate is
   under the GPL, LGPL or AGPL. CI refuses a licence that is not on the
-  reviewed list. Of what the owner allowed, SRT, WebView2's loader and
-  wasmtime were not in `Cargo.lock` yet: read this again when they are.
+  reviewed list. It passes again at `983fbf2f`, with the crates of SRT
+  and WHIP, wasmtime and resvg in; WebView2's loader is not in
+  `Cargo.lock` yet: read this again when it is.
 - **In each package:** `THIRD-PARTY-NOTICES.html` with every licence text
   and the AV1 patent licence, `NOTICE`, `LICENSE`, and beside them a bill
   of materials, checksums and an attestation of where they were built.
