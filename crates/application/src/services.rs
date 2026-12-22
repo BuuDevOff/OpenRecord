@@ -8,6 +8,7 @@ pub mod audio_inputs;
 pub(crate) mod audio_lead;
 pub mod audio_plan;
 pub mod audio_routing;
+pub mod bound_encoder;
 pub mod canvas_loop;
 pub mod canvas_previews;
 pub mod capabilities;

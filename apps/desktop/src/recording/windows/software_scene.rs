@@ -8,12 +8,17 @@
 //! through [`WgcVideo::recording_scene_of`]: rav1e cannot change its rate
 //! while it runs, so Record and Go Live never share its encoder
 //! (ADR-0090).
+//!
+//! rav1e ends with the device its pictures are composed on, as NVENC does
+//! with its own (ADR-0060): a lost device never leaves the last picture
+//! repeated as if the program went on.
 
 use std::sync::Arc;
 
 use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer, TransitionComposer};
 use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::services::bound_encoder::BoundEncoding;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
 };
@@ -80,7 +85,7 @@ pub(super) fn assemble(
     let (width, height) = shape.encoded;
     let assembly = Assembly {
         capture: Box::new(ProgramCanvas::clone(&canvas)),
-        encoding: Box::new(Rav1eBackend),
+        encoding: Box::new(bound_to(device)),
         converter: Box::new(Shrink::new(CanvasFormat {
             width,
             height,
@@ -89,6 +94,15 @@ pub(super) fn assemble(
         source: canvas.descriptor(),
     };
     (assembly, canvas)
+}
+
+/// rav1e, taking no more frame once `device` is lost.
+fn bound_to(device: &Arc<D3d11Device>) -> BoundEncoding<Rav1eBackend> {
+    let device = Arc::clone(device);
+    BoundEncoding::new(
+        Rav1eBackend,
+        Arc::new(move || device.removed_reason().is_err()),
+    )
 }
 
 fn read_back(device: &Arc<D3d11Device>, format: CanvasFormat) -> Result<ReadBack, String> {

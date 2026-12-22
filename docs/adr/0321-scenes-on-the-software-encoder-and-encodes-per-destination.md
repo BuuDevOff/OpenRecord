@@ -73,6 +73,13 @@ frame rate or audio, and the form no longer offered the last two
 9. **Not with a delay or a relay.** Every destination then streams the
    program's one encode, as ADR-0276 point 5 says.
 
+10. **rav1e ends with the device.** A software encoder never notices that
+    the device its pictures are composed on is lost: the canvas loop would
+    repeat the last picture until the user stops. It refuses the next frame
+    as `EncoderError::DeviceLost` (`services/bound_encoder.rs`), so a lost
+    device ends the recording or the stream as ADR-0060 decides, and the
+    next start makes a new one.
+
 ## Options considered
 
 - **Compose at the encoded size.** Items are placed in canvas pixels, so
