@@ -659,11 +659,17 @@ impl WindowsProgram {
     fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
         prepared.device.as_ref()?;
         let scene = self.scene.as_ref()?;
-        let active = match self.followed() {
+        let followed = self.followed();
+        let active = match &followed {
             Some(program) => program.scene()?,
             None => scene.scenes.active()?,
         };
-        let collection = scene.scenes.snapshot();
+        // The scenes the Program is composed from: in studio mode its own
+        // copy, without the Preview's edits (ADR-0273).
+        let collection = followed
+            .as_ref()
+            .and_then(FollowedProgram::scenes)
+            .unwrap_or_else(|| scene.scenes.snapshot());
         let holds_items = collection
             .scene(active)
             .is_some_and(|scene| !scene.items.is_empty());

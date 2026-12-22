@@ -139,6 +139,14 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
     s.studio.transition(CanvasTarget::Both).unwrap();
     assert_eq!(s.program.scene(), Some(s.second));
     assert!(following.scene_in_use(&prepared).is_none());
+    // An item added in the Preview is not on air until the next
+    // Transition, so the scene is not composed for it yet (ADR-0273).
+    s.scenes
+        .add_source(s.second, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    assert!(following.scene_in_use(&prepared).is_none());
+    s.studio.transition(CanvasTarget::Both).unwrap();
+    assert!(following.scene_in_use(&prepared).is_some());
 }
 
 /// Media time set by the test.
