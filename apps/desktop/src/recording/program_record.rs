@@ -3,10 +3,17 @@
 //! it runs. With rav1e, which cannot switch, Record keeps the pipeline
 //! of its own that [`super::launch::AvLauncher`] opens.
 //!
-//! The file is the same as with a pipeline of its own: fragmented MP4
-//! with its recovery journal, every fragment synced, the recorded audio
-//! tracks after the video. A pause cuts the same span out of every track;
+//! The file is the same as with a pipeline of its own: the container the
+//! recorder asks for (ADR-0123: fragmented MP4, Matroska or WebM) with
+//! its recovery journal, every fragment or cluster synced, the recorded
+//! audio tracks after the video. A container that does not take the
+//! program's video codec is refused by name before any file is created
+//! or any pipeline starts. A pause cuts the same span out of every track;
 //! it is not offered while live, since the stream needs every frame.
+//!
+//! A recording whose file can no longer be written, or whose pipeline
+//! ended under it, says so ([`LaunchedRecording::ended`]), and the
+//! recorder stops it at once with its file kept (TASK.md 7.7).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,9 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::encoding::VideoCodec;
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
+    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
@@ -27,8 +34,10 @@ use openrecord_application::services::program_output::{
 use openrecord_domain::recording::RecordingState;
 use tracing::{info, warn};
 
-use super::launch::{create_output, name_taken, Created};
-use super::plan::{start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED};
+use super::launch::{create_output, create_output_in, name_taken, Created};
+use super::plan::{
+    container_refusal, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
+};
 use super::windows::WindowsProgram;
 use crate::sound::NoSound;
 
@@ -39,10 +48,57 @@ pub const START_FAILED: &str = "The recording could not start.";
 /// Why a recording is not paused while live.
 pub const NO_PAUSE_LIVE: &str = "Pause is not available while live.";
 
+/// What the Record launcher asks of the program it records on.
+pub trait ProgramSide: Send + Sync {
+    /// Whether Record runs on the program (ADR-0090). Probes the hardware
+    /// once.
+    fn records(&self) -> bool;
+
+    /// What the program captures, or why nothing can be.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing can be captured, in one sentence for the user.
+    fn setup(&self) -> Result<String, String>;
+
+    /// The video codec the program encodes when Record runs on it.
+    fn video_codec(&self) -> VideoCodec;
+
+    /// Why the pipeline last started has no sound; `None` when it has.
+    fn no_sound(&self) -> Option<NoSound>;
+
+    /// What the program's canvas does not draw, in one sentence; `None`
+    /// when it draws everything.
+    fn canvas_note(&self) -> Option<String>;
+}
+
+impl ProgramSide for WindowsProgram {
+    fn records(&self) -> bool {
+        WindowsProgram::records(self)
+    }
+
+    fn setup(&self) -> Result<String, String> {
+        ProgramLauncher::setup(self)
+    }
+
+    /// Record runs on the program with NVENC H.264 only.
+    fn video_codec(&self) -> VideoCodec {
+        VideoCodec::H264
+    }
+
+    fn no_sound(&self) -> Option<NoSound> {
+        WindowsProgram::no_sound(self)
+    }
+
+    fn canvas_note(&self) -> Option<String> {
+        WindowsProgram::canvas_note(self)
+    }
+}
+
 /// The Record launcher: on the program pipeline when it runs NVENC,
 /// on a pipeline of its own otherwise.
 pub struct ProgramRecorder {
-    program: Arc<WindowsProgram>,
+    program: Arc<dyn ProgramSide>,
     outputs: Arc<ProgramOutputs>,
     /// The launcher of a pipeline of its own, for rav1e.
     own: Arc<dyn RecordingLauncher>,
@@ -60,8 +116,8 @@ impl ProgramRecorder {
     /// Record on `outputs`, whose launcher is `program`, or with `own`
     /// when the program cannot share its encoder.
     #[must_use]
-    pub fn new(
-        program: Arc<WindowsProgram>,
+    pub fn new<P: ProgramSide + 'static>(
+        program: Arc<P>,
         outputs: Arc<ProgramOutputs>,
         own: Arc<dyn RecordingLauncher>,
     ) -> Self {
@@ -88,6 +144,12 @@ fn launch_failure(error: &OutputError) -> LaunchError {
     }
 }
 
+/// Whether `path` ends in the extension of `container`, case aside.
+fn has_extension(path: &Path, container: RecordingContainer) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(container.extension()))
+}
+
 impl RecordingLauncher for ProgramRecorder {
     fn setup(&self) -> Result<String, String> {
         if self.program.records() {
@@ -98,19 +160,43 @@ impl RecordingLauncher for ProgramRecorder {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.launch_in(path, RecordingContainer::FragmentedMp4)
+    }
+
+    fn launch_in(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         if !self.program.records() {
-            return self.own.launch(path);
+            return self.own.launch_in(path, container);
+        }
+        if !has_extension(path, container) {
+            warn!(
+                container = container.short_name(),
+                "a recording was asked under another extension"
+            );
+            return Err(LaunchError::Failed(WRONG_EXTENSION.into()));
+        }
+        // The picture's codec is known before the pipeline starts; the
+        // sound's tracks are checked again by the outputs once it runs.
+        if let Err(refused) = container.check(self.program.video_codec(), &[]) {
+            warn!(%refused, "the recording container does not take the program's codec");
+            return Err(LaunchError::Failed(container_refusal(&refused)));
         }
         if name_taken(path) {
             return Err(LaunchError::FileExists);
         }
         let session = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         let mut created = Created::default();
-        let output = create_output(path, session, &mut created)?;
+        let output = match container {
+            RecordingContainer::FragmentedMp4 => create_output(path, session, &mut created)?,
+            other => create_output_in(path, session, other.container(), &mut created)?,
+        };
         let clock = self
             .outputs
             .start_recording(RecordingTarget {
-                container: Container::FMp4,
+                container: container.container(),
                 sync_policy: SyncPolicy::EveryCheckpoint,
                 output,
             })
@@ -124,6 +210,7 @@ impl RecordingLauncher for ProgramRecorder {
         }
         info!(
             live = self.outputs.is_streaming(),
+            container = container.short_name(),
             "recording started on the program"
         );
         Ok(Box::new(ProgramRecording {
@@ -140,7 +227,7 @@ impl RecordingLauncher for ProgramRecorder {
 struct ProgramRecording {
     path: PathBuf,
     /// The program, which says what its canvas does not draw.
-    program: Arc<WindowsProgram>,
+    program: Arc<dyn ProgramSide>,
     outputs: Arc<ProgramOutputs>,
     clock: RecordingClock,
     /// Why it has no sound.
@@ -157,6 +244,14 @@ impl LaunchedRecording for ProgramRecording {
         self.program
             .canvas_note()
             .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
+    }
+
+    /// Why it ended on its own: its file could no longer be written, or
+    /// its pipeline ended. Reads a flag and the fan-out's lock, never the
+    /// outputs' lock, so the recorder may ask under its own lock while a
+    /// stream joins.
+    fn ended(&self) -> Option<String> {
+        self.clock.ended().map(|end| end.sentence().to_owned())
     }
 
     fn is_paused(&self) -> bool {

@@ -1,0 +1,595 @@
+//! Record on the program pipeline through the launcher the app uses
+//! ([`ProgramRecorder`]), headless: the program is a moving pattern paced
+//! by the media clock and encoded by rav1e at 160×90, never the display,
+//! the GPU or NVENC. Files go to a folder under the system's temporary
+//! directory, removed when a test ends.
+//!
+//! - Each recording container (ADR-0123) is written on the program and
+//!   read back; a container that does not take the program's codec is
+//!   refused by name before any file or pipeline opens.
+//! - A recording whose pipeline ends under it stops on its own and says
+//!   why (TASK.md 7.7).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use crossbeam_channel::{bounded, Sender, TrySendError};
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::capture::{
+    CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
+    PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+};
+use openrecord_application::ports::compositor::CanvasFormat;
+use openrecord_application::ports::encoding::{
+    BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    VideoEncoderConfig,
+};
+use openrecord_application::ports::recorder::{
+    LaunchError, LaunchedRecording, Recorder, RecorderStatus, RecordingContainer, RecordingLauncher,
+};
+use openrecord_application::ports::streaming::NalFraming;
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramPlan, ProgramRate, RecordingEnd,
+};
+use openrecord_application::services::recorder::RecorderService;
+use openrecord_application::ApplicationError;
+use openrecord_compositor::CpuConverter;
+use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+use openrecord_media_core::{
+    ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
+    NANOSECOND_TIME_BASE,
+};
+use openrecord_muxing::Muxer;
+use openrecord_recovery::{journal_container, journal_path_for, read_journal};
+use openrecord_tests::{fmp4, mkv};
+
+use super::folder_service;
+use super::plan::WRONG_EXTENSION;
+use super::program_record::{ProgramRecorder, ProgramSide};
+use crate::sound::NoSound;
+
+const SIZE: (u32, u32) = (160, 90);
+
+// ---------------------------------------------------------------------------
+// The picture: a moving pattern paced by the media clock
+// ---------------------------------------------------------------------------
+
+fn pattern(index: i64, pts: Timestamp) -> VideoFrame {
+    let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+    let shift = usize::try_from(index).unwrap() * 3;
+    let mut data = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let blue = if ((x + shift) / 20) % 2 == 0 { 220 } else { 30 };
+            data.extend_from_slice(&[blue, u8::try_from(y % 256).unwrap(), 90, 255]);
+        }
+    }
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width: SIZE.0,
+        height: SIZE.1,
+        stride: SIZE.0 * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts,
+    }
+}
+
+fn descriptor() -> VideoCaptureSourceDescriptor {
+    VideoCaptureSourceDescriptor {
+        id: CaptureSourceId::new("test.program-pattern"),
+        kind: VideoSourceKind::SyntheticTest,
+        display_name: "Paced pattern".into(),
+        native_resolution: Some(SIZE),
+        max_frame_rate: Some(FrameRate::FPS_30),
+        supports_hdr: false,
+        has_audio: false,
+    }
+}
+
+/// Delivers a frame each time the clock reaches its slot at 30 fps, and
+/// ends after `frames` frames when set, as a capture whose source went
+/// away. Like a display capture, it drops a frame the pipeline has no
+/// room for.
+#[derive(Debug)]
+struct PacedSource {
+    clock: Arc<dyn MediaClock>,
+    frames: Option<i64>,
+}
+
+#[derive(Debug)]
+struct PacedSession {
+    clock: Arc<dyn MediaClock>,
+    frames: Option<i64>,
+    descriptor: VideoCaptureSourceDescriptor,
+    sender: Option<Sender<CapturedVideoFrame>>,
+    stop: Arc<AtomicBool>,
+    producer: Option<JoinHandle<(u64, u64)>>,
+    delivered: u64,
+    dropped: u64,
+}
+
+impl VideoCaptureSession for PacedSession {
+    fn start(&mut self) -> Result<(), CaptureError> {
+        let sender = self.sender.take().ok_or(CaptureError::SourceClosed)?;
+        let source = self.descriptor.id.clone();
+        let clock = Arc::clone(&self.clock);
+        let stop = Arc::clone(&self.stop);
+        let last = self.frames.unwrap_or(i64::MAX);
+        self.producer = Some(std::thread::spawn(move || {
+            let start = clock.now().as_nanos().unwrap();
+            let (mut sent, mut dropped) = (0, 0);
+            for index in 0..last {
+                let at = start
+                    + FrameRate::FPS_30
+                        .pts(index)
+                        .rescale(NANOSECOND_TIME_BASE)
+                        .unwrap()
+                        .ticks;
+                loop {
+                    if stop.load(Ordering::Acquire) {
+                        return (sent, dropped);
+                    }
+                    let wait = at - clock.now().as_nanos().unwrap();
+                    if wait <= 0 {
+                        break;
+                    }
+                    std::thread::sleep(
+                        Duration::from_nanos(wait.unsigned_abs()).min(Duration::from_millis(5)),
+                    );
+                }
+                let frame = pattern(index, Timestamp::from_nanos(at));
+                let captured = CapturedVideoFrame {
+                    capture_pts: frame.pts(),
+                    frame,
+                    source: source.clone(),
+                    dropped_since_last: 0,
+                };
+                match sender.try_send(captured) {
+                    Ok(()) => sent += 1,
+                    Err(TrySendError::Full(_)) => dropped += 1,
+                    Err(TrySendError::Disconnected(_)) => break,
+                }
+            }
+            // The sender goes with the thread: the source has ended.
+            (sent, dropped)
+        }));
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), CaptureError> {
+        self.stop.store(true, Ordering::Release);
+        if let Some(producer) = self.producer.take() {
+            (self.delivered, self.dropped) = producer.join().unwrap_or((0, 0));
+        }
+        Ok(())
+    }
+
+    fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+        &self.descriptor
+    }
+
+    fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+        VideoCaptureMetricsSnapshot {
+            frames_delivered: self.delivered,
+            frames_dropped: self.dropped,
+            ..VideoCaptureMetricsSnapshot::default()
+        }
+    }
+}
+
+#[async_trait]
+impl VideoCapturePort for PacedSource {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        Ok(vec![descriptor()])
+    }
+
+    async fn permission_state(
+        &self,
+        _kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        Ok(PermissionState::Granted)
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let (frames_tx, frames_rx) = bounded(config.frame_queue_capacity);
+        let (_events_tx, events_rx) = bounded::<CaptureEvent>(1);
+        Ok(VideoCaptureOpenResult {
+            session: Box::new(PacedSession {
+                clock: Arc::clone(&self.clock),
+                frames: self.frames,
+                descriptor: source.clone(),
+                sender: Some(frames_tx),
+                stop: Arc::new(AtomicBool::new(false)),
+                producer: None,
+                delivered: 0,
+                dropped: 0,
+            }),
+            frames: frames_rx,
+            events: events_rx,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The program and the launchers around it
+// ---------------------------------------------------------------------------
+
+/// The program of these tests: the paced pattern in rav1e AV1. As a
+/// [`ProgramSide`] it says whether Record runs on it and which codec it
+/// encodes, which a test may set apart from the pipeline's own.
+struct TestProgram {
+    clock: Arc<dyn MediaClock>,
+    records: bool,
+    codec: VideoCodec,
+    /// Frames before the capture ends; `None`: it never does.
+    frames: Option<i64>,
+    launches: AtomicUsize,
+}
+
+impl TestProgram {
+    fn new(clock: &Arc<dyn MediaClock>) -> Self {
+        Self {
+            clock: Arc::clone(clock),
+            records: true,
+            codec: VideoCodec::Av1,
+            frames: None,
+            launches: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl ProgramLauncher for TestProgram {
+    fn setup(&self) -> Result<String, String> {
+        Ok("Paced pattern, 160×90 at 30 fps, AV1 (software).".into())
+    }
+
+    fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
+        self.launches.fetch_add(1, Ordering::SeqCst);
+        let canvas = CanvasFormat {
+            width: SIZE.0,
+            height: SIZE.1,
+            pixel_format: PixelFormat::I420,
+            color_space: ColorSpace::BT709_SDR,
+        };
+        let plan = ProgramPlan {
+            source: descriptor(),
+            capture: VideoCaptureConfig {
+                frame_rate: FrameRate::FPS_30,
+                frame_queue_capacity: 8,
+                ..VideoCaptureConfig::default()
+            },
+            encoder_backend: BackendId::new(RAV1E_BACKEND_ID),
+            encoder: VideoEncoderConfig {
+                codec: VideoCodec::Av1,
+                input_pixel_format: PixelFormat::I420,
+                width: SIZE.0,
+                height: SIZE.1,
+                frame_rate: FrameRate::FPS_30,
+                color_space: ColorSpace::BT709_SDR,
+                rate_control: RateControlMode::ConstantQuality { quality: 40 },
+                gop: GopConfig {
+                    keyframe_interval_frames: 15,
+                    max_b_frames: 0,
+                    scene_cut_detection: false,
+                },
+                preset: QualityPreset::UltraFast,
+                latency: LatencyMode::ZeroLatency,
+            },
+            repeat_after: None,
+            nal_framing: NalFraming::AnnexB,
+            packet_queue_capacity: 64,
+            drain_timeout: Duration::from_secs(300),
+        };
+        let converter = CpuConverter::new(canvas).map_err(|error| error.to_string())?;
+        let capture = PacedSource {
+            clock: Arc::clone(&self.clock),
+            frames: self.frames,
+        };
+        futures::executor::block_on(ProgramPipeline::start(
+            plan,
+            Arc::clone(&self.clock),
+            &capture,
+            &Rav1eBackend,
+            Box::new(converter),
+        ))
+        .map_err(|error| error.to_string())
+    }
+}
+
+impl ProgramSide for TestProgram {
+    fn records(&self) -> bool {
+        self.records
+    }
+
+    fn setup(&self) -> Result<String, String> {
+        ProgramLauncher::setup(self)
+    }
+
+    fn video_codec(&self) -> VideoCodec {
+        self.codec
+    }
+
+    fn no_sound(&self) -> Option<NoSound> {
+        None
+    }
+
+    fn canvas_note(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The launcher of a pipeline of its own, which says what it was asked.
+#[derive(Default)]
+struct Own {
+    asked: Mutex<Vec<RecordingContainer>>,
+}
+
+/// What [`Own`] answers.
+const OWN: &str = "Recorded on a pipeline of its own.";
+
+impl RecordingLauncher for Own {
+    fn setup(&self) -> Result<String, String> {
+        Ok(OWN.into())
+    }
+
+    fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.launch_in(path, RecordingContainer::FragmentedMp4)
+    }
+
+    fn launch_in(
+        &self,
+        _path: &Path,
+        container: RecordingContainer,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.asked.lock().unwrap().push(container);
+        Err(LaunchError::Failed(OWN.into()))
+    }
+}
+
+/// A folder under the system's temporary directory, removed when
+/// dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "openrecord-program-record-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn files(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Rig {
+    program: Arc<TestProgram>,
+    outputs: Arc<ProgramOutputs>,
+    own: Arc<Own>,
+    recorder: ProgramRecorder,
+}
+
+fn rig(program: TestProgram) -> Rig {
+    let program = Arc::new(program);
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as _,
+        Arc::new(Muxer::default()),
+    ));
+    let own = Arc::new(Own::default());
+    let recorder = ProgramRecorder::new(
+        Arc::clone(&program),
+        Arc::clone(&outputs),
+        Arc::clone(&own) as _,
+    );
+    Rig {
+        program,
+        outputs,
+        own,
+        recorder,
+    }
+}
+
+/// The video frames of `data`, a file in `container`, read back with the
+/// readers of the tests crate; checks the file's own type too.
+fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
+    match container {
+        RecordingContainer::FragmentedMp4 => {
+            let movie = fmp4::read(data).expect("a readable fragmented MP4");
+            assert_eq!(movie.tracks.len(), 1, "the picture only");
+            assert_eq!(&movie.tracks[0].handler, b"vide");
+            movie.tracks[0].samples.len() as u64
+        }
+        RecordingContainer::Matroska | RecordingContainer::WebM => {
+            let file = mkv::read(data).expect("a readable Matroska file");
+            let doc_type = if container == RecordingContainer::WebM {
+                "webm"
+            } else {
+                "matroska"
+            };
+            assert_eq!(file.doc_type, doc_type);
+            assert!(!file.truncated);
+            assert_eq!(file.tracks.len(), 1, "the picture only");
+            let video = &file.tracks[0];
+            assert_eq!((video.kind, video.codec_id.as_str()), (1, "V_AV1"));
+            let blocks = file.blocks(video.number);
+            assert!(blocks[0].keyframe, "the first block is not a keyframe");
+            assert_eq!(blocks[0].time, 0);
+            blocks.len() as u64
+        }
+    }
+}
+
+/// Wait up to `limit` for `done`.
+fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    done()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn each_recording_container_is_written_on_the_program_and_reads_back() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram::new(&clock));
+    for container in RecordingContainer::ALL {
+        let scratch = Scratch::new(&format!("container-{}", container.extension()));
+        let path = scratch.0.join(format!("clip.{}", container.extension()));
+        let run = rig
+            .recorder
+            .launch_in(&path, container)
+            .expect("the recording starts on the program");
+        std::thread::sleep(Duration::from_millis(1_200));
+        assert_eq!(run.ended(), None, "{container}: it runs");
+        assert!(run.recorded() > Duration::ZERO);
+        let file = run.stop().expect("the recording stops");
+        assert!(file.complete, "{container}: {file:?}");
+        assert!(file.frames > 0, "{container}: no frame");
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(data.len() as u64, file.bytes, "{container}");
+        assert_eq!(frames_read_back(&data, container), file.frames);
+        // The name, the bytes and the journal agree on the container.
+        let journal = read_journal(&std::fs::read(journal_path_for(&path)).unwrap()).unwrap();
+        assert_eq!(
+            journal.header.container,
+            journal_container(container.container())
+        );
+        assert!(journal.finalized.expect("a final record").durable);
+        println!("{container}: {} frames, {} bytes", file.frames, file.bytes);
+    }
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 3);
+    assert!(rig.own.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_container_that_does_not_take_the_program_codec_is_refused_by_name() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        codec: VideoCodec::H264,
+        ..TestProgram::new(&clock)
+    });
+    let scratch = Scratch::new("webm-h264");
+    let refused = rig
+        .recorder
+        .launch_in(&scratch.0.join("clip.webm"), RecordingContainer::WebM)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        LaunchError::Failed("WebM cannot hold H.264 video.".into())
+    );
+    assert_eq!(scratch.files(), Vec::<String>::new());
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+    assert!(!rig.outputs.is_recording());
+}
+
+#[test]
+fn a_name_of_another_file_type_is_refused_before_anything_opens() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram::new(&clock));
+    let scratch = Scratch::new("extension");
+    let failed =
+        |result: Result<Box<dyn LaunchedRecording>, LaunchError>| result.map(|_| ()).unwrap_err();
+    let wrong = LaunchError::Failed(WRONG_EXTENSION.into());
+    assert_eq!(
+        failed(
+            rig.recorder
+                .launch_in(&scratch.0.join("clip.mp4"), RecordingContainer::Matroska)
+        ),
+        wrong
+    );
+    // `launch` means fragmented MP4: never under another name.
+    assert_eq!(
+        failed(rig.recorder.launch(&scratch.0.join("clip.mkv"))),
+        wrong
+    );
+    assert_eq!(scratch.files(), Vec::<String>::new());
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn without_a_program_that_records_the_own_launcher_gets_the_container() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        records: false,
+        ..TestProgram::new(&clock)
+    });
+    assert_eq!(rig.recorder.setup(), Ok(OWN.to_owned()));
+    for container in RecordingContainer::ALL {
+        let path = PathBuf::from(format!("clip.{}", container.extension()));
+        let refused = rig
+            .recorder
+            .launch_in(&path, container)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(refused, LaunchError::Failed(OWN.into()));
+    }
+    assert_eq!(
+        *rig.own.asked.lock().unwrap(),
+        RecordingContainer::ALL.to_vec()
+    );
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_recording_whose_program_ends_stops_on_its_own_and_says_why() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        frames: Some(20),
+        ..TestProgram::new(&clock)
+    });
+    let scratch = Scratch::new("ended");
+    let folder = folder_service(
+        Arc::new(InMemoryPreferencesStore::default()),
+        Some(scratch.0.join("Open Record")),
+        None,
+    );
+    let recorder = RecorderService::new(Arc::new(rig.recorder), folder);
+    let path = recorder.start().expect("the recording starts");
+    // The status sees the end and stops the recording, without a Stop.
+    let stopped = wait_until(Duration::from_secs(30), || {
+        matches!(recorder.status(), RecorderStatus::Ready { .. })
+    });
+    let status = recorder.status();
+    assert!(stopped, "still {status:?}");
+    let RecorderStatus::Ready { last, problem, .. } = status else {
+        unreachable!()
+    };
+    assert_eq!(problem.as_deref(), Some(RecordingEnd::Pipeline.sentence()));
+    let last = last.expect("the last recording");
+    assert_eq!(last.path, path);
+    assert!(path.is_file(), "the file was kept");
+    assert!(!rig.outputs.is_recording());
+}

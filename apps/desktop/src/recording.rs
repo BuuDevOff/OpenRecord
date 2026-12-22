@@ -30,6 +30,8 @@ mod program_live;
 #[cfg(windows)]
 mod program_record;
 #[cfg(all(test, windows))]
+mod program_record_tests;
+#[cfg(all(test, windows))]
 mod sound_tests;
 #[cfg(windows)]
 mod windows;
