@@ -15,8 +15,8 @@ const MOST_STOPS: usize = 400;
 
 /// Roles a keyboard stop can take: controls and the composite widgets
 /// (lists, trees, grids, tab bars) that keep the focus and move a
-/// cursor inside.
-const CONTROL_ROLES: [&str; 31] = [
+/// cursor inside, and the parts of a grid that can be pressed.
+const CONTROL_ROLES: [&str; 33] = [
     "Button",
     "DefaultButton",
     "Link",
@@ -37,6 +37,8 @@ const CONTROL_ROLES: [&str; 31] = [
     "TreeItem",
     "Grid",
     "GridCell",
+    "ColumnHeader",
+    "RowHeader",
     "Menu",
     "MenuItem",
     "MenuItemCheckBox",

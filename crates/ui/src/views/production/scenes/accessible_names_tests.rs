@@ -300,8 +300,9 @@ fn screen_reader_problems(cx: &mut VisualTestContext, place: &str) -> Vec<String
     problems
 }
 
-#[test]
-fn every_stop_of_production_with_scenes_and_channels_has_a_role_and_a_name() {
+/// Production at 1440 x 900 over the sample scenes, two channels and
+/// the default routing with a microphone, with a screen reader attached.
+fn populated() -> VisualTestContext {
     let mut app = TestAppContext::single();
     let repository = Arc::new(InMemorySceneRepository::with(demo::sample()));
     let service = SceneService::new(repository).expect("the sample scenes load");
@@ -343,9 +344,38 @@ fn every_stop_of_production_with_scenes_and_channels_has_a_role_and_a_name() {
     cx.run_until_parked();
     cx.simulate_accessibility_activation();
     frames(&mut cx, 30);
+    cx
+}
+
+/// Click the element tagged `selector`.
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    frames(cx, 2);
+}
+
+#[test]
+fn every_stop_of_production_with_scenes_and_channels_has_a_role_and_a_name() {
+    let mut cx = populated();
     cx.update(Window::focus_next);
     frames(&mut cx, 1);
     let problems = screen_reader_problems(&mut cx, "Production");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_effects_editor_names_every_effect_it_offers_to_add() {
+    let mut cx = populated();
+    click(&mut cx, "mixer-effects-0");
+    click(&mut cx, "effect-add");
+    assert!(cx.debug_bounds("effect-kind-0").is_some(), "the kinds show");
+    let problems: Vec<String> = a11y_audit::tree(&mut cx)
+        .unnamed_controls()
+        .into_iter()
+        .map(|problem| format!("Effects editor: {problem}"))
+        .collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

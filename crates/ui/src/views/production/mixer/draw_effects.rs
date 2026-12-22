@@ -893,6 +893,7 @@ pub(super) fn editor(
                     let element = text_button(("effect-kind", number), false, false, palette)
                         .debug_selector(move || format!("effect-kind-{number}"))
                         .role(Role::Button)
+                        .aria_label(kind_title(kind))
                         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
                             panel.add_effect(kind, cx);
                         }))

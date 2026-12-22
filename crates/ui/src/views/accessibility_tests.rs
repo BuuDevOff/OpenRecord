@@ -7,7 +7,15 @@
 //! driven from the keyboard alone, as its user would; nothing is on
 //! screen and the services are in memory.
 
+use std::sync::Arc;
+
 use gpui::{px, size, TestAppContext, VisualTestContext};
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_domain::audio_routing::{default_document, AudioRoutingState, InputKind};
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::Protocol;
 
 use super::a11y_audit::{frame, press, tree, walk_tab_stops};
 use super::settings::SettingsCategory;
@@ -21,8 +29,47 @@ const MOST_STOPS: usize = 400;
 /// The shell at 1440 x 900 over in-memory services, with a screen reader
 /// attached.
 fn open() -> VisualTestContext {
+    open_over(UiServices::in_memory())
+}
+
+/// In-memory services with two channels and an audio routing that has
+/// a microphone: Destinations lists them, Audio and the mixer show them.
+fn populated() -> UiServices {
+    let mut services = UiServices::in_memory();
+    let mut document = default_document();
+    let add = document.add_input_command("Microphone", InputKind::DefaultCapture);
+    add.apply(&mut document).expect("an input");
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document,
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }));
+    let routing = AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+        .expect("the routing opens");
+    services.audio.routing = Some(Arc::new(routing));
+    for (index, name) in ["Main channel", "Backup channel"].iter().enumerate() {
+        services
+            .destination_service
+            .add(
+                &DestinationDraft {
+                    platform: PlatformId::custom(),
+                    channel: (*name).to_owned(),
+                    protocol: Protocol::Rtmp,
+                    ingest_url: Some("rtmp://127.0.0.1/live".to_owned()),
+                    enabled: index == 0,
+                },
+                None,
+            )
+            .expect("the channel is added");
+    }
+    services
+}
+
+/// The shell at 1440 x 900 over `services`, with a screen reader
+/// attached.
+fn open_over(services: UiServices) -> VisualTestContext {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices::in_memory());
+    app.set_global(services);
     let window = app.open_window(size(px(1440.0), px(900.0)), |window, cx| {
         Shell::new(ThemeSettings::default(), window, cx)
     });
@@ -85,37 +132,73 @@ fn every_stop_of_production_has_a_role_and_a_name() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-#[test]
-fn every_stop_of_every_settings_page_has_a_role_and_a_name() {
-    let mut cx = open();
-    tab_to(&mut cx, TAB_BAR);
+/// Open Settings from the tab bar and walk every page, from the
+/// category rail, as a screen reader meets it; the failures, by page.
+fn walk_every_settings_page(cx: &mut VisualTestContext) -> Vec<String> {
+    tab_to(cx, TAB_BAR);
     // Right then Enter opens Settings, on its first category.
-    press(&mut cx, "right");
-    press(&mut cx, "enter");
+    press(cx, "right");
+    press(cx, "enter");
     let mut problems = Vec::new();
     for (index, category) in SettingsCategory::ALL.into_iter().enumerate() {
         if index > 0 {
             // Down on the category rail opens the next page.
-            tab_to(&mut cx, RAIL);
-            press(&mut cx, "down");
+            tab_to(cx, RAIL);
+            press(cx, "down");
         }
         for _ in 0..4 {
-            frame(&mut cx);
+            frame(cx);
         }
         let place = format!("Settings > {}", category.label());
-        let walk = walk_tab_stops(&mut cx, &place);
-        println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
-        // The tab bar and the category rail at least.
-        assert!(walk.stops.len() >= 2, "{place}: {} stops", walk.stops.len());
-        problems.extend(walk.problems);
-        problems.extend(
-            tree(&mut cx)
-                .unnamed_controls()
-                .into_iter()
-                .map(|problem| format!("{place}: {problem}")),
-        );
+        problems.extend(walk(cx, &place));
     }
+    problems
+}
+
+/// Walk the Tab stops from the focus, and every control of the tree,
+/// naming what fails in `place`.
+fn walk(cx: &mut VisualTestContext, place: &str) -> Vec<String> {
+    let walk = walk_tab_stops(cx, place);
+    println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
+    // The tab bar and the category rail at least.
+    assert!(walk.stops.len() >= 2, "{place}: {} stops", walk.stops.len());
+    let mut problems = walk.problems;
+    problems.extend(
+        tree(cx)
+            .unnamed_controls()
+            .into_iter()
+            .map(|problem| format!("{place}: {problem}")),
+    );
     problems.dedup();
+    problems
+}
+
+#[test]
+fn every_stop_of_every_settings_page_has_a_role_and_a_name() {
+    let mut cx = open();
+    let problems = walk_every_settings_page(&mut cx);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_platform_picker_and_the_destination_form_have_named_stops() {
+    let mut cx = open_over(populated());
+    tab_to(&mut cx, TAB_BAR);
+    press(&mut cx, "right");
+    press(&mut cx, "enter");
+    // Destinations, the fourth category.
+    tab_to(&mut cx, RAIL);
+    for _ in 0..3 {
+        press(&mut cx, "down");
+    }
+    // Add destination opens the picker.
+    tab_to(&mut cx, "\"add-destination\"");
+    press(&mut cx, "enter");
+    let mut problems = walk(&mut cx, "Platform picker");
+    // The first platform opens its form.
+    tab_to(&mut cx, "\"platform-tile\"");
+    press(&mut cx, "enter");
+    problems.extend(walk(&mut cx, "Destination form"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

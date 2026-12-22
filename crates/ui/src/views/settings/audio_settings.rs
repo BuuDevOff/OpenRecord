@@ -694,7 +694,8 @@ impl SettingsView {
                 ringed,
                 palette,
                 &on_select,
-            );
+            )
+            .aria_label(text(Key::AudioDefaultTrack, language));
             panel = panel.child(control_row(
                 text(Key::AudioDefaultTrack, language),
                 text(DEFAULT_CAPTION, language),
@@ -913,15 +914,20 @@ impl SettingsView {
         let focus = self.focus.get("audio-stream-mix", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         if let Some(selected) = selected {
-            return panel.child(div().flex().flex_wrap().child(segmented(
-                "audio-stream-mix",
-                &labels,
-                selected,
-                &focus,
-                ringed,
-                palette,
-                &on_select,
-            )));
+            return panel.child(
+                div().flex().flex_wrap().child(
+                    segmented(
+                        "audio-stream-mix",
+                        &labels,
+                        selected,
+                        &focus,
+                        ringed,
+                        palette,
+                        &on_select,
+                    )
+                    .aria_label(text(Key::AudioStreamMix, language)),
+                ),
+            );
         }
         // No option is chosen: one button per mix.
         let mut buttons = div().flex().flex_wrap().gap(px(spacing::S));
