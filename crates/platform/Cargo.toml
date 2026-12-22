@@ -22,17 +22,20 @@ tracing.workspace = true
 # Window events, Z order, DWM frames and cloaking, displays, DPI awareness
 # and the display and session notifications for the exposure tracker
 # (ADR-0034). The shell's file operation and COM for the recycle bin the
-# recordings library deletes to (ADR-0228).
+# recordings library deletes to (ADR-0228); the volume, its drive type and
+# the bin's settings, read before a delete so none is for good (ADR-0241).
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",

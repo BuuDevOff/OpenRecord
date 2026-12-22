@@ -24,10 +24,10 @@
 //! languages (`languages/win32.rs`), of the high-contrast setting
 //! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
-//! bin (`recycle_bin/win32.rs`) allow it, with
-//! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
-//! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, ADR-0228,
-//! same policy as ADR-0008 for the capture crate).
+//! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`) allow
+//! it, with `clippy::undocumented_unsafe_blocks` enabled (ADR-0015,
+//! ADR-0027, ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
+//! ADR-0228, ADR-0241, same policy as ADR-0008 for the capture crate).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
