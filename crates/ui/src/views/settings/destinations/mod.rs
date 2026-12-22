@@ -26,6 +26,7 @@ mod form_view;
 mod keyboard_tests;
 mod list;
 mod picker;
+mod stream_profile;
 #[cfg(test)]
 mod tests_background;
 
@@ -35,8 +36,10 @@ use gpui::{prelude::*, App, Context, Entity, Focusable, Subscription};
 use openrecord_application::services::destinations::{
     DestinationError, SrtPassphraseChange, StreamKeyChange, MAX_SRT_PASSPHRASE_BYTES,
 };
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformCategory, PlatformInfo};
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol};
 
 use self::catalog::{find_in, is_selectable, visible, UNKNOWN_PLATFORM};
@@ -166,6 +169,8 @@ struct Form {
     key: Entity<TextInput>,
     /// The SRT passphrase, shown for SRT only.
     passphrase: Entity<TextInput>,
+    /// The video bitrate of the Stream section, empty for automatic.
+    video_kbps: Entity<TextInput>,
     _events: Vec<Subscription>,
 }
 
@@ -236,6 +241,19 @@ fn save_failure(error: &DestinationError) -> String {
         }
         other => format!("Could not save this destination: {other}."),
     }
+}
+
+/// The canvas set the preferences keep, or the standard one when they
+/// keep none or cannot be read. Blocks on the preferences store: call it
+/// on the background executor.
+fn read_canvases(
+    preferences: &dyn openrecord_application::ports::preferences::PreferencesStore,
+) -> CanvasSet {
+    preferences
+        .canvas_set()
+        .ok()
+        .flatten()
+        .unwrap_or_else(CanvasSet::standard)
 }
 
 /// The application services, if the composition root installed them.
@@ -399,16 +417,19 @@ impl SettingsView {
         self.destinations.awaited_edit = Some(number);
         let service = services.destination_service;
         cx.spawn(async move |view, cx| {
-            let saved = cx
+            let (saved, profile) = cx
                 .background_executor()
                 .spawn(async move {
-                    service
+                    let saved = service
                         .has_stream_key(id)
-                        .map(|key| (key, service.has_srt_passphrase(id).unwrap_or(true)))
+                        .map(|key| (key, service.has_srt_passphrase(id).unwrap_or(true)));
+                    // A profile that cannot be read shows as automatic;
+                    // saving the form then writes what it shows.
+                    (saved, service.profile(id).unwrap_or_default())
                 })
                 .await;
             view.update(cx, |view, cx| {
-                view.finish_open_edit(number, &destination, &saved, cx);
+                view.finish_open_edit(number, &destination, &saved, profile, cx);
             })
             .ok();
         })
@@ -420,6 +441,7 @@ impl SettingsView {
         number: u64,
         destination: &Destination,
         saved: &Result<(bool, bool), DestinationError>,
+        profile: DestinationProfile,
         cx: &mut Context<'_, Self>,
     ) {
         if self.destinations.awaited_edit != Some(number) {
@@ -445,6 +467,7 @@ impl SettingsView {
         self.destinations.close(cx);
         let (mut model, url) = FormModel::edit(destination, &platform, key_saved);
         model.passphrase.saved = passphrase_saved;
+        model.stream = stream_profile::StreamChoices::new(profile);
         self.open_form(model, &destination.channel, &url, cx);
     }
 
@@ -490,7 +513,21 @@ impl SettingsView {
                 cx,
             )
         });
-        let events = [&channel, &url, &key, &passphrase]
+        let saved_kbps = model
+            .stream
+            .profile
+            .video_kbps
+            .map_or_else(String::new, |kbps| kbps.to_string());
+        let video_kbps = cx.new(|cx| {
+            TextInput::plain(
+                "Automatic",
+                "Video bitrate",
+                stream_profile::VIDEO_KBPS_FIELD_BYTES,
+                cx,
+            )
+            .with_text(&saved_kbps)
+        });
+        let events = [&channel, &url, &key, &passphrase, &video_kbps]
             .into_iter()
             .map(|input| {
                 cx.subscribe(input, |view, _, event: &TextInputEvent, cx| {
@@ -508,9 +545,61 @@ impl SettingsView {
             url,
             key,
             passphrase,
+            video_kbps,
             _events: events,
         }));
         self.destinations.notice = None;
+        self.load_canvases(cx);
+        cx.notify();
+    }
+
+    /// Read the canvases for the open form's Stream section, on the
+    /// background executor. Without preferences, or when they cannot be
+    /// read, the standard set is shown: what a profile without one runs.
+    fn load_canvases(&mut self, cx: &mut Context<'_, Self>) {
+        let Flow::Form(form) = &self.destinations.flow else {
+            return;
+        };
+        let number = form.number;
+        let Some(preferences) = services(cx).map(|services| services.preferences) else {
+            self.apply_canvases(number, CanvasSet::standard());
+            return;
+        };
+        cx.spawn(async move |view, cx| {
+            let canvases = cx
+                .background_executor()
+                .spawn(async move { read_canvases(preferences.as_ref()) })
+                .await;
+            view.update(cx, |view, cx| {
+                view.apply_canvases(number, canvases);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_canvases(&mut self, number: u64, canvases: CanvasSet) {
+        if let Flow::Form(form) = &mut self.destinations.flow {
+            if form.number == number {
+                form.model.stream.canvases = Some(canvases);
+            }
+        }
+    }
+
+    /// Change the open form's stream profile with `change`.
+    pub(super) fn set_stream_choice(
+        &mut self,
+        change: impl FnOnce(&mut DestinationProfile),
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Flow::Form(form) = &mut self.destinations.flow else {
+            return;
+        };
+        change(&mut form.model.stream.profile);
+        if form.model.attempted {
+            self.validate_form(cx);
+        }
         cx.notify();
     }
 
@@ -576,8 +665,8 @@ impl SettingsView {
     }
 
     /// Validate the open form, show the result on its fields, and return
-    /// what to save if it is valid.
-    fn validate_form(&mut self, cx: &mut Context<'_, Self>) -> Option<Valid> {
+    /// what to save if it is valid, with the stream profile.
+    fn validate_form(&mut self, cx: &mut Context<'_, Self>) -> Option<(Valid, DestinationProfile)> {
         let page = &mut self.destinations;
         let existing = match &page.listing.read {
             Some(Ok(destinations)) => destinations.as_slice(),
@@ -596,8 +685,18 @@ impl SettingsView {
                 model.validate_with_passphrase(&channel, &url, key, passphrase, existing)
             })
         });
+        let video_kbps = form.video_kbps.read(cx).text().to_owned();
+        let platform = model.platform;
+        let stream = model.stream.check(&platform, &video_kbps);
         form.show_field_states(cx);
-        result.ok()
+        let state = if stream.is_err() {
+            FieldState::Invalid
+        } else {
+            FieldState::Normal
+        };
+        form.video_kbps
+            .update(cx, |input, cx| input.set_state(state, cx));
+        Some((result.ok()?, stream.ok()?.0))
     }
 
     /// Validate the form and, if it is valid, save it on the background
@@ -613,7 +712,7 @@ impl SettingsView {
         }
         form.model.attempted = true;
         form.model.save_error = None;
-        let Some(valid) = self.validate_form(cx) else {
+        let Some((valid, profile)) = self.validate_form(cx) else {
             cx.notify();
             return;
         };
@@ -636,33 +735,52 @@ impl SettingsView {
         let passphrase_taken = passphrase.is_some();
         let passphrase_removed = valid.passphrase_removed;
         let mode = form.model.mode;
+        let saved_profile = form.model.stream.saved;
         let draft = valid.into_draft(form.model.platform_id.clone());
         let number = form.number;
         form.saving = true;
         cx.notify();
         let service = services.destination_service;
+        let preferences = services.preferences;
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match mode {
-                        FormMode::Add => service
-                            .add_with_srt_passphrase(&draft, key, passphrase)
-                            .map(|_id| ()),
+                    // The canvases as they are now, not as the form read
+                    // them: the Video page may have changed them since.
+                    let canvases = read_canvases(preferences.as_ref());
+                    let platform = draft.platform.clone();
+                    // Checked before anything is written, so a refused
+                    // profile adds or changes nothing.
+                    service.check_new_profile(&platform, &profile, &canvases)?;
+                    let id = match mode {
+                        FormMode::Add => {
+                            service.add_with_srt_passphrase(&draft, key, passphrase)?
+                        }
                         // The switch stays as it is stored now. A
                         // destination that leaves SRT loses its
                         // passphrase (`Keep` deletes it then).
-                        FormMode::Edit(id) => service.edit_with_srt_passphrase(
-                            id,
-                            &draft,
-                            key.map_or(StreamKeyChange::Keep, StreamKeyChange::Replace),
-                            match passphrase {
-                                Some(passphrase) => SrtPassphraseChange::Replace(passphrase),
-                                None if passphrase_removed => SrtPassphraseChange::Remove,
-                                None => SrtPassphraseChange::Keep,
-                            },
-                        ),
+                        FormMode::Edit(id) => {
+                            service.edit_with_srt_passphrase(
+                                id,
+                                &draft,
+                                key.map_or(StreamKeyChange::Keep, StreamKeyChange::Replace),
+                                match passphrase {
+                                    Some(passphrase) => SrtPassphraseChange::Replace(passphrase),
+                                    None if passphrase_removed => SrtPassphraseChange::Remove,
+                                    None => SrtPassphraseChange::Keep,
+                                },
+                            )?;
+                            id
+                        }
+                    };
+                    // Written only when the user changed it: a new
+                    // destination starts automatic, an edit keeps the
+                    // profile it opened with.
+                    if profile != saved_profile {
+                        service.set_profile(id, &profile, &canvases)?;
                     }
+                    Ok(())
                 })
                 .await;
             view.update(cx, |view, cx| {

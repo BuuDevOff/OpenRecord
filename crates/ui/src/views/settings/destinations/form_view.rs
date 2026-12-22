@@ -146,6 +146,7 @@ impl SettingsView {
         let form_saving = form.saving;
         let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
         let passphrase = form.passphrase.clone();
+        let video_kbps = form.video_kbps.clone();
         let adding = model.mode == FormMode::Add;
         let platform = model.platform;
 
@@ -222,6 +223,7 @@ impl SettingsView {
         if model.passphrase_removable() {
             panel = panel.child(self.passphrase_removal(model.passphrase.remove, palette, cx));
         }
+        panel = panel.child(self.stream_section(video_kbps, palette, cx));
         if let Some(notes) = self.platform_notes(&platform, palette, cx) {
             panel = panel.child(notes);
         }

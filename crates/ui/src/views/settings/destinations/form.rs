@@ -19,7 +19,10 @@ use openrecord_application::services::destinations::{
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, PlatformInfo};
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol};
+
+use super::stream_profile::StreamChoices;
 
 /// Longest channel name, in characters.
 pub(in crate::views::settings) const CHANNEL_MAX_CHARS: usize = 100;
@@ -330,6 +333,8 @@ pub(in crate::views::settings) struct FormModel {
     pub key_cleared: bool,
     /// The SRT passphrase field.
     pub passphrase: PassphraseState,
+    /// The Stream section (ADR-0178).
+    pub stream: StreamChoices,
 }
 
 /// What the form knows of the SRT passphrase.
@@ -362,6 +367,7 @@ impl FormModel {
             key_saved: false,
             key_cleared: false,
             passphrase: PassphraseState::default(),
+            stream: StreamChoices::new(DestinationProfile::default()),
         }
     }
 
@@ -389,6 +395,7 @@ impl FormModel {
             key_saved,
             key_cleared: false,
             passphrase: PassphraseState::default(),
+            stream: StreamChoices::new(DestinationProfile::default()),
         };
         (model, url)
     }

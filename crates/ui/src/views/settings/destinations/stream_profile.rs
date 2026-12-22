@@ -1,0 +1,410 @@
+//! The Stream section of the destination form (TASK.md 9.4b, ADR-0178):
+//! the canvas a destination takes, its video codec, bitrate and frame
+//! rate, and its audio.
+//!
+//! Every choice starts automatic. The choices offered are the ones the
+//! platform catalog allows (H.264 only outside a custom server, frame
+//! rates up to the platform's documented maximum), and the form checks
+//! the whole profile against the canvas set as the destination service
+//! does before saving, so a refusal is said under the section. The
+//! service checks it again, with the encoders of this computer, when the
+//! form is saved.
+
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, Context, Div, Entity, SharedString};
+use openrecord_domain::canvas::CanvasSet;
+use openrecord_domain::platform::PlatformInfo;
+use openrecord_domain::stream::profile::{
+    automatic_canvas, platform_takes_codec, AudioChannels, CanvasChoice, DestinationProfile,
+    ResolvedProfile, StreamCodec, AUDIO_BITRATES_KBPS,
+};
+
+use crate::components::{field, segmented, FieldMessage, OnChange, TextInput};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, spacing};
+use crate::views::settings::page::{error_note, note};
+use crate::views::settings::SettingsView;
+
+use super::Flow;
+
+/// Whole frame rates offered, before the platform's maximum cuts them.
+pub(in crate::views::settings) const FRAME_RATES: [u32; 6] = [24, 25, 30, 48, 50, 60];
+
+/// Longest text the video bitrate field takes, in bytes.
+pub(in crate::views::settings) const VIDEO_KBPS_FIELD_BYTES: usize = 12;
+
+/// What the Stream section holds, everything but its bitrate field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::views::settings) struct StreamChoices {
+    /// The choices; its `video_kbps` is read from the field when saving.
+    pub profile: DestinationProfile,
+    /// The profile the form opened with: saving writes a profile only
+    /// when it differs.
+    pub saved: DestinationProfile,
+    /// The canvases, once read; `None` until then.
+    pub canvases: Option<CanvasSet>,
+    /// Why the section was refused at the last check.
+    pub error: Option<String>,
+}
+
+impl StreamChoices {
+    /// The section for `profile`, before the canvases are read.
+    pub fn new(profile: DestinationProfile) -> Self {
+        Self {
+            profile,
+            saved: profile,
+            canvases: None,
+            error: None,
+        }
+    }
+
+    /// The canvas choices: automatic, then every canvas of the set. A
+    /// chosen canvas that left the set stays offered, so the refusal
+    /// shows what was chosen.
+    pub fn canvas_options(&self) -> Vec<CanvasChoice> {
+        let mut options = vec![CanvasChoice::Automatic];
+        if let Some(canvases) = &self.canvases {
+            options.extend(
+                canvases
+                    .canvases()
+                    .iter()
+                    .map(|canvas| CanvasChoice::Canvas(canvas.id())),
+            );
+        }
+        if !options.contains(&self.profile.canvas) {
+            options.push(self.profile.canvas);
+        }
+        options
+    }
+
+    /// The label of `choice` on `platform`: the automatic choice names
+    /// the canvas it takes, a turned-off canvas says so.
+    pub fn canvas_label(&self, choice: CanvasChoice, platform: &PlatformInfo) -> String {
+        let Some(canvases) = &self.canvases else {
+            return match choice {
+                CanvasChoice::Automatic => "Automatic".to_owned(),
+                CanvasChoice::Canvas(id) => format!("Canvas {}", id.get()),
+            };
+        };
+        match choice {
+            CanvasChoice::Automatic => canvases
+                .get(automatic_canvas(platform, canvases))
+                .map_or_else(
+                    || "Automatic".to_owned(),
+                    |canvas| format!("Automatic: {}", canvas.name()),
+                ),
+            CanvasChoice::Canvas(id) => match canvases.get(id) {
+                Some(canvas) if canvas.enabled() => canvas.name().to_owned(),
+                Some(canvas) => format!("{} (off)", canvas.name()),
+                None => "Removed canvas".to_owned(),
+            },
+        }
+    }
+
+    /// The codec choices on `platform`: automatic, then the codecs it
+    /// takes, and a saved codec it no longer takes.
+    pub fn codec_options(&self, platform: &PlatformInfo) -> Vec<Option<StreamCodec>> {
+        let mut options: Vec<Option<StreamCodec>> = vec![None];
+        options.extend(
+            StreamCodec::ALL
+                .into_iter()
+                .filter(|codec| platform_takes_codec(platform, *codec))
+                .map(Some),
+        );
+        if !options.contains(&self.profile.codec) {
+            options.push(self.profile.codec);
+        }
+        options
+    }
+
+    /// The frame rate choices on `platform`: automatic, then the rates of
+    /// [`FRAME_RATES`] up to its documented maximum, and a saved rate
+    /// that is not among them.
+    pub fn frame_rate_options(&self, platform: &PlatformInfo) -> Vec<Option<u32>> {
+        let max = platform.limits.map_or(u32::MAX, |limits| limits.max_fps);
+        let mut options: Vec<Option<u32>> = vec![None];
+        options.extend(FRAME_RATES.into_iter().filter(|fps| *fps <= max).map(Some));
+        if !options.contains(&self.profile.frame_rate) {
+            options.push(self.profile.frame_rate);
+        }
+        options
+    }
+
+    /// The audio bitrate choices, and a saved one that is not among them.
+    pub fn audio_bitrate_options(&self) -> Vec<u32> {
+        let mut options = AUDIO_BITRATES_KBPS.to_vec();
+        if !options.contains(&self.profile.audio.bitrate_kbps) {
+            options.push(self.profile.audio.bitrate_kbps);
+        }
+        options
+    }
+
+    /// The help under the bitrate field on `platform`.
+    pub fn video_kbps_help(platform: &PlatformInfo) -> String {
+        match platform.limits {
+            Some(limits) => format!(
+                "kbit/s. Empty uses {}'s documented maximum, {} kbit/s.",
+                platform.name, limits.max_video_kbps
+            ),
+            None => "kbit/s. Empty lets Open Record choose.".to_owned(),
+        }
+    }
+
+    /// Check the section with `video_kbps` as typed, against `platform`
+    /// and, once read, the canvases, as the destination service does.
+    /// Records the refusal and returns the profile to save.
+    pub fn check(
+        &mut self,
+        platform: &PlatformInfo,
+        video_kbps: &str,
+    ) -> Result<(DestinationProfile, Option<ResolvedProfile>), String> {
+        let result = parse_video_kbps(video_kbps).and_then(|video_kbps| {
+            let profile = DestinationProfile {
+                video_kbps,
+                ..self.profile
+            };
+            let resolved = match &self.canvases {
+                Some(canvases) => Some(profile.resolve(platform, canvases)),
+                None => profile.check_for_platform(platform).err().map(Err),
+            }
+            .transpose()
+            .map_err(|error| sentence(&error.to_string()))?;
+            Ok((profile, resolved))
+        });
+        self.error = result.as_ref().err().cloned();
+        result
+    }
+}
+
+/// The bitrate typed in the field: empty for automatic, otherwise a whole
+/// number of kbit/s.
+///
+/// # Errors
+///
+/// What to type instead.
+pub(in crate::views::settings) fn parse_video_kbps(text: &str) -> Result<Option<u32>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !text.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Type the bitrate in whole kbit/s, or leave it empty.".to_owned());
+    }
+    text.parse::<u32>()
+        .map(Some)
+        .map_err(|_| "The bitrate is too large.".to_owned())
+}
+
+/// `text` as a sentence: a capital first letter and a final period.
+pub(in crate::views::settings) fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    });
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+/// What a resolved profile streams, in one line.
+pub(in crate::views::settings) fn summary(resolved: &ResolvedProfile, canvas: &str) -> String {
+    let size = resolved.canvas_settings.size;
+    let rate = resolved.frame_rate;
+    let fps = if rate.den == 1 {
+        rate.num.to_string()
+    } else {
+        format!("{:.2}", f64::from(rate.num) / f64::from(rate.den))
+    };
+    let video = resolved.video_kbps.map_or_else(
+        || "the program's bitrate".to_owned(),
+        |kbps| format!("{kbps} kbit/s"),
+    );
+    let codec = resolved
+        .codec
+        .map_or("the program's codec", StreamCodec::name);
+    let mut line = format!(
+        "Streams {canvas} at {}x{}, {fps} fps, {video} in {codec}, audio {} kbit/s {}.",
+        size.width,
+        size.height,
+        resolved.audio.bitrate_kbps,
+        resolved.audio.channels.name().to_lowercase()
+    );
+    for note in &resolved.notes {
+        line.push(' ');
+        line.push_str(&sentence(&note.to_string()));
+    }
+    line
+}
+
+/// Sets one choice of a profile.
+type SetChoice<T> = fn(&mut DestinationProfile, T);
+
+impl SettingsView {
+    /// The Stream section of the form.
+    pub(super) fn stream_section(
+        &mut self,
+        video_kbps: Entity<TextInput>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let Flow::Form(form) = &self.destinations.flow else {
+            return div();
+        };
+        let platform = form.model.platform;
+        let attempted = form.model.attempted;
+        let stream = form.model.stream.clone();
+        let text = video_kbps.read(cx).text().to_owned();
+        let profile = stream.profile;
+
+        let canvases = stream.canvas_options();
+        let labels = canvases
+            .iter()
+            .map(|choice| stream.canvas_label(*choice, &platform))
+            .collect();
+        let canvas = self.choice_field(
+            ("stream-canvas", "Canvas"),
+            canvases,
+            labels,
+            profile.canvas,
+            |profile, canvas| profile.canvas = canvas,
+            palette,
+            cx,
+        );
+        let codecs = stream.codec_options(&platform);
+        let labels = codecs
+            .iter()
+            .map(|codec| codec.map_or("Automatic", StreamCodec::name).to_owned())
+            .collect();
+        let codec = self.choice_field(
+            ("stream-codec", "Video codec"),
+            codecs,
+            labels,
+            profile.codec,
+            |profile, codec| profile.codec = codec,
+            palette,
+            cx,
+        );
+        let rates = stream.frame_rate_options(&platform);
+        let labels = rates
+            .iter()
+            .map(|fps| fps.map_or_else(|| "Automatic".to_owned(), |fps| fps.to_string()))
+            .collect();
+        let rate = self.choice_field(
+            ("stream-frame-rate", "Frame rate"),
+            rates,
+            labels,
+            profile.frame_rate,
+            |profile, fps| profile.frame_rate = fps,
+            palette,
+            cx,
+        );
+        let bitrates = stream.audio_bitrate_options();
+        let labels = bitrates.iter().map(ToString::to_string).collect();
+        let audio = self.choice_field(
+            ("stream-audio-bitrate", "Audio bitrate (kbit/s)"),
+            bitrates,
+            labels,
+            profile.audio.bitrate_kbps,
+            |profile, kbps| profile.audio.bitrate_kbps = kbps,
+            palette,
+            cx,
+        );
+        let channels = self.choice_field(
+            ("stream-audio-channels", "Audio channels"),
+            AudioChannels::ALL.to_vec(),
+            AudioChannels::ALL
+                .iter()
+                .map(|channels| channels.name().to_owned())
+                .collect(),
+            profile.audio.channels,
+            |profile, channels| profile.audio.channels = channels,
+            palette,
+            cx,
+        );
+        let section = div()
+            .id("stream-profile")
+            .flex()
+            .flex_col()
+            .gap(px(spacing::M))
+            .child(
+                div()
+                    .text_size(px(font_size::BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Stream"),
+            )
+            .child(canvas)
+            .child(codec)
+            .child(field(
+                "Video bitrate",
+                video_kbps,
+                FieldMessage::Help(StreamChoices::video_kbps_help(&platform).into()),
+                palette,
+            ))
+            .child(rate)
+            .child(audio)
+            .child(channels);
+        div().child(section.child(outcome(&stream, &platform, &text, attempted, palette)))
+    }
+
+    /// A labelled segmented choice of the section among `options`, which
+    /// applies `set` to the form's profile.
+    #[allow(clippy::too_many_arguments)]
+    fn choice_field<T: Copy + PartialEq + 'static>(
+        &mut self,
+        (id, label): (&'static str, &'static str),
+        options: Vec<T>,
+        labels: Vec<String>,
+        current: T,
+        set: SetChoice<T>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let labels: Vec<SharedString> = labels.into_iter().map(SharedString::from).collect();
+        let selected = options
+            .iter()
+            .position(|option| *option == current)
+            .unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
+            if let Some(choice) = options.get(index).copied() {
+                // The view only goes away with its window; nothing to do then.
+                let _ = this.update(cx, |view, cx| {
+                    view.set_stream_choice(|profile| set(profile, choice), cx);
+                });
+            }
+        });
+        let focus = self.focus.get(id, 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let control = segmented(id, &labels, selected, &focus, ringed, palette, &on_select);
+        field(label, control, FieldMessage::None, palette)
+    }
+}
+
+/// Under the section: the refusal once the user tried to save, as the
+/// other fields' errors show, or else what will be streamed.
+fn outcome(
+    stream: &StreamChoices,
+    platform: &PlatformInfo,
+    video_kbps: &str,
+    attempted: bool,
+    palette: &Palette,
+) -> Div {
+    if let Some(error) = stream.error.as_ref().filter(|_| attempted) {
+        return div().child(error_note("stream-profile-error", error.clone(), palette));
+    }
+    let mut checked = stream.clone();
+    match checked.check(platform, video_kbps) {
+        Ok((_, Some(resolved))) => {
+            let name = checked.canvas_label(CanvasChoice::Canvas(resolved.canvas), platform);
+            note(summary(&resolved, &name), palette)
+        }
+        _ => div(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod window_tests;
