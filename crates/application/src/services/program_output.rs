@@ -2044,8 +2044,8 @@ mod pacing_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod shared_audio_tests;
+#[cfg(test)]
+mod tests;
 #[cfg(test)]
 mod timestamps_tests;
