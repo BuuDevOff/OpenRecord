@@ -13,7 +13,9 @@
 //!   priming) is left out;
 //! - it ends with the track: a decoder that gives fewer samples than the
 //!   container declares is followed by silence, and samples past the
-//!   declared end are left out.
+//!   declared end are left out;
+//! - time a fragmented MP4 leaves out between two fragments (a repaired
+//!   copy past damage, ADR-0073) is silence, so what follows stays in time.
 //!
 //! The recording is only read. On an error or a cancellation the files
 //! written so far and the folder are removed. Nothing here logs a path or
@@ -60,6 +62,17 @@ struct Packet {
     size: u32,
 }
 
+/// Time a track leaves out before one of its packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Gap {
+    /// The packet after it, by its place in [`AudioTrack::packets`].
+    packet: usize,
+    /// Where it starts, in samples from the track's first one.
+    from: u64,
+    /// Where it ends: where `packet` starts.
+    to: u64,
+}
+
 /// One audio track as a container reader found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AudioTrack {
@@ -70,7 +83,10 @@ struct AudioTrack {
     channels: u16,
     /// Its packets in decoding order.
     packets: Vec<Packet>,
-    /// Samples per channel the packets hold, as the container says.
+    /// The time left out between packets, in order.
+    gaps: Vec<Gap>,
+    /// Samples per channel from the first packet to the end of the last,
+    /// the gaps included, as the container says.
     media_frames: u64,
     /// Where its first decoded sample lies from the recording's time
     /// zero, in samples: later when positive, earlier when negative.
@@ -270,6 +286,9 @@ struct Sink {
     remaining: u64,
     /// Decoded bytes still to drop (the part before time zero).
     skip: u64,
+    /// Bytes until the next gap, or the track's end: what is decoded past
+    /// them is left out.
+    run: u64,
     /// The byte of a silent sample.
     silence: u8,
 }
@@ -298,10 +317,21 @@ impl Sink {
         Ok(())
     }
 
+    /// Write `count` bytes of the track as silence, less what comes before
+    /// time zero and past the end.
+    fn quiet(&mut self, count: u64, report: &mut Report<'_>) -> Result<(), StemError> {
+        let dropped = self.skip.min(count);
+        self.skip -= dropped;
+        let kept = (count - dropped).min(self.remaining);
+        self.remaining -= kept;
+        self.silence(kept, report)
+    }
+
     /// Write what was decoded, less what comes before time zero and past
     /// the end; `decoded` is emptied.
     fn emit(&mut self, decoded: &mut Vec<u8>, report: &mut Report<'_>) -> Result<(), StemError> {
-        let len = decoded.len() as u64;
+        let len = (decoded.len() as u64).min(self.run);
+        self.run -= len;
         let dropped = self.skip.min(len);
         self.skip -= dropped;
         let kept = (len - dropped).min(self.remaining);
@@ -342,12 +372,14 @@ impl Source {
     }
 }
 
-/// Write the WAV file of `track` to `out`.
+/// Write the WAV file of `track` to `out`. Each run of packets without a
+/// gap goes through a decoder of its own from `open`: a decoder blends a
+/// packet with the one before it, which is not there after a gap.
 fn write_stem(
     source: &mut Source,
     track: &AudioTrack,
     shape: &WavShape,
-    decoder: &mut dyn StemDecoder,
+    open: &dyn Fn() -> Result<Box<dyn StemDecoder>, StemError>,
     out: BufWriter<File>,
     report: &mut Report<'_>,
     cancel: &CancellationToken,
@@ -373,34 +405,54 @@ fn write_stem(
         out,
         remaining: data - lead,
         skip,
+        run: 0,
         silence,
     };
     sink.write(&shape.header(), report)?;
     sink.silence(lead, report)?;
+    let end = Gap {
+        packet: track.packets.len(),
+        from: track.media_frames,
+        to: track.media_frames,
+    };
     let mut packet_bytes = Vec::new();
     let mut samples = Vec::new();
-    for &packet in &track.packets {
-        if sink.remaining == 0 {
-            break;
+    let (mut first, mut at) = (0, 0);
+    for gap in track.gaps.iter().copied().chain([end]) {
+        sink.run = gap.from.saturating_sub(at).saturating_mul(frame);
+        let packets = track.packets.get(first..gap.packet).unwrap_or_default();
+        if !packets.is_empty() && sink.remaining > 0 {
+            let mut decoder = open()?;
+            for &packet in packets {
+                if sink.remaining == 0 {
+                    break;
+                }
+                if cancel.is_cancelled() {
+                    return Err(StemError::Cancelled);
+                }
+                source.read(packet, &mut packet_bytes)?;
+                decoder
+                    .decode(&packet_bytes, &mut samples)
+                    .map_err(|error| {
+                        warn!(%error, "a stem's packet was not decoded");
+                        StemError::DecodeFailed
+                    })?;
+                sink.emit(&mut samples, report)?;
+            }
+            if sink.remaining > 0 {
+                decoder.finish(&mut samples).map_err(|error| {
+                    warn!(%error, "a stem's decoder was not drained");
+                    StemError::DecodeFailed
+                })?;
+                sink.emit(&mut samples, report)?;
+            }
         }
-        if cancel.is_cancelled() {
-            return Err(StemError::Cancelled);
-        }
-        source.read(packet, &mut packet_bytes)?;
-        decoder
-            .decode(&packet_bytes, &mut samples)
-            .map_err(|error| {
-                warn!(%error, "a stem's packet was not decoded");
-                StemError::DecodeFailed
-            })?;
-        sink.emit(&mut samples, report)?;
-    }
-    if sink.remaining > 0 {
-        decoder.finish(&mut samples).map_err(|error| {
-            warn!(%error, "a stem's decoder was not drained");
-            StemError::DecodeFailed
-        })?;
-        sink.emit(&mut samples, report)?;
+        // What the decoder did not give, then the gap.
+        let short = sink.run;
+        sink.run = 0;
+        let gone = gap.to.saturating_sub(gap.from).saturating_mul(frame);
+        sink.quiet(short.saturating_add(gone), report)?;
+        (first, at) = (gap.packet, gap.to);
     }
     let short = sink.remaining;
     sink.silence(short, report)?;
@@ -565,13 +617,14 @@ impl FileStemExporter {
             }
             report.file += 1;
             report.send();
-            let mut decoder = self
-                .decoders
-                .open(&track.codec, track.sample_rate, track.channels)
-                .map_err(|refusal| {
-                    warn!(%refusal, "a stem's decoder was not opened");
-                    StemError::DecodeFailed
-                })?;
+            let open = || {
+                self.decoders
+                    .open(&track.codec, track.sample_rate, track.channels)
+                    .map_err(|refusal| {
+                        warn!(%refusal, "a stem's decoder was not opened");
+                        StemError::DecodeFailed
+                    })
+            };
             let path = folder.join(&planned.file_name);
             let file = OpenOptions::new()
                 .write(true)
@@ -593,7 +646,7 @@ impl FileStemExporter {
                 &mut source,
                 track,
                 &shape,
-                decoder.as_mut(),
+                &open,
                 BufWriter::with_capacity(WRITE_BUFFER, file),
                 &mut report,
                 cancel,

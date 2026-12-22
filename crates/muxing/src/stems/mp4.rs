@@ -7,7 +7,8 @@
 //! (`tfhd`, `tfdt`, `trun`, with `trex` defaults). A track's start on the
 //! movie's timeline comes from its edit list (leading empty edits, then
 //! the media time of the first edit) and the decoding time of its first
-//! sample.
+//! sample. A fragment whose decoding time is later than the end of the
+//! one before leaves a gap, kept as silence.
 //!
 //! The sound descriptions read are the MP4 `AudioSampleEntry` and the
 //! QuickTime ones of version 1 and 2 that the classic writer makes
@@ -19,12 +20,15 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use openrecord_application::ports::remux::stems::{StemCodec, StemError};
 
-use super::{rescale, AudioTrack, Packet};
+use super::{rescale, AudioTrack, Gap, Packet};
 
 /// Largest `moov` read.
 const MAX_MOVIE_BOX: u64 = 64 << 20;
 /// Largest `moof` read.
 const MAX_FRAGMENT_BOX: u64 = 16 << 20;
+/// A fragment late by more than one second over this (10 ms) leaves a
+/// gap; less is a rounded time.
+const GAPS_PER_SECOND: u64 = 100;
 
 /// A box inside a buffer: its type and its payload.
 struct Child<'a> {
@@ -109,8 +113,11 @@ struct Trak {
     default_duration: u32,
     default_size: u32,
     track: AudioTrack,
-    /// Track ticks of every sample together.
+    /// Track ticks from the first sample to the end of the last one read:
+    /// every sample's, and the gaps between fragments.
     ticks: u64,
+    /// Each gap: the packet after it and the ticks it lies between.
+    gaps: Vec<(usize, u64, u64)>,
 }
 
 /// A descriptor header in an `esds` (ISO/IEC 14496-1 §8.3.3): its tag,
@@ -370,7 +377,14 @@ fn track_fragment(moof_at: u64, traf: &[u8], tracks: &mut [Trak]) -> Result<(), 
         } else {
             u64::from(u32_at(tfdt, 4)?)
         };
-        track.first_dts.get_or_insert(time);
+        let first = *track.first_dts.get_or_insert(time);
+        let at = time.saturating_sub(first);
+        let late = at.saturating_sub(track.ticks);
+        if late.saturating_mul(GAPS_PER_SECOND) > u64::from(track.timescale) {
+            let after = track.track.packets.len();
+            track.gaps.push((after, track.ticks, at));
+            track.ticks = at;
+        }
     } else {
         track.first_dts.get_or_insert(track.ticks);
     }
@@ -464,10 +478,12 @@ fn movie(moov: &[u8]) -> Result<(u32, Vec<Trak>), StemError> {
                 sample_rate,
                 channels,
                 packets: Vec::new(),
+                gaps: Vec::new(),
                 media_frames: 0,
                 start: 0,
             },
             ticks: 0,
+            gaps: Vec::new(),
         };
         sample_tables(stbl, &mut track)?;
         tracks.push(track);
@@ -581,6 +597,7 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 first_dts,
                 mut track,
                 ticks,
+                gaps,
                 ..
             } = trak;
             if timescale == 0 || movie_scale == 0 || track.sample_rate == 0 {
@@ -592,8 +609,18 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 }
             }
             let rate = i128::from(track.sample_rate);
-            track.media_frames =
-                u64::try_from(rescale(i128::from(ticks), i128::from(timescale), rate)).unwrap_or(0);
+            let frames = |ticks: u64| {
+                u64::try_from(rescale(i128::from(ticks), i128::from(timescale), rate)).unwrap_or(0)
+            };
+            track.media_frames = frames(ticks);
+            track.gaps = gaps
+                .into_iter()
+                .map(|(packet, from, to)| Gap {
+                    packet,
+                    from: frames(from),
+                    to: frames(to),
+                })
+                .collect();
             let first = i128::from(first_dts.unwrap_or(0)) - i128::from(media_time);
             let start = rescale(i128::from(empty_edits), i128::from(movie_scale), rate)
                 + rescale(first, i128::from(timescale), rate);

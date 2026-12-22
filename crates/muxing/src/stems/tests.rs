@@ -96,6 +96,7 @@ fn track(start: i64, media_frames: u64) -> AudioTrack {
         sample_rate: 48_000,
         channels: 2,
         packets: Vec::new(),
+        gaps: Vec::new(),
         media_frames,
         start,
     }

@@ -748,6 +748,126 @@ fn a_track_the_decoders_refuse_is_named_and_the_others_are_exported() {
     );
 }
 
+/// A stand-in AAC decoder for every platform: each packet of
+/// [`fake_aac`] becomes its samples, all of the value of the packet's
+/// first byte, one packet late as a real decoder may give them.
+struct Tagged;
+
+struct TaggedDecoder(Option<u8>);
+
+impl TaggedDecoder {
+    fn give(tag: Option<u8>, out: &mut Vec<u8>) {
+        if let Some(tag) = tag {
+            for _ in 0..1024 {
+                out.extend(i16::from(tag).to_le_bytes());
+            }
+        }
+    }
+}
+
+impl StemDecoders for Tagged {
+    fn output(&self, _: &StemCodec, _: u16) -> Result<StemSample, StemRefusal> {
+        Ok(StemSample::I16)
+    }
+
+    fn open(&self, _: &StemCodec, _: u32, _: u16) -> Result<Box<dyn StemDecoder>, StemRefusal> {
+        Ok(Box::new(TaggedDecoder(None)))
+    }
+}
+
+impl StemDecoder for TaggedDecoder {
+    fn decode(&mut self, packet: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
+        Self::give(self.0.replace(packet[0]), out);
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), String> {
+        Self::give(self.0.take(), out);
+        Ok(())
+    }
+}
+
+/// The top-level boxes of `data`: each type and range.
+fn top_level(data: &[u8]) -> Vec<([u8; 4], std::ops::Range<usize>)> {
+    let mut boxes = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let size = if size == 1 {
+            usize::try_from(u64::from_be_bytes(
+                data[at + 8..at + 16].try_into().unwrap(),
+            ))
+            .unwrap()
+        } else {
+            size
+        };
+        boxes.push((data[at + 4..at + 8].try_into().unwrap(), at..at + size));
+        at += size;
+    }
+    boxes
+}
+
+#[test]
+fn time_a_repaired_copy_left_out_is_silence_and_the_rest_stays_in_time() {
+    let dir = Scratch::new("gap");
+    // 12.8 s of sound, each packet of its own value.
+    let mut sound = fake_aac(1, "Mic");
+    let template = sound.packets[0].clone();
+    sound.packets = (0..600_i64)
+        .map(|k| {
+            let mut packet = template.clone();
+            packet.data = Bytes::from(vec![u8::try_from(1 + k % 120).unwrap(); 8]);
+            packet.pts = Timestamp::new(ORIGIN * i64::from(RATE) + 1024 * k, RATE);
+            packet.dts = packet.pts;
+            packet
+        })
+        .collect();
+    let whole = write(Container::FMp4, &dir.0, "Whole", false, &[sound]);
+    // A copy without two fragments of its middle, as a repair past damage
+    // leaves it: every later fragment keeps its decoding time.
+    let data = std::fs::read(&whole).unwrap();
+    let boxes = top_level(&data);
+    let moofs: Vec<usize> = boxes
+        .iter()
+        .filter(|(kind, _)| kind == b"moof")
+        .map(|(_, range)| range.start)
+        .collect();
+    assert!(moofs.len() >= 5, "{} fragments", moofs.len());
+    let copy = dir.0.join("Copy.mp4");
+    std::fs::write(&copy, [&data[..moofs[1]], &data[moofs[3]..]].concat()).unwrap();
+
+    let export = |source: &Path| {
+        let exporter = FileStemExporter::new(Arc::new(Tagged));
+        let plan = exporter.plan(source).expect("plan");
+        let (_keep, cancel) = cancellation_pair();
+        let done = exporter
+            .export(&plan, &mut |_| {}, &cancel)
+            .expect("export");
+        assert_eq!(done.bytes, plan.output_len());
+        Wav::read(&done.files[0]).data
+    };
+    let (full, cut) = (export(&whole), export(&copy));
+    assert_eq!(full.len(), 600 * 1024 * 2);
+    assert_eq!(cut.len(), full.len(), "as long as the recording");
+    let packet = 1024 * 2;
+    let silent: Vec<usize> = (0..600)
+        .filter(|k| {
+            let range = k * packet..(k + 1) * packet;
+            if cut[range.clone()].iter().all(|&byte| byte == 0) {
+                return true;
+            }
+            assert_eq!(cut[range.clone()], full[range], "packet {k} is in time");
+            false
+        })
+        .collect();
+    assert!(!silent.is_empty(), "the fragments left out are silent");
+    assert!(
+        silent.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "one gap: {silent:?}"
+    );
+    assert!(silent[0] > 0 && *silent.last().unwrap() < 599, "{silent:?}");
+}
+
 #[cfg(not(windows))]
 #[test]
 fn aac_is_refused_by_name_off_windows() {

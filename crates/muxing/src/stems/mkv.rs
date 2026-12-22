@@ -112,6 +112,7 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 sample_rate,
                 channels,
                 packets,
+                gaps: Vec::new(),
                 media_frames,
                 start: i64::try_from(start).map_err(|_| StemError::SourceUnsupported)?,
             })
