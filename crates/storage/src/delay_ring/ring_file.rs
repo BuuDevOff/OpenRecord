@@ -31,13 +31,19 @@
 //!   cursor overrun;
 //! - failing its check: the read fails, the block is counted and logged by
 //!   sequence (never by path), and the store skips it as a damaged record
-//!   (a cursor seeks the next keyframe, the writer pushes it out).
+//!   (a cursor seeks the next keyframe, the writer pushes it out). A block
+//!   that fails again in a row is counted once.
 //!
 //! Locks: the open block, the cache index and each cache slot have their
-//! own, held for a copy, a block write (the open block) or a block read
-//! (one cache slot). No call holds two locks except a rewind, which takes
-//! the cache index and then each slot. Once warm (the open block and every
-//! cache slot allocated), nothing allocates.
+//! own. The writer holds the open block's lock while it writes a block to
+//! the file, but the open block's number is also published on its own, so
+//! a read of an older block never takes that lock: it waits for a block
+//! write only when it reads the open block itself, or when it finds its
+//! slot being written or its block failing a check. Such a read is tried
+//! again under the open block's lock, where no block is being written, so
+//! a read torn by a concurrent write is never reported as corrupt. Locks
+//! are taken in the order open block, cache index, cache slot. Once warm
+//! (the open block and every cache slot allocated), nothing allocates.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,6 +173,8 @@ pub struct RingFile {
     layout: RingLayout,
     session: u64,
     open: Mutex<Open>,
+    /// The open block's sequence, for readers that do not lock it.
+    open_sequence: AtomicU64,
     /// Per slot of the file: 1 + the sequence of the block last written
     /// there, 0 before any, [`WRITING`] while written or after a failed
     /// write.
@@ -217,6 +225,7 @@ impl RingFile {
                 sequence: 0,
                 block: vec![0; size],
             }),
+            open_sequence: AtomicU64::new(0),
             written: (0..layout.blocks()).map(|_| AtomicU64::new(0)).collect(),
             index: Mutex::new(vec![
                 Entry {
@@ -305,7 +314,7 @@ impl RingFile {
             // read back starts from zeros; the store's records in it then
             // fail their own checks and are skipped.
             if self
-                .read_written(sequence, 0, &mut open.block[BLOCK_HEADER..])
+                .read_written(sequence, 0, &mut open.block[BLOCK_HEADER..], true)
                 .is_err()
             {
                 open.block.fill(0);
@@ -313,6 +322,7 @@ impl RingFile {
             self.invalidate_from(sequence);
         }
         open.sequence = sequence;
+        self.open_sequence.store(sequence, Ordering::SeqCst);
         Ok(())
     }
 
@@ -346,15 +356,22 @@ impl RingFile {
         Ok(())
     }
 
-    /// Read from block `sequence`, which is not the open block.
+    /// Read from block `sequence`, which is not the open block. `settled`
+    /// says the caller holds the open block's lock, so no block is being
+    /// written; without it, a slot being written or a block failing its
+    /// check returns `Ok(false)`: read again under the lock.
     fn read_written(
         &self,
         sequence: u64,
         offset: usize,
         out: &mut [u8],
-    ) -> Result<(), MediumError> {
+        settled: bool,
+    ) -> Result<bool, MediumError> {
         let slot = self.slot(sequence);
         let written = self.written[slot].load(Ordering::SeqCst);
+        if written == WRITING && !settled {
+            return Ok(false);
+        }
         if written > sequence + 1 {
             bump(&self.health.0.overwritten_reads);
             return Err(MediumError::Failed(OVERWRITTEN.to_owned()));
@@ -362,7 +379,7 @@ impl RingFile {
         if written < sequence + 1 {
             // Never written in this lap.
             out.fill(0);
-            return Ok(());
+            return Ok(true);
         }
         // A hit.
         if let Some(index) = self.find(sequence) {
@@ -370,7 +387,7 @@ impl RingFile {
             if cached.sequence == sequence {
                 out.copy_from_slice(&cached.block[BLOCK_HEADER + offset..][..out.len()]);
                 bump(&self.health.0.cache_hits);
-                return Ok(());
+                return Ok(true);
             }
         }
         // A miss: the slot is claimed for this block first, so readers of
@@ -380,7 +397,7 @@ impl RingFile {
         if cached.sequence == sequence {
             out.copy_from_slice(&cached.block[BLOCK_HEADER + offset..][..out.len()]);
             bump(&self.health.0.cache_hits);
-            return Ok(());
+            return Ok(true);
         }
         cached.sequence = NONE;
         let size = self.layout.block_size() as usize;
@@ -409,27 +426,29 @@ impl RingFile {
                 cached.sequence = sequence;
                 out.copy_from_slice(&cached.block[BLOCK_HEADER + offset..][..out.len()]);
                 bump(&self.health.0.blocks_read);
-                Ok(())
+                Ok(true)
             }
             Err(fault) => {
                 drop(cached);
                 self.unclaim(index, sequence);
-                // A block written while it was read is no fault of the disk.
                 if fault == BlockFault::Overwritten
                     || self.written[slot].load(Ordering::SeqCst) != sequence + 1
                 {
                     bump(&self.health.0.overwritten_reads);
                     return Err(MediumError::Failed(OVERWRITTEN.to_owned()));
                 }
-                bump(&self.health.0.corrupt_blocks);
-                self.health
-                    .0
-                    .last_corrupt
-                    .store(sequence, Ordering::Relaxed);
-                warn!(
-                    block = sequence,
-                    "a delay ring block failed its check and is skipped"
-                );
+                if !settled {
+                    // Perhaps torn by the writer writing this block again.
+                    return Ok(false);
+                }
+                let previous = self.health.0.last_corrupt.swap(sequence, Ordering::Relaxed);
+                if previous != sequence {
+                    bump(&self.health.0.corrupt_blocks);
+                    warn!(
+                        block = sequence,
+                        "a delay ring block failed its check and is skipped"
+                    );
+                }
                 Err(MediumError::Failed(CORRUPT.to_owned()))
             }
         }
@@ -522,19 +541,24 @@ impl PacketMedium for RingFile {
     fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
         self.pieces(position, out.len(), |sequence, offset, start, length| {
             let target = &mut out[start..start + length];
+            // An older block, without waiting for a block write.
+            if sequence < self.open_sequence.load(Ordering::SeqCst)
+                && self.read_written(sequence, offset, target, false)?
             {
-                let open = lock(&self.open);
-                if sequence == open.sequence {
-                    target.copy_from_slice(&open.block[BLOCK_HEADER + offset..][..length]);
-                    return Ok(());
-                }
-                if sequence > open.sequence {
-                    // Past everything written.
-                    target.fill(0);
-                    return Ok(());
-                }
+                return Ok(());
             }
-            self.read_written(sequence, offset, target)
+            let open = lock(&self.open);
+            if sequence == open.sequence {
+                target.copy_from_slice(&open.block[BLOCK_HEADER + offset..][..length]);
+                return Ok(());
+            }
+            if sequence > open.sequence {
+                // Past everything written.
+                target.fill(0);
+                return Ok(());
+            }
+            self.read_written(sequence, offset, target, true)
+                .map(|_| ())
         })
     }
 }

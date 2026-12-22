@@ -10,7 +10,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openrecord_application::ports::volume_space::{SpaceThresholds, VolumeSpace, VolumeSpaceError};
@@ -35,12 +36,13 @@ pub(super) fn device_removed() -> io::Error {
 }
 
 /// Faults a [`TestDisk`] injects: after `skip` more calls succeed, the
-/// next `fail` ones fail.
+/// next `fail` ones fail; a parked write waits for a release.
 #[derive(Debug, Default)]
 pub(super) struct Faults {
     skip_writes: AtomicU32,
     fail_writes: AtomicU32,
     fail_reads: AtomicU32,
+    park: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
 }
 
 impl Faults {
@@ -53,6 +55,12 @@ impl Faults {
     /// Fail the next `fail` block reads.
     pub(super) fn fail_reads(&self, fail: u32) {
         self.fail_reads.store(fail, Ordering::SeqCst);
+    }
+
+    /// Make the next block write say so on `entered`, then wait for
+    /// `release` before it writes.
+    pub(super) fn park_next_write(&self, entered: SyncSender<()>, release: Receiver<()>) {
+        *self.park.lock().unwrap() = Some((entered, release));
     }
 }
 
@@ -81,6 +89,11 @@ impl BlockIo for TestDisk {
     }
 
     fn write_all_at(&self, offset: u64, buf: &[u8]) -> io::Result<()> {
+        let park = self.faults.park.lock().unwrap().take();
+        if let Some((entered, release)) = park {
+            entered.send(()).unwrap();
+            release.recv().unwrap();
+        }
         if !take(&self.faults.skip_writes) && take(&self.faults.fail_writes) {
             return Err(disk_full());
         }

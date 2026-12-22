@@ -2,6 +2,10 @@
 //! over many wraps, the read cache, blocks written over, corrupt blocks,
 //! and a disk that refuses a write or a read.
 
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::Duration;
+
 use openrecord_application::ports::packet_store::{MediumError, PacketMedium};
 use openrecord_application::services::packet_store::MemoryMedium;
 
@@ -190,11 +194,13 @@ fn a_corrupt_block_is_reported_and_never_read_as_data() {
     assert_eq!(read(&ring, 2 * payload, 50), bytes_at(2 * payload, 50, 4));
     assert_eq!(read(&ring, 10, 50), bytes_at(10, 50, 4));
     assert_eq!(ring.read_at(payload, &mut out), corrupt);
-    assert_eq!(ring.health().report().corrupt_blocks, 2);
+    // Failing again, it is counted once.
+    assert_eq!(ring.health().report().corrupt_blocks, 1);
     // A damaged header (the sequence) is caught as well.
     damage(&file, 2 * u64::from(SECTOR) + 17);
     assert_eq!(ring.read_at(2 * payload, &mut out), corrupt);
-    assert_eq!(ring.health().report().last_corrupt, Some(2));
+    let report = ring.health().report();
+    assert_eq!((report.corrupt_blocks, report.last_corrupt), (2, Some(2)));
 }
 
 #[test]
@@ -261,4 +267,43 @@ fn one_mebibyte_blocks_wrap_on_a_real_file() {
     let report = ring.health().report();
     assert_eq!(report.corrupt_blocks, 0);
     assert_eq!(report.blocks_written, (head - 1) / layout.payload());
+}
+
+#[test]
+fn a_block_write_does_not_hold_up_reads_of_older_blocks() {
+    let dir = TempDir::new("delay-ring-parked");
+    let (ring, _, faults) = test_ring(&dir, SECTOR, 8, 2);
+    let start = 3 * PAYLOAD as u64 + 10;
+    ring.write_at(0, &bytes_at(0, 3 * PAYLOAD + 10, 8)).unwrap();
+    // Blocks 0 to 2 are on disk, 1 and 2 also in the cache; 3 is open.
+    let (entered_tx, entered) = mpsc::sync_channel(1);
+    let (release, release_rx) = mpsc::sync_channel(1);
+    faults.park_next_write(entered_tx, release_rx);
+    let ring = Arc::new(ring);
+    let writer = {
+        let ring = Arc::clone(&ring);
+        thread::spawn(move || ring.write_at(start, &bytes_at(start, PAYLOAD, 8)))
+    };
+    // The writer is in the middle of writing block 3 to the file.
+    entered.recv().unwrap();
+    let (done_tx, done) = mpsc::channel();
+    let reader = {
+        let ring = Arc::clone(&ring);
+        thread::spawn(move || {
+            let cached = read(ring.as_ref(), 4040, 100) == bytes_at(4040, 100, 8);
+            let on_disk = read(ring.as_ref(), 10, 100) == bytes_at(10, 100, 8);
+            done_tx.send([cached, on_disk]).unwrap();
+        })
+    };
+    // A read that waited for the block write would never finish before
+    // the release.
+    let finished = done.recv_timeout(Duration::from_secs(60));
+    release.send(()).unwrap();
+    writer.join().unwrap().unwrap();
+    reader.join().unwrap();
+    assert_eq!(finished, Ok([true, true]));
+    assert_eq!(
+        read(ring.as_ref(), start, PAYLOAD),
+        bytes_at(start, PAYLOAD, 8)
+    );
 }
