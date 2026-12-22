@@ -522,3 +522,93 @@ fn the_output_encoder_shows_the_saved_settings_or_the_default() {
         )])
     );
 }
+
+#[test]
+fn settings_saved_on_another_encoder_are_fitted_to_this_one() {
+    // Saved on a GPU encoder: constant QP, 4 B-frames, a long GOP.
+    let saved = OutputVideoSettings {
+        rate_control: RateControlModeKind::Cqp,
+        bitrate_kbps: 900_000,
+        peak_kbps: 10,
+        quality: 30,
+        keyframe_seconds: 60,
+        b_frames: 4,
+        low_latency: false,
+        preset: QualityPreset::Placebo,
+    };
+    let mut no_qp = software();
+    no_qp.descriptor.rate_control_modes = vec![RateControlModeKind::Vbr, RateControlModeKind::Cq];
+    let encoder = OutputEncoder {
+        controls: no_qp,
+        frame_rate: FrameRate::FPS_60,
+    };
+    let fitted = encoder.settings_or_default(Some(saved));
+    assert_eq!(
+        fitted,
+        OutputVideoSettings {
+            rate_control: RateControlModeKind::Vbr,
+            bitrate_kbps: 100_000,
+            peak_kbps: 100_000,
+            quality: 30,
+            keyframe_seconds: 16,
+            b_frames: 0,
+            low_latency: false,
+            preset: QualityPreset::Placebo,
+        }
+    );
+    assert_eq!(
+        encoder.check(&OutputForm::from_settings(&fitted), &fitted),
+        Ok(fitted)
+    );
+    // What the encoder takes stays as it was.
+    let taken = OutputVideoSettings::stream_default(&encoder.controls);
+    assert_eq!(taken.fit(&encoder.controls, FrameRate::FPS_60), taken);
+}
+
+/// Whatever was kept, once fitted, passes the form's check and the
+/// backend's own.
+#[test]
+fn fitted_settings_always_pass_both_checks() {
+    let rate = FrameRate::FPS_60;
+    for controls in [software(), hardware()] {
+        let base = base(&controls, rate);
+        for rate_control in [
+            RateControlModeKind::Cbr,
+            RateControlModeKind::Vbr,
+            RateControlModeKind::Cq,
+            RateControlModeKind::Cqp,
+        ] {
+            for (bitrate_kbps, peak_kbps, quality, keyframe_seconds, b_frames) in [
+                (1, 1, 0, 1, 0),
+                (u32::MAX, 1, 51, MAX_KEYFRAME_SECONDS, u8::MAX),
+                (5_000, 4_000, 23, 2, 2),
+            ] {
+                let kept = OutputVideoSettings {
+                    rate_control,
+                    bitrate_kbps,
+                    peak_kbps,
+                    quality,
+                    keyframe_seconds,
+                    b_frames,
+                    low_latency: true,
+                    preset: QualityPreset::Balanced,
+                };
+                let fitted = kept.fit(&controls, rate);
+                assert_eq!(
+                    OutputForm::from_settings(&fitted).check(&controls, rate, &fitted),
+                    Ok(fitted),
+                    "{kept:?}"
+                );
+                assert_eq!(
+                    video_setting_refusals(
+                        &controls.descriptor,
+                        &controls.limits,
+                        &fitted.apply(&base)
+                    ),
+                    vec![],
+                    "{kept:?}"
+                );
+            }
+        }
+    }
+}

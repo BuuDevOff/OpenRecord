@@ -137,11 +137,17 @@ pub struct OutputEncoder {
 }
 
 impl OutputEncoder {
-    /// The settings shown before the user changed any: `saved`, or the
-    /// backend's [stream default](OutputVideoSettings::stream_default).
+    /// The settings to show and to open the encoder with: `saved`
+    /// [fitted](OutputVideoSettings::fit) to this encoder, or its
+    /// [stream default](OutputVideoSettings::stream_default). Settings
+    /// saved on another encoder (B-frames on NVENC, then rav1e after a
+    /// driver change) never reach this one as they were.
     #[must_use]
     pub fn settings_or_default(&self, saved: Option<OutputVideoSettings>) -> OutputVideoSettings {
-        saved.unwrap_or_else(|| OutputVideoSettings::stream_default(&self.controls))
+        saved.map_or_else(
+            || OutputVideoSettings::stream_default(&self.controls),
+            |saved| saved.fit(&self.controls, self.frame_rate),
+        )
     }
 
     /// [`OutputForm::check`] on this encoder.
@@ -223,6 +229,33 @@ impl OutputVideoSettings {
             && self.peak_kbps > 0
             && self.quality <= MAX_QUALITY.max(MAX_QP)
             && (1..=MAX_KEYFRAME_SECONDS).contains(&self.keyframe_seconds)
+    }
+
+    /// These settings brought within what `controls` take at `rate`: a
+    /// rate control it does not offer becomes its stream default's, the
+    /// bitrate and peak are held from 1 to its highest with the peak at
+    /// least the bitrate, the quality at most 51, the keyframe interval
+    /// from 1 s to its longest and the B-frames to its count. Settings it
+    /// takes come back unchanged.
+    #[must_use]
+    pub fn fit(&self, controls: &EncoderControls, rate: FrameRate) -> Self {
+        let max_kbps = controls.max_bitrate_kbps().max(1);
+        let bitrate_kbps = self.bitrate_kbps.clamp(1, max_kbps);
+        Self {
+            rate_control: if controls.offers(self.rate_control) {
+                self.rate_control
+            } else {
+                Self::stream_default(controls).rate_control
+            },
+            bitrate_kbps,
+            peak_kbps: self.peak_kbps.clamp(bitrate_kbps, max_kbps),
+            quality: self.quality.min(MAX_QUALITY.min(MAX_QP)),
+            keyframe_seconds: self
+                .keyframe_seconds
+                .clamp(1, controls.max_keyframe_seconds(rate).max(1)),
+            b_frames: self.b_frames.min(controls.b_frames()),
+            ..*self
+        }
     }
 
     /// The port's rate control for these settings.
