@@ -9,6 +9,7 @@ use std::time::Duration;
 use openrecord_application::ports::packet_store::{MediumError, PacketMedium};
 use openrecord_application::services::packet_store::MemoryMedium;
 
+use super::super::io::BlockIo;
 use super::super::ring_file::RingFile;
 use super::super::{HybridMedium, SECTOR};
 use super::{damage, test_ring, Rng};
@@ -98,6 +99,44 @@ fn many_wraps_read_back_what_a_memory_medium_reads() {
         // The open block and two cache blocks, nothing more.
         assert_eq!(report.memory, 3 * u64::from(SECTOR));
     }
+}
+
+/// A store moved here keeps its positions. The file still fills from its
+/// start: a first write further on has the file system write zeros up to it
+/// first, for seconds, while the store's writer takes no packet.
+#[test]
+fn a_ring_first_written_far_on_fills_its_file_from_the_start() {
+    let dir = TempDir::new("delay-ring-far");
+    let (ring, file, _) = test_ring(&dir, SECTOR, 8, 2);
+    // In block 101, which is slot 5 counted from position 0.
+    let from = 101 * PAYLOAD as u64 + 10;
+    let block = |slot: u64| {
+        let mut bytes = vec![0; SECTOR as usize];
+        BlockIo::read_exact_at(file.as_ref(), slot * u64::from(SECTOR), &mut bytes).unwrap();
+        bytes
+    };
+    let zeros = vec![0; SECTOR as usize];
+    let mut head = from;
+    for written in 0..8 {
+        let bytes = bytes_at(head, PAYLOAD, 3);
+        ring.write_at(head, &bytes).unwrap();
+        head += bytes.len() as u64;
+        assert_ne!(block(written), zeros, "block {written} is next in the file");
+        assert!((written + 1..8).all(|slot| block(slot) == zeros));
+    }
+    // Everything held reads back, and so does what comes after a wrap.
+    let held = usize::try_from(ring.capacity()).unwrap() - PAYLOAD;
+    for lap in 0..20_u64 {
+        let oldest = head - held as u64;
+        assert_eq!(
+            read(&ring, oldest, held),
+            bytes_at(oldest, held, 3),
+            "{lap}"
+        );
+        ring.write_at(head, &bytes_at(head, 5000, 3)).unwrap();
+        head += 5000;
+    }
+    assert_eq!(ring.health().report().corrupt_blocks, 0);
 }
 
 #[test]

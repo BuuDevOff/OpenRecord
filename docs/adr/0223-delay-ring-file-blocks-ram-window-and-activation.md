@@ -43,7 +43,11 @@ Each block begins with a 64-byte header: magic `ORRING01`, the file's
 session number, the block's sequence (its logical number), the block
 size, the CRC-32 of the payload, and the CRC-32 of the header. Logical
 position `p` is byte `p % payload` of block `p / payload`, stored in slot
-`block % blocks`. The capacity the store sees is `blocks × payload`
+`(block - first) % blocks`, `first` being the first block the file was
+given: 0 for a store that starts on it, and the slot at the file's start for
+one that moves there and keeps its positions (ADR-0300). A first write
+further on would have NTFS fill everything before it with zeros inside that
+write. The capacity the store sees is `blocks × payload`
 exactly, so the store's own rule (it writes only past every byte a
 reader may still read) means a slot is rewritten only after the store
 let go of the whole block it held: records run across block boundaries

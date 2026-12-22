@@ -2,7 +2,11 @@
 //!
 //! Logical positions of the packet store map to blocks: position `p` is
 //! byte `p % payload` of block `p / payload`, which lives in slot
-//! `block % blocks` of the file. The capacity the store sees is
+//! `(block - first) % blocks` of the file, `first` being the first block
+//! ever written: a store that moves here keeps its positions, and starting
+//! at the slot they fall in would have the first write wait while the file
+//! system fills everything before it with zeros (NTFS does so inside that
+//! write: seconds for hundreds of megabytes). The capacity the store sees is
 //! `blocks × payload`, so the store's own rule (it writes only past every
 //! byte a reader may still read) means a slot is written again only once
 //! the store let go of everything in the block it held.
@@ -177,6 +181,8 @@ pub struct RingFile {
     open: Mutex<Open>,
     /// The open block's sequence, for readers that do not lock it.
     open_sequence: AtomicU64,
+    /// The first block written, in slot 0; [`NONE`] before any write.
+    first: AtomicU64,
     /// Per slot of the file: 1 + the sequence of the block last written
     /// there, 0 before any, [`WRITING`] while written or after a failed
     /// write.
@@ -231,6 +237,7 @@ impl RingFile {
                 block: AlignedBlock::zeroed(size),
             }),
             open_sequence: AtomicU64::new(0),
+            first: AtomicU64::new(NONE),
             written: (0..layout.blocks()).map(|_| AtomicU64::new(0)).collect(),
             index: Mutex::new(vec![
                 Entry {
@@ -283,8 +290,15 @@ impl RingFile {
     }
 
     fn slot(&self, sequence: u64) -> usize {
+        let blocks = u64::from(self.layout.blocks());
+        let first = match self.first.load(Ordering::SeqCst) {
+            NONE => 0,
+            first => first,
+        };
+        // Counted round the ring, so blocks before the first have theirs.
+        let slot = (sequence % blocks + blocks - first % blocks) % blocks;
         // Below `blocks`, a u32.
-        usize::try_from(sequence % u64::from(self.layout.blocks())).unwrap_or(0)
+        usize::try_from(slot).unwrap_or(0)
     }
 
     fn too_long(&self, length: usize) -> Result<(), MediumError> {
@@ -547,6 +561,12 @@ impl PacketMedium for RingFile {
     fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
         let mut open = lock(&self.open);
         self.pieces(position, bytes.len(), |sequence, offset, start, length| {
+            if self.first.load(Ordering::SeqCst) == NONE {
+                // The file begins here, whatever the position.
+                self.first.store(sequence, Ordering::SeqCst);
+                open.sequence = sequence;
+                self.open_sequence.store(sequence, Ordering::SeqCst);
+            }
             if sequence != open.sequence {
                 self.move_open(&mut open, sequence)?;
             }
