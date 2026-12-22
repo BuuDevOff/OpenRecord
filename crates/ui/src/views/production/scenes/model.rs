@@ -260,6 +260,10 @@ pub fn source_caption(kind: &SourceKind) -> String {
             },
             Slides::Folder(folder) => file_name(folder).to_owned(),
         },
+        SourceKind::VideoFile(video) => video.file.as_deref().map_or_else(
+            || "not chosen".to_owned(),
+            |file| file_name(file).to_owned(),
+        ),
     };
     format!("{label} · {detail}")
 }

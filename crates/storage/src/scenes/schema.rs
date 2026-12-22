@@ -1,10 +1,10 @@
-//! On-disk format of the scene collection, version 7 (ADR-0026,
-//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196).
+//! On-disk format of the scene collection, version 8 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 7,
+//!   "version": 8,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -52,7 +52,8 @@
 //!   "rgba" }`), and `slideshow` (`slides` either `{ "type": "files",
 //!   "files": [paths] }` or `{ "type": "folder", "folder": path }`,
 //!   `slide_ms`, `transition` either `{ "type": "cut" }` or `{ "type":
-//!   "fade", "ms" }`, `end` one of `loop` and `stop`, `shuffle`). A
+//!   "fade", "ms" }`, `end` one of `loop` and `stop`, `shuffle`), and
+//!   `video_file` (`file`, `looping`, `restart_on_activate`, `paused`). A
 //!   capture target is `{ "key", "label" }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
@@ -91,8 +92,9 @@
 //! reading a slideshow as a damaged file; version 5 video devices had no
 //! `mode`, and its step gives them `null`, Automatic; version 6 sources
 //! had no `region`, and its step gives every source `null`, the whole
-//! display. The types keep the
-//! suffix of the version that introduced them. They are private so that
+//! display; version 7 had no video file kind, so its step changes
+//! nothing (ADR-0193). The types keep the suffix of the version that
+//! introduced them. They are private so that
 //! the domain stays free of serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
@@ -105,7 +107,7 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{
     CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind,
-    SourceRegion, TextAlign, TextOutline, VideoModeChoice,
+    SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -113,7 +115,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 7;
+pub(super) const VERSION: u64 = 8;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -134,8 +136,9 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] =
-    &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7];
+pub(super) const MIGRATIONS: &[Migration] = &[
+    V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8,
+];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -300,6 +303,19 @@ fn v6_to_v7(value: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 7 to 8: nothing to change, since version 7 had no video file
+/// source (ADR-0193).
+pub(super) const V7_TO_V8: Migration = Migration {
+    from: 7,
+    apply: v7_to_v8,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v7_to_v8(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -410,6 +426,13 @@ enum KindV1 {
         transition: SlideTransitionV5,
         end: SlideshowEndV5,
         shuffle: bool,
+    },
+    /// Since version 8.
+    VideoFile {
+        file: Option<String>,
+        looping: bool,
+        restart_on_activate: bool,
+        paused: bool,
     },
 }
 
@@ -782,6 +805,12 @@ impl From<&SourceKind> for KindV1 {
                 },
                 shuffle: show.shuffle,
             },
+            SourceKind::VideoFile(video) => Self::VideoFile {
+                file: video.file.clone(),
+                looping: video.looping,
+                restart_on_activate: video.restart_on_activate,
+                paused: video.paused,
+            },
         }
     }
 }
@@ -1048,6 +1077,17 @@ impl SourceV1 {
                 },
                 shuffle,
             }),
+            KindV1::VideoFile {
+                file,
+                looping,
+                restart_on_activate,
+                paused,
+            } => SourceKind::VideoFile(VideoFile {
+                file,
+                looping,
+                restart_on_activate,
+                paused,
+            }),
         };
         let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
         source.region = self
@@ -1242,3 +1282,5 @@ mod region_tests;
 mod slideshow_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod video_file_tests;

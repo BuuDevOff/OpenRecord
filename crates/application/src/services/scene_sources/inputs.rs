@@ -9,7 +9,9 @@
 //! window is found again by its identity and title (ADR-0140). A text
 //! source is drawn once into a frame by the text rasterizer, on a thread
 //! of its own, when the inputs were given one (ADR-0139). A slideshow
-//! shows its images in turn, timed by the inputs' clock (ADR-0165). The
+//! shows its images in turn, timed by the inputs' clock (ADR-0165), and
+//! a video file plays the picture of the clock's time, read through the
+//! video file reader when the inputs were given one (ADR-0193). The
 //! other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
@@ -20,13 +22,14 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::{CaptureTarget, SourceKind};
+use openrecord_domain::source::{CaptureTarget, SourceKind, VideoFile};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
 use tracing::warn;
 
 use self::slideshow::Player;
+use self::video_file::{Resume, VideoPlayer};
 
 use super::layers::FrameInfo;
 use crate::ports::capture::{
@@ -34,7 +37,7 @@ use crate::ports::capture::{
     VideoCapturePort, VideoCaptureSession, VideoFrameReceiver, VideoFrameReceiverExt,
     VideoSourceKind,
 };
-use crate::ports::program::{ImageFolderReader, StillImageLoader};
+use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
 use crate::services::window_keys;
 
@@ -95,6 +98,8 @@ enum State {
     Live(Box<Live>),
     /// A slideshow showing its images in turn.
     Slideshow(Box<Player>),
+    /// A video file playing.
+    Video(Box<VideoPlayer>),
     /// Not drawn, and why.
     Problem(String),
 }
@@ -116,7 +121,12 @@ pub(crate) struct Inputs {
     /// Lists slideshow folders; without it they are reported as not
     /// drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
-    /// Times slideshows.
+    /// Reads video files; without it they are reported as not drawn.
+    videos: Option<Arc<dyn VideoFileReader>>,
+    /// Where each video that does not restart goes on from when its
+    /// scene is shown again.
+    resume: HashMap<SourceId, Resume>,
+    /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
     /// Grows whenever a frame, a state or the set of inputs changes.
@@ -129,6 +139,8 @@ impl Inputs {
             ports,
             text: None,
             folders: None,
+            videos: None,
+            resume: HashMap::new(),
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
             generation: 0,
@@ -143,8 +155,15 @@ impl Inputs {
         self
     }
 
-    /// The same inputs, timing slideshows by `clock` instead of a clock of
-    /// their own started with them.
+    /// The same inputs, playing video files read by `videos` (ADR-0193).
+    #[must_use]
+    pub(crate) fn with_video_files(mut self, videos: Option<Arc<dyn VideoFileReader>>) -> Self {
+        self.videos = videos;
+        self
+    }
+
+    /// The same inputs, timing slideshows and videos by `clock` instead of
+    /// a clock of their own started with them.
     #[must_use]
     pub(crate) fn with_clock(mut self, clock: Arc<dyn MediaClock>) -> Self {
         self.clock = clock;
@@ -180,17 +199,43 @@ impl Inputs {
     /// `collection`.
     pub(crate) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
         let before = self.entries.len();
+        let now = self.clock.now();
+        let mut changed = false;
+        let resume = &mut self.resume;
         self.entries.retain(|id, input| {
-            let keep = needed.contains(id)
-                && collection
-                    .source(*id)
-                    .is_some_and(|source| source.kind == input.kind);
-            if !keep {
-                input.close();
+            let kind = collection
+                .source(*id)
+                .map(|source| &source.kind)
+                .filter(|_| needed.contains(id));
+            if let Some(kind) = kind {
+                if *kind == input.kind {
+                    return true;
+                }
+                // A video paused or played again goes on as it is.
+                if let Some(paused) = input.pause_switch(kind) {
+                    input.kind = kind.clone();
+                    if let State::Video(player) = &mut input.state {
+                        player.set_paused(paused, now);
+                    }
+                    changed = true;
+                    return true;
+                }
             }
-            keep
+            if let State::Video(player) = &input.state {
+                match player.resume(now) {
+                    Some(place) => resume.insert(*id, place),
+                    None => resume.remove(id),
+                };
+            }
+            input.close();
+            false
         });
-        let mut changed = self.entries.len() != before;
+        self.resume.retain(|id, _| {
+            collection
+                .source(*id)
+                .is_some_and(|source| matches!(source.kind, SourceKind::VideoFile(_)))
+        });
+        changed |= self.entries.len() != before;
         for id in needed {
             if self.entries.contains_key(id) {
                 continue;
@@ -202,6 +247,8 @@ impl Inputs {
                 source: *id,
                 text: self.text.as_ref(),
                 folders: self.folders.as_ref(),
+                videos: self.videos.as_ref(),
+                resume: self.resume.get(id),
                 now: self.clock.now(),
             };
             let input = Input::open(&source.kind, &self.ports, &opening);
@@ -250,6 +297,7 @@ impl Inputs {
             .filter_map(|(id, input)| match &input.state {
                 State::Problem(reason) => Some((*id, reason.as_str())),
                 State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
+                State::Video(player) => player.problem().map(|reason| (*id, reason)),
                 _ => None,
             })
     }
@@ -274,7 +322,10 @@ struct Opening<'a> {
     source: SourceId,
     text: Option<&'a Arc<dyn TextRasterizer>>,
     folders: Option<&'a Arc<dyn ImageFolderReader>>,
-    /// The clock's time: a slideshow starts here.
+    videos: Option<&'a Arc<dyn VideoFileReader>>,
+    /// Where a video that does not restart goes on from.
+    resume: Option<&'a Resume>,
+    /// The clock's time: a slideshow or a video starts here.
     now: Timestamp,
 }
 
@@ -335,8 +386,32 @@ impl Input {
                     opening.folders,
                 )))
             }
+            SourceKind::VideoFile(video) => {
+                let from_ns = opening
+                    .resume
+                    .filter(|place| {
+                        !video.restart_on_activate && video.file.as_ref() == Some(&place.file)
+                    })
+                    .map_or(0, |place| place.played_ns);
+                State::Video(Box::new(VideoPlayer::open(
+                    video,
+                    opening.now,
+                    from_ns,
+                    opening.videos,
+                )))
+            }
         };
         input
+    }
+
+    /// The pause switch of `kind`, when it differs from this input's
+    /// video by that switch alone.
+    fn pause_switch(&self, kind: &SourceKind) -> Option<bool> {
+        let (SourceKind::VideoFile(now), SourceKind::VideoFile(new)) = (&self.kind, kind) else {
+            return None;
+        };
+        let VideoFile { paused, .. } = new;
+        now.differs_only_by_pause(new).then_some(*paused)
     }
 
     /// Take what arrived by `now`; `true` when something changed.
@@ -344,6 +419,13 @@ impl Input {
         match &mut self.state {
             State::Ready | State::Problem(_) => false,
             State::Slideshow(player) => {
+                let changed = player.poll(now);
+                if changed {
+                    self.frame = player.frame().cloned();
+                }
+                changed
+            }
+            State::Video(player) => {
                 let changed = player.poll(now);
                 if changed {
                     self.frame = player.frame().cloned();
@@ -549,6 +631,7 @@ fn frame_size(frame: &VideoFrame) -> Size {
 }
 
 mod slideshow;
+mod video_file;
 
 #[cfg(test)]
 #[path = "inputs/slideshow_tests.rs"]
@@ -556,6 +639,9 @@ mod slideshow_tests;
 #[cfg(test)]
 #[path = "inputs/text_tests.rs"]
 mod text_tests;
+#[cfg(test)]
+#[path = "inputs/video_file_tests.rs"]
+mod video_file_tests;
 #[cfg(test)]
 #[path = "inputs/window_tests.rs"]
 mod window_tests;

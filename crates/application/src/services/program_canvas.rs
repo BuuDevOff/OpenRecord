@@ -52,7 +52,7 @@ use crate::ports::capture::{
 use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, LayerFilter, Scene, SceneComposer, SceneFilterer,
 };
-use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader};
+use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
@@ -129,6 +129,8 @@ pub struct ProgramCanvas {
     text: Option<Arc<dyn TextRasterizer>>,
     /// Lists slideshow folders (ADR-0165); without it they are not drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
+    /// Reads video files (ADR-0193); without it they are not drawn.
+    videos: Option<Arc<dyn VideoFileReader>>,
     /// Passes the layers' sources through their filters (ADR-0127);
     /// without it they are drawn unfiltered.
     filterer: Option<Arc<dyn SceneFilterer>>,
@@ -167,6 +169,7 @@ impl ProgramCanvas {
             clock,
             text: None,
             folders: None,
+            videos: None,
             filterer: None,
             reconnects: None,
             shown: Arc::default(),
@@ -195,6 +198,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_image_folders(mut self, folders: Arc<dyn ImageFolderReader>) -> Self {
         self.folders = Some(folders);
+        self
+    }
+
+    /// The same canvas, playing video files read by `videos` (ADR-0193):
+    /// each shows the picture of the canvas clock's time.
+    #[must_use]
+    pub fn with_video_files(mut self, videos: Arc<dyn VideoFileReader>) -> Self {
+        self.videos = Some(videos);
         self
     }
 
@@ -277,6 +288,7 @@ impl VideoCapturePort for ProgramCanvas {
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
             folders: self.folders.clone(),
+            videos: self.videos.clone(),
             filterer: self.filterer.clone(),
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             composer,
@@ -314,6 +326,7 @@ struct Runner {
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
     folders: Option<Arc<dyn ImageFolderReader>>,
+    videos: Option<Arc<dyn VideoFileReader>>,
     filterer: Option<Arc<dyn SceneFilterer>>,
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
@@ -397,7 +410,8 @@ impl Runner {
         })
         .with_text(self.text.clone())
         .with_folders(self.folders.clone())
-        // Slideshows run on the clock that stamps the frames.
+        .with_video_files(self.videos.clone())
+        // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock));
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;

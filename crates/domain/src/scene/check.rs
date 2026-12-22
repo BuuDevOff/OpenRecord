@@ -96,11 +96,13 @@ pub enum SourceProblem {
     TextSize,
     /// The text outline is not between 1 and 64 pixels wide.
     TextOutline,
-    /// The image path is empty.
+    /// The path of an image, a slideshow or a video file is empty.
     PathEmpty,
-    /// The image path is longer than 4096 bytes.
+    /// The path of an image, a slideshow or a video file is longer than
+    /// 4096 bytes.
     PathTooLong,
-    /// The image path contains a control character.
+    /// The path of an image, a slideshow or a video file contains a
+    /// control character.
     PathControlCharacter,
     /// The capture key is empty.
     CaptureKeyEmpty,
@@ -136,9 +138,9 @@ impl fmt::Display for SourceProblem {
             }
             Self::TextSize => "the font size is not between 1 and 1024 pixels",
             Self::TextOutline => "the text outline is not between 1 and 64 pixels wide",
-            Self::PathEmpty => "the image path is empty",
-            Self::PathTooLong => "the image path is longer than 4096 bytes",
-            Self::PathControlCharacter => "the image path contains a control character",
+            Self::PathEmpty => "the file path is empty",
+            Self::PathTooLong => "the file path is longer than 4096 bytes",
+            Self::PathControlCharacter => "the file path contains a control character",
             Self::CaptureKeyEmpty => "the capture target has no key",
             Self::CaptureKeyTooLong => "the capture key is longer than 512 bytes",
             Self::CaptureLabelTooLong => "the capture label is longer than 256 bytes",
@@ -436,6 +438,7 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         }
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Slideshow(show) => slideshow(show),
+        SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Color { size, .. } => {
             if size_in_range(*size) {
                 Ok(())

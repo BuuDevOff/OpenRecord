@@ -7,9 +7,10 @@
 //!
 //! The kinds are data. Version 1 has six of them, each with a render path
 //! planned for the first compositor; other kinds are added with their
-//! render path and a schema version bump: the slideshow came that way
-//! (ADR-0165), and game, browser, chat, alerts, media playlist, video
-//! file, network, plugin and audio file are still to come.
+//! render path and a schema version bump: the slideshow (ADR-0165) and
+//! the video file (ADR-0193) came that way, and game, browser, chat,
+//! alerts, media playlist, network, plugin and audio file are still to
+//! come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
@@ -18,9 +19,11 @@ use crate::ids::SourceId;
 
 pub mod region;
 pub mod slideshow;
+pub mod video_file;
 
 pub use region::{RegionProblem, SourceRegion};
 pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
+pub use video_file::{Playhead, VideoFile};
 
 /// What a capture source points at: an opaque key chosen by the capture
 /// adapter that enumerated it, and a label to show the user.
@@ -93,6 +96,8 @@ pub enum SourceKind {
     },
     /// Still images shown one after the other (ADR-0165).
     Slideshow(Slideshow),
+    /// A video file played on the canvas (ADR-0193).
+    VideoFile(VideoFile),
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -127,6 +132,8 @@ pub enum SourceKindTag {
     Text,
     /// [`SourceKind::Slideshow`].
     Slideshow,
+    /// [`SourceKind::VideoFile`].
+    VideoFile,
 }
 
 /// How the lines of a text source line up with each other.
@@ -183,12 +190,13 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
         Self::Image,
         Self::Slideshow,
+        Self::VideoFile,
         Self::Color,
         Self::Text,
     ];
@@ -205,6 +213,7 @@ impl SourceKindTag {
             Self::Color => "Color",
             Self::Text => "Text",
             Self::Slideshow => "Slideshow",
+            Self::VideoFile => "Video file",
         }
     }
 
@@ -216,7 +225,7 @@ impl SourceKindTag {
     }
 
     /// A new source of this kind with default settings. Capture kinds are
-    /// created with no target, and an image with no file.
+    /// created with no target, and an image or a video with no file.
     #[must_use]
     pub fn default_kind(self) -> SourceKind {
         match self {
@@ -245,6 +254,7 @@ impl SourceKindTag {
                 outline: None,
             },
             Self::Slideshow => SourceKind::Slideshow(Slideshow::default()),
+            Self::VideoFile => SourceKind::VideoFile(VideoFile::default()),
         }
     }
 }
@@ -261,6 +271,7 @@ impl SourceKind {
             Self::Color { .. } => SourceKindTag::Color,
             Self::Text { .. } => SourceKindTag::Text,
             Self::Slideshow(_) => SourceKindTag::Slideshow,
+            Self::VideoFile(_) => SourceKindTag::VideoFile,
         }
     }
 
@@ -270,9 +281,11 @@ impl SourceKind {
         match self {
             Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
             Self::VideoDevice { device, .. } => device.as_ref(),
-            Self::Image { .. } | Self::Color { .. } | Self::Text { .. } | Self::Slideshow(_) => {
-                None
-            }
+            Self::Image { .. }
+            | Self::Color { .. }
+            | Self::Text { .. }
+            | Self::Slideshow(_)
+            | Self::VideoFile(_) => None,
         }
     }
 
@@ -333,6 +346,7 @@ mod tests {
                 "Video device",
                 "Image",
                 "Slideshow",
+                "Video file",
                 "Color",
                 "Text"
             ]
@@ -369,6 +383,7 @@ mod tests {
             SourceKindTag::VideoDevice,
             SourceKindTag::Image,
             SourceKindTag::Slideshow,
+            SourceKindTag::VideoFile,
             SourceKindTag::Text,
         ] {
             assert_eq!(tag.default_kind().intrinsic_size(), None);
