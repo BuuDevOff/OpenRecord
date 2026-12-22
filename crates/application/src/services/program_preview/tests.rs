@@ -20,6 +20,7 @@ use crate::ports::capture::{
 use crate::ports::compositor::{CompositorError, Scene};
 
 mod effects;
+mod media;
 mod program;
 mod text;
 

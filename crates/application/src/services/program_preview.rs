@@ -13,6 +13,13 @@
 //! the sources the active scene shows, and closed as soon as it stops
 //! showing them. A preview that follows a Program draws its fades and
 //! wipes with a transition renderer when given one (ADR-0195).
+//!
+//! Given the readers, it plays video files (ADR-0193) and shows the
+//! images of slideshow folders (ADR-0165) as the program canvas does;
+//! given a region capture port, it captures only the region of a display
+//! source that has one (ADR-0196); given the Reconnect requests
+//! (ADR-0197), it closes and opens again, within a frame interval, each
+//! source asked for that it shows.
 
 mod effects;
 mod masks;
@@ -41,18 +48,19 @@ use tracing::warn;
 use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
 use self::program::{Mix, ProgramSource, Shot};
-use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
+use crate::ports::capture::{RegionCapturePort, VideoCapturePort, VideoSourceKind};
 use crate::ports::compositor::{
     Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
 };
 use crate::ports::program::{
-    CaptureTargets, DrawnFrame, FrameSubscription, NotDrawn, PreviewFrame, PreviewRenderer,
-    PreviewStatus, ProgramPreview, StillImageLoader,
+    CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
+    PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader, VideoFileReader,
 };
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::source_status::SourceReconnects;
 use crate::services::studio::{ProgramTrack, StudioService};
 
 /// How the preview draws.
@@ -130,6 +138,16 @@ struct Inner {
     /// Draws the fades and wipes of the Program (ADR-0195); without it
     /// they are shown as cuts.
     transitions: Option<Arc<dyn PreviewTransitionRenderer>>,
+    /// Lists slideshow folders (ADR-0165); without it they are not drawn.
+    folders: Option<Arc<dyn ImageFolderReader>>,
+    /// Reads video files (ADR-0193); without it they are not drawn.
+    videos: Option<Arc<dyn VideoFileReader>>,
+    /// Captures the region of a display source (ADR-0196); without it
+    /// such a source is not drawn.
+    regions: Option<Arc<dyn RegionCapturePort>>,
+    /// Reconnect asked from the views (ADR-0197); without it a lost
+    /// source stays lost until the scene stops and starts showing it.
+    reconnects: Option<Arc<SourceReconnects>>,
     /// The Program shown instead of the active scene, if any.
     program: Option<ProgramSource>,
     config: PreviewConfig,
@@ -164,6 +182,10 @@ impl ProgramPreviewService {
                 text: None,
                 filters: None,
                 transitions: None,
+                folders: None,
+                videos: None,
+                regions: None,
+                reconnects: None,
                 program: None,
                 config,
                 shared: Mutex::new(Shared {
@@ -223,6 +245,41 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_transitions(mut self, transitions: Arc<dyn PreviewTransitionRenderer>) -> Self {
         self.inner_mut().transitions = Some(transitions);
+        self
+    }
+
+    /// The same preview, showing the images of slideshow folders listed
+    /// by `folders` (ADR-0165). Slideshows of files need nothing more. A
+    /// running preview is stopped first.
+    #[must_use]
+    pub fn with_image_folders(mut self, folders: Arc<dyn ImageFolderReader>) -> Self {
+        self.inner_mut().folders = Some(folders);
+        self
+    }
+
+    /// The same preview, playing video files read by `videos` (ADR-0193).
+    /// A running preview is stopped first.
+    #[must_use]
+    pub fn with_video_files(mut self, videos: Arc<dyn VideoFileReader>) -> Self {
+        self.inner_mut().videos = Some(videos);
+        self
+    }
+
+    /// The same preview, capturing a display source that has a region
+    /// through `regions`, which delivers only that part of the display
+    /// (ADR-0107, ADR-0196). It must list the same sources as the
+    /// preview's capture port. A running preview is stopped first.
+    #[must_use]
+    pub fn with_region_capture(mut self, regions: Arc<dyn RegionCapturePort>) -> Self {
+        self.inner_mut().regions = Some(regions);
+        self
+    }
+
+    /// The same preview, opening again the sources asked for through
+    /// `reconnects` (ADR-0197). A running preview is stopped first.
+    #[must_use]
+    pub fn with_reconnects(mut self, reconnects: Arc<SourceReconnects>) -> Self {
+        self.inner_mut().reconnects = Some(reconnects);
         self
     }
 
@@ -400,8 +457,14 @@ impl Inner {
             images: Arc::clone(&self.images),
             frame_rate: self.config.frame_rate,
         })
-        .with_text(self.text.clone());
+        .with_text(self.text.clone())
+        .with_folders(self.folders.clone())
+        .with_video_files(self.videos.clone())
+        .with_regions(self.regions.clone());
         let interval = frame_interval(self.config.frame_rate);
+        // Requests made while the preview was stopped are not looked at:
+        // its inputs open afresh when it starts.
+        let mut reconnects = self.reconnects.as_ref().map(SourceReconnects::cursor);
         let (wake, woken) = crossbeam_channel::bounded(1);
         let waker = Waker::from(Arc::new(ChannelWaker(wake)));
         let mut context = Context::from_waker(&waker);
@@ -430,6 +493,9 @@ impl Inner {
             }
             inputs.poll();
             masks.poll();
+            let asked: HashSet<SourceId> = reconnects
+                .as_mut()
+                .map_or_default(|cursor| cursor.take().into_iter().collect());
             let shot = match (&self.program, &mut track) {
                 (Some(program), Some(track)) => program.shot(track, self.transitions.is_some()),
                 _ => Shot {
@@ -445,8 +511,13 @@ impl Inner {
                 scene: shot.scene,
                 moving: shot.moving,
             };
-            if shot.moving || drawn != Some(wanted) {
-                self.draw(&mut inputs, &mut masks, wanted.size, wanted.revision, shot);
+            if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
+                let frame = Frame {
+                    size: wanted.size,
+                    revision: wanted.revision,
+                    asked: &asked,
+                };
+                self.draw(&mut inputs, &mut masks, &frame, shot);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
                     masks: masks.generation(),
@@ -469,9 +540,13 @@ impl Inner {
         inputs.close_all();
     }
 
-    /// Draw what `shot` shows at `size` and publish it. `revision` is the
-    /// revision of the scenes read before this call.
-    fn draw(&self, inputs: &mut Inputs, masks: &mut Masks, size: Size, revision: u64, shot: Shot) {
+    /// Draw what `shot` shows at the size of `frame` and publish it.
+    fn draw(&self, inputs: &mut Inputs, masks: &mut Masks, frame: &Frame<'_>, shot: Shot) {
+        let Frame {
+            size,
+            revision,
+            asked,
+        } = *frame;
         let collection = self.scenes.snapshot();
         let mut problem = None;
         let scale = scale_of(size, self.config.canvas);
@@ -493,7 +568,13 @@ impl Inner {
             mut frames,
             sizes,
             not_drawn,
-        } = self.prepare(inputs, masks, &collection, &ids, scale, &mut problem);
+        } = self.prepare(
+            inputs,
+            masks,
+            (&collection, &ids, asked),
+            scale,
+            &mut problem,
+        );
         // The scene shown, and before it the outgoing one of a mix; a
         // shown scene that could not be laid out is drawn empty.
         let mut outgoing = None;
@@ -564,14 +645,14 @@ impl Inner {
     /// Lay out the scenes `ids` of `collection` on a preview `scale` times
     /// the canvas, with the newest frame of every source they show: the
     /// captures and masks of all of them are wanted at once, so none
-    /// closes what another draws. A scene that cannot be laid out is left
-    /// out, and `problem` says so.
+    /// closes what another draws. The sources `asked` to reconnect that
+    /// they show are closed and opened again. A scene that cannot be laid
+    /// out is left out, and `problem` says so.
     fn prepare(
         &self,
         inputs: &mut Inputs,
         masks: &mut Masks,
-        collection: &SceneCollection,
-        ids: &[SceneId],
+        (collection, ids, asked): (&SceneCollection, &[SceneId], &HashSet<SourceId>),
         scale: f64,
         problem: &mut Option<String>,
     ) -> Prepared {
@@ -600,6 +681,11 @@ impl Inner {
                     .chain(list.unsized_sources.iter().copied())
             })
             .collect();
+        if needed.iter().any(|source| asked.contains(source)) {
+            // Closed here, opened again just below.
+            let kept: HashSet<SourceId> = needed.difference(asked).copied().collect();
+            inputs.reconcile(collection, &kept);
+        }
         inputs.reconcile(collection, &needed);
         let effects: Vec<_> = laid
             .iter()
@@ -693,6 +779,17 @@ impl Inner {
             }
         }
     }
+}
+
+/// What one preview frame is drawn for.
+#[derive(Clone, Copy)]
+struct Frame<'a> {
+    /// The size of the preview.
+    size: Size,
+    /// The revision of the scenes read before drawing.
+    revision: u64,
+    /// The sources asked to reconnect since the previous frame.
+    asked: &'a HashSet<SourceId>,
 }
 
 /// The scenes of one preview frame, laid out, and what they are drawn
