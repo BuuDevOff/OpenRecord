@@ -55,6 +55,14 @@ impl Targets {
         targets
     }
 
+    /// These targets and the lines at `xs` and `ys`.
+    #[must_use]
+    pub fn with_lines(mut self, xs: &[f64], ys: &[f64]) -> Self {
+        self.xs.extend_from_slice(xs);
+        self.ys.extend_from_slice(ys);
+        self
+    }
+
     /// `rect`, moved, snapped: the shift to add to the move, and the lines
     /// it snapped to.
     #[must_use]

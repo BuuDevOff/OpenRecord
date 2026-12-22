@@ -22,7 +22,7 @@ use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem, Transform, Vec2};
 use openrecord_domain::source::{Source, SourceKind};
 
-use super::super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use super::super::scenes::keys::{MENU_KEYS, REDO_KEYS, UNDO_KEYS};
 use super::super::scenes::ScenesRail;
 use super::super::ProductionView;
 use super::PreviewStage;
@@ -258,4 +258,118 @@ fn the_arrow_keys_leave_the_items_alone_when_the_stage_is_not_focused() {
     tap(&mut opened.cx, "right");
     assert_eq!(opened.position(FIRST), (100.0, 100.0));
     assert_eq!(opened.service.undo_depth(), 0);
+}
+
+// ---------------------------------------------------------------------
+// Menus and safe areas (ADR-0119)
+// ---------------------------------------------------------------------
+
+impl Opened {
+    /// The window point of the canvas point `(x, y)`, as the overlay last
+    /// drew the PC canvas.
+    fn on_screen(&mut self, x: f64, y: f64) -> gpui::Point<gpui::Pixels> {
+        let stage = self.stage();
+        let view = stage
+            .read_with(&self.cx, |stage, _| stage.screen.get())
+            .expect("the overlay drew the PC canvas");
+        view.screen(openrecord_domain::scene::PointF::new(x, y))
+    }
+
+    fn right_click(&mut self, x: f64, y: f64) {
+        let at = self.on_screen(x, y);
+        self.cx
+            .simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        self.cx
+            .simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        frames(&mut self.cx, 2);
+    }
+
+    fn menu_is_open(&mut self) -> bool {
+        let rail = self.rail();
+        rail.read_with(&self.cx, |rail, _| rail.menu_open())
+    }
+
+    fn safe_areas(&mut self) -> bool {
+        let rail = self.rail();
+        rail.read_with(&self.cx, |rail, _| rail.safe_areas())
+    }
+
+    fn selected(&mut self) -> Vec<SceneItemId> {
+        let rail = self.rail();
+        rail.read_with(&self.cx, |rail, _| rail.selected().to_vec())
+    }
+}
+
+#[test]
+fn a_right_click_on_an_item_selects_it_and_opens_its_menu() {
+    let mut opened = open();
+    opened.select(&[FIRST]);
+    assert!(!opened.menu_is_open());
+    // The middle of the second colour, 300 x 300 at (1000, 500).
+    opened.right_click(1150.0, 650.0);
+    assert!(opened.menu_is_open());
+    assert_eq!(opened.selected(), vec![SECOND]);
+    // Escape closes it and gives the focus back to the stage, whose
+    // arrow keys move the item the menu was for.
+    tap(&mut opened.cx, "escape");
+    frames(&mut opened.cx, 2);
+    assert!(!opened.menu_is_open());
+    tap(&mut opened.cx, "right");
+    assert_eq!(opened.position(SECOND), (1001.0, 500.0));
+}
+
+#[test]
+fn a_right_click_on_a_selected_item_keeps_the_selection() {
+    let mut opened = open();
+    opened.select(&[FIRST, SECOND]);
+    opened.right_click(300.0, 200.0);
+    assert!(opened.menu_is_open());
+    assert_eq!(opened.selected(), vec![FIRST, SECOND]);
+}
+
+#[test]
+fn the_canvas_menu_shows_and_hides_the_safe_areas() {
+    let mut opened = open();
+    assert!(!opened.safe_areas());
+    // Empty canvas, below both colours.
+    opened.right_click(800.0, 1000.0);
+    assert!(opened.menu_is_open());
+    assert_eq!(opened.selected(), Vec::new());
+    tap(&mut opened.cx, "down");
+    tap(&mut opened.cx, "enter");
+    frames(&mut opened.cx, 2);
+    assert!(opened.safe_areas());
+    assert!(!opened.menu_is_open());
+    // The same entry now hides them.
+    opened.right_click(800.0, 1000.0);
+    tap(&mut opened.cx, "down");
+    tap(&mut opened.cx, "enter");
+    frames(&mut opened.cx, 2);
+    assert!(!opened.safe_areas());
+    // Showing them changes no scene.
+    assert_eq!(opened.service.undo_depth(), 0);
+}
+
+#[test]
+fn the_menu_keys_open_the_menu_of_the_selected_item_or_of_the_canvas() {
+    let mut opened = open();
+    opened.select(&[FIRST]);
+    opened.focus_stage();
+    tap(&mut opened.cx, MENU_KEYS[0]);
+    frames(&mut opened.cx, 2);
+    assert!(opened.menu_is_open());
+    assert_eq!(opened.selected(), vec![FIRST]);
+    tap(&mut opened.cx, "escape");
+    frames(&mut opened.cx, 2);
+    assert!(!opened.menu_is_open());
+
+    opened.select(&[]);
+    opened.focus_stage();
+    tap(&mut opened.cx, MENU_KEYS[0]);
+    frames(&mut opened.cx, 2);
+    assert!(opened.menu_is_open());
+    tap(&mut opened.cx, "down");
+    tap(&mut opened.cx, "enter");
+    frames(&mut opened.cx, 2);
+    assert!(opened.safe_areas());
 }

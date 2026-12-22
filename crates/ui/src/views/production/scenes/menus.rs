@@ -18,7 +18,7 @@ use openrecord_domain::source::SourceKindTag;
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
 use super::source_settings::{settings_lines, CaptureLists};
-use super::ScenesRail;
+use super::{Pane, ScenesRail};
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
 };
@@ -41,6 +41,9 @@ pub(super) enum MenuKind {
     AddSource,
     /// More scene actions: import, export, undo, redo.
     SceneMore,
+    /// The menu of the PC canvas where no item is: its guides, undo and
+    /// redo.
+    Canvas,
 }
 
 /// Where a menu opens.
@@ -90,6 +93,8 @@ pub(super) enum Command {
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
     Arrange(SceneItemId, Arrangement),
+    /// Show the safe areas on the PC canvas, or hide them.
+    ShowSafeAreas(bool),
 }
 
 /// How the Transform section places an item on the canvas (ADR-0029).
@@ -336,24 +341,49 @@ pub(super) fn more_menu(
     import: Option<String>,
     export: Option<String>,
 ) -> Vec<MenuLine> {
-    let history = |verb: &str, label: Option<EditLabel>| {
+    let mut lines = vec![
+        entry_unless("Import scenes…", &[], Command::Import, import),
+        entry_unless("Export scenes…", &[], Command::Export, export),
+        MenuLine::Separator,
+    ];
+    lines.extend(history(undo, redo));
+    lines
+}
+
+/// The menu of the PC canvas where no item is: the safe areas, shown
+/// when `safe_areas`, then undo and redo.
+pub(super) fn canvas_menu(
+    safe_areas: bool,
+    undo: Option<EditLabel>,
+    redo: Option<EditLabel>,
+) -> Vec<MenuLine> {
+    let safe = if safe_areas {
+        entry("Hide safe areas", &[], Command::ShowSafeAreas(false))
+    } else {
+        entry("Show safe areas", &[], Command::ShowSafeAreas(true))
+    };
+    let mut lines = vec![safe, MenuLine::Separator];
+    lines.extend(history(undo, redo));
+    lines
+}
+
+/// Undo and redo, named after what they would undo and redo.
+fn history(undo: Option<EditLabel>, redo: Option<EditLabel>) -> [MenuLine; 2] {
+    let named = |verb: &str, label: Option<EditLabel>| {
         label.map_or_else(
             || verb.to_owned(),
             |label| format!("{verb} {}", lower_first(label.text())),
         )
     };
-    vec![
-        entry_unless("Import scenes…", &[], Command::Import, import),
-        entry_unless("Export scenes…", &[], Command::Export, export),
-        MenuLine::Separator,
+    [
         entry_unless(
-            history("Undo", undo),
+            named("Undo", undo),
             keys::UNDO_KEYS,
             Command::Undo,
             undo.is_none().then(|| "Nothing to undo".to_owned()),
         ),
         entry_unless(
-            history("Redo", redo),
+            named("Redo", redo),
             keys::REDO_KEYS,
             Command::Redo,
             redo.is_none().then(|| "Nothing to redo".to_owned()),
@@ -435,7 +465,44 @@ impl ScenesRail {
                 });
                 more_menu(self.undo, self.redo, unavailable, export)
             }
+            MenuKind::Canvas => canvas_menu(self.safe_areas, self.undo, self.redo),
         }
+    }
+
+    /// Whether the PC canvas shows its safe areas.
+    pub fn safe_areas(&self) -> bool {
+        self.safe_areas
+    }
+
+    /// Whether a menu is open.
+    #[cfg(test)]
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// A right click on the PC canvas at `position` in the window, or its
+    /// menu keys: `item`'s menu, selecting it unless it is already part of
+    /// the selection, or the canvas's own menu where no item is. The
+    /// focus goes back to `return_focus` when the menu closes from the
+    /// keyboard.
+    pub fn context_menu_from_canvas(
+        &mut self,
+        item: Option<SceneItemId>,
+        position: Point<Pixels>,
+        return_focus: FocusHandle,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let kind = match item {
+            Some(item) => {
+                self.pane = Pane::Sources;
+                if !self.selection.contains(item) {
+                    self.selection.select_only(item);
+                }
+                MenuKind::Item(item)
+            }
+            None => MenuKind::Canvas,
+        };
+        self.open_menu(kind, MenuAnchor::Pointer(position), return_focus, cx);
     }
 
     /// The open menu of `kind` anchored to its element, ready to place
@@ -507,6 +574,7 @@ impl ScenesRail {
             MenuKind::Item(_) => "Source actions".into(),
             MenuKind::AddSource => "Add to the scene".into(),
             MenuKind::SceneMore => "More scene actions".into(),
+            MenuKind::Canvas => "Canvas actions".into(),
         };
         let lines = self.menu_lines(kind);
         let mut panel = menu_panel("scene-rail-menu", label, palette)

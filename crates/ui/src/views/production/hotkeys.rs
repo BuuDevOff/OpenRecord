@@ -128,6 +128,10 @@ pub fn groups() -> [HotkeyGroup; 3] {
                     keys: vec![shortcut_label("escape")],
                     action: "Stop a drag and undo it",
                 },
+                Hotkey {
+                    keys: labels(MENU_KEYS),
+                    action: "Open the menu of the selected item, or of the canvas",
+                },
             ],
         },
     ]

@@ -22,6 +22,11 @@
 //! keys nudge. The geometry is in `super::arrange`. Presses and drags use
 //! the scenes as they are now; the outlines are drawn from the scenes the
 //! frame on screen was drawn from, so they move with the picture.
+//!
+//! A selected box also turns by its rotation knob, the safe areas can be
+//! shown and snapped to, and a right click or the menu keys open the
+//! menu of the item under the pointer, or of the canvas, through the
+//! rail (ADR-0119).
 
 #[cfg(test)]
 mod arrange_tests;
@@ -43,7 +48,7 @@ use std::time::Instant;
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, BoxShadow,
     Context, CursorStyle, Div, Entity, FocusHandle, FutureExt as _, ImageSource, KeyUpEvent,
-    Modifiers, Pixels, RenderImage, SharedString, Size, Subscription, Task, Window,
+    Modifiers, Pixels, Point, RenderImage, SharedString, Size, Subscription, Task, Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::program_preview::PreviewConfig;
@@ -53,10 +58,10 @@ use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{PointF, SceneCollection};
 
 use self::gate::{ShowGate, POLL_PERIOD};
-use self::keys::{Cancel, Redo, Undo, KEY_CONTEXT};
+use self::keys::{Cancel, OpenMenu, Redo, Undo, KEY_CONTEXT};
 use self::latency::DragLatency;
-use self::overlay::{Outline, Overlay, Reach};
-use super::arrange::{self, Action, Drag, Guide, Layout, Placed, Press};
+use self::overlay::{Outline, Overlay, Reach, View};
+use super::arrange::{self, Action, Drag, Guide, Layout, Placed, Press, SafeArea};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::ScenesRail;
@@ -127,6 +132,8 @@ pub struct PreviewStage {
     nudge: Option<Nudging>,
     /// Timings of the last drag, until they are logged.
     latency: Option<DragLatency>,
+    /// Where the overlay last drew the PC canvas on screen.
+    screen: Rc<Cell<Option<View>>>,
     /// Redraws when the scenes change.
     _watch: Task<()>,
 }
@@ -238,6 +245,7 @@ impl PreviewStage {
             drag: None,
             nudge: None,
             latency: None,
+            screen: Rc::default(),
             _watch: watch,
         }
     }
@@ -298,6 +306,7 @@ impl PreviewStage {
             return;
         };
         let selected = self.rail.read(cx).selected().to_vec();
+        let safe_areas = self.rail.read(cx).safe_areas();
         let toggle = modifiers.secondary(cx);
         self.log_latency();
         let turned = (!toggle)
@@ -316,10 +325,15 @@ impl PreviewStage {
                     .update(cx, |rail, cx| rail.select_from_canvas(item, cx));
                 if let (Some(action), Some(start)) = (drag, self.layout.item(item)) {
                     self.latency = Some(DragLatency::default());
+                    let drag = Drag::new(start.clone(), action, at, CANVAS, &self.layout);
                     self.drag = Some(Dragging {
                         scene,
                         item,
-                        drag: Drag::new(start.clone(), action, at, CANVAS, &self.layout),
+                        drag: if safe_areas {
+                            drag.with_safe_areas(CANVAS)
+                        } else {
+                            drag
+                        },
                         gesture: service.begin_gesture(),
                         applied: false,
                         pending: None,
@@ -337,6 +351,51 @@ impl PreviewStage {
             Press::Nothing => {}
         }
         self.request_redraw(cx);
+    }
+
+    /// A right click on the canvas at `at`, `position` in the window: the
+    /// rail opens the menu of the item under it, or of the canvas.
+    fn context_menu(
+        &mut self,
+        at: PointF,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        self.release(cx);
+        self.end_nudge(cx);
+        let selected = self.rail.read(cx).selected().to_vec();
+        let item = self
+            .layout
+            .hit(at)
+            .and_then(|path| arrange::pick(path, &selected));
+        let focus = self.focus.clone();
+        self.rail.update(cx, |rail, cx| {
+            rail.context_menu_from_canvas(item, position, focus, cx);
+        });
+    }
+
+    /// The menu keys: the menu of the one selected item, at its centre,
+    /// or of the canvas, at its top-left corner.
+    fn open_menu(&mut self, _: &OpenMenu, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(view) = self.screen.get() else {
+            return;
+        };
+        let item = match self.rail.read(cx).selected() {
+            &[item] => self.layout.item(item),
+            _ => None,
+        };
+        let at = item.map_or_else(|| PointF::new(0.0, 0.0), |placed| placed.point((0.5, 0.5)));
+        let item = item.map(|placed| placed.id);
+        self.release(cx);
+        self.end_nudge(cx);
+        let position = view.screen(at);
+        let focus = self.focus.clone();
+        window.focus(&focus, cx);
+        self.rail.update(cx, |rail, cx| {
+            rail.context_menu_from_canvas(item, position, focus, cx);
+        });
     }
 
     /// The pointer moved to `at` during a drag. The first move after a
@@ -752,6 +811,7 @@ impl Render for PreviewStage {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::open_menu))
             .on_key_up(cx.listener(|stage, _: &KeyUpEvent, _, cx| stage.end_nudge(cx)));
         Self::with_nudges(panel, cx)
             .flex_1()
@@ -824,7 +884,13 @@ impl PreviewStage {
                     sizes.get(&source).copied()
                 })
             });
-        let selected = self.rail.read(cx).selected();
+        let rail = self.rail.read(cx);
+        let selected = rail.selected();
+        let safe_areas = if rail.safe_areas() {
+            SafeArea::ALL.map(|area| area.rect(CANVAS)).to_vec()
+        } else {
+            Vec::new()
+        };
         let shown = self.shown.as_ref().map_or(&layout, |shown| &shown.layout);
         let outlines = shown
             .items()
@@ -841,9 +907,12 @@ impl PreviewStage {
                 .drag
                 .as_ref()
                 .map_or_else(Vec::new, |drag| drag.guides.clone()),
+            safe_areas,
+            screen: Rc::clone(&self.screen),
             dragging: self.drag.as_ref().map(|drag| drag.cursor),
             line: palette.shared.accent,
             guide: palette.shared.accent_hover,
+            safe: palette.text_muted,
         }
     }
 

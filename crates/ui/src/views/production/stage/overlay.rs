@@ -1,10 +1,15 @@
-//! The PC canvas's overlay (ADR-0029): the outlines and handles of the
-//! selected items and the guides of a snap, drawn over the preview, and
-//! the pointer's presses and drags, handed to the stage in canvas pixels.
+//! The PC canvas's overlay (ADR-0029, ADR-0119): the safe areas when they
+//! are shown, the outlines, handles and rotation knobs of the selected
+//! items and the guides of a snap, drawn over the preview, and the
+//! pointer's presses, drags and right clicks, handed to the stage in
+//! canvas pixels.
 //!
 //! Outlines are drawn as paths, since a turned box is not an axis-aligned
 //! quad. Moves and releases are taken at window level while a drag goes
 //! on, so a drag that leaves the canvas still ends.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     canvas, point, quad, size, white, App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity,
@@ -12,7 +17,7 @@ use gpui::{
     MouseUpEvent, PathBuilder, Pixels, Point, Styled, Window,
 };
 use openrecord_domain::canvas::Size as CanvasSize;
-use openrecord_domain::scene::PointF;
+use openrecord_domain::scene::{PointF, RectF};
 
 use super::PreviewStage;
 use crate::tokens::px;
@@ -79,12 +84,18 @@ pub(super) struct Overlay {
     pub(super) canvas: CanvasSize,
     pub(super) outlines: Vec<Outline>,
     pub(super) guides: Vec<Guide>,
+    /// The safe areas, when they are shown.
+    pub(super) safe_areas: Vec<RectF>,
+    /// Where the canvas was last drawn on screen, for the menu keys.
+    pub(super) screen: Rc<Cell<Option<View>>>,
     /// The cursor while a drag goes on.
     pub(super) dragging: Option<CursorStyle>,
     /// Outlines and handle borders.
     pub(super) line: Hsla,
     /// Guides.
     pub(super) guide: Hsla,
+    /// Safe areas.
+    pub(super) safe: Hsla,
 }
 
 /// The overlay element, filling the well inside its border.
@@ -102,7 +113,7 @@ pub(super) fn element(overlay: Overlay) -> impl IntoElement {
 /// The map between the canvas and the screen: the canvas fitted in the
 /// well from its top-left corner, as the preview draws it.
 #[derive(Debug, Clone, Copy)]
-struct View {
+pub(super) struct View {
     origin: Point<Pixels>,
     /// Screen pixels per canvas pixel.
     scale: f64,
@@ -120,7 +131,7 @@ impl View {
     }
 
     #[allow(clippy::cast_possible_truncation)] // screen coordinates fit in f32
-    fn screen(self, at: PointF) -> Point<Pixels> {
+    pub(super) fn screen(self, at: PointF) -> Point<Pixels> {
         point(
             self.origin.x + px((at.x * self.scale) as f32),
             self.origin.y + px((at.y * self.scale) as f32),
@@ -140,7 +151,22 @@ impl Overlay {
         let Some(view) = View::new(bounds, self.canvas) else {
             return;
         };
+        self.screen.set(Some(view));
         let (width, height) = (f64::from(self.canvas.width), f64::from(self.canvas.height));
+        for area in &self.safe_areas {
+            let corners = [
+                PointF::new(area.x, area.y),
+                PointF::new(area.x + area.width, area.y),
+                PointF::new(area.x + area.width, area.y + area.height),
+                PointF::new(area.x, area.y + area.height),
+            ];
+            stroke(
+                window,
+                &corners.map(|corner| view.screen(corner)),
+                true,
+                self.safe,
+            );
+        }
         for guide in &self.guides {
             let (from, to) = match *guide {
                 Guide::Vertical(x) => (PointF::new(x, 0.0), PointF::new(x, height)),
@@ -234,11 +260,13 @@ pub(super) struct Reach {
     pub(super) knob: f64,
 }
 
-/// Hand the pointer's presses, drags and releases to the stage.
+/// Hand the pointer's presses, drags, releases and right clicks to the
+/// stage.
 fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut Window) {
     let reach = HANDLE_REACH / view.scale;
     let snap = SNAP_REACH / view.scale;
     let knob = KNOB_OFFSET / view.scale;
+    let menu_hitbox = hitbox.clone();
     let pressed = stage.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble
@@ -263,6 +291,19 @@ fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut
             );
         });
         // The stage took the focus; the views around it would take it back.
+        cx.stop_propagation();
+    });
+    let menu = stage.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble
+            || event.button != MouseButton::Right
+            || !menu_hitbox.is_hovered(window)
+        {
+            return;
+        }
+        let at = view.canvas(event.position);
+        let position = event.position;
+        menu.update(cx, |stage, cx| stage.context_menu(at, position, window, cx));
         cx.stop_propagation();
     });
     let moved = stage.clone();

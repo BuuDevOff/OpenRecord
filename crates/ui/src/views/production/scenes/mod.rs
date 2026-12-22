@@ -138,6 +138,9 @@ pub struct ScenesRail {
     rename: Option<Rename>,
     removal: Option<Removal>,
     menu: Option<OpenMenu>,
+    /// Whether the PC canvas shows its safe areas (ADR-0119). UI state
+    /// only, not saved.
+    safe_areas: bool,
     /// The press that last closed a menu, so the button that opened it
     /// does not reopen it on the same press.
     dismissed: Option<(MenuKind, Point<Pixels>)>,
@@ -211,6 +214,7 @@ impl ScenesRail {
             rename: None,
             removal: None,
             menu: None,
+            safe_areas: false,
             dismissed: None,
             captures: CaptureLists::default(),
             displays_task: None,
@@ -321,7 +325,7 @@ impl ScenesRail {
                 MenuKind::Scene(id) => scene_exists(id),
                 MenuKind::Item(item) => self.active.is_some_and(|scene| item_exists(scene, item)),
                 MenuKind::AddSource => self.active.is_some(),
-                MenuKind::SceneMore => true,
+                MenuKind::SceneMore | MenuKind::Canvas => true,
             };
             if !alive {
                 self.menu = None;
@@ -963,6 +967,7 @@ impl ScenesRail {
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
+            Command::ShowSafeAreas(show) => self.safe_areas = show,
         }
         cx.notify();
     }

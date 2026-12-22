@@ -5,10 +5,12 @@
 //! one canvas pixel, ten with Shift. Undo and redo use the rail's keys, so
 //! they keep working after a click on the canvas. Escape stops a drag and
 //! undoes it; with no drag, it reaches Production, which closes a drawer.
+//! The rail's menu keys open the menu of the selected item, or the
+//! canvas's own menu when none is (ADR-0119).
 
 use gpui::{actions, Action, App, KeyBinding};
 
-use crate::views::production::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use crate::views::production::scenes::keys::{MENU_KEYS, REDO_KEYS, UNDO_KEYS};
 
 actions!(
     preview_stage,
@@ -35,6 +37,8 @@ actions!(
         Redo,
         /// Stop the drag in progress and undo it.
         Cancel,
+        /// Open the menu of the selected item, or of the canvas.
+        OpenMenu,
     ]
 );
 
@@ -61,6 +65,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     ];
     bind(&mut bindings, UNDO_KEYS, &Undo);
     bind(&mut bindings, REDO_KEYS, &Redo);
+    bind(&mut bindings, MENU_KEYS, &OpenMenu);
     bindings
 }
 
@@ -130,20 +135,22 @@ mod tests {
         use crate::views::production::scenes::keys::shortcut_label;
 
         let [_, _, preview] = crate::views::production::hotkeys::groups();
-        // Two rows for the eight arrow bindings, then Escape, undo and redo.
+        // Two rows for the eight arrow bindings, then Escape, undo, redo
+        // and the menu.
         assert_eq!(
             bindings().len(),
-            4 + 4 + 1 + UNDO_KEYS.len() + REDO_KEYS.len()
+            4 + 4 + 1 + UNDO_KEYS.len() + REDO_KEYS.len() + MENU_KEYS.len()
         );
         let keys: Vec<&[String]> = preview.hotkeys.iter().map(|row| &row.keys[..]).collect();
         let labels = |table: &[&str]| -> Vec<String> {
             table.iter().map(|keys| shortcut_label(keys)).collect()
         };
-        assert_eq!(keys.len(), 5);
+        assert_eq!(keys.len(), 6);
         assert_eq!(keys[0], ["Arrow keys"]);
         assert_eq!(keys[1], ["Shift+Arrow keys"]);
         assert_eq!(keys[2], labels(UNDO_KEYS));
         assert_eq!(keys[3], labels(REDO_KEYS));
         assert_eq!(keys[4], ["Esc"]);
+        assert_eq!(keys[5], labels(MENU_KEYS));
     }
 }

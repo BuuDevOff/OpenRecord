@@ -1145,3 +1145,26 @@ fn only_selected_unlocked_boxes_have_a_knob_to_grab() {
     let locked_knob = knob(locked, 20.0).unwrap();
     assert_eq!(knob_under(&layout, &[id(3)], locked_knob, 6.0, 20.0), None);
 }
+
+#[test]
+fn a_move_snaps_to_the_safe_areas_only_while_they_are_shown() {
+    let start = single(Transform {
+        position: Vec2::new(300.0, 300.0),
+        ..Transform::IDENTITY
+    });
+    let layout = Layout {
+        items: vec![start.clone()],
+    };
+    // Title safe's left edge is at 96 on a 1920-wide canvas: the box's
+    // left edge, at 300, moved by -200 comes 4 px short of it.
+    let from = PointF::new(400.0, 350.0);
+    let to = PointF::new(200.0, 350.0);
+    let plain = Drag::new(start.clone(), Action::Move, from, CANVAS, &layout);
+    let (transform, guides) = plain.to(to, false, 8.0).unwrap();
+    assert_eq!(transform.position.x, 100.0);
+    assert_eq!(guides, Vec::new());
+    let safe = Drag::new(start, Action::Move, from, CANVAS, &layout).with_safe_areas(CANVAS);
+    let (transform, guides) = safe.to(to, false, 8.0).unwrap();
+    assert_eq!(transform.position.x, 96.0);
+    assert_eq!(guides, vec![Guide::Vertical(96.0)]);
+}

@@ -7,6 +7,7 @@ use openrecord_domain::scene::{PointF, RectF, Transform};
 
 use super::edit::{cropped, handle_at, moved, Handle};
 use super::rotate::{rotated, ROTATE_STEP};
+use super::safe::safe_lines;
 use super::snap::{upright, Guide, Targets};
 use super::{pick, Layout, Placed};
 
@@ -122,6 +123,15 @@ impl Drag {
             grab,
             targets,
         }
+    }
+
+    /// This drag, snapping also to the edges of the safe areas of a
+    /// canvas of `canvas` pixels, for while they are shown.
+    #[must_use]
+    pub fn with_safe_areas(mut self, canvas: Size) -> Self {
+        let (xs, ys) = safe_lines(canvas);
+        self.targets = self.targets.with_lines(&xs, &ys);
+        self
     }
 
     /// The item's transform with the pointer at `to`, and the lines it
