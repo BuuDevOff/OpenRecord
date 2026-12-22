@@ -534,6 +534,32 @@ fn refresh_reads_the_folder_again() {
 }
 
 #[test]
+fn reads_asked_for_while_one_runs_become_one_read_after_it() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    assert_eq!(ports.lister.lists().len(), 1);
+    let library = library(&view, &mut cx);
+    // Three in one turn of the UI thread: the dock closed and opened
+    // again while the first still reads.
+    library.update(&mut cx, |library, cx| {
+        for _ in 0..3 {
+            library.reload(cx);
+        }
+    });
+    frames(&mut cx, 2);
+    assert_eq!(
+        ports.lister.lists().len(),
+        3,
+        "the first, then one for the others"
+    );
+    library.read_with(&cx, |library, _| {
+        assert_eq!(library.model.listing, Listing::Read);
+        assert_eq!(library.model.rows.len(), 2);
+    });
+}
+
+#[test]
 fn cancel_stops_the_conversion_and_says_so() {
     let (media, ports) = all(two());
     let Opened { mut cx, view } = open(media, None);

@@ -19,8 +19,9 @@
 //! being recorded), without reading the folder again. A conversion's result is also kept in
 //! the notification centre, as it may end while the user looks
 //! elsewhere. The list is read when the dock opens
-//! and after each conversion, export or deletion; the files being
-//! recorded are listed without being read, and cannot be deleted.
+//! and after each conversion, export or deletion, one read at a time
+//! (asked for again meanwhile, the folder is read once more after); the
+//! files being recorded are listed without being read, and cannot be deleted.
 //!
 //! Every action works only with its port in
 //! [`crate::media::MediaServices`]: without one the button is drawn
@@ -170,6 +171,10 @@ pub struct LibraryView {
     /// Where the focus goes once the next frame has drawn it: the
     /// question's Keep is not drawn before it is asked.
     focus_next: Option<FocusHandle>,
+    /// Whether a read of the folder runs, and whether another was asked
+    /// for since it started.
+    reading: bool,
+    read_again: bool,
 }
 
 impl std::fmt::Debug for LibraryView {
@@ -190,10 +195,14 @@ impl LibraryView {
             canceller: None,
             stem_percent: None,
             focus_next: None,
+            reading: false,
+            read_again: false,
         }
     }
 
-    /// Read the recordings folder again on the background executor.
+    /// Read the recordings folder again on the background executor: now,
+    /// or once the read that runs has answered. A large folder on a slow
+    /// disk takes a while, and a read cannot be stopped.
     pub fn reload(&mut self, cx: &mut Context<'_, Self>) {
         let Some(services) = cx.try_global::<UiServices>() else {
             self.model.unavailable();
@@ -217,6 +226,10 @@ impl LibraryView {
         let stems = services.media.stems.is_some();
         let read = self.model.begin_read();
         cx.notify();
+        if std::mem::replace(&mut self.reading, true) {
+            self.read_again = true;
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let (answer, convert) = cx
                 .background_executor()
@@ -248,6 +261,12 @@ impl LibraryView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.reading = false;
+                if std::mem::take(&mut view.read_again) {
+                    // This answer is older than what was asked for since.
+                    view.reload(cx);
+                    return;
+                }
                 let abilities = Abilities {
                     convert,
                     delete,
