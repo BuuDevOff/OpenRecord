@@ -63,6 +63,7 @@ fn program(s: &OnAir, preferences: &Arc<InMemoryPreferencesStore>) -> WindowsPro
             scenes: Arc::clone(&s.scenes),
             images: Arc::new(ImageFileLoader::new()),
             reconnects: None,
+            widgets: None,
         })
         .with_canvases(Arc::clone(preferences) as Arc<dyn PreferencesStore>)
         .sharing_captures(Arc::clone(preferences) as Arc<dyn PreferencesStore>)
@@ -112,6 +113,29 @@ fn a_mobile_canvas_beside_the_program_follows_the_mobile_program() {
     // Without a studio there is nothing to follow.
     let alone = WindowsProgram::new(EncoderChoice::Auto, None, Arc::new(SystemMediaClock::new()));
     assert!(alone.followed_beside(id).is_none());
+}
+
+/// The canvases beside the program draw the chat and the alerts the
+/// program draws (ADR-0331).
+#[test]
+fn a_canvas_beside_the_program_draws_the_widgets_of_the_program() {
+    use openrecord_ui::UiServices;
+
+    let s = on_air();
+    let services = UiServices::in_memory();
+    let mut program = program(&s, &Arc::new(InMemoryPreferencesStore::default()));
+    program.scene.as_mut().expect("a scene").widgets = Some(crate::widgets::Widgets::of(&services));
+    probed_with_nvenc(&program);
+    let held = (
+        Arc::strong_count(&services.chat),
+        Arc::strong_count(&services.alerts),
+    );
+    let beside = program
+        .beside(mobile(&CanvasSet::standard()))
+        .expect("composed beside the program with NVENC");
+    assert!(beside.scene.as_ref().expect("a scene").widgets.is_some());
+    assert_eq!(Arc::strong_count(&services.chat), held.0 + 1);
+    assert_eq!(Arc::strong_count(&services.alerts), held.1 + 1);
 }
 
 #[test]

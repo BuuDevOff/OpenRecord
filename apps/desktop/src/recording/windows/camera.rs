@@ -366,6 +366,7 @@ mod tests {
             scenes,
             images: Arc::new(NoImages),
             reconnects: None,
+            widgets: None,
         }
     }
 

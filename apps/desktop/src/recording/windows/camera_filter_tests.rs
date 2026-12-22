@@ -88,6 +88,7 @@ fn the_camera_canvas_filters_each_layer_on_its_device() {
         scenes: Arc::clone(&scenes),
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let canvas = format_canvas(AdapterPreference::Warp, &source, &clock, None, FORMAT);

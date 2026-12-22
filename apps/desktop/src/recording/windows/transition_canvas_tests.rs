@@ -117,6 +117,7 @@ fn the_device_canvas_mixes_a_studio_fade_on_the_device() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     let shape = SceneShape {
         canvas: CANVAS,

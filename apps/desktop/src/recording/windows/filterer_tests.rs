@@ -113,6 +113,7 @@ fn the_program_canvas_composes_filtered_layers_on_the_device() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     let shape = SceneShape {
         canvas: CANVAS,

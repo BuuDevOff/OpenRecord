@@ -42,6 +42,7 @@ mod conditions;
 mod finish;
 #[cfg(windows)]
 mod launch;
+mod links;
 #[cfg(all(test, windows))]
 mod live;
 #[cfg(windows)]
@@ -92,7 +93,6 @@ use openrecord_application::services::recorder_space::{
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_application::services::replay_buffer::ReplaySettings;
-use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::FileRemuxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
@@ -102,6 +102,7 @@ pub use auto_remux::RemuxJobs;
 pub use conditions::{
     follow_conditions, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
 };
+pub use links::SceneLinks;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
@@ -270,7 +271,8 @@ pub struct Program {
 /// (ADR-0130); otherwise the primary display. With `followed`, the
 /// scene composed is that studio canvas's Program, its stinger played
 /// over its stinger transitions (ADR-0141), instead of the active scene.
-/// A source asked for through `reconnects` is opened again (ADR-0197).
+/// A source asked for through the Reconnect of `links` is opened again
+/// (ADR-0197), and its chat and alert widgets are drawn (ADR-0331).
 /// Nothing is probed until the first status, start or stop.
 #[must_use]
 pub fn program_on_canvases(
@@ -280,7 +282,7 @@ pub fn program_on_canvases(
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     preferences: Arc<dyn PreferencesStore>,
     followed: Option<FollowedProgram>,
-    reconnects: Option<Arc<SourceReconnects>>,
+    links: SceneLinks,
 ) -> Program {
     build_program(
         clock,
@@ -289,7 +291,7 @@ pub fn program_on_canvases(
         images,
         Some(preferences),
         followed,
-        reconnects,
+        links,
     )
 }
 
@@ -302,12 +304,20 @@ pub fn program(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
 ) -> Program {
-    build_program(clock, sound, scenes, images, None, None, None)
+    build_program(
+        clock,
+        sound,
+        scenes,
+        images,
+        None,
+        None,
+        SceneLinks::default(),
+    )
 }
 
 /// The program, at the canvases `canvases` keep when there are some,
-/// composing the Program `followed` when there is one, opening again
-/// the sources asked for through `reconnects`.
+/// composing the Program `followed` when there is one, its sources
+/// linked to the views by `links`.
 #[cfg(windows)]
 fn build_program(
     clock: Arc<dyn MediaClock>,
@@ -316,14 +326,15 @@ fn build_program(
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     canvases: Option<Arc<dyn PreferencesStore>>,
     followed: Option<FollowedProgram>,
-    reconnects: Option<Arc<SourceReconnects>>,
+    links: SceneLinks,
 ) -> Program {
     let mut program =
         windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock).with_scene(
             windows::SceneSource {
                 scenes,
                 images,
-                reconnects,
+                reconnects: links.reconnects,
+                widgets: links.widgets,
             },
         );
     if let Some(canvases) = canvases {
@@ -348,9 +359,10 @@ fn build_program(
 /// watches it (ADR-0180): its canvases compose the scene on the default
 /// adapter with captures of their own, stamped on `clock`, and nothing is
 /// composed while no application watches. It is the camera port the UI
-/// drives. A source asked for through `reconnects` is opened again
-/// (ADR-0197). With `followed`, the camera shows the studio's Program
-/// rather than the active scene, as Record and Go Live do (ADR-0273).
+/// drives. A source asked for through the Reconnect of `links` is opened
+/// again (ADR-0197), and its chat and alert widgets are drawn (ADR-0331).
+/// With `followed`, the camera shows the studio's Program rather than
+/// the active scene, as Record and Go Live do (ADR-0273).
 #[cfg(windows)]
 #[must_use]
 pub fn fed_camera(
@@ -358,13 +370,14 @@ pub fn fed_camera(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     clock: Arc<dyn MediaClock>,
-    reconnects: Option<Arc<SourceReconnects>>,
+    links: SceneLinks,
     followed: Option<FollowedProgram>,
 ) -> Arc<dyn VirtualCameraPort> {
     let scene = windows::SceneSource {
         scenes,
         images,
-        reconnects,
+        reconnects: links.reconnects,
+        widgets: links.widgets,
     };
     windows::camera::fed_camera(camera, scene, clock, followed)
 }
@@ -378,7 +391,7 @@ pub fn fed_camera(
     _scenes: Arc<openrecord_application::services::scene::SceneService>,
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _clock: Arc<dyn MediaClock>,
-    _reconnects: Option<Arc<SourceReconnects>>,
+    _links: SceneLinks,
     _followed: Option<FollowedProgram>,
 ) -> Arc<dyn VirtualCameraPort> {
     camera
@@ -682,7 +695,7 @@ fn build_program(
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _canvases: Option<Arc<dyn PreferencesStore>>,
     _followed: Option<FollowedProgram>,
-    _reconnects: Option<Arc<SourceReconnects>>,
+    _links: SceneLinks,
 ) -> Program {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(Unavailable),
@@ -1346,7 +1359,7 @@ mod tests {
             scenes,
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::new(openrecord_media_core::SystemMediaClock::new()),
-            None,
+            SceneLinks::default(),
             None,
         );
         assert_eq!(fed.status(), VirtualCameraStatus::Ready);
@@ -1477,7 +1490,7 @@ mod tests {
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::clone(&preferences),
             Some(FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc)),
-            None,
+            SceneLinks::default(),
         );
         // Read at each start: the program and the canvases beside it hold
         // them, and the studio whose Programs they compose, on Windows.

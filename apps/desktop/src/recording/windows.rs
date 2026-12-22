@@ -81,6 +81,8 @@ mod transfer_log_tests;
 #[cfg(test)]
 mod transition_canvas_tests;
 mod transitions;
+#[cfg(test)]
+mod widget_tests;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{
@@ -89,6 +91,7 @@ use super::plan::{
 };
 use crate::preview_media::devices;
 use crate::sound::{AppAudio, NoSound};
+use crate::widgets::Widgets;
 use prepared::PreparedSlot;
 
 pub use output_settings::ProgramEncoder;
@@ -353,6 +356,9 @@ pub struct SceneSource {
     /// Where Reconnect on a lost source is asked (ADR-0197); `None`: a
     /// lost source stays lost until the scene stops showing it.
     pub reconnects: Option<Arc<SourceReconnects>>,
+    /// What its chat and alert widgets draw (ADR-0331); `None`: they are
+    /// reported as not drawn.
+    pub widgets: Option<Widgets>,
 }
 
 /// `canvas` capturing the region of a display source through `display`'s
@@ -366,6 +372,10 @@ fn with_scene_inputs(
     clock: &Arc<dyn MediaClock>,
     device: Option<&Arc<D3d11Device>>,
 ) -> ProgramCanvas {
+    let canvas = match &scene.widgets {
+        Some(widgets) => widgets.on_canvas(canvas),
+        None => canvas,
+    };
     let canvas = canvas.with_region_capture(display.region_port(clock, device));
     let canvas = devices::on_canvas(canvas, devices::video_device_feeds());
     match &scene.reconnects {

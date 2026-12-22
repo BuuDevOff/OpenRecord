@@ -200,6 +200,7 @@ fn the_canvases_capture_a_display_region_through_the_display_backend() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     // Lists the displays only: the one named is not connected.
     let capture: Arc<dyn VideoCapturePort> =
@@ -227,6 +228,7 @@ fn the_canvases_open_a_source_again_when_reconnect_is_asked() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: Some(Arc::clone(&hub)),
+        widgets: None,
     };
     let capture = Arc::new(Counted::default());
     let wired = canvas(&scene, Arc::clone(&capture) as _, &clock, true);

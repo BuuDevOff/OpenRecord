@@ -164,6 +164,7 @@ fn a_display_captured_on_the_canvas_device_is_drawn_in_the_program() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     let shape = SceneShape {
         canvas: CanvasFormat {

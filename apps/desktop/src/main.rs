@@ -123,6 +123,7 @@ mod settings_backup;
 mod sound;
 mod stats;
 mod studio_wiring;
+mod widgets;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -352,7 +353,7 @@ fn fed_camera(
         Arc::clone(&services.scenes.service),
         images,
         Arc::clone(clock),
-        services.source_reconnects.clone(),
+        recording::SceneLinks::of(services),
         followed_program(services),
     )
 }
@@ -389,7 +390,7 @@ fn program_and_canvases(
         Arc::clone(images),
         Arc::clone(&services.preferences),
         followed_program(services),
-        services.source_reconnects.clone(),
+        recording::SceneLinks::of(services),
     );
     let canvases = recording::canvases::canvases(&program, Arc::clone(&services.preferences));
     (program, canvases)

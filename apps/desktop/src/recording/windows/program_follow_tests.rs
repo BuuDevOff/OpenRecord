@@ -127,6 +127,7 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
         scenes: Arc::clone(&s.scenes),
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     // Built only: nothing is probed.
     let following = WindowsProgram::new(EncoderChoice::Auto, None, Arc::clone(&clock))

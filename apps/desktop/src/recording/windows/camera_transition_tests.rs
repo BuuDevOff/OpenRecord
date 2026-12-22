@@ -116,6 +116,7 @@ fn the_camera_canvas_mixes_a_studio_fade() {
         scenes,
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
+        widgets: None,
     };
     let test_clock = Arc::new(Clock::default());
     let clock: Arc<dyn MediaClock> = Arc::clone(&test_clock) as Arc<dyn MediaClock>;
