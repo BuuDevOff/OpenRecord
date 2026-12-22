@@ -766,3 +766,162 @@ fn a_menu_left_open_is_closed_by_a_switch_made_elsewhere() {
         Some(rig.game.clone())
     );
 }
+
+/// Open the menu `kind` under its element and run the entry `label` by
+/// pointer.
+fn run_entry(rig: &mut Rig, kind: MenuKind, label: &str) {
+    rig.rail.update(&mut rig.cx, |rail, cx| {
+        let opener = rail.focus.rail.clone();
+        rail.open_menu(kind, super::menus::MenuAnchor::Element, opener, cx);
+    });
+    frames(&mut rig.cx, 2);
+    let lines = rig.rail.read_with(&rig.cx, |rail, _| rail.menu_lines(kind));
+    let index = (0..)
+        .map_while(|index| entry_at(&lines, index).map(|entry| (index, entry)))
+        .find(|(_, entry)| entry.label == label && entry.disabled.is_none())
+        .map_or_else(
+            || panic!("{label} is offered: {lines:?}"),
+            |(index, _)| index,
+        );
+    click(rig, &format!("scene-rail-menu-item-{index}"));
+}
+
+fn mouse(rig: &mut Rig, selector: &str, kind: &str) {
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let at = rig
+        .cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .center();
+    let button = gpui::MouseButton::Left;
+    match kind {
+        "down" => rig.cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        "move" => rig.cx.simulate_event(gpui::MouseMoveEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            pressed_button: Some(button),
+        }),
+        _ => rig.cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button,
+            click_count: 1,
+        }),
+    }
+    frames(&mut rig.cx, 2);
+}
+
+fn order(rig: &Rig) -> Vec<SceneId> {
+    rig.service
+        .snapshot()
+        .scenes()
+        .iter()
+        .map(|scene| scene.id)
+        .collect()
+}
+
+#[test]
+fn a_drag_begun_before_a_switch_does_not_land_in_the_new_collection() {
+    let mut rig = open();
+    let starting = order(&rig);
+    let last = *starting.last().unwrap();
+    let first = starting[0];
+
+    // The drag works: the first scene dropped on the last moves there.
+    mouse(&mut rig, &format!("scene-row-{}", first.get()), "down");
+    mouse(&mut rig, &format!("scene-row-{}", last.get()), "move");
+    mouse(&mut rig, &format!("scene-row-{}", last.get()), "move");
+    mouse(&mut rig, &format!("scene-row-{}", last.get()), "up");
+    assert_ne!(order(&rig), starting, "the drag moved the scene");
+
+    // The same drag with a switch to "Game" (same ids) in its middle.
+    let moved = order(&rig);
+    let (from, to) = (moved[0], *moved.last().unwrap());
+    mouse(&mut rig, &format!("scene-row-{}", from.get()), "down");
+    mouse(&mut rig, &format!("scene-row-{}", to.get()), "move");
+    rig.collections.switch(&rig.game).unwrap();
+    frames(&mut rig.cx, 3);
+    let game = order(&rig);
+    mouse(&mut rig, &format!("scene-row-{}", to.get()), "move");
+    mouse(&mut rig, &format!("scene-row-{}", to.get()), "up");
+    assert_eq!(order(&rig), game, "the drop was dropped");
+    assert_eq!(rig.service.undo_depth(), 0);
+}
+
+#[test]
+fn the_tree_draws_nested_scenes_and_groups_and_edits_them_from_menus() {
+    let mut rig = open();
+    // "Main camera": the Brand group (23) with its two members, the
+    // nested Overlay (22) and the Camera (21), every row drawn.
+    for row in [21, 22, 23, 24, 25] {
+        assert!(
+            rig.cx
+                .debug_bounds(Box::leak(format!("source-row-{row}").into_boxed_str()))
+                .is_some(),
+            "row {row} is drawn"
+        );
+    }
+
+    // Nest "Starting soon" from the Add menu.
+    run_entry(&mut rig, MenuKind::AddSource, "Starting soon");
+    let nested = rig
+        .rail
+        .read_with(&rig.cx, |rail, _| rail.selection.items().to_vec());
+    assert_eq!(nested.len(), 1);
+    let snapshot = rig.service.snapshot();
+    let item = snapshot
+        .item(MAIN_CAMERA, nested[0])
+        .expect("the nested item");
+    assert!(matches!(
+        item.content,
+        openrecord_domain::scene::ItemContent::Scene(scene) if scene == SceneId::from_raw(10)
+    ));
+    frames(&mut rig.cx, 2);
+    assert!(rig
+        .cx
+        .debug_bounds(Box::leak(
+            format!("source-row-{}", nested[0].get()).into_boxed_str()
+        ))
+        .is_some());
+
+    // Group the Camera and the nested Overlay, then ungroup them.
+    rig.rail.update(&mut rig.cx, |rail, cx| {
+        rail.selection.select_only(SceneItemId::from_raw(21));
+        rail.selection.toggle(SceneItemId::from_raw(22));
+        cx.notify();
+    });
+    run_entry(
+        &mut rig,
+        MenuKind::Item(SceneItemId::from_raw(21)),
+        "Group 2 items",
+    );
+    let group = rig
+        .rail
+        .read_with(&rig.cx, |rail, _| rail.selection.items().to_vec())[0];
+    let snapshot = rig.service.snapshot();
+    let members: Vec<SceneItemId> = snapshot
+        .item(MAIN_CAMERA, group)
+        .and_then(|found| match &found.content {
+            openrecord_domain::scene::ItemContent::Group(members) => {
+                Some(members.iter().map(|member| member.id).collect())
+            }
+            _ => None,
+        })
+        .expect("a group");
+    assert_eq!(members.len(), 2);
+    assert!(members.contains(&SceneItemId::from_raw(21)));
+    run_entry(&mut rig, MenuKind::Item(group), "Ungroup");
+    assert!(rig.service.snapshot().item(MAIN_CAMERA, group).is_none());
+
+    // The More menu's Undo entry takes the ungroup back, Redo again.
+    run_entry(&mut rig, MenuKind::SceneMore, "Undo ungroup");
+    assert!(rig.service.snapshot().item(MAIN_CAMERA, group).is_some());
+    run_entry(&mut rig, MenuKind::SceneMore, "Redo ungroup");
+    assert!(rig.service.snapshot().item(MAIN_CAMERA, group).is_none());
+}
