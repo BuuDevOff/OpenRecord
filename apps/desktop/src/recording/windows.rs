@@ -74,6 +74,8 @@ mod readback;
 #[cfg(test)]
 mod scene_canvas_tests;
 #[cfg(test)]
+mod scene_edits_tests;
+#[cfg(test)]
 mod scene_inputs_tests;
 #[cfg(test)]
 mod scene_shape_tests;
