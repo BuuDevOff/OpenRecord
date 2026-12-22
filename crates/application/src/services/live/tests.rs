@@ -463,12 +463,18 @@ fn a_stalled_channel_reads_congested_while_the_others_and_the_recording_keep_eve
     // returns meanwhile, so its own queue fills and drops.
     feed_in_steps(&rig, 300, &[healthy], 0);
     wait_until("300 recorded packets", || rig.muxing.len(0) == 300);
+    // Its queue never drains: the port reads it congested now, with
+    // the frames it dropped.
     wait_until("the stalled channel to read congested", || {
         rig.streaming.statuses().iter().any(|status| {
             status.destination == stalled
                 && matches!(
                     status.status,
-                    LinkStatus::Live { dropped_frames, .. } if dropped_frames > 0
+                    LinkStatus::Live {
+                        dropped_frames,
+                        congested: true,
+                        ..
+                    } if dropped_frames > 0
                 )
         })
     });
