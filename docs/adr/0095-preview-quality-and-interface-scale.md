@@ -8,6 +8,9 @@
   its canvas cannot be seen), ADR-0041 (workspace layout and its
   persistence).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0161 (an interface scale of Open Record's own,
+  which this ADR left for a later decision, and the preview quality kept
+  in the preferences instead of for the session only).
 
 ## Context
 
