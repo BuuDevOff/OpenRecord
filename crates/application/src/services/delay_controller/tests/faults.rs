@@ -209,9 +209,9 @@ fn an_encoder_session_change_behind_the_cursor_is_never_spliced() {
 #[test]
 fn a_refusal_of_the_guard_is_a_violation_and_falls_back() {
     let mut rig = delayed(30, true, ControllerSettings::default());
-    rig.ctl.lane_mut().refuse = true;
+    rig.ctl.lane_mut().inner_mut().refuse = true;
     rig.tick();
-    rig.ctl.lane_mut().refuse = false;
+    rig.ctl.lane_mut().inner_mut().refuse = false;
     assert_eq!(rig.ctl.state().protection, ProtectionState::Violated);
     assert_eq!(rig.output(), OutputState::ProtectedFallback);
     assert!(rig
@@ -227,13 +227,13 @@ fn a_refusal_of_the_guard_is_a_violation_and_falls_back() {
 #[test]
 fn a_full_lane_is_offered_the_packet_again_and_nothing_is_lost() {
     let mut rig = delayed(30, true, ControllerSettings::default());
-    rig.ctl.lane_mut().full = true;
+    rig.ctl.lane_mut().inner_mut().full = true;
     rig.now += rig.step;
     rig.feed.until(&rig.store, rig.now);
     let wake = rig.ctl.tick(rig.now);
     assert_eq!(wake, Some(rig.now + 10 * MS));
     rig.run(S);
-    rig.ctl.lane_mut().full = false;
+    rig.ctl.lane_mut().inner_mut().full = false;
     rig.run(2 * S);
     for pair in positions(&rig.lane().delayed()).windows(2) {
         assert_eq!(pair[1], pair[0] + 1);

@@ -5,7 +5,9 @@
 //! as a manual clock advances. A recording lane (`RecLane`) keeps
 //! everything the controller hands it. `Rig` ties them together: each
 //! step of the clock appends what was captured, then ticks the
-//! controller. Nothing sleeps and nothing runs on another thread.
+//! controller. The lane sits behind the real leak guard
+//! (`GuardedLane`), so every packet also passes the guard of 17.6a.
+//! Nothing sleeps and nothing runs on another thread.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -13,6 +15,7 @@ use std::rc::Rc;
 
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 
+use super::guarded::GuardedLane;
 use super::*;
 
 mod faults;
@@ -345,7 +348,7 @@ impl Feed {
 
 /// A controller over the fake store and lane, with a manual clock.
 pub(super) struct Rig {
-    pub ctl: DelayController<FakeSource, RecLane>,
+    pub ctl: DelayController<FakeSource, GuardedLane<RecLane>>,
     pub mailbox: DelayMailbox,
     pub store: Rc<RefCell<StoreData>>,
     pub feed: Feed,
@@ -367,10 +370,10 @@ impl Rig {
     pub fn with(slate: bool, settings: ControllerSettings) -> Self {
         let store = Rc::new(RefCell::new(StoreData::default()));
         let mailbox = DelayMailbox::new(true);
-        let lane = RecLane {
+        let lane = GuardedLane::new(RecLane {
             slate_ready: slate,
             ..RecLane::default()
-        };
+        });
         let ctl = DelayController::new(
             FakeSource(Rc::clone(&store)),
             lane,
@@ -410,7 +413,10 @@ impl Rig {
         self.collect_events();
     }
 
+    /// Take the controller's events; the leak guard must never have
+    /// refused anything the controller handed out.
     pub fn collect_events(&mut self) {
+        assert_eq!(self.ctl.lane().guard().counts().refused, 0);
         for event in self.ctl.events() {
             if let DelayEvent::Output { from, to } = event {
                 assert!(from.allows(to), "{from:?} -> {to:?}");
@@ -467,8 +473,9 @@ impl Rig {
         self.ctl.status(self.now)
     }
 
+    /// The lane behind the leak guard.
     pub fn lane(&self) -> &RecLane {
-        self.ctl.lane()
+        self.ctl.lane().inner()
     }
 
     /// The protection the lane was told last, as (boundary, delay).

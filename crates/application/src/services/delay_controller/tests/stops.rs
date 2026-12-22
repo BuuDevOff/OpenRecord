@@ -26,6 +26,33 @@ fn stopped_tail() -> [(OutputState, OutputState); 2] {
 }
 
 #[test]
+fn a_new_stream_gets_the_protection_it_is_given_not_the_last_one() {
+    // 300 s on one stream, stopped, 30 s on the next: the guard of the
+    // lane must hold 30 s from the new boundary, not 300 s.
+    let mut rig = Rig::new(true);
+    rig.set(300);
+    rig.go_live();
+    rig.run(310 * S);
+    assert_eq!(rig.output(), OutputState::Delayed);
+    rig.mailbox.post_stop(StopChoice::Now);
+    rig.tick();
+    assert_eq!(rig.ctl.lane().guard().protection(), None);
+    rig.set(30);
+    assert_eq!(rig.output(), OutputState::Armed);
+    let live_at = rig.now;
+    rig.go_live();
+    let before = rig.lane().delayed().len();
+    rig.run(40 * S);
+    assert_eq!(rig.output(), OutputState::Delayed);
+    let protection = rig.ctl.lane().guard().protection().unwrap();
+    assert_eq!(protection.boundary_ns(), live_at);
+    assert_eq!(protection.delay(), delay(30));
+    let sent = &rig.lane().delayed()[before..];
+    assert!(sent.len() > 200);
+    assert_protected(sent, live_at, 30 * S);
+}
+
+#[test]
 fn stopping_now_drops_the_pending_content_and_keeps_the_delay_armed() {
     let mut rig = delayed_30();
     rig.mailbox.post_stop(StopChoice::Now);

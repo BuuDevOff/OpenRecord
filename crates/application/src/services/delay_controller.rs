@@ -54,7 +54,8 @@
 //!   filler. Never a skip to newer content than the delay allows, never
 //!   live.
 //!
-//! [`store_source`] reads the shared packet store of 17.2a.
+//! [`store_source`] reads the shared packet store of 17.2a; [`guarded`]
+//! puts the leak guard of 17.6a in front of a lane.
 //!
 //! Not built here: the scheduler thread and the wiring of a real lane
 //! (17.4c), the leak guard and slate behind [`DelayLane`] (17.6), the
@@ -62,6 +63,7 @@
 //! store (17.8).
 
 pub mod catch_up;
+pub mod guarded;
 pub mod mailbox;
 pub mod source;
 pub mod store_source;

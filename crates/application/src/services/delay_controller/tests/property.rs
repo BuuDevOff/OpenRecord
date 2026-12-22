@@ -143,8 +143,23 @@ fn random_target(rng: &mut Rng) -> TargetCommand {
     command
 }
 
+/// What the sessions exercised, so that a pass is not vacuous.
+#[derive(Debug, Default, Clone, Copy)]
+struct Seen {
+    /// Delayed packets captured at or after the boundary while protected.
+    protected: u64,
+    /// Replayed packets while protected.
+    replayed: u64,
+    skips: u64,
+    /// Splices into delayed content: resumes, skips, trims.
+    splices: u64,
+    fallbacks: u64,
+    catch_ups: u64,
+}
+
 struct Session {
     seed: u64,
+    seen: Seen,
     rng: Rng,
     rig: Rig,
     model: Model,
@@ -167,6 +182,7 @@ impl Session {
         rig.mailbox.set_confirm_large_drop(confirm);
         Self {
             seed,
+            seen: Seen::default(),
             rng,
             rig,
             model: Model {
@@ -247,8 +263,8 @@ impl Session {
                 self.rig.collect_events();
             }
             78..=81 => {
-                let full = self.rig.ctl.lane().full;
-                self.rig.ctl.lane_mut().full = !full;
+                let full = self.rig.ctl.lane().inner().full;
+                self.rig.ctl.lane_mut().inner_mut().full = !full;
             }
             _ => {}
         }
@@ -264,10 +280,14 @@ impl Session {
         rig.ctl.tick(rig.now);
         rig.collect_events();
         let seed = self.seed;
-        let log = &rig.ctl.lane().log;
+        let log = &rig.ctl.lane().inner().log;
         for event in &log[self.checked..] {
             match *event {
-                LaneEvent::Send { now, packet, .. } => {
+                LaneEvent::Send {
+                    now,
+                    packet,
+                    content,
+                } => {
                     assert!(
                         !self.ended,
                         "seed {seed}, action {action}: sent after the end"
@@ -277,6 +297,13 @@ impl Session {
                         "seed {seed}, action {action}: from the future"
                     );
                     if let Some((boundary, delay_ns)) = self.model.protection {
+                        match content {
+                            Content::Delayed if packet.capture_ns >= boundary => {
+                                self.seen.protected += 1;
+                            }
+                            Content::Replay => self.seen.replayed += 1,
+                            Content::Delayed => {}
+                        }
                         assert!(
                             packet.capture_ns < boundary || packet.capture_ns + delay_ns <= now,
                             "seed {seed}, action {action}: packet {} captured at {} left at \
@@ -287,10 +314,25 @@ impl Session {
                     }
                 }
                 LaneEvent::End => self.ended = true,
+                LaneEvent::Splice(Segment::Delayed) => self.seen.splices += 1,
                 _ => {}
             }
         }
         self.checked = log.len();
+        for event in &rig.events {
+            match event {
+                DelayEvent::Skipped(_) => self.seen.skips += 1,
+                DelayEvent::Output {
+                    to: OutputState::ProtectedFallback,
+                    ..
+                } => self.seen.fallbacks += 1,
+                DelayEvent::Output {
+                    to: OutputState::CatchingUp,
+                    ..
+                } => self.seen.catch_ups += 1,
+                _ => {}
+            }
+        }
         // A finishing stop ends on its own: the model follows.
         if rig.events.contains(&DelayEvent::Stopped) {
             self.model.end();
@@ -299,7 +341,7 @@ impl Session {
     }
 }
 
-fn session(seed: u64) {
+fn session(seed: u64) -> Seen {
     let mut session = Session::new(seed);
     for action in 0..250 {
         session.act();
@@ -308,11 +350,26 @@ fn session(seed: u64) {
             session.tick(action);
         }
     }
+    session.seen
 }
 
 #[test]
 fn no_packet_newer_than_the_protection_allows_ever_leaves() {
+    let mut total = Seen::default();
     for seed in 0..24 {
-        session(seed);
+        let seen = session(seed);
+        total.protected += seen.protected;
+        total.replayed += seen.replayed;
+        total.skips += seen.skips;
+        total.splices += seen.splices;
+        total.fallbacks += seen.fallbacks;
+        total.catch_ups += seen.catch_ups;
     }
+    // Every kind of protected output happened, many times.
+    assert!(total.protected > 10_000, "{total:?}");
+    assert!(total.replayed > 1_000, "{total:?}");
+    assert!(total.skips > 20, "{total:?}");
+    assert!(total.splices > 100, "{total:?}");
+    assert!(total.fallbacks > 20, "{total:?}");
+    assert!(total.catch_ups > 20, "{total:?}");
 }

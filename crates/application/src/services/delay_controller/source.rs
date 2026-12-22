@@ -229,6 +229,7 @@ pub trait DelayLane<P> {
     /// Nothing can play: send nothing until the next splice.
     fn suspend(&mut self);
 
-    /// The output ended: close the destination's stream.
+    /// The output ended: close the destination's stream. The protection
+    /// ends with it; the next stream is given its own.
     fn end(&mut self);
 }
