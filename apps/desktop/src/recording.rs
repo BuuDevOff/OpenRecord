@@ -2,13 +2,14 @@
 //! (ADR-0027, ADR-0072, ADR-0074).
 //!
 //! - On Windows, [`program`] composes the scene on air, or captures the
-//!   primary display until it holds a source: NVENC H.264 when an NVIDIA
-//!   GPU offers it, rav1e AV1 made smaller otherwise (ADR-0321). Record
+//!   primary display until it holds a source: H.264 from NVENC or a
+//!   Media Foundation encoder (ADR-0324), rav1e AV1 made smaller on a
+//!   computer with neither (ADR-0321). Record
 //!   writes it with the tracks the audio routing records in AAC next to it into a fragmented MP4 with its
 //!   recovery journal; without sound the recording still starts and says
 //!   why. Go Live captures and encodes it on the program pipeline
 //!   ([`program`]) and sends the packets, with the routed sound, to every
-//!   enabled destination. With NVENC, Record runs on that same capture and
+//!   enabled destination. With H.264, Record runs on that same capture and
 //!   encoder (ADR-0090); with rav1e, whose rate cannot change while it
 //!   runs, it keeps a pipeline of its own.
 //! - Elsewhere it reports that recording and streaming are not available
@@ -269,7 +270,7 @@ pub struct Program {
 /// The program of this system: the active scene of `scenes` composed on
 /// the GPU (ADR-0061 section 14) at the first enabled canvas of Settings >
 /// Video, kept in `preferences` and read at each start (ADR-0130), and
-/// made smaller for the software encoder without NVENC (ADR-0321); the
+/// made smaller for the software AV1 encoder (ADR-0321); the
 /// primary display until a scene holds an item. With `followed`, the
 /// scene composed is that studio canvas's Program, its stinger played
 /// over its stinger transitions (ADR-0141), instead of the active scene.
@@ -421,8 +422,8 @@ pub fn output_encoder(
 
 /// Hand `destinations` the video encoders of this computer (ADR-0178), on
 /// a thread of its own so the window never waits for the probe: NVENC on
-/// the first NVIDIA adapter when it offers it, and the software AV1
-/// encoder. Until then, and when the probe fails, profiles are checked
+/// the first NVIDIA adapter when it offers it, the Media Foundation
+/// encoders and the software AV1 encoder. Until then, and when the probe fails, profiles are checked
 /// against the catalog and the canvas set only.
 #[cfg(windows)]
 pub fn hand_encoders(
@@ -445,7 +446,9 @@ pub fn hand_encoders(
 }
 
 /// The video encoder ports of this computer: NVENC on the first NVIDIA
-/// adapter, when there is one, and the software AV1 encoder.
+/// adapter, when there is one, the Media Foundation encoders Windows and
+/// the drivers register, listed and not opened, and the software AV1
+/// encoder.
 #[cfg(windows)]
 fn windows_encoders() -> Vec<Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
     use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
@@ -454,6 +457,7 @@ fn windows_encoders() -> Vec<Box<dyn openrecord_application::ports::encoding::En
         Ok(device) => ports.push(Box::new(openrecord_nvenc::NvencBackend::new(device))),
         Err(error) => tracing::info!(%error, "no NVIDIA device: NVENC is not offered for streams"),
     }
+    ports.push(Box::new(openrecord_encoding::MediaFoundationBackend::new()));
     ports.push(Box::new(openrecord_encoding::Rav1eBackend));
     ports
 }

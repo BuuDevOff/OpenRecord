@@ -138,6 +138,6 @@ lowers the preview's size, then the stream's bitrate, one step at a
 time, tells you each step, and raises them again once the load eases.
 **May lower the recording** says whether the stream may be lowered while
 a recording shares its encoder, and **Lowest stream bitrate** sets how
-far it may go. Without NVENC the encoder cannot change its bitrate while
+far it may go. Without an H.264 encoder ([which one](recording-and-library.md#which-encoder)) the software AV1 encoder cannot change its bitrate while
 it runs, so only the preview is lowered and these two are not shown. Not
 checked under a real load for this guide.

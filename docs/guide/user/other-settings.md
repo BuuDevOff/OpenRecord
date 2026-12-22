@@ -39,7 +39,8 @@ is drawn in BT.709 SDR; its colour cannot be changed here yet.
 
 Record and Go Live compose the first canvas that is on, and every other
 canvas that is on beside it, each at its own size and frame rate with
-NVENC, and made smaller without it (640×360 for a 1920×1080 canvas, at
+an H.264 encoder ([which one](recording-and-library.md#which-encoder)), and
+made smaller without one (640×360 for a 1920×1080 canvas, at
 most 30 frames per second); a recording or a destination chooses its canvas
 ([Recording](recording-and-library.md#settings--recording),
 [Streaming](streaming.md#destinations)). The preview draws the PC canvas only.

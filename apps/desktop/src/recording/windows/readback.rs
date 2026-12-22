@@ -1,8 +1,9 @@
 //! Scenes composed by Direct3D 11 for a consumer on the CPU: the virtual
-//! camera's writer (ADR-0180) and the software encoder (ADR-0321).
+//! camera's writer (ADR-0180), the software AV1 encoder (ADR-0321) and
+//! the Media Foundation encoders (ADR-0324).
 //!
 //! [`ReadBack`] composes on its device and copies each finished NV12
-//! frame to the CPU once. [`Shrink`] hands the software encoder those
+//! frame to the CPU once. [`Shrink`] hands the software AV1 encoder those
 //! frames at the size it keeps up with, whatever the canvas's own size:
 //! a scene is laid out in the pixels of its canvas, so it is composed at
 //! that size and made smaller afterwards.
@@ -34,6 +35,17 @@ impl ReadBack {
         canvas: CanvasFormat,
     ) -> Result<Self, CompositorError> {
         D3d11Compositor::new(Arc::clone(device), canvas).map(|inner| Self { inner })
+    }
+}
+
+impl FrameConverter for ReadBack {
+    fn canvas(&self) -> CanvasFormat {
+        FrameConverter::canvas(&self.inner)
+    }
+
+    fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+        let drawn = self.inner.convert(frame)?;
+        read_back(self.inner.device(), &drawn)
     }
 }
 

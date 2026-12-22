@@ -58,7 +58,7 @@ fn the_software_path_assembles_on_the_duplication() {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     };
     // The capture is built and its displays listed; nothing is opened.

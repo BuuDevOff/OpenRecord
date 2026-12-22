@@ -219,6 +219,7 @@ pub(super) fn plan_lines(plan: FallbackPlan, language: Language) -> Vec<Line> {
     };
     let encoder = match plan.encoder {
         EncoderPath::Nvenc => NVENC,
+        EncoderPath::Windows => say(Key::SystemEncoderWindows),
         EncoderPath::Software => say(Key::SystemEncoderSoftware),
     };
     let surfaces = match plan.surfaces {

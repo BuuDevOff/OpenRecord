@@ -28,7 +28,7 @@ fn with_nvenc(scene: SceneSource) -> (Arc<WindowsProgram>, Arc<D3d11Device>) {
         path: VideoPath::NvencH264,
         device: Some(Arc::clone(&device)),
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     (program, device)

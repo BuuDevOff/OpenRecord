@@ -135,6 +135,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::SystemLabelEncoder, "Encodeur vidéo"),
     (Key::SystemEncoderSoftware, "Encodeur logiciel"),
+    (
+        Key::SystemEncoderWindows,
+        "Encodeur H.264 de Windows, sur la carte graphique si possible",
+    ),
     (Key::SystemLabelSurfaces, "Surfaces des fenêtres"),
     (
         Key::SystemSurfacesGlass,

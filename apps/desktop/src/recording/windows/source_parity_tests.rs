@@ -444,11 +444,17 @@ fn record_go_live_and_the_canvases_beside_them_show_every_kind_of_source() {
     // The encoders' backends are made with the canvases and never opened.
     for (name, path) in [
         ("with NVENC", VideoPath::NvencH264),
+        (
+            "with a Media Foundation encoder",
+            VideoPath::MediaFoundationH264 { hardware: false },
+        ),
         ("with the software encoder", VideoPath::SoftwareAv1),
     ] {
         let assemble = match path {
             VideoPath::NvencH264 => assemble_scene,
-            VideoPath::SoftwareAv1 => software_scene::assemble,
+            VideoPath::MediaFoundationH264 { .. } | VideoPath::SoftwareAv1 => {
+                software_scene::assemble
+            }
         };
         let shape = SceneShape {
             canvas: CanvasFormat {

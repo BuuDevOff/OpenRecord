@@ -17,8 +17,8 @@
 //! a source both canvases show is captured once, at the rate of the
 //! fastest enabled canvas.
 //!
-//! Without NVENC the canvases are composed the same way, each encoded by
-//! a rav1e of its own at the size that encoder keeps up with (ADR-0321).
+//! Without an H.264 encoder the canvases are composed the same way, each
+//! encoded by a rav1e of its own at the size that encoder keeps up with (ADR-0321).
 //!
 //! Nothing here probes the hardware or opens anything when it is built:
 //! the program is probed at the first start that asks for a canvas.

@@ -1,0 +1,325 @@
+//! The H.264 path of a computer without NVENC: which Media Foundation
+//! encoder the program takes, and a recording and a stream made on it
+//! through the app's own launchers. The scene is composed on WARP and
+//! encoded by Microsoft's software encoder; no hardware encoder is opened
+//! and nothing is captured.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::encoding::{
+    BackendDescriptor, EncoderError, EncodingPort, RateControlMode, RateControlModeKind, VideoCodec,
+};
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{
+    LaunchError, LaunchedRecording, RecordingContainer, RecordingLauncher,
+};
+use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramOutputs, ProgramRate,
+};
+use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_capture::ImageFileLoader;
+use openrecord_domain::canvas::{CanvasSet, Size};
+use openrecord_domain::source::SourceKind;
+use openrecord_encoding::media_foundation::controls;
+use openrecord_encoding::{MediaFoundationBackend, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock};
+
+use super::super::plan::VideoPath;
+use super::super::program_live::{target, Sink};
+use super::super::program_record::ProgramRecorder;
+use super::super::stamp::stamped_muxer;
+use super::media_foundation::{candidates, first_working};
+use super::prepared::SceneDevice;
+use super::{DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, SceneSource, WindowsProgram};
+
+const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
+const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
+
+/// The backends of a computer whose GPU driver registers an H.264
+/// encoder, described from their names: nothing is listed or opened.
+fn offered() -> Vec<BackendDescriptor> {
+    [MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID]
+        .map(|id| {
+            let mut descriptor = openrecord_encoding::Rav1eBackend::controls().descriptor;
+            descriptor.id = openrecord_application::ports::encoding::BackendId::new(id);
+            descriptor.supported_video_codecs = vec![VideoCodec::H264];
+            descriptor
+        })
+        .to_vec()
+}
+
+#[test]
+fn the_gpus_encoder_is_taken_once_it_passed_its_trial() {
+    let (path, controls) = first_working(candidates(&offered()), |id, config, then| {
+        assert_eq!(id.as_str(), MF_HARDWARE_BACKEND_ID);
+        assert_eq!((config.width, config.height), HARDWARE.size());
+        assert_eq!(config.rate_control.kind(), RateControlModeKind::Cq);
+        assert_eq!(then.kind(), RateControlModeKind::Cbr, "a stream joins");
+        Ok(())
+    })
+    .expect("an encoder");
+    assert_eq!(path, HARDWARE);
+    assert_eq!(controls.descriptor.id.as_str(), MF_HARDWARE_BACKEND_ID);
+}
+
+#[test]
+fn an_encoder_that_fails_its_trial_is_left_for_the_next() {
+    let failed = |_: &_, _, _| -> Result<(), EncoderError> { Err(EncoderError::DeviceLost) };
+    let (path, controls) = first_working(candidates(&offered()), |id, config, then| {
+        if id.as_str() == MF_HARDWARE_BACKEND_ID {
+            return failed(id, config, then);
+        }
+        Ok(())
+    })
+    .expect("the software encoder");
+    assert_eq!(path, SOFTWARE);
+    assert_eq!(controls.descriptor.id.as_str(), MF_SOFTWARE_BACKEND_ID);
+    assert!(
+        first_working(candidates(&offered()), failed).is_none(),
+        "rav1e then"
+    );
+    // An encoder that writes no H.264 is no candidate.
+    let mut other = offered();
+    for descriptor in &mut other {
+        descriptor.supported_video_codecs = vec![VideoCodec::Hevc];
+    }
+    assert!(candidates(&other).is_empty());
+}
+
+/// A scratch folder, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("openrecord-mf-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a scratch folder");
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The launcher Record would use beside the program: never asked here.
+struct Never;
+
+impl RecordingLauncher for Never {
+    fn setup(&self) -> Result<String, String> {
+        Err("not asked".into())
+    }
+
+    fn launch(&self, _path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        panic!("Record runs on the program")
+    }
+}
+
+/// The app's program as chosen on a computer without NVENC and without a
+/// GPU encoder: the active scene, one colour, on a 640×360 canvas at
+/// 30 fps, composed on WARP. `None` (with `SKIPPED` printed) where
+/// Windows has no software H.264 encoder.
+fn program(test: &str) -> Option<Arc<WindowsProgram>> {
+    let backend = MediaFoundationBackend::new();
+    let descriptor = futures::executor::block_on(backend.describe_backends())
+        .expect("described")
+        .into_iter()
+        .find(|found| {
+            found.id.as_str() == MF_SOFTWARE_BACKEND_ID
+                && found.supports_video_codec(VideoCodec::H264)
+        });
+    let Some(descriptor) = descriptor else {
+        println!("SKIPPED {test}: no Microsoft software H.264 encoder");
+        return None;
+    };
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("On air")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let colour = SourceKind::Color {
+        rgba: 0x20_80_c0_ff,
+        size: Size::new(640, 360),
+    };
+    scenes.add_source(scene, colour, None).unwrap();
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let mut set = CanvasSet::standard();
+    let pc = set.canvases()[0].id();
+    let settings = openrecord_domain::canvas::CanvasSettings {
+        size: Size::new(640, 360),
+        frame_rate: FrameRate::FPS_30,
+        ..set.canvases()[0].settings()
+    };
+    set.set_settings(pc, settings).unwrap();
+    store.save_canvas_set(Some(&set)).unwrap();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = WindowsProgram::new(EncoderChoice::Auto, None, clock)
+        .with_scene(SceneSource {
+            scenes,
+            images: Arc::new(ImageFileLoader::new()),
+            reconnects: None,
+            widgets: None,
+        })
+        .with_canvases(store as Arc<dyn PreferencesStore>);
+    program.prepared.keep(Prepared {
+        path: SOFTWARE,
+        device: Some(D3d11Device::create(AdapterPreference::Warp).expect("WARP")),
+        display: DisplayBackend::Duplication,
+        encoder: Some(controls(descriptor)),
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
+    });
+    Some(Arc::new(program))
+}
+
+/// Wait until `done`, for a program slowed by the machine's load.
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn tools_present() -> bool {
+    ["ffprobe", "ffmpeg"].into_iter().all(|tool| {
+        Command::new(tool)
+            .arg("-version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    })
+}
+
+/// ffprobe names the picture and counts its packets, and ffmpeg decodes
+/// every frame without an error.
+fn check_file(path: &Path, frames: u64) {
+    if !tools_present() {
+        println!("SKIPPED the external decode: ffprobe or ffmpeg is not on PATH");
+        return;
+    }
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-count_packets", "-show_entries"])
+        .arg("stream=codec_name,width,height,nb_read_packets")
+        .args(["-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("ffprobe runs");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        format!("h264,640,360,{frames}"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-xerror", "-i"])
+        .arg(path)
+        .args(["-f", "null", "-"])
+        .output()
+        .expect("ffmpeg runs");
+    let errors = String::from_utf8_lossy(&decoded.stderr);
+    assert!(
+        decoded.status.success() && errors.trim().is_empty(),
+        "{errors}"
+    );
+}
+
+/// Record on the program, a stream that joins and leaves it, and Record
+/// to its end: one encoder, switched to the stream's rate and back, and a
+/// file that decodes, in each container that takes H.264.
+#[test]
+fn record_and_go_live_share_a_media_foundation_encoder() {
+    let test = "record_and_go_live_share_a_media_foundation_encoder";
+    let Some(program) = program(test) else {
+        return;
+    };
+    assert!(program.records(), "Record runs on the program");
+    assert_eq!(
+        ProgramLauncher::setup(program.as_ref()).unwrap(),
+        "The active scene, 640×360 at 30 fps, H.264 (software)."
+    );
+    for container in [
+        RecordingContainer::FragmentedMp4,
+        RecordingContainer::Matroska,
+    ] {
+        let scratch = Scratch::new(container.extension());
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&program) as Arc<dyn ProgramLauncher>,
+            Arc::new(stamped_muxer()),
+        ));
+        let recorder = ProgramRecorder::new(
+            Arc::clone(&program),
+            Arc::clone(&outputs),
+            Arc::new(Never) as _,
+        );
+        let path = scratch.0.join(format!("clip.{}", container.extension()));
+        let run = recorder
+            .launch_in(&path, container)
+            .expect("the recording starts on the program");
+        wait_for("half a second recorded", || {
+            run.recorded() >= Duration::from_millis(500)
+        });
+
+        let sink = Arc::new(Sink::default());
+        let received = Arc::clone(&sink.received);
+        let streaming = StreamingService::new(sink, StreamingConfig::DEFAULT);
+        outputs
+            .start_stream(Some(1_500), |layout| {
+                assert_eq!(layout.video.codec, VideoCodec::H264);
+                streaming.start(vec![target()], layout)
+            })
+            .expect("the stream joins the recording");
+        wait_for("a second of stream", || {
+            received.video.load(Ordering::Relaxed) >= 30
+        });
+        assert_eq!(
+            received.first_key.load(Ordering::Relaxed),
+            1,
+            "the stream starts at a keyframe"
+        );
+        outputs.stop_stream().expect("the stream leaves");
+        let live_until = run.recorded();
+        wait_for("the recording to go on alone", || {
+            run.recorded() >= live_until + Duration::from_millis(500)
+        });
+        let file = run.stop().expect("the recording stops");
+        assert!(file.complete, "{container}: {file:?}");
+        assert!(file.frames >= 45, "{container}: {file:?}");
+        check_file(&path, file.frames);
+    }
+}
+
+/// Settings > Output sets this encoder, and Go Live switches it to a
+/// constant bitrate under the destinations' limit.
+#[test]
+fn settings_and_go_live_know_the_media_foundation_encoder() {
+    let test = "settings_and_go_live_know_the_media_foundation_encoder";
+    let Some(program) = program(test) else {
+        return;
+    };
+    let stream = ProgramRate::Stream {
+        max_kbps: Some(2_500),
+    };
+    assert_eq!(
+        program.rate_control(stream),
+        Some(RateControlMode::ConstantBitrate {
+            bitrate_kbps: 2_500,
+            buffer_ms: 1_000
+        })
+    );
+    let source = ProgramEncoder::new(Arc::clone(&program));
+    let encoder = source.output_encoder().expect("already chosen");
+    assert_eq!(
+        encoder.controls.descriptor.id.as_str(),
+        MF_SOFTWARE_BACKEND_ID
+    );
+    let facts = source.program_facts().expect("already chosen");
+    assert!(facts.draws_canvases && facts.shares_encoder);
+}

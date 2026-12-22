@@ -3949,6 +3949,8 @@ keys! {
     SystemLabelEncoder = "settings.system.label.encoder",
     /// The software encoder.
     SystemEncoderSoftware = "settings.system.encoder_software",
+    /// The encoder: the H.264 one Windows lists first.
+    SystemEncoderWindows = "settings.system.encoder_windows",
     /// The path of the window surfaces.
     SystemLabelSurfaces = "settings.system.label.surfaces",
     /// Glass surfaces, as set in Appearance.

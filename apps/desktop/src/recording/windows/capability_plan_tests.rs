@@ -64,9 +64,16 @@ fn the_launchers_take_the_paths_the_report_plans() {
         assert_eq!(planned.capture, capture, "wgc {wgc}");
 
         // `nvenc_h264_device`: a Direct3D 11 device on an NVIDIA adapter,
-        // then the driver's answer on it.
-        let encoder = match VideoPath::choose(nvidia && device && driver) {
+        // then the driver's answer on it. `media_foundation::h264_device`
+        // without it: any Direct3D 11 device, WARP's included.
+        let path = if nvidia && device && driver {
+            VideoPath::NvencH264
+        } else {
+            VideoPath::MediaFoundationH264 { hardware: device }
+        };
+        let encoder = match path {
             VideoPath::NvencH264 => EncoderPath::Nvenc,
+            VideoPath::MediaFoundationH264 { .. } => EncoderPath::Windows,
             VideoPath::SoftwareAv1 => EncoderPath::Software,
         };
         assert_eq!(

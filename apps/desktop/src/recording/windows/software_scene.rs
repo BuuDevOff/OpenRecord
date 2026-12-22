@@ -1,7 +1,8 @@
 //! The scene on computers without NVENC (ADR-0321): composed by Direct3D
 //! 11 at its canvas's own size, on the default adapter or WARP, read back,
-//! made smaller and encoded by rav1e, which keeps real time at about
-//! 640×360 only.
+//! and encoded in H.264 by a Media Foundation encoder at that size
+//! (ADR-0324), or made smaller and encoded by rav1e, which keeps real time
+//! at about 640×360 only.
 //!
 //! The program composes it for Go Live, the canvases beside the program
 //! for their own outputs (ADR-0276), and Record's pipeline of its own
@@ -31,12 +32,12 @@ use super::super::launch::VideoParts;
 use super::super::plan::{plan, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS};
 use super::readback::{ReadBack, Shrink};
 use super::{
-    filterer, prepare, scene_canvas, with_scene_inputs, Assembly, DisplayBackend, SceneShape,
-    SceneSource, WgcVideo, WindowsProgram,
+    filterer, scene_canvas, with_scene_inputs, Assembly, DisplayBackend, SceneShape, SceneSource,
+    WgcVideo, WindowsProgram,
 };
 
-/// The scene composed on `device` at `shape`, its frames handed to rav1e
-/// on the CPU at the size the shape encodes.
+/// The scene composed on `device` at `shape`, its frames handed on the CPU
+/// to rav1e at the size the shape encodes.
 pub(super) fn assemble(
     device: &Arc<D3d11Device>,
     (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
@@ -85,7 +86,7 @@ pub(super) fn assemble(
     let (width, height) = shape.encoded;
     let assembly = Assembly {
         capture: Box::new(ProgramCanvas::clone(&canvas)),
-        encoding: Box::new(bound_to(device)),
+        encoding: Box::new(bound_to(Rav1eBackend, device)),
         converter: Box::new(Shrink::new(CanvasFormat {
             width,
             height,
@@ -96,13 +97,11 @@ pub(super) fn assemble(
     (assembly, canvas)
 }
 
-/// rav1e, taking no more frame once `device` is lost.
-fn bound_to(device: &Arc<D3d11Device>) -> BoundEncoding<Rav1eBackend> {
+/// `encoding`, whose encoders take no more frame once `device`, where
+/// their pictures are composed, is lost.
+pub(super) fn bound_to<E>(encoding: E, device: &Arc<D3d11Device>) -> BoundEncoding<E> {
     let device = Arc::clone(device);
-    BoundEncoding::new(
-        Rav1eBackend,
-        Arc::new(move || device.removed_reason().is_err()),
-    )
+    BoundEncoding::new(encoding, Arc::new(move || device.removed_reason().is_err()))
 }
 
 fn read_back(device: &Arc<D3d11Device>, format: CanvasFormat) -> Result<ReadBack, String> {
@@ -123,12 +122,12 @@ impl WgcVideo {
     }
 
     /// What recording `session` records the program's scene with; `None`
-    /// when the program composes none, or runs NVENC, which records it
-    /// itself. The canvas is stamped on the program's clock, the one the
+    /// when the program composes none, or runs an H.264 encoder, which
+    /// records it itself. The canvas is stamped on the program's clock, the one the
     /// recordings and their sound run on.
     pub(super) fn scene_parts(&self, session: u64) -> Option<Result<VideoParts, LaunchError>> {
         let program = self.program.as_ref()?;
-        let prepared = program.prepared.for_start(|| prepare(program.choice));
+        let prepared = program.for_start();
         if prepared.path != VideoPath::SoftwareAv1 {
             return None;
         }

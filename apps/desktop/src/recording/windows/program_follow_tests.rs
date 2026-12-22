@@ -121,7 +121,7 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
         path: VideoPath::NvencH264,
         device: Some(device),
         display: DisplayBackend::Wgc,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());

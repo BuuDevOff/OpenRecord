@@ -60,19 +60,19 @@ impl Drop for Scratch {
 
 /// What the in-process sink received.
 #[derive(Debug, Default)]
-struct Received {
-    video: AtomicU64,
+pub(super) struct Received {
+    pub(super) video: AtomicU64,
     keyframes: AtomicU64,
     video_bytes: AtomicU64,
     /// Whether the first video packet was a keyframe: 1 yes, 2 no.
-    first_key: AtomicU64,
+    pub(super) first_key: AtomicU64,
 }
 
 /// A transport that keeps nothing but counts: the stream never leaves
 /// the process.
 #[derive(Debug, Default)]
-struct Sink {
-    received: Arc<Received>,
+pub(super) struct Sink {
+    pub(super) received: Arc<Received>,
 }
 
 const CAPS: TransportCaps = TransportCaps {
@@ -140,7 +140,7 @@ impl PublishConnection for SinkConnection {
 }
 
 /// The one destination, a custom server the sink stands for.
-fn target() -> (
+pub(super) fn target() -> (
     DestinationId,
     Result<PublishTarget, openrecord_application::services::destinations::DestinationError>,
 ) {

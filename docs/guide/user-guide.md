@@ -50,7 +50,10 @@ is [`TASK.md`](../../TASK.md); the evidence for each feature is in
   source as the [README](../../README.md#build) says, and use a release
   build to record.
 - **GPU.** With an NVIDIA GPU (driver 570 or newer) Record and Go Live use
-  the NVENC hardware encoder. Without one they fall back to the software
+  the NVENC hardware encoder. On another GPU they use the H.264 encoder
+  its driver gives to Windows, or the software H.264 encoder of Windows
+  ([details](user/recording-and-library.md#which-encoder)); neither AMD's
+  nor Intel's has been tried yet. Without any they fall back to the software
   AV1 encoder, your canvases made smaller (640×360 for 1920×1080).
 - **What has been tried by hand.** The app has been opened on one
   Windows 11 machine, and a 5-second recording of the primary display was
@@ -119,7 +122,7 @@ Each topic page gives the details.
 
 - Linux and macOS capture, audio devices, recording and streaming.
 - The Mobile canvas in the preview stage (its Program is drawn in studio
-  mode; with NVENC it is recorded and streamed).
+  mode; with an H.264 encoder it is recorded and streamed).
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.

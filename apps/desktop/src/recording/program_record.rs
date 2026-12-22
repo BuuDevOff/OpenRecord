@@ -54,8 +54,7 @@ use tracing::{info, warn};
 
 use super::launch::{create_output, create_output_in, name_taken, Created};
 use super::plan::{
-    check_codecs, start_failure, VideoPath, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED,
-    WRONG_EXTENSION,
+    check_codecs, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
 use super::windows::WindowsProgram;
 use crate::sound::NoSound;
@@ -115,16 +114,14 @@ impl ProgramSide for WindowsProgram {
         ProgramLauncher::setup(self)
     }
 
-    /// NVENC's H.264; the AV1 of a canvas beside the program without it.
+    /// H.264; the AV1 of a canvas beside the program without an encoder
+    /// for it.
     fn video_codec(&self) -> VideoCodec {
-        VideoPath::choose(WindowsProgram::records(self))
-            .encoder(ProgramRate::Recording)
-            .1
-            .codec
+        self.path().encoder(ProgramRate::Recording).1.codec
     }
 
     fn encode(&self) -> ProgramEncode {
-        ProgramEncode::of_path(VideoPath::choose(WindowsProgram::records(self)))
+        ProgramEncode::of_path(self.path())
     }
 
     /// Those of the routing's recorded tracks, when the program has an

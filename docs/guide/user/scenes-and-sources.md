@@ -169,7 +169,7 @@ Studio mode lets you prepare the next scene while another one is on air.
 
 Record, Go Live and the virtual camera show the Program, so what studio
 mode puts on air is what gets recorded and streamed: the PC canvas's
-Program, and with NVENC the Mobile canvas's Program for a Mobile
+Program, and with an H.264 encoder the Mobile canvas's Program for a Mobile
 recording or a destination streamed from the Mobile canvas. Studio
 mode, its Preview and Program, the transitions and the preview switches
 are kept in `studio.json` and put back at the next start.

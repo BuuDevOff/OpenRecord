@@ -1,4 +1,4 @@
-//! The pure parts of the Windows launchers (ADR-0027, ADR-0072): the two
+//! The pure parts of the Windows launchers (ADR-0027, ADR-0072): the
 //! video paths and their settings for a recording or a stream, the
 //! recording plan and the program plan Go Live streams from, what a
 //! stopped recording reports, and the sentences shown when something
@@ -24,7 +24,7 @@ use openrecord_application::services::recording::{
 };
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::RecordingState;
-use openrecord_encoding::RAV1E_BACKEND_ID;
+use openrecord_encoding::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
 use openrecord_nvenc::NVENC_BACKEND_ID;
 use tracing::warn;
@@ -40,16 +40,17 @@ const CAPTURE_QUEUE: usize = 8;
 const PACKET_QUEUE: usize = 64;
 /// How long a stop waits for the pipeline to drain before cancelling it.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
-/// NVENC constant quality (`targetQuality`), the encoder's middle ground.
-const NVENC_QUALITY: u8 = 23;
+/// H.264 constant quality (NVENC's `targetQuality`), the encoders' middle
+/// ground.
+const H264_QUALITY: u8 = 23;
 /// rav1e constant quality, as in the live recording of `TASK.md` 8.1a.
 const RAV1E_QUALITY: u8 = 40;
-/// NVENC's video bitrate for a stream at 1920×1080 and 30 fps, when no
+/// The H.264 bitrate for a stream at 1920×1080 and 30 fps, when no
 /// destination's platform documents a lower limit (ADR-0072).
-const NVENC_STREAM_KBPS: u32 = 6_000;
+const H264_STREAM_KBPS: u32 = 6_000;
 /// rav1e's average bitrate for a stream at 640×360 and 30 fps.
 const RAV1E_STREAM_KBPS: u32 = 1_000;
-/// NVENC's rate-control buffer for a stream: one second of video.
+/// The H.264 rate-control buffer for a stream: one second of video.
 const STREAM_BUFFER_MS: u32 = 1_000;
 
 /// Why nothing can be recorded on this Windows build.
@@ -111,28 +112,63 @@ pub enum VideoPath {
     /// Capture textures, the Direct3D 11 compositor (NV12) and NVENC H.264
     /// on one NVIDIA device: no frame leaves the GPU (ADR-0017, ADR-0018).
     NvencH264,
+    /// Capture textures and the Direct3D 11 compositor (NV12) on the
+    /// default adapter, each frame read back to the CPU, and H.264 through
+    /// a Media Foundation encoder: the GPU's own (AMD AMF, Intel Quick
+    /// Sync and any other vendor's) when `hardware`, Microsoft's software
+    /// one otherwise (ADR-0237, ADR-0324).
+    MediaFoundationH264 {
+        /// Whether the GPU's encoder runs.
+        hardware: bool,
+    },
     /// Capture copied to the CPU, the CPU converter (I420) and rav1e AV1
     /// (ADR-0009, ADR-0011).
     SoftwareAv1,
 }
 
 impl VideoPath {
-    /// NVENC H.264 when the GPU offers it, the software encoder otherwise.
+    /// Every path, for the tests that hold for each.
+    #[cfg(test)]
+    pub const ALL: [Self; 4] = [
+        Self::NvencH264,
+        Self::MediaFoundationH264 { hardware: true },
+        Self::MediaFoundationH264 { hardware: false },
+        Self::SoftwareAv1,
+    ];
+
+    /// Whether the encoder switches its rate while it runs, so Record and
+    /// Go Live share it (ADR-0090): NVENC in place, Media Foundation in
+    /// place or through a second session (ADR-0324), rav1e not.
     #[must_use]
-    pub const fn choose(nvenc_h264: bool) -> Self {
-        if nvenc_h264 {
-            Self::NvencH264
-        } else {
-            Self::SoftwareAv1
+    pub const fn switches_rate(self) -> bool {
+        matches!(self, Self::NvencH264 | Self::MediaFoundationH264 { .. })
+    }
+
+    /// Whether the encoder takes a canvas smaller and slower than it is
+    /// composed (ADR-0321): rav1e alone.
+    #[must_use]
+    pub const fn encodes_small(self) -> bool {
+        matches!(self, Self::SoftwareAv1)
+    }
+
+    /// How the encoder delimits NAL units: NVENC writes 4-byte lengths and
+    /// an `avcC` that says so, Media Foundation start codes. AV1 has no
+    /// NAL units: its OBUs carry their own sizes and the value is not read.
+    const fn nal_framing(self) -> NalFraming {
+        match self {
+            Self::MediaFoundationH264 { .. } => NalFraming::AnnexB,
+            Self::NvencH264 | Self::SoftwareAv1 => NalFraming::LengthPrefixed,
         }
     }
 
     /// Width and height of the canvas. rav1e cannot keep 1080p in real
-    /// time (`docs/benchmarks.md`), so the software path records smaller.
+    /// time (`docs/benchmarks.md`), so the software AV1 path records
+    /// smaller, and the software H.264 one records 720p.
     #[must_use]
     pub const fn size(self) -> (u32, u32) {
         match self {
-            Self::NvencH264 => (1920, 1080),
+            Self::NvencH264 | Self::MediaFoundationH264 { hardware: true } => (1920, 1080),
+            Self::MediaFoundationH264 { hardware: false } => (1280, 720),
             Self::SoftwareAv1 => (640, 360),
         }
     }
@@ -142,6 +178,12 @@ impl VideoPath {
     pub const fn setup(self) -> &'static str {
         match self {
             Self::NvencH264 => "Primary display, 1920×1080 at 30 fps, H.264 (NVENC).",
+            Self::MediaFoundationH264 { hardware: true } => {
+                "Primary display, 1920×1080 at 30 fps, H.264 (GPU)."
+            }
+            Self::MediaFoundationH264 { hardware: false } => {
+                "Primary display, 1280×720 at 30 fps, H.264 (software)."
+            }
             Self::SoftwareAv1 => "Primary display, 640×360 at 30 fps, AV1 (software).",
         }
     }
@@ -151,6 +193,8 @@ impl VideoPath {
     pub const fn encoder_name(self) -> &'static str {
         match self {
             Self::NvencH264 => "H.264 (NVENC)",
+            Self::MediaFoundationH264 { hardware: true } => "H.264 (GPU)",
+            Self::MediaFoundationH264 { hardware: false } => "H.264 (software)",
             Self::SoftwareAv1 => "AV1 (software)",
         }
     }
@@ -160,6 +204,8 @@ impl VideoPath {
     pub const fn name(self) -> &'static str {
         match self {
             Self::NvencH264 => "nvenc-h264",
+            Self::MediaFoundationH264 { hardware: true } => "media-foundation-h264-hardware",
+            Self::MediaFoundationH264 { hardware: false } => "media-foundation-h264-software",
             Self::SoftwareAv1 => "rav1e-av1",
         }
     }
@@ -178,13 +224,13 @@ impl VideoPath {
 
     const fn pixel_format(self) -> PixelFormat {
         match self {
-            Self::NvencH264 => PixelFormat::Nv12,
+            Self::NvencH264 | Self::MediaFoundationH264 { .. } => PixelFormat::Nv12,
             Self::SoftwareAv1 => PixelFormat::I420,
         }
     }
 
     /// The size a scene canvas of `width` × `height` is encoded at: its
-    /// own with NVENC; with rav1e, which keeps real time at about
+    /// own in H.264; with rav1e, which keeps real time at about
     /// 640×360, the canvas's shape within as many pixels (a 9:16 canvas is
     /// encoded at 360×640), its sides even (ADR-0321).
     #[must_use]
@@ -192,7 +238,7 @@ impl VideoPath {
         let (most_wide, most_high) = self.size();
         let budget = f64::from(most_wide) * f64::from(most_high);
         let pixels = f64::from(width) * f64::from(height);
-        if self == Self::NvencH264 || pixels <= budget {
+        if !self.encodes_small() || pixels <= budget {
             return (width, height);
         }
         let scale = (budget / pixels).sqrt();
@@ -203,11 +249,11 @@ impl VideoPath {
     }
 
     /// The rate a scene canvas of `rate` is composed and encoded at: its
-    /// own with NVENC; with rav1e, one frame of every few so that at most
+    /// own in H.264; with rav1e, one frame of every few so that at most
     /// [`FRAME_RATE`] are encoded.
     #[must_use]
     pub fn encoded_rate(self, rate: FrameRate) -> FrameRate {
-        if self == Self::NvencH264 || !rate.is_valid() || !rate.exceeds(FRAME_RATE) {
+        if !self.encodes_small() || !rate.is_valid() || !rate.exceeds(FRAME_RATE) {
             return rate;
         }
         let most = u64::from(FRAME_RATE.num) * u64::from(rate.den);
@@ -225,25 +271,27 @@ impl VideoPath {
 
     /// How the encoder's rate is controlled for the output that starts
     /// the pipeline: constant quality for a recording, as recordings always
-    /// had; for a stream, NVENC's constant bitrate or, by default, rav1e's
+    /// had; for a stream, H.264's constant bitrate or, by default, rav1e's
     /// capped average (it takes a constant bitrate too, ADR-0245), at most
     /// `max_kbps`.
     #[must_use]
     pub fn rate_control(self, rate: ProgramRate) -> RateControlMode {
         match (self, rate) {
-            (Self::NvencH264, ProgramRate::Recording) => RateControlMode::ConstantQuality {
-                quality: NVENC_QUALITY,
-            },
+            (Self::NvencH264 | Self::MediaFoundationH264 { .. }, ProgramRate::Recording) => {
+                RateControlMode::ConstantQuality {
+                    quality: H264_QUALITY,
+                }
+            }
             (Self::SoftwareAv1, ProgramRate::Recording) => RateControlMode::ConstantQuality {
                 quality: RAV1E_QUALITY,
             },
-            (Self::NvencH264, ProgramRate::Stream { max_kbps }) => {
-                RateControlMode::ConstantBitrate {
-                    bitrate_kbps: max_kbps
-                        .map_or(NVENC_STREAM_KBPS, |max| max.min(NVENC_STREAM_KBPS)),
-                    buffer_ms: STREAM_BUFFER_MS,
-                }
-            }
+            (
+                Self::NvencH264 | Self::MediaFoundationH264 { .. },
+                ProgramRate::Stream { max_kbps },
+            ) => RateControlMode::ConstantBitrate {
+                bitrate_kbps: max_kbps.map_or(H264_STREAM_KBPS, |max| max.min(H264_STREAM_KBPS)),
+                buffer_ms: STREAM_BUFFER_MS,
+            },
             (Self::SoftwareAv1, ProgramRate::Stream { max_kbps }) => {
                 let kbps = max_kbps.map_or(RAV1E_STREAM_KBPS, |max| max.min(RAV1E_STREAM_KBPS));
                 RateControlMode::VariableBitrate {
@@ -260,6 +308,15 @@ impl VideoPath {
         let rate_control = self.rate_control(rate);
         let (backend, codec, preset) = match self {
             Self::NvencH264 => (NVENC_BACKEND_ID, VideoCodec::H264, QualityPreset::Balanced),
+            Self::MediaFoundationH264 { hardware } => (
+                if hardware {
+                    MF_HARDWARE_BACKEND_ID
+                } else {
+                    MF_SOFTWARE_BACKEND_ID
+                },
+                VideoCodec::H264,
+                QualityPreset::Balanced,
+            ),
             Self::SoftwareAv1 => (RAV1E_BACKEND_ID, VideoCodec::Av1, QualityPreset::UltraFast),
         };
         let canvas = self.canvas();
@@ -308,11 +365,6 @@ pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> R
     }
 }
 
-/// How the encoder delimits NAL units: NVENC writes 4-byte lengths and
-/// an `avcC` that says so. AV1 has no NAL units: its OBUs carry their own
-/// sizes and the value is not read.
-const NAL_FRAMING: NalFraming = NalFraming::LengthPrefixed;
-
 /// The program plan of `source` along `path`, its encoder suited to
 /// `rate`: a constant 30 fps canvas whose packets go to the stream.
 #[must_use]
@@ -332,7 +384,7 @@ pub fn program_plan(
         encoder_backend,
         encoder,
         repeat_after: Some(DEFAULT_REPEAT_AFTER),
-        nal_framing: NAL_FRAMING,
+        nal_framing: path.nal_framing(),
         packet_queue_capacity: PACKET_QUEUE,
         drain_timeout: DRAIN_TIMEOUT,
     }
@@ -572,14 +624,20 @@ mod tests {
     };
 
     #[test]
-    fn nvenc_is_chosen_when_it_offers_h264() {
-        assert_eq!(VideoPath::choose(true), VideoPath::NvencH264);
-        assert_eq!(VideoPath::choose(false), VideoPath::SoftwareAv1);
+    fn every_h264_path_keeps_the_canvas_and_shares_its_encoder() {
+        for path in VideoPath::ALL {
+            let h264 = path.encoder(ProgramRate::Recording).1.codec == VideoCodec::H264;
+            assert_eq!(path.switches_rate(), h264, "{path:?}");
+            assert_eq!(path.encodes_small(), !h264, "{path:?}");
+            let encoded = path.encoded_size((1920, 1080));
+            assert_eq!(encoded == (1920, 1080), h264, "{path:?}");
+            assert!(path.setup().contains(path.encoder_name()), "{path:?}");
+        }
     }
 
     #[test]
     fn each_path_reads_the_canvas_its_converter_draws() {
-        for path in [VideoPath::NvencH264, VideoPath::SoftwareAv1] {
+        for path in VideoPath::ALL {
             let canvas = path.canvas();
             let (_, encoder) = path.encoder(ProgramRate::Recording);
             assert_eq!((encoder.width, encoder.height), path.size());
@@ -593,6 +651,18 @@ mod tests {
         assert_eq!(nvenc.codec, VideoCodec::H264);
         assert_eq!((nvenc.width, nvenc.height), (1920, 1080));
         assert_eq!(nvenc.input_pixel_format, PixelFormat::Nv12);
+        for (hardware, id) in [
+            (true, MF_HARDWARE_BACKEND_ID),
+            (false, MF_SOFTWARE_BACKEND_ID),
+        ] {
+            let path = VideoPath::MediaFoundationH264 { hardware };
+            let (backend, encoder) = path.encoder(ProgramRate::Recording);
+            assert_eq!(backend.as_str(), id);
+            assert_eq!(encoder.codec, VideoCodec::H264);
+            assert_eq!(encoder.input_pixel_format, PixelFormat::Nv12);
+            let plan = program_plan(path, ProgramRate::Recording, display());
+            assert_eq!(plan.nal_framing, NalFraming::AnnexB);
+        }
         let (backend, rav1e) = VideoPath::SoftwareAv1.encoder(ProgramRate::Recording);
         assert_eq!(backend.as_str(), RAV1E_BACKEND_ID);
         assert_eq!(rav1e.codec, VideoCodec::Av1);
@@ -712,11 +782,11 @@ mod tests {
         assert!(VideoPath::NvencH264.setup().contains("H.264 (NVENC)"));
         assert!(VideoPath::SoftwareAv1.setup().contains("AV1 (software)"));
         // Shown as they are: the setup, or why nothing can be recorded.
-        for text in [
-            VideoPath::NvencH264.setup(),
-            VideoPath::SoftwareAv1.setup(),
-            CAPTURE_UNSUPPORTED,
-        ] {
+        for text in VideoPath::ALL
+            .map(VideoPath::setup)
+            .into_iter()
+            .chain([CAPTURE_UNSUPPORTED])
+        {
             assert!(text.chars().count() <= STATUS_BUDGET, "{text:?}");
         }
     }

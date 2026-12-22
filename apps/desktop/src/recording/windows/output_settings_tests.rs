@@ -96,7 +96,7 @@ const OUTPUTS: [ProgramRate; 3] = [
 #[test]
 fn nothing_saved_keeps_each_outputs_own_settings() {
     let nvenc = nvenc();
-    for path in [VideoPath::NvencH264, VideoPath::SoftwareAv1] {
+    for path in VideoPath::ALL {
         let controls = path_controls(path, Some(&nvenc));
         for rate in OUTPUTS {
             let (_, built) = path.encoder(rate);

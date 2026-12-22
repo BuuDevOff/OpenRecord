@@ -7,7 +7,7 @@
 //! with codec, size and frame rate left to the stream (the app has no
 //! recording-only video settings yet).
 //!
-//! - It shares (NVENC, whose rate switches while it runs): the recording
+//! - It shares (H.264, whose rate switches while it runs): the recording
 //!   runs on the program. Started while live it reads the running encode's
 //!   packets; a stream that joins it later switches that encoder to its
 //!   rate. While live, Record says so ([`on_stream_note`]).
@@ -56,15 +56,15 @@ pub struct ProgramEncode {
 }
 
 impl ProgramEncode {
-    /// The encode of a program on `path`: NVENC switches its rate while
-    /// it runs, rav1e does not.
+    /// The encode of a program on `path`: the H.264 encoders switch their
+    /// rate while they run, rav1e does not.
     #[must_use]
     pub fn of_path(path: VideoPath) -> Self {
         let (backend, config) = path.encoder(ProgramRate::Stream { max_kbps: None });
         Self {
             stream: VideoProfile::new(PROGRAM_PICTURE, backend, &config),
             recording_rate: path.rate_control(ProgramRate::Recording),
-            switches_rate: path == VideoPath::NvencH264,
+            switches_rate: path.switches_rate(),
         }
     }
 }

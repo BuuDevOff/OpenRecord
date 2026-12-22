@@ -136,7 +136,7 @@ fn no_hardware_direct3d_means_warp_with_a_warning_and_software_encoding() {
     let report = report_of(&fixed);
     assert_eq!(report.plan.render, RenderPath::Warp);
     // NVENC cannot take textures from WARP.
-    assert_eq!(report.plan.encoder, EncoderPath::Software);
+    assert_eq!(report.plan.encoder, EncoderPath::Windows);
     assert_eq!(
         report.notices,
         vec![Notice::SoftwareRendering, Notice::SoftwareEncoding]
@@ -186,11 +186,11 @@ fn nvenc_needs_its_driver_an_nvidia_card_and_a_hardware_device() {
     );
     assert_eq!(
         choose_encoder(present, &other, hardware),
-        EncoderPath::Software
+        EncoderPath::Windows
     );
     assert_eq!(
         choose_encoder(present, &nvidia, RenderPath::Warp),
-        EncoderPath::Software
+        EncoderPath::Windows
     );
     for missing in [
         NvencPresence::Absent,
@@ -199,21 +199,20 @@ fn nvenc_needs_its_driver_an_nvidia_card_and_a_hardware_device() {
     ] {
         assert_eq!(
             choose_encoder(missing, &nvidia, hardware),
-            EncoderPath::Software
+            EncoderPath::Windows
         );
     }
 }
 
 #[test]
-fn an_old_nvidia_driver_says_so_before_the_software_encoder() {
+fn an_old_nvidia_driver_says_so_and_leaves_the_encoder_to_windows() {
     let mut fixed = healthy();
     fixed.nvenc = NvencPresence::DriverTooOld { api: (11, 1) };
     let report = report_of(&fixed);
-    assert_eq!(report.plan.encoder, EncoderPath::Software);
-    assert_eq!(
-        report.notices,
-        vec![Notice::NvencDriverTooOld, Notice::SoftwareEncoding]
-    );
+    assert_eq!(report.plan.encoder, EncoderPath::Windows);
+    // The driver's encoder through Windows may still work: only the old
+    // driver is worth a notice.
+    assert_eq!(report.notices, vec![Notice::NvencDriverTooOld]);
 }
 
 #[test]

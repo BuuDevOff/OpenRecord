@@ -135,7 +135,10 @@ fn the_fallbacks_are_named() {
         value(&plan, "Drawing"),
         "Software rasterizer (WARP), slower"
     );
-    assert_eq!(value(&plan, "Video encoder"), "Software encoder");
+    assert_eq!(
+        value(&plan, "Video encoder"),
+        "Windows H.264 encoder, on the graphics card when it can"
+    );
     assert!(value(&plan, "Window surfaces").starts_with("Opaque"));
     assert_eq!(
         report.notices,

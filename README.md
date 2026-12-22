@@ -99,13 +99,14 @@ tried" means nobody has done it by hand in the app's window yet.
   names from a pattern, chosen audio tracks in AAC, a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
   stop. It records the active scene, or studio mode's Program, on the
-  canvases of Settings > Video, one file per canvas chosen: with NVENC
-  (NVIDIA GPU) at each canvas's size, without it in software AV1, a
+  canvases of Settings > Video, one file per canvas chosen: with an H.264
+  encoder (NVENC, or the graphics driver's or Windows' own through Media
+  Foundation) at each canvas's size, without one in software AV1, a
   1920×1080 canvas made 640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
-  a recording or stream runs (without NVENC, while a stream runs);
+  a recording or stream runs (without an H.264 encoder, while a stream runs);
   Screenshot saves the preview as PNG; the
   Library (Ctrl+Shift+L) lists recordings, converts them to classic MP4,
   exports their audio tracks as WAV and deletes them after a question.
@@ -235,8 +236,10 @@ Where Open Record is heading; these are aims, not features of today's build:
   pkg-config`. CI also installs `ffmpeg`, used by tests that decode the
   files Open Record writes.
 - On Windows, for hardware encoding: an NVIDIA GPU with driver 570 or newer.
-  Without one, Record and Go Live fall back to software AV1, your canvases
-  made smaller (1920×1080 becomes 640×360).
+  Without one, Record and Go Live use the H.264 encoder an AMD, Intel or
+  other driver gives to Windows (not tried on that hardware yet), then the
+  software H.264 encoder of Windows, then software AV1, your canvases made
+  smaller (1920×1080 becomes 640×360).
 
 **Build the app**
 

@@ -10,10 +10,10 @@ the reason, before a single byte is written (ADR-0070, proposed).
 | Codec | Encoder in Open Record | MP4 | fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
 | AV1 | rav1e (software, every platform) | yes | yes | yes | yes | yes |
-| H.264 | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
-| HEVC | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
-| VP8 | none yet | not written | not written | not written | yes | yes |
-| VP9 | none yet | not written | not written | not written | yes | yes |
+| H.264 | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| HEVC | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
+| VP9 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
 | AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
@@ -28,7 +28,7 @@ the reason, before a single byte is written (ADR-0070, proposed).
   (`.mkv`) for H.264, HEVC, AAC, FLAC or PCM.
 - **Encoder in Open Record**: which encoder makes the codec today. "None
   yet" means Open Record can put such packets in a file but cannot make
-  them itself: there is no VP8 or VP9 encoder yet. Opus is encoded by
+  them itself. Opus is encoded by
   libopus, built into the program on every platform (ADR-0310, proposed).
   FLAC and PCM are encoded by Open Record itself on
   every platform (ADR-0080; FLAC with fixed and linear predictors,

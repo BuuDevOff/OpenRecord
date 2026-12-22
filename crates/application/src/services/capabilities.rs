@@ -107,6 +107,10 @@ pub enum RenderPath {
 pub enum EncoderPath {
     /// NVIDIA NVENC.
     Nvenc,
+    /// The H.264 encoder Windows lists first that passes a trial: the
+    /// graphics driver's, or Windows' software one (ADR-0324). Which of
+    /// the two is known only once an output or the Output page asked.
+    Windows,
     /// The software encoder, which runs everywhere.
     Software,
 }
@@ -161,7 +165,8 @@ pub fn choose_render(direct3d11: Option<Direct3d11Facts>) -> RenderPath {
 }
 
 /// The default encoder: NVENC needs its driver library, a hardware NVIDIA
-/// adapter and a hardware Direct3D 11 device to hand it textures.
+/// adapter and a hardware Direct3D 11 device to hand it textures; without
+/// them, Windows' encoder takes the frames of any Direct3D 11 device.
 #[must_use]
 pub fn choose_encoder(
     nvenc: NvencPresence,
@@ -173,6 +178,8 @@ pub fn choose_encoder(
     let device = matches!(render, RenderPath::Hardware(_));
     if driver && adapter && device {
         EncoderPath::Nvenc
+    } else if device || render == RenderPath::Warp {
+        EncoderPath::Windows
     } else {
         EncoderPath::Software
     }
@@ -288,7 +295,15 @@ pub fn notices(facts: &CapabilityFacts, plan: &FallbackPlan) -> Vec<Notice> {
     }
     // Where nothing was probed, saying "software" would be a guess.
     let probed = plan.render != RenderPath::NotProbed;
-    if plan.encoder == EncoderPath::Software && probed {
+    // Windows' encoder is the graphics driver's, where there is one.
+    let software_adapter =
+        plan.render == RenderPath::Warp || facts.default_adapter().is_some_and(|a| a.software);
+    let software = match plan.encoder {
+        EncoderPath::Nvenc => false,
+        EncoderPath::Windows => software_adapter,
+        EncoderPath::Software => probed,
+    };
+    if software {
         found.push(Notice::SoftwareEncoding);
     }
     if plan.surfaces == SurfacePath::Opaque {

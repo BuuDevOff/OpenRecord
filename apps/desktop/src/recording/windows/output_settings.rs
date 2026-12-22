@@ -2,7 +2,7 @@
 //! (`TASK.md` 7.3, ADR-0245, ADR-0263).
 //!
 //! Each start of Record or Go Live reads the saved settings and opens its
-//! encoder with them: NVENC on the program pipeline, rav1e on the
+//! encoder with them: H.264 on the program pipeline, rav1e on the
 //! program or on Record's own pipeline. With nothing saved an output
 //! keeps the settings it always had (constant quality for a recording, a
 //! constant bitrate for a stream). Saved settings are fitted to the
@@ -62,14 +62,15 @@ impl std::fmt::Debug for SavedSettings {
     }
 }
 
-/// The controls of the encoder `path` opens: NVENC's from its probe
-/// (`nvenc`, `None` when it was not kept), rav1e's own.
+/// The controls of the encoder `path` opens: what was read of an H.264
+/// encoder when it was chosen (`chosen`, `None` when it was not kept),
+/// rav1e's own.
 pub(super) fn path_controls(
     path: VideoPath,
-    nvenc: Option<&EncoderControls>,
+    chosen: Option<&EncoderControls>,
 ) -> Option<EncoderControls> {
     match path {
-        VideoPath::NvencH264 => nvenc.cloned(),
+        VideoPath::NvencH264 | VideoPath::MediaFoundationH264 { .. } => chosen.cloned(),
         VideoPath::SoftwareAv1 => Some(Rav1eBackend::controls()),
     }
 }
@@ -152,7 +153,7 @@ fn log_refusal(error: &EncoderError) {
 impl Prepared {
     /// The controls of the encoder this path opens.
     fn controls(&self) -> Option<EncoderControls> {
-        path_controls(self.path, self.nvenc.as_ref())
+        path_controls(self.path, self.encoder.as_ref())
     }
 }
 

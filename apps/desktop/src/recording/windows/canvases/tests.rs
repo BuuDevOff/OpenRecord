@@ -77,7 +77,7 @@ fn probed_with_nvenc(program: &WindowsProgram) -> Arc<D3d11Device> {
         path: VideoPath::NvencH264,
         device: Some(Arc::clone(&device)),
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     };
     program.prepared.keep(prepared);
@@ -181,7 +181,7 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
         path: VideoPath::NvencH264,
         device: Some(Arc::clone(&replacement)),
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let prepared = beside.prepared.get().expect("shared with the program");
@@ -231,7 +231,7 @@ fn without_nvenc_a_canvas_beside_the_program_is_encoded_small() {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let set = CanvasSet::standard();
@@ -286,7 +286,7 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     let mobile_id = CanvasSet::standard().canvases()[1].id();

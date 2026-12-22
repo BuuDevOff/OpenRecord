@@ -9,6 +9,7 @@
 //! being installed), the lost one is kept, so that start fails and the
 //! next one tries again.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
@@ -87,6 +88,8 @@ struct Slot {
     /// Held while probing, so that two starts never probe at once and
     /// [`PreparedSlot::get`] never waits for a probe.
     probing: Mutex<()>,
+    /// Whether a start tried the encoder of what is kept.
+    proven: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -115,9 +118,22 @@ impl PreparedSlot {
 
     /// What a pipeline starts with now: as
     /// [`get_or_prepare`](Self::get_or_prepare), and prepared again when
-    /// the device kept was lost since.
-    pub(super) fn for_start(&self, prepare: impl FnOnce() -> Prepared) -> Arc<Prepared> {
-        self.usable(prepare, is_lost)
+    /// the device kept was lost since. The first start also has `prove`
+    /// try the encoder, and keeps what it gives instead when it fails.
+    pub(super) fn for_start(
+        &self,
+        prepare: impl FnOnce() -> Prepared,
+        prove: impl FnOnce(&Prepared) -> Option<Prepared>,
+    ) -> Arc<Prepared> {
+        let prepared = self.usable(prepare, is_lost);
+        let _probing = lock(&self.0.probing);
+        if self.0.proven.swap(true, Ordering::AcqRel) {
+            return self.get().unwrap_or(prepared);
+        }
+        match prove(&prepared) {
+            Some(other) => self.keep(other),
+            None => prepared,
+        }
     }
 
     fn usable(
@@ -134,8 +150,8 @@ impl PreparedSlot {
         }
         warn!("the GPU device was lost: this start makes a new one");
         let fresh = prepare();
-        if kept.device.is_some() && fresh.device.is_none() {
-            warn!("no GPU device can be made yet");
+        if kept.device.is_some() && (fresh.device.is_none() || fresh.path != kept.path) {
+            warn!("the GPU encoder in use cannot be opened again yet");
             return kept;
         }
         self.keep(fresh)
@@ -164,7 +180,7 @@ mod tests {
             path: VideoPath::NvencH264,
             device: Some(device),
             display: DisplayBackend::Duplication,
-            nvenc: None,
+            encoder: None,
             scene_device: SceneDevice::on(AdapterPreference::Warp),
         }
     }
@@ -174,7 +190,7 @@ mod tests {
             path: VideoPath::SoftwareAv1,
             device: None,
             display: DisplayBackend::Duplication,
-            nvenc: None,
+            encoder: None,
             scene_device: SceneDevice::on(AdapterPreference::Warp),
         }
     }
@@ -187,23 +203,23 @@ mod tests {
     fn a_working_device_is_probed_once() {
         let slot = PreparedSlot::default();
         assert!(slot.get().is_none());
-        let first = slot.for_start(on_a_device);
-        assert!(Arc::ptr_eq(&first, &slot.for_start(never)));
+        let first = slot.for_start(on_a_device, |_| None);
+        assert!(Arc::ptr_eq(&first, &slot.for_start(never, |_| None)));
         assert!(Arc::ptr_eq(&first, &slot.get_or_prepare(never)));
         // The software path keeps its device too, once a scene made one.
         let software = PreparedSlot::default();
-        let first = software.for_start(without_a_device);
-        assert!(Arc::ptr_eq(&first, &software.for_start(never)));
+        let first = software.for_start(without_a_device, |_| None);
+        assert!(Arc::ptr_eq(&first, &software.for_start(never, |_| None)));
         let device = Arc::clone(first.scene_device.get().expect("WARP ships with Windows"));
         assert!(first.scene_device.may_compose());
-        let again = software.for_start(never);
+        let again = software.for_start(never, |_| None);
         assert!(Arc::ptr_eq(&device, again.scene_device.get().unwrap()));
     }
 
     #[test]
     fn a_lost_software_scene_device_is_made_again() {
         let slot = PreparedSlot::default();
-        let lost = slot.for_start(without_a_device);
+        let lost = slot.for_start(without_a_device, |_| None);
         let device = Arc::clone(lost.scene_device.get().unwrap());
         let fresh = slot.usable(without_a_device, |_| true);
         assert!(!Arc::ptr_eq(&fresh, &lost));
@@ -215,23 +231,47 @@ mod tests {
     fn a_start_after_the_device_was_lost_has_a_new_one_shared_by_every_canvas() {
         let slot = PreparedSlot::default();
         let beside = slot.clone();
-        let lost = slot.for_start(on_a_device);
+        let lost = slot.for_start(on_a_device, |_| None);
         let fresh = slot.usable(on_a_device, |_| true);
         assert!(!Arc::ptr_eq(
             fresh.device.as_ref().unwrap(),
             lost.device.as_ref().unwrap()
         ));
-        assert!(Arc::ptr_eq(&fresh, &beside.for_start(never)));
+        assert!(Arc::ptr_eq(&fresh, &beside.for_start(never, |_| None)));
     }
 
     #[test]
     fn while_no_device_can_be_made_every_start_tries_again() {
         let slot = PreparedSlot::default();
-        let lost = slot.for_start(on_a_device);
+        let lost = slot.for_start(on_a_device, |_| None);
         let still = slot.usable(without_a_device, |_| true);
         assert!(Arc::ptr_eq(&still, &lost), "never the software path");
+        // Nor another encoder, while the driver of this one is replaced.
+        let other = || Prepared {
+            path: VideoPath::MediaFoundationH264 { hardware: false },
+            ..on_a_device()
+        };
+        assert!(Arc::ptr_eq(&slot.usable(other, |_| true), &lost));
         let fresh = slot.usable(on_a_device, |_| true);
         assert!(!Arc::ptr_eq(&fresh, &lost));
-        assert!(Arc::ptr_eq(&fresh, &slot.for_start(never)));
+        assert!(Arc::ptr_eq(&fresh, &slot.for_start(never, |_| None)));
+    }
+
+    /// The encoder is tried once, by the first start: an encoder that
+    /// fails is replaced for every canvas, and a look at the program
+    /// before then tries nothing.
+    #[test]
+    fn the_first_start_tries_the_encoder_and_keeps_what_replaces_it() {
+        let slot = PreparedSlot::default();
+        let beside = slot.clone();
+        let looked = slot.get_or_prepare(on_a_device);
+        assert_eq!(looked.path, VideoPath::NvencH264);
+        let started = slot.for_start(never, |tried| {
+            assert_eq!(tried.path, VideoPath::NvencH264);
+            Some(without_a_device())
+        });
+        assert_eq!(started.path, VideoPath::SoftwareAv1);
+        let again = beside.for_start(never, |_| panic!("tried again"));
+        assert!(Arc::ptr_eq(&started, &again));
     }
 }

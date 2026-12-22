@@ -124,6 +124,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SystemRenderWarp, "Software rasterizer (WARP), slower"),
     (Key::SystemLabelEncoder, "Video encoder"),
     (Key::SystemEncoderSoftware, "Software encoder"),
+    (
+        Key::SystemEncoderWindows,
+        "Windows H.264 encoder, on the graphics card when it can",
+    ),
     (Key::SystemLabelSurfaces, "Window surfaces"),
     (Key::SystemSurfacesGlass, "Glass, as set in Appearance"),
     (

@@ -846,7 +846,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::VideoUsedAtStart,
         "L’enregistrement et le direct dessinent ces canevas, lus à chaque démarrage\u{a0}; \
-         sans NVENC, l’encodeur logiciel les reçoit réduits.",
+         sans encodeur H.264, l’encodeur logiciel AV1 les reçoit réduits.",
     ),
     (Key::VideoPcOnly, "PC seul"),
     (Key::VideoMobileOnly, "Mobile seul"),

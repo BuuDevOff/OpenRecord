@@ -82,7 +82,7 @@ fn software() -> Prepared {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
-        nvenc: None,
+        encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     }
 }

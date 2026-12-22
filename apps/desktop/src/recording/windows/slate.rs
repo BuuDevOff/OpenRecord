@@ -4,7 +4,7 @@
 //! sequence headers of the connection describe it.
 //!
 //! The picture reaches the encoder as the canvas does: through the GPU
-//! compositor for NVENC, converted in memory for rav1e. Whether NVENC gives
+//! compositor for NVENC, converted in memory for the others. Whether NVENC gives
 //! a second session the same headers is not checked here: the delayed lane
 //! compares them and plays no slate that differs.
 
@@ -12,16 +12,14 @@ use std::sync::Arc;
 
 use futures::executor::block_on;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
-use openrecord_application::ports::encoding::{
-    AudioCodec, AudioEncoderConfig, BackendId, EncodingPort, VideoEncoderConfig,
-};
+use openrecord_application::ports::encoding::{AudioCodec, AudioEncoderConfig, VideoEncoderConfig};
 use openrecord_application::services::delay_protection::slate::{EmergencySlate, SlateError};
-use openrecord_application::services::program_output::ProgramSound;
+use openrecord_application::services::program_output::{ProgramRate, ProgramSound};
 use openrecord_audio_codecs::MfAacEncoder;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
-use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_gpu::d3d11::D3d11Device;
-use openrecord_nvenc::{NvencBackend, NVENC_BACKEND_ID};
+
+use super::super::plan::VideoPath;
 
 /// The sound of a slate whose stream has none: its frames are not sent.
 const SILENCE: AudioEncoderConfig = AudioEncoderConfig {
@@ -54,10 +52,11 @@ impl SlatePlan {
         Self { video, audio }
     }
 
-    /// Encode it, with NVENC on `device` or with rav1e without one. Blocks
+    /// Encode it with the encoder of `path`, on `device` for NVENC. Blocks
     /// while a group of frames is encoded.
     pub(super) fn make(
         &self,
+        path: VideoPath,
         device: Option<&Arc<D3d11Device>>,
     ) -> Result<EmergencySlate, SlateError> {
         let canvas = CanvasFormat {
@@ -66,24 +65,15 @@ impl SlatePlan {
             pixel_format: self.video.input_pixel_format,
             color_space: self.video.color_space,
         };
-        let (encoding, backend, mut converter): (
-            Box<dyn EncodingPort>,
-            &str,
-            Box<dyn FrameConverter>,
-        ) = match device {
-            Some(device) => (
-                Box::new(NvencBackend::new(Arc::clone(device))),
-                NVENC_BACKEND_ID,
-                Box::new(D3d11Compositor::new(Arc::clone(device), canvas)?),
-            ),
-            None => (
-                Box::new(Rav1eBackend),
-                RAV1E_BACKEND_ID,
-                Box::new(CpuConverter::new(canvas)?),
-            ),
+        let mut converter: Box<dyn FrameConverter> = match (path, device) {
+            (VideoPath::NvencH264, Some(device)) => {
+                Box::new(D3d11Compositor::new(Arc::clone(device), canvas)?)
+            }
+            _ => Box::new(CpuConverter::new(canvas)?),
         };
-        let mut video =
-            block_on(encoding.open_video_encoder(&BackendId::new(backend), self.video.clone()))?;
+        let (backend, _) = path.encoder(ProgramRate::Recording);
+        let encoding = path.encoding(device);
+        let mut video = block_on(encoding.open_video_encoder(&backend, self.video.clone()))?;
         let mut audio = MfAacEncoder::open(self.audio)?;
         EmergencySlate::prepare_through(video.as_mut(), converter.as_mut(), &mut audio)
     }

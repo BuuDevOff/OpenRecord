@@ -755,7 +755,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::VideoUsedAtStart,
         "Record and Go Live draw these canvases, read each time they start; without \
-         NVENC, the software encoder takes them made smaller.",
+         an H.264 encoder, the software AV1 encoder takes them made smaller.",
     ),
     (Key::VideoPcOnly, "PC only"),
     (Key::VideoMobileOnly, "Mobile only"),

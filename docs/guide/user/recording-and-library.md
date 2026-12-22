@@ -16,14 +16,30 @@ What gets recorded:
 
 - **The picture:** the active scene, or studio mode's Program, composed at
   the size of the first canvas of Settings > Video (the PC canvas by
-  default). With NVENC it is encoded at that size and the canvas's frame
-  rate, in H.264; without NVENC in software AV1, made smaller (640×360 for
+  default). With an H.264 encoder ([which one](#which-encoder)) it is
+  encoded at that size and the canvas's frame rate; without one in software AV1, made smaller (640×360 for
   a 1920×1080 canvas) at 30 fps at most. A new installation with no scene, or a
   scene with no item, records the primary display. Sources that are not
   drawn are counted next to Record.
 - **Sound:** the tracks the audio routing records, in AAC unless another
   codec is chosen for them in Settings > Audio; Desktop Audio
   by default. Without sound the recording still starts and says why.
+
+### Which encoder
+
+On Windows, Open Record uses the first of these that works:
+
+1. NVIDIA's NVENC, with driver 570 or newer;
+2. the H.264 encoder the graphics driver gives to Windows (AMD, Intel and
+   others), which the first Record or Go Live gives a short trial;
+3. the software H.264 encoder that comes with Windows;
+4. software AV1, made smaller, if there is none of them (Windows N without
+   the Media Feature Pack).
+
+The Record hint and Settings > Output name the one in use. The encoders
+of AMD and Intel have not been tried on their hardware yet, and the
+software H.264 encoder uses the processor: if frames are lost, choose a
+smaller canvas or 30 fps in Settings > Video.
 
 Every recording is written with a recovery journal next to it, so a
 crash loses at most the last moments ([Recovery](recovery.md)).
@@ -72,8 +88,8 @@ covered by tests.
   Settings > Video (for example **PC and Mobile**). Each
   canvas other than the first is composed on a pipeline of its own,
   at its own size and frame rate; a canvas with no scene on air there
-  does not start rather than record the display. Without NVENC the
-  software encoder makes every canvas smaller and may drop frames when it
+  does not start rather than record the display. Without an
+  H.264 encoder the software AV1 encoder makes every canvas smaller and may drop frames when it
   encodes two at once. Not checked on NVENC hardware for this guide.
 
 
@@ -90,15 +106,15 @@ the encoder offers:
 - **B-frames**, **Preset** (**Fastest**, **Fast**, **Balanced**,
   **Quality**, **Best**) and **Low latency**.
 
-The settings apply from the next start of Record or Go Live. With NVENC,
-Record and Go Live share one capture and one video encoder. Not checked
+The settings apply from the next start of Record or Go Live. With an
+H.264 encoder, Record and Go Live share one capture and one video encoder. Not checked
 on NVENC hardware for this guide.
 
 ## Replay and screenshots
 
 - **Replay** saves the last seconds of the program to the recordings
-  folder. With NVENC it fills while a recording or a stream runs;
-  without NVENC only a stream fills it, as Settings > Recording says. Its
+  folder. With an H.264 encoder it fills while a recording or a stream runs;
+  without one only a stream fills it, as Settings > Recording says. Its
   length and memory are set under **Replay buffer**.
 - **Screenshot** saves the program picture as a PNG in the recordings
   folder.

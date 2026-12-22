@@ -4,8 +4,8 @@
 //! frame rate, the bitrate chosen, their mixes in another bitrate or in
 //! mono.
 //!
-//! HEVC comes from NVENC when the GPU makes it. AV1 comes from rav1e, on
-//! a computer with NVENC too, which then composes the canvas on the same
+//! HEVC comes from NVENC, or the GPU's Media Foundation encoder, when the
+//! GPU makes it. AV1 comes from rav1e, on a computer with those too, which then composes the canvas on the same
 //! device and reads it back.
 
 use std::sync::Arc;
@@ -24,11 +24,16 @@ use super::{EncoderChoice, Prepared, SceneShape, WindowsProgram};
 pub(super) fn codecs(prepared: &Prepared) -> Vec<VideoCodec> {
     match prepared.path {
         VideoPath::SoftwareAv1 => vec![VideoCodec::Av1],
-        VideoPath::NvencH264 => {
+        // Windows' software HEVC encoder is not offered: how large and
+        // fast a canvas it keeps up with was not measured.
+        VideoPath::MediaFoundationH264 { hardware: false } => {
+            vec![VideoCodec::H264, VideoCodec::Av1]
+        }
+        VideoPath::NvencH264 | VideoPath::MediaFoundationH264 { hardware: true } => {
             let hevc = prepared
-                .nvenc
+                .encoder
                 .as_ref()
-                .is_some_and(|nvenc| nvenc.descriptor.supports_video_codec(VideoCodec::Hevc));
+                .is_some_and(|found| found.descriptor.supports_video_codec(VideoCodec::Hevc));
             let mut codecs = vec![VideoCodec::H264];
             codecs.extend(hevc.then_some(VideoCodec::Hevc));
             codecs.push(VideoCodec::Av1);
@@ -44,7 +49,7 @@ impl WindowsProgram {
         let mut stream = self.beside(canvas)?;
         stream.encode = Some(*encode);
         let prepared = self.prepared();
-        if encode.codec == Some(VideoCodec::Av1) && prepared.path == VideoPath::NvencH264 {
+        if encode.codec == Some(VideoCodec::Av1) && prepared.path != VideoPath::SoftwareAv1 {
             // rav1e, the canvas composed where the program's captures are.
             stream.choice = EncoderChoice::Software;
             stream.prepared = PreparedSlot::default();
@@ -52,7 +57,7 @@ impl WindowsProgram {
                 path: VideoPath::SoftwareAv1,
                 device: None,
                 display: prepared.display,
-                nvenc: None,
+                encoder: None,
                 scene_device: prepared
                     .device
                     .as_ref()
@@ -115,20 +120,21 @@ impl WindowsProgram {
         };
         // Lowered while live, `max_kbps` is what is left.
         let kbps = max_kbps.map_or(chosen, |max| max.min(chosen));
-        match (path, mode) {
-            (VideoPath::NvencH264, RateControlMode::ConstantBitrate { buffer_ms, .. }) => {
+        if path == VideoPath::SoftwareAv1 {
+            return mode;
+        }
+        match mode {
+            RateControlMode::ConstantBitrate { buffer_ms, .. } => {
                 RateControlMode::ConstantBitrate {
                     bitrate_kbps: kbps,
                     buffer_ms,
                 }
             }
-            (VideoPath::NvencH264, RateControlMode::VariableBitrate { .. }) => {
-                RateControlMode::VariableBitrate {
-                    average_kbps: kbps,
-                    max_kbps: kbps,
-                }
-            }
-            (_, other) => other,
+            RateControlMode::VariableBitrate { .. } => RateControlMode::VariableBitrate {
+                average_kbps: kbps,
+                max_kbps: kbps,
+            },
+            other => other,
         }
     }
 }
