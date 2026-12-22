@@ -47,7 +47,18 @@ still change. There is no published release yet (the workspace version is
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
   a ticked box has evidence, an open box is still a requirement.
 
-How to use what exists today: the [user guide](docs/guide/user-guide.md).
+How to use what exists today: the [user guide](docs/guide/user-guide.md),
+one page per topic: [scenes and sources](docs/guide/user/scenes-and-sources.md),
+[audio routing and the mixer](docs/guide/user/audio.md),
+[recording and the library](docs/guide/user/recording-and-library.md),
+[streaming and multistream](docs/guide/user/streaming.md),
+[Instant Delay](docs/guide/instant-delay.md),
+[recovery](docs/guide/user/recovery.md),
+[themes and appearance](docs/guide/user/appearance.md),
+[hotkeys](docs/guide/user/hotkeys.md),
+[plugins and the marketplace](docs/guide/user/plugins-and-marketplace.md),
+[settings backup and accounts](docs/guide/user/backup-and-accounts.md) and
+[other settings](docs/guide/user/other-settings.md).
 How the code is organised and how to change it: the
 [developer guide](docs/dev/README.md).
 

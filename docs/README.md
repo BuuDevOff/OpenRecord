@@ -3,7 +3,11 @@
 This directory contains all non-code project documentation.
 
 - [`guide/user-guide.md`](guide/user-guide.md) — what the app does today
-  and how to use it, with what is not there yet.
+  and how to use it, with what is not there yet: an index over one page
+  per topic in `guide/user/` (scenes
+  and sources, audio, recording and the library, streaming, recovery,
+  appearance, hotkeys, plugins and the marketplace, settings backup and
+  accounts, other settings).
 - [`dev/`](dev/README.md) — the developer guide: building and testing
   on Windows (toolchain, gate, GPU and WARP rules), the architecture
   (crates and layers, ports and adapters, the composition root, adding a
@@ -11,8 +15,8 @@ This directory contains all non-code project documentation.
   protocol, troubleshooting (logs, crash logs, safe mode) and the
   security model.
 - [`guide/instant-delay.md`](guide/instant-delay.md) — what Instant
-  Delay protects and what it cannot, and which parts are not in the app
-  yet.
+  Delay does in the app today, what it protects and what it cannot, and
+  which parts are built but not wired yet.
 - [`guide/plugin-sdk.md`](guide/plugin-sdk.md) — writing, packaging,
   signing and installing a plugin: protocol 1, the four example plugins
   and templates.
