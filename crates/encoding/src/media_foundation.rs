@@ -15,6 +15,7 @@
 //!   use `unsafe`, and every block states why it is sound.
 
 mod choice;
+mod controls;
 mod mapping;
 mod timeline;
 
@@ -33,6 +34,7 @@ pub use choice::{
     MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, MS_H264_ENCODER_CLSID, MS_HEVC_ENCODER_CLSID,
     VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA,
 };
+pub use controls::{controls, MF_MAX_B_FRAMES};
 pub use mapping::{
     bits_per_second, common_quality, gop_size, plan, quality_vs_speed, CodecProperty, CodecSetting,
     CodecValue, EncodePlan, H264_PROFILE_HIGH, HEVC_PROFILE_MAIN, RATE_CBR,
