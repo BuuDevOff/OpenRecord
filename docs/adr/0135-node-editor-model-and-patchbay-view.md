@@ -59,15 +59,19 @@ rules: a link the editor allows must be a link the engine accepts.
    no sidecar file and no new field. Nodes without a saved position are
    placed by the automatic layout, below the placed ones. The viewport
    (centre and zoom) is read from the document when the view opens and
-   kept by the view while it is open; it is written only by edits that
-   replace the whole editor layout (groups, automatic layout), because a
-   pan or a zoom is not worth an undo step. A service method that stores
-   the viewport outside the history is left to a later change.
+   kept by the view while it is open; the view does not save it, because
+   every edit through the routing service is an undo step and a pan or a
+   zoom is not worth one. Edits that replace the editor layout (groups,
+   automatic layout) write back the viewport the document already had.
+   A service method that stores the viewport outside the history is left
+   to a later change.
 5. **The view draws in one GPUI canvas**: grid, group frames, links
    (`PathBuilder` cubic Béziers), boxes, ports, titles, the gesture in
    progress and the minimap, each from the cached scene and only for what
    culling keeps. The view re-renders only when notified (an edit, a
-   gesture, a new viewport, new levels).
+   gesture, a new viewport, new levels): a headless test counts no paint
+   over 30 idle frames. Within a render the whole canvas is painted
+   again; there is no partial redraw inside the view.
 
 ## Options considered
 
