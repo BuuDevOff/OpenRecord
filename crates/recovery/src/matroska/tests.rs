@@ -4,7 +4,7 @@
 
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
@@ -99,6 +99,12 @@ fn audio_track() -> TrackConfig {
     })
 }
 
+/// When the recordings of these tests started: their `DateUTC`, so every
+/// cut and copy goes through an `Info` that holds one (ADR-0227).
+fn created() -> SystemTime {
+    UNIX_EPOCH + Duration::from_hours(499_428)
+}
+
 /// 45 frames at 30 fps, a keyframe every 15, with audio packets of 1024
 /// samples (1024 of priming) interleaved by time, in clusters of at most
 /// 250 ms, so some clusters start without a keyframe.
@@ -108,8 +114,9 @@ fn record(flavor: MatroskaFlavor, rewrite: bool) -> Written {
         rewrite,
     };
     let tracks = vec![video_track(), audio_track()];
-    let mut writer =
-        MatroskaWriter::new(sink.clone(), flavor, tracks, Duration::from_millis(250)).unwrap();
+    let mut writer = MatroskaWriter::new(sink.clone(), flavor, tracks, Duration::from_millis(250))
+        .unwrap()
+        .with_creation_time(created());
     let mut packets: Vec<(usize, EncodedPacket)> = (0..45)
         .map(|index: i64| {
             let at = Timestamp::new(index, 30);
@@ -377,6 +384,11 @@ fn a_copy_of_every_cluster_is_the_finished_file_but_its_duration() {
     let copy = emitted(crash, &plan);
     assert_eq!(copy.len() as u64, plan.len());
     assert_eq!(copy.len(), written.finished.len());
+    assert_eq!(
+        openrecord_muxing::scan_matroska(&copy).unwrap().created,
+        Some(created()),
+        "the copy keeps the DateUTC"
+    );
     let differing: Vec<usize> = (0..copy.len())
         .filter(|&at| copy[at] != written.finished[at])
         .collect();
