@@ -23,6 +23,8 @@
 //! canonical form of each unit (`90`, `01:30`), and parsing what it
 //! formats gives the same value back, for every value of the limit.
 
+pub mod state;
+
 use std::fmt;
 use std::time::Duration;
 
