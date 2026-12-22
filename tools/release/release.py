@@ -142,7 +142,19 @@ def plan(event: str, sha: str, exists: str, root: Path = ROOT) -> dict[str, str]
     return out
 
 
-def downloads(label: str) -> str:
+# What the notes say of signatures. The macOS app is never notarized: there
+# is no Apple Developer ID (ADR-0325).
+UNSIGNED = """- Nothing is code-signed (the macOS app has only an ad-hoc signature).
+  Windows SmartScreen warns about an unknown publisher; on macOS, remove
+  the quarantine flag with `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`."""
+WINDOWS_SIGNED = """- The Windows program and installer are code-signed. The Linux program is
+  not signed, and the macOS app has only an ad-hoc signature: on macOS,
+  remove the quarantine flag with
+  `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`."""
+
+
+def downloads(label: str, windows_signed: bool = False) -> str:
+    signatures = WINDOWS_SIGNED if windows_signed else UNSIGNED
     return f"""
 ## Downloads
 
@@ -160,6 +172,7 @@ Without installing:
 |---|---|
 | `OpenRecord-{label}-windows-x64.zip` | `openrecord.exe`, to run from any folder. |
 | `OpenRecord-{label}-linux-x64.tar.gz` | `openrecord` with `openrecord.desktop` and its icon. |
+| `OpenRecord-{label}-<platform>.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6) of that platform's program: every Rust crate in it, with its version, license and checksum. |
 | `SHA256SUMS.txt` | SHA-256 of every file above. |
 
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
@@ -168,9 +181,7 @@ AppImage also holds the license of the AppImage runtime.
 
 - This is a pre-alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
-- Nothing is code-signed (the macOS app has only an ad-hoc signature).
-  Windows SmartScreen warns about an unknown publisher; on macOS, remove
-  the quarantine flag with `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`.
+{signatures}
 - The license is a draft (`LICENSE`): source available, not open source.
 """
 
@@ -215,12 +226,12 @@ def plist(version: str) -> str:
     return "\n".join(lines)
 
 
-def notes(section: str, label: str, root: Path = ROOT) -> str:
+def notes(section: str, label: str, windows_signed: bool = False, root: Path = ROOT) -> str:
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     body = changelog_section(changelog, section)
     if body is None:
         fail(f"CHANGELOG.md has no '## [{section}]' section")
-    return f"{body}\n{downloads(label)}"
+    return f"{body}\n{downloads(label, windows_signed)}"
 
 
 def main(argv: list[str]) -> None:
@@ -235,6 +246,7 @@ def main(argv: list[str]) -> None:
     notes_parser = commands.add_parser("notes")
     notes_parser.add_argument("--section", required=True, help="a version, or Unreleased")
     notes_parser.add_argument("--label", required=True, help="the version in the file names")
+    notes_parser.add_argument("--windows-signed", action="store_true", help="the Windows files carry a valid signature")
     notes_parser.add_argument("--out", required=True)
 
     plist_parser = commands.add_parser("plist")
@@ -247,7 +259,7 @@ def main(argv: list[str]) -> None:
     elif args.command == "plist":
         sys.stdout.write(plist(args.version))
     else:
-        Path(args.out).write_text(notes(args.section, args.label), encoding="utf-8")
+        Path(args.out).write_text(notes(args.section, args.label, args.windows_signed), encoding="utf-8")
 
 
 if __name__ == "__main__":

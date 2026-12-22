@@ -6,12 +6,16 @@
 //! - `cargo run -p xtask -- check-secrets`
 //! - `cargo run -p xtask -- treemap [--check]`
 //! - `cargo run -p xtask -- camera-source [--next-to <executable or folder>]`
+//! - `cargo run -p xtask -- sbom <target triple> <output file>`
+//! - `cargo run -p xtask -- check-program <Windows program> ...`
 
 #![forbid(unsafe_code)]
 
 mod architecture;
 mod camera_source;
 mod metadata;
+mod program;
+mod sbom;
 mod secrets;
 mod treemap;
 
@@ -33,7 +37,13 @@ commands:
                       copy it into the debug and release build folders, next to
                       the app
   camera-source --next-to <executable or folder>
-                      the same, copied next to that executable instead";
+                      the same, copied next to that executable instead
+  sbom <target triple> <output file>
+                      write the CycloneDX bill of materials of the programs
+                      shipped for that target (ADR-0325)
+  check-program <Windows program> ...
+                      fail if a program loads a library a clean Windows does not
+                      have, or asks for more rights than the user's";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,6 +61,8 @@ fn main() -> ExitCode {
         ["camera-source", "--next-to", path] => {
             camera_source::run(&repository_root(), Some(Path::new(path)))
         }
+        ["sbom", target, output] => write_sbom(target, Path::new(output)),
+        ["check-program", programs @ ..] if !programs.is_empty() => check_programs(programs),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -121,6 +133,57 @@ fn check_secrets() -> ExitCode {
             report.stale.len()
         );
         ExitCode::FAILURE
+    }
+}
+
+/// Say what each of `programs` needs from Windows, and fail when one
+/// cannot be shipped.
+fn check_programs(programs: &[&str]) -> ExitCode {
+    let mut refused = false;
+    for path in programs {
+        let needs = match program::read(Path::new(path)) {
+            Ok(needs) => needs,
+            Err(error) => {
+                eprintln!("error: {error}");
+                refused = true;
+                continue;
+            }
+        };
+        println!("{path}");
+        println!("  loads {}", needs.libraries.join(", "));
+        println!(
+            "  application manifest: {}",
+            if needs.manifest.is_some() {
+                "yes"
+            } else {
+                "no"
+            }
+        );
+        for problem in needs.problems() {
+            eprintln!("  refused: {problem}");
+            refused = true;
+        }
+    }
+    if refused {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Write the bill of materials of the programs shipped for `target`.
+fn write_sbom(target: &str, output: &Path) -> ExitCode {
+    let written = sbom::bill(&repository_root(), target)
+        .and_then(|bill| Ok(fs::write(output, &bill).map(|()| bill.len())?));
+    match written {
+        Ok(bytes) => {
+            println!("wrote {}: {bytes} bytes for {target}", output.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 

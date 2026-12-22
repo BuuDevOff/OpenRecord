@@ -218,6 +218,7 @@ supersede an earlier one; we never edit history.
 | [0281](0281-benchmark-scenario-matrix-and-streaming-harness.md) | The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol | accepted |
 | [0282](0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md) | The leak guard, the fallback order and a delay per destination in Go Live | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
+| [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
 
 ## Writing a new ADR
 

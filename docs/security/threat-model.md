@@ -198,7 +198,7 @@ What the code does today:
 | A network attacker serves a different installer. | T | HTTPS only for both requests, verified with the system's trust store (`crates/updates/src/http.rs`). The installer's SHA-256 must match the line of the same release's `SHA256SUMS.txt`; a mismatch deletes the file and starts nothing (`crates/updates/src/installer.rs`, tests `an_installer_that_does_not_match_its_checksum_is_deleted_and_not_started`). File names that could leave the download folder are refused (`is_plain_file_name`). | Anyone who can publish a release on the repository can ship an update: nothing is signed (ADR-0035, ADR-0036). Code signing and a signature check are `TASK.md` section 14. |
 | The checked installer is swapped before it starts. | T, E | The installer is written to the user's own temporary folder. | It is not checked again just before it starts. Only a process of the same user can write there, so this gives that process nothing it did not have, unless the installer is then elevated (next row). |
 | The elevated camera setup step runs or installs code chosen by a same-user process. | E | The step is Open Record's own executable relaunched with `runas` and one of two fixed command lines; it takes the camera DLL only from next to the running executable, checks it is a PE file for the right machine with the two expected exports, and installs the bytes it checked (ADR-0033, `crates/virtual-camera/src/setup`). It refuses group SIDs and logs no path or SID. | The release installer defaults to a per-user install (`PrivilegesRequired=lowest`, `tools/release/windows/openrecord.iss`), in `%LOCALAPPDATA%\Programs`, a folder the user's processes can write. A same-user process can replace the executable or the DLL there before the user accepts the prompt, and its code then runs as administrator or is loaded by Frame Server. The DLL is not signed or authenticated. Proposed fixes, for the owner: install the camera component only from an all-users install in `Program Files`, or check a signature on the DLL in the elevated step. |
-| Open Record runs with more rights than it needs. | E | It asks for administrator rights only for the camera setup step. GPUI's `windows-manifest` feature, on in `crates/ui/Cargo.toml`, carries a manifest with `requestedExecutionLevel asInvoker`. | Not checked: that this manifest is the one in the released `openrecord.exe` (`apps/desktop/build.rs` adds the icon and version only). |
+| Open Record runs with more rights than it needs. | E | It asks for administrator rights only for the camera setup step. GPUI's `windows-manifest` feature, on in `crates/ui/Cargo.toml`, carries a manifest with `requestedExecutionLevel asInvoker`. The release workflow reads the released programs and fails when one asks for more rights than the user's, or loads a library a clean Windows does not have (`cargo run -p xtask -- check-program`, ADR-0325). | None known. |
 
 ### 5.9 Local IPC
 
@@ -274,8 +274,6 @@ Rules for new code (from the mitigations above):
 7. Uninstalling leaves secrets and settings behind (5.2).
 8. No redaction layer for logs; control characters are not escaped
    (5.9, 5.11).
-9. Not checked that the released executable carries GPUI's `asInvoker`
-   manifest (5.8).
 
 ## 8. Keeping this current
 

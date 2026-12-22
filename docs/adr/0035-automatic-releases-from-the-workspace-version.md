@@ -7,7 +7,8 @@
   notices), section 14 (release packaging, signing, notes, checksums,
   SBOM) and section 16 (publishing alpha, beta and stable only when their
   gates pass); ADR-0004 (GPUI pin and license audit).
-- **Supersedes / superseded by:** none
+- **Supersedes / superseded by:** none; ADR-0325 adds the SBOM, the
+  optional signature and the upgrade and rollback check
 
 ## Context
 

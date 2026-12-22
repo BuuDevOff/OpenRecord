@@ -9,7 +9,8 @@ name: release
 #   v<version> is tagged, nothing else runs. When it changes to a new
 #   version, CHANGELOG.md must have a "## [<version>]" section: the three
 #   programs are built from that commit, made into those files with the
-#   license files and SHA256SUMS.txt, and published as the release v<version> with that
+#   license files, a bill of materials (SBOM) per platform and
+#   SHA256SUMS.txt, and published as the release v<version> with that
 #   section as its notes. A 0.x version is published as a pre-release.
 # - Run by hand (Actions > release > Run workflow), it builds and packs the
 #   chosen branch as a dry run and keeps the files as the run's artifacts.
@@ -173,7 +174,11 @@ jobs:
               @{ n = 'FreeGB'; e = { [math]::Round($_.SizeRemaining / 1GB, 1) } },
               @{ n = 'SizeGB'; e = { [math]::Round($_.Size / 1GB, 1) } }
 
+      # On Windows with the C runtime inside the program: a clean Windows
+      # does not have the Visual C++ runtime (ADR-0325).
       - name: Build
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --locked -p openrecord-desktop
 
       # The virtual camera component, with the static C runtime, next to
@@ -211,6 +216,24 @@ jobs:
             notices/THIRD-PARTY-NOTICES.html stage
           mkdir dist
 
+      # The libraries each program loads and the rights it asks for.
+      - name: Check what the Windows programs need
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        run: |
+          cargo run --locked -p xtask -- check-program \
+            stage/openrecord.exe stage/openrecord_virtual_camera_source.dll
+
+      # Before they go into the installer and the archive. Without a
+      # certificate this says so and changes nothing (ADR-0325).
+      - name: Sign the Windows programs
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: tools\release\windows\sign.ps1 stage\openrecord.exe stage\openrecord_virtual_camera_source.dll
+
       # Inno Setup is installed on the Windows runner image.
       - name: Make the Windows installer
         if: matrix.platform == 'windows-x64'
@@ -228,31 +251,84 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
 
-      # Install for the current user without a window, check the program
-      # and the Start menu shortcut, then uninstall and check both are gone.
+      - name: Sign the Windows installer
+        id: signed-setup
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LABEL: ${{ needs.plan.outputs.label }}
+        run: |
+          $signed = tools\release\windows\sign.ps1 "dist\OpenRecord-$env:LABEL-windows-x64-setup.exe"
+          $signed >> $env:GITHUB_OUTPUT
+          # Tells the package job what the notes may say.
+          if ($signed -contains 'signed=true') { New-Item dist\windows-signed | Out-Null }
+
+      # Without a certificate the signing script still has to work: a
+      # certificate made for this run, which nobody trusts, signs a copy.
+      - name: Try the signing script
+        if: matrix.platform == 'windows-x64' && steps.signed-setup.outputs.signed == 'false'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = [Security.Cryptography.RSA]::Create(3072)
+          $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Open Record trial', $key,
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          $usage = [Security.Cryptography.OidCollection]::new()
+          # Code signing.
+          $usage.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3')) | Out-Null
+          $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($usage, $true))
+          $made = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+          $env:WINDOWS_CERTIFICATE_PASSWORD = [guid]::NewGuid().ToString()
+          $env:WINDOWS_CERTIFICATE = [Convert]::ToBase64String($made.Export('Pfx', $env:WINDOWS_CERTIFICATE_PASSWORD))
+          $copy = Join-Path $env:RUNNER_TEMP 'trial.exe'
+          Copy-Item stage\openrecord.exe $copy
+          tools\release\windows\sign.ps1 -Trial $copy
+          if ((Get-AuthenticodeSignature $copy).SignerCertificate.Thumbprint -ne $made.Thumbprint) { throw 'signed with another certificate' }
+          # A certificate nobody trusts is not a signed release.
+          $refused = $false
+          try { tools\release\windows\sign.ps1 $copy } catch { $refused = $true; "Refused as it should be: $_" }
+          if (-not $refused) { throw 'an untrusted signature was taken for a valid one' }
+
+      # What the upgrade and the rollback start from: the installer of the
+      # latest release, or, before there is one, an installer of these same
+      # files under an older version, with a program that differs.
+      - name: Get an older installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory previous | Out-Null
+          $tag = gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""'
+          if ($LASTEXITCODE -ne 0) { throw 'cannot list the releases' }
+          if ($tag) {
+            gh release download $tag --pattern '*-windows-x64-setup.exe' --dir previous
+            if ($LASTEXITCODE -ne 0) { throw "cannot download the installer of $tag" }
+            "Older installer: the one of $tag."
+          } else {
+            Copy-Item -Recurse stage stage-previous
+            [IO.File]::AppendAllText("$PWD\stage-previous\openrecord.exe", 'older')
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+            & $iscc /Qp '/DAppVersion=0.0.0-previous' '/DAppNumericVersion=0.0.0' `
+              "/DStageDir=$PWD\stage-previous" "/DOutputDir=$PWD\previous" `
+              '/DOutputBaseFilename=previous-setup' tools\release\windows\openrecord.iss
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            'Older installer: no release yet, one made for this check.'
+          }
+
+      # Clean install and uninstall, then upgrade, rollback, upgrade and
+      # uninstall with a user's settings in place.
       - name: Check the Windows installer
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $setup = (Get-ChildItem dist\*-setup.exe).FullName
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Open Record'
-          $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Open Record.lnk'
-          $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=$PWD\setup.log" -Wait -PassThru
-          if ($run.ExitCode -ne 0) { Get-Content setup.log; throw "setup exited with $($run.ExitCode)" }
-          foreach ($path in "$dir\openrecord.exe", "$dir\openrecord_virtual_camera_source.dll", "$dir\LICENSE", "$dir\THIRD-PARTY-NOTICES.html", $link) {
-            if (-not (Test-Path $path)) { Get-Content setup.log; throw "missing after install: $path" }
-          }
-          (Get-Item "$dir\openrecord.exe").VersionInfo | Format-List ProductName, FileVersion
-          Get-ChildItem $dir | Format-Table Name, Length
-          # The uninstaller starts a copy of itself and returns at once.
-          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-          $deadline = (Get-Date).AddMinutes(2)
-          while ((Test-Path "$dir\openrecord.exe") -or (Test-Path "$dir\openrecord_virtual_camera_source.dll") -or (Test-Path $link)) {
-            if ((Get-Date) -gt $deadline) { throw 'the uninstaller left files behind' }
-            Start-Sleep -Seconds 1
-          }
-          'Installed, checked and uninstalled.'
+          tools\release\windows\check-installer.ps1 -Stage stage `
+            -Setup (Get-ChildItem dist\*-setup.exe).FullName `
+            -Previous (Get-ChildItem previous\*.exe).FullName
 
       - name: Make the macOS disk image
         if: matrix.platform == 'macos-arm64'
@@ -282,7 +358,7 @@ jobs:
           retention-days: 7
 
   notices:
-    name: Third-party notices
+    name: Third-party notices and SBOM
     needs: plan
     if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
@@ -325,6 +401,30 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The bill of materials of each platform, from Cargo's own graph and
+      # lock file (ADR-0325).
+      - name: Generate the SBOMs
+        env:
+          LABEL: ${{ needs.plan.outputs.label }}
+        run: |
+          mkdir sbom
+          while read -r platform target; do
+            cargo run --quiet --locked -p xtask -- sbom "$target" "sbom/OpenRecord-$LABEL-$platform.cdx.json"
+          done <<'TARGETS'
+          windows-x64 x86_64-pc-windows-msvc
+          linux-x64 x86_64-unknown-linux-gnu
+          macos-arm64 aarch64-apple-darwin
+          TARGETS
+          ls -l sbom
+
+      - name: Keep the SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/*
+          if-no-files-found: error
+          retention-days: 7
+
   package:
     name: Pack the archives
     needs: [plan, build, notices]
@@ -342,6 +442,12 @@ jobs:
           pattern: dist-*
           path: parts
           merge-multiple: true
+
+      - name: Download the SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
 
       # The installers as they are, and a portable archive for Windows and
       # Linux, named like the archive, with file times set to the commit.
@@ -371,7 +477,7 @@ jobs:
           pack linux-x64 tar
           cp "parts/OpenRecord-$LABEL-windows-x64-setup.exe" \
             "parts/OpenRecord-$LABEL-macos-arm64.dmg" \
-            "parts/OpenRecord-$LABEL-linux-x64.AppImage" dist/
+            "parts/OpenRecord-$LABEL-linux-x64.AppImage" sbom/* dist/
           (cd dist && sha256sum -- * > SHA256SUMS.txt)
           ls -l dist
           cat dist/SHA256SUMS.txt
@@ -384,7 +490,11 @@ jobs:
         run: |
           # A dry run checks the notes of the Unreleased section.
           section=$([ "$PUBLISH" = true ] && echo "$VERSION" || echo Unreleased)
-          python3 tools/release/release.py notes --section "$section" --label "$LABEL" --out notes.md
+          signed=()
+          if [ -f parts/windows-signed ]; then
+            signed=(--windows-signed)
+          fi
+          python3 tools/release/release.py notes --section "$section" --label "$LABEL" "${signed[@]}" --out notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
       # With two paths, the artifact keeps them as they are here: the files

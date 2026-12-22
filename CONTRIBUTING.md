@@ -151,7 +151,14 @@ before its `TASK.md` section 16 gate passes.
 
 To check the build and the archives without publishing, run the workflow
 by hand (Actions > release > Run workflow); the files are kept as the
-run's artifacts.
+run's artifacts. Either way the Windows installer is installed, upgraded
+from an older one, rolled back and uninstalled on the runner, and each
+platform gets a bill of materials (ADR-0325).
+
+Nothing is code-signed today. To sign the Windows files, add the
+repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file in base64) and
+`WINDOWS_CERTIFICATE_PASSWORD`; the notes then say so once the signatures
+verify.
 
 ## Architectural guidance
 
