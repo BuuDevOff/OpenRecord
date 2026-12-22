@@ -152,6 +152,7 @@ supersede an earlier one; we never edit history.
 | [0194](0194-studio-program-view-shared-captures-and-stingers.md) | The Program view of studio mode, its shared captures and its stingers | proposed |
 | [0195](0195-fades-and-wipes-in-the-program-preview.md) | Fades and wipes in the program preview | proposed |
 | [0196](0196-display-regions-and-the-display-picker.md) | Display regions and the display picker | proposed |
+| [0197](0197-source-statuses-in-the-source-tree-and-inspector.md) | Source statuses in the source tree and the inspector | proposed |
 | [0198](0198-cheaper-cpu-source-filters-and-kept-filtered-copies.md) | Cheaper CPU source filters, and filtered copies kept between preview frames | proposed |
 | [0199](0199-monitor-playback-output.md) | The monitor playback output | proposed |
 | [0200](0200-routing-node-kinds-and-latency-compensation-in-the-engine.md) | Routing node kinds, and latency compensation run by the engine | proposed |
