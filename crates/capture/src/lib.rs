@@ -16,13 +16,15 @@
 //! See `docs/adr/0006-capture-abstraction.md`.
 //!
 //! [`ImageFileLoader`] decodes the still images of image sources
-//! (ADR-0028). [`region`] crops captured frames to a region of their
+//! (ADR-0028), and [`ImageSequenceLoader`] the folder of frames of a
+//! stinger transition (ADR-0141). [`region`] crops captured frames to a region of their
 //! source (ADR-0107).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 mod fixture;
+mod image_sequence;
 pub mod region;
 mod shared;
 mod still_image;
@@ -40,6 +42,7 @@ pub use fixture::{
     NullAudioCapturePort, NullAudioCaptureSession, NullAudioPump, NullVideoCapturePort,
     NullVideoCaptureSession, NullVideoPump,
 };
+pub use image_sequence::{ImageSequenceLoader, MAX_SEQUENCE_BYTES, MAX_SEQUENCE_FRAMES};
 pub use region::{crop_cpu_frame, Cropped, RegionTracker};
 pub use shared::PumpOutcome;
 pub use still_image::{ImageFileLoader, MAX_FILE_BYTES, MAX_PIXELS, MAX_SIDE};
