@@ -1570,3 +1570,68 @@ fn a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording() {
     let finalized = journal.finalized.expect("a final journal record");
     assert_eq!(finalized.committed.bytes_written, file.bytes);
 }
+
+/// The launcher's own pipeline splits a recording at a keyframe
+/// (ADR-0176): the later files are named after the first with a part
+/// number, a taken name moves on to the next one, the hook is told of
+/// each name before it is tried, and every part has its journal and
+/// reads back on its own, no frame lost or written twice.
+#[test]
+fn a_split_recording_writes_parts_named_after_the_first_with_their_journals() {
+    use openrecord_application::ports::recorder::{BeforePart, SplitRequest};
+    use openrecord_application::services::recording::SplitLimits;
+    use std::sync::Mutex;
+
+    let scratch = Scratch::new("split");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let launcher = AvLauncher::new(PatternVideo, None, clock);
+    assert!(launcher.splits());
+    // A file of the user's already has the second part's name.
+    let taken = scratch.0.join("Take part 002.mp4");
+    std::fs::write(&taken, b"the user's").unwrap();
+    let told = Arc::new(Mutex::new(Vec::<String>::new()));
+    let before: BeforePart = {
+        let told = Arc::clone(&told);
+        Arc::new(move |part: &Path| {
+            let name = part.file_name().unwrap().to_string_lossy().into_owned();
+            told.lock().unwrap().push(name);
+        })
+    };
+    let first = scratch.0.join("Take.mp4");
+    let split = SplitRequest {
+        limits: SplitLimits {
+            max_bytes: None,
+            max_duration: Some(Duration::from_millis(400)),
+        },
+        before_part: Some(before),
+    };
+    let run = launcher
+        .launch_split(&first, RecordingContainer::FragmentedMp4, split)
+        .unwrap_or_else(|error| panic!("the recording starts: {error:?}"));
+    std::thread::sleep(Duration::from_millis(1800));
+    let file = run.stop().expect("the recording stops");
+    assert!(file.complete, "{file:?}");
+    assert_eq!(file.path, first);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"the user's");
+    let told = told.lock().unwrap().clone();
+    assert_eq!(
+        told[..2],
+        ["Take part 002.mp4", "Take part 002 (2).mp4"],
+        "{told:?}"
+    );
+    let mut names = vec!["Take.mp4".to_owned()];
+    names.extend(told.iter().skip(1).cloned());
+    assert!(names.len() >= 3, "too few parts: {names:?}");
+    let mut frames = 0;
+    for name in &names {
+        let path = scratch.0.join(name);
+        assert!(journal_path_for(&path).exists(), "no journal for {name}");
+        let read = frames_read_back(
+            &std::fs::read(&path).unwrap(),
+            RecordingContainer::FragmentedMp4,
+        );
+        assert!(read > 0, "{name} holds no frame");
+        frames += read;
+    }
+    assert_eq!(frames, file.frames);
+}
