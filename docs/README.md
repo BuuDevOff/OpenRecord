@@ -17,6 +17,10 @@ This directory contains all non-code project documentation.
   — what each container carries for several audio tracks, what editors
   and players are said to do with them (to be checked by the owner), and
   the owner's manual checks.
+- [`security/`](security/) — the threat model (assets, trust
+  boundaries, threats per area, mitigations and gaps) and the privacy
+  model with data retention; reporting a vulnerability is in
+  [`../SECURITY.md`](../SECURITY.md).
 - [`research/`](research/) — the upstream audit with pinned reviewed
   versions and the index of official platform SDK documentation.
 - [`licensing/`](licensing/) — the dependency and licence matrix of the

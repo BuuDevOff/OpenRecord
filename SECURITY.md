@@ -32,9 +32,14 @@ Use one of the following private channels:
    This creates a private advisory visible only to repository maintainers.
    <https://github.com/BuuDevOff/OpenRecord/security/advisories/new>
 
+   > **Owner to check:** this link works only while private vulnerability
+   > reporting is turned on in the repository's settings.
+
 2. **Direct email** to the owner.
-   A dedicated security contact email will be published before the first
-   alpha release. Until then, use the GitHub Security Advisories flow.
+
+   > **Draft, for the owner to fill in:** `Security contact: <address to
+   > be chosen by the owner>`. No address is published yet; until one is,
+   > use the GitHub Security Advisories flow.
 
 Please include, to the extent possible:
 
@@ -46,6 +51,10 @@ Please include, to the extent possible:
 - whether you intend to disclose publicly, and on what timeline.
 
 ## Coordination
+
+> **Draft, for the owner to confirm:** the response time, the disclosure
+> timelines and the paragraph on legal action below are proposals. They
+> are not commitments until the owner removes this note.
 
 We aim for coordinated disclosure:
 
@@ -82,6 +91,15 @@ Out of scope for this policy:
 - Platform-level issues (operating system, driver, codec SDK) that Open
   Record exposes but does not introduce.
 
+## What is already known
+
+[`docs/security/threat-model.md`](docs/security/threat-model.md) lists the
+assets, trust boundaries and threats of each area, the mitigations in the
+code, and the known gaps (its section 7), for example that updates and
+plugin packages are not signed yet. A report that shows one of those gaps
+can be exploited is still welcome. What Open Record stores, sends and
+keeps is in [`docs/security/privacy.md`](docs/security/privacy.md).
+
 ## Hardening expectations
 
 Open Record aims to:
@@ -96,6 +114,6 @@ Open Record aims to:
 - fail safely under disk full, device loss and abrupt termination;
 - provide a vulnerability-disclosure acknowledgement in every release.
 
-Specific guarantees will appear in [`docs/progress.md`](docs/progress.md) as
-they are implemented. Until then, treat Open Record as a development
-scaffold.
+Which of these the code already does, and where, is in the threat model
+above; the rest are goals, not guarantees. Until the first release, treat
+Open Record as pre-alpha software.
