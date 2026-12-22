@@ -78,8 +78,8 @@ Notes:
   has them. Between the other versions of every format the encoder did
   not change (checked with `git log` over each version's commits), except
   for refactors that did not touch what is written.
-- **The settings archive** (format version 1, the only one) holds the
-  version 1 files of this folder, byte for byte, under their file names,
+- **The settings archive** (format version 1; version 2 only adds the
+  files kept with another kind's, ADR-0159) holds the version 1 files of this folder, byte for byte, under their file names,
   as an export does. It was assembled from those files, not exported by a
   build, because every build that writes archives writes today's versions
   of the files it holds.
