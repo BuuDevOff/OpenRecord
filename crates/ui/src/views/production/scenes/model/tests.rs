@@ -201,9 +201,12 @@ fn captions_say_what_each_kind_is_set_to() {
         "Image · not chosen"
     );
     let slideshow = |slides| {
-        let mut show = openrecord_domain::source::Slideshow::default();
-        show.slides = slides;
-        source_caption(&SourceKind::Slideshow(show))
+        source_caption(&SourceKind::Slideshow(
+            openrecord_domain::source::Slideshow {
+                slides,
+                ..Default::default()
+            },
+        ))
     };
     assert_eq!(
         source_caption(&SourceKindTag::Slideshow.default_kind()),

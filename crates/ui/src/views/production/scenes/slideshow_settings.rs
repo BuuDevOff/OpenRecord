@@ -367,8 +367,10 @@ mod tests {
         for (_, ms) in SLIDE_DURATIONS {
             assert!((MIN_SLIDE_MS..=MAX_SLIDE_MS).contains(&ms));
         }
-        assert!(DEFAULT_FADE_MS <= MAX_FADE_MS);
-        assert!(DEFAULT_FADE_MS <= SLIDE_DURATIONS[0].1);
+        const {
+            assert!(DEFAULT_FADE_MS <= MAX_FADE_MS);
+            assert!(DEFAULT_FADE_MS <= SLIDE_DURATIONS[0].1);
+        }
     }
 
     #[test]
