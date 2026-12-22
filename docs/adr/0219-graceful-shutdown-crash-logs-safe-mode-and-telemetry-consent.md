@@ -45,13 +45,16 @@ ADR-0026, ADR-0041); this ADR does not change that.
 order: `StopOutputs` (streams, virtual camera, recordings), `FinishFiles`
 (trailers, remuxes), `FlushJournals` (recovery journals, unsaved scenes),
 `ReleaseDevices` (audio engine, capture). Within a phase, steps run in
-the order they were added. The whole shutdown has one budget. Each step
-runs on a thread of its own and is passed the time left, less a 100 ms
+the order they were added. Each step has a limit of its own, and the
+whole shutdown has one budget. Each step runs on a thread of its own and
+is passed the smaller of its limit and the time left, less a 100 ms
 margin, as the longest it should wait, which is what the existing
-`*_on_exit(…, wait)` helpers take. The service waits for it until the
-budget runs out. A step that fails, panics or does not return in time
-is reported (`Failed`, `Panicked`, `TimedOut`) and the next steps still
-run. A step reached with no time left is `Skipped` and never started.
+`*_on_exit(…, wait)` helpers take. The service waits for it that
+smaller time at most. A step that fails, panics or does not return in
+time is reported (`Failed`, `Panicked`, `TimedOut`) and the next steps
+still run. A step reached with no time left is `Skipped` and never
+started. The automatic remux is cancelled in `StopOutputs`, before the
+recording stops, as today: a stop at exit must not start a remux.
 `run` returns a `ShutdownReport` and logs each step.
 
 ### Crash logs
@@ -125,9 +128,11 @@ it yet.
 
 ## Consequences
 
-- The exit can be bounded as a whole, and a hung stream no longer delays
-  the stop of a recording beyond the budget, once `main.rs` builds its
-  exit with `GracefulShutdown` (not wired by this ADR's change).
+- Once `main.rs` builds its exit with `GracefulShutdown` (not wired by
+  this ADR's change), the exit is bounded as a whole. A stream that hangs
+  past its own limit no longer delays the recording's stop or the release
+  of the devices. A step whose limit is longer than what is left can
+  still use up the budget, so limits are set per step.
 - A thread left running by a timed-out step keeps running until the
   process ends.
 - Crash logs lose quoted text and URL paths that would have helped
@@ -149,9 +154,14 @@ it yet.
 - **Pattern lists of known titles**: titles cannot be listed. The
   structural rules plus given values were chosen instead.
 - **A field in `preferences.json` for the consent and the start count**:
-  the `PreferencesStore` port is used by the UI and is frozen for this
-  work, and the start count is written at every start, which a
-  preferences file should not be. Separate files were chosen.
+  the start count is written at every start, before the window opens,
+  and at every settle. In the preferences file it would depend on that
+  file's format version and validation: a preferences file that cannot
+  be read, which is one way a start can go wrong, would lose the count
+  too. A field also needs a new format version and upgrade fixtures,
+  which this count does not need. The consent is kept apart in the same
+  way, so that adding or removing telemetry later does not change the
+  preferences format. Separate files were chosen.
 - **Running shutdown steps in parallel**: faster, but the order (outputs
   before files before devices) matters. The audio engine must outlive
   the recording that reads it. Sequential phases were chosen.
