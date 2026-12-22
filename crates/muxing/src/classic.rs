@@ -710,16 +710,28 @@ fn write_handler(
         }
         out.extend_from_slice(&kind);
         out.extend_from_slice(&[0; 12]); // manufacturer, flags, flags mask
-        let name = name.as_bytes();
         if quicktime {
-            let name = &name[..name.len().min(255)];
+            // A Pascal string holds 255 bytes; a longer name is cut at a
+            // character boundary so that it stays valid UTF-8.
+            let name = pascal_prefix(name).as_bytes();
             out.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
             out.extend_from_slice(name);
         } else {
+            let name = name.as_bytes();
             out.extend_from_slice(name);
             out.push(0);
         }
     });
+}
+
+/// The longest prefix of `name` a Pascal string holds (255 bytes) that
+/// ends on a character boundary.
+fn pascal_prefix(name: &str) -> &str {
+    let mut end = name.len().min(255);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// An edit list of `(duration in movie ticks, media time)` entries, in
@@ -1522,6 +1534,37 @@ mod tests {
         assert_eq!(sound.edits, [(movie_ticks(7 * 1024, 48_000), 1024)]);
         assert_eq!(sound.samples.len(), 8);
         assert_eq!(video.samples.len(), 6);
+    }
+
+    #[test]
+    fn a_long_track_name_is_cut_whole_in_quicktime_and_kept_in_mp4() {
+        // 127 two-byte characters then one more: byte 255 falls inside
+        // the 128th, which QuickTime's Pascal string leaves out whole.
+        let name = format!("{}é Voix", "é".repeat(127));
+        let mut packets = vec![(0, packet(0, true))];
+        packets.extend((0..4).map(|k| (1, audio_packet(1, 0, 1024, k))));
+        packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
+        for flavor in [ClassicFlavor::QuickTime, ClassicFlavor::Mp4] {
+            let (out, _, _) = write(
+                flavor,
+                vec![av1(), audio(1024, true, &name)],
+                &packets,
+                Duration::from_secs(2),
+            );
+            let file = read(&out);
+            let hdlr = file.traks[1].hdlr;
+            if flavor == ClassicFlavor::QuickTime {
+                assert_eq!(hdlr[24], 254);
+                let kept = std::str::from_utf8(&hdlr[25..]).expect("valid UTF-8");
+                assert_eq!(kept, "é".repeat(127));
+            } else {
+                // MP4 names the handler with a C string of any length.
+                assert_eq!(&hdlr[24..hdlr.len() - 1], name.as_bytes());
+                assert_eq!(hdlr.last(), Some(&0));
+            }
+        }
+        assert_eq!(pascal_prefix("Mic"), "Mic");
+        assert_eq!(pascal_prefix(&"a".repeat(300)).len(), 255);
     }
 
     #[test]
