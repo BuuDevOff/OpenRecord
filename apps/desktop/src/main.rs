@@ -342,7 +342,7 @@ fn main() {
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
     alone.hand_to(&mut services);
-    openrecord_ui::run(services);
+    run.window_ran(openrecord_ui::run(services));
     alone.window_closed();
     // The adaptive policy's thread first, then the followers, in order.
     end_adaptive(&run, adaptive);

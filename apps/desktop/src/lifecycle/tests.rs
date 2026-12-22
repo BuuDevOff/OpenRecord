@@ -123,6 +123,21 @@ fn starts_that_did_not_finish_make_a_safe_start_and_a_settled_one_ends_it() {
 }
 
 #[test]
+fn starts_whose_window_could_not_open_make_a_safe_start_though_they_end_well() {
+    let scratch = Scratch::new("no-window");
+    for _ in 0..2 {
+        let run = Run::begin(Some(&scratch.0), no_args(), false);
+        assert!(!run.mode().is_safe());
+        run.window_ran(false);
+        // What the exit does, and the thread of `window_opens`.
+        run.settled();
+    }
+    assert!(Run::begin(Some(&scratch.0), no_args(), false)
+        .mode()
+        .is_safe());
+}
+
+#[test]
 fn a_run_that_stays_up_is_settled_on_a_thread_of_its_own() {
     let scratch = Scratch::new("settle");
     let run = Run::begin(Some(&scratch.0), no_args(), false);

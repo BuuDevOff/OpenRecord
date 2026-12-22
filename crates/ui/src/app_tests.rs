@@ -2,13 +2,15 @@
 //! place [`opening_place`] gives the window options of [`super::run`],
 //! which itself is not run, as it opens a real window.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{px, size, DisplayId, TestAppContext, WindowBounds};
+use gpui::{px, size, DisplayId, Task, TestAppContext, WindowBounds};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::{PreferencesStore, WindowPlacement};
 
-use super::opening_place;
+use super::{await_window, opening_place};
 use crate::services::UiServices;
 
 /// The start of the app over `store`, up to where its window opens.
@@ -44,6 +46,21 @@ fn kept_id(app: &TestAppContext, id: DisplayId) -> String {
             .expect("the display")
             .to_string()
     })
+}
+
+#[test]
+fn the_app_ends_when_its_window_could_not_open() {
+    let app = TestAppContext::single();
+    let watch = |opening: Task<gpui::Result<()>>| {
+        let (opened, quit) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let (seen, asked) = (Rc::clone(&opened), Rc::clone(&quit));
+        app.update(|cx| await_window(opening, seen, move |_| asked.set(true), cx));
+        app.run_until_parked();
+        (opened.get(), quit.get())
+    };
+    let refused = std::io::Error::other("the GPU device was removed");
+    assert_eq!(watch(Task::ready(Err(refused.into()))), (false, true));
+    assert_eq!(watch(Task::ready(Ok(()))), (true, false));
 }
 
 #[test]

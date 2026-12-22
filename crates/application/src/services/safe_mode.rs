@@ -179,7 +179,8 @@ impl StartGuard {
     }
 
     /// The run went well: set the count of unfinished starts back to zero.
-    /// Only the first call writes; later ones do nothing.
+    /// Only the first call writes; later ones do nothing, nor does one
+    /// after [`Self::failed`].
     pub fn settled(&self) -> Result<(), ApplicationError> {
         if self.settled.swap(true, Ordering::AcqRel) {
             return Ok(());
@@ -190,6 +191,13 @@ impl StartGuard {
             self.settled.store(false, Ordering::Release);
         }
         result
+    }
+
+    /// The run failed before it could be used, such as when its window did
+    /// not open: this start stays counted as unfinished, whatever
+    /// [`Self::settled`] is told later. Too late once it settled.
+    pub fn failed(&self) {
+        self.settled.store(true, Ordering::Release);
     }
 }
 

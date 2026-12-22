@@ -199,6 +199,15 @@ impl Run {
         }
     }
 
+    /// The window is gone. When it never `opened`, the run ends as any
+    /// other but its start stays counted as one that did not finish, so
+    /// that the starts after it end in a safe one.
+    pub fn window_ran(&self, opened: bool) {
+        if !opened {
+            self.guard.failed();
+        }
+    }
+
     /// Settle this start now: the run went well.
     pub fn settled(&self) {
         settle(&self.guard);

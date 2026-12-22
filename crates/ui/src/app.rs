@@ -1,7 +1,10 @@
 //! Application entry point: opens the main window.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    point, prelude::*, px, size, App, Bounds, DisplayId, TitlebarOptions, WindowBounds,
+    point, prelude::*, px, size, App, Bounds, DisplayId, Task, TitlebarOptions, WindowBounds,
     WindowOptions,
 };
 use gpui_platform::application;
@@ -20,9 +23,13 @@ const MIN_HEIGHT: f32 = 600.0;
 /// Run the Open Record GPUI event loop until the main window closes.
 ///
 /// Called from the desktop composition root. Returns only when the user
-/// closes the last window or the OS terminates the process. `services` are
-/// the ports the views call, wired by the composition root.
-pub fn run(services: UiServices) {
+/// closes the last window or the OS terminates the process, or when the
+/// main window could not open. `services` are the ports the views call,
+/// wired by the composition root. Whether the main window opened.
+#[must_use]
+pub fn run(services: UiServices) -> bool {
+    let opened = Rc::new(Cell::new(false));
+    let main_window = Rc::clone(&opened);
     application().with_assets(Assets).run(move |cx: &mut App| {
         // The saved appearance, read before the window opens: its
         // background material is fixed at creation.
@@ -53,7 +60,7 @@ pub fn run(services: UiServices) {
             ..Default::default()
         };
 
-        cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             cx.new(move |cx| {
                 let mut shell = Shell::new(settings, window, cx);
                 if let Some(error) = load_error {
@@ -63,11 +70,32 @@ pub fn run(services: UiServices) {
                 }
                 shell
             })
-        })
-        .detach_and_log_err(cx);
+        });
+        await_window(opening, main_window, App::quit, cx);
 
         cx.activate(true);
     });
+    opened.get()
+}
+
+/// Note in `opened` that the window `opening` gives is there, or call
+/// `quit` when it could not open: GPUI ends its loop when the last window
+/// closes, so one that never opened would leave the process running with
+/// nothing on screen, answering the later starts in its place (ADR-0314).
+fn await_window<W: 'static>(
+    opening: Task<gpui::Result<W>>,
+    opened: Rc<Cell<bool>>,
+    quit: impl FnOnce(&App) + 'static,
+    cx: &App,
+) {
+    cx.spawn(async move |cx| match opening.await {
+        Ok(_) => opened.set(true),
+        Err(error) => {
+            tracing::error!(%error, "the main window could not open; ending");
+            cx.update(|cx| quit(cx));
+        }
+    })
+    .detach();
 }
 
 /// Where the main window opens: where the last run left it, moved onto a
