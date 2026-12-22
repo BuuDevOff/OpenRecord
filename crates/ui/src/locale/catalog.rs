@@ -241,8 +241,9 @@ pub(crate) fn text(key: Key, language: Language) -> &'static str {
 }
 
 /// The text of `key` in `language`, its `{name}` slots replaced by the
-/// values of `slots`. For sentences made on an event, never while
-/// drawing: it allocates.
+/// values of `slots`. It allocates: the Settings pages call it while
+/// drawing, but a view held to drawing without building text (the
+/// transport bar) must make the sentence once, when its value changes.
 pub(crate) fn fill(key: Key, language: Language, slots: &[(&str, &str)]) -> String {
     let mut out = text(key, language).to_owned();
     for (name, value) in slots {

@@ -48,16 +48,20 @@ picks one, and the UI may not call the operating system itself
    it too.
 
 3. **Slots.** A sentence with a value in it names the value as a slot,
-   `{reason}`, filled by `fill(key, language, slots)`. It allocates, so
-   it is called when something happens, never while drawing.
+   `{reason}`, filled by `fill(key, language, slots)`. It allocates. The
+   Settings pages call it while drawing (a message, the example file
+   name, what System gives), as they already built such text; a view
+   held to drawing without building text, such as the transport bar,
+   makes the sentence once, when its value changes.
 
 4. **Tests.** The catalog's tests check that every key is in every
    table exactly once and nothing else is; that identifiers are unique,
    dotted and lower case; that a translation keeps the English slots and
    closing punctuation, starts with a capital (or a slot) and differs
    from the English; and that French puts a no-break space, never a
-   plain one, before `:`, `;`, `?` and `!`, and uses typographic
-   apostrophes. Where English text must match an application or domain
+   plain one, before `:`, `;`, `?` and `!` (except in the sentence that
+   lists the characters a file name cannot hold, which names them as
+   themselves), and uses typographic apostrophes. Where English text must match an application or domain
    `Display` (folder problems, file name pattern errors), a test compares
    them, so the two cannot drift.
 
