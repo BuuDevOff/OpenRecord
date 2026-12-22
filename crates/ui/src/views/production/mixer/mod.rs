@@ -29,6 +29,8 @@ mod preset_files;
 mod routes;
 mod rows;
 #[cfg(test)]
+mod strip_layout_tests;
+#[cfg(test)]
 mod tests;
 mod trim;
 

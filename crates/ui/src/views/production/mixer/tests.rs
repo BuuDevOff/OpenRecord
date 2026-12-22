@@ -1769,7 +1769,8 @@ fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
         !badge(&rig, NodeRef::Bus(monitor)).heard,
         "the bus is not its own source"
     );
-    // The line is drawn under the strip's clipping indicator.
+    // The line is drawn in the strip, clear of its clipping indicator: on
+    // the name's line at the mixer's default height.
     let index = index_of(&rig, input);
     let line = rig
         .cx
@@ -1779,7 +1780,12 @@ fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
         .cx
         .debug_bounds(Box::leak(format!("mixer-clip-{index}").into_boxed_str()))
         .expect("the clipping indicator is drawn");
-    assert!(line.top() >= clip.bottom(), "{line:?} under {clip:?}");
+    let fader = rig
+        .cx
+        .debug_bounds(Box::leak(format!("mixer-fader-{index}").into_boxed_str()))
+        .expect("the fader is drawn");
+    assert!(line.left() > fader.left(), "{line:?} in the strip");
+    assert!(!line.intersects(&clip), "{line:?} clear of {clip:?}");
 
     // Soloing the Aux bus: the monitor hears it, and Desktop Audio
     // through it, no longer Master.

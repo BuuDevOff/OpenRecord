@@ -103,6 +103,9 @@ pub struct MixerPanel {
     /// The language the strips were last said in: a change of language
     /// reads the routing again, to say them in the new one.
     pub(super) said_in: Language,
+    /// The mixer is too low for a strip's lines over one another: they
+    /// stand side by side (`draw::fits_tall`).
+    pub(super) low: bool,
 }
 
 impl std::fmt::Debug for MixerPanel {
@@ -144,6 +147,7 @@ impl MixerPanel {
             label: LabelState::new(cx),
             pending_focus: None,
             said_in: locale::language(cx),
+            low: false,
         };
         panel.follow(cx);
         panel.reload(cx);

@@ -4,7 +4,9 @@
 //! engine's peak in a lighter shade behind its RMS, and the hold marks)
 //! beside the fader, the fader's readout, the mute, solo,
 //! clipping and effects buttons, and under them the trim of an input
-//! (ADR-0110) and the pan of a stereo strip; an input's monitoring button
+//! (ADR-0110) and the pan of a stereo strip. In a mixer too low for that
+//! column ([`fits_tall`]) the trim, the pan and the sends stand beside the
+//! buttons in a wider strip, so that no control covers another; an input's monitoring button
 //! (ADR-0154) sits beside the effects button. The effects editor of a strip ([`super::draw_effects`]) floats
 //! over what is above the mixer. Every
 //! control is a Tab stop with the shared
@@ -49,6 +51,19 @@ const STRIP_WIDTH: f32 = 108.0;
 /// Width of the column of a strip's readout and buttons: two buttons and
 /// a gap.
 const COLUMN: f32 = 52.0;
+/// Width of the column beside the buttons of a low strip: its trim, pan
+/// and sends, under its routing line.
+const SIDE: f32 = 88.0;
+/// Space between the lines of a strip.
+const LINE_GAP: f32 = 2.0;
+/// Height of a strip's name, trim and pan and of its readout, buttons and
+/// routing line over one another, with its padding and border: under it a
+/// strip without sends is drawn low.
+const TALL: f32 = 2.0 * (spacing::XS + 1.0)
+    + 3.0 * line_height::CAPTION
+    + 2.0 * control::SM
+    + 2.0 * PAN_HEIGHT
+    + 6.0 * LINE_GAP;
 /// Width of one meter bar.
 const BAR: f32 = 5.0;
 /// Thickness of the fader's slot.
@@ -97,6 +112,13 @@ pub fn bind_keys(cx: &mut gpui::App) {
             .map(|keys| KeyBinding::new(keys, Redo, context)),
     );
     cx.bind_keys(bindings);
+}
+
+/// Whether strips whose tallest sends take `sends` have room for their
+/// lines over one another in a mixer `height` high.
+fn fits_tall(height: f32, sends: f32) -> bool {
+    let sends = if sends > 0.0 { sends + LINE_GAP } else { 0.0 };
+    height + 0.5 >= TALL + sends
 }
 
 /// What a fader drag carries: the strip it started on.
@@ -738,8 +760,7 @@ fn clip_button(
 }
 
 /// The readout and the mute, solo and clipping buttons of strip `index`,
-/// in a column beside its fader, over its routing line
-/// ([`super::routes`]).
+/// in a column beside its fader.
 fn controls(
     index: usize,
     row: &StripRow,
@@ -778,7 +799,7 @@ fn controls(
         .flex_col()
         .flex_none()
         .w(px(COLUMN))
-        .gap(px(2.0))
+        .gap(px(LINE_GAP))
         .child(
             div()
                 .flex_none()
@@ -809,16 +830,17 @@ fn controls(
                 )),
         )
         .child(clip_button(index, row, keyboard, palette, window, cx))
-        .child(super::routes::line(index, &row.routes, palette))
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls,
-/// then its trim, its pan and its sends ([`super::rows::sends`]). `menu`
-/// is its monitoring menu, when open.
+/// then its trim, its pan and its sends ([`super::rows::sends`]), under
+/// them or, in a `low` mixer, beside them. `menu` is its monitoring menu,
+/// when open.
 #[allow(clippy::too_many_arguments)]
 fn strip(
     index: usize,
     row: &StripRow,
+    low: bool,
     open: bool,
     menu: Option<&MenuView>,
     label: super::label::LabelView,
@@ -828,12 +850,42 @@ fn strip(
     cx: &mut Context<'_, MixerPanel>,
 ) -> Div {
     let swatch = row.color.unwrap_or(palette.shared.accent);
-    div()
+    let width = if low {
+        STRIP_WIDTH + spacing::XS + SIDE
+    } else {
+        STRIP_WIDTH
+    };
+    let mut buttons = controls(index, row, keyboard, palette, window, cx);
+    let routes = super::routes::line(index, &row.routes, palette);
+    // The lines after the buttons, in the order Tab follows either way.
+    let after = [
+        trim_row(index, row, keyboard, palette, window, cx),
+        pan_row(index, row, keyboard, palette, window, cx),
+    ];
+    let sends = super::rows::sends::draw(index, row, keyboard, palette, window, cx);
+    // Low, the routing line goes on the name's: beside the buttons there
+    // is room for the trim, the pan and two sends.
+    let (beside, under, on_top) = if low {
+        let side = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(SIDE))
+            .gap(px(LINE_GAP))
+            .children(after)
+            .children(sends);
+        let routes = div().flex_none().w(px(SIDE)).child(routes);
+        (Some(side), None, Some(routes))
+    } else {
+        buttons = buttons.child(routes);
+        (None, Some((after, sends)), None)
+    };
+    let strip = div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap(px(2.0))
-        .w(px(STRIP_WIDTH))
+        .gap(px(LINE_GAP))
+        .w(px(width))
         .h_full()
         .min_h(px(0.0))
         .p(px(spacing::XS))
@@ -855,7 +907,8 @@ fn strip(
                 ))
                 .children(row.monitor.map(|mode| {
                     monitor::button(index, row, mode, menu, keyboard, palette, window, cx)
-                })),
+                }))
+                .children(on_top),
         )
         .child(
             div()
@@ -865,13 +918,35 @@ fn strip(
                 .gap(px(spacing::XS))
                 .child(meter(&row.shown, palette))
                 .child(fader(index, row, keyboard, palette, window, cx))
-                .child(controls(index, row, keyboard, palette, window, cx)),
-        )
-        .child(trim_row(index, row, keyboard, palette, window, cx))
-        .child(pan_row(index, row, keyboard, palette, window, cx))
-        .children(super::rows::sends::draw(
-            index, row, keyboard, palette, window, cx,
-        ))
+                .child(buttons)
+                .children(beside),
+        );
+    match under {
+        Some((lines, sends)) => strip.children(lines).children(sends),
+        None => strip,
+    }
+}
+
+/// A layer over the strips that notes how high they are laid out, and has
+/// the panel drawn again when that changes how they are drawn.
+fn measure(low: bool, sends: f32, cx: &mut Context<'_, MixerPanel>) -> impl IntoElement {
+    let panel = cx.entity().downgrade();
+    canvas(
+        move |laid_out, _, cx| {
+            let now = !fits_tall(crate::tokens::design(laid_out.size.height), sends);
+            if now != low {
+                cx.defer(move |cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.low = now;
+                        cx.notify();
+                    });
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 impl Render for MixerPanel {
@@ -914,6 +989,12 @@ impl Render for MixerPanel {
         }
         let error = self.message();
         let open = self.effects.as_ref().map(|editor| editor.node);
+        let low = self.low;
+        let sends = self
+            .strips
+            .iter()
+            .map(super::rows::sends::height)
+            .fold(0.0, f32::max);
         let strips: Vec<Div> = self
             .strips
             .iter()
@@ -925,6 +1006,7 @@ impl Render for MixerPanel {
                 strip(
                     index,
                     row,
+                    low,
                     edited,
                     menu.as_ref(),
                     label,
@@ -962,13 +1044,22 @@ impl Render for MixerPanel {
         }))
         .child(
             div()
-                .id("mixer-strips")
+                .relative()
                 .flex()
                 .flex_1()
                 .min_h(px(0.0))
-                .gap(px(spacing::S))
-                .overflow_x_scroll()
-                .children(strips),
+                .child(measure(low, sends, cx))
+                .child(
+                    div()
+                        .id("mixer-strips")
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .gap(px(spacing::S))
+                        .overflow_x_scroll()
+                        .children(strips),
+                ),
         )
         .children(editor)
     }
@@ -988,6 +1079,15 @@ mod tests {
         assert!((travel_position(400.0, 100.0, 112.0)).abs() < 1e-6);
         assert!((travel_position(0.0, 100.0, 112.0) - 1.0).abs() < 1e-6);
         assert!((travel_position(150.0, 100.0, 8.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn strips_are_tall_only_where_every_line_has_room() {
+        assert!((TALL - 146.0).abs() < 1e-6, "{TALL}");
+        assert!(fits_tall(TALL, 0.0));
+        assert!(!fits_tall(TALL - 1.0, 0.0));
+        assert!(!fits_tall(TALL, 16.0));
+        assert!(fits_tall(TALL + 18.0, 16.0));
     }
 
     #[test]

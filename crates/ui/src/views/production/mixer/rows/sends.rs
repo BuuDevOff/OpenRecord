@@ -695,8 +695,6 @@ pub(in crate::views::production::mixer) fn draw(
     if row.sends.is_empty() {
         return None;
     }
-    #[allow(clippy::cast_precision_loss)]
-    let shown = row.sends.len().min(SHOWN) as f32;
     Some(
         div()
             .id(("mixer-sends", index))
@@ -705,7 +703,7 @@ pub(in crate::views::production::mixer) fn draw(
             .flex_col()
             .flex_none()
             .gap(px(GAP))
-            .max_h(px(shown * ROW_HEIGHT + (shown - 1.0) * GAP))
+            .max_h(px(height(row)))
             .overflow_y_scroll()
             .children(
                 row.sends
@@ -714,6 +712,13 @@ pub(in crate::views::production::mixer) fn draw(
                     .map(|(at, send)| line(index, at, send, keyboard, palette, window, cx)),
             ),
     )
+}
+
+/// How high the sends of `row` are drawn: 0 without one.
+pub(in crate::views::production::mixer) fn height(row: &StripRow) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let shown = row.sends.len().min(SHOWN) as f32;
+    (shown * ROW_HEIGHT + (shown - 1.0) * GAP).max(0.0)
 }
 
 #[cfg(test)]
