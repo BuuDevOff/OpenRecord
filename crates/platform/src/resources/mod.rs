@@ -178,6 +178,11 @@ impl ResourceMonitor for SystemResourceMonitor {
 mod tests {
     use super::*;
 
+    /// How long a reading of the whole process is tried again while other
+    /// tests of this binary, or the system, disturb it.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
     #[test]
     fn monitor_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
@@ -197,9 +202,10 @@ mod tests {
         let path = std::env::current_exe().expect("the test binary");
         // Other tests of this binary run on other threads and open or close
         // handles meanwhile (a first resource sample opens dozens on
-        // Windows): one quiet attempt out of five is enough.
-        let mut seen = Vec::new();
-        for _ in 0..5 {
+        // Windows, for as long as its setup takes): one quiet attempt is
+        // enough.
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
             let before = monitor.open_handles().expect("a handle count");
             assert!(before > 0);
             let files: Vec<std::fs::File> = (0..64)
@@ -211,30 +217,44 @@ mod tests {
             if open >= before + 64 && after + 64 <= open {
                 return;
             }
-            seen.push((before, open, after));
+            assert!(
+                std::time::Instant::now() < deadline,
+                "64 files opened then closed; handles before, open, after: \
+                 {before}, {open}, {after}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        panic!("64 files opened then closed; handles before, open, after: {seen:?}");
     }
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn working_set_grows_with_pages_touched() {
         let monitor = SystemResourceMonitor::new();
-        let before = monitor.working_set_bytes().expect("a working set");
-        assert!(before > 0);
         let size = 128 * 1024 * 1024;
-        let mut buffer = vec![0_u8; size];
-        for index in (0..size).step_by(4096) {
-            buffer[index] = 1;
+        // The system takes pages back when memory is short, and other
+        // tests of this binary allocate and free meanwhile, hence the
+        // margin of 32 MiB on the 128 MiB touched, and another attempt
+        // when that is not enough.
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            let before = monitor.working_set_bytes().expect("a working set");
+            assert!(before > 0);
+            let mut buffer = vec![0_u8; size];
+            for index in (0..size).step_by(4096) {
+                buffer[index] = 1;
+            }
+            let during = monitor.working_set_bytes().expect("a working set");
+            std::hint::black_box(&buffer);
+            if during >= before + 96 * 1024 * 1024 {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{before} then {during} with 128 MiB touched"
+            );
+            drop(buffer);
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let during = monitor.working_set_bytes().expect("a working set");
-        std::hint::black_box(&buffer);
-        // Other tests of this binary allocate and free meanwhile, hence
-        // the margin of 32 MiB on the 128 MiB touched.
-        assert!(
-            during >= before + 96 * 1024 * 1024,
-            "{before} then {during} with 128 MiB touched"
-        );
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
