@@ -176,6 +176,7 @@ supersede an earlier one; we never edit history.
 | [0227](0227-creation-time-and-picture-exact-playback-checks.md) | The creation time of written files, and picture-exact playback checks | proposed |
 | [0228](0228-recording-library-port-and-recycle-bin.md) | The recording library port, its adapter and the recycle bin | proposed |
 | [0233](0233-plugin-packages-trust-and-registry.md) | Plugin packages as signed folders, the trust store and the registry index | proposed |
+| [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
 
 ## Writing a new ADR
 
