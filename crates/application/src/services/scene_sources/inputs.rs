@@ -499,16 +499,7 @@ impl Inputs {
             input.close();
             false
         });
-        self.resume.retain(|id, _| {
-            collection
-                .source(*id)
-                .is_some_and(|source| matches!(source.kind, SourceKind::VideoFile(_)))
-        });
-        self.playlist_resume.retain(|id, _| {
-            collection
-                .source(*id)
-                .is_some_and(|source| matches!(source.kind, SourceKind::MediaPlaylist(_)))
-        });
+        self.forget_places(collection);
         changed |= self.entries.len() != before;
         for id in needed {
             if self.entries.contains_key(id) {
@@ -544,6 +535,21 @@ impl Inputs {
             self.generation += 1;
         }
         self.tell_sounds();
+    }
+
+    /// Forget where the videos and playlists `collection` no longer has
+    /// were.
+    fn forget_places(&mut self, collection: &SceneCollection) {
+        self.resume.retain(|id, _| {
+            collection
+                .source(*id)
+                .is_some_and(|source| matches!(source.kind, SourceKind::VideoFile(_)))
+        });
+        self.playlist_resume.retain(|id, _| {
+            collection
+                .source(*id)
+                .is_some_and(|source| matches!(source.kind, SourceKind::MediaPlaylist(_)))
+        });
     }
 
     /// Size of the pixels `source` delivers, for the sources that are not

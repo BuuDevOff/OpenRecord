@@ -591,10 +591,8 @@ impl Inner {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The preview thread: draw what changed, then wait for the next tick
-    /// of the frame rate or a change of the scenes, until told to stop.
-    /// While a stinger plays, every tick draws.
-    fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
+    /// The inputs of a preview starting, none opened yet.
+    fn inputs(&self) -> Inputs {
         // The studio's Program view shows what is on air: its formats win
         // over a preview's (ADR-0314).
         let devices = self.devices.as_ref().map(|devices| match self.program {
@@ -625,6 +623,14 @@ impl Inner {
             let pen = SoundBoard::pen(self.scenes.sounds(), rank);
             inputs = inputs.with_clock(Arc::clone(clock)).with_sounds(pen);
         }
+        inputs
+    }
+
+    /// The preview thread: draw what changed, then wait for the next tick
+    /// of the frame rate or a change of the scenes, until told to stop.
+    /// While a stinger plays, every tick draws.
+    fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
+        let mut inputs = self.inputs();
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.

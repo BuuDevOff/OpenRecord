@@ -70,7 +70,7 @@ fn the_troubles_are_told_by_source_of_the_scenes() {
 
     let engine = Arc::new(Engine::default());
     service.attach_engine(Arc::clone(&engine) as _).unwrap();
-    assert!(service.scene_sound_troubles().is_empty());
+    assert_eq!(service.scene_sound_troubles(), []);
     let trouble = SoundTrouble {
         path: "clip.mp4".to_owned(),
         problem: SoundProblem::NoSound,

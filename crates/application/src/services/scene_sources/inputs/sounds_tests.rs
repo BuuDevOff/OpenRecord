@@ -216,10 +216,10 @@ fn a_pause_is_silence_and_play_goes_on_from_the_picture() {
         })
     };
     rig.edit(paused(true));
-    assert!(rig.cues().is_empty());
+    assert_eq!(rig.cues(), []);
     rig.advance(1_000);
     rig.inputs.poll();
-    assert!(rig.cues().is_empty());
+    assert_eq!(rig.cues(), []);
     rig.edit(paused(false));
     // 200 ms were played: the file's start is that long before now.
     assert_eq!(rig.cues(), [heard("clip 8.mov", 1_000, 1_000)]);
@@ -236,7 +236,7 @@ fn a_video_no_longer_shown_is_silent_and_resumes_where_it_was() {
     rig.advance(300);
     rig.inputs.poll();
     rig.show(false);
-    assert!(rig.cues().is_empty());
+    assert_eq!(rig.cues(), []);
     rig.advance(700);
     rig.show(true);
     let cues = rig.wait("the video again", |cues| !cues.is_empty());
@@ -279,6 +279,6 @@ fn a_file_that_is_no_video_tells_nothing() {
         rig.inputs.poll();
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(rig.cues().is_empty());
+    assert_eq!(rig.cues(), []);
     assert_eq!(rig.scenes.snapshot().scenes()[0].id, rig.scene);
 }
