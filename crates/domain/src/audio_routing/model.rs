@@ -111,10 +111,10 @@ pub struct DeviceRef {
 
 /// What an input captures.
 ///
-/// The device kinds are captured by the engine today. The reserved kinds
-/// (application, scene source, media file, plugin) can be modelled and
-/// saved, so the editor can show them, but the engine keeps them silent
-/// until their capture exists.
+/// The device kinds are captured by the engine today, and media files
+/// are played (ADR-0173). The reserved kinds (application, scene source,
+/// plugin) can be modelled and saved, so the editor can show them, but
+/// the engine keeps them silent until their capture exists.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputKind {
@@ -134,10 +134,13 @@ pub enum InputKind {
     },
     /// Reserved: the audio of a scene source.
     SceneSource(SourceId),
-    /// Reserved: a media file.
+    /// An audio file (WAV), played as an input (ADR-0173).
     MediaFile {
         /// Path of the file.
         path: String,
+        /// Whether playback starts over at the end of the file instead of
+        /// going silent.
+        looping: bool,
     },
     /// Reserved: an audio source provided by a plugin.
     Plugin {
@@ -149,7 +152,7 @@ pub enum InputKind {
 }
 
 impl InputKind {
-    /// Whether the engine captures this kind today.
+    /// Whether this kind is a device the engine captures.
     #[must_use]
     pub fn is_device(&self) -> bool {
         matches!(
@@ -163,6 +166,13 @@ impl InputKind {
     #[must_use]
     pub fn is_capture(&self) -> bool {
         matches!(self, Self::DefaultCapture | Self::Capture(_))
+    }
+
+    /// Whether the engine makes this kind heard today: the device kinds,
+    /// and media files (ADR-0173). The other reserved kinds are silent.
+    #[must_use]
+    pub fn is_played(&self) -> bool {
+        self.is_device() || matches!(self, Self::MediaFile { .. })
     }
 }
 
@@ -629,6 +639,22 @@ mod tests {
         for bad in ["en", "engl", "ENG", "e1g", "", "éng"] {
             assert_eq!(Language::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn devices_and_media_files_are_played_the_other_kinds_are_not() {
+        let file = InputKind::MediaFile {
+            path: "intro.wav".into(),
+            looping: false,
+        };
+        assert!(file.is_played() && !file.is_device() && !file.is_capture());
+        assert!(InputKind::DefaultCapture.is_played());
+        assert!(InputKind::DefaultLoopback.is_played());
+        let game = InputKind::Application {
+            executable: "game.exe".into(),
+        };
+        assert!(!game.is_played());
+        assert!(!InputKind::SceneSource(SourceId::from_raw(1)).is_played());
     }
 
     #[test]

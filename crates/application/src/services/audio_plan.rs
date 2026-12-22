@@ -114,7 +114,7 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
             StreamMode::Capture,
         ),
         InputKind::Capture(d) => (device(AudioFlow::Capture, d), StreamMode::Capture),
-        InputKind::MediaFile { path } => (
+        InputKind::MediaFile { path, .. } => (
             EndpointSelector::Device(DeviceRef {
                 flow: AudioFlow::Capture,
                 id: audio_file_endpoint(SourceKey(input.id.get()), path),
@@ -190,17 +190,10 @@ fn processor_plan(processor: &Processor) -> NodePlan {
     }
 }
 
-/// Whether a media file input starts over at the end of its file. The
-/// routing document keeps no loop setting yet, so every file loops: a
-/// music bed keeps playing, and a jingle starts over when its scene
-/// becomes active ([`AudioEnginePort::restart_audio_file`]).
-///
-/// [`AudioEnginePort::restart_audio_file`]: crate::ports::audio_engine::AudioEnginePort::restart_audio_file
-pub const MEDIA_FILES_LOOP: bool = true;
-
 /// The audio files the plan of `document` reads: one per media file
-/// input, under the pseudo-endpoint its source names. Hand them to the
-/// engine ([`AudioEnginePort::set_audio_files`]) before the plan.
+/// input, under the pseudo-endpoint its source names, with its loop
+/// setting. Hand them to the engine
+/// ([`AudioEnginePort::set_audio_files`]) before the plan.
 ///
 /// [`AudioEnginePort::set_audio_files`]: crate::ports::audio_engine::AudioEnginePort::set_audio_files
 #[must_use]
@@ -209,10 +202,10 @@ pub fn audio_files(document: &RoutingDocument) -> Vec<AudioFileSource> {
         .inputs
         .iter()
         .filter_map(|input| match &input.kind {
-            InputKind::MediaFile { path } => Some(AudioFileSource::new(
+            InputKind::MediaFile { path, looping } => Some(AudioFileSource::new(
                 SourceKey(input.id.get()),
                 path.clone(),
-                MEDIA_FILES_LOOP,
+                *looping,
             )),
             _ => None,
         })
@@ -615,6 +608,7 @@ mod tests {
             "Intro",
             InputKind::MediaFile {
                 path: "music/intro.wav".into(),
+                looping: false,
             },
         );
         add.apply(&mut document).unwrap();
@@ -645,7 +639,7 @@ mod tests {
         assert_eq!(files[0].key, key);
         assert_eq!(files[0].endpoint, endpoint);
         assert_eq!(files[0].path, "music/intro.wav");
-        assert!(files[0].looping);
+        assert!(!files[0].looping);
         assert_eq!(audio_files(&default_document()), Vec::new());
     }
 

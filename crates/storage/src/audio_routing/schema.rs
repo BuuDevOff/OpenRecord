@@ -7,7 +7,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 6,
+//!   "version": 7,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -46,7 +46,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 6, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 7, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -70,7 +70,11 @@
 //! - **6** adds `sync_offset_ms` to every input, how much later than it
 //!   was captured it is mixed, in `0..=1000` milliseconds (ADR-0155). A
 //!   file or preset of an earlier version is still read, with every
-//!   input at 0; writing always produces version 6.
+//!   input at 0.
+//! - **7** adds `looping` to every media file input: whether the file
+//!   starts over at its end (ADR-0173). A file or preset of an earlier
+//!   version is still read, with every media file looping, as the engine
+//!   played them then; writing always produces version 7.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -110,7 +114,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 6;
+pub(super) const VERSION: u64 = 7;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -132,6 +136,9 @@ const MONITOR_VERSION: u64 = 5;
 
 /// The first version with a sync offset on every input.
 const SYNC_OFFSET_VERSION: u64 = 6;
+
+/// The first version with a loop setting on every media file input.
+const LOOP_VERSION: u64 = 7;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,13 +241,29 @@ struct DeviceV1 {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum InputKindV1 {
     DefaultLoopback,
-    Loopback { device: DeviceV1 },
+    Loopback {
+        device: DeviceV1,
+    },
     DefaultCapture,
-    Capture { device: DeviceV1 },
-    Application { executable: String },
-    SceneSource { source: u64 },
-    MediaFile { path: String },
-    Plugin { plugin: String, source: String },
+    Capture {
+        device: DeviceV1,
+    },
+    Application {
+        executable: String,
+    },
+    SceneSource {
+        source: u64,
+    },
+    MediaFile {
+        path: String,
+        /// Since version 7; absent before, which loops.
+        #[serde(default = "loops")]
+        looping: bool,
+    },
+    Plugin {
+        plugin: String,
+        source: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -292,6 +315,10 @@ impl From<MonitorV5> for MonitorMode {
 /// The trim of an input written before version 4.
 fn unity_trim() -> f32 {
     Input::UNITY_TRIM
+}
+
+fn loops() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -492,11 +519,18 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 /// A document of a file in `version`: before version 2 there are no
 /// effects, before version 3 every strip is centred, before version 4
 /// every input is at unity trim, before version 5 every input's
-/// monitoring is off and before version 6 every input's sync offset is 0,
-/// whatever the file holds.
+/// monitoring is off, before version 6 every input's sync offset is 0
+/// and before version 7 every media file loops, whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < LOOP_VERSION {
+        for input in &mut document.inputs {
+            if let InputKindV1::MediaFile { looping, .. } = &mut input.kind {
+                *looping = true;
+            }
+        }
     }
     if version < SYNC_OFFSET_VERSION {
         for input in &mut document.inputs {
@@ -818,7 +852,10 @@ fn input_kind_to(kind: &InputKind) -> Result<InputKindV1, EncodeError> {
         InputKind::SceneSource(source) => InputKindV1::SceneSource {
             source: source.get(),
         },
-        InputKind::MediaFile { path } => InputKindV1::MediaFile { path: path.clone() },
+        InputKind::MediaFile { path, looping } => InputKindV1::MediaFile {
+            path: path.clone(),
+            looping: *looping,
+        },
         InputKind::Plugin { plugin, source } => InputKindV1::Plugin {
             plugin: plugin.clone(),
             source: source.clone(),
@@ -1073,7 +1110,7 @@ fn input_kind_from(kind: InputKindV1) -> InputKind {
         InputKindV1::Capture { device } => InputKind::Capture(device_from(device)),
         InputKindV1::Application { executable } => InputKind::Application { executable },
         InputKindV1::SceneSource { source } => InputKind::SceneSource(SourceId::from_raw(source)),
-        InputKindV1::MediaFile { path } => InputKind::MediaFile { path },
+        InputKindV1::MediaFile { path, looping } => InputKind::MediaFile { path, looping },
         InputKindV1::Plugin { plugin, source } => InputKind::Plugin { plugin, source },
     }
 }
@@ -1226,6 +1263,7 @@ mod tests {
                 "Music",
                 InputKind::MediaFile {
                     path: "C:/music/loop.flac".into(),
+                    looping: true,
                 },
             ),
             document.add_input_command(
@@ -1527,7 +1565,8 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 6",
+            "\"version\": 7",
+            "\"looping\": true",
             "\"trim\": 1.995262",
             "\"sync_offset_ms\": 120",
             "\"monitor\": \"monitor_only\"",
@@ -1651,10 +1690,10 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 7.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(7)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":7}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(7)));
+        let newer = edit(&state(), |v| v["version"] = 8.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(8)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":9}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(9)));
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1715,7 +1754,7 @@ mod tests {
         // Written back, the file is version 6 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 6"), "{text}");
+        assert!(text.contains("\"version\": 7"), "{text}");
         assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
         assert!(text.contains("\"trim\": 1.0"), "{text}");
@@ -1768,7 +1807,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 6"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 7"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
@@ -1896,6 +1935,80 @@ mod tests {
             }
         }
         state
+    }
+
+    /// Every media file input of `state` set to loop.
+    fn looping(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                if let InputKind::MediaFile { looping, .. } = &mut input.kind {
+                    *looping = true;
+                }
+            }
+        }
+        state
+    }
+
+    #[test]
+    fn media_file_loops_round_trip_and_version_6_reads_every_file_looping() {
+        // The rich state's file plays once, in the document and presets.
+        let mut state = state();
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                if let InputKind::MediaFile { looping, .. } = &mut input.kind {
+                    *looping = false;
+                }
+            }
+        }
+        let file = |state: &AudioRoutingState| {
+            state
+                .document
+                .inputs
+                .iter()
+                .find_map(|input| match &input.kind {
+                    InputKind::MediaFile { looping, .. } => Some(*looping),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(!file(&state));
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back, state);
+
+        // Written as version 6, as a version 6 build wrote it: no loop
+        // setting, and the file is read looping, as it played then.
+        let bytes = edit(&state, |v| {
+            v["version"] = 6.into();
+            for input in v["document"]["inputs"].as_array_mut().unwrap() {
+                input["kind"].as_object_mut().unwrap().remove("looping");
+            }
+            for preset in v["presets"].as_array_mut().unwrap() {
+                for input in preset["document"]["inputs"].as_array_mut().unwrap() {
+                    input["kind"].as_object_mut().unwrap().remove("looping");
+                }
+            }
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"looping\":"));
+        let read = decode(&bytes).unwrap();
+        assert!(file(&read));
+        assert_eq!(read, looping(state.clone()));
+        // A version 6 file never holds the setting: one that does is
+        // ignored, as any unknown field.
+        let bytes = edit(&state, |v| v["version"] = 6.into());
+        assert_eq!(decode(&bytes).unwrap(), looping(state.clone()));
+        // A setting that is not a boolean makes the file corrupt.
+        let bytes = edit(&state, |v| {
+            for input in v["document"]["inputs"].as_array_mut().unwrap() {
+                if input["kind"]["type"] == "media_file" {
+                    input["kind"]["looping"] = "yes".into();
+                }
+            }
+        });
+        assert!(decode(&bytes).is_err());
     }
 
     #[test]

@@ -52,6 +52,7 @@ fn rich() -> RoutingDocument {
             "Intro",
             InputKind::MediaFile {
                 path: "intro.wav".to_owned(),
+                looping: true,
             },
         ),
     ] {

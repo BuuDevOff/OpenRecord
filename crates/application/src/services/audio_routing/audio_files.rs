@@ -108,6 +108,7 @@ mod tests {
             "Intro",
             InputKind::MediaFile {
                 path: "intro.wav".into(),
+                looping: true,
             },
         );
         service.edit(&add).unwrap();
@@ -126,6 +127,7 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].key, key);
         assert_eq!(files[0].path, "intro.wav");
+        assert!(files[0].looping);
         let Call::Plan(plan) = &calls[3] else {
             panic!("then the plan: {calls:?}");
         };
