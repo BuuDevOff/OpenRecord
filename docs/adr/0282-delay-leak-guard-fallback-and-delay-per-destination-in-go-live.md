@@ -1,6 +1,6 @@
 # ADR-0282: The leak guard, the fallback order and a delay per destination in Go Live
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.6a, 17.6b, 17.8a, 17.8b, 17.8c, 17.10b;

@@ -1,6 +1,6 @@
 # ADR-0139: Text sources drawn with the system fonts
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.2a (source kinds: window, video device and

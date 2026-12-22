@@ -1,6 +1,6 @@
 # ADR-0123: Recording container choice
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5j. Type in

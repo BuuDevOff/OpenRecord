@@ -1,6 +1,6 @@
 # ADR-0160: Changeable shortcuts of the Production tab
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.7 (the Hotkeys category of Settings) and

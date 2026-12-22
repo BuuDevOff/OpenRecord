@@ -1,6 +1,6 @@
 # ADR-0085: SRT passphrase credential kind
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.3b (SRT passphrase credential kind), 9.2c (SRT

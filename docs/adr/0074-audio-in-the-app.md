@@ -1,6 +1,6 @@
 # ADR-0074: Audio in the app
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1k (recording with sound from the app) and

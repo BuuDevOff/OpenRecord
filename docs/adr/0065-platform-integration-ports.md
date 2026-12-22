@@ -1,6 +1,6 @@
 # ADR-0065: Platform integration ports
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.6c.2 (platform ports), 3.3 (file dialogs,

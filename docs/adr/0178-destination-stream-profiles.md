@@ -1,6 +1,6 @@
 # ADR-0178: Stream profiles per destination
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.4b (canvas assignment, per-destination

@@ -1,6 +1,6 @@
 # ADR-0036: Update check against the GitHub releases
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 11 (the Updates category of Settings),

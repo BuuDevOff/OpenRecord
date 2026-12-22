@@ -1,6 +1,6 @@
 # ADR-0070: Classic MP4, MOV, Matroska and WebM writers
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5b (first part: classic MP4 and MOV; second

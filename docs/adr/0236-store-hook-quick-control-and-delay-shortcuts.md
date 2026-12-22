@@ -1,6 +1,6 @@
 # ADR-0236: The packet store's hook, the quick control and the delay shortcuts
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.2c (program pipeline hook), 17.10a (quick

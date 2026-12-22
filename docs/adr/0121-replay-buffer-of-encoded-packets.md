@@ -1,6 +1,6 @@
 # ADR-0121: Replay buffer of encoded packets
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.3 (replay buffer), 8.7 (replay save), 17.2c and

@@ -1,6 +1,6 @@
 # ADR-0033: The app installs its virtual camera component, and the user names the camera
 
-- **Status:** proposed (the elevated step has never run; see "Not
+- **Status:** accepted (2026-12-22, by the owner; the elevated step has never run; see "Not
   verified")
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff

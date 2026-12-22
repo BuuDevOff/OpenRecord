@@ -1,6 +1,6 @@
 # ADR-0263: Saved encoder settings reach Record and Go Live
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.3; ADR-0245 (the Output page's settings and

@@ -1,6 +1,6 @@
 # ADR-0078: Studio mode on both canvases
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** Open Record maintainers
 - **Related:** TASK.md 5.7a, 5.7b, 5.7c; ADR-0026 (scene model);

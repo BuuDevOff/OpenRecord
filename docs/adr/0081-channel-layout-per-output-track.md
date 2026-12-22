@@ -1,6 +1,6 @@
 # ADR-0081: Channel layout per output track
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1f (mono, stereo and multichannel

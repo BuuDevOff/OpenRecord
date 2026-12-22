@@ -1,6 +1,6 @@
 # ADR-0212: The packet store's medium port, cursors, retention and hand-off
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.1b (delay value), 17.2a (store core and its

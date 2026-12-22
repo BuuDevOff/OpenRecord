@@ -1,6 +1,6 @@
 # ADR-0026: Scene model, collections, undo/redo and persistence
 
-- **Status:** proposed (the domain model, the application service, the
+- **Status:** accepted (2026-12-22, by the owner; the domain model, the application service, the
   storage adapters, import and export, the desktop wiring and the scenes
   rail are implemented)
 - **Date:** 2026-12-12

@@ -1,6 +1,6 @@
 # ADR-0273: Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7a (studio mode on both canvases), 8.1f (the

@@ -1,6 +1,6 @@
 # ADR-0103: Layer blend modes in the compositor
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7 (GPU compositor: transforms, crop, scale,

@@ -1,6 +1,6 @@
 # ADR-0223: The delay ring file: blocks, the RAM window and activation
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.3a (ring file adapter), 17.3d (hybrid

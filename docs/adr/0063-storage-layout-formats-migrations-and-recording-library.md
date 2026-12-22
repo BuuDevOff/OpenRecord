@@ -1,6 +1,6 @@
 # ADR-0063: Storage layout, formats, migrations and the recording library
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1g (this ADR), 3.4 (versioned settings,

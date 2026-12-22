@@ -1,6 +1,6 @@
 # ADR-0086: Reading the plugin manifest file and the capability gate
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 12.1 (versioned manifest and capability model);

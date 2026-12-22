@@ -1,6 +1,6 @@
 # ADR-0248: Shortcut hints that follow the user's keys, and shortcuts that work in the background
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3.3 (shortcuts, global shortcuts), 11.7 (the

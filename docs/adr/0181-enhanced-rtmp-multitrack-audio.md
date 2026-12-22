@@ -1,6 +1,6 @@
 # ADR-0181: Enhanced RTMP multitrack audio for the VOD track
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1i (separate monitoring, recording, live

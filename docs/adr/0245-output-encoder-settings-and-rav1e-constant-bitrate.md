@@ -1,6 +1,6 @@
 # ADR-0245: Output encoder settings per backend, and a constant bitrate on rav1e
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.3 (bitrate control, quality presets,

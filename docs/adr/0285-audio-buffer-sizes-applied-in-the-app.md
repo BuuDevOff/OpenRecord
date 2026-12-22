@@ -1,6 +1,6 @@
 # ADR-0285: Audio buffer sizes applied in the app
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.10b (buffer size configuration, monitoring

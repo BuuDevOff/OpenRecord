@@ -1,6 +1,6 @@
 # ADR-0034: Render only what can be seen (preview exposure)
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.2c to 13.2e (13.2a to 13.2c before the

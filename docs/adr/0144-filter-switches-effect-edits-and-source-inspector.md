@@ -1,6 +1,6 @@
 # ADR-0144: Filter switches, undoable effect edits and the source inspector
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.4 (source inspector, filters) and 4.7 (GPU

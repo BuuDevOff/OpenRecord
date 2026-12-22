@@ -1,6 +1,6 @@
 # ADR-0208: Settings search, and a line for a missing service
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.7 (Settings categories), 11.10 (keyboard-only

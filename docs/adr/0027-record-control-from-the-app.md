@@ -1,6 +1,6 @@
 # ADR-0027: Record control from the app
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.1a (one-source recording, ADR-0011), 8.1b

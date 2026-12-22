@@ -1,6 +1,6 @@
 # ADR-0198: Cheaper CPU source filters, and filtered copies kept between preview frames
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7 (filtering in the previews); ADR-0127 (blend

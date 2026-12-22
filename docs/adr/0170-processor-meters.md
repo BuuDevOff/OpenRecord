@@ -1,6 +1,6 @@
 # ADR-0170: Meters on processor nodes
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1q and 6.5 (real-time meters) and the

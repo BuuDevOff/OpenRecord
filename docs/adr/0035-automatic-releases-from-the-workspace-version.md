@@ -1,6 +1,6 @@
 # ADR-0035: Automatic releases from the workspace version
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 1 (SemVer, release tags, third-party

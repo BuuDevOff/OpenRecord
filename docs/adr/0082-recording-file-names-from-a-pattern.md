@@ -1,6 +1,6 @@
 # ADR-0082: Recording file names from a pattern
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.1f (configurable naming). Code in

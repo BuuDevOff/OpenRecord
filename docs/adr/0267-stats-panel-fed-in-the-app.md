@@ -1,6 +1,6 @@
 # ADR-0267: The Stats panel fed by the app's own producers
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.1e and 13.1e.3; ADR-0240 (render latency

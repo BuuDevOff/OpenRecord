@@ -1,6 +1,6 @@
 # ADR-0161: Interface scale and motion in the display settings
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.8 (Display settings: themes, layout, preview

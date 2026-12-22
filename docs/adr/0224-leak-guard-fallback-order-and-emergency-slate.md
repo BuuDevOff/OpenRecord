@@ -1,6 +1,6 @@
 # ADR-0224: The leak guard, the fallback order and the emergency slate
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.6a (leak guard), 17.6b (fail-closed

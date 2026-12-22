@@ -1,6 +1,6 @@
 # ADR-0098: FLAC and PCM in Matroska
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.4b (the container side of FLAC and PCM) and

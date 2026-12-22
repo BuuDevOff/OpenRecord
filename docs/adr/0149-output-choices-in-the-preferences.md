@@ -1,6 +1,6 @@
 # ADR-0149: Output choices in the preferences
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5 (containers), 8.3 (replay buffer), 8.7

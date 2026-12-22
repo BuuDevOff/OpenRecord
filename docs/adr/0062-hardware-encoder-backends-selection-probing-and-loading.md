@@ -1,6 +1,6 @@
 # ADR-0062: Hardware encoder backends: selection, probing and loading
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1e.2b (Media Foundation, AMF, Quick Sync,

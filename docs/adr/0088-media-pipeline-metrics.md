@@ -1,6 +1,6 @@
 # ADR-0088: Media pipeline metrics in the telemetry adapter
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.1e; ADR-0002 (layers), ADR-0050 (encode

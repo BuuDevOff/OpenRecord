@@ -1,6 +1,6 @@
 # ADR-0231: Lanes fed by a cursor of the packet store
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.4c (lanes fed by a cursor), 17.2d (the

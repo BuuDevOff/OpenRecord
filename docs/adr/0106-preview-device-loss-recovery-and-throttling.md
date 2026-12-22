@@ -1,6 +1,6 @@
 # ADR-0106: Preview device loss recovery and throttling under load
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.9 (frame pacing, dropped-frame accounting, GPU

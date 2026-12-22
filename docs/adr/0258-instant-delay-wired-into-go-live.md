@@ -1,6 +1,6 @@
 # ADR-0258: Instant Delay wired into Go Live
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.3e (activation, free space, crash sweep),

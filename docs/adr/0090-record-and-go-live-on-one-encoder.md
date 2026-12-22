@@ -1,6 +1,6 @@
 # ADR-0090: Record and Go Live on one encoder
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.6c (Record and Go Live on one capture and one

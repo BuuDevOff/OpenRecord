@@ -1,6 +1,6 @@
 # ADR-0064: Plugin ABI, manifest, capabilities and isolation
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1h (this ADR), section 12 (plugin

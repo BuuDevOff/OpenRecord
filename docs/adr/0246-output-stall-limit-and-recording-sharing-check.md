@@ -1,6 +1,6 @@
 # ADR-0246: The output stall limit, how outputs end, and when a recording shares the stream's encoder
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 7 (independent recording and stream

@@ -1,6 +1,6 @@
 # ADR-0128: Transfer counters per device and a bridge between two devices
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.6 and 4.6b; builds on

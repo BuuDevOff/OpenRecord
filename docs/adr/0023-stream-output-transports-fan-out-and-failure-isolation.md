@@ -1,6 +1,6 @@
 # ADR-0023: Stream output transports, fan-out and failure isolation
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 9, by bullet position (9.2 RTMP/RTMPS

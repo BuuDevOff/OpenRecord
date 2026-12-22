@@ -1,6 +1,6 @@
 # ADR-0265: Crash logs, safe mode and the graceful exit in the app
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.4; ADR-0219 (the pieces this wires: the

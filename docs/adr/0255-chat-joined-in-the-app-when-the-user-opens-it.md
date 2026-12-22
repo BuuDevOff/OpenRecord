@@ -1,6 +1,6 @@
 # ADR-0255: Chat joined in the app when the user opens it
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10; ADR-0087 (Chat Global core model);

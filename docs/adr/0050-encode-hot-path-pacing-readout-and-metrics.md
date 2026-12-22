@@ -1,6 +1,6 @@
 # ADR-0050: Encode hot path: present-on-arrival pacing, allocation-free NVENC readout and encode metrics
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.3a, 13.1e.1, 13.2a and 15.3a; ADR-0007 (encode

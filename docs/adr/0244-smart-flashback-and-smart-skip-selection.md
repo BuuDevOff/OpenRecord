@@ -1,6 +1,6 @@
 # ADR-0244: Smart Flashback and Smart Skip chosen from the keyframe index
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.7a (Smart Flashback), 17.7c (Smart Skip);

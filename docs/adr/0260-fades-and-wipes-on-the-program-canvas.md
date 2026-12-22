@@ -1,6 +1,6 @@
 # ADR-0260: Fades and wipes on the program canvas
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7b (transitions on Record and Go Live);

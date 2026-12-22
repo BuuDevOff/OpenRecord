@@ -1,6 +1,6 @@
 # ADR-0127: Blend modes and source filters in scenes
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7 (GPU compositor: blend, masks, chroma key,

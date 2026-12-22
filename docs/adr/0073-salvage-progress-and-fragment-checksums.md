@@ -1,6 +1,6 @@
 # ADR-0073: Salvage past damage, recovery progress and fragment checksums
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.6e (salvage past a damaged middle fragment,

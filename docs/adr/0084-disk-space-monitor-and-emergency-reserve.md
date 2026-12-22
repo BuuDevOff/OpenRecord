@@ -1,6 +1,6 @@
 # ADR-0084: Disk space monitor and the emergency reserve file
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.4 and 8.5; ADR-0063 (disk space and the

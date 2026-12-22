@@ -1,6 +1,6 @@
 # ADR-0060: Graphics backend per platform
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1b (graphics backend), 2.1d.2b (scene

@@ -1,6 +1,6 @@
 # ADR-0153: Simple and Advanced modes over one audio routing
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1z (Simple and Advanced modes);

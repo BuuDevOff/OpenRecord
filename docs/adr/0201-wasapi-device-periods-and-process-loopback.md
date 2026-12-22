@@ -1,6 +1,6 @@
 # ADR-0201: WASAPI device periods and process loopback streams
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.10b (buffer size configuration) and 6.2c

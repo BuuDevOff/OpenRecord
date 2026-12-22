@@ -1,6 +1,6 @@
 # ADR-0209: Accessible names, and the screen reader walk
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3 (screen-reader support where the backend

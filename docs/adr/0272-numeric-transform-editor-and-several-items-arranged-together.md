@@ -1,6 +1,6 @@
 # ADR-0272: Numeric transform editor, and several items arranged together
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.4 (source inspector, transform handles, keyboard

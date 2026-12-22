@@ -1,6 +1,6 @@
 # ADR-0256: Plugins run in the app, after a permission prompt
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** ADR-0064 (plugin capabilities, lifecycle and isolation),

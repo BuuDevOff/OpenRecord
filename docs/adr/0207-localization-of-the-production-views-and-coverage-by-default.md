@@ -1,6 +1,6 @@
 # ADR-0207: Localization of the Production views and coverage by default
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3 (localization, English and French first) and

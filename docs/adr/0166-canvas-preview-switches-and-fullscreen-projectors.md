@@ -1,6 +1,6 @@
 # ADR-0166: Canvas preview switches and fullscreen projectors
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 5 (per-canvas preview enable/disable,

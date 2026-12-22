@@ -1,6 +1,6 @@
 # ADR-0241: The recycle bin refuses any delete for good
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** ADR-0228 (the recording library port and the recycle

@@ -1,6 +1,6 @@
 # ADR-0264: Classic MP4 and MOV recordings, finished in place
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5j and 7.8b. Code:

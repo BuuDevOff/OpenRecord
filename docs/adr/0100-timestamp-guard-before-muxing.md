@@ -1,6 +1,6 @@
 # ADR-0100: Timestamp guard before muxing
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.6 (bounded packet fan-out and timestamp

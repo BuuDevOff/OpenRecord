@@ -1,6 +1,6 @@
 # ADR-0179: Upload estimate before Go Live, and an optional stream relay
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.6 ("Implement local direct fan-out and

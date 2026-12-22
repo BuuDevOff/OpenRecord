@@ -1,6 +1,6 @@
 # ADR-0112: Graph validation and fading out removed nodes
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1x (real-time routing graph engine);

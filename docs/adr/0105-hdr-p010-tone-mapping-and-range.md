@@ -1,6 +1,6 @@
 # ADR-0105: P010, PQ and HLG, tone mapping to SDR, and full range
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.8b (HDR, P010, PQ/HLG, tone mapping, full

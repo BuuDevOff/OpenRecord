@@ -1,6 +1,6 @@
 # ADR-0130: Canvas set, shared captures and idle canvases
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 5 (independent PC-only, mobile-only,

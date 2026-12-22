@@ -1,6 +1,6 @@
 # ADR-0028: Program preview of the active scene
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1d.2b (scene compositor), 5.2 (sources), 5.4

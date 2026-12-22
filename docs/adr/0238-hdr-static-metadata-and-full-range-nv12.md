@@ -1,6 +1,6 @@
 # ADR-0238: HDR static metadata as data, and full-range NV12 canvases
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.8b (HDR, P010, PQ/HLG, tone mapping, full

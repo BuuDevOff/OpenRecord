@@ -1,6 +1,6 @@
 # ADR-0237: Media Foundation H.264 and HEVC encoder backends
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.1c.2 (H.264 and HEVC on other GPUs) and 7.2b

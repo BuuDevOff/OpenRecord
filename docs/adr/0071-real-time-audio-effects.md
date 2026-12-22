@@ -1,6 +1,6 @@
 # ADR-0071: Real-time audio effects
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.7 (EQ, compressor, limiter, gate, expander,

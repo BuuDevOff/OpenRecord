@@ -1,6 +1,6 @@
 # ADR-0230: The Instant Delay controller: its state, its mailbox and how it changes the delay
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.5a to 17.5e; ADR-0089 § 6 and § 7 (proposed),

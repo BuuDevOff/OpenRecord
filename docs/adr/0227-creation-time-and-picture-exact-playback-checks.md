@@ -1,6 +1,6 @@
 # ADR-0227: The creation time of written files, and picture-exact playback checks
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.8b (seeking, A/V sync, metadata and playback

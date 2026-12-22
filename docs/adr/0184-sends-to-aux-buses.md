@@ -1,6 +1,6 @@
 # ADR-0184: Sends to Aux buses, before and after the fader
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.6 (input/output buses, master bus, per-source

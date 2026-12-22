@@ -1,6 +1,6 @@
 # ADR-0214: Chat providers, moderation, sanitizing and rate limits
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10 (10.1 adapters and the read/write

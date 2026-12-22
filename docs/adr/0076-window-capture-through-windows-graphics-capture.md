@@ -1,6 +1,6 @@
 # ADR-0076: Window capture through Windows.Graphics.Capture
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.1b (window capture via WGC); ADR-0006 (capture

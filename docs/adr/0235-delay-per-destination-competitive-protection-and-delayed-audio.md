@@ -1,6 +1,6 @@
 # ADR-0235: A delay per destination, Competitive Protection and audio delayed with the video
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.8a, 17.8b, 17.8c and 17.9a; ADR-0089 § 8

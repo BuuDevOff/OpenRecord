@@ -1,6 +1,6 @@
 # ADR-0122: Screenshots, the recording library and remuxing to classic MP4
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.7 (replay save, screenshot, recording library

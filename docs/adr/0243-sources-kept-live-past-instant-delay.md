@@ -1,6 +1,6 @@
 # ADR-0243: Sources kept live past Instant Delay
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.9b (sources kept live), 17.9a (every source

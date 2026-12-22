@@ -1,6 +1,6 @@
 # ADR-0136: Separate output mixes and audio per destination
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1g (gain, mute, effects and routing per output

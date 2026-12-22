@@ -1,6 +1,6 @@
 # ADR-0087: Chat Global core model
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10 (unified Chat Global, provider title,

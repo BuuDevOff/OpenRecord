@@ -1,6 +1,6 @@
 # ADR-0051: One-copy packets, reused fragment buffers and asynchronous durability
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5e, 8.2c, 9.6b and 13.2b (follow-ups of

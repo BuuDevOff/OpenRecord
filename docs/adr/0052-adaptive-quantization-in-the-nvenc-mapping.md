@@ -1,6 +1,6 @@
 # ADR-0052: Adaptive quantization and lookahead in the NVENC mapping
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.3; ADR-0018 (NVENC hardware encoding, whose

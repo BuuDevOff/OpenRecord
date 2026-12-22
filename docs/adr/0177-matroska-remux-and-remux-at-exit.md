@@ -1,6 +1,6 @@
 # ADR-0177: Remuxing Matroska and WebM recordings, and the remux at exit
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5j and 8.7. Code:

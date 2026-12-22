@@ -1,6 +1,6 @@
 # ADR-0266: The adaptive resource policy and idle release in the app
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 13, "Implement bounded pools, texture

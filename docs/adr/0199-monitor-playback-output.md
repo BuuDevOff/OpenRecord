@@ -1,6 +1,6 @@
 # ADR-0199: The monitor playback output
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1i (separate monitoring), 6.5 (per-strip

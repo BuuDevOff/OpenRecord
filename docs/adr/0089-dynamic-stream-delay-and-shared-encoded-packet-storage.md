@@ -1,6 +1,6 @@
 # ADR-0089: Dynamic stream delay and shared encoded packet storage
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 17 (Instant Delay Engine), 8.3 (replay

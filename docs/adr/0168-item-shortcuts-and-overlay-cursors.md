@@ -1,6 +1,6 @@
 # ADR-0168: Item shortcuts in the item menu, and the overlay's cursors
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.4 (source inspector, snapping, guides, safe

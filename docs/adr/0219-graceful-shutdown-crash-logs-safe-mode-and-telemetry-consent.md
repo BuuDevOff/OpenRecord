@@ -1,6 +1,6 @@
 # ADR-0219: Graceful shutdown, redacted crash logs, safe mode and the telemetry consent
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.4 (graceful shutdown, crash logs with

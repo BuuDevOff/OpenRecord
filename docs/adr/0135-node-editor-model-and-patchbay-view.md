@@ -1,6 +1,6 @@
 # ADR-0135: Node editor model in the domain, patchbay view in GPUI
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1y (native GPUI node editor);

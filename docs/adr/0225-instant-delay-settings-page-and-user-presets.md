@@ -1,6 +1,6 @@
 # ADR-0225: The Instant Delay settings page, its saved settings and the user presets
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.10b, 17.10c and 17.10e; ADR-0089 (the

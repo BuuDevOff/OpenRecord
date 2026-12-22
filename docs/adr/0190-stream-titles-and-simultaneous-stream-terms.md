@@ -1,6 +1,6 @@
 # ADR-0190: Stream titles per destination, and platform terms on simultaneous streams
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 9 ("Implement provider

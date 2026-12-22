@@ -1,6 +1,6 @@
 # ADR-0261: A free-space watch for each output written beside a recording
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.4b and the section 8 item "On low space, stop

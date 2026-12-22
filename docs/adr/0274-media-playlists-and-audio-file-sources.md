@@ -1,6 +1,6 @@
 # ADR-0274: Media playlists and audio file sources
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 5, the "Implement sources" list (media

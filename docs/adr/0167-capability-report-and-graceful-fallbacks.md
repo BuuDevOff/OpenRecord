@@ -1,6 +1,6 @@
 # ADR-0167: Capability report and graceful fallbacks
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3.2 (capability detection and graceful fallback

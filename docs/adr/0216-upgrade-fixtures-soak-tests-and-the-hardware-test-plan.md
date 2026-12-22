@@ -1,6 +1,6 @@
 # ADR-0216: Upgrade fixtures, soak and leak tests, and the hardware test plan
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 14, "Add GPU/audio hardware test plan;

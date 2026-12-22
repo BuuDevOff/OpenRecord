@@ -1,6 +1,6 @@
 # ADR-0041: The Production workspace layout and its persistence
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.4, 11.5, 11.8 and 11.10; ADR-0002 (hexagonal

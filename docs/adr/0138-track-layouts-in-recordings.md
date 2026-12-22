@@ -1,6 +1,6 @@
 # ADR-0138: Track layouts in recordings
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1f (mono, stereo and multichannel configuration

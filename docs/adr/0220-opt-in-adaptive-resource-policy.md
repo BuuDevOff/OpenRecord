@@ -1,6 +1,6 @@
 # ADR-0220: An opt-in adaptive resource policy that never lowers a recording without leave
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 13, "Implement opt-in adaptive resource

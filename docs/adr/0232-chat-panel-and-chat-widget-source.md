@@ -1,6 +1,6 @@
 # ADR-0232: The chat panel, and the chat widget as a scene source
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10 (10.2 display side, 10.3 title and

@@ -1,6 +1,6 @@
 # ADR-0194: The Program view of studio mode, its shared captures and its stingers
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7a (studio mode: a Program view beside the

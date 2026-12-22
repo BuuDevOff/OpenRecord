@@ -1,6 +1,6 @@
 # ADR-0240: Render latency producers, frames lost by stage and the Stats panel
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13.1e and 13.1e.3; ADR-0002 (layers),

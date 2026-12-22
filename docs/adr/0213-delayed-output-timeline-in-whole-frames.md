@@ -1,6 +1,6 @@
 # ADR-0213: The delayed output timeline in whole frames, and audio at splices
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.4a (output timeline per cursor), 17.4b

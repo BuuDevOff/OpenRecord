@@ -1,6 +1,6 @@
 # ADR-0016: Virtual camera through the OS camera frameworks and a shared frame ring
 
-- **Status:** proposed (the Windows path has not yet run under Frame
+- **Status:** accepted (2026-12-22, by the owner; the Windows path has not yet run under Frame
   Server; see "Not verified")
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff

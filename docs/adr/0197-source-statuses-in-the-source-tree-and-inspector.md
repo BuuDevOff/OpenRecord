@@ -1,6 +1,6 @@
 # ADR-0197: Source statuses in the source tree and the inspector
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.4 (camera hotplug and reconnect), 4.5b (source

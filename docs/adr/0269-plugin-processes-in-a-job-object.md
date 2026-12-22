@@ -1,6 +1,6 @@
 # ADR-0269: Plugin processes in a job object, with their limits and only their pipes
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 12.3 (resource quotas, crash containment), 12.6

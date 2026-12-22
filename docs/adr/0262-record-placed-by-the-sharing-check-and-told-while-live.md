@@ -1,6 +1,6 @@
 # ADR-0262: Record placed by the sharing check, and told which while live
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.6c (Record and Go Live on one capture and one

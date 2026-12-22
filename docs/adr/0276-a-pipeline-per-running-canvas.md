@@ -1,6 +1,6 @@
 # ADR-0276: A program pipeline per running canvas
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.5, 5.6, 5.8 and 9.4b; ADR-0061 (the program

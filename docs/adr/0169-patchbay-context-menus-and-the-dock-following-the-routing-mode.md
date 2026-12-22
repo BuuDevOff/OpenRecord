@@ -1,6 +1,6 @@
 # ADR-0169: Patchbay context menus, and the dock following the routing mode
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1y (native GPUI node editor) and 6.1z (Simple

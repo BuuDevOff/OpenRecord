@@ -1,6 +1,6 @@
 # ADR-0292: Settings says what the wiring does, and offers nothing it ignores
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.7; ADR-0090 (Record and Go Live on one

@@ -1,6 +1,6 @@
 # ADR-0281: The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 15; ADR-0221 (the harness), ADR-0015

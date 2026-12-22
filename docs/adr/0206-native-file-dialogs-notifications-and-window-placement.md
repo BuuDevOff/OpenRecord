@@ -1,6 +1,6 @@
 # ADR-0206: Native file dialogs, notifications, clipboard and window placement
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3.3 (native file dialogs, clipboard,

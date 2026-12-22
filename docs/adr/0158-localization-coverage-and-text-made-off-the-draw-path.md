@@ -1,6 +1,6 @@
 # ADR-0158: Localization coverage and text made off the draw path
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3 (localization, English and French first);

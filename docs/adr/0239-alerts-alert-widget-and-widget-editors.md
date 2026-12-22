@@ -1,6 +1,6 @@
 # ADR-0239: Alerts, the alert widget, and the editors of the chat and alert widgets
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10 (10.5 the widget editor, 10.6 alert

@@ -1,6 +1,6 @@
 # ADR-0030: Program preview drawn on the GPU
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7a (this decision), 4.6b (GPU texture

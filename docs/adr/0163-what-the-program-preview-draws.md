@@ -1,6 +1,6 @@
 # ADR-0163: What the program preview draws: effects, text and the Program's stinger
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7 (blend and filtering in the previews), 5.7a

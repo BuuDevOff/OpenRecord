@@ -1,6 +1,6 @@
 # ADR-0132: Live pacing counters, protected content and capture consent
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.9 (frame pacing, dropped-frame accounting) and

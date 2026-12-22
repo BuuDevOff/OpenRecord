@@ -1,6 +1,6 @@
 # ADR-0095: Preview quality, and why the interface scale follows the system
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.8 (display settings) and 11.2c; ADR-0028

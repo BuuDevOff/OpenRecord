@@ -1,6 +1,6 @@
 # ADR-0111: Limiter entry ceiling and the suppressor's first noise floor
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.7 (EQ, compressor, limiter, gate, noise

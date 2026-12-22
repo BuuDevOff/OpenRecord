@@ -1,6 +1,6 @@
 # ADR-0040: Headless UI tests on GPUI's test platform
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.3b.1 and 11.10a; ADR-0001 (GPUI), ADR-0002

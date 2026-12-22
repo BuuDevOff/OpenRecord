@@ -1,6 +1,6 @@
 # ADR-0271: Camera and capture card capture sessions
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.4 (cameras and capture cards: capture,

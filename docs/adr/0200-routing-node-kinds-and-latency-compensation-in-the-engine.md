@@ -1,6 +1,6 @@
 # ADR-0200: Routing node kinds, and latency compensation run by the engine
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1x (real-time routing graph engine, the node

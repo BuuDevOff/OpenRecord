@@ -1,6 +1,6 @@
 # ADR-0031: Recovery at startup and the recovery report
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.6d (this ADR) and 8.6e; ADR-0002 (hexagonal

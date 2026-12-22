@@ -1,6 +1,6 @@
 # ADR-0164: Video device source settings and polled hotplug
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.4 (camera and capture card enumeration,

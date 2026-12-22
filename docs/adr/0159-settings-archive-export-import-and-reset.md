@@ -1,6 +1,6 @@
 # ADR-0159: Settings archive: export, import and reset
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 3.4 (versioned settings, atomic writes,

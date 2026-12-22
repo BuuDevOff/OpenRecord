@@ -1,6 +1,6 @@
 # ADR-0097: Check encoder settings by name and map them to rav1e
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.3 (bitrate control, quality presets,

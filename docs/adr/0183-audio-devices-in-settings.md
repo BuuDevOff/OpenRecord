@@ -1,6 +1,6 @@
 # ADR-0183: Audio devices in Settings
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.10b (buffer size configuration, monitoring

@@ -1,6 +1,6 @@
 # ADR-0146: Guard the stream's timestamps and report the live stream's health
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.6 (timestamp validation), 9.7 (isolate slow or

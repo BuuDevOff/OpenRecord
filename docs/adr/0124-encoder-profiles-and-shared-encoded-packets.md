@@ -1,6 +1,6 @@
 # ADR-0124: Encoder profiles and shared encoded packets
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.6 (independent recording and stream encoder

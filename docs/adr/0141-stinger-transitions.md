@@ -1,6 +1,6 @@
 # ADR-0141: Stinger transitions
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7b (transitions for studio mode and scene

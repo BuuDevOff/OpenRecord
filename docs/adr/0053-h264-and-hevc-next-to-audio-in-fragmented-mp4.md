@@ -1,6 +1,6 @@
 # ADR-0053: H.264 and HEVC next to audio in fragmented MP4
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5b and 7.5f; ADR-0010 (fragmented MP4),

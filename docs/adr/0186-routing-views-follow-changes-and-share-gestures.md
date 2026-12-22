@@ -1,6 +1,6 @@
 # ADR-0186: Routing views follow each other's changes and share gesture numbers
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1a (the routing matrix), 6.1y (the patchbay),

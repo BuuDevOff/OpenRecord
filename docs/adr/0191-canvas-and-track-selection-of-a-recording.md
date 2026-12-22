@@ -1,6 +1,6 @@
 # ADR-0191: Which canvases and audio tracks a recording records
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.1f; builds on

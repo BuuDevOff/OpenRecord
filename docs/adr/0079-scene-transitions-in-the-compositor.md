@@ -1,6 +1,6 @@
 # ADR-0079: Scene transitions in the compositor
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7a (studio mode), 5.7b (transitions); ADR-0017

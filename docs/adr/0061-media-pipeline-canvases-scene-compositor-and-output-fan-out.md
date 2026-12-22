@@ -1,6 +1,6 @@
 # ADR-0061: Media pipeline: canvases, scene compositor and output fan-out
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1d.2b (GPU scene compositor and fan-out to

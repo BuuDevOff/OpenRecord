@@ -1,6 +1,6 @@
 # ADR-0113: Monitor buffers, path latency and feedback prevention
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.10b (buffer size configuration, monitoring

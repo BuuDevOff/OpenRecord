@@ -1,6 +1,6 @@
 # ADR-0195: Fades and wipes in the program preview
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7a (the program preview reading the tracks) and

@@ -1,6 +1,6 @@
 # ADR-0215: The plugin host interface, a versioned protocol on standard input and output
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 12.1 (manifest, capability model, stable host

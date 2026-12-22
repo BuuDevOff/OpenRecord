@@ -1,6 +1,6 @@
 # ADR-0156: Third-party audio plugins out of process, and latency compensation
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 6, "Evaluate VST3 and CLAP hosting,

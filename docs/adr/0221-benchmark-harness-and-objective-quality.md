@@ -1,6 +1,6 @@
 # ADR-0221: The benchmark harness, and PSNR and SSIM over decoded frames
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 15 (benchmarks and acceptance);

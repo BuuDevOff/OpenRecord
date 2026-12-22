@@ -1,6 +1,6 @@
 # ADR-0182: Colours on every node, and track labels edited from the mixer and the matrix
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1d (track names, order, colours and

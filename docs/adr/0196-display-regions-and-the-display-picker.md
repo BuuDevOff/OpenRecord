@@ -1,6 +1,6 @@
 # ADR-0196: Display regions and the display picker
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.5 (cursor capture, region cropping,

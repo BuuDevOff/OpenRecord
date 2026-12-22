@@ -1,6 +1,6 @@
 # ADR-0157: High-contrast palette following the system
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.2c (follow the system high-contrast setting),

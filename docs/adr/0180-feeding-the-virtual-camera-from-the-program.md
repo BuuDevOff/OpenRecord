@@ -1,6 +1,6 @@
 # ADR-0180: Feeding the virtual camera from the program
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.9g ("Feed the virtual camera from the program

@@ -1,6 +1,6 @@
 # ADR-0126: Dismissing unrecoverable recordings, and a repair of the confirmed part only
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.6g; ADR-0013 (the recovery journal), ADR-0025

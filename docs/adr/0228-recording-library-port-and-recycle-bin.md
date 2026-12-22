@@ -1,6 +1,6 @@
 # ADR-0228: The recording library port, its adapter and the recycle bin
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.6c.2b (the `RecordingLibrary` port), 2.6d

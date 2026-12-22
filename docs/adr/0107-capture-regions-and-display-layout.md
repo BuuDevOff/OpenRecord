@@ -1,6 +1,6 @@
 # ADR-0107: Capture regions and display layout
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-21
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.5 (cursor, region cropping, multi-monitor

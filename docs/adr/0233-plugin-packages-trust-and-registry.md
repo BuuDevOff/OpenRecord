@@ -1,6 +1,6 @@
 # ADR-0233: Plugin packages as signed folders, the trust store and the registry index
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 12.4 (signed packages, hashes, trusted registry,

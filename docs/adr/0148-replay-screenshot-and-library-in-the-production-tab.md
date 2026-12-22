@@ -1,6 +1,6 @@
 # ADR-0148: Replay, Screenshot and the recordings library in the Production tab
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.7 (replay save, screenshot, recording library

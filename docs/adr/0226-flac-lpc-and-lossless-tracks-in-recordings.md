@@ -1,6 +1,6 @@
 # ADR-0226: LPC in the FLAC encoder, and FLAC and PCM tracks in recordings
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.4b and 7.5i. Builds on

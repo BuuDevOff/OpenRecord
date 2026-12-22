@@ -1,6 +1,6 @@
 # ADR-0072: Go Live on the program shared with the recording
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.4a (stream service), 9.5a (Production

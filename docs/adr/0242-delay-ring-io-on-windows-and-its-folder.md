@@ -1,6 +1,6 @@
 # ADR-0242: Delay ring I/O on Windows, chosen by benchmark, and the ring's folder
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.3b (Windows I/O chosen by benchmark) and

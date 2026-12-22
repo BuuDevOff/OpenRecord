@@ -1,6 +1,6 @@
 # ADR-0176: File splitting on the program pipeline, its names and its setting
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.1f; builds on

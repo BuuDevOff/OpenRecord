@@ -1,6 +1,6 @@
 # ADR-0234: One destination stopped and started while live
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 9 ("independent destination activation,

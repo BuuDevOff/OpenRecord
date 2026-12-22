@@ -1,6 +1,6 @@
 # ADR-0032: Keeping the blur through maximize and restore
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-22, by the owner)
 - **Date:** 2026-12-13
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.2 (themes, opacity and blur); ADR-0002
