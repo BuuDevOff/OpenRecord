@@ -266,7 +266,7 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
                 |services| services.live.status(),
             );
             let mut page = output_page(&recorder(), &live, language);
-            if services.is_some_and(|services| services.output_encoder.is_some()) {
+            if services.is_some_and(|services| services.output_encoder.output_encoder().is_some()) {
                 encoder_named(&mut page, language);
             }
             page

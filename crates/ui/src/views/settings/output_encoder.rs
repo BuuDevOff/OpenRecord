@@ -779,7 +779,7 @@ fn preferences(cx: &App) -> Option<Arc<dyn PreferencesStore>> {
 /// The encoder the section sets, if the composition root named one.
 fn output_encoder(cx: &App) -> Option<OutputEncoder> {
     cx.try_global::<UiServices>()
-        .and_then(|services| services.output_encoder.clone())
+        .and_then(|services| services.output_encoder.output_encoder())
 }
 
 #[cfg(test)]
@@ -974,7 +974,7 @@ mod tests {
                 RateControlModeKind::Cq,
                 RateControlModeKind::Cqp,
             ] {
-                assert!(!text(rate_label(kind), language).is_empty());
+                assert_ne!(text(rate_label(kind), language), "");
             }
             let presets: Vec<&str> = PRESETS
                 .iter()
@@ -1022,5 +1022,36 @@ mod tests {
             assert!(!page.later.contains(&later));
             assert!(!page.now.is_empty(), "the setup line stays");
         }
+    }
+
+    /// The section asks the services' source at each use, so an encoder
+    /// the composition root learns once its probe ends shows without a
+    /// restart (ADR-0263).
+    #[test]
+    fn the_section_names_the_encoder_once_its_source_knows_it() {
+        use std::sync::Mutex;
+
+        use gpui::TestAppContext;
+        use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+
+        struct Later(Mutex<Option<OutputEncoder>>);
+
+        impl OutputEncoderSource for Later {
+            fn output_encoder(&self) -> Option<OutputEncoder> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+
+        let later = Arc::new(Later(Mutex::new(None)));
+        let mut services = UiServices::in_memory();
+        services.output_encoder = Arc::clone(&later) as _;
+        let mut app = TestAppContext::single();
+        app.set_global(services);
+        app.read(|cx| assert!(output_encoder(cx).is_none(), "not probed yet"));
+        *later.0.lock().unwrap() = Some(test_encoder(false));
+        app.read(|cx| {
+            let named = output_encoder(cx).expect("named once known");
+            assert_eq!(named.controls.descriptor.display_name, "Test encoder");
+        });
     }
 }

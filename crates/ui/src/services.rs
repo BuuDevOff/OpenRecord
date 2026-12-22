@@ -58,7 +58,9 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::chat::ChatService;
 use openrecord_application::services::destinations::DestinationService;
-use openrecord_application::services::encoder_settings::output::OutputEncoder;
+use openrecord_application::services::encoder_settings::output_plan::{
+    NoOutputEncoder, OutputEncoderSource,
+};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
@@ -480,10 +482,12 @@ pub struct UiServices {
     /// The alerts of the alert widgets (ADR-0239): the views queue test
     /// alerts there, and whoever draws the canvas reads the alert shown.
     pub alerts: Arc<AlertService>,
-    /// The video encoder Settings > Output sets (ADR-0245): what the
-    /// encoder the recorder and Go Live open offers, at the frame rate it
-    /// is fed. `None`: the page says the build does not name it.
-    pub output_encoder: Option<OutputEncoder>,
+    /// The video encoder Settings > Output sets (ADR-0245, ADR-0263):
+    /// what the encoder the recorder and Go Live open offers, at the
+    /// frame rate it is fed, once it is known. While it names none the
+    /// page says the build does not name it; the in-memory services name
+    /// none.
+    pub output_encoder: Arc<dyn OutputEncoderSource>,
     /// The export, import and reset of the settings, for the Settings
     /// backup section of Settings > Advanced (ADR-0159), such as
     /// `openrecord_storage::FsSettingsArchive` over the settings folder.
@@ -563,7 +567,7 @@ impl UiServices {
             chat_providers: Vec::new(),
             local_clock: Arc::new(UnknownLocalClock),
             alerts: Arc::new(AlertService::new()),
-            output_encoder: None,
+            output_encoder: Arc::new(NoOutputEncoder),
             settings_archive: Arc::new(UnavailableSettingsArchive),
         }
     }
