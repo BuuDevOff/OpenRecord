@@ -1,13 +1,19 @@
 //! The recording library (`TASK.md` 8.7) on real recordings written to a
 //! temporary folder, read through the real scanner: duration, size,
 //! container and tracks of each file, and which files it leaves out. The
-//! folder is checked to be unchanged by the listing.
+//! folder is checked to be unchanged by the listing. A recording of the
+//! single-track writer is remuxed to a classic MP4 next to it.
 
 mod support;
 
 use std::fs;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
+
+use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::ports::remux::Remuxer;
+use openrecord_muxing::FileRemuxer;
 
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recovery::UnrecoverableReason;
@@ -143,4 +149,62 @@ fn recordings_in_subfolders_are_listed_and_a_missing_folder_is_an_error() {
     assert!(error
         .to_string()
         .starts_with("The recordings could not be listed"));
+}
+
+#[test]
+fn a_video_only_recording_remuxes_and_the_copy_stays_out_of_the_library() {
+    let dir = fresh_dir("library-remux");
+    // 90 frames at 30 fps, a keyframe every 15: the single-track writer.
+    let recording = record("clip.mp4", 90, 15, End::Finalized);
+    recording.write(&dir, "clip.mp4");
+    let source = dir.join("clip.mp4");
+
+    let plan = FileRemuxer
+        .plan(&source, Container::Mp4)
+        .expect("a finished single-track recording remuxes");
+    assert_eq!((plan.tracks, plan.samples), (1, 90));
+    assert_eq!(plan.duration, Duration::from_secs(3));
+    let (_keep, cancel) = cancellation_pair();
+    let done = FileRemuxer.remux(&plan, &cancel).unwrap();
+    assert_eq!(done.output, dir.join("clip.remuxed.mp4"));
+    assert_eq!(fs::metadata(&done.output).unwrap().len(), plan.output_len);
+    assert_eq!(fs::read(&source).unwrap(), recording.media);
+
+    // The classic copy has no journal and no fragments: the scanner does
+    // not take it for a recording, so the library lists the original
+    // only.
+    let listed = library().list(&dir, &[]).unwrap();
+    let names: Vec<_> = listed
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(names, ["clip.mp4"]);
+
+    let present = Command::new("ffprobe")
+        .arg("-version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !present {
+        println!("SKIPPED: ffprobe is not on the PATH");
+        return;
+    }
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_packets",
+            "-show_entries",
+            "stream=codec_type,nb_read_packets:format=format_name",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&done.output)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    println!("ffprobe: {}", text.trim());
+    assert!(text.contains("video,90"), "{text}");
+    assert!(text.contains("mp4"), "{text}");
 }
