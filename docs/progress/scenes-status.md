@@ -79,7 +79,7 @@ Every ADR named here is Proposed.
 | 5.4 snapping, guides, transform handles (5.4b) | 1 | |
 | 5.4 safe areas, rotation knob, item keys, source statuses | 2 | a look on screen |
 | 5.4 context menus and shortcuts (5.4a) | 1 | |
-| 5.4 numeric transform editor, moving several items | 4 | not started |
+| 5.4 numeric transform editor, moving several items | 2 | a look on screen; no per-item scale filter (ADR-0272) |
 | 5.4a | 1 | |
 | 5.4b | 1 | |
 | 5.5 canvas modes and aspect presets | 4 | one program canvas only: a Mobile canvas is refused by Record |
@@ -316,10 +316,23 @@ How each is opened is in
   `the_menu_keys_open_the_menu_of_the_selected_item_or_of_the_canvas`.
 - The modifier shortcuts are unit-tested, not pressed in the app.
 
-### Numeric transform editor, moving several items (list 4)
+### Numeric transform editor, moving several items (list 2)
 
-- Not started: the inspector has no position, size or rotation fields,
-  and a drag moves the one item pressed.
+- Evidence (cross-section round 10, run on a `git archive` copy):
+  `services::scene::tests::transforms` (4: one batch edit per step,
+  a 40-move gesture as one entry, refusals that change nothing),
+  `views::production::arrange::many_tests` (6),
+  `views::production::stage::herding_tests` (3) and the updated
+  `arrange_tests`, `views::production::transform::model_tests` (6) and
+  `tests` (10, through the headless Production window: Ctrl+E and the
+  item menu's "Edit transform…", typing, Tab, Enter, held arrow keys,
+  Escape, the undo keys, several items, alignment, bounds, align and
+  Reset presses, French decimal commas, the editor closed with no fields
+  made at startup); ADR-0272 (`c41b3f51`, `db822ade`, `7374fdff`).
+- Gap (code): no per-item scale filter; the scene model and the
+  compositors have none (ADR-0272, decision 6). Handles still resize one
+  item; several are resized from the editor's extent fields.
+- Gap (look): the editor seen in the app at 100 and 150 %.
 
 ## 5.5 Canvas modes (list 4)
 
@@ -455,7 +468,7 @@ snapping, guides and handles (5.4b), 5.4 context menus and shortcuts
   and the sound. 5.2 audio file: a screen that adds one. 5.2 chat and
   alerts: drawn through the scene inputs. 5.2 media playlist: not started. 5.2 plugin source:
   section 12.
-- 5.4 numeric transform editor and moving several items.
+- 5.4 per-item scale filter (ADR-0272, decision 6).
 - 5.5 and 5.8: more than one program canvas on the running pipeline.
 - 5.6: the canvas plan on the pipeline, destinations per canvas (9.4b),
   cameras that cannot open twice.
