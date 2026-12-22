@@ -305,8 +305,12 @@ pub(crate) fn is_connected(id: &str, cx: &App) -> bool {
         .any(|display| display.uuid().is_ok_and(|uuid| uuid.to_string() == id))
 }
 
-/// Where `window` is now, as it is kept; `None` for bounds no store keeps.
+/// Where `window` is now, as it is kept; `None` for bounds no store keeps
+/// and for a window on no display, such as a minimized one.
 pub(crate) fn placement_now(window: &Window, cx: &App) -> Option<WindowPlacement> {
+    if !on_a_display(window, cx) {
+        return None;
+    }
     let bounds = match window.window_bounds() {
         WindowBounds::Windowed(bounds)
         | WindowBounds::Maximized(bounds)
@@ -317,6 +321,16 @@ pub(crate) fn placement_now(window: &Window, cx: &App) -> Option<WindowPlacement
         .and_then(|display| display.uuid().ok())
         .map(|uuid| uuid.to_string());
     placement_of(rect(bounds), window.is_maximized(), display)
+}
+
+/// Whether any of `window` lies on a display. A minimized window does not
+/// on Windows, which moves it far off the desktop and no longer calls it
+/// maximized: it must come back as it was before.
+fn on_a_display(window: &Window, cx: &App) -> bool {
+    let at = rect(window.bounds());
+    cx.displays()
+        .iter()
+        .any(|display| rect(display.bounds()).overlap(at) > 0.0)
 }
 
 /// The window's placement as last noted, and its delayed save. Held by

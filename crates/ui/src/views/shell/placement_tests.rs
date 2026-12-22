@@ -8,7 +8,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{px, size, Entity, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    point, px, size, AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, Window,
+    WindowBounds, WindowOptions,
+};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::{PreferencesStore, WindowPlacement};
 
@@ -335,4 +338,46 @@ fn a_move_not_saved_yet_is_saved_when_the_app_quits_or_the_window_closes() {
     cx.run_until_parked();
     let saved = store.window_placement().unwrap().expect("saved on close");
     assert_eq!((saved.width, saved.height), (1000, 650));
+}
+
+#[test]
+fn a_maximized_window_closed_while_minimized_comes_back_maximized() {
+    let kept = WindowPlacement {
+        maximized: true,
+        ..saved(100, 80, 1300, 800, None)
+    };
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    store.save_window_placement(&kept).unwrap();
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        preferences: Arc::clone(&store) as Arc<dyn PreferencesStore>,
+        ..UiServices::in_memory()
+    });
+    // Where Windows moves a minimized window, which it no longer calls
+    // maximized.
+    let parked = Bounds::new(
+        point(px(-32_000.0), px(-32_000.0)),
+        size(px(1440.0), px(900.0)),
+    );
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(parked)),
+        ..WindowOptions::default()
+    };
+    app.update(|cx| {
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| Shell::new(ThemeSettings::default(), window, cx))
+        })
+        .detach();
+    });
+    app.run_until_parked();
+    let window = app.update(|cx| cx.windows()[0]);
+    let mut cx = VisualTestContext::from_window(window, &app);
+    // The system tells the window it moved.
+    cx.simulate_resize(size(px(1441.0), px(900.0)));
+    frame(&mut cx);
+    cx.executor()
+        .advance_clock(SAVE_DELAY + Duration::from_millis(100));
+    frame(&mut cx);
+    cx.quit();
+    assert_eq!(store.window_placement().unwrap(), Some(kept));
 }
