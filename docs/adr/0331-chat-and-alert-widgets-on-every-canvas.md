@@ -62,7 +62,17 @@ number of canvases show the widget.
    recording or a stream shows it, in English and French. Holding test
    alerts back from the outputs was left out: the user would then test
    something the audience does not get.
-6. **Without them a canvas says so.** A canvas made without the services
+6. **Only what is drawn takes alerts.** A test alert is refused, and the
+   menu says why, while nothing draws its widget; the alerts of a widget
+   go with its last drawer. Otherwise they would wait there and come on
+   air with the scene, long after they happened.
+7. **An edit in the Preview stays off the Program.** In studio mode the
+   Program draws the widget of the last Transition (ADR-0273). Each
+   drawer therefore has settings of its own: they say which alerts it
+   shows, whether with the viewer's message, and how they move. The
+   queue, and so its pace (how long an alert stays, the gap, the rate),
+   is one for all: a new pace applies on air at once.
+8. **Without them a canvas says so.** A canvas made without the services
    (tests, another composition) keeps reporting the widget as not drawn,
    with the reason.
 

@@ -212,6 +212,16 @@ fn each_alert_widget_entry_changes_one_setting_as_one_undo_step() {
 #[test]
 fn a_test_alert_reaches_the_widget_tested_only() {
     let mut rig = Rig::new();
+    // Nothing draws the widget: the user is told, and nothing waits to
+    // come on air with its scene later.
+    rig.run(Command::TestAlert(rig.alert, AlertKindTag::Raid));
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("Nothing shows this widget now. Show it in the preview, then test it.")
+    );
+    assert_eq!(rig.alerts.backlog(rig.alert), Some((0, 0)));
+
+    let _drawn = rig.alerts.watch(rig.alert, &AlertWidget::default());
     rig.run(Command::TestAlert(rig.alert, AlertKindTag::Raid));
     assert_eq!(
         rig.notice().as_deref(),

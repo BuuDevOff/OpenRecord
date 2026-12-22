@@ -628,6 +628,7 @@ impl ScenesRail {
             Ok(()) => Key::AlertTestQueued,
             Err(TestAlertRefused::QueueFull) => Key::AlertTestQueueFull,
             Err(TestAlertRefused::NoWidget) => Key::AlertTestNoWidget,
+            Err(TestAlertRefused::NotDrawn) => Key::AlertTestNotDrawn,
         };
         self.pane = Pane::Sources;
         self.notice = Some((Pane::Sources, say(key).into()));

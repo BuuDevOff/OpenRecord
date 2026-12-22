@@ -3476,6 +3476,7 @@ keys! {
     AlertTestQueued = "production.alert.test_queued",
     AlertTestQueueFull = "production.alert.test_queue_full",
     AlertTestNoWidget = "production.alert.test_no_widget",
+    AlertTestNotDrawn = "production.alert.test_not_drawn",
     AlertPhraseFollow = "production.alert.phrase_follow",
     AlertPhraseFollows = "production.alert.phrase_follows",
     AlertPhraseSubscription = "production.alert.phrase_subscription",

@@ -66,7 +66,11 @@ fn a_test_alert_reaches_only_the_widget_tested() {
     let mut no_follows = widget();
     no_follows.kinds.clear();
     no_follows.platforms.insert(PlatformId::new("youtube"));
-    service.set_widgets([(LEFT, no_follows), (RIGHT, widget())]);
+    service.set_widgets([(LEFT, no_follows.clone()), (RIGHT, widget())]);
+    let _drawn = [
+        service.watch(LEFT, &no_follows),
+        service.watch(RIGHT, &widget()),
+    ];
     service
         .test(
             LEFT,
@@ -94,7 +98,7 @@ fn a_test_alert_reaches_only_the_widget_tested() {
 #[test]
 fn test_alerts_are_refused_when_the_queue_is_full() {
     let service = Arc::new(AlertService::new());
-    service.set_widgets([(LEFT, widget())]);
+    let _drawn = service.watch(LEFT, &widget());
     let mut refused = None;
     for _ in 0..=openrecord_domain::alert::MAX_PENDING_ALERTS {
         if let Err(why) = service.test(
@@ -293,6 +297,34 @@ fn only_a_widget_being_drawn_takes_a_platforms_alert() {
     drop(canvas);
     assert_eq!(service.backlog(LEFT), None);
     assert_eq!(service.receive(&follow("late")), 0);
+}
+
+fn test_raid(service: &AlertService) -> Result<(), TestAlertRefused> {
+    service.test(
+        LEFT,
+        AlertKindTag::Raid,
+        twitch(),
+        UnixMillis::from_millis(0),
+    )
+}
+
+/// The menu lists every widget of the scenes, drawn or not: the scene of
+/// one must not come on air with alerts from long before.
+#[test]
+fn a_widget_comes_back_with_no_alert_from_before() {
+    let service = Arc::new(AlertService::new());
+    service.set_widgets([(LEFT, widget())]);
+    assert_eq!(test_raid(&service), Err(TestAlertRefused::NotDrawn));
+    let drawn = service.watch(LEFT, &widget());
+    assert_eq!(drawn.shown(secs(0)), None);
+    test_raid(&service).unwrap();
+    service.receive(&follow("ada"));
+    assert!(drawn.shown(secs(1)).is_some());
+    drop(drawn);
+    let back = service.watch(LEFT, &widget());
+    assert_eq!(service.backlog(LEFT), Some((0, 0)));
+    assert_eq!(back.shown(secs(2)), None);
+    assert_eq!(back.shown(secs(600)), None);
 }
 
 /// In studio mode the Program keeps the widget of the last Transition

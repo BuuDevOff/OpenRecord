@@ -90,6 +90,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AlertTestNoWidget,
         "This alert widget is not in the scenes.",
     ),
+    (
+        Key::AlertTestNotDrawn,
+        "Nothing shows this widget now. Show it in the preview, then test it.",
+    ),
     // The sentences drawn on the canvas.
     (Key::AlertPhraseFollow, "{name} followed"),
     (

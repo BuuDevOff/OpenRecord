@@ -7,9 +7,9 @@
 //! tests, whatever its filters, and nowhere else: the service has no way
 //! out to a platform, and a test alert names no viewer.
 //!
-//! A platform's alert is queued only for a widget someone draws
-//! ([`AlertService::watch`]): a widget of a scene off the air takes none,
-//! so that its scene does not come on with alerts long gone.
+//! An alert, a test alert included, is queued only for a widget someone
+//! draws ([`AlertService::watch`]), and the ones it holds go with its last
+//! drawer: a scene does not come on with alerts long gone.
 //!
 //! In studio mode the Program draws a widget as it was at the last
 //! Transition while the Preview draws the edited one (ADR-0273): each
@@ -119,6 +119,9 @@ impl Default for AlertService {
 pub enum TestAlertRefused {
     /// No alert widget has this source identifier.
     NoWidget,
+    /// Nothing draws the widget now: its scene is not shown, or its item
+    /// is hidden.
+    NotDrawn,
     /// The widget's queue is full of alerts waiting.
     QueueFull,
 }
@@ -127,6 +130,7 @@ impl fmt::Display for TestAlertRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NoWidget => "This alert widget is not in the scenes.",
+            Self::NotDrawn => "Nothing draws this alert widget now.",
             Self::QueueFull => "Too many alerts are waiting to be shown.",
         })
     }
@@ -202,7 +206,7 @@ impl AlertService {
     }
 
     /// Draw the widget `source`, with these settings, until the watch is
-    /// dropped: the platforms' alerts are queued for it meanwhile. Several may draw one
+    /// dropped: alerts are queued for it meanwhile. Several may draw one
     /// widget at once (the preview, each canvas), and they show the same
     /// alert, each as its own settings say.
     #[must_use]
@@ -225,16 +229,23 @@ impl AlertService {
         }
     }
 
-    /// The watch `drawer` of `source` ended.
+    /// The watch `drawer` of `source` ended. The alerts of a widget nothing
+    /// draws any more are forgotten.
     fn unwatch(&self, source: SourceId, drawer: u64) {
         let mut state = self.lock();
         let Some(lane) = state.lanes.get_mut(&source) else {
             return;
         };
         lane.drawers.remove(&drawer);
-        if lane.drawers.is_empty() && !lane.listed {
+        if !lane.drawers.is_empty() {
+            return;
+        }
+        if lane.listed {
+            lane.queue.clear();
+        } else {
             state.lanes.remove(&source);
         }
+        state.revision = state.revision.wrapping_add(1);
     }
 
     /// The sentences the widgets draw, in the user's language.
@@ -297,7 +308,8 @@ impl AlertService {
     ///
     /// # Errors
     ///
-    /// No widget has that identifier, or its queue is full.
+    /// No widget has that identifier, nothing draws it now, or its queue
+    /// is full.
     pub fn test(
         &self,
         source: SourceId,
@@ -310,6 +322,9 @@ impl AlertService {
             .lanes
             .get_mut(&source)
             .ok_or(TestAlertRefused::NoWidget)?;
+        if lane.drawers.is_empty() {
+            return Err(TestAlertRefused::NotDrawn);
+        }
         match lane.queue.push(AlertEvent::test(tag, platform, at)) {
             Pushed::Dropped => Err(TestAlertRefused::QueueFull),
             Pushed::Queued | Pushed::Merged => {
