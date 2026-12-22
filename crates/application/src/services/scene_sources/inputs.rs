@@ -392,9 +392,13 @@ impl Inputs {
                 }
             }
         }
-        if self.recover_captures(now) || changed {
-            self.generation += 1;
-        }
+        let recovered = self.recover_captures(now);
+        self.settle(recovered || changed);
+    }
+
+    /// End a round: count what `changed`, and say what plays now.
+    fn settle(&mut self, changed: bool) {
+        self.generation += u64::from(changed);
         self.tell_sounds();
     }
 
@@ -531,10 +535,7 @@ impl Inputs {
             self.entries.insert(*id, input);
             changed = true;
         }
-        if changed {
-            self.generation += 1;
-        }
-        self.tell_sounds();
+        self.settle(changed);
     }
 
     /// Forget where the videos and playlists `collection` no longer has

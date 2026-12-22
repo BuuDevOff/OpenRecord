@@ -234,8 +234,7 @@ fn main() {
     // (ADR-0007, ADR-0022), and the sound of a video follows the picture
     // shown (ADR-0333).
     let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let previewed = with_previews_on(services, Arc::clone(&media_clock));
-    let (services, studio) = studio_wiring::with_kept_studio(previewed);
+    let (services, studio) = studio_wiring::with_kept_studio(previews_on(services, &media_clock));
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
     let audio = audio_engine(&services, &media_clock, routing.clone());
@@ -1177,7 +1176,8 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 ///
 /// `clock` is the audio engine's: while nothing is recorded or streamed,
 /// the sound of the videos these views show is heard (ADR-0333).
-fn with_previews_on(mut services: UiServices, clock: Arc<dyn MediaClock>) -> UiServices {
+fn previews_on(mut services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServices {
+    let clock = Arc::clone(clock);
     let (capture, capture_unavailable) = display_capture(&clock);
     services = with_display_pictures(services, &clock);
     services = with_content_protection(services);
@@ -1216,10 +1216,11 @@ fn with_previews_on(mut services: UiServices, clock: Arc<dyn MediaClock>) -> UiS
     projectors::with_projectors(services, clock, Box::new(ports), media)
 }
 
-/// [`with_previews_on`] a clock of its own, for the tests without sound.
+/// [`previews_on`] a clock of its own, for the tests without sound.
 #[cfg(test)]
 fn with_program_preview(services: UiServices) -> UiServices {
-    with_previews_on(services, Arc::new(SystemMediaClock::new()))
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    previews_on(services, &clock)
 }
 
 /// One studio over the scene service of `services` (TASK.md 5.7a,

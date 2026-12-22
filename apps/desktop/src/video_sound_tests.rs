@@ -1,5 +1,5 @@
 //! The sound of a video through the app's own wiring (ADR-0333): the
-//! previews of [`with_previews_on`](crate::with_previews_on), the
+//! previews of [`previews_on`](crate::previews_on), the
 //! thread of [`scene_audio`] and the audio engine
 //! of [`AppAudio`], over fake devices. The clip is written by ffmpeg into
 //! a temporary folder; without ffmpeg on `PATH` the test says so and
@@ -109,7 +109,7 @@ fn a_video_shown_in_the_preview_is_heard_in_the_mixer() {
     };
     // As `main` wires them: one clock for the engine and the previews.
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let services = crate::with_previews_on(UiServices::in_memory(), Arc::clone(&clock));
+    let services = crate::previews_on(UiServices::in_memory(), &clock);
     let routing = Arc::new(
         AudioRoutingService::open(
             Arc::new(InMemoryAudioRoutingRepository::default()),
