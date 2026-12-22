@@ -11,6 +11,8 @@
 //! | `hog-abort` | allocates and touches memory 1 MiB at a time, up to 1 GiB; a refusal aborts it, as Rust's allocator does |
 //! | `write` | tries to make a file named `written` in its folder, then at the path of its second argument; writes `inside <yes or no> outside <yes or no> privileges <how many>`, then reads until its input closes |
 //! | `linger` | writes `pid <its id>`, then sleeps two minutes without reading |
+//! | `page` | stands in for a browser source's process (ADR-0313): speaks its protocol and paints a page whose left half is red, whose right half is clear |
+//! | `--browser-source-host` | is that process: draws the page through the system's WebView2 runtime |
 //! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, or why there is none, then reads until its input closes |
 
 #![allow(unsafe_code)]
@@ -19,6 +21,9 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if let Some(code) = openrecord_platform::browser_source::run_host_step() {
+        return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+    }
     let mode = std::env::args().nth(1).unwrap_or_default();
     run(&mode)
 }
@@ -59,6 +64,7 @@ fn run(mode: &str) -> ExitCode {
             );
             wait_for_input()
         }
+        "page" => painted_page(),
         "linger" => {
             println!("pid {}", std::process::id());
             std::thread::sleep(Duration::from_secs(120));
@@ -112,6 +118,52 @@ fn run(mode: &str) -> ExitCode {
             code
         }
         _ => ExitCode::from(2),
+    }
+}
+
+/// Draw a page that is no page, over the real protocol.
+#[cfg(windows)]
+fn painted_page() -> ExitCode {
+    use std::time::Instant;
+
+    use openrecord_platform::browser_source::host::{serve, PageNews, PageView};
+
+    struct HalfRed {
+        width: usize,
+        height: usize,
+        painted: bool,
+    }
+
+    impl PageView for HalfRed {
+        fn turn(&mut self, until: Instant, rows: &mut Vec<u8>, news: &mut Vec<PageNews>) -> bool {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            if std::mem::replace(&mut self.painted, true) {
+                return false;
+            }
+            let half = self.width / 2;
+            let mut line = [0, 0, 255, 255].repeat(half);
+            line.extend([0; 4].repeat(self.width - half));
+            *rows = line.repeat(self.height);
+            news.push(PageNews::Loaded);
+            true
+        }
+
+        fn reload(&mut self) {
+            self.painted = false;
+        }
+    }
+
+    let served = serve(std::io::stdin(), std::io::stdout().lock(), &mut |opening| {
+        Ok(Box::new(HalfRed {
+            width: opening.width as usize,
+            height: opening.height as usize,
+            painted: false,
+        }))
+    });
+    if served.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

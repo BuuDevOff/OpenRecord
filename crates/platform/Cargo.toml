@@ -37,13 +37,26 @@ tracing.workspace = true
 # message queue (ADR-0248). The system time zone's offset at an instant,
 # for chat timestamps (ADR-0255). Job objects, anonymous pipes, process
 # creation with a handle list and the job's completion port for the plugin
-# processes' limits (ADR-0269).
+# processes' limits (ADR-0269). The composition visual a browser source's
+# page is drawn into, its Windows.Graphics.Capture pictures and the
+# Direct3D 11 device that reads them back (ADR-0313).
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "System",
+    "UI",
+    "UI_Composition",
     "UI_Notifications",
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -61,6 +74,8 @@ windows = { version = "0.101", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
