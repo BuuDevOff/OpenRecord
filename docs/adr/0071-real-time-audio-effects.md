@@ -24,6 +24,8 @@
   [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (planar
   arena, gain ramps; this ADR answers part of its open question 3).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0111 (the limiter's entry ceiling and the
+  suppressor's first noise floor).
 
 ## Context
 

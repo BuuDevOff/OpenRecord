@@ -16,6 +16,8 @@
   `crates/audio/src/monitoring.rs` (`AudioEngine::monitor_latencies`),
   `crates/audio/src/testing/fake_backend.rs`
   (`set_endpoint_details`), `crates/audio/tests/monitoring.rs`.
+- **Amended by:** ADR-0154 (takes up the per-source monitor send set
+  aside here).
 
 ## Context
 

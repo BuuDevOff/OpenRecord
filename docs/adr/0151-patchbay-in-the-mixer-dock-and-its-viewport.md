@@ -11,6 +11,8 @@
   `crates/ui/src/views/production/mixer/patchbay/`,
   `AudioRoutingService::set_viewport` in
   `crates/application/src/services/audio_routing.rs`.
+- **Amended by:** ADR-0170 (replaces decision 4's "Processors have no
+  meter, so their links stay idle").
 
 ## Context
 

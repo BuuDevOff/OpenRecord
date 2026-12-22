@@ -13,6 +13,9 @@
   sync and drift correction follow in ADR-0020, the routing graph in
   ADR-0021, multitrack encoding and muxing in ADR-0022.
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0020 (48 kHz sources are resampled while drift
+  correction is on, and the anchoring rule); ADR-0021 (the routing graph
+  replaces the fixed mix).
 
 ## Context
 

@@ -25,6 +25,9 @@
   (every source into the master, track 1 = master) is replaced by a
   graph, taps and meters exist for every bus, track and destination
   node, and taps deliver their node's channel layout.
+- **Amended by:** ADR-0081 (7.1 folds to 5.1 with each back at unity,
+  owner choice of 2026-12-21); ADR-0112 (a removed node fades out
+  instead of stopping without a ramp).
 
 ## Context
 
