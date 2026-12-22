@@ -106,10 +106,14 @@ fn record_and_go_live_go_on_when_the_cards_encoder_does_not_open() {
         let run = recorder
             .launch_in(&path, RecordingContainer::FragmentedMp4)
             .expect("the recording starts on the next encoder");
-        wait_for("half a second recorded", || {
-            run.recorded() >= Duration::from_millis(500)
+        // Until the scene is drawn, Record says that it is black.
+        wait_for("Record to name the encoder that did not open", || {
+            run.note().as_deref() == Some(NOTE)
         });
-        assert_eq!(run.note().as_deref(), Some(NOTE));
+        let drawn = run.recorded();
+        wait_for("half a second of the scene recorded", || {
+            run.recorded() >= drawn + Duration::from_millis(500)
+        });
         let file = run.stop().expect("the recording stops");
         assert!(file.complete, "{file:?}");
         check_file(&path, file.frames);
