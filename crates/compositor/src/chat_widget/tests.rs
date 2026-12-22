@@ -270,7 +270,16 @@ fn a_message_coming_in_is_faint_and_left_of_its_place() {
         };
         Pixels::of(&renderer.render(&settings, &[message]).unwrap())
     };
-    let strongest = |pixels: &Pixels| pixels.data.chunks_exact(4).map(|p| p[3]).max().unwrap();
+    let strongest = |pixels: &Pixels| {
+        pixels
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .max()
+            .unwrap()
+    };
     let full = drawn(1000, 0);
     assert!(strongest(&full) > 200);
     assert!(full.inked(10, 0, 30, 60) > 0, "the badge");

@@ -10,12 +10,12 @@ use gpui::{
     Render, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
 };
 
+use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::production::ProductionEvent;
 use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::update::{UpdateHandle, UpdateView};
-use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::{ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
