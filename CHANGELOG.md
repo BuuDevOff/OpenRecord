@@ -138,12 +138,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The preview draws fewer frames while drawing it takes too long, and
   still draws a scene or size change at once.
 - The Matroska (MKV) writer takes FLAC and PCM audio tracks. Recordings
-  still use fragmented MP4, so no recording writes them yet.
+  can be MKV, but the app encodes its audio tracks as AAC, so no
+  recording writes FLAC or PCM yet.
 - A recording whose file can no longer be written, or whose capture or
   encoder failed, is stopped by the recorder, keeps its file and says
-  why, while Go Live goes on. The app's Record control does not report
-  such a failure yet, so in this build a write error or a capture or
-  encoder failure does not stop it.
+  why, while Go Live goes on. In the app this holds for Record on the
+  NVENC program; on the software (rav1e) path a failure does not stop
+  the recording yet.
 
 - Settings > Recording has a Disk space section: under how many GB of
   free space Record says space is low (4 by default), and under how many
@@ -677,8 +678,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   next keyframe.
 - Pause was refused for recordings in the app, because the part that
   marks the file as in use did not pass pause and resume on.
-- Replay and Screenshot say why they are disabled: the replay buffer
-  and screenshot saving are not built yet.
 - Faint text, and the knob of a switch that is off in the Light theme,
   now reach WCAG AA contrast on the surfaces they are drawn on.
 - The source tree's eye, lock and group buttons and the window buttons
