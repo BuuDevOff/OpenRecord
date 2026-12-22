@@ -173,6 +173,10 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
             wiring.audio_routing == Persistence::Saved
         );
         assert_eq!(storage.contains("recovery journal"), wiring.records);
+        assert_eq!(
+            storage.contains("library.json"),
+            wiring.records && wiring.preferences == Persistence::Saved
+        );
     }
 }
 

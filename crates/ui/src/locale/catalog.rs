@@ -1427,6 +1427,8 @@ keys! {
     PrivacyLayoutSaved = "settings.privacy.layout_saved",
     PrivacyRoutingSaved = "settings.privacy.routing_saved",
     PrivacyRecordings = "settings.privacy.recordings",
+    /// What the recordings library keeps of them (ADR-0322).
+    PrivacyLibraryIndex = "settings.privacy.library_index",
     PrivacyKeysHidden = "settings.privacy.keys_hidden",
     PrivacyNoLogFile = "settings.privacy.no_log_file",
     PrivacyLater = "settings.privacy.later",

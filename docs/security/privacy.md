@@ -74,6 +74,7 @@ atomically, so a crash leaves the old or the new contents.
 | `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed, or reset with the destinations | Yes, with the destinations |
 | `studio.json` | Studio mode: on or off, the scene and the transition of each canvas, by number | None | Changed, or reset with the scene collections | Yes, with the scene collections |
 | `audio-buffers.json` | The buffer size chosen for each audio input, by number | None | Changed, or reset with the audio routing | Yes, with the audio routing |
+| `data/library.json` | What the recordings library read of the finished recordings of the 8 folders listed last: size, dates, length, tracks (ADR-0322) | The folders' paths and the recordings' file names | A recording leaves it at the next list after it is gone from its folder; deleting the file loses nothing | No |
 | `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |

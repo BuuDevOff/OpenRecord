@@ -182,6 +182,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          written beside each one so that a recording cut short can be repaired.",
     ),
     (
+        Key::PrivacyLibraryIndex,
+        "The recordings library keeps the names, sizes and lengths of the recordings it listed \
+         in library.json, in Open Record's data folder, so that it opens faster.",
+    ),
+    (
         Key::PrivacyKeysHidden,
         "Stream keys stay hidden until you press Show and are never copied.",
     ),

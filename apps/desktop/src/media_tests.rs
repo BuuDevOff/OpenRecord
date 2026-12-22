@@ -238,6 +238,38 @@ fn pcm_recording(path: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn the_library_of_a_saved_run_keeps_an_index_in_the_data_folder() {
+    let scratch = Scratch::new("library-index");
+    let (videos, data) = (scratch.0.join("videos"), scratch.0.join("data"));
+    std::fs::create_dir_all(&videos).unwrap();
+    let clip = videos.join("clip.mkv");
+    pcm_recording(&clip);
+    // Recorded an hour ago: one changed just now is not kept.
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+    std::fs::File::options()
+        .write(true)
+        .open(&clip)
+        .and_then(|file| file.set_modified(hour_ago))
+        .unwrap();
+
+    let list = |settings| {
+        library_at_run(settings, Some(data.clone()))
+            .list(&videos, &[])
+            .expect("listed")
+    };
+    let plain = list(Persistence::Memory);
+    assert_eq!(plain.entries[0].state, LibraryState::Complete);
+    assert!(!data.exists(), "a run that saves nothing keeps no index");
+    assert_eq!(list(Persistence::Saved), plain);
+    let index = std::fs::read_to_string(data.join(LIBRARY_INDEX_FILE)).unwrap();
+    assert!(index.contains("clip.mkv"), "{index}");
+    // The next run lists the same from it.
+    assert_eq!(list(Persistence::Saved), plain);
+    let names: Vec<_> = std::fs::read_dir(&videos).unwrap().collect();
+    assert_eq!(names.len(), 1, "nothing is written beside the recordings");
+}
+
+#[test]
 fn stems_are_exported_next_to_the_recording_once_they_fit() {
     let scratch = Scratch::new("stems");
     std::fs::create_dir_all(&scratch.0).unwrap();

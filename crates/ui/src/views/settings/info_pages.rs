@@ -262,6 +262,9 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
     }
     if wiring.records {
         facts.push(Key::PrivacyRecordings);
+        if wiring.preferences == Persistence::Saved {
+            facts.push(Key::PrivacyLibraryIndex);
+        }
     }
     if wiring.also.delay {
         facts.push(Key::PrivacyDelayFile);

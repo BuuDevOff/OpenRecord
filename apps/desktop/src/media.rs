@@ -53,9 +53,12 @@ use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_platform::SystemRecycleBin;
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
-use openrecord_storage::{FsEmergencyReserve, FsScreenshotWriter, FsVolumeSpace};
+use openrecord_storage::paths::data_dir;
+use openrecord_storage::{
+    FsEmergencyReserve, FsLibraryIndex, FsScreenshotWriter, FsVolumeSpace, LIBRARY_INDEX_FILE,
+};
 use openrecord_ui::media::{RecordingRemuxer, RecordingStemExporter, ReplaySaver};
-use openrecord_ui::{MediaServices, UiServices};
+use openrecord_ui::{MediaServices, Persistence, UiServices};
 use tracing::warn;
 
 use crate::recording::RemuxJobs;
@@ -105,7 +108,7 @@ pub fn services(
             Arc::clone(folder) as _,
             headroom,
         ) as _),
-        library: Some(library() as _),
+        library: Some(library_at_run(services.preferences_persistence, data_dir()) as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(Arc::new(LibraryJob {
             inner: remux(headroom, Some(Arc::clone(&watch))),
@@ -187,6 +190,19 @@ pub fn screenshots(
 #[must_use]
 pub fn library() -> Arc<FileRecordingLibrary> {
     Arc::new(FileRecordingLibrary::default())
+}
+
+/// The library of a run: [`library`], with its index in the data
+/// directory `data` (ADR-0322) when the settings are saved; a run that
+/// keeps its settings in memory writes none. Building it reads nothing.
+fn library_at_run(settings: Persistence, data: Option<PathBuf>) -> Arc<FileRecordingLibrary> {
+    match data.filter(|_| settings == Persistence::Saved) {
+        Some(data) => Arc::new(
+            FileRecordingLibrary::default()
+                .with_index(Arc::new(FsLibraryIndex::new(data.join(LIBRARY_INDEX_FILE)))),
+        ),
+        None => library(),
+    }
 }
 
 /// Remuxes the library asks for, leaving `headroom` bytes free, each

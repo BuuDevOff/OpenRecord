@@ -204,6 +204,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          interrompu puisse être réparé.",
     ),
     (
+        Key::PrivacyLibraryIndex,
+        "La bibliothèque garde le nom, la taille et la durée des enregistrements qu’elle a \
+         listés dans library.json, dans le dossier de données d’Open Record, pour s’ouvrir \
+         plus vite.",
+    ),
+    (
         Key::PrivacyKeysHidden,
         "Les clés de stream restent masquées tant que vous n’appuyez pas sur Afficher, et \
          ne sont jamais copiées.",
