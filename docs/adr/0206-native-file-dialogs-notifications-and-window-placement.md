@@ -84,9 +84,18 @@ A saved replay, or the reason it was not saved with that reason as its
 details, is posted from the Replay control, and a conversion to MP4 of
 the recordings library, done or failed (not when cancelled), from the
 library. A channel that dropped (`Live` to `Reconnecting`, or live,
-connecting or reconnecting to `Failed`) is to be found by a pure
-comparison of two reads of the statuses in the Go Live state, grouped
-by kind; it is not posted yet (see Consequences).
+connecting or reconnecting to `Failed`) is found by
+`native::stream_watch`: the window's notifications read
+`StreamStatusPort::statuses` every second on the background executor,
+whichever tab is shown, and compare two reads with a pure function. A
+channel is said once, at its change; the channels that dropped the
+same way at the same read share one notification. A stop the user asked
+for is not a drop. Its title and body are on the catalog (English and
+French, `notifications.stream.*`), with the reason the channel rows
+give; Copy details holds the reason in English, for a report. Reading
+the port rather than the Production view's samples keeps it working
+while Settings is shown, at the cost of a second read per second of a
+port that never waits.
 
 ### 3. Clipboard
 
@@ -126,20 +135,19 @@ accepts bounds for a display; the display must be passed in
 ## Consequences
 
 - The window opening in `crates/ui/src/app.rs` is not changed here: it
-  must call `restored_window(MIN_WIDTH, MIN_HEIGHT, cx)` and, when it
+  must call `Shell::restored_window(MIN_WIDTH, MIN_HEIGHT, cx)` and, when it
   answers, use its `WindowBounds` and `display_id` in place of the
   centred bounds. Until then the placement is saved but not used.
-- The composition root must hand an inbox to `UiServices` and post the
-  automatic remux's result to it; that field waits for `services.rs`.
+- The composition root (`apps/desktop/src/main.rs`) must set
+  `UiServices::notifications` to an inbox and post the automatic
+  remux's result to it; until then only the UI thread's own events are
+  posted.
 - Every view now chooses paths through `pick_*`; only
   `native::file_dialog` calls GPUI's path prompts.
-- The dropped-channel notification is written against
-  `views/production/live.rs`, a file on the catalog: its sentences need
-  catalog keys (English and French) before it lands, and the periodic
-  status read in `views/production/mod.rs` must call
-  `post_stream_notifications` after `show_destinations`.
-- Notifications are in English: their texts are not on the catalog
-  (ADR-0118) yet.
+- The other notifications (the replay, the conversions, the centre's
+  own labels) are in English: `native/notifications.rs` and their
+  callers' texts are not on the catalog (ADR-0118) yet; the dropped
+  channel's are.
 - With displays of different scales, GPUI keeps logical positions per
   display; a corner saved on one display can come back a few pixels
   away. Not checked on real monitors, nor with a monitor unplugged; no
