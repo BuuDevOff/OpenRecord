@@ -23,7 +23,9 @@
 //!
 //! A figure not measured is a dash and quiet; so is every rate while
 //! sampling primes or has stopped. Everything here is pure and built
-//! once per sample, so drawing the bar formats nothing.
+//! once per sample, so drawing the bar formats nothing. The sentences are
+//! said in the language [`crate::locale::current`] gives at the sample,
+//! so a change of language shows at the next one (ADR-0158).
 
 mod draw;
 #[cfg(test)]
@@ -37,6 +39,7 @@ use openrecord_application::ports::volume_space::SpaceLevel;
 
 use super::readout::{bytes, percent};
 use crate::components::StatusTone;
+use crate::locale::{fill, text, Key, Language};
 
 pub(super) use draw::readout_button;
 
@@ -62,12 +65,12 @@ impl Level {
         }
     }
 
-    /// What the accessible name adds after the figure.
-    fn words(self) -> &'static str {
+    /// How the accessible name says a figure at this level.
+    fn spoken(self) -> Key {
         match self {
-            Self::Normal => "",
-            Self::High => ", high",
-            Self::VeryHigh => ", very high",
+            Self::Normal => Key::IndicatorSpoken,
+            Self::High => Key::IndicatorSpokenHigh,
+            Self::VeryHigh => Key::IndicatorSpokenVeryHigh,
         }
     }
 }
@@ -142,16 +145,16 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Its name in a sentence.
-    fn name(self) -> &'static str {
+    /// Its name in a sentence, in `language`.
+    fn name(self, language: Language) -> &'static str {
         match self {
             Self::Cpu => "CPU",
-            Self::Encoder => "encoder",
+            Self::Encoder => text(Key::IndicatorNameEncoder, language),
             Self::Gpu => "GPU",
-            Self::Memory => "memory",
-            Self::Vram => "video memory",
-            Self::Dropped => "dropped frames",
-            Self::Disk => "disk",
+            Self::Memory => text(Key::IndicatorNameMemory, language),
+            Self::Vram => text(Key::IndicatorNameVram, language),
+            Self::Dropped => text(Key::IndicatorNameDropped, language),
+            Self::Disk => text(Key::IndicatorNameDisk, language),
         }
     }
 
@@ -208,9 +211,14 @@ impl Indicator {
         }
     }
 
-    /// Its part of the readout's accessible name: "CPU 12 %, high".
-    fn spoken(&self) -> String {
-        format!("{} {}{}", self.kind.name(), self.value, self.level.words())
+    /// Its part of the readout's accessible name, in `language`: "CPU
+    /// 12 %, high".
+    fn spoken(&self, language: Language) -> String {
+        fill(
+            self.level.spoken(),
+            language,
+            &[("name", self.kind.name(language)), ("value", &self.value)],
+        )
     }
 }
 
@@ -266,6 +274,8 @@ pub struct Reading<'a> {
     /// The dropped frames of the previous read, to tell whether they
     /// rise.
     pub dropped_before: Option<DroppedFrames>,
+    /// The language the sentences are said in.
+    pub language: Language,
 }
 
 static NOTHING: ResourceSnapshot = ResourceSnapshot {
@@ -293,6 +303,7 @@ impl Default for Reading<'_> {
             sampling: Sampling::Priming,
             running: false,
             dropped_before: None,
+            language: Language::English,
         }
     }
 }
@@ -301,46 +312,60 @@ impl Indicators {
     /// The indicators of `reading`.
     pub fn new(reading: &Reading<'_>) -> Self {
         let resources = reading.resources;
+        let language = reading.language;
         let priming = reading.sampling == Sampling::Priming;
         let rate = |value: Option<f32>| if priming { None } else { value };
         let cpu = busy(
-            Kind::Cpu,
-            "CPU",
-            "the processor",
+            (Kind::Cpu, "CPU", Key::IndicatorProcessor),
             rate(resources.process_cpu_percent),
             rate(resources.system_cpu_percent),
+            language,
         );
         let gpu = busy(
-            Kind::Gpu,
-            "GPU",
-            "its busiest engine",
+            (Kind::Gpu, "GPU", Key::IndicatorBusiestEngine),
             rate(resources.process_gpu_percent),
             rate(resources.system_gpu_percent),
+            language,
         );
-        let memory = memory(resources);
+        let memory = memory(resources, language);
         let vram_value: SharedString = bytes(resources.process_gpu_memory_bytes).into();
         let vram_tip = if resources.process_gpu_memory_bytes.is_some() {
-            format!("Video memory: Open Record uses {vram_value}.")
+            fill(Key::IndicatorVramUses, language, &[("value", &vram_value)])
         } else {
-            "Video memory: not measured.".to_owned()
+            text(Key::IndicatorVramUnmeasured, language).to_owned()
         };
         let vram = Indicator::new(Kind::Vram, "VRAM", vram_value, Level::Normal, vram_tip);
         let outputs = reading.outputs;
-        let encoder = rate(outputs.encoder_load_percent).map(encoder);
+        let encoder = rate(outputs.encoder_load_percent).map(|load| encoder(load, language));
         let dropped = outputs
             .dropped
             .filter(|_| reading.running)
             // A priming sample cannot tell whether they still rise.
-            .map(|now| dropped(now, if priming { Some(now) } else { reading.dropped_before }));
-        let disk = outputs.free_space.map(disk);
+            .map(|now| {
+                let before = if priming {
+                    Some(now)
+                } else {
+                    reading.dropped_before
+                };
+                dropped(now, before, language)
+            });
+        let disk = outputs.free_space.map(|space| disk(space, language));
         let all = [Some(&cpu), Some(&gpu), Some(&memory), Some(&vram)]
             .into_iter()
             .chain([encoder.as_ref(), dropped.as_ref(), disk.as_ref()])
             .flatten();
-        let spoken: Vec<String> = all.clone().map(Indicator::spoken).collect();
+        let spoken: Vec<String> = all
+            .clone()
+            .map(|indicator| indicator.spoken(language))
+            .collect();
         let tips: Vec<&str> = all.map(|indicator| &*indicator.tip).collect();
         let mut indicators = Self {
-            label: format!("Open Record uses {}. Shows details.", spoken.join("; ")).into(),
+            label: fill(
+                Key::IndicatorReadout,
+                language,
+                &[("figures", &listed(&spoken, language))],
+            )
+            .into(),
             description: tips.join(" ").into(),
             alerts: [None, None],
             cpu,
@@ -351,7 +376,7 @@ impl Indicators {
             dropped,
             disk,
         };
-        indicators.alerts = [true, false].map(|compact| indicators.alert(compact));
+        indicators.alerts = [true, false].map(|compact| indicators.alert(compact, language));
         indicators
     }
 
@@ -385,7 +410,7 @@ impl Indicators {
     /// 3.2 GiB." One short line, so the tooltip fits the smallest window;
     /// the sentences are in each figure's tooltip in a wider window and
     /// in the readout's accessible description.
-    fn alert(&self, compact: bool) -> Option<(Level, SharedString)> {
+    fn alert(&self, compact: bool, language: Language) -> Option<(Level, SharedString)> {
         let shown = self.figures(compact);
         let left_out: Vec<&Indicator> = self
             .all()
@@ -395,9 +420,22 @@ impl Indicators {
         let level = left_out.iter().map(|indicator| indicator.level).max()?;
         let read: Vec<String> = left_out
             .iter()
-            .map(|indicator| format!("{} {}", indicator.kind.name(), indicator.value))
+            .map(|indicator| {
+                fill(
+                    Key::IndicatorSpoken,
+                    language,
+                    &[
+                        ("name", indicator.kind.name(language)),
+                        ("value", &indicator.value),
+                    ],
+                )
+            })
             .collect();
-        Some((level, format!("Also high: {}.", read.join("; ")).into()))
+        let figures = listed(&read, language);
+        Some((
+            level,
+            fill(Key::IndicatorAlsoHigh, language, &[("figures", &figures)]).into(),
+        ))
     }
 
     /// What the readout marks with a dot; see [`Self::alerts`].
@@ -406,40 +444,54 @@ impl Indicators {
     }
 }
 
+/// `items` joined into one list, `a; b; c`, in `language`.
+fn listed(items: &[String], language: Language) -> String {
+    let mut items = items.iter();
+    let first = items.next().cloned().unwrap_or_default();
+    items.fold(first, |first, second| {
+        fill(
+            Key::IndicatorJoin,
+            language,
+            &[("first", &first), ("second", second)],
+        )
+    })
+}
+
 /// CPU or GPU: Open Record's share shown, coloured by how busy the whole
-/// part is, for every app (`what` names it).
+/// part is, for every app (the key `what` names it), in `language`.
 fn busy(
-    kind: Kind,
-    label: &'static str,
-    what: &str,
+    (kind, label, what): (Kind, &'static str, Key),
     process: Option<f32>,
     system: Option<f32>,
+    language: Language,
 ) -> Indicator {
     let value: SharedString = percent(process).into();
     let level = Thresholds::BUSY.level(system);
     let system_text = percent(system);
-    let tip = match (process.is_some(), system.is_some(), level) {
-        (_, true, Level::VeryHigh) => format!(
-            "{label}: {what} is {system_text} busy in all; frames are likely lost. Close \
-             other apps or lower the output settings."
-        ),
-        (_, true, Level::High) => format!(
-            "{label}: {what} is {system_text} busy in all; frames may be lost. Close other \
-             apps or lower the output settings."
-        ),
-        (true, true, Level::Normal) => {
-            format!("{label}: Open Record uses {value}; {what} is {system_text} busy in all.")
-        }
-        (true, false, _) => format!("{label}: Open Record uses {value}."),
-        (false, true, Level::Normal) => format!("{label}: {what} is {system_text} busy in all."),
-        (false, false, _) => format!("{label}: not measured."),
+    let key = match (process.is_some(), system.is_some(), level) {
+        (_, true, Level::VeryHigh) => Key::IndicatorBusyVeryHigh,
+        (_, true, Level::High) => Key::IndicatorBusyHigh,
+        (true, true, Level::Normal) => Key::IndicatorBusyBoth,
+        (true, false, _) => Key::IndicatorBusyOwn,
+        (false, true, Level::Normal) => Key::IndicatorBusySystem,
+        (false, false, _) => Key::IndicatorUnmeasured,
     };
+    let tip = fill(
+        key,
+        language,
+        &[
+            ("label", label),
+            ("what", text(what, language)),
+            ("system", &system_text),
+            ("value", &value),
+        ],
+    );
     Indicator::new(kind, label, value, level, tip)
 }
 
 /// Open Record's memory, coloured by the share of the computer's memory
-/// in use.
-fn memory(resources: &ResourceSnapshot) -> Indicator {
+/// in use, in `language`.
+fn memory(resources: &ResourceSnapshot, language: Language) -> Indicator {
     let value: SharedString = bytes(resources.process_memory_bytes).into();
     let share = match (
         resources.system_memory_used_bytes,
@@ -459,39 +511,42 @@ fn memory(resources: &ResourceSnapshot) -> Indicator {
         resources.system_memory_used_bytes,
         resources.system_memory_total_bytes,
     ) {
-        (Some(used), Some(total)) => Some(format!(
-            "{} of {} in use on this computer",
-            bytes(Some(used)),
-            bytes(Some(total))
+        (Some(used), Some(total)) => Some(fill(
+            Key::IndicatorMemoryInUse,
+            language,
+            &[("used", &bytes(Some(used))), ("total", &bytes(Some(total)))],
         )),
         _ => None,
     };
-    let tip = match (resources.process_memory_bytes.is_some(), in_use, level) {
-        (_, Some(in_use), Level::High | Level::VeryHigh) => {
-            format!("Memory: {in_use}, nearly all; the system may slow down. Close other apps.")
-        }
-        (true, Some(in_use), Level::Normal) => {
-            format!("Memory: Open Record uses {value}; {in_use}.")
-        }
-        (true, None, _) => format!("Memory: Open Record uses {value}."),
-        (false, Some(in_use), Level::Normal) => format!("Memory: {in_use}."),
-        (false, None, _) => "Memory: not measured.".to_owned(),
+    let key = match (resources.process_memory_bytes.is_some(), &in_use, level) {
+        (_, Some(_), Level::High | Level::VeryHigh) => Key::IndicatorMemoryFull,
+        (true, Some(_), Level::Normal) => Key::IndicatorMemoryBoth,
+        (true, None, _) => Key::IndicatorMemoryOwn,
+        (false, Some(_), Level::Normal) => Key::IndicatorMemorySystem,
+        (false, None, _) => Key::IndicatorMemoryUnmeasured,
     };
+    let tip = fill(
+        key,
+        language,
+        &[
+            ("in_use", in_use.as_deref().unwrap_or_default()),
+            ("value", &value),
+        ],
+    );
     Indicator::new(Kind::Memory, "RAM", value, level, tip)
 }
 
-/// The video encoder's load.
-fn encoder(load: f32) -> Indicator {
+/// The video encoder's load, in `language`.
+fn encoder(load: f32, language: Language) -> Indicator {
     let value: SharedString = percent(Some(load)).into();
     let level = Thresholds::ENCODER.level(Some(load));
-    let tip = match level {
-        Level::Normal => format!("Encoder: {value} busy."),
-        Level::High | Level::VeryHigh => format!(
-            "Encoder: {value} busy; frames may be lost. Lower the resolution, the frame rate \
-             or the encoder preset."
-        ),
+    let key = match level {
+        Level::Normal => Key::IndicatorEncoder,
+        Level::High | Level::VeryHigh => Key::IndicatorEncoderHigh,
     };
-    Indicator::new(Kind::Encoder, "Enc", value, level, tip)
+    let tip = fill(key, language, &[("value", &value)]);
+    let label = text(Key::IndicatorCaptionEncoder, language);
+    Indicator::new(Kind::Encoder, label, value, level, tip)
 }
 
 /// `count` in at most four characters: 9999, then 10k to 999k, then 1M
@@ -542,56 +597,46 @@ pub fn dropped_level(now: DroppedFrames, before: Option<DroppedFrames>) -> Level
     }
 }
 
-/// The frames the program pipeline dropped.
-fn dropped(now: DroppedFrames, before: Option<DroppedFrames>) -> Indicator {
+/// The frames the program pipeline dropped, in `language`.
+fn dropped(now: DroppedFrames, before: Option<DroppedFrames>, language: Language) -> Indicator {
     let value: SharedString = short_count(now.lost).into();
     let level = dropped_level(now, before);
     let counted = match now.lost {
-        0 => "no frame".to_owned(),
-        1 => "1 frame".to_owned(),
-        lost => format!("{lost} frames"),
+        0 => text(Key::IndicatorNoFrame, language).to_owned(),
+        lost => fill(
+            if lost == 1 {
+                Key::IndicatorOneFrame
+            } else {
+                Key::IndicatorFrames
+            },
+            language,
+            &[("count", &lost.to_string())],
+        ),
     };
     let share = lost_share(now.lost, now.frames)
         .filter(|_| now.lost > 0)
         .map_or_else(String::new, |share| format!(" ({share})"));
-    let tip = match level {
-        Level::Normal => format!("Dropped: {counted} lost since the outputs started{share}."),
-        Level::High => format!(
-            "Dropped: {counted} lost since the outputs started{share}, and still losing. \
-             Close other apps or lower the output settings."
-        ),
-        Level::VeryHigh => format!(
-            "Dropped: {counted} lost since the outputs started{share}, many just now. \
-             Close other apps or lower the output settings."
-        ),
+    let key = match level {
+        Level::Normal => Key::IndicatorDropped,
+        Level::High => Key::IndicatorDroppedRising,
+        Level::VeryHigh => Key::IndicatorDroppedMany,
     };
-    Indicator::new(Kind::Dropped, "Drop", value, level, tip)
+    let tip = fill(key, language, &[("counted", &counted), ("share", &share)]);
+    let label = text(Key::IndicatorCaptionDropped, language);
+    Indicator::new(Kind::Dropped, label, value, level, tip)
 }
 
-/// Disk space left where the recording is written.
-fn disk(space: FreeSpace) -> Indicator {
+/// Disk space left where the recording is written, in `language`.
+fn disk(space: FreeSpace, language: Language) -> Indicator {
     let value: SharedString = bytes(Some(space.available)).into();
-    let (level, tip) = match space.level {
-        SpaceLevel::Ample => (
-            Level::Normal,
-            format!("Disk: {value} free where the recording is written."),
-        ),
-        SpaceLevel::Low => (
-            Level::High,
-            format!(
-                "Disk: {value} free where the recording is written, which is low; the \
-                 recording stops before the disk is full."
-            ),
-        ),
-        SpaceLevel::Critical => (
-            Level::VeryHigh,
-            format!(
-                "Disk: {value} free, under the stop level; the recording stops and keeps \
-                 its file."
-            ),
-        ),
+    let (level, key) = match space.level {
+        SpaceLevel::Ample => (Level::Normal, Key::IndicatorDiskAmple),
+        SpaceLevel::Low => (Level::High, Key::IndicatorDiskLow),
+        SpaceLevel::Critical => (Level::VeryHigh, Key::IndicatorDiskCritical),
     };
-    Indicator::new(Kind::Disk, "Disk", value, level, tip)
+    let tip = fill(key, language, &[("value", &value)]);
+    let label = text(Key::IndicatorCaptionDisk, language);
+    Indicator::new(Kind::Disk, label, value, level, tip)
 }
 
 /// The indicators the view keeps, and what the next sample compares
@@ -627,6 +672,7 @@ impl IndicatorState {
             sampling,
             running,
             dropped_before,
+            language: crate::locale::current(),
         });
         self.last = Some((*resources, *outputs, running));
         self.replace(shown)
@@ -651,6 +697,7 @@ impl IndicatorState {
             sampling: Sampling::Priming,
             running,
             dropped_before: None,
+            language: crate::locale::current(),
         });
         self.replace(shown)
     }

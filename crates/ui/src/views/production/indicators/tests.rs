@@ -57,6 +57,7 @@ fn read(resources: &ResourceSnapshot, outputs: &OutputSnapshot, running: bool) -
         sampling: Sampling::Running,
         running,
         dropped_before: None,
+        language: Language::English,
     })
 }
 
@@ -103,6 +104,74 @@ fn a_calm_computer_leaves_every_indicator_quiet() {
         shown.label,
         "Open Record uses CPU 12 %; GPU 8 %; memory 300 MiB; video memory 512 MiB. \
          Shows details."
+    );
+}
+
+#[test]
+fn the_sentences_speak_french() {
+    let busy = ResourceSnapshot {
+        system_cpu_percent: Some(88.0),
+        system_gpu_percent: Some(97.0),
+        ..calm()
+    };
+    let outputs = OutputSnapshot {
+        encoder_load_percent: Some(40.0),
+        dropped: Some(DroppedFrames {
+            lost: 1,
+            frames: 400,
+        }),
+        free_space: Some(FreeSpace {
+            available: 3 * GIB,
+            total: 1024 * GIB,
+            level: SpaceLevel::Low,
+        }),
+    };
+    let shown = Indicators::new(&Reading {
+        resources: &busy,
+        outputs: &outputs,
+        sampling: Sampling::Running,
+        running: true,
+        dropped_before: None,
+        language: Language::French,
+    });
+    assert_eq!(
+        shown.cpu.tip,
+        "CPU\u{a0}: le processeur est chargé à 88 % au total\u{a0}; des images peuvent être \
+         perdues. Fermez d’autres applications ou baissez les réglages de sortie."
+    );
+    assert_eq!(
+        shown.memory.tip,
+        "Mémoire\u{a0}: Open Record utilise 300 MiB\u{a0}; 12.0 GiB sur 64.0 GiB utilisés sur \
+         cet ordinateur."
+    );
+    assert_eq!(shown.encoder.as_ref().map(|e| e.label), Some("Enc"));
+    let dropped = shown.dropped.as_ref().expect("shown");
+    assert_eq!(dropped.label, "Pertes");
+    assert!(
+        dropped
+            .tip
+            .starts_with("Images perdues\u{a0}: 1\u{a0}image depuis"),
+        "{}",
+        dropped.tip
+    );
+    let disk = shown.disk.as_ref().expect("shown");
+    assert_eq!(disk.label, "Disque");
+    assert!(
+        disk.tip.starts_with("Disque\u{a0}: 3.0 GiB libres"),
+        "{}",
+        disk.tip
+    );
+    assert!(
+        shown
+            .label
+            .starts_with("Open Record utilise CPU 12 %, élevé\u{a0}; GPU 8 %, très élevé\u{a0}; "),
+        "{}",
+        shown.label
+    );
+    let (_, tips) = shown.alert_of(true).expect("the GPU is very high");
+    assert!(
+        tips.starts_with("Élevé aussi\u{a0}: GPU 8 %\u{a0}; images perdues 1\u{a0}; disque "),
+        "{tips}"
     );
 }
 
@@ -189,6 +258,7 @@ fn a_priming_sample_shows_no_rate_and_no_level_from_a_rate() {
         sampling: Sampling::Priming,
         running: true,
         dropped_before: None,
+        language: Language::English,
     });
     assert_eq!(shown.cpu.value, DASH);
     assert_eq!(shown.cpu.level, Level::Normal);
@@ -292,6 +362,7 @@ fn dropped_frames_show_only_while_an_output_runs() {
         sampling: Sampling::Running,
         running: true,
         dropped_before: outputs.dropped,
+        language: Language::English,
     });
     assert_eq!(
         quiet.dropped.expect("shown").tip,
