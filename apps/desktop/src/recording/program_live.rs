@@ -258,7 +258,11 @@ fn records_on_the_program_while_a_stream_joins_and_leaves() {
     );
     let live_for = Duration::from_secs(3);
     std::thread::sleep(live_for);
+    // What the stream's timestamp guard saw of NVENC's packets (ADR-0100)
+    // and the frames the program lost while live, as Go Live reports them.
+    let health = outputs.stream_health().expect("a stream runs");
     outputs.stop_stream().expect("the stream leaves");
+    assert_eq!(outputs.stream_health(), None, "the stream left");
     std::thread::sleep(Duration::from_secs(2));
 
     let RecorderStatus::Recording { recorded, .. } = recorder.status() else {
@@ -278,7 +282,7 @@ fn records_on_the_program_while_a_stream_joins_and_leaves() {
          status while recording {:.2} s; recorded {:.2} s (pause left out), {:.2} s in the \
          file; {} frames, {} lost; {} bytes, {} fragments; complete: {}\n\
          stream: {} video packets, {} keyframes, first a keyframe: {}, about {streamed_kbps:.0} kb/s \
-         (cap {STREAM_KBPS})",
+         (cap {STREAM_KBPS}); program side while live: {} frames lost, timestamps {:?}",
         if cfg!(debug_assertions) { "debug" } else { "release" },
         recorded.as_secs_f64(),
         file.recorded.as_secs_f64(),
@@ -291,6 +295,8 @@ fn records_on_the_program_while_a_stream_joins_and_leaves() {
         received.video.load(Ordering::Relaxed),
         received.keyframes.load(Ordering::Relaxed),
         received.first_key.load(Ordering::Relaxed) == 1,
+        health.frames_lost,
+        health.timestamps,
     );
 
     assert!(file.complete, "{file:?}");
@@ -298,6 +304,12 @@ fn records_on_the_program_while_a_stream_joins_and_leaves() {
     assert_eq!(data.len() as u64, file.bytes);
     assert_eq!(scan.readable_len, file.bytes);
     assert_eq!(scan.samples, file.frames);
+    assert_eq!(
+        health.timestamps.rejected(),
+        0,
+        "the stream's guard left NVENC packets out: {:?}",
+        health.timestamps
+    );
     // About 10 s ran, 1 s of it paused; the file plays the 9 s left.
     let in_file = scan.duration.unwrap_or_default().as_secs_f64();
     assert!((8.5..9.6).contains(&in_file), "{in_file:.2} s in the file");
