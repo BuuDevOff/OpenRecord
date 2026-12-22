@@ -84,6 +84,15 @@ pub fn observe<V: 'static>(cx: &mut Context<'_, V>) -> Subscription {
     cx.observe_global::<Bound>(|_, cx| cx.notify())
 }
 
+/// Call `changed` on the entity of `cx` whenever the tab's shortcuts are
+/// bound anew.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<'_, V>,
+    changed: impl Fn(&mut V, &mut Context<'_, V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Bound>(changed)
+}
+
 impl Global for Bound {}
 
 /// The shortcuts of the tab with the user's changes. Read from the

@@ -39,10 +39,7 @@ const SETTINGS_KEYS_MAC: &str = "Settings: Command+F searches the settings, Up a
      between controls.";
 
 /// What the page promises.
-const LATER: [&str; 2] = [
-    "Global hotkeys, which work while Open Record is in the background.",
-    "Other keys for the scenes rail, the preview and the controls.",
-];
+const LATER: [&str; 1] = ["Other keys for the scenes rail, the preview and the controls."];
 
 /// Test tags of the panels, one per group of `groups()`.
 const PANEL_TAGS: [&str; 3] = ["hotkeys-production", "hotkeys-scenes", "hotkeys-preview"];

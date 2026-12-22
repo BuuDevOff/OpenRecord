@@ -247,6 +247,9 @@ impl ProductionView {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         actions::bind_keys(cx);
         mixer::bind_keys(cx);
+        // Presses of the shortcuts switched on to work while Open Record
+        // is in the background (ADR-0248).
+        hotkeys::attach_background_shortcuts(cx);
         // The scenes rail and the layout buttons read the appearance
         // without observing it, and are drawn from their cache unless they
         // are notified.

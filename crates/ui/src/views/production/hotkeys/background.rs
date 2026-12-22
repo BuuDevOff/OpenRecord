@@ -1,0 +1,478 @@
+//! Shortcuts of the Production tab that work while Open Record is in the
+//! background (ADR-0248, on top of ADR-0065 and ADR-0160).
+//!
+//! The Hotkeys page has a switch for each shortcut the tab can run with
+//! its window behind others: Record and the studio commands. A shortcut
+//! switched on is registered with the system through the
+//! [`GlobalHotkeys`] port, on its current keys, and its presses reach the
+//! Production view as [`BackgroundPress`] events. When the keys cannot
+//! work in the background, or another program holds them, the page says
+//! so in words and the shortcut keeps working in the window.
+//!
+//! One registration holds every shortcut switched on (the port takes one
+//! at a time). A change of a switch or of the keys drops it and registers
+//! the new set on the background executor; a result that a newer change
+//! overtook is dropped. Presses are read from the registration's queue on
+//! a timer while it is alive.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global, Task};
+use openrecord_application::ports::global_hotkeys::{
+    Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
+    HotkeyState, Modifiers,
+};
+use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesStore};
+
+use super::custom::parse;
+use super::keymap::{on_change, table};
+use super::shortcut_label;
+use crate::services::UiServices;
+use crate::views::production::actions::{
+    StudioCanvas, StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
+};
+use crate::views::production::studio::StudioBar;
+use crate::views::production::ProductionView;
+
+/// How often the presses are read while shortcuts are registered.
+const POLL: Duration = Duration::from_millis(40);
+
+/// The shortcuts the tab can run in the background: they act without
+/// the window (Record and the studio commands). The panels and the
+/// preview-only layout change the window, which is behind.
+pub fn offered(id: &str) -> bool {
+    [
+        ToggleRecord::name_for_type(),
+        ToggleStudioMode::name_for_type(),
+        StudioTransition::name_for_type(),
+        StudioSwap::name_for_type(),
+        StudioCanvas::name_for_type(),
+    ]
+    .contains(&id)
+}
+
+/// Let the Production view run the shortcuts pressed while Open Record is
+/// in the background, as their key bindings do in the window. The view
+/// calls it as it is made.
+pub fn attach(cx: &mut Context<'_, ProductionView>) {
+    let shortcuts = BackgroundShortcuts::get(cx);
+    cx.subscribe(&shortcuts, |view, _, press, cx| run(view, press.0, cx))
+        .detach();
+}
+
+/// Run the action `id`, pressed in the background.
+fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
+    if id == ToggleRecord::name_for_type() {
+        if let Some(action) = view.record.shortcut_action() {
+            view.run_record(action, cx);
+        }
+    } else if id == ToggleStudioMode::name_for_type() {
+        view.studio.update(cx, StudioBar::toggle_mode);
+    } else if id == StudioTransition::name_for_type() {
+        view.studio.update(cx, StudioBar::transition);
+    } else if id == StudioSwap::name_for_type() {
+        view.studio.update(cx, StudioBar::swap);
+    } else if id == StudioCanvas::name_for_type() {
+        view.studio.update(cx, StudioBar::cycle_target);
+    }
+}
+
+/// Why keys cannot work in the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfit {
+    /// Not a letter, a digit or F1 to F24, or with no Ctrl or Alt.
+    Keys,
+    /// With the Windows key, which the system keeps.
+    WindowsKey,
+    /// F12, which Windows keeps for its debugger.
+    F12,
+}
+
+/// `keys` (GPUI syntax) as the system registers them, or why it cannot.
+///
+/// # Errors
+///
+/// Why the keys cannot work in the background.
+pub fn chord(keys: &str) -> Result<Chord, Unfit> {
+    let keystroke = parse(keys).ok_or(Unfit::Keys)?;
+    let held = keystroke.modifiers;
+    if held.function {
+        return Err(Unfit::Keys);
+    }
+    let modifiers = Modifiers {
+        control: held.control,
+        alt: held.alt,
+        shift: held.shift,
+        platform: held.platform,
+    };
+    let key = keystroke.key.as_str();
+    let key = match key.as_bytes() {
+        [letter] if letter.is_ascii_lowercase() => ChordKey::Letter(letter.to_ascii_uppercase()),
+        [digit] if digit.is_ascii_digit() => ChordKey::Digit(digit - b'0'),
+        _ => match key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+            Some(number) if (1..=24).contains(&number) && !key.starts_with("f0") => {
+                ChordKey::Function(number)
+            }
+            _ => return Err(Unfit::Keys),
+        },
+    };
+    let chord = Chord { modifiers, key };
+    if modifiers.platform {
+        Err(Unfit::WindowsKey)
+    } else if key == ChordKey::Function(12) {
+        Err(Unfit::F12)
+    } else if chord.is_allowed() {
+        Ok(chord)
+    } else {
+        Err(Unfit::Keys)
+    }
+}
+
+/// Where a shortcut switched on stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Being registered.
+    Waiting,
+    /// Works in the background.
+    Active,
+    /// Its keys cannot work in the background.
+    Unfit(Unfit),
+    /// Another program holds its keys.
+    Taken,
+    /// The system refused its keys.
+    Refused,
+    /// Nothing could be registered.
+    Failed(HotkeyError),
+}
+
+impl Standing {
+    /// What the Hotkeys page says under the shortcut, on `keys` (GPUI
+    /// syntax); `None` once it works in the background.
+    #[must_use]
+    pub fn sentence(&self, keys: &str) -> Option<String> {
+        let keys = shortcut_label(keys);
+        let front = "it works only while Open Record is in front";
+        Some(match self {
+            Self::Active => return None,
+            Self::Waiting => "Registering it with the system…".to_owned(),
+            Self::Unfit(Unfit::Keys) => format!(
+                "{keys} cannot work in the background, so {front}. A letter, a digit or F1 to F24 held with Ctrl or Alt can."
+            ),
+            Self::Unfit(Unfit::WindowsKey) => {
+                format!("{keys} holds the Windows key, which the system keeps, so {front}.")
+            }
+            Self::Unfit(Unfit::F12) => {
+                format!("Windows keeps F12 for its debugger, so {front}. Choose other keys.")
+            }
+            Self::Taken => format!(
+                "Another program uses {keys}, so {front}. Choose other keys, or close that program."
+            ),
+            Self::Refused => format!("The system refused {keys}, so {front}."),
+            Self::Failed(error) => format!("{error} It works only while Open Record is in front."),
+        })
+    }
+}
+
+/// A shortcut pressed while it works in the background: the identifier
+/// of its action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackgroundPress(pub &'static str);
+
+/// The shortcuts switched on, their standing and the live registration.
+pub struct BackgroundShortcuts {
+    hotkeys: Arc<dyn GlobalHotkeys>,
+    preferences: Arc<dyn PreferencesStore>,
+    /// The actions switched on.
+    on: BTreeSet<&'static str>,
+    /// Where each one switched on stands.
+    standing: HashMap<&'static str, Standing>,
+    /// What was asked of the system last: the action of each identifier,
+    /// with its chord.
+    asked: Vec<(&'static str, Chord)>,
+    /// The registration, while one is alive.
+    live: Option<Live>,
+    /// Counts the registrations asked for; a result for an older one is
+    /// dropped.
+    generation: u64,
+    /// A switch being saved.
+    saving: bool,
+    /// Why the last switch could not be saved.
+    save_error: Option<String>,
+}
+
+/// A live registration and the timer that reads its presses.
+struct Live {
+    registration: HotkeyRegistration,
+    /// Reads the presses while a shortcut is active; dropped with it.
+    _presses: Option<Task<()>>,
+}
+
+impl EventEmitter<BackgroundPress> for BackgroundShortcuts {}
+
+/// The app's one [`BackgroundShortcuts`].
+struct Shared(Entity<BackgroundShortcuts>);
+
+impl Global for Shared {}
+
+impl BackgroundShortcuts {
+    /// The app's background shortcuts, made the first time over the
+    /// ports of [`UiServices`]: the switches saved in the preferences are
+    /// read and registered.
+    pub fn get(cx: &mut App) -> Entity<Self> {
+        if let Some(shared) = cx.try_global::<Shared>() {
+            return shared.0.clone();
+        }
+        let (hotkeys, preferences) = cx.try_global::<UiServices>().map_or_else(
+            || {
+                let services = UiServices::in_memory();
+                (services.global_hotkeys, services.preferences)
+            },
+            |services| {
+                (
+                    Arc::clone(&services.global_hotkeys),
+                    Arc::clone(&services.preferences),
+                )
+            },
+        );
+        let saved = preferences.background_hotkeys().unwrap_or_default();
+        let entity = cx.new(|cx| {
+            on_change(cx, Self::refresh).detach();
+            let mut shortcuts = Self {
+                hotkeys,
+                preferences,
+                on: BTreeSet::new(),
+                standing: HashMap::new(),
+                asked: Vec::new(),
+                live: None,
+                generation: 0,
+                saving: false,
+                save_error: None,
+            };
+            shortcuts.on = table(cx)
+                .rows()
+                .iter()
+                .map(|row| row.id)
+                .filter(|id| offered(id) && saved.contains(id))
+                .collect();
+            shortcuts.refresh(cx);
+            shortcuts
+        });
+        cx.set_global(Shared(entity.clone()));
+        entity
+    }
+
+    /// Whether `id` is switched on.
+    #[must_use]
+    pub fn is_on(&self, id: &str) -> bool {
+        self.on.contains(id)
+    }
+
+    /// Where `id` stands, while it is switched on.
+    #[must_use]
+    pub fn standing(&self, id: &str) -> Option<&Standing> {
+        self.standing.get(id)
+    }
+
+    /// A switch is being saved.
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    /// Why the last switch could not be saved, if it could not.
+    #[must_use]
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_error.as_deref()
+    }
+
+    /// Switch `id` on or off: saved first, off the UI thread, then
+    /// registered. A failed save changes nothing and says why.
+    pub fn set(&mut self, id: &'static str, on: bool, cx: &mut Context<'_, Self>) {
+        if !offered(id) || self.saving || self.on.contains(id) == on {
+            return;
+        }
+        let mut next = self.on.clone();
+        if on {
+            next.insert(id);
+        } else {
+            next.remove(id);
+        }
+        let mut saved = BackgroundHotkeys::new();
+        for id in &next {
+            saved.insert(id);
+        }
+        self.saving = true;
+        self.save_error = None;
+        cx.notify();
+        let store = Arc::clone(&self.preferences);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { store.save_background_hotkeys(&saved) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match result {
+                    Ok(()) => {
+                        this.on = next;
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.save_error = Some(format!(
+                            "Could not save the switch: {error}. Nothing changed."
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Register the shortcuts switched on, on their keys now, unless the
+    /// system already holds exactly those.
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        let keys = table(cx);
+        let mut standing = HashMap::new();
+        let mut asked = Vec::new();
+        for id in &self.on {
+            let Some(keys) = keys.keys(id) else {
+                continue;
+            };
+            match chord(keys) {
+                Ok(chord) => asked.push((*id, chord)),
+                Err(unfit) => {
+                    standing.insert(*id, Standing::Unfit(unfit));
+                }
+            }
+        }
+        if asked == self.asked {
+            // Only the unfit ones may have changed.
+            self.standing
+                .retain(|_, state| !matches!(state, Standing::Unfit(_)));
+            self.standing.extend(standing);
+            cx.notify();
+            return;
+        }
+        for (id, _) in &asked {
+            standing.insert(*id, Standing::Waiting);
+        }
+        self.standing = standing;
+        self.generation += 1;
+        let generation = self.generation;
+        // The timer goes with it; the registration is dropped off the UI
+        // thread, as its release joins the adapter's thread.
+        let old = self.live.take().map(|live| live.registration);
+        self.asked.clone_from(&asked);
+        cx.notify();
+        if asked.is_empty() {
+            if let Some(old) = old {
+                cx.background_executor()
+                    .spawn(async move { drop(old) })
+                    .detach();
+            }
+            return;
+        }
+        let bindings: Vec<HotkeyBinding> = asked
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (id, chord))| {
+                Some(HotkeyBinding {
+                    id: HotkeyId(u16::try_from(index).ok()?),
+                    description: (*id).to_owned(),
+                    chord: *chord,
+                })
+            })
+            .collect();
+        let hotkeys = Arc::clone(&self.hotkeys);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The port takes one registration at a time: the old one
+                    // goes first.
+                    drop(old);
+                    hotkeys.register(&bindings)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.registered(generation, result, cx));
+        })
+        .detach();
+    }
+
+    /// What became of the registration numbered `generation`.
+    fn registered(
+        &mut self,
+        generation: u64,
+        result: Result<HotkeyRegistration, HotkeyError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if generation != self.generation {
+            // A newer change asked for another set; this one goes.
+            if let Ok(stale) = result {
+                cx.background_executor()
+                    .spawn(async move { drop(stale) })
+                    .detach();
+            }
+            return;
+        }
+        let registration = match result {
+            Ok(registration) => registration,
+            Err(error) => {
+                for (id, _) in &self.asked {
+                    self.standing.insert(id, Standing::Failed(error));
+                }
+                // Nothing holds the chords: ask again at the next change.
+                self.asked.clear();
+                cx.notify();
+                return;
+            }
+        };
+        for (hotkey, state) in &registration.states {
+            let Some((id, _)) = self.asked.get(usize::from(hotkey.0)) else {
+                continue;
+            };
+            let standing = match state {
+                HotkeyState::Active { .. } => Standing::Active,
+                HotkeyState::Taken => Standing::Taken,
+                HotkeyState::Refused => Standing::Refused,
+            };
+            self.standing.insert(id, standing);
+        }
+        let any_active = self
+            .standing
+            .values()
+            .any(|standing| *standing == Standing::Active);
+        let presses = any_active.then(|| {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, Self::read_presses).is_err() {
+                    break;
+                }
+            })
+        });
+        self.live = Some(Live {
+            registration,
+            _presses: presses,
+        });
+        cx.notify();
+    }
+
+    /// Hand every press queued since the last read to the Production view.
+    fn read_presses(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let pressed: Vec<&'static str> = live
+            .registration
+            .pressed
+            .try_iter()
+            .filter_map(|hotkey| self.asked.get(usize::from(hotkey.0)).map(|(id, _)| *id))
+            .collect();
+        for id in pressed {
+            cx.emit(BackgroundPress(id));
+        }
+    }
+}

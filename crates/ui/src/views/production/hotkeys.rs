@@ -7,8 +7,12 @@
 //!
 //! The tab's own shortcuts may be changed on that page (ADR-0160):
 //! [`custom`] holds the rules a change meets, [`keymap`] puts the
-//! changes into GPUI's keymap.
+//! changes into GPUI's keymap. Some may also work while Open Record is in
+//! the background ([`background`], ADR-0248).
 
+mod background;
+#[cfg(test)]
+mod background_tests;
 mod custom;
 #[cfg(test)]
 mod custom_tests;
@@ -16,6 +20,10 @@ mod keymap;
 #[cfg(test)]
 mod shown_tests;
 
+pub use self::background::{
+    attach as attach_background_shortcuts, offered as works_in_background, BackgroundShortcuts,
+    Standing,
+};
 pub use self::custom::{captured, Captured, Changeable, ShortcutTable};
 pub use self::keymap::{
     bind as bind_shortcuts, observe as observe_shortcuts, set as set_shortcuts,

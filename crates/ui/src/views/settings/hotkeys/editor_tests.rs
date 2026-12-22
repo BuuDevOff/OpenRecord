@@ -8,16 +8,19 @@ use std::sync::Arc;
 use gpui::{px, size, Entity, Keystroke, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::global_hotkeys::{Chord, ChordKey, GlobalHotkeys, Modifiers};
 use openrecord_application::ports::preferences::{
     AppearancePreferences, DiskSpaceLimits, HotkeyOverrides, PreferencesStore,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
+use openrecord_application::stand_ins::InMemoryGlobalHotkeys;
 use openrecord_domain::naming::FileNameTemplate;
 
 use super::editor::Said;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
-use crate::views::production::hotkeys::shortcut_table;
+use crate::views::a11y_audit;
+use crate::views::production::hotkeys::{shortcut_table, BackgroundShortcuts, Standing};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 const RECORD: &str = "production::ToggleRecord";
@@ -327,4 +330,142 @@ fn leaving_the_page_stops_recording() {
         view.select(SettingsCategory::General, cx);
     });
     assert_eq!(recording(&view, &cx), None);
+}
+
+/// The Hotkeys page over `preferences` and the in-memory `hotkeys`, with
+/// a screen reader attached.
+fn page_with_hotkeys(
+    preferences: Arc<dyn PreferencesStore>,
+    hotkeys: &Arc<InMemoryGlobalHotkeys>,
+) -> (Entity<SettingsView>, VisualTestContext) {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        preferences,
+        global_hotkeys: Arc::clone(hotkeys) as Arc<dyn GlobalHotkeys>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(960.0), px(700.0)), |_, cx| {
+        let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+        view.select(SettingsCategory::Hotkeys, cx);
+        view
+    });
+    let view = window.root(&mut app).expect("the root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    cx.simulate_accessibility_activation();
+    cx.update(Window::simulate_next_frame);
+    (view, cx)
+}
+
+/// The switches of the page that let a shortcut work in the
+/// background, by name, with whether each is on.
+fn background_switches(cx: &mut VisualTestContext) -> Vec<String> {
+    a11y_audit::tree(cx)
+        .nodes
+        .into_iter()
+        .filter(|node| node.role == "Switch")
+        .filter_map(|node| node.name().map(str::to_owned))
+        .filter(|name| name.ends_with("works when Open Record is in the background"))
+        .collect()
+}
+
+fn background_standing(cx: &mut VisualTestContext, id: &str) -> Option<Standing> {
+    let shortcuts = cx.update(|_, cx| BackgroundShortcuts::get(cx));
+    shortcuts.read_with(cx, |shortcuts, _| shortcuts.standing(id).cloned())
+}
+
+#[test]
+fn only_the_shortcuts_that_run_without_the_window_have_a_background_switch() {
+    let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
+    let (_view, mut cx) =
+        page_with_hotkeys(Arc::new(InMemoryPreferencesStore::default()), &hotkeys);
+    let switches = background_switches(&mut cx);
+    assert_eq!(switches.len(), 5, "{switches:?}");
+    assert!(switches
+        .iter()
+        .any(|name| name.starts_with("Start recording, or stop it")));
+    assert!(!switches
+        .iter()
+        .any(|name| name.starts_with("Open or close the chat")));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_background_switch_saves_registers_and_says_when_another_program_holds_the_keys() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
+    hotkeys.hold_elsewhere(Chord {
+        modifiers: Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::default()
+        },
+        key: ChordKey::Letter(b'R'),
+    });
+    let (view, mut cx) = page_with_hotkeys(
+        Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        &hotkeys,
+    );
+    let record = slot(&mut cx, RECORD);
+    assert!(cx.debug_bounds("hotkey-background-said").is_none());
+
+    press(&view, &mut cx, "hotkey-background", record);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert!(preferences
+        .background_hotkeys()
+        .expect("readable")
+        .contains(RECORD));
+    assert_eq!(hotkeys.registrations(), 1);
+    assert_eq!(background_standing(&mut cx, RECORD), Some(Standing::Taken));
+    let said: Vec<String> = a11y_audit::tree(&mut cx)
+        .nodes
+        .into_iter()
+        .filter(|node| node.role == "Alert")
+        .filter_map(|node| node.label)
+        .collect();
+    assert!(
+        said.iter().any(|sentence| sentence.starts_with(
+            "Another program uses Ctrl+Shift+R, so it works only while Open Record is in front."
+        )),
+        "{said:?}"
+    );
+    assert!(cx.debug_bounds("hotkey-background-said").is_some());
+
+    // Switched off: nothing is registered and nothing is said.
+    press(&view, &mut cx, "hotkey-background", record);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert!(!hotkeys.is_registered());
+    assert!(preferences
+        .background_hotkeys()
+        .expect("readable")
+        .is_empty());
+    assert!(cx.debug_bounds("hotkey-background-said").is_none());
+}
+
+#[test]
+fn a_background_switch_that_cannot_be_saved_changes_nothing_and_says_why() {
+    let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
+    let (view, mut cx) = page_with_hotkeys(Arc::new(NoShortcuts), &hotkeys);
+    let record = slot(&mut cx, RECORD);
+    press(&view, &mut cx, "hotkey-background", record);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert!(!hotkeys.is_registered());
+    assert_eq!(hotkeys.registrations(), 0);
+    let shortcuts = cx.update(|_, cx| BackgroundShortcuts::get(cx));
+    let (on, error) = shortcuts.read_with(&cx, |shortcuts, _| {
+        (
+            shortcuts.is_on(RECORD),
+            shortcuts.save_error().map(str::to_owned),
+        )
+    });
+    assert!(!on);
+    let error = error.expect("the page says why");
+    assert!(error.starts_with("Could not save the switch:"), "{error}");
+    assert!(error.ends_with("Nothing changed."), "{error}");
 }

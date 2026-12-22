@@ -7,22 +7,30 @@
 //! recording, Tab leaves it. Keys that are refused leave the field
 //! recording and say why, naming the action that holds them. Reset gives
 //! one shortcut its default back, Reset all every one.
+//!
+//! The shortcuts the tab can run without its window have a switch that
+//! lets them work while Open Record is in the background (ADR-0248); under
+//! the row, the page says in words when their keys cannot, or another
+//! program holds them.
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, Context, Div, KeyDownEvent, Role, SharedString, Stateful, Window};
+use gpui::{
+    div, prelude::*, AnyElement, Context, Div, KeyDownEvent, Role, SharedString, Stateful, Toggled,
+    Window,
+};
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
 use super::super::page::{error_note, header_with_action, note};
 use super::super::SettingsView;
 use super::{key_cap, ROW_HEIGHT};
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, glass_panel, section_header, toggle, ButtonKind, SWITCH_RADIUS};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::hotkeys::{
-    captured, set_shortcuts, shortcut_label, shortcut_table, Captured, Changeable, HotkeyGroup,
-    ShortcutTable,
+    captured, set_shortcuts, shortcut_label, shortcut_table, works_in_background,
+    BackgroundShortcuts, Captured, Changeable, HotkeyGroup, ShortcutTable, Standing,
 };
 
 /// What the page says after a change.
@@ -43,6 +51,8 @@ pub(in crate::views::settings) struct HotkeysPage {
     pub(in crate::views::settings) said: Option<Said>,
     /// A save in flight: the buttons wait for it.
     pub(in crate::views::settings) saving: bool,
+    /// Whether the page redraws when the background shortcuts change.
+    observing: bool,
 }
 
 impl HotkeysPage {
@@ -105,6 +115,10 @@ impl SettingsView {
         } else {
             header
         };
+        let background_error = BackgroundShortcuts::get(cx)
+            .read(cx)
+            .save_error()
+            .map(|sentence| error_note("hotkeys-background-error", sentence.to_owned(), palette));
         let said = self.hotkeys.said.as_ref().map(|said| match said {
             Said::Saved(sentence) => div()
                 .id("hotkeys-said")
@@ -116,6 +130,7 @@ impl SettingsView {
             .child(header)
             .child(rows)
             .children(said.map(|said| said.debug_selector(|| "hotkeys-said".to_owned())))
+            .children(background_error)
     }
 
     /// One shortcut: what it does, its keys or the field recording new
@@ -197,24 +212,120 @@ impl SettingsView {
             })
         });
 
+        let (background, standing) = if works_in_background(id) {
+            let (switch, standing) = self.background_switch(index, row, keys, palette, cx);
+            (Some(switch), standing)
+        } else {
+            (None, None)
+        };
+
         div()
             .id(("hotkey-edit", index))
             .role(Role::ListItem)
             .aria_label(format!("{label}: {}", row.action))
             .flex()
-            .items_center()
-            .gap(px(spacing::M))
-            .min_h(px(ROW_HEIGHT))
+            .flex_col()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(font_size::BODY))
-                    .child(row.action),
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::M))
+                    .min_h(px(ROW_HEIGHT))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(font_size::BODY))
+                            .child(row.action),
+                    )
+                    .children(background)
+                    .child(div().flex_none().child(keys_view))
+                    .child(change)
+                    .children(reset),
             )
-            .child(div().flex_none().child(keys_view))
-            .child(change)
-            .children(reset)
+            .children(standing)
+    }
+
+    /// The switch that lets `row` work while Open Record is in the
+    /// background, and what the page says under the row when it does not
+    /// work there.
+    fn background_switch(
+        &mut self,
+        index: usize,
+        row: &Changeable,
+        keys: &str,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> (Div, Option<AnyElement>) {
+        let id = row.id;
+        let shortcuts = BackgroundShortcuts::get(cx);
+        if !self.hotkeys.observing {
+            self.hotkeys.observing = true;
+            cx.observe(&shortcuts, |_, _, cx| cx.notify()).detach();
+        }
+        let (on, standing, busy) = {
+            let shortcuts = shortcuts.read(cx);
+            (
+                shortcuts.is_on(id),
+                shortcuts.standing(id).cloned(),
+                shortcuts.is_saving(),
+            )
+        };
+        let slot = u64::try_from(index).unwrap_or(u64::MAX);
+        let focus = self.focus.get("hotkey-background", slot, cx);
+        let switch = self
+            .focusable(
+                toggle(("hotkey-background", index), on, palette)
+                    .role(Role::Switch)
+                    .aria_label(format!(
+                        "{} works when Open Record is in the background",
+                        row.action
+                    ))
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .when(!busy, |switch| {
+                switch.on_click(cx.listener(move |_, _, _, cx| {
+                    shortcuts.update(cx, |shortcuts, cx| shortcuts.set(id, !on, cx));
+                }))
+            });
+        let switch = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(switch)
+            .child(
+                div()
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.text_muted)
+                    .child("In background"),
+            );
+        let said = standing.and_then(|standing| {
+            let sentence = standing.sentence(keys)?;
+            let element = if standing == Standing::Waiting {
+                div()
+                    .id(("hotkey-background-said", index))
+                    .role(Role::Status)
+                    .aria_label(sentence.clone())
+                    .child(note(sentence, palette))
+            } else {
+                error_note(
+                    format!("hotkey-background-said-{index}"),
+                    sentence.clone(),
+                    palette,
+                )
+                .aria_label(sentence)
+            };
+            Some(
+                element
+                    .debug_selector(|| "hotkey-background-said".to_owned())
+                    .into_any_element(),
+            )
+        });
+        (switch, said)
     }
 
     /// The field that records the new keys of `row`, in place of its key

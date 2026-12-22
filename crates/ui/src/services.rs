@@ -24,6 +24,9 @@ use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures}
 use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
+use openrecord_application::ports::global_hotkeys::{
+    GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyRegistration,
+};
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -432,6 +435,11 @@ pub struct UiServices {
     /// as `openrecord_platform::SystemToasts` when Windows knows the
     /// app's id. `None`: they show in the window only.
     pub system_notifier: Option<Arc<dyn SystemNotifier>>,
+    /// Registers the shortcuts switched on to work while Open Record is
+    /// in the background (ADR-0065, ADR-0248), such as
+    /// `openrecord_platform::SystemGlobalHotkeys` on Windows. The
+    /// in-memory services register none and say so.
+    pub global_hotkeys: Arc<dyn GlobalHotkeys>,
     /// Chat Global (ADR-0232): the history, filters and outgoing targets
     /// the chat panel shows, and the chats joined through providers. The
     /// in-memory services join none.
@@ -508,6 +516,7 @@ impl UiServices {
             media: MediaServices::none(),
             notifications: None,
             system_notifier: None,
+            global_hotkeys: Arc::new(NoGlobalHotkeys),
             chat: Arc::new(ChatService::default()),
             local_clock: Arc::new(UnknownLocalClock),
             output_encoder: None,
@@ -549,6 +558,16 @@ impl std::fmt::Debug for UiServices {
 }
 
 impl Global for UiServices {}
+
+/// Global hotkeys where nothing registers them: every registration is
+/// refused as not available.
+struct NoGlobalHotkeys;
+
+impl GlobalHotkeys for NoGlobalHotkeys {
+    fn register(&self, _: &[HotkeyBinding]) -> Result<HotkeyRegistration, HotkeyError> {
+        Err(HotkeyError::Unavailable)
+    }
+}
 
 #[cfg(test)]
 mod tests {
