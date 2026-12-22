@@ -175,6 +175,7 @@ supersede an earlier one; we never edit history.
 | [0226](0226-flac-lpc-and-lossless-tracks-in-recordings.md) | LPC in the FLAC encoder, and FLAC and PCM tracks in recordings | proposed |
 | [0227](0227-creation-time-and-picture-exact-playback-checks.md) | The creation time of written files, and picture-exact playback checks | proposed |
 | [0228](0228-recording-library-port-and-recycle-bin.md) | The recording library port, its adapter and the recycle bin | proposed |
+| [0231](0231-lanes-fed-by-a-cursor-of-the-packet-store.md) | Lanes fed by a cursor of the packet store | proposed |
 | [0233](0233-plugin-packages-trust-and-registry.md) | Plugin packages as signed folders, the trust store and the registry index | proposed |
 | [0234](0234-one-destination-stopped-and-started-while-live.md) | One destination stopped and started while live | proposed |
 | [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
