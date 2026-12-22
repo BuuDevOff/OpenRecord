@@ -14,6 +14,16 @@
 //!   soloed, every Monitor bus hears only the soloed nodes, post-fader,
 //!   at unity (a soloed node downstream of that Monitor bus is left out:
 //!   it would loop). Tracks, recording and streaming do not change.
+//! - **Monitoring** of each input (ADR-0154): a monitored input gets a
+//!   post-fader send at unity into the monitoring bus of the routes,
+//!   unless it already reaches that bus through connections that carry
+//!   it (the send would double it), the document flags it as a loopback
+//!   of the monitoring device, or that bus feeds a recorded or streamed
+//!   output (`separation_issues`): monitored audio then has nowhere safe
+//!   to go. An input monitored *only* keeps no other connection (pre- or
+//!   post-fader) but those into Monitor buses, and no entry in a custom
+//!   destination mix: its audio reaches no recording and no stream. The
+//!   sends come before solo, which replaces what Monitor buses hear.
 //! - The effect chain of each node (ADR-0071) becomes a [`ChainPlan`]
 //!   on the node's key; the plan lists them all, so a chain removed
 //!   from the document is removed from the engine.
@@ -28,8 +38,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use openrecord_domain::audio_routing::{
-    BusKind, Connection, DestinationMix, InputKind, MixRef, NodeRef, Processor, ProcessorKind,
-    RoutingDocument, TapPoint, ValidatedRouting,
+    monitor_feedback, separation_issues, BusKind, Connection, DestinationMix, InputId, InputKind,
+    MixRef, MonitorMode, NodeRef, Processor, ProcessorKind, RoutingDocument, RoutingIssue,
+    TapPoint, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_media_core::ChannelLayout;
@@ -201,6 +212,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
     nodes.extend(document.processors.iter().map(processor_plan));
     let mut connections: Vec<ConnectionPlan> =
         document.connections.iter().map(connection_plan).collect();
+    apply_monitoring(document, &mut connections);
     apply_solo(document, &mut connections);
     for (destination, mix) in &document.routes.destination_mixes {
         let key = NodeKey::Destination(*destination);
@@ -220,7 +232,13 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
                 connections.push(post(NodeKey::Track(*track), key));
             }
             DestinationMix::Custom(entries) => {
-                connections.extend(entries.iter().map(|entry| ConnectionPlan {
+                let reaches_outputs = |input: InputId| {
+                    document
+                        .input(input)
+                        .is_none_or(|i| i.monitor.reaches_outputs())
+                };
+                let entries = entries.iter().filter(|e| reaches_outputs(e.input));
+                connections.extend(entries.map(|entry| ConnectionPlan {
                     from: node_key(NodeRef::Input(entry.input)),
                     to: key,
                     tap: entry.tap,
@@ -244,6 +262,87 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
         sources,
         graph: Some(GraphPlan { nodes, connections }),
         effects: Some(effects),
+    }
+}
+
+/// Whether `node` is a Monitor bus of `document`.
+fn is_monitor_bus(document: &RoutingDocument, node: NodeKey) -> bool {
+    matches!(node, NodeKey::Bus(id) if document.bus(id).is_some_and(|b| b.kind == BusKind::Monitor))
+}
+
+/// Whether `from` already reaches `target` through `connections` that
+/// carry its signal: unmuted, and not reading the post-fader signal of
+/// a muted node on the way (`from`'s own mute aside, which silences a
+/// send as much as any path).
+fn already_reaches(
+    document: &RoutingDocument,
+    connections: &[ConnectionPlan],
+    from: NodeKey,
+    target: NodeKey,
+) -> bool {
+    let muted_node = |key: NodeKey| -> bool {
+        let node = match key {
+            NodeKey::Input(source) => NodeRef::Input(InputId::from_raw(source.0)),
+            NodeKey::Bus(id) => NodeRef::Bus(id),
+            NodeKey::Track(id) => NodeRef::Track(id),
+            _ => return false,
+        };
+        document.strip(node).is_some_and(|s| s.muted)
+    };
+    let mut seen = BTreeSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(node) = stack.pop() {
+        if node == target {
+            return true;
+        }
+        let silenced_here = node != from && muted_node(node);
+        for connection in connections.iter().filter(|c| c.from == node && !c.muted) {
+            if silenced_here && connection.tap == TapPoint::PostFader {
+                continue;
+            }
+            if seen.insert(connection.to) {
+                stack.push(connection.to);
+            }
+        }
+    }
+    false
+}
+
+/// The per-input monitoring of ADR-0154: sends into the monitoring bus,
+/// and the routes of inputs monitored only left out.
+fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<ConnectionPlan>) {
+    let monitored: Vec<_> = document
+        .inputs
+        .iter()
+        .filter(|input| input.monitor.is_monitored())
+        .collect();
+    if monitored.is_empty() {
+        return;
+    }
+    for input in &monitored {
+        if input.monitor == MonitorMode::MonitorOnly {
+            let key = node_key(NodeRef::Input(input.id));
+            connections.retain(|c| c.from != key || is_monitor_bus(document, c.to));
+        }
+    }
+    let Some(bus) = document.monitoring_bus().map(|b| b.id) else {
+        return;
+    };
+    let leaks = separation_issues(document)
+        .iter()
+        .any(|issue| matches!(issue, RoutingIssue::MonitorFeedsOutput { bus: b, .. } if *b == bus));
+    if leaks {
+        return;
+    }
+    let target = NodeKey::Bus(bus);
+    for input in monitored {
+        let key = node_key(NodeRef::Input(input.id));
+        if monitor_feedback(document, input).is_some()
+            || already_reaches(document, connections, key, target)
+        {
+            continue;
+        }
+        connections.push(post(key, target));
     }
 }
 
@@ -295,6 +394,7 @@ mod tests {
     use openrecord_domain::audio_routing::{
         default_document, validate, CustomMixEntry, RoutingCommand, Strip,
     };
+    use openrecord_domain::ids::DestinationId;
 
     use super::*;
 
@@ -520,5 +620,200 @@ mod tests {
                 .collect()
         };
         assert_eq!(others(&without), others(&with));
+    }
+
+    /// A default document with a microphone feeding Master, a pre-fader
+    /// send to track 2, a custom destination mix, and a monitoring bus
+    /// that nothing feeds.
+    fn monitored_document() -> (RoutingDocument, InputId, NodeRef) {
+        let mut document = default_document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let add = document.add_input_command("Microphone", InputKind::DefaultCapture);
+        add.apply(&mut document).unwrap();
+        let mic = document.inputs[1].id;
+        let second = NodeRef::Track(document.tracks[1].id);
+        for (to, tap) in [(master, TapPoint::PostFader), (second, TapPoint::PreFader)] {
+            let connect = document.connect_command(NodeRef::Input(mic), to, tap);
+            connect.apply(&mut document).unwrap();
+        }
+        document.routes.destination_mixes = vec![(
+            DestinationId::from_raw(1),
+            DestinationMix::Custom(vec![CustomMixEntry {
+                input: mic,
+                gain: 1.0,
+                muted: false,
+                tap: TapPoint::PreFader,
+            }]),
+        )];
+        let add = document.add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo);
+        add.apply(&mut document).unwrap();
+        let monitor = NodeRef::Bus(document.buses.last().unwrap().id);
+        let NodeRef::Bus(bus) = monitor else {
+            unreachable!()
+        };
+        document.routes.monitoring.bus = Some(bus);
+        (document, mic, monitor)
+    }
+
+    fn sends_from(graph: &GraphPlan, from: NodeRef) -> Vec<(NodeKey, TapPoint)> {
+        graph
+            .connections
+            .iter()
+            .filter(|c| c.from == node_key(from))
+            .map(|c| (c.to, c.tap))
+            .collect()
+    }
+
+    #[test]
+    fn an_input_monitored_only_reaches_the_monitoring_bus_and_nothing_else() {
+        let (mut document, mic, monitor) = monitored_document();
+        let off = plan_of(&document).graph.unwrap();
+        document.inputs[1].monitor = MonitorMode::Off;
+        assert_eq!(plan_of(&document).graph.unwrap(), off);
+        let master = node_key(NodeRef::Bus(document.master().unwrap().id));
+        let second = node_key(NodeRef::Track(document.tracks[1].id));
+        let destination = NodeKey::Destination(DestinationId::from_raw(1));
+        assert_eq!(
+            sends_from(&off, NodeRef::Input(mic)),
+            [
+                (master, TapPoint::PostFader),
+                (second, TapPoint::PreFader),
+                (destination, TapPoint::PreFader),
+            ]
+        );
+
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        let only = plan_of(&document).graph.unwrap();
+        assert_eq!(
+            sends_from(&only, NodeRef::Input(mic)),
+            [(node_key(monitor), TapPoint::PostFader)]
+        );
+        let send = only
+            .connections
+            .iter()
+            .find(|c| c.to == node_key(monitor))
+            .unwrap();
+        assert_eq!(send.gain.to_bits(), 1.0_f32.to_bits());
+        assert!(!send.muted && send.map.is_none());
+        // Every other connection is as it was.
+        let others = |graph: &GraphPlan| -> Vec<ConnectionPlan> {
+            graph
+                .connections
+                .iter()
+                .filter(|c| c.from != node_key(NodeRef::Input(mic)))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(others(&only), others(&off));
+
+        // An input of its own into the Monitor bus is kept, and no send
+        // doubles it.
+        let direct = document.connect_command(NodeRef::Input(mic), monitor, TapPoint::PreFader);
+        direct.apply(&mut document).unwrap();
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(
+            sends_from(&graph, NodeRef::Input(mic)),
+            [(node_key(monitor), TapPoint::PreFader)]
+        );
+    }
+
+    #[test]
+    fn an_input_monitored_and_output_keeps_its_routes_and_is_never_heard_twice() {
+        let (mut document, mic, monitor) = monitored_document();
+        let off = plan_of(&document).graph.unwrap();
+        document.inputs[1].monitor = MonitorMode::MonitorAndOutput;
+        let both = plan_of(&document).graph.unwrap();
+        // The send comes after the input's connections, before the
+        // destination mixes.
+        let mut expected = sends_from(&off, NodeRef::Input(mic));
+        expected.insert(2, (node_key(monitor), TapPoint::PostFader));
+        assert_eq!(sends_from(&both, NodeRef::Input(mic)), expected);
+        assert_eq!(both.connections.len(), off.connections.len() + 1);
+
+        // Master already feeds the Monitor bus: the microphone is heard
+        // there through Master, so no send of its own.
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let feed = document.connect_command(master, monitor, TapPoint::PostFader);
+        feed.apply(&mut document).unwrap();
+        let through_master = plan_of(&document).graph.unwrap();
+        assert!(!through_master
+            .connections
+            .iter()
+            .any(|c| c.from == node_key(NodeRef::Input(mic)) && c.to == node_key(monitor)));
+        // ...unless that path is silenced: Master muted, or its feed.
+        let mut muted = document.clone();
+        muted.buses[0].strip.muted = true;
+        let graph = plan_of(&muted).graph.unwrap();
+        assert!(graph
+            .connections
+            .iter()
+            .any(|c| c.from == node_key(NodeRef::Input(mic)) && c.to == node_key(monitor)));
+        let mut cut = document.clone();
+        cut.connections.last_mut().unwrap().muted = true;
+        let graph = plan_of(&cut).graph.unwrap();
+        assert!(graph
+            .connections
+            .iter()
+            .any(|c| c.from == node_key(NodeRef::Input(mic)) && c.to == node_key(monitor)));
+        // The microphone's own mute silences any path and the send alike:
+        // it does not bring a send.
+        let mut own = document;
+        own.inputs[1].strip.muted = true;
+        let graph = plan_of(&own).graph.unwrap();
+        assert!(!graph
+            .connections
+            .iter()
+            .any(|c| c.from == node_key(NodeRef::Input(mic)) && c.to == node_key(monitor)));
+    }
+
+    #[test]
+    fn no_send_goes_where_monitored_audio_could_leak_or_feed_back() {
+        // A Monitor bus that feeds a recorded track would carry the send
+        // into the recording: no send, and an input monitored only is
+        // then heard nowhere.
+        let (mut document, mic, monitor) = monitored_document();
+        let third = NodeRef::Track(document.tracks[2].id);
+        let leak = document.connect_command(monitor, third, TapPoint::PostFader);
+        leak.apply(&mut document).unwrap();
+        assert_eq!(separation_issues(&document).len(), 1);
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(sends_from(&graph, NodeRef::Input(mic)).len(), 0);
+
+        // No monitoring route: nothing to send to.
+        let (mut document, mic, _) = monitored_document();
+        document.routes.monitoring.bus = None;
+        document.inputs[1].monitor = MonitorMode::MonitorAndOutput;
+        let graph = plan_of(&document).graph.unwrap();
+        assert!(!sends_from(&graph, NodeRef::Input(mic))
+            .iter()
+            .any(|(to, _)| matches!(to, NodeKey::Bus(id) if document.bus(*id).is_some_and(|b| b.kind == BusKind::Monitor))));
+
+        // Desktop Audio monitored on the default speakers (a document
+        // saved by hand or by another build): no send.
+        let (mut document, _, monitor) = monitored_document();
+        let desktop = document.inputs[0].id;
+        document.inputs[0].monitor = MonitorMode::MonitorAndOutput;
+        let graph = plan_of(&document).graph.unwrap();
+        assert!(!sends_from(&graph, NodeRef::Input(desktop))
+            .contains(&(node_key(monitor), TapPoint::PostFader)));
+    }
+
+    #[test]
+    fn solo_replaces_the_monitor_sends_too() {
+        let (mut document, mic, monitor) = monitored_document();
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        let track = NodeRef::Track(document.tracks[0].id);
+        document.tracks[0].strip.solo = true;
+        let graph = plan_of(&document).graph.unwrap();
+        let into_monitor: Vec<NodeKey> = graph
+            .connections
+            .iter()
+            .filter(|c| c.to == node_key(monitor))
+            .map(|c| c.from)
+            .collect();
+        assert_eq!(into_monitor, [node_key(track)]);
+        // The microphone still reaches no output.
+        assert_eq!(sends_from(&graph, NodeRef::Input(mic)).len(), 0);
     }
 }

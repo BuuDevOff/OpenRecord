@@ -41,8 +41,8 @@ use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioRoutingState, CommandError, Connection, ConnectionId,
     DestinationMix, Effect, EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId,
-    NodeRef, PresetId, RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, Strip,
-    ValidatedRouting, Viewport,
+    MonitorError, NodeRef, PresetId, RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset,
+    Strip, ValidatedRouting, Viewport,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -54,6 +54,7 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::services::audio_plan::{build_plan, destination_tap};
 
 mod effect_presets;
+mod monitoring;
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
@@ -143,6 +144,10 @@ pub enum AudioRoutingError {
     /// No direct connection joins the two nodes; nothing changed.
     #[error("no connection from {0} to {1}")]
     NoConnection(NodeRef, NodeRef),
+    /// A monitoring mode was refused: no such input, or monitoring it
+    /// would feed back (ADR-0154); nothing changed.
+    #[error(transparent)]
+    Monitor(#[from] MonitorError),
     /// The undo history is empty.
     #[error("nothing to undo")]
     NothingToUndo,
