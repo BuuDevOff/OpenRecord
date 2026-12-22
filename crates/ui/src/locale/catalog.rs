@@ -487,6 +487,11 @@ keys! {
     ServicePauseIsNotAvailableWhileLive = "service.pause_is_not_available_while_live",
     ServiceTheSceneShowsNothingTheRecording = "service.the_scene_shows_nothing_the_recording",
     ServiceNoSourceOfTheSceneIs = "service.no_source_of_the_scene_is",
+    ServiceTheVendorsEncoderGaveWayToMicrosofts = "service.the_vendors_encoder_gave_way_to_microsofts",
+    ServiceTheVendorsEncoderGaveWayToAv1 = "service.the_vendors_encoder_gave_way_to_av1",
+    ServiceTheCardsEncoderGaveWayToMicrosofts = "service.the_cards_encoder_gave_way_to_microsofts",
+    ServiceTheCardsEncoderGaveWayToAv1 = "service.the_cards_encoder_gave_way_to_av1",
+    ServiceMicrosoftsEncoderGaveWayToAv1 = "service.microsofts_encoder_gave_way_to_av1",
     ServiceRecordingOnTheStreamEncoderThe = "service.recording_on_the_stream_encoder_the",
     ServiceNoSceneIsOnAirOn = "service.no_scene_is_on_air_on",
     ServiceTheEncoderRefusesASetting = "service.the_encoder_refuses_a_setting",
@@ -4491,6 +4496,34 @@ keys! {
     OutputEncoderReading = "settings.output.encoder.reading",
     /// The encoder the settings are for, `{name}`.
     OutputEncoderBackend = "settings.output.encoder.backend",
+    /// NVENC encodes.
+    EncoderWhyNvenc = "settings.output.encoder_why.nvenc",
+    /// The graphics card of `{vendor}` encodes.
+    EncoderWhyCard = "settings.output.encoder_why.card",
+    /// The graphics card of another vendor encodes.
+    EncoderWhyOtherCard = "settings.output.encoder_why.other_card",
+    /// Microsoft's encoder encodes on the processor.
+    EncoderWhyMicrosoft = "settings.output.encoder_why.microsoft",
+    /// The AV1 encoder encodes on the processor.
+    EncoderWhyAv1 = "settings.output.encoder_why.av1",
+    /// No NVIDIA graphics card.
+    EncoderWhyNoNvidia = "settings.output.encoder_why.no_nvidia",
+    /// NVENC is not offered by the card or its driver.
+    EncoderWhyNvencNotOffered = "settings.output.encoder_why.nvenc_not_offered",
+    /// No graphics card offers an H.264 encoder.
+    EncoderWhyNoHardware = "settings.output.encoder_why.no_hardware",
+    /// The graphics card of `{vendor}` could not be used.
+    EncoderWhyCardNoDevice = "settings.output.encoder_why.card_no_device",
+    /// The graphics card of another vendor could not be used.
+    EncoderWhyOtherCardNoDevice = "settings.output.encoder_why.other_card_no_device",
+    /// The encoder of the graphics card of `{vendor}` did not open.
+    EncoderWhyCardNotOpened = "settings.output.encoder_why.card_not_opened",
+    /// The encoder of the graphics card of another vendor did not open.
+    EncoderWhyOtherCardNotOpened = "settings.output.encoder_why.other_card_not_opened",
+    /// Microsoft's encoder is not installed.
+    EncoderWhyNoMicrosoft = "settings.output.encoder_why.no_microsoft",
+    /// Microsoft's encoder did not open.
+    EncoderWhyMicrosoftNotOpened = "settings.output.encoder_why.microsoft_not_opened",
     /// The rate control choice's title.
     OutputEncoderRate = "settings.output.encoder.rate",
     /// A constant bitrate.

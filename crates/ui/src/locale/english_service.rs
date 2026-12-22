@@ -301,6 +301,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "No source of the scene is drawn yet: the recording is black.",
     ),
     (
+        Key::ServiceTheVendorsEncoderGaveWayToMicrosofts,
+        "The {vendor} graphics card's encoder did not open: Microsoft's software encoder is used instead.",
+    ),
+    (
+        Key::ServiceTheVendorsEncoderGaveWayToAv1,
+        "The {vendor} graphics card's encoder did not open: the software AV1 encoder is used instead.",
+    ),
+    (
+        Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
+        "The graphics card's encoder did not open: Microsoft's software encoder is used instead.",
+    ),
+    (
+        Key::ServiceTheCardsEncoderGaveWayToAv1,
+        "The graphics card's encoder did not open: the software AV1 encoder is used instead.",
+    ),
+    (
+        Key::ServiceMicrosoftsEncoderGaveWayToAv1,
+        "Microsoft's software encoder did not open: the software AV1 encoder is used instead.",
+    ),
+    (
         Key::ServiceRecordingOnTheStreamEncoderThe,
         "Recording on the stream's encoder: the file gets the streamed packets.",
     ),

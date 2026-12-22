@@ -12,6 +12,63 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::OutputEncoderReading, "Reading the encoder settings…"),
     (Key::OutputEncoderBackend, "Settings for {name}."),
+    // Which encoder is used, and why the ones before it are not (ADR-0330).
+    (
+        Key::EncoderWhyNvenc,
+        "Videos are encoded in H.264 by the NVIDIA graphics card, with NVENC.",
+    ),
+    (
+        Key::EncoderWhyCard,
+        "Videos are encoded in H.264 by the {vendor} graphics card.",
+    ),
+    (
+        Key::EncoderWhyOtherCard,
+        "Videos are encoded in H.264 by the graphics card.",
+    ),
+    (
+        Key::EncoderWhyMicrosoft,
+        "Videos are encoded in H.264 on the processor, by Microsoft's encoder.",
+    ),
+    (
+        Key::EncoderWhyAv1,
+        "Videos are encoded in AV1 on the processor, at a small size.",
+    ),
+    (
+        Key::EncoderWhyNoNvidia,
+        "NVENC is not used: no NVIDIA graphics card was found.",
+    ),
+    (
+        Key::EncoderWhyNvencNotOffered,
+        "NVENC is not used: the NVIDIA graphics card or its driver does not offer it.",
+    ),
+    (
+        Key::EncoderWhyNoHardware,
+        "No other graphics card offers an H.264 encoder.",
+    ),
+    (
+        Key::EncoderWhyCardNoDevice,
+        "The encoder of the {vendor} graphics card is not used: the card could not be opened.",
+    ),
+    (
+        Key::EncoderWhyOtherCardNoDevice,
+        "The encoder of the graphics card is not used: the card could not be opened.",
+    ),
+    (
+        Key::EncoderWhyCardNotOpened,
+        "The encoder of the {vendor} graphics card is not used: it did not open.",
+    ),
+    (
+        Key::EncoderWhyOtherCardNotOpened,
+        "The encoder of the graphics card is not used: it did not open.",
+    ),
+    (
+        Key::EncoderWhyNoMicrosoft,
+        "Microsoft's H.264 encoder is not installed on this Windows.",
+    ),
+    (
+        Key::EncoderWhyMicrosoftNotOpened,
+        "Microsoft's H.264 encoder is not used: it did not open.",
+    ),
     (Key::OutputEncoderRate, "Rate control"),
     (Key::OutputEncoderRateCbr, "Constant bitrate"),
     (Key::OutputEncoderRateVbr, "Variable bitrate"),

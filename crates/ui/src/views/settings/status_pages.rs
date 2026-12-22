@@ -24,7 +24,7 @@ use openrecord_application::services::encoder_settings::program_facts::ProgramFa
 use openrecord_domain::audio_routing::{InputKind, RoutingDocument};
 
 use super::page::{column, page_header};
-use super::{program_facts, service_status, SettingsCategory, SettingsView};
+use super::{encoder_why, program_facts, service_status, SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
@@ -266,7 +266,7 @@ impl SettingsView {
 /// The model of `category`'s page, if it is one of these pages.
 fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
     let language = locale::language(cx);
-    let page = match category {
+    let mut page = match category {
         SettingsCategory::Output => {
             let statuses = service_status::recorder(cx).zip(service_status::live(cx));
             if let Some((recorder, live)) = statuses {
@@ -281,7 +281,17 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
         }
         _ => return None,
     };
+    // The encoder and why it was chosen, after what the recorder says.
+    let why = page.now.len().min(1);
+    page.now
+        .splice(why..why, encoder_why::current(cx, language));
     Some(page)
+}
+
+/// What the Output page says now, for the tests of its parts.
+#[cfg(test)]
+pub(super) fn output_now(cx: &App) -> Vec<String> {
+    status_page(SettingsCategory::Output, cx).map_or_else(Vec::new, |page| page.now)
 }
 
 /// The page of `category`, if it is the Output page.

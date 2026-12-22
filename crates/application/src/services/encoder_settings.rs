@@ -22,6 +22,7 @@ use crate::ports::encoding::{
     VideoCodec, VideoEncoderConfig,
 };
 
+pub mod encoder_choice;
 pub mod output;
 pub mod output_plan;
 pub mod program_facts;

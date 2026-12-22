@@ -5,6 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
+use openrecord_application::ports::encoding::BackendKind;
+use openrecord_application::services::encoder_settings::encoder_choice::{
+    EncoderChoice, EncoderInUse,
+};
+
 use super::coverage_tests::{literals, walk};
 use super::service::translated;
 use super::{Key, Language};
@@ -86,5 +91,34 @@ fn no_two_sentences_of_the_services_are_the_same() {
     {
         let english = super::text(*key, Language::English);
         assert!(seen.insert(english), "{key:?}: {english:?} is there twice");
+    }
+}
+
+/// What Record says of an encoder that gave way to the next one
+/// (ADR-0330), whatever the card's maker.
+#[test]
+fn every_note_of_an_encoder_that_gave_way_has_a_french_one() {
+    let cards = [
+        BackendKind::HardwareNvidia,
+        BackendKind::HardwareAmd,
+        BackendKind::HardwareIntel,
+        BackendKind::HardwareOther,
+    ]
+    .map(EncoderInUse::HardwareH264);
+    let microsoft = EncoderInUse::MicrosoftH264;
+    let av1 = EncoderInUse::SoftwareAv1;
+    let given_way = cards
+        .into_iter()
+        .flat_map(|card| [(card, microsoft), (card, av1)])
+        .chain([(microsoft, av1)]);
+    for (refused, encoder) in given_way {
+        let note = EncoderChoice {
+            encoder,
+            passed: refused.refusal().into_iter().collect(),
+        }
+        .fallback_note()
+        .expect("an encoder gave way");
+        let french = translated(&note, Language::French);
+        assert!(french.is_some(), "{note}");
     }
 }

@@ -30,6 +30,7 @@ mod category;
 mod debug_start;
 mod delay;
 mod destinations;
+mod encoder_why;
 mod hotkeys;
 mod info_pages;
 mod language;

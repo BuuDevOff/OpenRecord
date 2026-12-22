@@ -178,6 +178,21 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the name of NVIDIA's encoder, the same in every language",
     ),
     (
+        "views/settings/encoder_why.rs",
+        "NVIDIA",
+        "the name of a graphics card's maker, the same in every language",
+    ),
+    (
+        "views/settings/encoder_why.rs",
+        "AMD",
+        "the name of a graphics card's maker, the same in every language",
+    ),
+    (
+        "views/settings/encoder_why.rs",
+        "Intel",
+        "the name of a graphics card's maker, the same in every language",
+    ),
+    (
         "views/production/indicators/mod.rs",
         "CPU",
         "an acronym French writes the same, the caption of a busy engine",

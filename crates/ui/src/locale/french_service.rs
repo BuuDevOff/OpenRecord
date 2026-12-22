@@ -198,6 +198,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Aucune source de la scène n’est encore dessinée\u{a0}: l’enregistrement est noir.",
     ),
     (
+        Key::ServiceTheVendorsEncoderGaveWayToMicrosofts,
+        "L’encodeur de la carte graphique {vendor} ne s’est pas ouvert\u{a0}: l’encodeur logiciel de Microsoft le remplace.",
+    ),
+    (
+        Key::ServiceTheVendorsEncoderGaveWayToAv1,
+        "L’encodeur de la carte graphique {vendor} ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
+    ),
+    (
+        Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
+        "L’encodeur de la carte graphique ne s’est pas ouvert\u{a0}: l’encodeur logiciel de Microsoft le remplace.",
+    ),
+    (
+        Key::ServiceTheCardsEncoderGaveWayToAv1,
+        "L’encodeur de la carte graphique ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
+    ),
+    (
+        Key::ServiceMicrosoftsEncoderGaveWayToAv1,
+        "L’encodeur logiciel de Microsoft ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
+    ),
+    (
         Key::ServiceRecordingOnTheStreamEncoderThe,
         "Enregistrement sur l’encodeur du stream\u{a0}: le fichier reçoit les paquets diffusés.",
     ),

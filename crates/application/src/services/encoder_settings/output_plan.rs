@@ -21,6 +21,7 @@
 //! to the Output page without probing a GPU at startup: it answers once
 //! the encoder is known, `None` before.
 
+use super::encoder_choice::EncoderChoice;
 use super::output::{
     EncoderControls, OutputEncoder, OutputField, OutputVideoSettings, CBR_BUFFER_MS,
 };
@@ -43,6 +44,13 @@ pub trait OutputEncoderSource: Send + Sync {
     /// sentences of Settings that depend on it (ADR-0292); `None` while
     /// it is not known, or where nothing records. Never waits.
     fn program_facts(&self) -> Option<ProgramFacts> {
+        None
+    }
+
+    /// The encoder Record and Go Live open and why each one before it is
+    /// not used, for the Output page (ADR-0330); `None` while it is not
+    /// known, or where nothing records. Never waits.
+    fn encoder_choice(&self) -> Option<EncoderChoice> {
         None
     }
 }
