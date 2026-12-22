@@ -26,13 +26,16 @@
 //! A selected box also turns by its rotation knob, the safe areas can be
 //! shown and snapped to, and a right click or the menu keys open the
 //! menu of the item under the pointer, or of the canvas, through the
-//! rail (ADR-0119).
+//! rail (ADR-0119). The item keys that menu lists work here too, on the
+//! one selected item (ADR-0168).
 
 #[cfg(test)]
 mod arrange_tests;
 #[cfg(test)]
 mod exposure_tests;
 mod gate;
+#[cfg(test)]
+mod item_keys_tests;
 mod keys;
 mod latency;
 mod overlay;
@@ -66,7 +69,8 @@ use self::overlay::{Outline, Overlay, Reach, View};
 use super::arrange::{self, Action, Drag, Guide, Layout, Placed, Press, SafeArea};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
-use super::scenes::ScenesRail;
+use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
+use super::scenes::{ItemShortcut, ScenesRail};
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
 use crate::preview_quality::PreviewQuality;
@@ -571,6 +575,20 @@ impl PreviewStage {
         let _ = service.set_item_transform(scene, item, moved, Some(gesture));
     }
 
+    /// An item key: run it on the one selected item, not during a drag.
+    fn item_shortcut(&mut self, shortcut: ItemShortcut, cx: &mut Context<'_, Self>) {
+        if self.drag.is_some() {
+            return;
+        }
+        self.end_nudge(cx);
+        let &[item] = self.rail.read(cx).selected() else {
+            return;
+        };
+        self.rail
+            .update(cx, |rail, cx| rail.run_item_shortcut(item, shortcut, cx));
+        self.request_redraw(cx);
+    }
+
     fn end_nudge(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(nudge) = self.nudge.take() {
             Self::service(cx).end_gesture(nudge.gesture);
@@ -819,6 +837,18 @@ impl Render for PreviewStage {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::open_menu))
+            .on_action(cx.listener(|stage, _: &ToggleVisible, _, cx| {
+                stage.item_shortcut(ItemShortcut::ToggleVisible, cx);
+            }))
+            .on_action(cx.listener(|stage, _: &ToggleLocked, _, cx| {
+                stage.item_shortcut(ItemShortcut::ToggleLocked, cx);
+            }))
+            .on_action(cx.listener(|stage, _: &FitToCanvas, _, cx| {
+                stage.item_shortcut(ItemShortcut::Fit, cx);
+            }))
+            .on_action(cx.listener(|stage, _: &ResetTransform, _, cx| {
+                stage.item_shortcut(ItemShortcut::ResetTransform, cx);
+            }))
             .on_key_up(cx.listener(|stage, _: &KeyUpEvent, _, cx| stage.end_nudge(cx)));
         Self::with_nudges(panel, cx)
             .flex_1()

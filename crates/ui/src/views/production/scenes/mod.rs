@@ -53,6 +53,7 @@ use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{Scene, SceneCollection, SceneError};
 use openrecord_domain::source::SourceKindTag;
 
+pub use self::item_keys::ItemShortcut;
 use self::keys::{
     Cancel, Duplicate, MoveDown, MoveUp, OpenMenu as OpenMenuAction, Redo, Remove,
     Rename as RenameAction, Undo, KEY_CONTEXT,

@@ -47,6 +47,14 @@ fn written(shortcut: Shortcut, action: &'static str) -> Hotkey {
     }
 }
 
+/// A row for `keys`, which every system binds.
+fn listed(keys: &[&str], action: &'static str) -> Hotkey {
+    Hotkey {
+        keys: labels(keys),
+        action,
+    }
+}
+
 /// A row for `keys`, or none when the action has no key on this system.
 fn bound(keys: &[&str], action: &'static str) -> Option<Hotkey> {
     (!keys.is_empty()).then(|| Hotkey {
@@ -141,6 +149,13 @@ pub fn groups() -> [HotkeyGroup; 3] {
                     keys: labels(MENU_KEYS),
                     action: "Open the menu of the selected item, or of the canvas",
                 },
+                listed(VISIBILITY_KEYS, "Show or hide the selected item"),
+                listed(LOCK_KEYS, "Lock or unlock the selected item"),
+                listed(FIT_KEYS, "Fit the selected item to the canvas"),
+                listed(
+                    RESET_TRANSFORM_KEYS,
+                    "Reset the selected item's position, size, rotation and crop",
+                ),
             ],
         },
     ]

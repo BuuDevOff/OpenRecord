@@ -6,11 +6,16 @@
 //! they keep working after a click on the canvas. Escape stops a drag and
 //! undoes it; with no drag, it reaches Production, which closes a drawer.
 //! The rail's menu keys open the menu of the selected item, or the
-//! canvas's own menu when none is (ADR-0119).
+//! canvas's own menu when none is (ADR-0119). The rail's item keys show
+//! or hide, lock or unlock, fit or reset the one selected item
+//! (ADR-0168).
 
 use gpui::{actions, Action, App, KeyBinding};
 
-use crate::views::production::scenes::keys::{MENU_KEYS, REDO_KEYS, UNDO_KEYS};
+use crate::views::production::scenes::keys::{
+    FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible, FIT_KEYS, LOCK_KEYS, MENU_KEYS,
+    REDO_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS, VISIBILITY_KEYS,
+};
 
 actions!(
     preview_stage,
@@ -66,6 +71,10 @@ pub fn bindings() -> Vec<KeyBinding> {
     bind(&mut bindings, UNDO_KEYS, &Undo);
     bind(&mut bindings, REDO_KEYS, &Redo);
     bind(&mut bindings, MENU_KEYS, &OpenMenu);
+    bind(&mut bindings, VISIBILITY_KEYS, &ToggleVisible);
+    bind(&mut bindings, LOCK_KEYS, &ToggleLocked);
+    bind(&mut bindings, FIT_KEYS, &FitToCanvas);
+    bind(&mut bindings, RESET_TRANSFORM_KEYS, &ResetTransform);
     bindings
 }
 
@@ -135,22 +144,31 @@ mod tests {
         use crate::views::production::scenes::keys::shortcut_label;
 
         let [_, _, preview] = crate::views::production::hotkeys::groups();
-        // Two rows for the eight arrow bindings, then Escape, undo, redo
-        // and the menu.
+        // Two rows for the eight arrow bindings, then Escape, undo, redo,
+        // the menu and the item keys.
+        let items = [VISIBILITY_KEYS, LOCK_KEYS, FIT_KEYS, RESET_TRANSFORM_KEYS];
         assert_eq!(
             bindings().len(),
-            4 + 4 + 1 + UNDO_KEYS.len() + REDO_KEYS.len() + MENU_KEYS.len()
+            4 + 4
+                + 1
+                + UNDO_KEYS.len()
+                + REDO_KEYS.len()
+                + MENU_KEYS.len()
+                + items.iter().map(|keys| keys.len()).sum::<usize>()
         );
         let keys: Vec<&[String]> = preview.hotkeys.iter().map(|row| &row.keys[..]).collect();
         let labels = |table: &[&str]| -> Vec<String> {
             table.iter().map(|keys| shortcut_label(keys)).collect()
         };
-        assert_eq!(keys.len(), 6);
+        assert_eq!(keys.len(), 10);
         assert_eq!(keys[0], ["Arrow keys"]);
         assert_eq!(keys[1], ["Shift+Arrow keys"]);
         assert_eq!(keys[2], labels(UNDO_KEYS));
         assert_eq!(keys[3], labels(REDO_KEYS));
         assert_eq!(keys[4], ["Esc"]);
         assert_eq!(keys[5], labels(MENU_KEYS));
+        for (row, table) in keys[6..].iter().zip(items) {
+            assert_eq!(*row, labels(table));
+        }
     }
 }
