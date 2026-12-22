@@ -2,6 +2,11 @@
 
 This directory contains all non-code project documentation.
 
+- [`guide/user-guide.md`](guide/user-guide.md) — what the app does today
+  and how to use it, with what is not there yet.
+- [`guide/developer-guide.md`](guide/developer-guide.md) — crates and
+  layers, ports and adapters, adding a source kind, an output or a
+  setting, tests and the gate, ADRs, security model and troubleshooting.
 - [`progress.md`](progress.md) — per-task evidence log. Every TASK.md
   checkbox gets an entry here before it is marked complete.
 - [`owner-checks.md`](owner-checks.md) — what only the owner can check
@@ -29,5 +34,4 @@ This directory contains all non-code project documentation.
 - [`assets/`](assets/) — logos, banners and other long-lived visual
   assets referenced from `README.md`.
 
-User-facing guides, developer guides, SDK references and a troubleshooting
-section are planned as the first alpha approaches (`TASK.md` section 16).
+SDK and API references are not written yet (`TASK.md` section 16).
