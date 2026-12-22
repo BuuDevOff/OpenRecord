@@ -50,7 +50,9 @@ use openrecord_application::ports::muxing::{
 use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
 use tracing::warn;
 
-use crate::audio_entry::{pack_language, write_mp4a_entry, write_quicktime_mp4a_entry};
+use crate::audio_entry::{
+    pack_language, write_mp4a_entry, write_quicktime_mp4a_entry, write_track_user_data,
+};
 use crate::boxes::{put_unity_matrix, write_box, write_fragment, write_full_box, Put};
 use crate::fmp4::{write_visual_entry_with, CodecTrack, ColourBox};
 use crate::fmp4_multitrack::{check_audio, check_video, write_dinf, MAX_TRACKS};
@@ -634,6 +636,9 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
                     });
                 });
             });
+            if let Kind::Audio(audio) = &track.kind {
+                write_track_user_data(out, &audio.name);
+            }
         });
     }
 
@@ -971,6 +976,7 @@ mod tests {
         tkhd: &'a [u8],
         mdhd: &'a [u8],
         hdlr: &'a [u8],
+        udta: Option<&'a [u8]>,
         minf: &'a [u8],
         entry: ([u8; 4], &'a [u8]),
         edits: Vec<(u64, i64)>,
@@ -1113,6 +1119,7 @@ mod tests {
             tkhd: need(trak, *b"tkhd"),
             mdhd: need(mdia, *b"mdhd"),
             hdlr: need(mdia, *b"hdlr"),
+            udta: find(trak, *b"udta"),
             minf,
             entry: (kind, entry),
             edits,
@@ -1280,6 +1287,11 @@ mod tests {
         assert_eq!(&mic.hdlr[8..12], b"soun");
         assert_eq!(&mic.hdlr[24..], b"Mic\0");
         assert_eq!(u32_at(mic.hdlr, 4), 0, "MP4: pre_defined 0");
+        // The name again in the track's user data, as FFmpeg writes a
+        // stream's title; the video track has none.
+        assert_eq!(need(mic.udta.expect("udta"), *b"name"), b"Mic");
+        assert_eq!(need(desktop.udta.expect("udta"), *b"name"), b"Desktop");
+        assert!(video.udta.is_none());
         // mvhd: milliseconds, the longest track.
         assert_eq!(u32_at(file.mvhd, 12), 1_000);
         assert_eq!(u32_at(file.mvhd, 16), 3_008);
@@ -1531,6 +1543,10 @@ mod tests {
         assert_eq!(u16_at(sound.entry.1, 8), 1);
         let wave = need(&sound.entry.1[44..], *b"wave");
         assert!(find(wave, *b"esds").is_some());
+        // Then the stereo layout, as FFmpeg's MOV muxer writes it.
+        let chan = need(&sound.entry.1[44..], *b"chan");
+        assert_eq!(chan, &[0, 0, 0, 0, 0, 0x65, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(need(sound.udta.expect("udta"), *b"name"), b"Mic");
         assert_eq!(sound.edits, [(movie_ticks(7 * 1024, 48_000), 1024)]);
         assert_eq!(sound.samples.len(), 8);
         assert_eq!(video.samples.len(), 6);

@@ -50,7 +50,9 @@ use openrecord_application::ports::muxing::{
 use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
 use tracing::warn;
 
-use crate::audio_entry::{pack_language, write_mp4a_entry, write_priming_edit};
+use crate::audio_entry::{
+    pack_language, write_mp4a_entry, write_priming_edit, write_track_user_data,
+};
 use crate::boxes::{
     put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
 };
@@ -897,6 +899,7 @@ fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig, 
                 });
             });
         });
+        write_track_user_data(out, &track.name);
     });
 }
 
@@ -1402,6 +1405,10 @@ mod tests {
         let hdlr = child(mdia, *b"hdlr", 0);
         assert_eq!(&hdlr[8..12], b"soun");
         assert_eq!(&hdlr[24..], b"Track\0");
+        // The name again in the track's user data, as FFmpeg writes a
+        // stream's title; the video track has none.
+        assert_eq!(child(child(traks[1], *b"udta", 0), *b"name", 0), b"Track");
+        assert_eq!(children(traks[0], *b"udta", 0).len(), 0, "no name on video");
         let stsd = child(child(child(mdia, *b"minf", 0), *b"stbl", 0), *b"stsd", 0);
         let mp4a = child(stsd, *b"mp4a", 8);
         assert_eq!(&mp4a[16..18], &[0, 2]);
