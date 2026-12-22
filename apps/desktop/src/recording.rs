@@ -155,9 +155,8 @@ fn folder_service(
 /// The launcher of this system: on `program`'s pipeline when its encoder
 /// can switch its rate (ADR-0090), otherwise on a pipeline of its own,
 /// the picture stamped on `clock` with the audio of `sound`, whose engine
-/// runs on the same clock. The files and journals of the pipeline of its
-/// own write through `valve`, the one [`watch_space`] gives the recorder
-/// (ADR-0084).
+/// runs on the same clock. The files and journals of both write through
+/// `valve`, the one [`watch_space`] gives the recorder (ADR-0084).
 #[cfg(windows)]
 #[must_use]
 pub fn launcher(
@@ -172,13 +171,16 @@ pub fn launcher(
             Some(sound),
             clock,
         )
-        .with_valve(valve),
+        .with_valve(valve.clone()),
     );
-    Arc::new(program_record::ProgramRecorder::new(
-        Arc::clone(&program.windows),
-        Arc::clone(&program.outputs),
-        own,
-    ))
+    Arc::new(
+        program_record::ProgramRecorder::new(
+            Arc::clone(&program.windows),
+            Arc::clone(&program.outputs),
+            own,
+        )
+        .with_valve(valve),
+    )
 }
 
 /// `inner`, stopped before the disk that holds `folder` is full, with
