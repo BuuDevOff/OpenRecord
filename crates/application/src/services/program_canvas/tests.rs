@@ -507,25 +507,62 @@ fn the_first_frame_waits_for_a_source_still_opening() {
     assert_eq!(f.canvas.shown().waiting, 0);
 }
 
+/// The media clock, keeping every time it gave: the canvas reads it a few
+/// times in each round, so they tell when its rounds ran.
+#[derive(Debug)]
+struct KeepingClock {
+    clock: SystemMediaClock,
+    given: Mutex<Vec<Timestamp>>,
+}
+
+impl MediaClock for KeepingClock {
+    fn now(&self) -> Timestamp {
+        let now = self.clock.now();
+        self.given.lock().unwrap().push(now);
+        now
+    }
+}
+
 #[test]
 fn a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound() {
     let f = display_fixture(LateDisplay {
         delay: None,
         senders: Mutex::default(),
     });
+    let clock = Arc::new(KeepingClock {
+        clock: SystemMediaClock::new(),
+        given: Mutex::default(),
+    });
+    let f = Fixture {
+        canvas: Arc::new(ProgramCanvas {
+            clock: Arc::clone(&clock) as Arc<dyn MediaClock>,
+            ..ProgramCanvas::clone(&f.canvas)
+        }),
+        ..f
+    };
     let mut opened = open(&f, FrameRate { num: 100, den: 1 }, 64);
     let started = Instant::now();
     opened.session.start().unwrap();
-    opened
+    let first = opened
         .frames
-        .recv_timeout(FIRST_FRAME_WAIT + Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a frame once the wait is over");
     let waited = started.elapsed();
     opened.session.stop().unwrap();
-    assert!(
-        (FIRST_FRAME_WAIT..FIRST_FRAME_WAIT + Duration::from_millis(500)).contains(&waited),
-        "{waited:?}"
-    );
+    assert!(waited >= FIRST_FRAME_WAIT, "{waited:?}");
+    // How long after the bound the frame arrives is the machine's load.
+    // That the canvas did not hold it is seen in its rounds: only the one
+    // that composed the first frame may start after the bound, and it
+    // reads the clock twice by then. Holding on reads it several times
+    // every 5 ms.
+    let nanos = |at: Timestamp| u128::try_from(at.as_nanos().unwrap()).unwrap();
+    let given = clock.given.lock().unwrap().clone();
+    let bound = nanos(given[0]) + FIRST_FRAME_WAIT.as_nanos();
+    let late = given
+        .iter()
+        .filter(|&&at| nanos(at) >= bound && nanos(at) <= nanos(first.capture_pts))
+        .count();
+    assert!(late <= 4, "{late} readings of the clock after the bound");
     // Once the first frame is sent, the source is said not drawn, so the
     // note under Record says the recording is black.
     let shown = f.canvas.shown();
