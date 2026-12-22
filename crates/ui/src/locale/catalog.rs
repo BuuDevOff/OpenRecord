@@ -2004,6 +2004,18 @@ keys! {
     AudioDevicesReadFailed = "settings.audio.devices.read_failed",
     /// A buffer size that was not set: `{error}`.
     AudioDevicesBufferNotChanged = "settings.audio.devices.buffer_not_changed",
+
+    // The window's tabs and the appearance's save.
+    /// The Production tab.
+    ShellTabProduction = "window.tab.production",
+    /// The Settings tab.
+    ShellTabSettings = "window.tab.settings",
+    /// The Marketplace tab.
+    ShellTabMarketplace = "window.tab.marketplace",
+    /// What a screen reader calls the tab list.
+    ShellTabs = "window.tabs",
+    /// The appearance settings could not be saved: `{error}`.
+    ShellAppearanceNotSaved = "window.appearance_not_saved",
     /// The Output page's video encoder section title (ADR-0245).
     OutputEncoderSection = "settings.output.encoder.section",
     /// Said when the build does not say which encoder records.

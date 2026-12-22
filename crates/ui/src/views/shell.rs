@@ -18,6 +18,7 @@ use super::update::{UpdateHandle, UpdateView};
 use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings};
@@ -45,21 +46,27 @@ impl Tab {
     /// Every tab, in display order.
     pub const ALL: [Self; 3] = [Self::Production, Self::Settings, Self::Marketplace];
 
-    /// User-facing name.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Production => "Production",
-            Self::Settings => "Settings",
-            Self::Marketplace => "Marketplace",
-        }
+    /// User-facing name, in English.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        self.label_in(Language::English)
     }
 
-    /// The labels of [`Tab::ALL`], for the tab bar: no allocation.
-    const LABELS: [SharedString; 3] = [
-        SharedString::new_static(Self::ALL[0].label()),
-        SharedString::new_static(Self::ALL[1].label()),
-        SharedString::new_static(Self::ALL[2].label()),
-    ];
+    /// User-facing name, in `language`.
+    pub(crate) fn label_in(self, language: Language) -> &'static str {
+        let key = match self {
+            Self::Production => Key::ShellTabProduction,
+            Self::Settings => Key::ShellTabSettings,
+            Self::Marketplace => Key::ShellTabMarketplace,
+        };
+        text(key, language)
+    }
+
+    /// The labels of [`Tab::ALL`] in `language`, for the tab bar: no
+    /// allocation.
+    fn labels(language: Language) -> [SharedString; 3] {
+        Self::ALL.map(|tab| SharedString::new_static(tab.label_in(language)))
+    }
 
     /// Position in [`Tab::ALL`].
     pub fn index(self) -> usize {
@@ -71,7 +78,17 @@ impl Tab {
 }
 
 /// The name a screen reader gives the tab bar.
-const TABS_NAME: &str = "Sections";
+const TABS_NAME: Key = Key::ShellTabs;
+
+/// Why the appearance settings could not be read or saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreferencesError {
+    /// What the composition root reported, as it wrote it.
+    Reported(String),
+    /// Saving failed: the store's cause, said in the language of the page
+    /// that shows it.
+    NotSaved(String),
+}
 
 /// The application shell. Owns the appearance settings and the active tab.
 pub struct Shell {
@@ -94,7 +111,7 @@ pub struct Shell {
     /// The delayed save of the latest change; a new change replaces it.
     save_task: Option<Task<()>>,
     /// Why the settings could not be read or saved, for the Appearance page.
-    preferences_error: Option<String>,
+    preferences_error: Option<PreferencesError>,
     /// Whether the compositor animates the window's size changes, as it
     /// last took it (ADR-0032).
     resize_animation: Option<bool>,
@@ -265,14 +282,19 @@ impl Shell {
     }
 
     /// Why the appearance settings could not be read or saved, if they
-    /// could not.
-    pub(super) fn preferences_error(&self) -> Option<&str> {
-        self.preferences_error.as_deref()
+    /// could not, in `language`.
+    pub(super) fn preferences_error(&self, language: Language) -> Option<String> {
+        self.preferences_error.as_ref().map(|error| match error {
+            PreferencesError::Reported(message) => message.clone(),
+            PreferencesError::NotSaved(cause) => {
+                fill(Key::ShellAppearanceNotSaved, language, &[("error", cause)])
+            }
+        })
     }
 
     /// Show `message` on the Appearance page until the next successful save.
     pub(crate) fn report_preferences_error(&mut self, message: String) {
-        self.preferences_error = Some(message);
+        self.preferences_error = Some(PreferencesError::Reported(message));
     }
 
     /// Save on this thread a change whose delayed save has not finished, as
@@ -318,7 +340,7 @@ impl Shell {
                     }
                     Err(error) => {
                         shell.preferences_error =
-                            Some(format!("Could not save the appearance settings: {error}."));
+                            Some(PreferencesError::NotSaved(error.to_string()));
                     }
                 }
                 cx.notify();
@@ -468,8 +490,9 @@ impl Render for Shell {
             Tab::Settings => self.settings_view.clone().into_any_element(),
             Tab::Marketplace => marketplace::render(&palette),
         };
+        let language = locale::language(cx);
         let tabs = tab_bar(
-            &Tab::LABELS,
+            &Tab::labels(language),
             self.tab.index(),
             &self.tabs_focus,
             &palette,
@@ -478,7 +501,7 @@ impl Render for Shell {
             cx,
         )
         // What a screen reader says before the tab: the tab list's name.
-        .aria_label(TABS_NAME);
+        .aria_label(text(TABS_NAME, language));
 
         let large = window.is_maximized() || window.is_fullscreen();
         // Nothing settles where the compositor animates the change itself:

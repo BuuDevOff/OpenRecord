@@ -271,7 +271,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "views/settings/test_catalog.rs",
         "a test catalog of destinations, never drawn",
     ),
-    ("views/shell.rs", "still English"),
 ];
 
 /// Literals that look like words but are not shown as text, with the
@@ -291,6 +290,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "views/settings/audio_devices.rs",
         "{:.1} ms",
         "a duration in milliseconds: a number and the unit's symbol",
+    ),
+    (
+        "views/shell.rs",
+        "Shell",
+        "a type's name in its Debug output, never shown",
+    ),
+    (
+        "views/shell.rs",
+        "OPENRECORD_UI_START",
+        "the name of a debug build's environment variable, never shown",
     ),
     (
         "exposure.rs",

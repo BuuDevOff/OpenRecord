@@ -20,6 +20,9 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::AppearanceMica,
     Key::SelectionPc,
     Key::SelectionMobile,
+    Key::ShellTabProduction,
+    Key::ShellTabMarketplace,
+    Key::ShellTabs,
 ];
 
 /// The keys of the frame with their French text.
@@ -297,4 +300,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesMonitorUnusable, "Le périphérique du retour ne peut pas être utilisé\u{a0}: {reason}."),
     (Key::AudioDevicesReadFailed, "Les périphériques audio ne peuvent pas être lus\u{a0}: {error}."),
     (Key::AudioDevicesBufferNotChanged, "La taille du tampon n’a pas été changée\u{a0}: {error}."),
+    // Les onglets de la fenêtre.
+    (Key::ShellTabProduction, "Production"),
+    (Key::ShellTabSettings, "Paramètres"),
+    (Key::ShellTabMarketplace, "Marketplace"),
+    (Key::ShellTabs, "Sections"),
+    (Key::ShellAppearanceNotSaved, "Impossible d’enregistrer les réglages d’apparence\u{a0}: {error}."),
 ];

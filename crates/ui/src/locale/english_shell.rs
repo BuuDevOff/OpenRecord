@@ -284,4 +284,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesMonitorUnusable, "The monitor device cannot be used: {reason}."),
     (Key::AudioDevicesReadFailed, "The audio devices cannot be read: {error}."),
     (Key::AudioDevicesBufferNotChanged, "The buffer size was not changed: {error}."),
+    // The window's tabs.
+    (Key::ShellTabProduction, "Production"),
+    (Key::ShellTabSettings, "Settings"),
+    (Key::ShellTabMarketplace, "Marketplace"),
+    (Key::ShellTabs, "Sections"),
+    (Key::ShellAppearanceNotSaved, "Could not save the appearance settings: {error}."),
 ];

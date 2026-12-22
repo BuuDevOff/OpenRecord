@@ -487,9 +487,9 @@ and `production::indicators::tests` (present).
   of Settings > Advanced, the Appearance page with the preview quality
   names and the display settings' errors, the Canvases and tracks
   section of Settings > Recording, the Devices panel of Settings >
-  Audio, the shared menu's disabled entries and the text field's Show
-  and Hide button. Settings search now names every section by a
-  catalog key. Evidence:
+  Audio, the shared menu's disabled entries, the text field's Show
+  and Hide button, and the window's tab names. Settings search now
+  names every section by a catalog key. Evidence:
   `title_bar::tests::the_window_buttons_are_named_in_the_language_of_the_interface`,
   `marketplace::tests::the_categories_are_named_in_the_language_of_the_interface`,
   `settings::system_report::tests::the_report_is_said_in_french`,
@@ -498,12 +498,14 @@ and `production::indicators::tests` (present).
   `settings::recording::selection_tests::the_section_names_its_controls_in_the_language_of_the_interface`,
   `settings::audio_devices::tests::the_panel_is_said_in_french`,
   `components::menu::tests::a_disabled_entry_says_why_in_the_language_of_the_interface`,
-  `components::text_input::tests::the_reveal_button_is_named_in_the_language_of_the_interface`.
+  `components::text_input::tests::the_reveal_button_is_named_in_the_language_of_the_interface`,
+  `accessibility_tests::the_tabs_are_named_in_the_language_of_the_interface`.
   Still English (the list in `NOT_COVERED`): parts of Production
   (actions, transport bar, studio, stage, workspace menu, drawers,
   readout, inspector, effect editors, display picker, source settings
   and tree), the Destinations, Hotkeys and backup parts of Settings,
-  the shell (its tab names), the projector and the notification centre.
+  the projector and the notification centre; the startup notice of
+  `app.rs` (window code this lane leaves alone).
   Causes that ports give in their own `Display` (the operating system's
   name, a device or buffer error, a canvas or track problem) stay
   English inside the translated sentences. Evidence of the check

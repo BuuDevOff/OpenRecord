@@ -223,3 +223,29 @@ fn the_tab_bar_is_a_named_list_of_three_named_tabs() {
     );
     assert_eq!(tabs(&mut cx), ["Production", "Settings", "Marketplace"]);
 }
+
+#[test]
+fn the_tabs_are_named_in_the_language_of_the_interface() {
+    let mut cx = open();
+    cx.update(|_, cx| {
+        crate::locale::choose(
+            crate::locale::LanguageChoice::Fixed(crate::locale::Language::French),
+            cx,
+        );
+    });
+    frame(&mut cx);
+    tab_to(&mut cx, TAB_BAR);
+    let bar = tree(&mut cx)
+        .focused()
+        .cloned()
+        .expect("the tab bar is a node");
+    assert_eq!(bar.name(), Some("Sections"));
+    assert_eq!(tabs(&mut cx), ["Production", "Paramètres", "Marketplace"]);
+    // Leave the thread in English for the next test.
+    cx.update(|_, cx| {
+        crate::locale::choose(
+            crate::locale::LanguageChoice::Fixed(crate::locale::Language::English),
+            cx,
+        );
+    });
+}

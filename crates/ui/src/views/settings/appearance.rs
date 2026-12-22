@@ -233,7 +233,7 @@ impl SettingsView {
         let error = self
             .shell
             .upgrade()
-            .and_then(|shell| shell.read(cx).preferences_error().map(str::to_owned));
+            .and_then(|shell| shell.read(cx).preferences_error(language));
         column()
             .child(page_header(
                 category.label(),
