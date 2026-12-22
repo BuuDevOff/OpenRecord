@@ -222,6 +222,7 @@ supersede an earlier one; we never edit history.
 | [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
 | [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | proposed |
+| [0300](0300-delay-changed-while-the-stream-runs.md) | The delay taken on, changed and let go while the stream runs | proposed |
 | [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | proposed |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |

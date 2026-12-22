@@ -1,8 +1,9 @@
 # Instant Delay Engine — specification
 
-Status: **planned, not implemented.** Decision record:
+Status: **built in the app up to § 9**, as the "as built" parts say.
+Decision record:
 [ADR-0089](../adr/0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md)
-(proposed). Tasks: `TASK.md` section 17. Owner request of 2026-12-21.
+(accepted). Tasks: `TASK.md` section 17. Owner request of 2026-12-21.
 
 Instant Delay lets a streamer add, raise, lower or remove a broadcast
 delay during a live stream, without restarting the stream, the RTMP
@@ -201,9 +202,12 @@ As built (17.2d, ADR-0121's revision): the replay buffer is a cursor of
 a store whose RAM medium is its memory cap, and reads its window with
 `PacketStore::keyframe_at_or_before`, `PacketStore::keyframe_from` and
 `Cursor::skip`; the window code needs only a `PacketStore`, an epoch
-and a floor position. Until the program pipeline feeds a store (17.2c),
-the buffer's `push` writes that store, so the store exists only while a
-replay is attached to a pipeline.
+and a floor position. On the program's pipeline that store is the one the
+delay uses (`ReplayBuffer::begin_shared`): the replay holds it awake in
+memory of its cap's size, the delay's storage replaces that memory while a
+delay runs, long enough for both, and no packet is stored twice. The
+recorded audio tracks the stream does not carry are stored after the
+stream's, only while the replay holds the store.
 
 ### 3.5 Independent readers
 
@@ -532,6 +536,10 @@ Not verified:
 
 ### 5.2 Lanes fed by a cursor as built (17.4c)
 
+Since ADR-0300 the app plays a delayed lane with the controller of § 6
+and § 7 instead of this feed; the lane's handover, its seeks and the
+rules below are the same.
+
 Code: `crates/application/src/services/delay_timeline/feed.rs`
 (`CursorFeed`, `FedLane`) and
 `crates/application/src/services/streaming/cursor_lane.rs`
@@ -667,7 +675,31 @@ One-slot mailbox, latest target wins:
 | 0 → 1200 → 0 s | filler stops; the output resumes at the held position or skips to live, per the return policy and its confirmation |
 | on, off, on repeatedly | each command replaces the pending one; idempotent; no queue grows |
 
-### 6.5 Smart Flashback and Smart Skip as built (17.7a, 17.7c)
+### 6.5 Changes while live, as built (17.5b to 17.5e)
+
+Code: `crates/application/src/services/live/delay` (ADR-0300, proposed).
+One controller per delayed destination runs on the scheduler's thread; the
+quick control's commands reach them through their mailboxes, after the
+confirmation, the free space and the plan of the destinations were
+checked.
+
+- **Taken on while live.** The lanes leave the producers under their
+  queue's lock, the store wakes (or moves to the delay's storage when the
+  replay buffer keeps it awake) and the protection starts at the media
+  clock read then. What the replay buffer kept fills in. The connection
+  and its times go on.
+- **Storage that grows.** A raise past the ring file makes a larger one
+  and the store's writer moves what is held between two packets, at the
+  same positions; the first file goes with its last reader.
+- **Going down.** At once or little by little, as the menu's switch says;
+  what a skip jumps over is saved when the other switch is on.
+- **Stopping.** End stream stops at once; the menu's two other stops play
+  out what waits, with a countdown, or save it, for the stream or for one
+  channel.
+- **Clips.** `Delayed <date> <time>` in the recordings folder, written on
+  a thread of its own from a cursor that keeps the span in the store.
+
+### 6.6 Smart Flashback and Smart Skip as built (17.7a, 17.7c)
 
 Code: `crates/application/src/services/delay_flashback` (ADR-0244,
 proposed). Pure selection over the store's keyframe index
@@ -861,17 +893,23 @@ NVENC and Media Foundation H.264 slates, a real full or removed drive
 (the faults are injected below the ring file), and a reader thread
 that dies (in release builds a panic aborts the app).
 
-As wired in Go Live (ADR-0282, proposed): every lane the delay
-scheduler feeds sits behind a `ProtectedLane`, a leak guard of the
-lane's delay whose boundary is before anything stored (nothing of a
-delayed stream went out live) and which reads the media clock itself,
-never the scheduler's `now`. The feed hands each packet over with its
-capture time (`FedLane::push_captured`). A guard refusal, a new epoch
-behind the delay and a failed store go through `fallback::decide`; no
-flashback or slate is prepared there, so the destination is suspended
-until the stream stops and reads as failed. Verified at a loopback RTMP
-server: time-marked frames through a dropped connection and an encoder
-restart, none earlier than the delay and none of the new configuration.
+As wired in Go Live (ADR-0282, then ADR-0300): every delayed lane sits
+behind a leak guard of its own (`StreamLane`), which follows the
+controller's changes of the protection and reads the media clock and the
+store's capture time itself. A stream that starts delayed is guarded from
+before anything stored; one delayed while it runs, from the command. The
+controller takes the order of § 8.2: content the viewers saw that the
+protection lets out, then the slate, then nothing, and never the present.
+Verified at a loopback RTMP server: time-marked frames through a dropped
+connection, an encoder restart, a damaged record and every change of the
+delay, none earlier than the delay in force and none of a new
+configuration.
+
+The slate is encoded when a stream is first delayed, on a thread of its
+own, by encoders opened with the running pipeline's settings, its picture
+brought to the encoder by the program's own converter. A lane plays it
+only when its codec configuration records are the connection's. Verified
+with rav1e and Media Foundation AAC; not with NVENC.
 
 ## 9. Multistream
 
@@ -1164,3 +1202,19 @@ was not run. The memory figure counts the heap of the session's
 thread, not the process or the system file cache, and the stream is a
 synthetic one of about 70 kbit/s with headers: real bit rates, real
 encoders and a real lane over hours stay to measure.
+
+## 18. The open questions of ADR-0089, as built
+
+What the code does today for each question, and where it was decided. The
+rows marked "to confirm" were never put to the owner on their own.
+
+| # | Question | As built | Decided in |
+|---|---|---|---|
+| 1 | New sequence headers in the middle of a connection | Never sent: another encoder session behind the delay plays the fallback (§ 8.2) until the stream stops. No platform was tried. | to confirm; ADR-0224, ADR-0282 |
+| 2 | The slate's sequence headers | The slate is encoded with the live encoder's settings and plays only when its codec records equal the connection's. True of rav1e and AAC; not checked with NVENC. | ADR-0224, ADR-0300 |
+| 3 | Unbuffered or cached I/O | Unbuffered on Windows, from the benchmark; cached on Linux and macOS, not measured. | ADR-0242 |
+| 4 | Encryption of the ring file | None. The file is readable by its owner, deleted at stop, and removed at the next start after a crash. | to confirm; ADR-0223 leaves it open |
+| 5 | Purging the lane's queue at activation | Not purged: the producers are cut off before the boundary is read, so everything queued was captured before the command. | to confirm; ADR-0300 |
+| 6 | Share of each group dropped by a gradual decrease | 10 %, from 1 to 50 % in the code; no setting in the interface, and no viewer test. | ADR-0230 |
+| 7 | Sound of a Replay Loop | The sound it was broadcast with; the slate is silent. | to confirm; ADR-0230 |
+| 8 | Which destinations are public | Every platform of the catalog; a self-hosted server is exempt. | ADR-0235 |
