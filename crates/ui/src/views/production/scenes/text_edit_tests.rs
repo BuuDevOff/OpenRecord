@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext,
 };
 use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::services::scene::SceneService;
@@ -18,7 +19,7 @@ use openrecord_domain::scene::limits::MAX_TEXT_CHARS;
 
 use super::menus::Command;
 use super::source_settings::item_text;
-use super::{demo, RenameTarget, ScenesRail};
+use super::{demo, Pane, RenameTarget, ScenesRail};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -153,4 +154,37 @@ fn a_text_past_the_limit_keeps_the_field_open_and_escape_keeps_the_text() {
     press(&mut o.cx, "escape");
     assert_eq!(field(&mut o), None);
     assert_eq!(stored(&o), "Live from the studio");
+}
+
+/// A right click on another row opens its menu and keeps what was typed,
+/// as a click elsewhere does; a text refused says why.
+#[test]
+fn a_right_click_elsewhere_saves_the_text_typed() {
+    let mut o = open();
+    let right_click = |o: &mut Opened| {
+        let row = o.cx.debug_bounds("scene-row-40").expect("the row is drawn");
+        o.cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+        o.cx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+        frames(&mut o.cx, 2);
+    };
+    edit_text(&mut o);
+    o.cx.simulate_input("On air");
+    frames(&mut o.cx, 1);
+    right_click(&mut o);
+    assert_eq!(stored(&o), "On air");
+    assert_eq!(field(&mut o), None);
+    assert!(o.rail.read_with(&o.cx, |rail, _| rail.menu_open()));
+    o.service.undo().unwrap();
+    assert_eq!(stored(&o), "Live from the studio", "one undo step");
+
+    press(&mut o.cx, "escape");
+    o.service.set_active(MAIN_CAMERA).unwrap();
+    frames(&mut o.cx, 2);
+    edit_text(&mut o);
+    o.cx.simulate_input(&"x".repeat(MAX_TEXT_CHARS + 1));
+    frames(&mut o.cx, 1);
+    right_click(&mut o);
+    assert_eq!(stored(&o), "Live from the studio");
+    let notice = o.rail.read_with(&o.cx, |rail, _| rail.notice.clone());
+    assert!(notice.is_some_and(|(pane, _)| pane == Pane::Sources));
 }

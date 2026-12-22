@@ -112,6 +112,16 @@ enum RenameTarget {
     Text(SceneId, SceneItemId),
 }
 
+impl RenameTarget {
+    /// The panel its field is drawn in.
+    const fn pane(self) -> Pane {
+        match self {
+            Self::Scene(_) | Self::Collection => Pane::Scenes,
+            Self::Item(..) | Self::Text(..) => Pane::Sources,
+        }
+    }
+}
+
 /// An open rename field.
 struct Rename {
     target: RenameTarget,
@@ -754,22 +764,23 @@ impl ScenesRail {
                 .with_text(&current)
                 .with_all_selected()
         });
-        let events = cx.subscribe_in(
-            &input,
-            window,
-            |rail, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted => rail.commit_rename(true, window, cx),
-                TextInputEvent::Cancelled => rail.cancel_rename(cx),
-                TextInputEvent::Changed => rail.clear_rename_error(cx),
-            },
-        );
+        let events =
+            cx.subscribe_in(
+                &input,
+                window,
+                |rail, _, event: &TextInputEvent, _, cx| match event {
+                    TextInputEvent::Submitted => rail.commit_rename(true, cx),
+                    TextInputEvent::Cancelled => rail.cancel_rename(cx),
+                    TextInputEvent::Changed => rail.clear_rename_error(cx),
+                },
+            );
         let field_focus = input.read(cx).focus_handle(cx);
         let blur = cx.on_focus_out(&field_focus, window, |rail, _, window, cx| {
             // GPUI reports a focus-out when the window goes to the
             // background. The field keeps its focus then, and stays open
             // for when the user comes back.
             if window.is_window_active() {
-                rail.commit_rename(false, window, cx);
+                rail.commit_rename(false, cx);
             }
         });
         self.rename = Some(Rename {
@@ -785,7 +796,7 @@ impl ScenesRail {
     /// Save the name typed. From Enter (`from_key`), a refused name keeps
     /// the field open with the reason; when the focus leaves, it is
     /// dropped and the reason shown in the panel.
-    fn commit_rename(&mut self, from_key: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn commit_rename(&mut self, from_key: bool, cx: &mut Context<'_, Self>) {
         let Some(rename) = self.rename.as_ref() else {
             return;
         };
@@ -844,13 +855,12 @@ impl ScenesRail {
                         .input
                         .update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
                 }
-                let _ = window;
                 cx.notify();
             }
             Err(error) => {
                 self.rename = None;
                 self.notice = Some((
-                    self.pane,
+                    target.pane(),
                     format!(
                         "{} not changed. {}",
                         if matches!(target, RenameTarget::Text(..)) {
@@ -945,6 +955,9 @@ impl ScenesRail {
         return_focus: FocusHandle,
         cx: &mut Context<'_, Self>,
     ) {
+        // A right click opens a menu before GPUI tells that the name or
+        // text field lost the focus: what was typed is saved here.
+        self.commit_rename(false, cx);
         self.rename = None;
         self.removal = None;
         let highlighted = match anchor {
@@ -1002,7 +1015,16 @@ impl ScenesRail {
         cx: &mut Context<'_, Self>,
     ) {
         if self.active != Some(scene) {
+            // Showing another scene closes a field on this one's sources,
+            // so what was typed there is saved first; why it was refused
+            // stays to be read.
+            let typed = self.rename.is_some();
+            self.commit_rename(false, cx);
+            let refused = self.notice.clone().filter(|_| typed);
             self.select_scene(scene, cx);
+            if refused.is_some() {
+                self.notice = refused;
+            }
         }
         let opener = self.focus.scenes.clone();
         self.open_menu(
