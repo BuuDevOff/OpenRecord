@@ -12,6 +12,8 @@
   [ADR-0013](0013-durable-checkpoints-and-recovery-journal.md).
 - **Supersedes / superseded by:** none. Revises one sentence of ADR-0013
   (where the journal cross-check lives, see "Placement").
+- **Amended by:** ADR-0073 (salvage past damage and the other changes
+  listed in its "What changes in ADR-0025").
 
 ## Context
 

@@ -16,6 +16,8 @@
   safety), ADR-0027 (the recorder), ADR-0070 (the writers and the
   codec/container matrix) and ADR-0073 (Matroska recovery).
 - **Supersedes / superseded by:** none.
+- **Amended by:** ADR-0149 (settles decision 5: the choice is kept in
+  the preferences).
 
 ## Context
 

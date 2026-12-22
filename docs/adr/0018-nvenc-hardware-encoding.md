@@ -11,6 +11,9 @@
   device of [ADR-0017](0017-gpu-texture-interop.md). Extends the muxer of
   [ADR-0010](0010-fragmented-mp4-muxer.md).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0050 (one copy per packet and no allocation per
+  frame in the readout); ADR-0052 (adaptive quantization and lookahead
+  in the mapping table).
 
 ## Context
 

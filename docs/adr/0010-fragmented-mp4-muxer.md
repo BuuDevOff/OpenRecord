@@ -7,6 +7,8 @@
   [ADR-0005](0005-encoder-abstraction.md) and
   [ADR-0009](0009-software-av1-encoder.md).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0022 (the muxer also writes files with several
+  tracks; a file with exactly one video track is written as before).
 
 ## Context
 

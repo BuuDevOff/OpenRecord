@@ -25,6 +25,8 @@
 - **Supersedes / superseded by:** none. Amends ADR-0010: the muxer also
   writes files with several tracks; a file with exactly one video track
   is still written by the ADR-0010 writer, byte for byte as before.
+- **Amended by:** ADR-0053 (H.264 and HEVC next to audio in the track
+  table).
 
 ## Context
 

@@ -7,6 +7,9 @@
   [ADR-0010](0010-fragmented-mp4-muxer.md) and
   [ADR-0012](0012-constant-rate-canvas-and-truncation-recovery.md).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0025 (where the journal cross-check lives);
+  ADR-0051 (syncs and journal records run on a thread of their own);
+  ADR-0073 (journal format version 2).
 
 ## Context
 

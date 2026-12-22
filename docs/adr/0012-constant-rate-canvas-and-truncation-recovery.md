@@ -9,6 +9,8 @@
   [ADR-0010](0010-fragmented-mp4-muxer.md) and
   [ADR-0011](0011-cpu-converter-and-recording-pipeline.md).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0050 (slot placement keeps one frame per slot at
+  any phase).
 
 ## Context
 

@@ -11,6 +11,8 @@
   and `crates/audio-codecs/tests/flac_pcm_ffmpeg.rs`. Builds on
   [ADR-0022](0022-multitrack-audio-encoding-and-output.md) (the audio
   encoder port, its timing contract and `PcmTimeline`).
+- **Amended by:** ADR-0098 (PCM gets a `WAVEFORMATEX` codec
+  configuration record, replacing "no codec configuration record").
 
 ## Context
 

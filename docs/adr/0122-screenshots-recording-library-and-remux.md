@@ -17,6 +17,8 @@
   (recovery scanner), ADR-0063 (storage layout, library index, free-space
   thresholds) and ADR-0070 (classic MP4 writer). The replay save is
   ADR-0121's.
+- **Amended by:** ADR-0177 (the remux extended to Matroska and WebM
+  recordings, and the remux at exit).
 
 ## Context
 
