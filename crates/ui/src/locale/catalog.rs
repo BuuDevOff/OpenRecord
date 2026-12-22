@@ -1150,6 +1150,109 @@ keys! {
     InspectorKnobName = "production.inspector.knob_name",
     InspectorFilterName = "production.inspector.filter_name",
     InspectorFilterNameOff = "production.inspector.filter_name_off",
+
+    /// The Instant Delay page's name in the rail (ADR-0225).
+    CategoryInstantDelay = "settings.category.instant_delay",
+    /// What the Instant Delay page covers.
+    CategoryInstantDelaySummary = "settings.category.instant_delay_summary",
+    /// The words that find the Instant Delay page.
+    SearchWordsInstantDelay = "settings.search.words.instant_delay",
+    /// The line saying no controller applies the settings yet.
+    DelayNotRunning = "settings.delay.not_running",
+    /// Before the first read.
+    DelayReading = "settings.delay.reading",
+    /// The delay section's header.
+    DelaySection = "settings.delay.section",
+    /// The unit choice's title.
+    DelayUnitTitle = "settings.delay.unit.title",
+    /// The unit of whole seconds.
+    DelayUnitSeconds = "settings.delay.unit.seconds",
+    /// The unit of minutes and seconds.
+    DelayUnitMinutes = "settings.delay.unit.minutes",
+    /// The seconds field's label.
+    DelaySecondsLabel = "settings.delay.seconds.label",
+    /// Under the seconds field.
+    DelaySecondsHelp = "settings.delay.seconds.help",
+    /// The MM:SS field's label.
+    DelayMinutesLabel = "settings.delay.minutes.label",
+    /// Under the MM:SS field.
+    DelayMinutesHelp = "settings.delay.minutes.help",
+    /// A delay in whole seconds, `{seconds}`.
+    DelaySecondsValue = "settings.delay.seconds.value",
+    /// The slider's accessible name.
+    DelaySliderName = "settings.delay.slider",
+    /// The step button that takes a second away.
+    DelayLess = "settings.delay.less",
+    /// The step button that adds a second.
+    DelayMore = "settings.delay.more",
+    /// The button that puts the saved delay back in the fields.
+    DelayRevert = "settings.delay.revert",
+    /// After a save.
+    DelaySaved = "settings.delay.saved",
+    /// A save the port refused, with its `{reason}`.
+    DelayNotSaved = "settings.delay.not_saved",
+    /// Nothing typed (`DelayError::Empty`).
+    DelayErrorEmpty = "settings.delay.error.empty",
+    /// A negative delay (`DelayError::Negative`).
+    DelayErrorNegative = "settings.delay.error.negative",
+    /// A fraction of a second (`DelayError::Fraction`).
+    DelayErrorFraction = "settings.delay.error.fraction",
+    /// Above 1200 s (`DelayError::AboveMaximum`).
+    DelayErrorAboveMaximum = "settings.delay.error.above_maximum",
+    /// Seconds of MM:SS above 59 (`DelayError::SecondsField`).
+    DelayErrorSecondsField = "settings.delay.error.seconds_field",
+    /// Neither seconds nor MM:SS (`DelayError::Invalid`).
+    DelayErrorInvalid = "settings.delay.error.invalid",
+    /// Asks before a large drop from `{from}` to `{to}`.
+    DelayDropQuestion = "settings.delay.drop.question",
+    /// Keeps the delay `{from}`.
+    DelayDropKeep = "settings.delay.drop.keep",
+    /// Lowers the delay to `{to}`.
+    DelayDropConfirm = "settings.delay.drop.confirm",
+    /// The confirmation section's header.
+    DelayDropSection = "settings.delay.drop.section",
+    /// The switch that asks before a large drop.
+    DelayDropAsk = "settings.delay.drop.ask",
+    /// What counts as a large drop.
+    DelayDropAskHelp = "settings.delay.drop.ask_help",
+    /// The presets section's header.
+    DelayPresetsSection = "settings.delay.presets.section",
+    /// No preset kept yet.
+    DelayPresetsNone = "settings.delay.presets.none",
+    /// The new preset's name field.
+    DelayPresetNameLabel = "settings.delay.presets.name_label",
+    /// Under the new preset's name field.
+    DelayPresetNameHelp = "settings.delay.presets.name_help",
+    /// Adds the delay typed above as a preset.
+    DelayPresetAdd = "settings.delay.presets.add",
+    /// Puts a preset's delay in the fields.
+    DelayPresetUse = "settings.delay.presets.use",
+    /// Its accessible name: `{name}` and its `{delay}`.
+    DelayPresetUseName = "settings.delay.presets.use_name",
+    /// Opens a preset's rename field.
+    DelayPresetRename = "settings.delay.presets.rename",
+    /// Its accessible name, `{name}`.
+    DelayPresetRenameName = "settings.delay.presets.rename_name",
+    /// The rename field's label.
+    DelayPresetRenameLabel = "settings.delay.presets.rename_label",
+    /// Closes the rename field.
+    DelayPresetRenameCancel = "settings.delay.presets.rename_cancel",
+    /// Deletes a preset.
+    DelayPresetDelete = "settings.delay.presets.delete",
+    /// Its accessible name, `{name}`.
+    DelayPresetDeleteName = "settings.delay.presets.delete_name",
+    /// A name left empty.
+    DelayPresetNameEmpty = "settings.delay.presets.name_empty",
+    /// A name too long.
+    DelayPresetNameTooLong = "settings.delay.presets.name_too_long",
+    /// A name with a line break or another control character.
+    DelayPresetNameControl = "settings.delay.presets.name_control",
+    /// A name another preset has.
+    DelayPresetNameTaken = "settings.delay.presets.name_taken",
+    /// The list is full.
+    DelayPresetFull = "settings.delay.presets.full",
+    /// A preset gone from the list.
+    DelayPresetMissing = "settings.delay.presets.missing",
 }
 
 impl Key {
