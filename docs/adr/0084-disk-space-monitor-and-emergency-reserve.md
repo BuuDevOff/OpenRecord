@@ -210,6 +210,8 @@ record.
 Not verified: a real volume filling up (the test's volume refuses
 writes on a flag and writes nothing when it does, so a journal record
 cut by a partial write is not tested), whether deleting the reserve
-frees its blocks at once there, and the launcher the app builds, which
-opens the GPU at its first start: the tests build the two launchers
-with a test pattern instead.
+frees its blocks at once there, the later parts of a split recording on
+a full volume (they are written through the valve, but no test fills
+the volume while a part is written), and the launcher the app builds,
+which opens the GPU at its first start: the tests build the two
+launchers with a test pattern instead.
