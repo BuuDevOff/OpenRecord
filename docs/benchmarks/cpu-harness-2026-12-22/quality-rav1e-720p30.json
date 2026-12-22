@@ -1,0 +1,26 @@
+{
+  "size": [
+    1280,
+    720
+  ],
+  "reference_frames": 120,
+  "distorted_frames": 120,
+  "frames_compared": 120,
+  "psnr_db": {
+    "y": 58.173142067752366,
+    "u": 57.632285907642036,
+    "v": 58.19263318839565,
+    "all": 58.081363759451826,
+    "y_min_frame": 53.05819360852741
+  },
+  "ssim": {
+    "y": 0.9986874366645843,
+    "u": 0.9989907732321825,
+    "v": 0.9988333495046704,
+    "all": 0.9987623115658649,
+    "y_min_frame": 0.996713059064434
+  },
+  "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+  "vmaf": null,
+  "vmaf_note": "not computed: VMAF needs its models and library, a dependency this workspace does not take"
+}

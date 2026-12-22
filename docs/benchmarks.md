@@ -1,11 +1,13 @@
 # Open Record — benchmarks
 
-**Status:** component measurements and one whole-pipeline measurement
-(1080p60 screen recording) exist. No scenario below (S-00 to S-08) and
-no comparison with OBS or any other application has been run. The
-purpose of this document is to make the methodology explicit before
-such numbers are published, so that comparisons are reproducible and
-honest.
+**Status:** component measurements, one whole-pipeline measurement
+(1080p60 screen recording) and one run of the benchmark harness's CPU
+scenarios (on a busy machine, see
+[Benchmark harness](#benchmark-harness-adr-0221)) exist. No scenario
+below (S-00 to S-08) has been run as specified, and no comparison with
+OBS or any other application has been run. The purpose of this
+document is to make the methodology explicit before such numbers are
+published, so that comparisons are reproducible and honest.
 
 ## Non-negotiables
 
@@ -95,6 +97,145 @@ in this document.
 | S-07 | Multistream to 3 local sinks               | 1920×1080  | 60  | 300 s    |
 | S-08 | Long soak (resource growth check)          | 1920×1080  | 60  | 4 h      |
 | S-09 | Instant Delay: protocol B1 to B13 of [`architecture/instant-delay.md`](architecture/instant-delay.md) § 15 | 1920×1080  | 60  | per scenario |
+
+## Benchmark harness (ADR-0221)
+
+The `bench` example of `openrecord-tests` runs named scenarios with
+repeated trials and writes raw JSON and a summary.
+
+```text
+cargo run --release -p openrecord-tests --example bench -- list
+cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b] [--trials 5] [--seconds 30] [--warmup 5] [--interval-ms 1000] [--out DIR]
+```
+
+### Protocol
+
+- Each trial is a new process of the harness (`bench trial <name>`),
+  so no trial inherits another's heap, threads or caches.
+- A sampler thread in that process reads, every interval from the
+  start of the trial: process CPU and system CPU (percent of all
+  logical processors over the interval before the sample), private
+  bytes (commit charge on Windows), the working set (`WorkingSetSize`
+  on Windows, `VmRSS` on Linux, not read on macOS) and system memory
+  in use. Samples during the warm-up are kept in the JSON but left out
+  of the summary. The scenario is stopped after the last sample, so
+  its stop is not measured.
+- The scenario's media figures come from the existing metric types:
+  `MediaMetrics` fed with the recording's report (encode latency,
+  frames over budget, frames lost) and the preview's render times
+  through `TimedPreviewRenderer`. Latencies from `MediaMetrics` are
+  bucketed (ADR-0050): a quantile is the upper bound of its bucket,
+  and beyond the last bucket (250 ms) it is the largest sample. The
+  preview's `render_ms` figures are exact.
+- Each scenario's JSON holds the environment (OS version, CPU model,
+  logical processors, memory, each hardware GPU with its user-mode
+  driver version from DXGI, app version, commit and whether tracked
+  files were changed, build profile, `rustc`), the protocol, every
+  sample, each trial's media figures and the summary: p50, p95, p99,
+  mean, variance and standard deviation over the pooled samples and
+  over the per-trial means, and the working set growth of each trial.
+  Percentiles are nearest-rank, so each is a measured value. CPU is
+  given both as percent of the machine and as percent of one core
+  (times the logical processors).
+- The sampler's own cost is in every figure: on Windows a sample
+  reads the PDH GPU counters of every process. `idle` measures that
+  floor. Windows counts process CPU in 15.6 ms ticks, so a figure under
+  about 1.6 % of one core per one-second sample reads as 0 or 1.56.
+
+### Scenarios
+
+| Name | What runs |
+|------|-----------|
+| `idle` | The harness process with no pipeline: the sampler alone. The floor of the measurement, not the app's idle (S-00 needs its window). |
+| `preview-cpu` | The program preview service on the CPU renderer: one scene, a synthetic 1920×1080 display changing 60 times a second (4 distinct frames) fitted to the 1920×1080 canvas, previewed at 640×360 and 30 fps. No window: the stage's drawing, GPUI and the real capture are not included. |
+| `record-rav1e-720p30` | A recording through the CPU path: a synthetic 1280×720 source at 30 fps (8 frames of moving bars, stamped on arrival, dropped when the queue is full), the canvas and CPU converter to I420, rav1e AV1 (speed 10, VBR 2500 kb/s, low latency, 60-frame GOP), the fragmented MP4 muxer, written to a temporary folder deleted after the trial. |
+
+GPU and NVENC scenarios are not run by the harness. `list` prints them
+with the commands below, for the owner to run on an idle GPU; they
+print their own figures, not the harness's JSON.
+
+| Run | Command |
+|-----|---------|
+| Preview on the Direct3D 11 renderer | `OPENRECORD_PREVIEW_RENDERERS=gpu cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1` |
+| 1080p60 screen recording, NVENC H.264 | `OPENRECORD_BENCH_RUNS=3 OPENRECORD_BENCH_SECONDS=60 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_1080p60 -- --ignored --nocapture --test-threads=1` |
+| Full-motion source, NVENC, 1440p60 and 2160p60 | `OPENRECORD_BENCH_SIZE=2560x1440` (then `3840x2160`) `cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
+| NVENC encode hot path | `cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1` |
+
+### Results, 2026-12-22 (busy machine)
+
+Raw files: [`benchmarks/cpu-harness-2026-12-22/`](benchmarks/cpu-harness-2026-12-22/).
+Windows 11 Pro 10.0.26300.10251, AMD Ryzen 7 7800X3D (16 logical
+processors), 64 GiB, release build of `ef948d484b` with other
+uncommitted work in the tree. 5 trials per scenario, 5 s warm-up, 30 s
+measured, a sample a second.
+
+**Other builds ran on the machine during the whole run**: the mean
+system CPU of a trial was 50 to 83 % in `idle`, 50 to 99 % in
+`preview-cpu` and 87 to 100 % in `record-rav1e-720p30`. The figures
+below show what the harness records under that load. They are not a
+baseline and must not be compared with any other application.
+
+| Scenario | Process CPU, % of one core: p50 / p95 / p99 of samples | Trial means, min–max (variance) | Working set p50, MiB | Private p50, MiB | Working set growth per trial, MiB |
+|----------|------|------|------|------|------|
+| `idle` | 0.00 / 0.00 / 1.56 | 0.00–0.16 (0.00) | 21.03 | 9.14 | 0.08 to 0.11 |
+| `preview-cpu` | 18.75 / 28.10 / 31.09 | 17.71–21.55 (2.50) | 54.05 | 42.13 | −0.72 to 1.91 |
+| `record-rav1e-720p30` | 83.65 / 103.32 / 107.78 | 50.81–93.00 (309.30) | 200.46 | 191.05 | −0.75 to 5.15 |
+
+`preview-cpu`, one value per trial (median, min–max): 28.63 renders a
+second (27.17–30.00); exact render time p50 7.20 ms (5.65–7.95), p95
+12.66 ms (7.19–15.60), p99 20.79 ms (8.32–28.85).
+
+`record-rav1e-720p30`, one value per trial (median, min–max): 98
+frames presented (60–107) of about 1,065 slots in 35.5 s recorded, 954
+slots skipped (944–983), 965 source frames dropped at the queue
+(959–997), 100 frames encoded (64–107), 90 of them over the 33 ms
+budget (52–94), 244.5 kb/s written (155.7–255.9). rav1e here is built
+without its assembly (`default-features = false`, `threading` only, in
+`crates/encoding/Cargo.toml`); the whole process used at most about
+one core (p99 107.78 % of one core), and on this loaded machine about
+3 frames a second were encoded at 1280×720. Every trial's encode
+latency quantiles equal its largest sample (10.3 to 17.2 s), beyond
+the last histogram bucket: frames waited behind the encoder and were
+drained on stop. Whether rav1e keeps 720p30 on an idle machine is not
+measured.
+
+### Quality: PSNR and SSIM
+
+`tests/src/quality.rs` computes PSNR and SSIM over decoded 8-bit 4:2:0
+frames read from Y4M files. PSNR follows FFmpeg's `psnr` filter (per
+plane from the MSE averaged over the frames; "all" from the
+plane-weighted MSE). SSIM is the index of Wang et al. (2004): 11×11
+Gaussian window, σ = 1.5, K1 = 0.01, K2 = 0.03, over the windows inside
+the plane; FFmpeg's `ssim` filter uses 8×8 windows on a 4-pixel grid,
+so its figures differ slightly. Unit tests check closed-form values
+(PSNR of known errors, SSIM of flat planes) and SSIM against a direct
+two-dimensional window sum. VMAF is not computed: it needs its models
+and library, a dependency the workspace does not take.
+
+```text
+cargo run --release -p openrecord-tests --example bench -- quality-source --out q --frames 120
+ffmpeg -i q/recording.mp4 -f yuv4mpegpipe -pix_fmt yuv420p q/decoded.y4m
+cargo run --release -p openrecord-tests --example bench -- quality q/reference.y4m q/decoded.y4m
+```
+
+`quality-source` encodes the `record-rav1e-720p30` source offline, one
+frame per frame (120 frames, a manual clock, nothing dropped), with
+the same encoder settings, and writes the frames the encoder was given
+as `reference.y4m`. On 2026-12-22 (same machine, same load) it wrote
+1,232,841 bytes, 2465.7 kb/s for 4 s. Decoded by FFmpeg 9.1 with
+libdav1d:
+
+| | Y | U | V | All |
+|---|---|---|---|---|
+| PSNR, this harness (dB) | 58.173142 | 57.632286 | 58.192633 | 58.081364 |
+| PSNR, FFmpeg `psnr` filter (dB) | 58.173142 | 57.632286 | 58.192633 | 58.081364 |
+| SSIM, this harness (Gaussian 11×11) | 0.998687 | 0.998991 | 0.998833 | 0.998762 |
+| SSIM, FFmpeg `ssim` filter (8×8) | 0.998641 | 0.998865 | 0.998854 | 0.998714 |
+
+The source is synthetic moving bars over a gradient and very easy to
+compress: these figures check the metrics and the path, they say
+nothing about the encoder's quality on real content. No comparison at
+equal bitrate or equal quality with another encoder has been made.
 
 ## Component measurements so far
 
@@ -1310,11 +1451,12 @@ kcycles per packet at 1080p after against 507 to 616 before, and 163 to
 
 ## Reproducibility
 
-Each run writes a JSON summary to `bench-results/<date>/<scenario>.json`
-and a human-readable report to `bench-results/<date>/<scenario>.md`.
-The `bench-results` directory is `.gitignore`d by default; publishable
-results are promoted to `docs/benchmarks/<release>/` with a short
-README describing the environment.
+The harness writes `bench-results/<UTC time>/<scenario>.json` (raw
+samples, environment and summary) and `bench-results/<UTC
+time>/summary.md`, or the folder `--out` names. The `bench-results`
+directory is `.gitignore`d; publishable results are promoted to
+`docs/benchmarks/<release or date>/` with a short README describing
+the environment.
 
 ## Open questions
 
