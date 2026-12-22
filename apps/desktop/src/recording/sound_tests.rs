@@ -714,6 +714,84 @@ fn a_recording_holds_the_picture_and_every_routed_track_in_aac() {
     );
 }
 
+/// The Recording page's choice of tracks (ADR-0191): the launcher's own
+/// pipeline writes the chosen tracks of the routing and leaves the others
+/// out, records the picture alone when none is chosen, with nothing to
+/// say about it, and refuses the Mobile canvas by name.
+#[test]
+fn a_choice_of_tracks_records_the_chosen_tracks_only() {
+    use openrecord_application::ports::recorder::{
+        RecordedCanvas, RecordedTracks, RecordingChoice, ONLY_PC_CANVAS,
+    };
+    use openrecord_domain::canvas::CanvasMode;
+    use openrecord_domain::ids::CanvasId;
+
+    if !mf_available() {
+        return;
+    }
+    let scratch = Scratch::new("chosen-tracks");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let routing = saved_routing(&scratch.0);
+    let second = routing.document().tracks[1].id;
+    let audio = Arc::new(
+        AppAudio::start(
+            engine_parts(&backend, &clock),
+            Some(routing),
+            AudioEncoders::platform(),
+        )
+        .with_hold_blocks(30_000),
+    );
+    let launcher = AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), Arc::clone(&clock));
+    wait_for_streams(&backend, 2);
+    std::thread::sleep(Duration::from_millis(200));
+    let record_choice = |name: &str, tracks: RecordedTracks| {
+        let path = scratch.0.join(name);
+        let choice = RecordingChoice {
+            canvas: None,
+            tracks,
+        };
+        let run = launcher
+            .launch_selected(&path, RecordingContainer::FragmentedMp4, None, &choice)
+            .unwrap_or_else(|error| panic!("{name} starts: {error:?}"));
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(run.note(), None, "{name}: nothing to say");
+        let file = run.stop().expect("the recording stops");
+        assert!(file.complete, "{file:?}");
+        fmp4::read(&std::fs::read(&file.path).unwrap()).expect("a readable file")
+    };
+
+    let chosen = record_choice("Track 2 only.mp4", RecordedTracks::only([second]));
+    let names: Vec<&str> = chosen.tracks[1..]
+        .iter()
+        .map(|track| track.name.as_str())
+        .collect();
+    assert_eq!(names, ["Track 2"], "the chosen track alone");
+    assert_eq!(&chosen.tracks[0].handler, b"vide");
+
+    let silent = record_choice("No track.mp4", RecordedTracks::only([]));
+    assert_eq!(silent.tracks.len(), 1, "the picture alone");
+
+    let mobile = RecordingChoice {
+        canvas: Some(RecordedCanvas {
+            id: CanvasId::from_raw(2),
+            name: "Mobile".to_owned(),
+            mode: CanvasMode::Mobile,
+        }),
+        tracks: RecordedTracks::All,
+    };
+    let path = scratch.0.join("Mobile.mp4");
+    match launcher.launch_selected(&path, RecordingContainer::FragmentedMp4, None, &mobile) {
+        Err(LaunchError::Failed(reason)) => assert_eq!(reason, ONLY_PC_CANVAS),
+        Err(other) => panic!("refused otherwise: {other:?}"),
+        Ok(_) => panic!("a Mobile canvas was recorded"),
+    }
+    assert!(!path.exists());
+    audio.stop();
+    drop(feeder);
+}
+
 #[test]
 fn without_an_engine_the_recording_has_the_picture_and_says_why() {
     let scratch = Scratch::new("no-engine");

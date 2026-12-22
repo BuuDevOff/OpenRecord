@@ -36,8 +36,8 @@ use std::time::Duration;
 use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
-    SplitRequest,
+    LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
+    RecordingContainer, RecordingLauncher, SplitRequest, ONLY_PC_CANVAS,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
@@ -258,7 +258,7 @@ impl RecordingLauncher for ProgramRecorder {
         if !self.program.records() {
             return self.own.launch_in(path, container);
         }
-        self.launch_with(path, container, None)
+        self.launch_with(path, container, None, &RecordedTracks::All)
     }
 
     /// The program splits as the application's recordings do; a pipeline
@@ -276,18 +276,41 @@ impl RecordingLauncher for ProgramRecorder {
         if !self.program.records() {
             return self.own.launch_split(path, container, split);
         }
-        self.launch_with(path, container, Some(split))
+        self.launch_with(path, container, Some(split), &RecordedTracks::All)
+    }
+
+    /// The program's picture, the PC canvas, with the chosen tracks
+    /// (ADR-0191): the pipeline still encodes every track, for a stream
+    /// or the replay buffer, and the file gets the chosen ones. A pipeline
+    /// of its own records the choice as its launcher does.
+    fn launch_selected(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+        choice: &RecordingChoice,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        // One program canvas: a Mobile canvas needs a pipeline of its own.
+        if !choice.is_own_picture() {
+            return Err(LaunchError::Failed(ONLY_PC_CANVAS.into()));
+        }
+        if !self.program.records() {
+            return self.own.launch_selected(path, container, split, choice);
+        }
+        self.launch_with(path, container, split, &choice.tracks)
     }
 }
 
 impl ProgramRecorder {
     /// Record on the program into `path` in `container`, split into parts
-    /// by `split` when there is one.
+    /// by `split` when there is one, the file holding the recorded tracks
+    /// `tracks` keeps.
     fn launch_with(
         &self,
         path: &Path,
         container: RecordingContainer,
         split: Option<SplitRequest>,
+        tracks: &RecordedTracks,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         if !has_extension(path, container) {
             warn!(
@@ -298,12 +321,14 @@ impl ProgramRecorder {
         }
         // The picture's codec and the sound's are known before the
         // pipeline starts: a container that refuses one is named. The
-        // outputs check the tracks again once it runs.
-        check_codecs(
-            container,
-            self.program.video_codec(),
-            &self.program.audio_codecs(),
-        )?;
+        // outputs check the kept tracks again once it runs.
+        let none_kept = matches!(tracks, RecordedTracks::Only(ids) if ids.is_empty());
+        let audio = if none_kept {
+            Vec::new()
+        } else {
+            self.program.audio_codecs()
+        };
+        check_codecs(container, self.program.video_codec(), &audio)?;
         if name_taken(path) {
             return Err(LaunchError::FileExists);
         }
@@ -327,27 +352,24 @@ impl ProgramRecorder {
             sync_policy: SyncPolicy::EveryCheckpoint,
             output,
         };
-        let started = match split {
-            Some(SplitRequest {
-                limits,
-                before_part,
-            }) => {
+        let split = split.map(
+            |SplitRequest {
+                 limits,
+                 before_part,
+             }| {
                 let parts_in = container.container();
                 let valve = self.valve.clone();
                 let parts = PartFiles::new(path, move |part: &Path| {
                     create_part(part, session, parts_in, valve.as_ref())
                 })
                 .before_each(before_part);
-                self.outputs.start_split_recording(
-                    target,
-                    RecordingSplit {
-                        limits,
-                        next: Box::new(parts),
-                    },
-                )
-            }
-            None => self.outputs.start_recording(target),
-        };
+                RecordingSplit {
+                    limits,
+                    next: Box::new(parts),
+                }
+            },
+        );
+        let started = self.outputs.start_recording_of(target, split, tracks);
         let clock = started.map_err(|error| launch_failure(&error))?;
         created.keep();
         // The pipeline may have started before, for a stream: its sound

@@ -28,8 +28,8 @@ use openrecord_application::ports::compositor::FrameConverter;
 use openrecord_application::ports::encoding::EncodingPort;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
-    SplitRequest, ONLY_FRAGMENTED_MP4,
+    LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
+    RecordingContainer, RecordingLauncher, SplitRequest, ONLY_FRAGMENTED_MP4, ONLY_PC_CANVAS,
 };
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{
@@ -372,12 +372,13 @@ impl<V: VideoSide> AvLauncher<V> {
     }
 
     /// [`RecordingLauncher::launch_in`], split by `split` when there is
-    /// one.
+    /// one, with the recorded audio tracks `tracks` keeps (ADR-0191).
     fn launch_with(
         &self,
         path: &Path,
         container: RecordingContainer,
         split: Option<&SplitRequest>,
+        tracks: &RecordedTracks,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         if !has_extension(path, container) {
             warn!(
@@ -396,7 +397,14 @@ impl<V: VideoSide> AvLauncher<V> {
             .map(|sound| sound.recording_audio(AUDIO_WAIT))
         {
             None => (None, None),
-            Some(Ok(audio)) => (Some(audio), None),
+            Some(Ok(mut audio)) => {
+                tracks.filter_plan(&mut audio.plan);
+                // No track chosen: the picture alone, as asked.
+                (
+                    Some(audio).filter(|audio| !audio.plan.tracks.is_empty()),
+                    None,
+                )
+            }
             Some(Err(reason)) => {
                 warn!(reason = reason.name(), "recording without sound");
                 (None, Some(reason))
@@ -471,7 +479,7 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
         path: &Path,
         container: RecordingContainer,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        self.launch_with(path, container, None)
+        self.launch_with(path, container, None, &RecordedTracks::All)
     }
 
     /// Its pipeline splits a recording at a keyframe (ADR-0176).
@@ -485,7 +493,22 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
         container: RecordingContainer,
         split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        self.launch_with(path, container, Some(&split))
+        self.launch_with(path, container, Some(&split), &RecordedTracks::All)
+    }
+
+    /// Its own picture, the PC canvas, with the chosen tracks of the
+    /// routing (ADR-0191): the others are left out of its plan.
+    fn launch_selected(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+        choice: &RecordingChoice,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        if !choice.is_own_picture() {
+            return Err(LaunchError::Failed(ONLY_PC_CANVAS.into()));
+        }
+        self.launch_with(path, container, split.as_ref(), &choice.tracks)
     }
 }
 

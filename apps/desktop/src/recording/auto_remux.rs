@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
-    SplitRequest,
+    LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
+    RecordingLauncher, SplitRequest,
 };
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::remux::{AutoRemux, RemuxFailure, RemuxService};
@@ -226,6 +226,18 @@ impl RecordingLauncher for AutoRemuxLauncher {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         self.inner
             .launch_split(path, container, split)
+            .map(|run| self.wrap(run))
+    }
+
+    fn launch_selected(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+        choice: &RecordingChoice,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.inner
+            .launch_selected(path, container, split, choice)
             .map(|run| self.wrap(run))
     }
 }

@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::recorder::{
-    BeforePart, LaunchError, LaunchedRecording, RecordedFile, RecordingContainer,
+    BeforePart, LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
     RecordingLauncher, SplitRequest,
 };
 use openrecord_application::ports::recordings_folder::FolderProblem;
@@ -193,8 +193,34 @@ impl RecordingLauncher for Tracked {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         let in_use = self.outputs.begin(path);
         let parts: Arc<Mutex<Vec<InUse>>> = Arc::default();
+        let split = self.listing(&split, &parts);
+        let run = self.inner.launch_split(path, container, split)?;
+        Ok(Box::new(TrackedRun { run, in_use, parts }))
+    }
+
+    /// The choice's file is listed as [`Self::launch_split`] lists its
+    /// files, whatever the launcher inside records of it (ADR-0191).
+    fn launch_selected(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+        choice: &RecordingChoice,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let in_use = self.outputs.begin(path);
+        let parts: Arc<Mutex<Vec<InUse>>> = Arc::default();
+        let split = split.map(|split| self.listing(&split, &parts));
+        let run = self.inner.launch_selected(path, container, split, choice)?;
+        Ok(Box::new(TrackedRun { run, in_use, parts }))
+    }
+}
+
+impl Tracked {
+    /// `split` with each later part listed into `parts` while it is
+    /// written.
+    fn listing(&self, split: &SplitRequest, parts: &Arc<Mutex<Vec<InUse>>>) -> SplitRequest {
         let (listed, outputs, earlier) = (
-            Arc::clone(&parts),
+            Arc::clone(parts),
             Arc::clone(&self.outputs),
             split.before_part.clone(),
         );
@@ -210,15 +236,10 @@ impl RecordingLauncher for Tracked {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(guard);
         });
-        let run = self.inner.launch_split(
-            path,
-            container,
-            SplitRequest {
-                before_part: Some(before_part),
-                ..split
-            },
-        )?;
-        Ok(Box::new(TrackedRun { run, in_use, parts }))
+        SplitRequest {
+            limits: split.limits,
+            before_part: Some(before_part),
+        }
     }
 }
 

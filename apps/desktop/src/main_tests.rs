@@ -255,11 +255,12 @@ fn the_preview_draws_text_sources_with_the_system_fonts() {
     preview.stop();
 }
 
-/// A launcher whose recordings write nothing; it keeps the path of each
-/// start.
+/// A launcher whose recordings write nothing; it keeps the path and the
+/// choice of each start.
 #[derive(Default)]
 struct PathOnly {
     launched: std::sync::Mutex<Vec<std::path::PathBuf>>,
+    chosen: std::sync::Mutex<Vec<openrecord_application::ports::recorder::RecordingChoice>>,
 }
 
 /// A recording of [`PathOnly`].
@@ -298,6 +299,21 @@ impl RecordingLauncher for PathOnly {
     > {
         self.launched.lock().unwrap().push(path.to_owned());
         Ok(Box::new(NothingWritten(path.to_owned())))
+    }
+
+    /// Records any choice, so that a test sees what reached it.
+    fn launch_selected(
+        &self,
+        path: &Path,
+        _container: openrecord_application::ports::recorder::RecordingContainer,
+        _split: Option<openrecord_application::ports::recorder::SplitRequest>,
+        choice: &openrecord_application::ports::recorder::RecordingChoice,
+    ) -> Result<
+        Box<dyn openrecord_application::ports::recorder::LaunchedRecording>,
+        openrecord_application::ports::recorder::LaunchError,
+    > {
+        self.chosen.lock().unwrap().push(choice.clone());
+        self.launch(path)
     }
 }
 
@@ -437,6 +453,54 @@ fn the_record_control_names_files_after_the_scene_on_air() {
     );
     assert_eq!(launcher.launched.lock().unwrap().as_slice(), [path]);
     control.recorder.stop().expect("the recording stops");
+}
+
+/// The tracks chosen on the Recording page reach the launcher through
+/// the automatic remux and the recovery tracking (ADR-0191), which
+/// would otherwise refuse any choice but every track.
+#[test]
+fn the_record_control_hands_the_chosen_tracks_to_the_launcher() {
+    use openrecord_application::ports::recorder::{
+        RecordedCanvases, RecordedTracks, RecordingSelection,
+    };
+    use openrecord_application::ports::startup_recovery::ActiveOutputs;
+    use openrecord_domain::canvas::CanvasMode;
+    use openrecord_domain::ids::AudioTrackId;
+
+    let scratch = Scratch::new("record-chosen-tracks");
+    let (preferences, recordings) = recordings_in(&scratch.0);
+    let tracks = RecordedTracks::only([AudioTrackId::from_raw(2)]);
+    preferences
+        .save_recording_selection(Some(&RecordingSelection {
+            canvases: RecordedCanvases::Pc,
+            tracks: tracks.clone(),
+        }))
+        .unwrap();
+    let launcher = Arc::new(PathOnly::default());
+    let outputs = Arc::new(recovery::OutputsInUse::default());
+    let control = record_control(
+        Arc::clone(&launcher) as _,
+        &preferences,
+        &recordings,
+        &outputs,
+        SpaceValve::new(),
+        Arc::new(SceneService::in_memory()),
+    );
+    let path = control.recorder.start().expect("the recording starts");
+    let chosen = launcher.chosen.lock().unwrap().clone();
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].tracks, tracks);
+    assert!(chosen[0]
+        .canvas
+        .as_ref()
+        .is_some_and(|canvas| canvas.mode == CanvasMode::Pc));
+    // The file is listed while it is written.
+    assert_eq!(outputs.in_progress().files, [path]);
+    control.recorder.stop().expect("the recording stops");
+    assert_eq!(
+        outputs.in_progress().files,
+        Vec::<std::path::PathBuf>::new()
+    );
 }
 
 #[test]

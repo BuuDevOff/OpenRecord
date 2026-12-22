@@ -644,6 +644,86 @@ fn a_container_that_does_not_take_the_program_sound_is_refused_by_name() {
     assert!(!rig.outputs.is_recording());
 }
 
+/// The Recording page's choice (ADR-0191) on the program: no track
+/// chosen leaves the program's AAC sound out of the file, so WebM takes
+/// the recording; the Mobile canvas is refused before anything opens;
+/// and without a program that records, the launcher of its own gets the
+/// choice.
+#[test]
+fn a_choice_of_no_track_records_the_program_picture_alone() {
+    use openrecord_application::ports::recorder::{
+        RecordedCanvas, RecordedTracks, RecordingChoice, ONLY_PC_CANVAS,
+    };
+    use openrecord_domain::canvas::CanvasMode;
+    use openrecord_domain::ids::CanvasId;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        audio: vec![AudioCodec::Aac],
+        ..TestProgram::new(&clock)
+    });
+    let scratch = Scratch::new("choice-no-track");
+    let mobile = RecordingChoice {
+        canvas: Some(RecordedCanvas {
+            id: CanvasId::from_raw(2),
+            name: "Mobile".to_owned(),
+            mode: CanvasMode::Mobile,
+        }),
+        tracks: RecordedTracks::All,
+    };
+    let refused = rig
+        .recorder
+        .launch_selected(
+            &scratch.0.join("mobile.webm"),
+            RecordingContainer::WebM,
+            None,
+            &mobile,
+        )
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(refused, LaunchError::Failed(ONLY_PC_CANVAS.into()));
+    assert_eq!(scratch.files(), Vec::<String>::new());
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+
+    let none = RecordingChoice {
+        canvas: None,
+        tracks: RecordedTracks::only([]),
+    };
+    let path = scratch.0.join("clip.webm");
+    let run = rig
+        .recorder
+        .launch_selected(&path, RecordingContainer::WebM, None, &none)
+        .expect("the program's picture alone goes in WebM");
+    std::thread::sleep(Duration::from_millis(800));
+    let file = run.stop().expect("the recording stops");
+    assert!(file.complete, "{file:?}");
+    let data = std::fs::read(&path).unwrap();
+    assert_eq!(
+        frames_read_back(&data, RecordingContainer::WebM),
+        file.frames
+    );
+
+    let own = self::rig(TestProgram {
+        records: false,
+        ..TestProgram::new(&clock)
+    });
+    let refused = own
+        .recorder
+        .launch_selected(
+            Path::new("clip.mkv"),
+            RecordingContainer::Matroska,
+            None,
+            &RecordingChoice::default(),
+        )
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(refused, LaunchError::Failed(OWN.into()));
+    assert_eq!(
+        *own.own.asked.lock().unwrap(),
+        [RecordingContainer::Matroska]
+    );
+}
+
 #[test]
 fn a_name_of_another_file_type_is_refused_before_anything_opens() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
