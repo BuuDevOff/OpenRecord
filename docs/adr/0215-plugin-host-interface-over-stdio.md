@@ -44,7 +44,8 @@ with the standard library and the crate's existing dependencies.
    plugin process on its standard input and output.** A frame is a
    4-byte little-endian length from 1 to 65,536, then one UTF-8 JSON
    object whose `"type"` names the message. Decoding is strict: unknown
-   messages and fields, repeated fields and wrong types are refused, and
+   messages and fields, repeated fields, wrong types and messages written
+   as arrays are refused, and
    errors never repeat the frame. Messages: `hello`, `welcome`, `ping`,
    `pong`, `request` (`notify`, `store`), `reply`, `log`, `shutdown`,
    `goodbye` (the table is in the design document). The protocol version
@@ -85,9 +86,9 @@ with the standard library and the crate's existing dependencies.
    could be added.
 8. **The permission prompt** is a domain model (`ConsentPrompt`): one
    line per capability, elevated first, each with a stable catalog
-   identifier `plugins.consent.<capability>`; a check box for any
-   elevated capability and any process plugin, whose prompt also says it
-   runs as a program with the user's rights. The English texts are in the
+   identifier `plugins.consent.<capability>` (with `_` for `-`, as the
+   catalog writes identifiers); a check box for any elevated capability
+   and any process plugin, whose prompt also says it runs as a program with the user's rights. The English texts are in the
    design document; the catalog entries come with the plugin screen.
 9. **The example plugin** is a binary of `openrecord-plugins`
    (`openrecord-plugin-example`), not shipped (the release builds
@@ -149,8 +150,8 @@ with the standard library and the crate's existing dependencies.
 
 - Unit tests in `crates/plugins`: protocol round trips, the documented
   wire form, frame length errors before the body is read, a frame of
-  exactly 64 KiB, strict decoding (17 refused bodies), errors free of
-  frame content, call field rules; lifecycle transitions, back-off,
+  exactly 64 KiB, strict decoding (23 refused bodies, array forms
+  included), errors free of frame content, call field rules; lifecycle transitions, back-off,
   window, re-enable, refusals out of turn; quota windows, log drops,
   storage replacement and limits; the runtime check.
 - Unit tests in `crates/domain`: the prompt's order, check box, warning,
@@ -169,7 +170,10 @@ with the standard library and the crate's existing dependencies.
 - Linux and macOS: the process code is portable standard library code,
   but no test ran there.
 - That no handle other than the pipes is inherited by the plugin
-  process.
+  process: on Windows `Command` does not restrict inheritance to a
+  handle list.
+- The permission prompt's texts: only their identifiers exist in code;
+  the catalog entries wait for the plugin screen.
 - Behaviour when Open Record itself crashes: the plugin process is not
   killed (no job object), and would end only when its pipes close.
 - Anything about a WebAssembly runtime (section 9 of the design

@@ -36,10 +36,10 @@ pub struct ConsentPrompt {
 }
 
 /// Identifier of the warning shown for a media plugin.
-pub const RUNS_AS_PROGRAM_TEXT_ID: &str = "plugins.consent.runs-as-program";
+pub const RUNS_AS_PROGRAM_TEXT_ID: &str = "plugins.consent.runs_as_program";
 
 /// Identifier of the check box label.
-pub const CHECK_BOX_TEXT_ID: &str = "plugins.consent.check-box";
+pub const CHECK_BOX_TEXT_ID: &str = "plugins.consent.check_box";
 
 impl ConsentLine {
     /// The line of `capability`.
@@ -80,18 +80,18 @@ impl ConsentPrompt {
 #[must_use]
 pub const fn text_id(capability: Capability) -> &'static str {
     match capability {
-        Capability::ReadScenes => "plugins.consent.read-scenes",
-        Capability::SwitchScenes => "plugins.consent.switch-scenes",
-        Capability::ReadOutputState => "plugins.consent.read-output-state",
-        Capability::ControlOutputs => "plugins.consent.control-outputs",
-        Capability::ReadChat => "plugins.consent.read-chat",
-        Capability::SendChat => "plugins.consent.send-chat",
+        Capability::ReadScenes => "plugins.consent.read_scenes",
+        Capability::SwitchScenes => "plugins.consent.switch_scenes",
+        Capability::ReadOutputState => "plugins.consent.read_output_state",
+        Capability::ControlOutputs => "plugins.consent.control_outputs",
+        Capability::ReadChat => "plugins.consent.read_chat",
+        Capability::SendChat => "plugins.consent.send_chat",
         Capability::Notify => "plugins.consent.notify",
         Capability::Storage { .. } => "plugins.consent.storage",
-        Capability::VideoSource => "plugins.consent.video-source",
-        Capability::AudioSource => "plugins.consent.audio-source",
-        Capability::AudioEffect => "plugins.consent.audio-effect",
-        Capability::VideoFilter => "plugins.consent.video-filter",
+        Capability::VideoSource => "plugins.consent.video_source",
+        Capability::AudioSource => "plugins.consent.audio_source",
+        Capability::AudioEffect => "plugins.consent.audio_effect",
+        Capability::VideoFilter => "plugins.consent.video_filter",
     }
 }
 
@@ -135,7 +135,7 @@ mod tests {
         );
         assert!(prompt.needs_check_box);
         assert!(!prompt.runs_as_program);
-        assert_eq!(prompt.lines[0].text_id, "plugins.consent.send-chat");
+        assert_eq!(prompt.lines[0].text_id, "plugins.consent.send_chat");
         assert_eq!(prompt.lines[0].risk, CapabilityRisk::Elevated);
     }
 

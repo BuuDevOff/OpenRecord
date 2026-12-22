@@ -91,18 +91,18 @@ asked for and nothing more, even when a grant is larger
 
 | Capability | Risk | Kinds | Text id (`plugins.consent.…`) | English text |
 |---|---|---|---|---|
-| `read-scenes` | low | both | `read-scenes` | See your scenes and which one is live |
-| `switch-scenes` | elevated | both | `switch-scenes` | Switch the live scene |
-| `read-output-state` | low | both | `read-output-state` | See whether you are recording or streaming, and their statistics |
-| `control-outputs` | elevated | both | `control-outputs` | Start and stop your recordings and streams |
-| `read-chat` | elevated | both | `read-chat` | Read the messages of your chat |
-| `send-chat` | elevated | both | `send-chat` | Send chat messages in your name |
+| `read-scenes` | low | both | `read_scenes` | See your scenes and which one is live |
+| `switch-scenes` | elevated | both | `switch_scenes` | Switch the live scene |
+| `read-output-state` | low | both | `read_output_state` | See whether you are recording or streaming, and their statistics |
+| `control-outputs` | elevated | both | `control_outputs` | Start and stop your recordings and streams |
+| `read-chat` | elevated | both | `read_chat` | Read the messages of your chat |
+| `send-chat` | elevated | both | `send_chat` | Send chat messages in your name |
 | `notify` | low | both | `notify` | Show notifications |
 | `storage` (quota) | low | both | `storage` | Keep up to {size} of its own data |
-| `video-source` | elevated | process | `video-source` | Provide a video source |
-| `audio-source` | elevated | process | `audio-source` | Provide an audio source |
-| `audio-effect` | elevated | process | `audio-effect` | Process the sound of an audio track |
-| `video-filter` | elevated | process | `video-filter` | Process the video of a source |
+| `video-source` | elevated | process | `video_source` | Provide a video source |
+| `audio-source` | elevated | process | `audio_source` | Provide an audio source |
+| `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
+| `video-filter` | elevated | process | `video_filter` | Process the video of a source |
 
 Network access is deliberately absent from host API 0.1 (ADR-0064) — for
 a component. A process plugin can open sockets whatever it is granted;
@@ -115,13 +115,15 @@ capabilities it adds (`PluginManifest::added_since`). An explicit check
 box is required for any elevated capability and for every process
 plugin, whose prompt also carries the warning:
 
-- `plugins.consent.runs-as-program`: "This plugin runs as a program on
+- `plugins.consent.runs_as_program`: "This plugin runs as a program on
   this computer with your rights. It can read and change your files and
   use the network. Install it only if you trust its publisher."
-- `plugins.consent.check-box`: "I understand and want to allow this"
+- `plugins.consent.check_box`: "I understand and want to allow this"
 
 The texts are not in the string catalog yet: `crates/ui/src/locale` has
-no plugin screen, and the identifiers above are what its tables will use.
+no plugin screen, and the identifiers above (`plugins.consent.` and the
+capability name with `_` for `-`, as the catalog writes them) are what
+its tables will use. Nothing tests the texts until they are there.
 
 ## 4. The host interface: protocol 1 on standard input and output *(built)*
 
@@ -140,8 +142,8 @@ read, so a frame never makes the host hold more than 64 KiB. The body's
 
 **Strictness.** A message this version does not define, a field it does
 not define, a field given twice, a field of the wrong type (a negative,
-fractional or quoted number), trailing data or a byte order mark is
-refused. Errors keep only their category, never the frame's content.
+fractional or quoted number), a message or call written as an array
+instead of an object, trailing data or a byte order mark is refused. Errors keep only their category, never the frame's content.
 
 **Messages.**
 
@@ -166,7 +168,9 @@ Example, a request and its reply:
 
 Field rules: a notification or log text has 1 to 256 characters and no
 control character; a storage key has 1 to 64 bytes of `a-z`, `0-9`, `-`,
-`_`, `.`, starting with a letter or a digit (never `.` or `..`).
+`_`, `.`, starting with a letter or a digit (never `.` or `..`), not
+ending with `.`, and not a Windows device name (`nul`, `com1`, …), so a
+key can later name a file.
 
 **Versioning of the protocol.** `protocol` in `hello` and `welcome` must
 be equal: a plugin speaking another version is stopped at the
@@ -368,8 +372,8 @@ sandboxed); a future component (sandboxed).
 | Memory or processor exhaustion by a process | A job object with memory and process limits and kill-on-close (ADR-0064) | **not built**: needs `unsafe` in a separate crate |
 | A plugin outlives Open Record | Dropping a supervisor kills its process; a job object with kill-on-close would cover a crash of Open Record itself | partly built |
 | Secrets leak to a plugin through its environment | Environment cleared at start; no credential is ever passed | built |
-| Inherited handles give a plugin access to Open Record's files or pipes | Rust's standard library creates its handles non-inheritable and passes only the child's pipes | not verified by a test |
-| A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..` and a leading `.` | built |
+| Inherited handles give a plugin access to Open Record's files or pipes | Rust's standard library opens its own files and pipes non-inheritable; on Windows `Command` does not restrict inheritance to a list of handles, so a handle another library marks inheritable would reach the plugin | not verified; a handle list needs `unsafe` (the job-object crate) |
+| A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | key rules built; no storage is written to disk yet |
 | A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
 | A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
 | A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, plugin thread apart from real-time work (ADR-0064) | no runtime yet |
