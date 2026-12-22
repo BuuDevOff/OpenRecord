@@ -92,7 +92,7 @@ each part is sorted on its own.
 | 4.6b.2 DMA-BUF, IOSurface/Metal | 4 | not started |
 | 4.7 parent: transforms, crop, scale, rotation, opacity | 1 | |
 | 4.7 blend modes, colour correction, chroma key | 2 | a run on the hardware GPU |
-| 4.7 masks on the program canvas | 4 | the program canvas draws image-masked layers unmasked |
+| 4.7 masks on the program canvas | 2 | a recording with a masked layer looked at |
 | 4.7 other filtering (blur, sharpen, LUT) | 4 | not written |
 | 4.7a Direct3D 11 program preview | 1 | |
 | 4.8 parent | 4 | see 4.8b |
@@ -227,6 +227,12 @@ each part is sorted on its own.
   `d3d11_full_range` (4), `hdr::light_level::tests::*`,
   `hdr::p010::tests::*`, `hdr::gamut::tests::*` (re-run on WARP).
   Left: the hardware GPU and an HDR display.
+- **4.7 image masks on the program canvas** (`51dd910`, closed by this
+  audit, below). Evidence:
+  `program_canvas::mask_tests::a_mask_image_is_loaded_once_and_given_to_the_filters`
+  and the two other `mask_tests`; the Direct3D 11 filterer the app gives
+  the canvas uploads a CPU mask image (`d3d11_filters`, re-run on WARP).
+  Left: a recording of a masked layer looked at.
 - **4.9 GPU device loss recovery** (ADR-0106, `dbbe6a03`, `6e4addb4`).
   Evidence: `device_loss::tests::*` (10), the `recovering_preview` unit
   tests (4) and `d3d11_recovering_preview` (1) (re-run on WARP). Left: a real GPU
@@ -292,11 +298,6 @@ each part is sorted on its own.
   sessions' readback counts are not read by the app's metrics or written
   to its log (no reader in `apps/desktop`).
 - **4.6b.2 DMA-BUF and IOSurface/Metal.** Not started.
-- **4.7 image masks on the program canvas.**
-  `services/program_canvas.rs` passes `&|_| None` for mask images, so
-  Record, Go Live and the virtual camera draw an image-masked layer
-  unmasked while the preview masks it (`8c850fe5`). The preview's mask
-  loader is in `program_preview/masks.rs`, the capture lane's file.
 - **4.7 other filtering.** No blur, sharpen or LUT filter exists.
 - **4.8b HDR in the app.** Nothing in `apps/desktop` decodes P010,
   tone-maps or writes HDR metadata; every source is described with
@@ -349,6 +350,21 @@ each part is sorted on its own.
   both capture ports answer Granted for screen capture where they are
   chosen, so nothing changes for the app there.
 
+- **4.7, image masks on the program canvas** (`51dd910`). Before, the
+  canvas passed no mask image to its filters, so Record, Go Live and the
+  virtual camera drew an image-masked layer unmasked while the preview
+  masked it (`8c850fe5`). The canvas now decodes each mask image its
+  scene names once, on a helper thread, with its own still image loader
+  (no new wiring: `CanvasPorts::images` was already there), and appends
+  it to the sources its filterer reads. Tests:
+  `program_canvas::mask_tests::a_mask_image_is_loaded_once_and_given_to_the_filters`
+  (it fails with the mask lookup put back to none),
+  `a_mask_image_that_cannot_be_read_leaves_the_layer_unmasked`,
+  `without_a_filterer_no_mask_image_is_loaded`. The loader is a smaller
+  copy of the preview's `program_preview/masks.rs` (no waker: the canvas
+  thread polls every slot); that file belongs to the capture lane, so
+  the two were not merged.
+
 ## Re-run for this audit
 
 On a copy of `4f650a7` (`git archive`) with `8625606`'s fix, Windows 11,
@@ -381,6 +397,11 @@ hardware variant was skipped.
 - `cargo test -p openrecord-application --lib`, with this audit's
   change: 1498 passed, 0 failed; `cargo clippy -p openrecord-application
   --all-targets -- -D warnings` clean.
+
+With `51dd910` on the shared working tree (other lanes' uncommitted
+changes in it): `cargo test -p openrecord-application --lib` 1600
+passed, 0 failed; `cargo clippy -p openrecord-application --all-targets
+-- -D warnings` clean.
 
 Not run: `wgc_window` (opens test windows), every ignored live test,
 the two measure files and the filter benchmark (hardware GPU or long
