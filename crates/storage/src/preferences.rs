@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 11:
+//! Format, version 12:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 11,
+//!   "version": 12,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -70,11 +70,19 @@
 //!     "seconds": 15,
 //!     "max_mib": 64
 //!   },
-//!   "auto_remux": "classic_mp4"
+//!   "auto_remux": "classic_mp4",
+//!   "display": {
+//!     "ui_scale": 125,
+//!     "motion": "system",
+//!     "preview": "balanced"
+//!   }
 //! }
 //! ```
 //!
-//! Version 10 is the same without the output choices (ADR-0149):
+//! Version 11 is the same without `display` (ADR-0161), which then reads
+//! as `null`: the interface at 100 %, motion as the system says and the
+//! preview at full detail. Version 10 is the same without the output
+//! choices (ADR-0149):
 //! `recording_container` and `replay_buffer` then read as `null`, the
 //! defaults (fragmented MP4; 15 seconds in 64 MiB), and `auto_remux` as
 //! `null`, off. Version 9 also lacks `audio_routing_mode` (ADR-0153), which
@@ -86,7 +94,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 11. Every field is read
+//! versions are read and rewritten as version 12. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -104,7 +112,10 @@
 //! unknown recording container (`"fragmented_mp4"`, `"matroska"` or
 //! `"webm"`), a replay buffer outside its bounds
 //! (`ReplayPreferences::is_valid`: 1 to 1200 seconds, 1 to 4096 MiB) or
-//! an automatic remux to anything but `"classic_mp4"` make
+//! an automatic remux to anything but `"classic_mp4"`, or display
+//! settings with a scale that is not one of `UI_SCALE_STEPS` or an
+//! unknown motion (`"system"`, `"full"`, `"reduced"`) or preview
+//! (`"full"`, `"balanced"`, `"low"`) make
 //! the file corrupt, like a percentage
 //! above 100 or a relative folder. Unknown fields are ignored
 //! when reading and lost when the file is written again: a change that
@@ -121,7 +132,8 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AppearanceTheme,
-    AudioRoutingMode, BackdropMaterial, DiskSpaceLimits, PreferencesStore, ReplayPreferences,
+    AudioRoutingMode, BackdropMaterial, DiskSpaceLimits, DisplaySettings, MotionChoice,
+    PreferencesStore, PreviewDetail, ReplayPreferences,
 };
 use openrecord_application::ports::recorder::RecordingContainer;
 use openrecord_application::ports::virtual_camera::CameraName;
@@ -141,7 +153,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 11;
+const VERSION: u64 = 12;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -212,6 +224,7 @@ struct Saved {
     recording_container: Option<RecordingContainer>,
     replay: Option<ReplayPreferences>,
     auto_remux: AutoRemux,
+    display: Option<DisplaySettings>,
 }
 
 impl Default for Saved {
@@ -228,6 +241,7 @@ impl Default for Saved {
             recording_container: None,
             replay: None,
             auto_remux: AutoRemux::Off,
+            display: None,
         }
     }
 }
@@ -490,6 +504,24 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn display_settings(&self) -> Result<Option<DisplaySettings>, ApplicationError> {
+        Ok(self.lock().display)
+    }
+
+    fn save_display_settings(&self, display: DisplaySettings) -> Result<(), ApplicationError> {
+        if !display.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the interface scale is not one of its steps".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            display: Some(display),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -508,13 +540,13 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 11: version 1 has no `opaque_canvases`, versions 1 and 2
+/// Versions 1 to 12: version 1 has no `opaque_canvases`, versions 1 and 2
 /// no `check_for_updates`, versions 1 to 3 no `pointer_sheen`, versions 1
 /// to 4 no `recordings_folder`, versions 1 to 5 no `virtual_camera`,
 /// versions 1 to 6 no `file_name_template`, versions 1 to 7 no
 /// `disk_space`, versions 1 to 8 no `canvases`, versions 1 to 9 no
-/// `audio_routing_mode` and versions 1 to 10 no `recording_container`,
-/// `replay_buffer` or `auto_remux`.
+/// `audio_routing_mode`, versions 1 to 10 no `recording_container`,
+/// `replay_buffer` or `auto_remux` and versions 1 to 11 no `display`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -551,7 +583,32 @@ struct File {
     /// Missing before version 11: off.
     #[serde(default)]
     auto_remux: Option<String>,
+    /// Missing before version 12.
+    #[serde(default)]
+    display: Option<StoredDisplay>,
 }
+
+/// The display settings (ADR-0161).
+#[derive(Serialize, Deserialize)]
+struct StoredDisplay {
+    ui_scale: u16,
+    motion: String,
+    preview: String,
+}
+
+/// The names the motion choices are stored as (ADR-0161).
+const MOTIONS: [(MotionChoice, &str); 3] = [
+    (MotionChoice::System, "system"),
+    (MotionChoice::Full, "full"),
+    (MotionChoice::Reduced, "reduced"),
+];
+
+/// The names the preview details are stored as (ADR-0095, ADR-0161).
+const PREVIEW_DETAILS: [(PreviewDetail, &str); 3] = [
+    (PreviewDetail::Full, "full"),
+    (PreviewDetail::Balanced, "balanced"),
+    (PreviewDetail::Low, "low"),
+];
 
 /// The replay buffer's length and memory cap (ADR-0121).
 #[derive(Serialize, Deserialize)]
@@ -724,6 +781,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         return Err(DecodeError::Corrupt);
     }
     Ok(Saved {
+        display: file.display.as_ref().map(decode_display).transpose()?,
         recording_container,
         replay,
         auto_remux,
@@ -850,6 +908,18 @@ fn encode_canvases(set: &CanvasSet) -> StoredCanvases {
     }
 }
 
+fn decode_display(stored: &StoredDisplay) -> Result<DisplaySettings, DecodeError> {
+    let display = DisplaySettings {
+        ui_scale: stored.ui_scale,
+        motion: value_of(&MOTIONS, &stored.motion)?,
+        preview: value_of(&PREVIEW_DETAILS, &stored.preview)?,
+    };
+    if !display.is_valid() {
+        return Err(DecodeError::Corrupt);
+    }
+    Ok(display)
+}
+
 fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences, DecodeError> {
     let theme = match stored.theme.as_str() {
         "dark" => AppearanceTheme::Dark,
@@ -917,6 +987,11 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             AutoRemux::Off => None,
             AutoRemux::To(target) => Some(name_of(&REMUX_TARGETS, target).to_owned()),
         },
+        display: saved.display.map(|display| StoredDisplay {
+            ui_scale: display.ui_scale,
+            motion: name_of(&MOTIONS, display.motion).to_owned(),
+            preview: name_of(&PREVIEW_DETAILS, display.preview).to_owned(),
+        }),
         disk_space: saved.disk_space_limits.map(|limits| StoredSpace {
             warn_below_gib: limits.warn_below_gib,
             stop_below_gib: limits.stop_below_gib,
@@ -967,7 +1042,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 11";
+    const CURRENT_VERSION: &str = "\"version\": 12";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -1004,7 +1079,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_11() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1051,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_11() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1079,7 +1154,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_11() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_12() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -1108,7 +1183,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_11() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1221,7 +1296,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_11() {
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v5");
         let path = dir.path().join(PREFERENCES_FILE);
         let folder = dir.path().join("Recordings");
@@ -1251,7 +1326,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_11() {
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_12() {
         // Builds of the virtual camera self-install branch wrote the name
         // into their version 3, before main's versions 4 and 5 existed.
         let dir = TempDir::new("prefs-v3-camera");
@@ -1306,7 +1381,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_11() {
+    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v6");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1485,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_11() {
+    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_12() {
         let dir = TempDir::new("prefs-v8");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1657,12 +1732,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":12,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":13,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (12, VERSION)),
+            }) => assert_eq!((found, supported), (13, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -1940,6 +2015,111 @@ mod tests {
                 AutoRemux::Off,
                 "{field}"
             );
+        }
+    }
+
+    #[test]
+    fn a_version_11_file_reads_with_the_default_display_and_keeps_the_rest() {
+        let dir = TempDir::new("prefs-v11");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":11,"check_for_updates":false,"recording_container":"webm","auto_remux":"classic_mp4"}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.display_settings().unwrap(), None);
+        let chosen = DisplaySettings {
+            ui_scale: 90,
+            motion: MotionChoice::Full,
+            preview: PreviewDetail::Low,
+        };
+        store.save_display_settings(chosen).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.display_settings().unwrap(), Some(chosen));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.recording_container().unwrap(),
+            Some(RecordingContainer::WebM)
+        );
+        assert_eq!(store.auto_remux().unwrap(), AutoRemux::To(Container::Mp4));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"ui_scale\": 90"), "{text}");
+        assert!(text.contains("\"motion\": \"full\""), "{text}");
+        assert!(text.contains("\"preview\": \"low\""), "{text}");
+    }
+
+    #[test]
+    fn every_display_setting_is_saved_with_the_rest_and_read_back() {
+        let dir = TempDir::new("prefs-display");
+        let path = dir.path().join("nested").join(PREFERENCES_FILE);
+        let store = open(&path);
+        store.save_appearance(sample()).unwrap();
+        for ui_scale in openrecord_application::ports::preferences::UI_SCALE_STEPS {
+            for motion in MotionChoice::ALL {
+                for preview in [
+                    PreviewDetail::Full,
+                    PreviewDetail::Balanced,
+                    PreviewDetail::Low,
+                ] {
+                    let display = DisplaySettings {
+                        ui_scale,
+                        motion,
+                        preview,
+                    };
+                    store.save_display_settings(display).unwrap();
+                    assert_eq!(open(&path).display_settings().unwrap(), Some(display));
+                }
+            }
+        }
+        // A scale between the steps is refused and changes nothing.
+        let before = fs::read(&path).unwrap();
+        for ui_scale in [0, 79, 100 + 5, 151] {
+            let refused = store.save_display_settings(DisplaySettings {
+                ui_scale,
+                ..DisplaySettings::DEFAULT
+            });
+            assert!(refused.is_err(), "{ui_scale}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+        // Another preference keeps them.
+        store.save_checks_for_updates(false).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert_eq!(
+            store.display_settings().unwrap(),
+            Some(DisplaySettings {
+                ui_scale: 150,
+                motion: MotionChoice::Reduced,
+                preview: PreviewDetail::Low,
+            })
+        );
+    }
+
+    #[test]
+    fn display_settings_that_are_not_valid_make_the_file_corrupt() {
+        let cases = [
+            r#""display":{"ui_scale":105,"motion":"system","preview":"full"}"#,
+            r#""display":{"ui_scale":200,"motion":"system","preview":"full"}"#,
+            r#""display":{"ui_scale":-1,"motion":"system","preview":"full"}"#,
+            r#""display":{"ui_scale":100,"motion":"none","preview":"full"}"#,
+            r#""display":{"ui_scale":100,"motion":"System","preview":"full"}"#,
+            r#""display":{"ui_scale":100,"motion":"system","preview":"high"}"#,
+            r#""display":{"ui_scale":100,"motion":"system"}"#,
+            r#""display":"large""#,
+        ];
+        for (n, field) in cases.into_iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-display-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(r#"{{"format":"openrecord.preferences","version":12,{field}}}"#);
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
+            assert_eq!(opened.store.display_settings().unwrap(), None, "{field}");
         }
     }
 }
