@@ -95,6 +95,43 @@ pub enum SourceKindTag {
     Text,
 }
 
+/// How the lines of a text source line up with each other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TextAlign {
+    /// Every line starts at the left edge.
+    #[default]
+    Left,
+    /// Every line is centred on the widest one.
+    Center,
+    /// Every line ends at the right edge.
+    Right,
+}
+
+impl TextAlign {
+    /// Every alignment, in the order menus list them.
+    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
+    /// Name of the alignment for the user.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Center => "Center",
+            Self::Right => "Right",
+        }
+    }
+}
+
+/// A line drawn around every glyph of a text source, outside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextOutline {
+    /// Width in pixels, 1 to
+    /// [`MAX_TEXT_OUTLINE_PX`](crate::scene::limits::MAX_TEXT_OUTLINE_PX).
+    pub width_px: u32,
+    /// Colour as `0xRRGGBBAA`.
+    pub rgba: u32,
+}
+
 /// Default size of a new colour source.
 pub const DEFAULT_COLOR_SIZE: Size = Size::new(1920, 1080);
 

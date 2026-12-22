@@ -4050,6 +4050,7 @@ dependencies = [
  "openrecord-domain",
  "openrecord-gpu",
  "openrecord-media-core",
+ "resvg",
  "tracing",
 ]
 

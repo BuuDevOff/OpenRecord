@@ -18,6 +18,8 @@ tracing.workspace = true
 # The shared Direct3D 11 device, texture pools and compositor passes
 # (ADR-0017) on Windows; device loss recovery (ADR-0106) everywhere.
 openrecord-gpu.workspace = true
+# Text sources (ADR-0139).
+resvg.workspace = true
 
 [lints]
 workspace = true

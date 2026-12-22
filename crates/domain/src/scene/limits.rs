@@ -29,6 +29,9 @@ pub const MAX_TEXT_CHARS: usize = 4096;
 /// Largest font size of a text source, in pixels.
 pub const MAX_TEXT_SIZE_PX: u32 = 1024;
 
+/// Widest outline of a text source, in pixels.
+pub const MAX_TEXT_OUTLINE_PX: u32 = 64;
+
 /// Longest image path, in UTF-8 bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
 

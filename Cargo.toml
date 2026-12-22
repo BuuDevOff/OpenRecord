@@ -92,6 +92,14 @@ rubato = { version = "5.1", default-features = false }
 # GPUI (ADR-0028). Already in the build through GPUI; each crate lists the
 # formats it decodes.
 image = { version = "0.25", default-features = false }
+# Text sources drawn into frames (ADR-0139): SVG text shaped with the
+# system fonts and filled with tiny-skia. Already in the build through
+# GPUI, which turns on the same features and more.
+resvg = { version = "0.49", default-features = false, features = [
+    "text",
+    "system-fonts",
+    "memmap-fonts",
+] }
 # Build-time only (MIT): compiles the icon and version resource into the
 # Windows executable (ADR-0035). The `toml` feature, which reads
 # `package.metadata`, is off.

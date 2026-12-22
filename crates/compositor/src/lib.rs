@@ -31,6 +31,9 @@
 //!   which runs them on the Direct3D 11 device, and
 //!   [`filters::filter_scene`], which attaches chains of them to scene
 //!   layers (ADR-0127).
+//! - [`SystemFontText`]: text sources drawn into RGBA frames with the
+//!   system fonts, which the compositors place like still images
+//!   (ADR-0139).
 //!
 //! GPU compositing on Linux and macOS is later work (`TASK.md` section 4).
 
@@ -55,6 +58,7 @@ mod preview_throttle;
 mod preview_timing;
 mod recovering_preview;
 mod scene;
+mod text;
 mod stinger;
 mod transition;
 
@@ -81,6 +85,7 @@ pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer
 pub use recovering_preview::D3d11PreviewFactory;
 pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
+pub use text::{SystemFontText, MAX_TEXT_PIXELS, MAX_TEXT_SIDE};
 pub use stinger::{Stinger, StingerStep};
 pub use transition::{
     Transition, TransitionKind, WipeDirection, STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS,

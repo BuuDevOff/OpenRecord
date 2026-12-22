@@ -33,6 +33,7 @@ pub mod storage;
 pub mod streaming;
 pub mod system_languages;
 pub mod system_permissions;
+pub mod text;
 pub mod updates;
 pub mod video_devices;
 pub mod virtual_camera;
