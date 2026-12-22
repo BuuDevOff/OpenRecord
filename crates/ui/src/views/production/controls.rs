@@ -15,8 +15,14 @@ use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 use crate::components::ButtonKind;
 
 /// What the status line shows when nothing is hovered and the recorder
-/// has nothing to say.
+/// has nothing to say, while neither Replay nor Screenshot can be used.
 pub const IDLE_STATUS: &str = "Replay and screenshots are not available yet.";
+/// The same, when both can be used.
+pub const IDLE_OUTPUTS: &str = "Replays and screenshots go to the recordings folder.";
+/// The same, when only Replay can be used.
+const IDLE_REPLAY: &str = "Replays go to the recordings folder.";
+/// The same, when only Screenshot can be used.
+const IDLE_SCREENSHOT: &str = "Screenshots go to the recordings folder.";
 
 /// Why Go Live waits, before the first status of the stream.
 pub const GO_LIVE_CHECKING: &str = "Checking the stream…";
@@ -56,6 +62,12 @@ const CHAT_HINT: &str = if cfg!(target_os = "macos") {
 } else {
     "Show or hide chat (Ctrl+Shift+C)."
 };
+/// What the library button says under the pointer, with its shortcut.
+const LIBRARY_HINT: &str = if cfg!(target_os = "macos") {
+    "Show or hide the recordings (Cmd+Shift+L)."
+} else {
+    "Show or hide the recordings (Ctrl+Shift+L)."
+};
 /// While a recording starts.
 const RECORD_STARTING: &str = "Starting the recording…";
 /// What Pause does (TASK.md 8.1b).
@@ -70,6 +82,14 @@ pub const REPLAY_UNWIRED: &str = "Replay needs the replay buffer, which is not b
 /// Why Screenshot is unavailable: nothing saves a frame of the program
 /// yet (TASK.md section 8).
 pub const SCREENSHOT_UNWIRED: &str = "Saving a screenshot of the program is not built yet.";
+/// What Replay does when pressed (ADR-0121).
+pub const REPLAY_READY: &str = "Save the replay buffer to the recordings folder.";
+/// What Screenshot does when pressed (ADR-0122).
+pub const SCREENSHOT_READY: &str = "Save the program picture to the recordings folder.";
+/// While the replay is written.
+pub const REPLAY_SAVING: &str = "Saving the replay…";
+/// While the screenshot is written.
+pub const SCREENSHOT_SAVING: &str = "Saving the screenshot…";
 /// What starting the virtual camera does.
 const CAMERA_START: &str = "Start a webcam other apps can use.";
 /// While the camera component installs (ADR-0033).
@@ -368,6 +388,9 @@ impl RecordControl {
 pub enum RecordFollowUp {
     /// Open the last recording's folder with the file selected.
     ShowInFolder(PathBuf),
+    /// Open the folder of the last replay or screenshot with the file
+    /// selected.
+    ShowSaved(PathBuf),
     /// Open the Recording page of Settings: the last start failed on the
     /// recordings folder.
     OpenSettings,
@@ -398,7 +421,7 @@ impl RecordFollowUp {
     /// The control's label.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::ShowInFolder(_) => "Show in folder",
+            Self::ShowInFolder(_) | Self::ShowSaved(_) => "Show in folder",
             Self::OpenSettings => "Settings",
         }
     }
@@ -407,6 +430,7 @@ impl RecordFollowUp {
     pub fn description(&self) -> &'static str {
         match self {
             Self::ShowInFolder(_) => "Opens the recording's folder with the file selected.",
+            Self::ShowSaved(_) => "Opens the saved file's folder with the file selected.",
             Self::OpenSettings => "Opens the Recording settings to choose another folder.",
         }
     }
@@ -414,6 +438,144 @@ impl RecordFollowUp {
 
 /// What the status line says when "Show in folder" finds the file gone.
 pub const RECORDING_MISSING: &str = "The last recording was moved or deleted.";
+/// The same, for the last replay or screenshot.
+pub const SAVED_MISSING: &str = "The saved file was moved or deleted.";
+
+/// A control of the bar that saves a file beside the recording
+/// (`TASK.md` 8.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Capture {
+    /// Replay: what the replay buffer holds (ADR-0121).
+    Replay,
+    /// Screenshot: the program's latest frame (ADR-0122).
+    Screenshot,
+}
+
+impl Capture {
+    /// Why the control is disabled while nothing stands behind it.
+    pub fn unwired(self) -> &'static str {
+        match self {
+            Self::Replay => REPLAY_UNWIRED,
+            Self::Screenshot => SCREENSHOT_UNWIRED,
+        }
+    }
+
+    /// What a press does.
+    pub fn ready(self) -> &'static str {
+        match self {
+            Self::Replay => REPLAY_READY,
+            Self::Screenshot => SCREENSHOT_READY,
+        }
+    }
+
+    /// While its file is written.
+    pub fn saving(self) -> &'static str {
+        match self {
+            Self::Replay => REPLAY_SAVING,
+            Self::Screenshot => SCREENSHOT_SAVING,
+        }
+    }
+
+    /// What the status line says once the file is saved: its name, and
+    /// that it is in the recordings folder, never the folder's path.
+    pub fn saved(self, path: &Path) -> String {
+        let what = match self {
+            Self::Replay => "Replay",
+            Self::Screenshot => "Screenshot",
+        };
+        format!("{what} saved as {}.", file_name(path))
+    }
+
+    /// What the status line says when the save failed, with the port's
+    /// sentence.
+    pub fn failed(self, reason: &str) -> String {
+        let what = match self {
+            Self::Replay => "the replay",
+            Self::Screenshot => "the screenshot",
+        };
+        let reason = reason.trim_end_matches('.');
+        format!("Could not save {what}: {reason}.")
+    }
+}
+
+/// Replay and Screenshot as they stand: whether each can be pressed, and
+/// what the last save said, with its "Show in folder".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputControls<'a> {
+    /// Replay: why it is disabled, if it is.
+    pub replay: Availability,
+    /// Screenshot: why it is disabled, if it is.
+    pub screenshot: Availability,
+    /// What the last save said, until the next one or the next Record or
+    /// Go Live.
+    pub note: Option<SharedString>,
+    /// "Show in folder" for the file the last save wrote, as the view
+    /// keeps it: drawing copies no path.
+    pub follow_up: Option<&'a RecordFollowUp>,
+    /// The status line's sentence when nothing else has one.
+    pub idle: &'static str,
+    /// A save runs.
+    pub saving: bool,
+}
+
+impl<'a> OutputControls<'a> {
+    /// Neither control has anything behind it.
+    #[cfg(test)]
+    pub fn unwired() -> OutputControls<'static> {
+        OutputControls::new([false, false], [false, false], None, None)
+    }
+
+    /// The controls for `wired` (Replay, Screenshot: a service stands
+    /// behind it) and `pending` (its save runs), with the last save's
+    /// `note` and `follow_up`.
+    pub fn new(
+        wired: [bool; 2],
+        pending: [bool; 2],
+        note: Option<SharedString>,
+        follow_up: Option<&'a RecordFollowUp>,
+    ) -> Self {
+        let availability = |capture: Capture, wired: bool, pending: bool| {
+            if !wired {
+                Availability::blocked(capture.unwired())
+            } else if pending {
+                Availability::blocked(capture.saving())
+            } else {
+                Availability::ready()
+            }
+        };
+        let idle = match wired {
+            [false, false] => IDLE_STATUS,
+            [true, false] => IDLE_REPLAY,
+            [false, true] => IDLE_SCREENSHOT,
+            [true, true] => IDLE_OUTPUTS,
+        };
+        Self {
+            replay: availability(Capture::Replay, wired[0], pending[0]),
+            screenshot: availability(Capture::Screenshot, wired[1], pending[1]),
+            note,
+            follow_up,
+            idle,
+            saving: pending[0] || pending[1],
+        }
+    }
+
+    /// `capture`'s availability.
+    pub fn availability(&self, capture: Capture) -> &Availability {
+        match capture {
+            Capture::Replay => &self.replay,
+            Capture::Screenshot => &self.screenshot,
+        }
+    }
+
+    /// What the status line says over `capture`: why it is disabled, or
+    /// what a press does.
+    pub fn hint(&self, capture: Capture) -> SharedString {
+        self.availability(capture)
+            .reason
+            .clone()
+            .unwrap_or_else(|| capture.ready().into())
+    }
+}
 
 /// The last component of `path`: the user sees the file's name, never the
 /// folder it is in.
@@ -543,6 +705,8 @@ pub enum Hint {
     Screenshot,
     /// The compact resource readout.
     Readout,
+    /// The recordings library's toggle.
+    Library,
     /// The chat toggle.
     Chat,
 }
@@ -565,22 +729,29 @@ pub struct StatusLine<'a> {
     pub follow_up: Option<&'a RecordFollowUp>,
     /// The virtual camera control as it stands.
     pub camera: &'a VirtualCameraControl,
+    /// Replay and Screenshot as they stand, with the last save's note.
+    pub outputs: &'a OutputControls<'a>,
 }
 
 impl StatusLine<'_> {
     /// The text of the status line. With nothing hovered: the last camera
-    /// error, else what the view found about the last recording, else why
-    /// the last Go Live failed, else what the recorder has to say, else
-    /// [`IDLE_STATUS`].
+    /// error, else what the last replay or screenshot said, else what the
+    /// view found about the last recording, else why the last Go Live
+    /// failed, else what the recorder has to say, else the outputs' idle
+    /// sentence ([`IDLE_STATUS`] while neither can be used).
     pub fn text(&self) -> SharedString {
+        if let Some(note) = self.note_kept() {
+            return note.clone();
+        }
         let Some(hovered) = self.hovered else {
             return self
                 .camera_error
+                .or(self.outputs.note.as_ref())
                 .or(self.record_note)
                 .or(self.go_live.problem.as_ref())
                 .or(self.record.idle.as_ref())
                 .cloned()
-                .unwrap_or_else(|| IDLE_STATUS.into());
+                .unwrap_or_else(|| self.outputs.idle.into());
         };
         match hovered {
             Hint::GoLive => self.go_live.hint(),
@@ -591,19 +762,39 @@ impl StatusLine<'_> {
                 .as_ref()
                 .map_or_else(|| self.record.hint(), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
-            Hint::Replay => REPLAY_UNWIRED.into(),
-            Hint::Screenshot => SCREENSHOT_UNWIRED.into(),
+            Hint::Replay => self.outputs.hint(Capture::Replay),
+            Hint::Screenshot => self.outputs.hint(Capture::Screenshot),
             Hint::Readout => READOUT_HINT.into(),
+            Hint::Library => LIBRARY_HINT.into(),
             Hint::Chat => CHAT_HINT.into(),
         }
+    }
+
+    /// The last save's note while the pointer rests on Replay or
+    /// Screenshot: a click leaves the pointer there, and the line then
+    /// says where the file went rather than what a press does. Not while
+    /// a save runs (the line says so) nor over a camera error.
+    fn note_kept(&self) -> Option<&SharedString> {
+        let over = matches!(self.hovered, Some(Hint::Replay | Hint::Screenshot));
+        if !over || self.outputs.saving || self.camera_error.is_some() {
+            return None;
+        }
+        self.outputs.note.as_ref()
     }
 
     /// The follow-up the status area shows: it goes with the recorder's
     /// sentence, so it is hidden while the line explains a hovered control
     /// or shows a camera error, and those keep the whole line.
     pub fn shown_follow_up(&self) -> Option<&RecordFollowUp> {
+        if self.note_kept().is_some() {
+            return self.outputs.follow_up;
+        }
         if self.hovered.is_some() || self.camera_error.is_some() {
             return None;
+        }
+        // The last save's note takes the line, with its own follow-up.
+        if self.outputs.note.is_some() {
+            return self.outputs.follow_up;
         }
         self.follow_up
     }
@@ -615,7 +806,7 @@ mod tests {
 
     use openrecord_application::ports::recorder::RecordedFile;
 
-    use super::super::actions::{CHAT, PERFORMANCE, RECORD};
+    use super::super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
     use super::*;
 
     /// Longest fixed text the status line may show, in characters, a proxy
@@ -636,6 +827,10 @@ mod tests {
             format!("Resource use. Click for details ({}).", PERFORMANCE.label)
         );
         assert_eq!(CHAT_HINT, format!("Show or hide chat ({}).", CHAT.label));
+        assert_eq!(
+            LIBRARY_HINT,
+            format!("Show or hide the recordings ({}).", LIBRARY.label)
+        );
     }
 
     fn live_ready(problem: Option<&str>) -> LiveStatus {
@@ -704,6 +899,7 @@ mod tests {
 
     #[test]
     fn a_failed_start_is_said_until_the_next_one() {
+        let unwired = OutputControls::unwired();
         let failed = live_ready(Some("Could not go live: The stream could not start."));
         let control = GoLiveControl::from_status(Some(&failed), None, 2);
         assert_eq!(
@@ -722,6 +918,7 @@ mod tests {
             record_note: None,
             follow_up: None,
             camera: &camera,
+            outputs: &unwired,
         };
         assert_eq!(
             line.text(),
@@ -1019,6 +1216,7 @@ mod tests {
 
     #[test]
     fn the_status_line_names_the_hovered_controls_reason() {
+        let unwired = OutputControls::unwired();
         let go_live = GoLiveControl::from_status(None, None, 1);
         let record = RecordControl::from_status(None, None);
         let camera = VirtualCameraControl::from_status(
@@ -1036,6 +1234,7 @@ mod tests {
             record_note: None,
             follow_up: None,
             camera: &camera,
+            outputs: &unwired,
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
         assert_eq!(line(Some(Hint::GoLive), None).text(), GO_LIVE_CHECKING);
@@ -1063,6 +1262,7 @@ mod tests {
 
     #[test]
     fn the_idle_line_tells_what_the_recorder_does() {
+        let unwired = OutputControls::unwired();
         let go_live = GoLiveControl::from_status(None, None, 0);
         let camera =
             VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
@@ -1075,6 +1275,7 @@ mod tests {
                 record_note: None,
                 follow_up: None,
                 camera: &camera,
+                outputs: &unwired,
             }
             .text()
         };
@@ -1158,7 +1359,49 @@ mod tests {
     }
 
     #[test]
+    fn a_saves_note_stays_under_the_pointer_on_its_control() {
+        let go_live = GoLiveControl::from_status(None, None, 0);
+        let record = RecordControl::from_status(Some(&ready(None, None)), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
+        let saved = RecordFollowUp::ShowSaved(clip());
+        let note: SharedString = "Replay saved as Clip.mp4.".into();
+        let outputs = OutputControls::new(
+            [true, true],
+            [false, false],
+            Some(note.clone()),
+            Some(&saved),
+        );
+        let saving = OutputControls::new(
+            [true, true],
+            [true, false],
+            Some(note.clone()),
+            Some(&saved),
+        );
+        let line = |hovered, outputs| StatusLine {
+            hovered,
+            camera_error: None,
+            go_live: &go_live,
+            record: &record,
+            record_note: None,
+            follow_up: None,
+            camera: &camera,
+            outputs,
+        };
+        for hovered in [None, Some(Hint::Replay), Some(Hint::Screenshot)] {
+            assert_eq!(line(hovered, &outputs).text(), note);
+            assert_eq!(line(hovered, &outputs).shown_follow_up(), Some(&saved));
+        }
+        // Another control explains itself.
+        assert_eq!(line(Some(Hint::Record), &outputs).shown_follow_up(), None);
+        // While a save runs, the line says so.
+        assert_eq!(line(Some(Hint::Replay), &saving).text(), REPLAY_SAVING);
+        assert_eq!(line(Some(Hint::Replay), &saving).shown_follow_up(), None);
+    }
+
+    #[test]
     fn the_follow_up_goes_with_the_recorders_sentence() {
+        let unwired = OutputControls::unwired();
         let go_live = GoLiveControl::from_status(None, None, 0);
         let camera =
             VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
@@ -1174,6 +1417,7 @@ mod tests {
             record_note,
             follow_up: Some(&show),
             camera: &camera,
+            outputs: &unwired,
         };
         assert_eq!(line(None, None, None).text(), "Saved Clip.mp4");
         assert_eq!(line(None, None, None).shown_follow_up(), Some(&show));
@@ -1214,6 +1458,7 @@ mod tests {
             Some(Hint::Replay),
             Some(Hint::Screenshot),
             Some(Hint::Readout),
+            Some(Hint::Library),
             Some(Hint::Chat),
         ];
         let cameras = [
@@ -1257,30 +1502,40 @@ mod tests {
             Some(LiveStatus::Live { destinations: 3 }),
             Some(LiveStatus::Stopping),
         ];
-        for live in &lives {
-            for channels_on in [0, 2] {
-                let go_live = GoLiveControl::from_status(live.as_ref(), None, channels_on);
-                for (record_status, record_pending) in &records {
-                    let record =
-                        RecordControl::from_status(record_status.as_ref(), *record_pending);
-                    for (status, pending) in &cameras {
-                        let camera =
-                            VirtualCameraControl::from_status(status.as_ref(), *pending, true);
-                        for hovered in hints {
-                            let text = StatusLine {
-                                hovered,
-                                camera_error: None,
-                                go_live: &go_live,
-                                record: &record,
-                                record_note: None,
-                                follow_up: None,
-                                camera: &camera,
+        // Every state of Replay and Screenshot: unwired, ready, saving.
+        let mut every_output = Vec::new();
+        for wired in [[false, false], [true, false], [false, true], [true, true]] {
+            for pending in [[false, false], [true, true]] {
+                every_output.push(OutputControls::new(wired, pending, None, None));
+            }
+        }
+        for outputs in &every_output {
+            for live in &lives {
+                for channels_on in [0, 2] {
+                    let go_live = GoLiveControl::from_status(live.as_ref(), None, channels_on);
+                    for (record_status, record_pending) in &records {
+                        let record =
+                            RecordControl::from_status(record_status.as_ref(), *record_pending);
+                        for (status, pending) in &cameras {
+                            let camera =
+                                VirtualCameraControl::from_status(status.as_ref(), *pending, true);
+                            for hovered in hints {
+                                let text = StatusLine {
+                                    hovered,
+                                    camera_error: None,
+                                    go_live: &go_live,
+                                    record: &record,
+                                    record_note: None,
+                                    follow_up: None,
+                                    camera: &camera,
+                                    outputs,
+                                }
+                                .text();
+                                assert!(
+                                    text.chars().count() <= STATUS_BUDGET,
+                                    "{text:?} is longer than {STATUS_BUDGET} characters"
+                                );
                             }
-                            .text();
-                            assert!(
-                                text.chars().count() <= STATUS_BUDGET,
-                                "{text:?} is longer than {STATUS_BUDGET} characters"
-                            );
                         }
                     }
                 }

@@ -1,16 +1,19 @@
 //! Transport bar along the bottom of the Production tab (TASK.md 11.6):
 //! the output controls with their icons, the recording timer, a status
 //! line explaining the controls (with "Show in folder" after a
-//! recording), the compact resource readout, the chat toggle and the
-//! layout buttons (ADR-0041).
+//! recording, a replay or a screenshot), the compact resource readout,
+//! the library and chat toggles and the layout buttons (ADR-0041).
 //!
 //! Every control is a Tab stop with the shared focus ring. A press keeps
 //! the focus where it is, as the layout buttons do. The disabled outputs
-//! (Go Live while it cannot start, Replay, Screenshot) say why in a
-//! tooltip, on hover after the delay and at once on keyboard focus, as
-//! well as in the status line; an icon-only control that can be used
-//! shows its name there instead. Go Live starts and ends the stream
-//! (ADR-0072).
+//! (Go Live while it cannot start, Replay and Screenshot without their
+//! service or while they save) say why in a tooltip, on hover after the
+//! delay and at once on keyboard focus, as well as in the status line;
+//! an icon-only control that can be used shows its name there instead.
+//! Go Live starts and ends the stream (ADR-0072); Replay and Screenshot
+//! save their file and the status line names it (see [`super::capture`]).
+//! The Library toggle, in windows wide enough for it, opens the
+//! recordings library in the right rail (see [`super::library`]).
 //! While the stream runs, its time on air follows Go Live, kept through
 //! the channels' reconnections, with a summary of its channels
 //! (connecting, live with the bitrate, reconnecting with the attempt,
@@ -27,11 +30,12 @@ use gpui::{
     SharedString, Stateful, Window,
 };
 
-use super::actions::{CHAT, PERFORMANCE, RECORD};
+use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+use super::capture;
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    Availability, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
-    VirtualCameraControl, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
+    Availability, Capture, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
+    VirtualCameraControl,
 };
 use super::live::OnAir;
 use super::stream_status::LiveSummary;
@@ -42,6 +46,7 @@ use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
 };
+use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
 
@@ -59,6 +64,10 @@ const RETRY_ALL: &str = "Retry the channels that failed";
 /// keeps CPU and RAM, and GPU and video memory stay in the Performance
 /// panel, so every control fits at the minimum window width.
 const COMPACT_BELOW: f32 = 1200.0;
+
+/// From this window width the bar shows the library's toggle; see
+/// [`has_room_for_library`].
+const LIBRARY_FROM: f32 = 1360.0;
 
 /// How readily the time on air gives way, beside the summary's text
 /// (which shrinks at 1): it keeps its width until that text is gone.
@@ -98,6 +107,8 @@ pub(super) struct TransportFocus {
     pub(super) screenshot: FocusHandle,
     pub(super) follow_up: FocusHandle,
     pub(super) readout: FocusHandle,
+    /// The recordings library's toggle.
+    pub(super) library: FocusHandle,
     pub(super) chat: FocusHandle,
 }
 
@@ -115,6 +126,7 @@ impl TransportFocus {
             screenshot: stop(),
             follow_up: stop(),
             readout: stop(),
+            library: stop(),
             chat: stop(),
         }
     }
@@ -135,6 +147,9 @@ pub(super) fn render(
         view.camera.pending,
         view.camera.setup_offered,
     );
+    let outputs = view
+        .capture
+        .controls(capture::wired(cx.try_global::<UiServices>()));
     let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
@@ -143,6 +158,7 @@ pub(super) fn render(
         record_note: view.record.note(),
         follow_up: view.record.follow_up(),
         camera: &camera,
+        outputs: &outputs,
     };
     let status: SharedString = line.text();
     let follow_up = line.shown_follow_up().map(|follow_up| {
@@ -155,26 +171,24 @@ pub(super) fn render(
         Pressed {
             label: go_live.label,
             availability: &go_live.availability,
-            action: go_live.action,
+            action: go_live.action.map(Press::Live),
         },
         &focus.go_live,
         palette,
         window,
         cx,
     );
-    let replay = Availability::blocked(REPLAY_UNWIRED);
     let replay_button = output_button(
         &REPLAY,
-        Pressed::disabled(REPLAY.label, &replay),
+        Pressed::capture(REPLAY.label, Capture::Replay, &outputs.replay),
         &focus.replay,
         palette,
         window,
         cx,
     );
-    let screenshot = Availability::blocked(SCREENSHOT_UNWIRED);
     let screenshot_button = output_button(
         &SCREENSHOT,
-        Pressed::disabled(SCREENSHOT.label, &screenshot),
+        Pressed::capture(SCREENSHOT.label, Capture::Screenshot, &outputs.screenshot),
         &focus.screenshot,
         palette,
         window,
@@ -214,6 +228,10 @@ pub(super) fn render(
         .child(status_line(status, palette))
         .children(follow_up)
         .child(readout_button(view, palette, compact, window, cx))
+        .children(
+            has_room_for_library(window.viewport_size().width)
+                .then(|| library_button(view, palette, window, cx)),
+        )
         .child(chat_button(view, palette, window, cx))
         .child(hairline(palette))
         .child(
@@ -314,6 +332,15 @@ const SCREENSHOT: Output = Output {
     tooltip_key: "screenshot-tip",
 };
 
+/// What a press on an output control does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    /// Go Live starts or ends the stream.
+    Live(LiveAction),
+    /// Replay or Screenshot saves its file.
+    Capture(Capture),
+}
+
 /// What an output control shows now and what a press does.
 #[derive(Clone, Copy)]
 struct Pressed<'a> {
@@ -321,17 +348,20 @@ struct Pressed<'a> {
     label: &'static str,
     /// Why it is disabled, if it is.
     availability: &'a Availability,
-    /// What a press does: only Go Live has an action.
-    action: Option<LiveAction>,
+    /// What a press does; `None` while it is disabled.
+    action: Option<Press>,
 }
 
 impl<'a> Pressed<'a> {
-    /// A control with no action yet.
-    fn disabled(label: &'static str, availability: &'a Availability) -> Self {
+    /// Replay or Screenshot: it saves while `availability` allows it.
+    fn capture(label: &'static str, capture: Capture, availability: &'a Availability) -> Self {
         Self {
             label,
             availability,
-            action: None,
+            action: availability
+                .reason
+                .is_none()
+                .then_some(Press::Capture(capture)),
         }
     }
 }
@@ -369,7 +399,7 @@ fn output_button(
         icon_only_button(output.id, output.glyph, output.kind, disabled, palette)
     } else {
         let glyph = match pressed.action {
-            Some(LiveAction::Stop) => IconName::Stop,
+            Some(Press::Live(LiveAction::Stop)) => IconName::Stop,
             _ => output.glyph,
         };
         labelled(
@@ -385,8 +415,13 @@ fn output_button(
     let element = element.debug_selector(|| output.id.to_owned());
     let element = reachable(element, focus, radius::MD, palette, window);
     let element = match pressed.action {
-        Some(action) => {
-            element.on_click(cx.listener(move |view, _, _, cx| view.run_live(action, cx)))
+        Some(Press::Live(action)) => element.on_click(cx.listener(move |view, _, _, cx| {
+            // The stream's sentence takes the status line back.
+            view.capture.clear();
+            view.run_live(action, cx);
+        })),
+        Some(Press::Capture(capture)) => {
+            element.on_click(cx.listener(move |view, _, _, cx| view.run_capture(capture, cx)))
         }
         None => element,
     };
@@ -667,6 +702,7 @@ fn follow_up_button(
 ) -> Stateful<Div> {
     let id = match follow_up {
         RecordFollowUp::ShowInFolder(_) => "show-in-folder",
+        RecordFollowUp::ShowSaved(_) => "show-saved",
         RecordFollowUp::OpenSettings => "recording-settings",
     };
     let element = ghost_button(id, false, false, palette)
@@ -677,7 +713,10 @@ fn follow_up_button(
         .debug_selector(move || id.to_owned());
     reachable(element, focus, radius::SM, palette, window).on_click(cx.listener(
         |view, _, _, cx| {
-            if let Some(follow_up) = view.record.follow_up().cloned() {
+            // The last save's follow-up while its note is shown, else the
+            // recording's.
+            let shown = view.capture.follow_up().or(view.record.follow_up());
+            if let Some(follow_up) = shown.cloned() {
                 ProductionView::run_follow_up(follow_up, cx);
             }
         },
@@ -758,6 +797,40 @@ fn readout_button(
     )
 }
 
+/// Whether a window `width` wide has room for the library's toggle in
+/// the bar. Narrower windows open the library with its shortcut alone.
+pub(super) fn has_room_for_library(width: Pixels) -> bool {
+    width >= px(LIBRARY_FROM)
+}
+
+/// The recordings library's toggle, a quiet button like Chat's.
+fn library_button(
+    view: &ProductionView,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let open = view.surfaces.is_open(Drawer::Library);
+    let element = ghost_button("library-toggle", open, false, palette)
+        .role(Role::Button)
+        .aria_label("Recordings library")
+        .aria_expanded(open)
+        .aria_keyshortcuts(LIBRARY.aria)
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Library, cx)))
+        .on_hover(
+            cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Library, *hovered, cx)),
+        )
+        .child("Library")
+        .debug_selector(|| "library-toggle".to_owned());
+    reachable(
+        element,
+        &view.transport.library,
+        radius::SM,
+        palette,
+        window,
+    )
+}
+
 fn chat_button(
     view: &ProductionView,
     palette: &Palette,
@@ -783,6 +856,7 @@ fn hairline(palette: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use super::super::controls::REPLAY_UNWIRED;
     use super::*;
 
     #[test]
@@ -798,6 +872,16 @@ mod tests {
         }
         // Go Live shows its label: no tooltip while it can be used.
         assert_eq!(tooltip_text(&GO_LIVE, GO_LIVE.label, &ready), None);
+    }
+
+    #[test]
+    fn a_capture_presses_only_while_it_can_be_used() {
+        let ready = Availability::ready();
+        let pressed = Pressed::capture(REPLAY.label, Capture::Replay, &ready);
+        assert_eq!(pressed.action, Some(Press::Capture(Capture::Replay)));
+        let blocked = Availability::blocked(REPLAY_UNWIRED);
+        let pressed = Pressed::capture(REPLAY.label, Capture::Replay, &blocked);
+        assert_eq!(pressed.action, None);
     }
 
     #[test]

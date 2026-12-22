@@ -209,6 +209,7 @@ mod tests {
         assert!(actions.contains(&"Start recording, or stop it"));
         assert!(actions.contains(&"Turn studio mode on or off"));
         assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
-        assert_eq!(actions.len(), 10);
+        assert!(actions.contains(&"Open or close the recordings library"));
+        assert_eq!(actions.len(), 11);
     }
 }

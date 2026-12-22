@@ -1,0 +1,621 @@
+//! What the recordings library shows and allows, worked out from what the
+//! ports answered. Pure, so every case is unit-tested.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use gpui::SharedString;
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recovery::{display_name, plain_bytes, plain_duration};
+use openrecord_application::services::recording_library::{Library, LibraryEntry, LibraryState};
+
+/// Why the list is empty while the library has no lister.
+pub const UNAVAILABLE: &str = "The recordings library is not available in this build.";
+/// Before the first answer.
+pub const READING: &str = "Reading the recordings folder…";
+/// Nothing names a recordings folder.
+pub const NO_FOLDER: &str = "No recordings folder is set. Choose one in Settings, Recording.";
+/// Why Open folder waits: no folder was listed yet.
+pub const NO_FOLDER_YET: &str = "No recordings folder was listed yet.";
+/// The folder holds no recording.
+pub const EMPTY: &str = "No recordings in this folder yet.";
+/// Why Convert to MP4 is disabled without a remuxer.
+pub const CONVERT_UNAVAILABLE: &str = "Converting recordings is not available in this build.";
+/// Why Delete is disabled without a way to delete files.
+pub const DELETE_UNAVAILABLE: &str = "Deleting recordings is not available in this build.";
+/// Why Delete is disabled on the file being recorded.
+pub const DELETE_RECORDING: &str = "This file is being recorded.";
+/// Why a row's Convert or Delete waits for another step.
+pub const BUSY: &str = "Another file is being converted or deleted.";
+/// What Convert to MP4 does.
+pub const CONVERT_HINT: &str =
+    "Copies the recording into a classic MP4 next to it; the recording stays.";
+/// The question's answer that removes the file.
+pub const DELETE_LABEL: &str = "Delete";
+/// The question's answer that keeps it.
+pub const KEEP_LABEL: &str = "Keep";
+
+/// What the list stands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listing {
+    /// Not read yet.
+    NotRead,
+    /// A read runs; what was listed before stays shown.
+    Reading,
+    /// Read: the rows are the folder's.
+    Read,
+    /// No list: the sentence says why.
+    Problem(SharedString),
+}
+
+/// One recording as the list shows it. Its texts are made once, when the
+/// list is read, so drawing it builds nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The file. For the screen and the ports, never the logs.
+    pub path: PathBuf,
+    /// Its name.
+    pub name: SharedString,
+    /// When, how long, how large, which container.
+    pub details: SharedString,
+    /// Where it stands, when that is not simply finished.
+    pub state: Option<&'static str>,
+    /// Whether Convert to MP4 is offered: a finished fragmented MP4.
+    pub convertible: bool,
+    /// Whether it is being recorded.
+    pub recording: bool,
+}
+
+/// The step that runs on a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Busy {
+    /// Converting this recording.
+    Converting(PathBuf),
+    /// Deleting this file.
+    Deleting(PathBuf),
+}
+
+/// Whether a row's action can be used, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allowed {
+    /// It can be pressed.
+    Yes,
+    /// It is disabled for this reason.
+    No(&'static str),
+}
+
+impl Allowed {
+    /// Why it is disabled, if it is.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Yes => None,
+            Self::No(reason) => Some(reason),
+        }
+    }
+}
+
+/// What the ports can do, as the composition root wired them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Abilities {
+    /// A remuxer that writes classic MP4.
+    pub convert: bool,
+    /// A way to delete files.
+    pub delete: bool,
+}
+
+/// The library's state.
+#[derive(Debug, Clone)]
+pub struct LibraryModel {
+    /// What the list stands on.
+    pub listing: Listing,
+    /// The recordings, newest first.
+    pub rows: Vec<Row>,
+    /// The folder listed, for Open folder.
+    pub folder: Option<PathBuf>,
+    /// What the ports can do.
+    pub abilities: Abilities,
+    /// The step that runs, if any: one at a time.
+    pub busy: Option<Busy>,
+    /// The file the delete question is about.
+    pub question: Option<PathBuf>,
+    /// What the last step said.
+    pub message: Option<SharedString>,
+    /// Counts the reads, so an answer to an older one is dropped.
+    reads: u64,
+}
+
+impl Default for LibraryModel {
+    fn default() -> Self {
+        Self {
+            listing: Listing::NotRead,
+            rows: Vec::new(),
+            folder: None,
+            abilities: Abilities::default(),
+            busy: None,
+            question: None,
+            message: None,
+            reads: 0,
+        }
+    }
+}
+
+/// What a read answered.
+#[derive(Debug, Clone)]
+pub enum ReadAnswer {
+    /// The library of the folder.
+    Listed(Library),
+    /// No list, for this reason.
+    Problem(String),
+    /// No folder to list.
+    NoFolder,
+}
+
+impl LibraryModel {
+    /// Start a read; returns its number.
+    pub fn begin_read(&mut self) -> u64 {
+        self.reads += 1;
+        self.listing = Listing::Reading;
+        self.reads
+    }
+
+    /// The read `read` answered `answer` at `now`, with `abilities`.
+    /// Returns `false` when a newer read was started meanwhile: the answer
+    /// is dropped.
+    pub fn apply_read(
+        &mut self,
+        read: u64,
+        answer: ReadAnswer,
+        abilities: Abilities,
+        now: SystemTime,
+    ) -> bool {
+        if read != self.reads {
+            return false;
+        }
+        self.abilities = abilities;
+        match answer {
+            ReadAnswer::Listed(library) => {
+                self.rows = library
+                    .entries
+                    .iter()
+                    .map(|entry| row(entry, now))
+                    .collect();
+                self.folder = Some(library.folder);
+                self.listing = Listing::Read;
+            }
+            ReadAnswer::NoFolder => {
+                self.rows.clear();
+                self.folder = None;
+                self.listing = Listing::Problem(NO_FOLDER.into());
+            }
+            ReadAnswer::Problem(reason) => {
+                self.rows.clear();
+                self.listing = Listing::Problem(reason.into());
+            }
+        }
+        // A question about a file no longer listed goes.
+        if let Some(asked) = &self.question {
+            if !self.rows.iter().any(|row| &row.path == asked) {
+                self.question = None;
+            }
+        }
+        true
+    }
+
+    /// No lister: the list says so.
+    pub fn unavailable(&mut self) {
+        self.listing = Listing::Problem(UNAVAILABLE.into());
+        self.rows.clear();
+    }
+
+    /// What the list says in place of rows, if anything.
+    pub fn placeholder(&self) -> Option<SharedString> {
+        match &self.listing {
+            Listing::NotRead => Some(READING.into()),
+            Listing::Reading if self.rows.is_empty() => Some(READING.into()),
+            Listing::Problem(reason) => Some(reason.clone()),
+            Listing::Read if self.rows.is_empty() => Some(EMPTY.into()),
+            Listing::Reading | Listing::Read => None,
+        }
+    }
+
+    /// Whether Refresh can be pressed.
+    pub fn can_refresh(&self) -> bool {
+        self.listing != Listing::Reading && !matches!(self.listing, Listing::NotRead)
+    }
+
+    /// Whether Convert to MP4 can be pressed on a row that offers it
+    /// ([`Row::convertible`]).
+    pub fn convert(&self) -> Allowed {
+        if !self.abilities.convert {
+            Allowed::No(CONVERT_UNAVAILABLE)
+        } else if self.busy.is_some() {
+            Allowed::No(BUSY)
+        } else {
+            Allowed::Yes
+        }
+    }
+
+    /// Whether `row`'s Delete can be pressed.
+    pub fn delete(&self, row: &Row) -> Allowed {
+        if !self.abilities.delete {
+            Allowed::No(DELETE_UNAVAILABLE)
+        } else if row.recording {
+            Allowed::No(DELETE_RECORDING)
+        } else if self.busy.is_some() {
+            Allowed::No(BUSY)
+        } else {
+            Allowed::Yes
+        }
+    }
+
+    /// The row of `path`.
+    pub fn row(&self, path: &Path) -> Option<&Row> {
+        self.rows.iter().find(|row| row.path == path)
+    }
+
+    /// Ask whether to delete `path`. Returns `false` when Delete cannot
+    /// be pressed on it.
+    pub fn ask_delete(&mut self, path: &Path) -> bool {
+        let Some(row) = self.row(path) else {
+            return false;
+        };
+        if self.delete(row) != Allowed::Yes {
+            return false;
+        }
+        self.question = Some(path.to_path_buf());
+        true
+    }
+
+    /// Drop the question. Returns the file it was about.
+    pub fn keep(&mut self) -> Option<PathBuf> {
+        self.question.take()
+    }
+
+    /// The question was answered Delete: begin the deletion. Returns the
+    /// file, or `None` when nothing was asked or it can no longer be
+    /// deleted.
+    pub fn confirm_delete(&mut self) -> Option<PathBuf> {
+        let path = self.question.take()?;
+        let row = self.row(&path)?;
+        if self.delete(row) != Allowed::Yes {
+            return None;
+        }
+        self.busy = Some(Busy::Deleting(path.clone()));
+        self.message = None;
+        Some(path)
+    }
+
+    /// Begin converting `path`. Returns `false` when Convert cannot be
+    /// pressed on it.
+    pub fn begin_convert(&mut self, path: &Path) -> bool {
+        let Some(row) = self.row(path) else {
+            return false;
+        };
+        if !row.convertible || self.convert() != Allowed::Yes {
+            return false;
+        }
+        self.busy = Some(Busy::Converting(path.to_path_buf()));
+        self.message = None;
+        true
+    }
+
+    /// The conversion or deletion ended; `message` says how.
+    pub fn finish(&mut self, message: String) {
+        self.busy = None;
+        self.message = Some(message.into());
+    }
+
+    /// Whether `path` is being converted.
+    pub fn is_converting(&self, path: &Path) -> bool {
+        matches!(&self.busy, Some(Busy::Converting(busy)) if busy == path)
+    }
+}
+
+/// The row of `entry`, read at `now`.
+pub fn row(entry: &LibraryEntry, now: SystemTime) -> Row {
+    let mut details = vec![entry
+        .modified
+        .map_or_else(|| "Date unknown".to_owned(), |at| age(at, now))];
+    if let Some(duration) = entry.duration {
+        details.push(plain_duration(duration));
+    }
+    if let Some(bytes) = entry.bytes {
+        details.push(plain_bytes(bytes));
+    }
+    if let Some(container) = entry.container {
+        details.push(container_label(container).to_owned());
+    }
+    Row {
+        path: entry.path.clone(),
+        name: entry.name.clone().into(),
+        details: details.join(" · ").into(),
+        state: state_label(entry.state),
+        convertible: entry.container == Some(Container::FMp4)
+            && entry.state == LibraryState::Complete,
+        recording: entry.state == LibraryState::Recording,
+    }
+}
+
+/// The container as the list names it.
+pub fn container_label(container: Container) -> &'static str {
+    match container {
+        Container::Mp4 => "MP4",
+        Container::FMp4 => "Fragmented MP4",
+        Container::Mkv => "Matroska",
+        Container::WebM => "WebM",
+        Container::Mov => "QuickTime",
+    }
+}
+
+/// Where a file stands, when that is not simply finished.
+fn state_label(state: LibraryState) -> Option<&'static str> {
+    match state {
+        LibraryState::Complete => None,
+        LibraryState::Interrupted => Some("Interrupted: the recovery report can repair it"),
+        LibraryState::Unreadable(_) => Some("Cannot be read"),
+        LibraryState::Recording => Some("Being recorded"),
+        LibraryState::NewerVersion => Some("Written by a newer version"),
+        LibraryState::RepairedCopy => Some("Repaired copy"),
+    }
+}
+
+/// How long ago `at` was, from `now`: minutes and hours on the day, then
+/// days for a week, then the date. The date is the UTC calendar date: the
+/// interface has no time zone of its own yet.
+pub fn age(at: SystemTime, now: SystemTime) -> String {
+    let elapsed = now.duration_since(at).unwrap_or(Duration::ZERO).as_secs();
+    match elapsed {
+        0..60 => "Just now".to_owned(),
+        60..3_600 => format!("{} min ago", elapsed / 60),
+        3_600..86_400 => format!("{} h ago", elapsed / 3_600),
+        86_400..172_800 => "Yesterday".to_owned(),
+        172_800..604_800 => format!("{} days ago", elapsed / 86_400),
+        _ => date(at),
+    }
+}
+
+/// `at`'s UTC calendar date, `2026-12-22`.
+fn date(at: SystemTime) -> String {
+    let days = at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() / 86_400);
+    let (year, month, day) = civil_from_days(i64::try_from(days).unwrap_or(0));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The proleptic Gregorian date of `days` after 1970-01-01 (Howard
+/// Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (
+        year,
+        u32::try_from(month).unwrap_or(1),
+        u32::try_from(day).unwrap_or(1),
+    )
+}
+
+/// The file's name, for messages: never its folder.
+pub fn name_of(path: &Path) -> String {
+    display_name(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: Duration = Duration::from_secs(1_798_000_000);
+
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + NOW
+    }
+
+    fn entry(name: &str, state: LibraryState, container: Container) -> LibraryEntry {
+        LibraryEntry {
+            path: Path::new("Videos").join(name),
+            name: name.to_owned(),
+            container: Some(container),
+            bytes: Some(412_000_000),
+            modified: Some(now() - Duration::from_secs(7_200)),
+            duration: Some(Duration::from_secs(125)),
+            video_tracks: 1,
+            audio_tracks: 1,
+            codecs: vec!["avc1".to_owned(), "Opus".to_owned()],
+            state,
+            copy_of: None,
+        }
+    }
+
+    fn library(entries: Vec<LibraryEntry>) -> Library {
+        Library {
+            folder: PathBuf::from("Videos"),
+            entries,
+            unreadable_folders: 0,
+        }
+    }
+
+    fn read(model: &mut LibraryModel, entries: Vec<LibraryEntry>, abilities: Abilities) {
+        let read = model.begin_read();
+        assert!(model.apply_read(read, ReadAnswer::Listed(library(entries)), abilities, now()));
+    }
+
+    const ALL: Abilities = Abilities {
+        convert: true,
+        delete: true,
+    };
+
+    #[test]
+    fn a_row_says_when_how_long_how_large_and_which_container() {
+        let row = row(
+            &entry("Clip.mp4", LibraryState::Complete, Container::FMp4),
+            now(),
+        );
+        assert_eq!(row.name.as_ref(), "Clip.mp4");
+        assert_eq!(
+            row.details.as_ref(),
+            "2 h ago · 2 min 05 s · 412 MB · Fragmented MP4"
+        );
+        assert_eq!(row.state, None);
+        assert!(row.convertible);
+        assert!(!row.details.contains("Videos"));
+    }
+
+    #[test]
+    fn what_was_not_read_is_left_out_of_the_details() {
+        let mut copy = entry(
+            "Clip.recovered.mp4",
+            LibraryState::RepairedCopy,
+            Container::FMp4,
+        );
+        copy.bytes = None;
+        copy.duration = None;
+        copy.modified = None;
+        copy.container = None;
+        let row = row(&copy, now());
+        assert_eq!(row.details.as_ref(), "Date unknown");
+        assert_eq!(row.state, Some("Repaired copy"));
+        assert!(!row.convertible);
+    }
+
+    #[test]
+    fn ages_read_plainly_then_turn_into_dates() {
+        let ago = |seconds| age(now() - Duration::from_secs(seconds), now());
+        assert_eq!(ago(5), "Just now");
+        assert_eq!(ago(180), "3 min ago");
+        assert_eq!(ago(3 * 3_600), "3 h ago");
+        assert_eq!(ago(30 * 3_600), "Yesterday");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+        assert_eq!(age(now() + Duration::from_secs(60), now()), "Just now");
+        assert_eq!(date(SystemTime::UNIX_EPOCH), "1970-01-01");
+        assert_eq!(
+            date(SystemTime::UNIX_EPOCH + Duration::from_hours(264_384)),
+            "2000-02-29"
+        );
+        assert_eq!(
+            age(
+                SystemTime::UNIX_EPOCH + Duration::from_hours(490_656),
+                now()
+            ),
+            "2025-12-22"
+        );
+    }
+
+    #[test]
+    fn only_finished_fragmented_mp4_is_offered_for_conversion() {
+        for (state, container, offered) in [
+            (LibraryState::Complete, Container::FMp4, true),
+            (LibraryState::Complete, Container::Mp4, false),
+            (LibraryState::Complete, Container::Mkv, false),
+            (LibraryState::Interrupted, Container::FMp4, false),
+            (LibraryState::Recording, Container::FMp4, false),
+        ] {
+            assert_eq!(
+                row(&entry("Clip", state, container), now()).convertible,
+                offered,
+                "{state:?} {container:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn actions_without_their_port_say_why() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Clip.mp4", LibraryState::Complete, Container::FMp4)],
+            Abilities::default(),
+        );
+        let row = model.rows[0].clone();
+        assert_eq!(model.convert(), Allowed::No(CONVERT_UNAVAILABLE));
+        assert_eq!(model.delete(&row), Allowed::No(DELETE_UNAVAILABLE));
+        assert!(!model.ask_delete(&row.path));
+        assert!(!model.begin_convert(&row.path));
+    }
+
+    #[test]
+    fn the_file_being_recorded_cannot_be_deleted() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Live.mp4", LibraryState::Recording, Container::FMp4)],
+            ALL,
+        );
+        let row = model.rows[0].clone();
+        assert_eq!(model.delete(&row), Allowed::No(DELETE_RECORDING));
+        assert!(!model.ask_delete(&row.path));
+    }
+
+    #[test]
+    fn a_delete_asks_first_and_keep_drops_the_question() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Clip.mp4", LibraryState::Complete, Container::FMp4)],
+            ALL,
+        );
+        let path = model.rows[0].path.clone();
+        assert!(model.ask_delete(&path));
+        assert_eq!(model.keep(), Some(path.clone()));
+        assert_eq!(model.confirm_delete(), None, "nothing is asked any more");
+        assert!(model.ask_delete(&path));
+        assert_eq!(model.confirm_delete(), Some(path.clone()));
+        assert_eq!(model.busy, Some(Busy::Deleting(path.clone())));
+        // One step at a time.
+        let row = model.rows[0].clone();
+        assert_eq!(model.delete(&row), Allowed::No(BUSY));
+        assert_eq!(model.convert(), Allowed::No(BUSY));
+        model.finish("Deleted Clip.mp4.".to_owned());
+        assert_eq!(model.busy, None);
+        assert_eq!(model.message.as_deref(), Some("Deleted Clip.mp4."));
+    }
+
+    #[test]
+    fn an_answer_to_an_older_read_is_dropped_and_a_stale_question_goes() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Clip.mp4", LibraryState::Complete, Container::FMp4)],
+            ALL,
+        );
+        let path = model.rows[0].path.clone();
+        assert!(model.ask_delete(&path));
+        let old = model.begin_read();
+        let new = model.begin_read();
+        assert!(!model.apply_read(old, ReadAnswer::NoFolder, ALL, now()));
+        assert_eq!(model.rows.len(), 1);
+        assert!(model.apply_read(new, ReadAnswer::Listed(library(Vec::new())), ALL, now()));
+        assert_eq!(model.question, None);
+        assert_eq!(model.placeholder().as_deref(), Some(EMPTY));
+    }
+
+    #[test]
+    fn the_placeholder_says_why_the_list_is_empty() {
+        let mut model = LibraryModel::default();
+        assert_eq!(model.placeholder().as_deref(), Some(READING));
+        assert!(!model.can_refresh());
+        let read = model.begin_read();
+        model.apply_read(read, ReadAnswer::NoFolder, ALL, now());
+        assert_eq!(model.placeholder().as_deref(), Some(NO_FOLDER));
+        assert!(model.can_refresh());
+        let read = model.begin_read();
+        model.apply_read(
+            read,
+            ReadAnswer::Problem("The recordings could not be listed: denied.".to_owned()),
+            ALL,
+            now(),
+        );
+        assert_eq!(
+            model.placeholder().as_deref(),
+            Some("The recordings could not be listed: denied.")
+        );
+        model.unavailable();
+        assert_eq!(model.placeholder().as_deref(), Some(UNAVAILABLE));
+    }
+}

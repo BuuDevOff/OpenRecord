@@ -1,0 +1,687 @@
+//! The recordings library (`TASK.md` 8.7, ADR-0122): the recordings
+//! folder's files in the right rail's dock, newest first, each with its
+//! name, when it was written, how long it lasts, its size and its
+//! container, and what can be done with it: Show in folder, Convert to
+//! MP4 for a finished fragmented MP4 (a copy next to it; the recording
+//! stays), and Delete after a question that names the file.
+//!
+//! Above the list, Refresh reads the folder again and Open folder opens
+//! it in the system's file manager. The list is read when the dock opens
+//! and after each conversion or deletion; the files being recorded are
+//! listed without being read, and cannot be deleted.
+//!
+//! Every action works only with its port in
+//! [`crate::media::MediaServices`]: without one the button is drawn
+//! disabled and says why, in its tooltip and its accessible description.
+//! Each control is a Tab stop with the focus ring; the question takes the
+//! focus to Keep, and Escape drops it and gives the focus back to the
+//! row's Delete. Every port call runs on the background executor; the
+//! folder opener hands its request to the platform. Nothing here logs a
+//! path.
+
+mod model;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use gpui::{
+    div, prelude::*, App, Context, Div, ElementId, FocusHandle, FontWeight, Role, SharedString,
+    Stateful, Window,
+};
+use openrecord_application::cancellation::{cancellation_pair, Canceller};
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recorder::RecorderStatus;
+use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::remux::RemuxFailure;
+
+use self::model::{
+    name_of, Abilities, Allowed, LibraryModel, ReadAnswer, Row, CONVERT_HINT, DELETE_LABEL,
+    KEEP_LABEL,
+};
+use super::actions::CloseDrawer;
+use crate::components::{focus_ring, ghost_button, tooltip};
+use crate::services::UiServices;
+use crate::theme::{Appearance, Palette};
+use crate::tokens::{font_size, line_height, px, radius, spacing};
+
+/// The Tab stops of one row.
+struct RowStops {
+    show: FocusHandle,
+    convert: FocusHandle,
+    delete: FocusHandle,
+}
+
+impl RowStops {
+    fn new(cx: &App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            show: stop(),
+            convert: stop(),
+            delete: stop(),
+        }
+    }
+}
+
+/// The Tab stops of the library.
+struct Stops {
+    refresh: FocusHandle,
+    open_folder: FocusHandle,
+    /// One set per row, by the row's place in the list.
+    rows: Vec<RowStops>,
+    /// The question's Keep, then Delete.
+    keep: FocusHandle,
+    confirm: FocusHandle,
+}
+
+impl Stops {
+    fn new(cx: &App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            refresh: stop(),
+            open_folder: stop(),
+            rows: Vec::new(),
+            keep: stop(),
+            confirm: stop(),
+        }
+    }
+}
+
+/// The recordings library in the right rail's dock.
+pub struct LibraryView {
+    model: LibraryModel,
+    stops: Stops,
+    /// Stops the conversion that runs.
+    canceller: Option<Canceller>,
+    /// Where the focus goes once the next frame has drawn it: the
+    /// question's Keep is not drawn before it is asked.
+    focus_next: Option<FocusHandle>,
+}
+
+impl std::fmt::Debug for LibraryView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LibraryView")
+            .field("rows", &self.model.rows.len())
+            .field("listing", &self.model.listing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LibraryView {
+    /// An empty library: [`LibraryView::reload`] reads the folder.
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        Self {
+            model: LibraryModel::default(),
+            stops: Stops::new(cx),
+            canceller: None,
+            focus_next: None,
+        }
+    }
+
+    /// Read the recordings folder again on the background executor.
+    pub fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(services) = cx.try_global::<UiServices>() else {
+            self.model.unavailable();
+            cx.notify();
+            return;
+        };
+        let Some(lister) = services.media.library.clone() else {
+            self.model.unavailable();
+            cx.notify();
+            return;
+        };
+        let folders = Arc::clone(&services.recordings_folder);
+        let recorder = Arc::clone(&services.recorder);
+        let outputs = services.media.in_progress.clone();
+        let remux = services.media.remux.clone();
+        let delete = services.media.files.is_some();
+        let read = self.model.begin_read();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (answer, convert) = cx
+                .background_executor()
+                .spawn(async move {
+                    let convert =
+                        remux.is_some_and(|remux| remux.targets().contains(&Container::Mp4));
+                    let answer = match folders.state() {
+                        Err(error) => ReadAnswer::Problem(error.to_string()),
+                        Ok(state) => match state.folder {
+                            None => ReadAnswer::NoFolder,
+                            Some(folder) => {
+                                let mut writing =
+                                    outputs.map_or_else(Vec::new, |o| o.in_progress().files);
+                                if let RecorderStatus::Recording { path, .. }
+                                | RecorderStatus::Stopping { path } = recorder.status()
+                                {
+                                    if !writing.contains(&path) {
+                                        writing.push(path);
+                                    }
+                                }
+                                match lister.list(&folder, &writing) {
+                                    Ok(library) => ReadAnswer::Listed(library),
+                                    Err(error) => ReadAnswer::Problem(error.to_string()),
+                                }
+                            }
+                        },
+                    };
+                    (answer, convert)
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                let abilities = Abilities { convert, delete };
+                if view
+                    .model
+                    .apply_read(read, answer, abilities, SystemTime::now())
+                {
+                    view.sync_stops(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One set of Tab stops per row.
+    fn sync_stops(&mut self, cx: &App) {
+        let rows = self.model.rows.len();
+        self.stops.rows.truncate(rows);
+        while self.stops.rows.len() < rows {
+            self.stops.rows.push(RowStops::new(cx));
+        }
+    }
+
+    /// Open the folder listed.
+    fn open_folder(&self, cx: &App) {
+        let Some(folder) = &self.model.folder else {
+            return;
+        };
+        let opener = Arc::clone(&cx.global::<UiServices>().media.opener);
+        opener.open_folder(folder, cx);
+    }
+
+    /// Show `path` in its folder.
+    fn show(path: &Path, cx: &App) {
+        let opener = Arc::clone(&cx.global::<UiServices>().media.opener);
+        opener.show_file(path, cx);
+    }
+
+    /// Convert `path` to a classic MP4 next to it.
+    fn convert(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
+        let Some(remux) = cx.global::<UiServices>().media.remux.clone() else {
+            return;
+        };
+        if !self.model.begin_convert(&path) {
+            return;
+        }
+        let (canceller, token) = cancellation_pair();
+        self.canceller = Some(canceller);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let message = cx
+                .background_executor()
+                .spawn(async move {
+                    match remux.remux(&path, Container::Mp4, &token) {
+                        Ok(remuxed) => format!("Converted to {}.", name_of(&remuxed.output)),
+                        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
+                            "The conversion was cancelled; nothing was left behind.".to_owned()
+                        }
+                        Err(failure) => {
+                            format!("Could not convert {}: {failure}", name_of(&path))
+                        }
+                    }
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.canceller = None;
+                view.model.finish(message);
+                view.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Stop the conversion that runs.
+    fn cancel_convert(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(canceller) = self.canceller.take() {
+            canceller.cancel();
+            cx.notify();
+        }
+    }
+
+    /// Ask whether to delete `path`; the question takes the focus to Keep.
+    fn ask_delete(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
+        if self.model.ask_delete(path) {
+            self.focus_next = Some(self.stops.keep.clone());
+            cx.notify();
+        }
+    }
+
+    /// Drop the question and give the focus back to its row's Delete.
+    fn keep(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(path) = self.model.keep() else {
+            return;
+        };
+        if let Some(index) = self.model.rows.iter().position(|row| row.path == path) {
+            if let Some(stops) = self.stops.rows.get(index) {
+                stops.delete.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The question was answered Delete: remove the file.
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(files) = cx.global::<UiServices>().media.files.clone() else {
+            return;
+        };
+        let Some(path) = self.model.confirm_delete() else {
+            return;
+        };
+        // The row goes: the focus waits on Refresh.
+        self.stops.refresh.focus(window, cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let message = cx
+                .background_executor()
+                .spawn(async move {
+                    let name = name_of(&path);
+                    match files.delete(&path) {
+                        Ok(()) => format!("Deleted {name}."),
+                        Err(reason) => format!("Could not delete {name}: {reason}"),
+                    }
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.model.finish(message);
+                view.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Escape drops the question; else the dock closes.
+    fn on_close(&mut self, _: &CloseDrawer, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.model.question.is_some() {
+            self.keep(window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+}
+
+/// `element` as a Tab stop tracking `focus`, with the focus ring while
+/// the keyboard moved the focus to it; a press keeps the focus where it
+/// is.
+fn reachable(
+    element: Stateful<Div>,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &Window,
+) -> Stateful<Div> {
+    let element = element.relative().track_focus(focus);
+    if focus.is_focused(window) && window.last_input_was_keyboard() {
+        element.child(focus_ring(radius::SM, 1.0, palette))
+    } else {
+        element
+    }
+}
+
+/// A quiet button of the library: `label`, with `allowed` saying whether
+/// it can be pressed. A disabled one says why in its tooltip and its
+/// accessible description.
+struct Action<'a> {
+    id: ElementId,
+    label: &'static str,
+    /// Its accessible name, when the label alone does not say which file.
+    name: Option<SharedString>,
+    allowed: Allowed,
+    focus: &'a FocusHandle,
+    /// Its tooltip key, once per row.
+    tip: ElementId,
+    /// What it does, for assistive technologies, while it can be used.
+    description: Option<&'static str>,
+}
+
+impl LibraryView {
+    /// Draw `action`, with `press` on a click while it can be used.
+    fn action(
+        action: Action<'_>,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+        press: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + 'static,
+    ) -> Stateful<Div> {
+        let disabled = action.allowed != Allowed::Yes;
+        let element = ghost_button(action.id, false, disabled, palette)
+            .role(Role::Button)
+            .aria_label(action.name.unwrap_or_else(|| action.label.into()))
+            .child(action.label);
+        let element = reachable(element, action.focus, palette, window);
+        if let Some(reason) = action.allowed.reason() {
+            return tooltip(
+                element.aria_description(reason),
+                action.tip,
+                reason,
+                action.focus,
+                palette,
+                window,
+                cx,
+            );
+        }
+        let element = match action.description {
+            Some(description) => element.aria_description(description),
+            None => element,
+        };
+        element.on_click(cx.listener(move |view, _, window, cx| press(view, window, cx)))
+    }
+
+    /// Refresh and Open folder.
+    fn toolbar(&self, palette: &Palette, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
+        let refresh = Self::action(
+            Action {
+                id: "library-refresh".into(),
+                label: "Refresh",
+                name: Some("Refresh the recordings".into()),
+                allowed: if self.model.can_refresh() {
+                    Allowed::Yes
+                } else {
+                    Allowed::No(model::READING)
+                },
+                focus: &self.stops.refresh,
+                tip: "library-refresh-tip".into(),
+                description: Some("Reads the recordings folder again."),
+            },
+            palette,
+            window,
+            cx,
+            |view, _, cx| view.reload(cx),
+        )
+        .debug_selector(|| "library-refresh".to_owned());
+        let open = Self::action(
+            Action {
+                id: "library-open-folder".into(),
+                label: "Open folder",
+                name: Some("Open the recordings folder".into()),
+                allowed: if self.model.folder.is_some() {
+                    Allowed::Yes
+                } else {
+                    Allowed::No(model::NO_FOLDER_YET)
+                },
+                focus: &self.stops.open_folder,
+                tip: "library-open-folder-tip".into(),
+                description: Some("Opens the recordings folder in the file manager."),
+            },
+            palette,
+            window,
+            cx,
+            |view, _, cx| view.open_folder(cx),
+        )
+        .debug_selector(|| "library-open-folder".to_owned());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(refresh)
+            .child(open)
+    }
+
+    /// One recording: its name, its details, where it stands, its
+    /// actions, and the question when it is asked about it.
+    fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let stops = &self.stops.rows[index];
+        let path = row.path.clone();
+        let show = Self::action(
+            Action {
+                id: ElementId::NamedInteger("library-show".into(), index as u64),
+                label: "Show in folder",
+                name: None,
+                allowed: Allowed::Yes,
+                focus: &stops.show,
+                tip: ElementId::NamedInteger("library-show-tip".into(), index as u64),
+                description: Some("Opens the file's folder with the file selected."),
+            },
+            palette,
+            window,
+            cx,
+            move |_, _, cx| Self::show(&path, cx),
+        )
+        .debug_selector(|| format!("library-show-{index}"));
+        let convert = row
+            .convertible
+            .then(|| self.convert_button(index, row, palette, window, cx));
+        let path = row.path.clone();
+        let delete = Self::action(
+            Action {
+                id: ElementId::NamedInteger("library-delete".into(), index as u64),
+                label: DELETE_LABEL,
+                name: None,
+                allowed: self.model.delete(row),
+                focus: &stops.delete,
+                tip: ElementId::NamedInteger("library-delete-tip".into(), index as u64),
+                description: Some("Asks before removing the file from the disk."),
+            },
+            palette,
+            window,
+            cx,
+            move |view, _, cx| view.ask_delete(&path, cx),
+        )
+        .debug_selector(|| format!("library-delete-{index}"));
+        let asked = self.model.question.as_deref() == Some(row.path.as_path());
+        let question = asked.then(|| self.question(row, palette, window, cx));
+        div()
+            .id(ElementId::NamedInteger("library-row".into(), index as u64))
+            .role(Role::Group)
+            .aria_label(row.name.clone())
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .p(px(spacing::S))
+            .rounded(px(radius::SM))
+            .bg(palette.well)
+            .debug_selector(|| format!("library-row-{index}"))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(font_size::LABEL))
+                    .line_height(px(line_height::LABEL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text)
+                    .child(row.name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.text_muted)
+                    .child(row.details.clone()),
+            )
+            .children(row.state.map(|state| {
+                div()
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.text_muted)
+                    .child(state)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(show)
+                    .children(convert)
+                    .child(delete),
+            )
+            .children(question)
+    }
+
+    /// Convert to MP4, or Cancel while `row` is being converted.
+    fn convert_button(
+        &self,
+        index: usize,
+        row: &Row,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let stops = &self.stops.rows[index];
+        if self.model.is_converting(&row.path) {
+            let element = ghost_button(
+                ElementId::NamedInteger("library-cancel".into(), index as u64),
+                false,
+                false,
+                palette,
+            )
+            .role(Role::Button)
+            .aria_label("Cancel the conversion")
+            .child("Cancel")
+            .on_click(cx.listener(|view, _, _, cx| view.cancel_convert(cx)))
+            .debug_selector(|| format!("library-cancel-{index}"));
+            return reachable(element, &stops.convert, palette, window);
+        }
+        let path = row.path.clone();
+        Self::action(
+            Action {
+                id: ElementId::NamedInteger("library-convert".into(), index as u64),
+                label: "Convert to MP4",
+                name: None,
+                allowed: self.model.convert(),
+                focus: &stops.convert,
+                tip: ElementId::NamedInteger("library-convert-tip".into(), index as u64),
+                description: Some(CONVERT_HINT),
+            },
+            palette,
+            window,
+            cx,
+            move |view, _, cx| view.convert(path.clone(), cx),
+        )
+        .debug_selector(|| format!("library-convert-{index}"))
+    }
+
+    /// The question about deleting `row`'s file: it names the file and
+    /// says it cannot be undone. Keep comes first and takes the focus.
+    fn question(
+        &self,
+        row: &Row,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let text: SharedString = format!(
+            "Delete {}? The file is removed from the disk and cannot be restored.",
+            row.name
+        )
+        .into();
+        let keep = reachable(
+            ghost_button("library-keep", false, false, palette)
+                .role(Role::Button)
+                .aria_label(KEEP_LABEL)
+                .child(KEEP_LABEL)
+                .on_click(cx.listener(|view, _, window, cx| view.keep(window, cx))),
+            &self.stops.keep,
+            palette,
+            window,
+        )
+        .debug_selector(|| "library-keep".to_owned());
+        let confirm = reachable(
+            ghost_button("library-confirm-delete", false, false, palette)
+                .role(Role::Button)
+                .aria_label(format!("Delete {}", row.name))
+                .text_color(palette.error_text)
+                .child(DELETE_LABEL)
+                .on_click(cx.listener(|view, _, window, cx| view.confirm_delete(window, cx))),
+            &self.stops.confirm,
+            palette,
+            window,
+        )
+        .debug_selector(|| "library-confirm-delete".to_owned());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .pt(px(spacing::XS))
+            .child(
+                div()
+                    .id("library-question")
+                    .role(Role::Alert)
+                    .aria_label(text.clone())
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.text)
+                    .child(text),
+            )
+            .child(div().flex().gap(px(spacing::XS)).child(keep).child(confirm))
+    }
+}
+
+impl Render for LibraryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(focus) = self.focus_next.take() {
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        let palette = cx.global::<Appearance>().settings.palette();
+        let toolbar = self.toolbar(&palette, window, cx);
+        let message = self.model.message.clone().map(|message| {
+            div()
+                .id("library-message")
+                .role(Role::Status)
+                .aria_label(message.clone())
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(message)
+                .debug_selector(|| "library-message".to_owned())
+        });
+        let rows: Vec<Stateful<Div>> = self
+            .model
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.row(index, row, &palette, window, cx))
+            .collect();
+        let placeholder = self.model.placeholder().map(|text| {
+            div()
+                .id("library-placeholder")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(text)
+                .debug_selector(|| "library-placeholder".to_owned())
+        });
+        div()
+            .id("library")
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S))
+            .on_action(cx.listener(Self::on_close))
+            .child(toolbar)
+            .children(message)
+            .child(
+                div()
+                    .id("library-list")
+                    .role(Role::List)
+                    .aria_label("Recordings")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .children(placeholder)
+                    .children(rows),
+            )
+    }
+}

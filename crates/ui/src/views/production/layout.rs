@@ -246,6 +246,7 @@ fn right_rail(
     match drawer {
         Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
         Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),
+        Some(Drawer::Library) => rail.child(drawers::library(view, palette, cx)),
         None => rail,
     }
 }

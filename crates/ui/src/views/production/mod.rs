@@ -16,6 +16,9 @@ mod actions;
 mod anatomy_tests;
 mod arrange;
 mod camera_setup;
+mod capture;
+#[cfg(test)]
+mod capture_tests;
 mod channels;
 mod controls;
 #[cfg(debug_assertions)]
@@ -25,8 +28,11 @@ pub(super) mod hotkeys;
 #[cfg(test)]
 mod keyboard_flow_tests;
 mod layout;
+mod library;
 mod light;
 mod live;
+#[cfg(test)]
+mod media_fakes;
 mod mixer;
 mod readout;
 mod record;
@@ -58,12 +64,14 @@ use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleMixer,
-    TogglePerformance, TogglePreviewOnly, ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
+    CloseDrawer, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleLibrary,
+    ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
 };
 use self::camera_setup::CameraSetup;
+use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
+use self::library::LibraryView;
 use self::light::PointerLight;
 use self::live::LiveState;
 use self::mixer::MixerPanel;
@@ -180,6 +188,10 @@ pub struct ProductionView {
     record: RecordState,
     /// The Go Live control's stream (ADR-0072).
     live: LiveState,
+    /// Replay and Screenshot (`TASK.md` 8.7).
+    capture: CaptureState,
+    /// The recordings library, in the right rail's dock when open.
+    library: Entity<LibraryView>,
     /// The transport control under the pointer.
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
@@ -228,6 +240,7 @@ impl ProductionView {
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         let mixer = cx.new(MixerPanel::new);
         let studio = cx.new(StudioBar::new);
+        let library = cx.new(LibraryView::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes
@@ -263,6 +276,8 @@ impl ProductionView {
             closed_setup_field: None,
             record: RecordState::default(),
             live: LiveState::default(),
+            capture: CaptureState::default(),
+            library,
             hint: None,
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
@@ -654,6 +669,10 @@ impl ProductionView {
 
     fn toggle_drawer(&mut self, drawer: Drawer, cx: &mut Context<'_, Self>) {
         self.surfaces.toggle(drawer);
+        // The library reads the folder each time it opens.
+        if drawer == Drawer::Library && self.surfaces.is_open(Drawer::Library) {
+            self.library.update(cx, LibraryView::reload);
+        }
         self.request_redraw(cx);
     }
 
@@ -705,6 +724,9 @@ impl Render for ProductionView {
             }))
             .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
                 view.toggle_drawer(Drawer::Performance, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ToggleLibrary, _, cx| {
+                view.toggle_drawer(Drawer::Library, cx);
             }))
             .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
             .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {

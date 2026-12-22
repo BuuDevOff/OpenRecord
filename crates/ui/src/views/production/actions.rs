@@ -20,6 +20,8 @@ actions!(
         ToggleChat,
         /// Open or close the performance panel.
         TogglePerformance,
+        /// Open or close the recordings library (`TASK.md` 8.7).
+        ToggleLibrary,
         /// Collapse or expand the audio mixer.
         ToggleMixer,
         /// Close the open drawer, or leave preview only.
@@ -95,6 +97,8 @@ pub const SWAP: Shortcut = secondary_shift!("x", "X");
 /// Chooses the canvases the next Transition or Swap acts on. K for
 /// canvas: C is the chat.
 pub const CANVAS: Shortcut = secondary_shift!("k", "K");
+/// Opens or closes the recordings library. L for library.
+pub const LIBRARY: Shortcut = secondary_shift!("l", "L");
 /// Closes the open drawer, and leaves preview only.
 pub const CLOSE: Shortcut = Shortcut {
     keys: "escape",
@@ -104,7 +108,7 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 10] = [
+pub const SHORTCUTS: [Shortcut; 11] = [
     CHAT,
     PERFORMANCE,
     MIXER,
@@ -115,10 +119,11 @@ pub const SHORTCUTS: [Shortcut; 10] = [
     TRANSITION,
     SWAP,
     CANVAS,
+    LIBRARY,
 ];
 
-/// The ten bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 10] {
+/// The eleven bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 11] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -131,6 +136,7 @@ pub fn bindings() -> [KeyBinding; 10] {
         KeyBinding::new(TRANSITION.keys, StudioTransition, context),
         KeyBinding::new(SWAP.keys, StudioSwap, context),
         KeyBinding::new(CANVAS.keys, StudioCanvas, context),
+        KeyBinding::new(LIBRARY.keys, ToggleLibrary, context),
     ]
 }
 
@@ -233,5 +239,6 @@ mod tests {
         assert!(TRANSITION.label.ends_with("+Shift+T"));
         assert!(SWAP.label.ends_with("+Shift+X"));
         assert!(CANVAS.label.ends_with("+Shift+K"));
+        assert!(LIBRARY.label.ends_with("+Shift+L"));
     }
 }

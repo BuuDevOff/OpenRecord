@@ -1,0 +1,390 @@
+//! The recordings library in a headless window (ADR-0040): opened by its
+//! shortcut and its button, listed through a fake lister, every action
+//! through a fake port, disabled actions without their port, and the
+//! whole of it from the keyboard.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{Entity, Modifiers, VisualTestContext};
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recorder::Recorder;
+use openrecord_application::services::recording_library::LibraryState;
+
+use super::model::{Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, UNAVAILABLE};
+use super::LibraryView;
+use crate::media::MediaServices;
+use crate::views::production::actions::LIBRARY;
+use crate::views::production::media_fakes::{
+    entry, file, folder, frames, open, press, FakeFiles, FakeLister, FakeOpener, FakeRecorder,
+    FakeRemux, Opened,
+};
+use crate::views::production::surfaces::Drawer;
+use crate::views::production::ProductionView;
+
+/// Two recordings: a finished fragmented MP4, then an older Matroska.
+fn two() -> Arc<FakeLister> {
+    FakeLister::with(vec![
+        entry("Clip.mp4", LibraryState::Complete, Container::FMp4),
+        entry("Older.mkv", LibraryState::Complete, Container::Mkv),
+    ])
+}
+
+struct Ports {
+    lister: Arc<FakeLister>,
+    opener: Arc<FakeOpener>,
+    remux: Arc<FakeRemux>,
+    files: Arc<FakeFiles>,
+}
+
+/// Every port of the library over `lister`.
+fn all(lister: Arc<FakeLister>) -> (MediaServices, Ports) {
+    let opener = Arc::new(FakeOpener::default());
+    let remux = Arc::new(FakeRemux::default());
+    let files = FakeFiles::over(&lister);
+    let media = MediaServices {
+        library: Some(Arc::clone(&lister) as _),
+        remux: Some(Arc::clone(&remux) as _),
+        files: Some(Arc::clone(&files) as _),
+        opener: Arc::clone(&opener) as _,
+        ..MediaServices::none()
+    };
+    (
+        media,
+        Ports {
+            lister,
+            opener,
+            remux,
+            files,
+        },
+    )
+}
+
+fn library(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> Entity<LibraryView> {
+    view.read_with(cx, |view, _| view.library.clone())
+}
+
+fn is_open(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.surfaces.is_open(Drawer::Library))
+}
+
+/// Open the library with its shortcut.
+fn open_library(view: &Entity<ProductionView>, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(LIBRARY.keys);
+    frames(cx, 3);
+    assert!(is_open(view, cx), "the shortcut opens the library");
+}
+
+fn message(library: &Entity<LibraryView>, cx: &mut VisualTestContext) -> Option<String> {
+    library.read_with(cx, |library, _| {
+        library.model.message.as_ref().map(ToString::to_string)
+    })
+}
+
+/// Whether the focus is on the handle `pick` chooses.
+fn focused(
+    library: &Entity<LibraryView>,
+    cx: &mut VisualTestContext,
+    pick: impl Fn(&LibraryView) -> &gpui::FocusHandle,
+) -> bool {
+    cx.update(|window, cx| library.read_with(cx, |library, _| pick(library).is_focused(window)))
+}
+
+fn focus(
+    library: &Entity<LibraryView>,
+    cx: &mut VisualTestContext,
+    pick: impl Fn(&LibraryView) -> &gpui::FocusHandle,
+) {
+    cx.update(|window, cx| {
+        let handle = library.read_with(cx, |library, _| pick(library).clone());
+        handle.focus(window, cx);
+    });
+    frames(cx, 1);
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    frames(cx, 2);
+}
+
+#[test]
+fn the_shortcut_opens_the_list_and_escape_closes_it() {
+    let recorder = FakeRecorder::recording(file("Now.mp4"));
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, Some(recorder as Arc<dyn Recorder>));
+    assert!(
+        ports.lister.lists().is_empty(),
+        "nothing is read while closed"
+    );
+    open_library(&view, &mut cx);
+    assert!(cx.debug_bounds("library-drawer").is_some());
+    // The folder is listed once, with the file being recorded.
+    assert_eq!(
+        ports.lister.lists(),
+        vec![(folder(), vec![file("Now.mp4")])]
+    );
+    let library = library(&view, &mut cx);
+    let rows = library.read_with(&cx, |library, _| library.model.rows.clone());
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name.as_ref(), "Clip.mp4");
+    assert_eq!(
+        rows[0].details.as_ref(),
+        "2 h ago · 2 min 05 s · 412 MB · Fragmented MP4"
+    );
+    assert_eq!(
+        rows[1].details.as_ref(),
+        "2 h ago · 2 min 05 s · 412 MB · Matroska"
+    );
+    assert!(cx.debug_bounds("library-row-0").is_some());
+    assert!(cx.debug_bounds("library-row-1").is_some());
+    // Convert is offered for the fragmented MP4 only.
+    assert!(cx.debug_bounds("library-convert-0").is_some());
+    assert!(cx.debug_bounds("library-convert-1").is_none());
+
+    cx.simulate_keystrokes("escape");
+    frames(&mut cx, 2);
+    assert!(!is_open(&view, &mut cx), "Escape closes the library");
+    // The shortcut opens it again and reads the folder anew.
+    open_library(&view, &mut cx);
+    assert_eq!(ports.lister.lists().len(), 2);
+}
+
+#[test]
+fn the_bar_button_opens_and_closes_the_library() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    click(&mut cx, "library-toggle");
+    assert!(is_open(&view, &mut cx));
+    assert_eq!(ports.lister.lists().len(), 1);
+    click(&mut cx, "library-toggle");
+    assert!(!is_open(&view, &mut cx));
+}
+
+#[test]
+fn without_a_lister_the_library_says_why_and_opens_nothing() {
+    let opener = Arc::new(FakeOpener::default());
+    let media = MediaServices {
+        opener: Arc::clone(&opener) as _,
+        ..MediaServices::none()
+    };
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    let placeholder = library.read_with(&cx, |library, _| library.model.placeholder());
+    assert_eq!(placeholder.as_deref(), Some(UNAVAILABLE));
+    assert!(cx.debug_bounds("library-placeholder").is_some());
+    // Open folder has no folder to open.
+    click(&mut cx, "library-open-folder");
+    assert_eq!(opener.folders(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn open_folder_and_show_in_folder_go_through_the_opener() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-open-folder");
+    assert_eq!(ports.opener.folders(), vec![folder()]);
+    click(&mut cx, "library-show-1");
+    assert_eq!(ports.opener.files(), vec![file("Older.mkv")]);
+}
+
+#[test]
+fn convert_copies_the_recording_and_reads_the_folder_again() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-convert-0");
+    assert_eq!(
+        ports.remux.calls(),
+        vec![(file("Clip.mp4"), Container::Mp4)]
+    );
+    let library = library(&view, &mut cx);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some("Converted to Clip.remuxed.mp4.")
+    );
+    assert_eq!(ports.lister.lists().len(), 2, "read again after the copy");
+    assert!(library.read_with(&cx, |library, _| library.model.busy.is_none()));
+}
+
+#[test]
+fn convert_and_delete_without_their_ports_are_disabled_and_say_why() {
+    let lister = two();
+    let opener = Arc::new(FakeOpener::default());
+    let media = MediaServices {
+        library: Some(Arc::clone(&lister) as _),
+        opener: Arc::clone(&opener) as _,
+        ..MediaServices::none()
+    };
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    let (convert, delete) = library.read_with(&cx, |library, _| {
+        let row = &library.model.rows[0];
+        (library.model.convert(), library.model.delete(row))
+    });
+    assert_eq!(convert, Allowed::No(CONVERT_UNAVAILABLE));
+    assert_eq!(delete, Allowed::No(DELETE_UNAVAILABLE));
+    // Drawn, and a press does nothing.
+    click(&mut cx, "library-convert-0");
+    click(&mut cx, "library-delete-0");
+    assert!(cx.debug_bounds("library-keep").is_none(), "no question");
+    assert_eq!(message(&library, &mut cx), None);
+    // Show in folder still works.
+    click(&mut cx, "library-show-0");
+    assert_eq!(opener.files(), vec![file("Clip.mp4")]);
+}
+
+#[test]
+fn the_file_being_recorded_cannot_be_deleted() {
+    let lister = FakeLister::with(vec![entry(
+        "Now.mp4",
+        LibraryState::Recording,
+        Container::FMp4,
+    )]);
+    let (media, ports) = all(lister);
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-delete-0");
+    assert!(cx.debug_bounds("library-keep").is_none(), "no question");
+    assert_eq!(ports.files.deleted(), Vec::<PathBuf>::new());
+    assert!(
+        cx.debug_bounds("library-convert-0").is_none(),
+        "not finished"
+    );
+}
+
+#[test]
+fn delete_asks_first_and_escape_or_keep_keeps_the_file() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+
+    // From the keyboard: Delete asks, the question takes the focus to Keep.
+    focus(&library, &mut cx, |library| &library.stops.rows[0].delete);
+    press(&mut cx, "enter");
+    assert!(cx.debug_bounds("library-keep").is_some(), "the question");
+    assert!(focused(&library, &mut cx, |library| &library.stops.keep));
+    // Escape drops the question, not the dock, and the focus goes back.
+    press(&mut cx, "escape");
+    assert!(cx.debug_bounds("library-keep").is_none());
+    assert!(is_open(&view, &mut cx));
+    assert!(focused(&library, &mut cx, |library| &library.stops.rows[0].delete));
+    // Keep does the same.
+    press(&mut cx, "enter");
+    press(&mut cx, "enter");
+    assert!(cx.debug_bounds("library-keep").is_none());
+    assert_eq!(ports.files.deleted(), Vec::<PathBuf>::new());
+    assert_eq!(ports.lister.lists().len(), 1, "nothing changed on disk");
+}
+
+#[test]
+fn delete_after_the_question_removes_the_file_and_lists_again() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    focus(&library, &mut cx, |library| &library.stops.rows[0].delete);
+    press(&mut cx, "enter");
+    // Tab from Keep to the question's Delete, then Enter.
+    press(&mut cx, "tab");
+    assert!(focused(&library, &mut cx, |library| &library.stops.confirm));
+    press(&mut cx, "enter");
+    assert_eq!(ports.files.deleted(), vec![file("Clip.mp4")]);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some("Deleted Clip.mp4.")
+    );
+    let names: Vec<String> = library.read_with(&cx, |library, _| {
+        library
+            .model
+            .rows
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect()
+    });
+    assert_eq!(names, vec!["Older.mkv".to_owned()]);
+    // The focus waits on Refresh.
+    assert!(focused(&library, &mut cx, |library| &library.stops.refresh));
+    assert_eq!(
+        library.read_with(&cx, |library, _| library.model.listing.clone()),
+        Listing::Read
+    );
+}
+
+#[test]
+fn tab_walks_every_control_of_the_library_in_order() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    focus(&library, &mut cx, |library| &library.stops.refresh);
+    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 6] = [
+        |library| &library.stops.open_folder,
+        |library| &library.stops.rows[0].show,
+        |library| &library.stops.rows[0].convert,
+        |library| &library.stops.rows[0].delete,
+        |library| &library.stops.rows[1].show,
+        |library| &library.stops.rows[1].delete,
+    ];
+    for (step, pick) in order.into_iter().enumerate() {
+        press(&mut cx, "tab");
+        assert!(focused(&library, &mut cx, pick), "Tab stop {step}");
+    }
+    // Enter on Refresh reads the folder again.
+    focus(&library, &mut cx, |library| &library.stops.refresh);
+    press(&mut cx, "enter");
+    assert_eq!(ports.lister.lists().len(), 2);
+}
+
+#[test]
+fn refresh_reads_the_folder_again() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-refresh");
+    assert_eq!(ports.lister.lists().len(), 2);
+}
+
+#[test]
+fn cancel_stops_the_conversion_and_says_so() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    // The press and the cancel in one turn of the UI thread, before the
+    // background executor runs the copy.
+    library.update(&mut cx, |library, cx| {
+        library.convert(file("Clip.mp4"), cx);
+        assert!(library.model.is_converting(&file("Clip.mp4")));
+        library.cancel_convert(cx);
+    });
+    frames(&mut cx, 2);
+    assert_eq!(ports.remux.calls().len(), 1);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some("The conversion was cancelled; nothing was left behind.")
+    );
+    assert!(library.read_with(&cx, |library, _| library.model.busy.is_none()));
+}
+
+#[test]
+fn cancel_is_offered_while_a_conversion_runs() {
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    // Marked as converting without a copy behind it, to draw the row.
+    library.update(&mut cx, |library, cx| {
+        assert!(library.model.begin_convert(&file("Clip.mp4")));
+        cx.notify();
+    });
+    frames(&mut cx, 2);
+    assert!(cx.debug_bounds("library-cancel-0").is_some());
+    assert!(cx.debug_bounds("library-convert-0").is_none());
+}

@@ -40,6 +40,8 @@ use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
 
+use crate::media::MediaServices;
+
 /// Where a port keeps what it is given, as the composition root wired it.
 /// The pages say it to the user, so it must match the adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +287,10 @@ pub struct UiServices {
     pub system_contrast: Arc<dyn SystemContrast>,
     /// The audio routing and meters of the mixer (ADR-0074).
     pub audio: AudioServices,
+    /// The replay save, the screenshot and the recordings library
+    /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
+    /// controls disabled with the reason.
+    pub media: MediaServices,
 }
 
 impl UiServices {
@@ -336,6 +342,7 @@ impl UiServices {
             system_languages: Arc::new(FixedLanguages::none()),
             system_contrast: Arc::new(FixedContrast::standard()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
+            media: MediaServices::none(),
         }
     }
 

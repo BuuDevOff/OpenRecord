@@ -1,4 +1,5 @@
-//! On-demand drawers of the right rail: chat and performance.
+//! On-demand drawers of the right rail: chat, performance and the
+//! recordings library.
 
 use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString};
 
@@ -34,6 +35,27 @@ pub(super) fn chat(
         )))
         // Under the header, like every other empty panel.
         .child(empty_state("No chat yet", "Not available yet.", palette))
+}
+
+/// Render the recordings library's dock: its header and close button,
+/// then the library itself (`super::library`).
+pub(super) fn library(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
+    glass_panel(palette)
+        .debug_selector(|| "library-drawer".to_owned())
+        .children(view.light.overlay(palette))
+        .flex_1()
+        .min_h(px(0.0))
+        .child(panel_header("Recordings", palette).child(close_button(
+            "library-close",
+            "Close the recordings",
+            palette,
+            cx,
+        )))
+        .child(view.library.clone())
 }
 
 /// Render the performance panel.

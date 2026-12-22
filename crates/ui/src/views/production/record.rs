@@ -176,6 +176,8 @@ impl ProductionView {
         if !self.record.begin(action) {
             return;
         }
+        // The recorder's sentence takes the status line back.
+        self.capture.clear();
         self.request_redraw(cx);
         let recorder = Arc::clone(&cx.global::<UiServices>().recorder);
         cx.spawn(async move |this, cx| {
@@ -206,6 +208,7 @@ impl ProductionView {
     pub(super) fn run_follow_up(follow_up: RecordFollowUp, cx: &mut Context<'_, Self>) {
         match follow_up {
             RecordFollowUp::ShowInFolder(path) => Self::show_in_folder(path, cx),
+            RecordFollowUp::ShowSaved(path) => Self::show_saved(path, cx),
             RecordFollowUp::OpenSettings => cx.emit(ProductionEvent::OpenRecordingSettings),
         }
     }

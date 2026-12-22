@@ -1057,6 +1057,8 @@ fn the_bar_fits_with_a_stream_and_a_recording_running_down_to_the_smallest_windo
         (1_200.0, true),
         (1_279.0, true),
         (1_280.0, false),
+        (1_359.0, false),
+        (1_360.0, false),
         (1_440.0, false),
     ] {
         let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
@@ -1088,6 +1090,13 @@ fn the_bar_fits_with_a_stream_and_a_recording_running_down_to_the_smallest_windo
         assert!(f32::from(menu.right()) <= width, "{width}: {menu:?}");
         let retry = cx.debug_bounds("live-retry");
         assert_eq!(retry.is_none(), without_retry, "{width}: the bar's Retry");
+        // The library's toggle from 1360 px; narrower bars open it with
+        // its shortcut alone.
+        assert_eq!(
+            cx.debug_bounds("library-toggle").is_some(),
+            width >= 1_360.0,
+            "{width}: the library's toggle"
+        );
         if let Some(retry) = retry {
             assert!(summary.right() <= retry.left(), "{summary:?} {retry:?}");
         }

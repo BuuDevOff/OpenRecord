@@ -1,9 +1,9 @@
 //! Which on-demand surfaces of the Production tab are open.
 //!
-//! The right rail holds one dock below the channels: the chat drawer or
-//! the performance panel, never both, so a surface never covers the
-//! program preview. The mixer folds on its own, as part of the workspace
-//! layout (`workspace`, ADR-0041).
+//! The right rail holds one dock below the channels: the chat drawer, the
+//! performance panel or the recordings library, one at a time, so a
+//! surface never covers the program preview. The mixer folds on its own,
+//! as part of the workspace layout (`workspace`, ADR-0041).
 
 /// A surface that opens in the right rail's dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,6 +12,8 @@ pub enum Drawer {
     Chat,
     /// Detailed resource figures.
     Performance,
+    /// The recordings of the recordings folder (`TASK.md` 8.7).
+    Library,
 }
 
 /// The open on-demand surfaces. By default no drawer is open.

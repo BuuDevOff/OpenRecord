@@ -6,8 +6,8 @@
 //! to a row.
 
 use super::actions::{
-    Shortcut, CANVAS, CHAT, CLOSE, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD, STUDIO_MODE, SWAP,
-    TRANSITION,
+    Shortcut, CANVAS, CHAT, CLOSE, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD, STUDIO_MODE,
+    SWAP, TRANSITION,
 };
 use super::scenes::keys::{
     shortcut_label, CANCEL_KEYS, DUPLICATE_KEYS, MENU_KEYS, MOVE_DOWN_KEYS, MOVE_UP_KEYS,
@@ -75,6 +75,7 @@ pub fn groups() -> [HotkeyGroup; 3] {
                     CANVAS,
                     "Choose the canvases a Transition acts on: both, PC or Mobile",
                 ),
+                written(LIBRARY, "Open or close the recordings library"),
             ],
         },
         HotkeyGroup {
