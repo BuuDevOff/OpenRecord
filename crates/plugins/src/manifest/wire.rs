@@ -59,7 +59,7 @@ pub(crate) const fn capability_key(capability: Capability) -> &'static str {
 }
 
 /// Every capability written as a string, for reading.
-pub(super) const NAMED_CAPABILITIES: [Capability; 11] = [
+pub(super) const NAMED_CAPABILITIES: [Capability; 12] = [
     Capability::ReadScenes,
     Capability::SwitchScenes,
     Capability::ReadOutputState,

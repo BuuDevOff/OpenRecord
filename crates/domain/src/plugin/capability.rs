@@ -120,7 +120,7 @@ impl Capability {
 mod tests {
     use super::*;
 
-    const ALL: [Capability; 12] = [
+    const ALL: [Capability; 13] = [
         Capability::ReadScenes,
         Capability::SwitchScenes,
         Capability::ReadOutputState,
