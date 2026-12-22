@@ -51,6 +51,19 @@
 //! would upload ([`upload::estimate`]) and compares it with the upload
 //! the user entered or a meter measured ([`upload::check`]).
 //!
+//! # Platform terms and titles (ADR-0190)
+//!
+//! Before anything starts, the platforms of every enabled channel are
+//! checked against what their terms say about streaming elsewhere at the
+//! same time ([`simultaneous::check`]): a platform that must be streamed
+//! to alone refuses a start with any other channel, through a relay too,
+//! with a sentence naming it. The catalog documents no such term yet, so
+//! the shipped policy refuses nothing ([`simultaneous_streams`]). Then,
+//! with a [`MetadataPublisher`] ([`LiveService::with_metadata`]), the
+//! titles and categories of the enabled channels are set on their
+//! platforms; a failure is kept for the UI
+//! ([`LiveService::metadata_outcomes`]) and never stops the stream.
+//!
 //! [`ProgramAudio::routed`]: crate::services::program_output::ProgramAudio::routed
 //!
 //! [`LinkStatus::Failed`]: crate::ports::streaming::LinkStatus::Failed
@@ -62,6 +75,7 @@ pub mod upload;
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
+use openrecord_domain::stream::simultaneous::{self, simultaneous_streams, SimultaneousStreams};
 use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
 
@@ -72,7 +86,8 @@ use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::destinations::{
-    DestinationError, DestinationService, PublishTarget, ResolvedTarget, StreamProfiles,
+    DestinationError, DestinationService, MetadataOutcome, MetadataPublisher, PublishTarget,
+    ResolvedTarget, StreamProfiles,
 };
 use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth};
 use crate::services::streaming::{RetryError, StreamingError, StreamingService};
@@ -158,12 +173,18 @@ struct Started {
     relayed: bool,
 }
 
+/// What a platform's terms say about streaming elsewhere at once.
+pub type SimultaneousPolicy = fn(&PlatformId) -> SimultaneousStreams;
+
 /// The Go Live control's use case; see the module documentation.
 pub struct LiveService {
     outputs: Arc<ProgramOutputs>,
     streaming: Arc<StreamingService>,
     destinations: Arc<DestinationService>,
     upload: Option<Arc<UploadService>>,
+    simultaneous: SimultaneousPolicy,
+    metadata: Option<Arc<MetadataPublisher>>,
+    metadata_outcomes: Mutex<Vec<MetadataOutcome>>,
     setup: OnceLock<Result<String, String>>,
     state: Mutex<State>,
 }
@@ -191,6 +212,9 @@ impl LiveService {
             streaming,
             destinations,
             upload: None,
+            simultaneous: simultaneous_streams,
+            metadata: None,
+            metadata_outcomes: Mutex::default(),
             setup: OnceLock::new(),
             state: Mutex::new(State::Idle { problem: None }),
         }
@@ -202,6 +226,71 @@ impl LiveService {
     pub fn with_upload(mut self, upload: Arc<UploadService>) -> Self {
         self.upload = Some(upload);
         self
+    }
+
+    /// Check the platforms' terms on streaming elsewhere at the same time
+    /// with `policy` instead of [`simultaneous_streams`] (ADR-0190).
+    #[must_use]
+    pub fn with_simultaneous_policy(mut self, policy: SimultaneousPolicy) -> Self {
+        self.simultaneous = policy;
+        self
+    }
+
+    /// Set the titles and categories of the enabled channels through
+    /// `publisher` at every start (ADR-0190).
+    #[must_use]
+    pub fn with_metadata(mut self, publisher: Arc<MetadataPublisher>) -> Self {
+        self.metadata = Some(publisher);
+        self
+    }
+
+    /// What setting each enabled channel's title came to at the last
+    /// start, in the user's order; empty before the first start, without
+    /// a publisher, or when no channel has a title.
+    #[must_use]
+    pub fn metadata_outcomes(&self) -> Vec<MetadataOutcome> {
+        self.metadata_outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Refuse a start that the terms of one of `enabled`'s platforms
+    /// forbid (ADR-0190).
+    fn check_terms(&self, enabled: &[Destination]) -> Result<(), LiveError> {
+        let platforms: Vec<PlatformId> = enabled
+            .iter()
+            .map(|destination| destination.platform.clone())
+            .collect();
+        match simultaneous::check(&platforms, self.simultaneous) {
+            Ok(unchecked) => {
+                if !unchecked.is_empty() {
+                    let unchecked: Vec<&str> = unchecked.iter().map(PlatformId::as_str).collect();
+                    info!(
+                        platforms = ?unchecked,
+                        "these platforms' terms on streaming elsewhere at the same time are not in the catalog"
+                    );
+                }
+                Ok(())
+            }
+            Err(refusal) => Err(LiveError::Failed(refusal.to_string())),
+        }
+    }
+
+    /// Set the enabled channels' titles, when a publisher is installed,
+    /// and keep what each came to.
+    fn publish_metadata(&self) {
+        let Some(publisher) = &self.metadata else {
+            return;
+        };
+        let outcomes = publisher.publish_enabled().unwrap_or_else(|error| {
+            warn!(%error, "the stream titles could not be read");
+            Vec::new()
+        });
+        *self
+            .metadata_outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = outcomes;
     }
 
     fn setup(&self) -> &Result<String, String> {
@@ -266,6 +355,14 @@ impl LiveService {
     }
 
     fn go_live(&self) -> Result<Started, LiveError> {
+        self.metadata_outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        // Every enabled channel, resolved or not: one that fails to
+        // resolve now may be retried into the stream later.
+        self.check_terms(&self.enabled()?)?;
+        self.publish_metadata();
         if let Some(relay) = self.relay()? {
             return self.go_live_relayed(relay);
         }
@@ -564,6 +661,8 @@ impl GoLive for LiveService {
     }
 }
 
+#[cfg(test)]
+mod terms_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
