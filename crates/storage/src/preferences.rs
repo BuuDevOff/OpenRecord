@@ -236,8 +236,9 @@
 //! (`CanvasSet::from_stored`: a size, rate, color or shape outside the
 //! limits, a name or identifier twice, no canvas enabled, more than four,
 //! an unknown mode or color name), an unknown audio routing mode, an
-//! unknown recording container (`"fragmented_mp4"`, `"matroska"` or
-//! `"webm"`), a replay buffer outside its bounds
+//! unknown recording container (`"fragmented_mp4"`, `"classic_mp4"`,
+//! `"mov"`, `"matroska"` or `"webm"`; a build older than the first two
+//! sets such a file aside), a replay buffer outside its bounds
 //! (`ReplayPreferences::is_valid`: 1 to 1200 seconds, 1 to 4096 MiB) or
 //! an automatic remux to anything but `"classic_mp4"`, or display
 //! settings with a scale that is not one of `UI_SCALE_STEPS` or an
