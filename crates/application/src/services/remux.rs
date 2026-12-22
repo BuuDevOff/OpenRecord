@@ -15,7 +15,12 @@
 //! [`AutoRemux`] is the optional automatic remux: off by default, or one
 //! container every finished recording is copied to.
 //!
+//! [`stems`] is the stem export use case, which checks free space the
+//! same way.
+//!
 //! Blocking: call it from a background thread. Logs never carry a path.
+
+pub mod stems;
 
 use std::path::Path;
 use std::sync::Arc;

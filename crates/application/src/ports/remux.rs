@@ -9,7 +9,12 @@
 //! [`RemuxService`](crate::services::remux::RemuxService), checks free
 //! space between [`Remuxer::plan`] and [`Remuxer::remux`].
 //!
+//! [`stems`] exports a recording's audio tracks as WAV files, the other
+//! kind of file the library makes from a recording.
+//!
 //! Paths reach the UI, never the logs.
+
+pub mod stems;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
