@@ -1809,6 +1809,8 @@ pub struct ProgramOutputs {
     last_health: Mutex<Option<StreamHealth>>,
     /// How long a recording's muxer may hold a stream back.
     recording_stall: Duration,
+    /// Where the report of each pipeline stopped goes (ADR-0267).
+    stopped: StoppedPipelines,
 }
 
 impl fmt::Debug for ProgramOutputs {
@@ -1828,6 +1830,7 @@ impl ProgramOutputs {
             outputs: Mutex::new(Outputs::default()),
             last_health: Mutex::new(None),
             recording_stall: RECORDING_STALL_LIMIT,
+            stopped: StoppedPipelines::default(),
         }
     }
 
@@ -2038,7 +2041,7 @@ impl ProgramOutputs {
         {
             if let Some(ended) = outputs.pipeline.take() {
                 warn!("the program pipeline had ended on its own; starting it again");
-                let report = ended.stop();
+                let report = self.stopped.stop(ended);
                 // A recording still attached was cut short there: its
                 // stop reports how.
                 if let Some(recording) = outputs.recording.as_mut() {
@@ -2062,13 +2065,14 @@ impl ProgramOutputs {
     }
 
     /// Stop the pipeline when no output is left on it.
-    fn stop_idle_pipeline(outputs: &mut Outputs) -> Option<PipelineReport> {
+    fn stop_idle_pipeline(&self, outputs: &mut Outputs) -> Option<PipelineReport> {
         if outputs.recording.is_some() || outputs.stream.is_some() {
             return None;
         }
         outputs.rate = None;
         outputs.lowered = None;
-        outputs.pipeline.take().map(ProgramPipeline::stop)
+        let pipeline = outputs.pipeline.take()?;
+        Some(self.stopped.stop(pipeline))
     }
 
     /// Start recording into `target`, starting the pipeline when no
@@ -2148,7 +2152,7 @@ impl ProgramOutputs {
         self.restore_before_recording(&mut outputs)?;
         let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
-            if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+            if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
                 info!(
                     healthy = report.healthy(),
                     "the pipeline started for it stopped"
@@ -2316,11 +2320,12 @@ impl ProgramOutputs {
             .pipeline
             .as_ref()
             .is_some_and(|pipeline| !pipeline.is_running());
-        let pipeline = if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+        let pipeline = if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
             Some(report)
         } else if ended_on_its_own {
             // A stream is attached to it too; it gets nothing more either.
-            outputs.pipeline.take().map(ProgramPipeline::stop)
+            let pipeline = outputs.pipeline.take();
+            pipeline.map(|pipeline| self.stopped.stop(pipeline))
         } else {
             if let Some(pipeline) = &outputs.pipeline {
                 pipeline.detach_recording();
@@ -2394,7 +2399,7 @@ impl ProgramOutputs {
         }
         let attached = self.attach_stream(&mut outputs, max_kbps, start);
         if attached.is_err() {
-            if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+            if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
                 info!(
                     healthy = report.healthy(),
                     "the pipeline started for it stopped"
@@ -2518,7 +2523,7 @@ impl ProgramOutputs {
             .filter(|pipeline| pipeline.is_running())
             .map(ProgramPipeline::frames_lost_so_far);
         *lock(&self.last_health) = None;
-        if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+        if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
             info!(healthy = report.healthy(), "the program pipeline stopped");
         } else {
             if let Some(pipeline) = &outputs.pipeline {
@@ -2557,6 +2562,10 @@ mod stream_bitrate;
 use stream_bitrate::LoweredStream;
 pub use stream_bitrate::{StreamBitrate, StreamBitrateError};
 
+mod stats_feed;
+pub use stats_feed::PipelineReports;
+use stats_feed::StoppedPipelines;
+
 #[cfg(test)]
 mod chosen_tracks_tests;
 #[cfg(test)]
@@ -2575,6 +2584,8 @@ mod shared_audio_tests;
 mod split_tests;
 #[cfg(test)]
 mod stall_tests;
+#[cfg(test)]
+mod stats_feed_tests;
 #[cfg(test)]
 mod store_hook_tests;
 #[cfg(test)]
