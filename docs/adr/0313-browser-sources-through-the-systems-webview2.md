@@ -143,7 +143,8 @@ keeps them off. A file that cannot be read means off.
   reach the web. The user guide says to give an overlay its own folder.
 - A 1080p page that moves all the time at 60 pictures a second moves half
   a gigabyte a second through the pipe. This is not measured.
-- Settings > Advanced exports no `browser-sources.json` yet.
+- Settings > Advanced exports, imports and resets `browser-sources.json`
+  with the preferences (ADR-0159).
 
 ## Tests
 

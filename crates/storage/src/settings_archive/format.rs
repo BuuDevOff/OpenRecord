@@ -7,7 +7,8 @@
 //! last digit) changes on the way through. `not_included` lists the
 //! secrets left in the credential store; it is for a person reading the
 //! file and is ignored when reading. Version 2 added the files kept with
-//! another kind's (`studio.json`, `audio-buffers.json`, `upload.json`); an
+//! another kind's (`browser-sources.json`, `studio.json`,
+//! `audio-buffers.json`, `upload.json`); an
 //! archive without any is still written as version 1, which older builds
 //! read.
 //!

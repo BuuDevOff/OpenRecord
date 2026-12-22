@@ -9,6 +9,7 @@ use std::sync::Arc;
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryCredentialStore;
 use openrecord_application::ports::audio_routing::AudioRoutingRepository;
+use openrecord_application::ports::browser_page::BrowserSwitchStore;
 use openrecord_application::ports::destinations::{
     CredentialKey, CredentialKind, CredentialStore, DestinationRepository, Secret,
 };
@@ -26,6 +27,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 use super::*;
 use crate::audio_buffers::AUDIO_BUFFERS_FILE;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
+use crate::browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::JsonSceneLibrary;
 use crate::studio_state::STUDIO_STATE_FILE;
@@ -766,8 +768,9 @@ fn a_saved_studio_mode_goes_aside_with_the_scenes_it_names() {
     assert!(studio.exists());
 }
 
-/// Save the files kept with the scene collections, the routing and the
-/// destinations in `dir`, the relay being the one at `relay`.
+/// Save the files kept with the preferences, the scene collections, the
+/// routing and the destinations in `dir`, the relay being the one at
+/// `relay` and browser sources off.
 fn seed_companions(dir: &Path, relay: &str) {
     use openrecord_application::ports::audio::BufferSize;
     use openrecord_application::ports::audio_device_settings::buffer_sizes::{
@@ -778,6 +781,9 @@ fn seed_companions(dir: &Path, relay: &str) {
         RelaySettings, UploadSettings, UploadSettingsStore,
     };
 
+    JsonBrowserSwitch::new(dir.join(BROWSER_SWITCH_FILE))
+        .save(false)
+        .unwrap();
     fs::write(
         dir.join(STUDIO_STATE_FILE),
         STUDIO_FIXTURE.replace("KEY", "collection-000001"),
@@ -814,7 +820,12 @@ const STUDIO_FIXTURE: &str = r#"{
   "mobile": { "program": 3, "preview": null, "transition": { "kind": "cut", "duration_ms": 0 } }
 }"#;
 
-const COMPANION_FILES: [&str; 3] = [STUDIO_STATE_FILE, AUDIO_BUFFERS_FILE, UPLOAD_SETTINGS_FILE];
+const COMPANION_FILES: [&str; 4] = [
+    BROWSER_SWITCH_FILE,
+    STUDIO_STATE_FILE,
+    AUDIO_BUFFERS_FILE,
+    UPLOAD_SETTINGS_FILE,
+];
 const RELAY: &str = "rtmps://relay.example/live";
 
 #[test]
@@ -941,7 +952,7 @@ fn an_imported_relay_never_gets_the_key_of_another() {
 }
 
 #[test]
-fn an_imported_channel_list_without_a_relay_leaves_the_saved_one() {
+fn an_import_that_says_nothing_of_the_relay_or_browser_sources_leaves_them() {
     let rig = Rig::new("archive-relay-stays");
     let to = exported(&rig);
     seed_companions(&rig.config, RELAY);
@@ -954,6 +965,8 @@ fn an_imported_channel_list_without_a_relay_leaves_the_saved_one() {
         fs::read(rig.config.join(UPLOAD_SETTINGS_FILE)).unwrap(),
         upload
     );
+    let switch = JsonBrowserSwitch::new(rig.config.join(BROWSER_SWITCH_FILE));
+    assert!(!switch.load(), "browser sources stay off");
     // The studio mode and the buffer sizes named what the import replaced.
     assert!(!rig.config.join(STUDIO_STATE_FILE).exists());
     assert!(!rig.config.join(AUDIO_BUFFERS_FILE).exists());

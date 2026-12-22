@@ -22,6 +22,7 @@ use super::entries::{is_collection_key, is_companion, is_current_file, path_of, 
 use crate::atomic::{create_private_dir_all, parent_dir};
 use crate::audio_buffers::{JsonBufferSizeStore, AUDIO_BUFFERS_FILE};
 use crate::audio_routing::{AudioRoutingFileError, JsonAudioRoutingRepository};
+use crate::browser_switch::{read_switch, BROWSER_SWITCH_FILE};
 use crate::destinations::{DestinationFileError, JsonDestinationRepository};
 use crate::preferences::{JsonPreferencesStore, PreferencesFileError};
 use crate::scenes::{JsonSceneFiles, JsonSceneRepository, SceneFileError};
@@ -91,6 +92,7 @@ fn companion_reads(name: &str, path: &Path) -> bool {
             JsonStudioStateStore::open(path).is_ok_and(|opened| opened.unread.is_none())
         }
         AUDIO_BUFFERS_FILE => JsonBufferSizeStore::new(path).load().is_ok(),
+        BROWSER_SWITCH_FILE => read_switch(path).is_some(),
         UPLOAD_SETTINGS_FILE => {
             JsonUploadSettingsStore::open(path).is_ok_and(|opened| opened.unread.is_none())
         }

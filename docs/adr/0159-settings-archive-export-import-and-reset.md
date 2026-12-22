@@ -128,13 +128,15 @@ folders.
   also holds `studio.json` with the scene collections, whose scenes it
   names (ADR-0273), `audio-buffers.json` with the audio routing, whose
   inputs it names (ADR-0285), and `upload.json` with the destinations,
-  whose streams its relay forwards (ADR-0179). Each goes where its kind
+  whose streams its relay forwards (ADR-0179), and since ADR-0313
+  `browser-sources.json` with the preferences. Each goes where its kind
   goes, on export, import and reset, without a kind of its own in the
   pages. One this build cannot read is left out of an export without
   costing the settings it is kept with, as the app starts without it; in
   an archive it is refused like any damaged file, and so is one without
   its settings. An imported destination list without `upload.json`
-  leaves the saved one.
+  leaves the saved one, and imported preferences without
+  `browser-sources.json` leave browser sources on or off as they are.
   - The relay's key saved on this computer serves an imported relay only
     when its URL is the one saved here; otherwise it is deleted, or, when
     the store refuses, the imported list gets a new profile, as for the

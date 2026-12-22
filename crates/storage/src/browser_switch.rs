@@ -13,7 +13,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::browser_page::BrowserSwitchStore;
 use serde::{Deserialize, Serialize};
@@ -54,19 +54,21 @@ impl JsonBrowserSwitch {
     }
 }
 
+/// What the file at `path` says; `None` when it cannot be read.
+pub(crate) fn read_switch(path: &Path) -> Option<bool> {
+    if fs::metadata(path).ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    let file: SwitchFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (file.format == FORMAT && file.version == VERSION).then_some(file.on)
+}
+
 impl BrowserSwitchStore for JsonBrowserSwitch {
     fn load(&self) -> bool {
-        let size = match fs::metadata(&self.path) {
-            Ok(found) => found.len(),
-            Err(error) => return error.kind() == io::ErrorKind::NotFound,
-        };
-        if size > MAX_BYTES {
-            return false;
+        match fs::metadata(&self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            _ => read_switch(&self.path).unwrap_or(false),
         }
-        fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<SwitchFile>(&bytes).ok())
-            .is_some_and(|file| file.format == FORMAT && file.version == VERSION && file.on)
     }
 
     fn save(&self, on: bool) -> Result<(), String> {

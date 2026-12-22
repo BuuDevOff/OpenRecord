@@ -35,6 +35,7 @@ use super::PENDING_SETTINGS_FILE;
 use crate::atomic::{
     create_private_dir_all, parent_dir, sibling, sync_dir_best_effort, write_atomic,
 };
+use crate::browser_switch::BROWSER_SWITCH_FILE;
 use crate::claim::{set_aside, unix_seconds};
 use crate::destinations::{read_list, under_new_profile, JsonDestinationRepository};
 use crate::paths::DESTINATIONS_FILE;
@@ -146,7 +147,14 @@ fn import(
             }
             None => true,
         };
-        let companion = *kind != SettingsFile::Destinations || upload.is_some();
+        // What does not name what the import replaces stays when the
+        // archive says nothing of it: the relay, and browser sources the
+        // user turned off.
+        let companion = match kind {
+            SettingsFile::Destinations => upload.is_some(),
+            SettingsFile::Preferences => named(BROWSER_SWITCH_FILE).is_some(),
+            _ => true,
+        };
         copies.extend(move_aside_all(dir, *kind, companion, "import", seconds)?);
         for entry in entries {
             let path = path_of(dir, &entry.name);

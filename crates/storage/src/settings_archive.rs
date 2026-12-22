@@ -6,8 +6,9 @@
 //!
 //! - **What is in an archive**: `preferences.json`, `workspace.json`,
 //!   `scenes.json`, the `scene-collections` folder, `audio-routing.json`
-//!   and `destinations.json`, with the file kept beside the last three when
-//!   there is one (`studio.json`, `audio-buffers.json`, `upload.json`),
+//!   and `destinations.json`, with the file kept beside the first and the
+//!   last three when there is one (`browser-sources.json`, `studio.json`,
+//!   `audio-buffers.json`, `upload.json`),
 //!   each byte for byte. Never a secret: stream
 //!   keys, sign-in tokens and SRT passphrases are in the credential store,
 //!   and `destinations.json` holds none (ADR-0014). Never the plugin trust
