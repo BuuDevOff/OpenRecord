@@ -56,7 +56,7 @@ mod prompt;
 mod tests;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -169,7 +169,7 @@ pub(crate) struct PatchbayView {
     /// The meter loop; dropping it stops the loop.
     metering: Option<Task<()>>,
     /// The level drawn per node, in dBFS.
-    levels: BTreeMap<NodeRef, f32>,
+    levels: meters::LinkLevels,
     notice: Option<String>,
     minimap: bool,
     /// The find, add or rename field, when open.
@@ -216,7 +216,7 @@ impl PatchbayView {
             meters,
             readings: Vec::new(),
             metering: None,
-            levels: BTreeMap::new(),
+            levels: meters::LinkLevels::default(),
             notice: None,
             minimap: true,
             prompt: None,
@@ -356,7 +356,11 @@ impl PatchbayView {
         if !on {
             self.metering = None;
             // Nothing is read any more: nothing is lit.
-            let silent = self.levels.values().all(|l| *l == f32::NEG_INFINITY);
+            let silent = self
+                .levels
+                .shown()
+                .values()
+                .all(|l| *l == f32::NEG_INFINITY);
             self.levels.clear();
             if !silent {
                 cx.notify();
@@ -382,7 +386,7 @@ impl PatchbayView {
     fn meter_tick(&mut self, cx: &mut Context<'_, Self>) {
         self.meters.levels(&mut self.readings);
         let master = self.document.master().map(|bus| bus.id);
-        if meters::update(&mut self.levels, &self.readings, master) {
+        if self.levels.update(&self.readings, master) {
             cx.notify();
         }
     }
@@ -1050,7 +1054,7 @@ impl PatchbayView {
             viewport: self.viewport,
             selection: self.selection.clone(),
             preview,
-            levels: self.levels.clone(),
+            levels: self.levels.shown().clone(),
             minimap: self.minimap,
             palette: cx.global::<Appearance>().settings.palette(),
             stats: Rc::clone(&self.stats),

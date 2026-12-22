@@ -43,10 +43,13 @@ pub(super) struct Rig {
     meters: Arc<FakeLevels>,
 }
 
-/// Meter levels the test sets, as the engine would show them.
+/// Meter levels the test sets, as the engine would show them: each read
+/// counts one more block, as a running engine does, unless frozen.
 #[derive(Debug, Default)]
 struct FakeLevels {
     levels: Mutex<Vec<MeterLevels>>,
+    /// The engine stopped rendering: the block counts stand still.
+    frozen: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLevels {
@@ -74,8 +77,14 @@ impl FakeLevels {
 
 impl AudioMeterLevels for FakeLevels {
     fn levels(&self, out: &mut Vec<MeterLevels>) {
+        let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.frozen.load(std::sync::atomic::Ordering::Relaxed) {
+            for level in levels.iter_mut() {
+                level.blocks += 1;
+            }
+        }
         out.clear();
-        out.extend_from_slice(&self.levels.lock().unwrap_or_else(PoisonError::into_inner));
+        out.extend_from_slice(&levels);
     }
 
     fn clear_clip(&self, _: MeterTarget) -> bool {
@@ -629,6 +638,33 @@ fn links_light_up_from_the_engine_meters() {
     rig.ticks(3);
     assert_eq!(rig.stats().active, 0);
     assert!(!rig.view.read_with(&rig.cx, |v, _| v.is_metering()));
+}
+
+#[gpui::test]
+fn links_go_out_when_the_engine_stops_rendering_by_the_strips_rule() {
+    use std::sync::atomic::Ordering;
+
+    use super::super::meter::STALE_TICKS;
+
+    let mut rig = open(document());
+    let input = rig.routing.draft().inputs[0].id;
+    let source = MeterTarget::Source(SourceKey(input.get()));
+    rig.meters.set(&[(source, -12.0)]);
+    rig.view
+        .update(&mut rig.cx, |v, cx| v.set_metering(true, cx));
+    rig.ticks(3);
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
+    // The engine stops: the block count stands still. The link keeps its
+    // level for the stale rule, then goes out.
+    rig.meters.frozen.store(true, Ordering::Relaxed);
+    rig.ticks(u32::from(STALE_TICKS) - 1);
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
+    rig.ticks(2);
+    assert_eq!(rig.stats().active, 0, "{:?}", rig.stats());
+    // Rendering again: lit at the next tick.
+    rig.meters.frozen.store(false, Ordering::Relaxed);
+    rig.ticks(1);
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
 }
 
 #[gpui::test]

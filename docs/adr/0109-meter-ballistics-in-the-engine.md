@@ -90,6 +90,19 @@ changes a recorded track, the streaming mix or a destination mix.
   block count has not moved for 15 meter ticks (half a second) is no
   longer rendered: its bars drop to the floor and its clip latch still
   shows.
+- **The stale rule is one rule for every view that draws these levels.**
+  `STALE_TICKS` (15) in `crates/ui/src/views/production/mixer/meter.rs`
+  is the only copy of the number, and `Freshness` there applies it: a
+  reading is live until its block count has stood still for
+  `STALE_TICKS` ticks of `METER_PERIOD` (33.3 ms), 0.5 s in all, and
+  live again as soon as the count moves. The mixer strips
+  (`StripMeter`) and the patchbay's link activity
+  (`patchbay/meters.rs`, `LinkLevels`) both use it, so a node the
+  engine stopped rendering neither keeps a strip's bars up nor keeps
+  its links lit at the last level. A view added later that draws these
+  levels uses `Freshness` too. The rule is a reader's: the port
+  (`MeterLevels::blocks`) only says that a count that stops moving means
+  the node is no longer rendered.
 - Pressing a strip's clipping indicator (pointer or keyboard) calls
   `clear_clip` with the strip's target, on the UI thread (a few atomic
   stores), and puts the indicator out at once; the next read shows the
@@ -122,7 +135,12 @@ changes a recorded track, the streaming mix or a destination mix.
   test window, a fake `AudioMeterLevels`): peak, hold and RMS land in
   the strip as given and stay put while the levels do (no fall in the
   UI); a lower level shows at once; frozen block counts drop the bars
-  after 15 ticks; a click and Enter on the indicator each clear the
+  after 15 ticks (`the_stale_rule_is_half_a_second_of_meter_ticks` ties
+  `STALE_TICKS` times `METER_PERIOD` to 0.5 s); the patchbay's links go
+  out after the same 15 ticks of a frozen count and light again when it
+  moves (`patchbay/meters.rs`,
+  `links_go_out_when_the_engine_stops_rendering_by_the_strips_rule`); a
+  click and Enter on the indicator each clear the
   engine latch of exactly that strip's target; a folded mixer reads
   nothing. `tests/tests/ui_mixer_meters.rs` checks that every render of
   moving levels allocates the same.

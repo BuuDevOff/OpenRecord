@@ -15,7 +15,9 @@
 //!   node it no longer renders) draws an empty meter, unlit.
 //! - A meter whose block count has not moved for [`STALE_TICKS`] ticks is
 //!   no longer rendered: its bars drop to the floor, the clip latch still
-//!   shows as the engine holds it.
+//!   shows as the engine holds it. The rule is the same wherever a meter
+//!   is drawn ([`Freshness`]: the strips here, the patchbay's links), and
+//!   ADR-0109 records it.
 //! - Pressing the clipping indicator clears the latch in the engine and
 //!   puts it out at once ([`StripMeter::clear_clip`]); the next reading
 //!   shows the engine's latch again, lit if a block clipped since.
@@ -34,9 +36,36 @@ pub const STEPS: u16 = 240;
 pub const CHANNELS: usize = 2;
 
 /// Meter ticks with the same block count after which a meter is no
-/// longer rendered: half a second at 30 ticks a second, fifty blocks of
-/// 10 ms.
+/// longer rendered: half a second at 30 ticks a second
+/// ([`METER_PERIOD`](super::panel::METER_PERIOD)), fifty blocks of
+/// 10 ms. The one stale rule of every view that draws the engine's
+/// meters (ADR-0109).
 pub const STALE_TICKS: u16 = 15;
+
+/// Whether a meter is still rendered, from its block count at each tick:
+/// it is stale once the count has stood still for [`STALE_TICKS`] ticks,
+/// and live again as soon as it moves. Fixed-size, so keeping one per
+/// meter allocates nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Freshness {
+    /// The block count of the last reading, if there was one.
+    blocks: Option<u64>,
+    /// Ticks since the block count last moved.
+    still: u16,
+}
+
+impl Freshness {
+    /// Take this tick's block count; returns whether the meter is live.
+    pub fn advance(&mut self, blocks: u64) -> bool {
+        if self.blocks == Some(blocks) {
+            self.still = self.still.saturating_add(1);
+        } else {
+            self.still = 0;
+        }
+        self.blocks = Some(blocks);
+        self.still < STALE_TICKS
+    }
+}
 
 /// What is drawn of a meter, quantised to [`STEPS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,10 +106,7 @@ fn steps(db: f32) -> u16 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StripMeter {
     view: MeterView,
-    /// The block count of the last reading, if there was one.
-    blocks: Option<u64>,
-    /// Ticks since the block count last moved.
-    still: u16,
+    freshness: Freshness,
 }
 
 impl StripMeter {
@@ -91,19 +117,14 @@ impl StripMeter {
             *self = Self::default();
             return;
         };
-        if self.blocks == Some(levels.blocks) {
-            self.still = self.still.saturating_add(1);
-        } else {
-            self.still = 0;
-        }
-        self.blocks = Some(levels.blocks);
+        let live = self.freshness.advance(levels.blocks);
         let channels = usize::from(levels.channels).min(CHANNELS);
         let mut view = MeterView {
             channels: u8::try_from(channels.max(1)).unwrap_or(1),
             clipped: levels.clipped(),
             ..MeterView::default()
         };
-        if self.still < STALE_TICKS {
+        if live {
             for channel in 0..channels {
                 let peak = steps(levels.peak_dbfs[channel]);
                 view.level[channel] = peak;
@@ -230,6 +251,24 @@ mod tests {
         moving.blocks = 2;
         meter.advance(Some(&moving));
         assert_eq!(meter.view().level, [steps(-6.0), steps(-6.0)]);
+    }
+
+    #[test]
+    fn the_stale_rule_is_half_a_second_of_meter_ticks() {
+        let stale = super::super::panel::METER_PERIOD * u32::from(STALE_TICKS);
+        assert!(
+            stale
+                .abs_diff(std::time::Duration::from_millis(500))
+                .as_millis()
+                < 1
+        );
+        let mut freshness = Freshness::default();
+        assert!(freshness.advance(7), "a first reading is live");
+        for _ in 1..STALE_TICKS {
+            assert!(freshness.advance(7));
+        }
+        assert!(!freshness.advance(7), "stale after the last live tick");
+        assert!(freshness.advance(8), "live again once the count moves");
     }
 
     #[test]

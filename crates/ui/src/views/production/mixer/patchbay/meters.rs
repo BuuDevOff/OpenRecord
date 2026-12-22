@@ -8,7 +8,11 @@
 //! The level drawn is rounded to [`LEVEL_STEP_DB`] and anything under
 //! the activity floor is silence, so a steady or silent signal redraws
 //! nothing. A processor's meter reads what it passes on, after its own
-//! effects (ADR-0170).
+//! effects (ADR-0170). A meter whose block count stands still is stale
+//! and lights nothing, by the strips' rule
+//! ([`Freshness`], [`STALE_TICKS`](super::super::meter::STALE_TICKS),
+//! ADR-0109): a node the engine stopped rendering does not keep its
+//! links lit at its last level.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +20,8 @@ use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
 use openrecord_application::ports::audio_meters::MeterLevels;
 use openrecord_domain::audio_routing::node_editor::ACTIVITY_FLOOR_DBFS;
 use openrecord_domain::audio_routing::{BusId, InputId, NodeRef};
+
+use super::super::meter::Freshness;
 
 /// Steps of the level drawn, in dB.
 pub(super) const LEVEL_STEP_DB: f32 = 3.0;
@@ -50,40 +56,69 @@ pub(super) fn shown_level(levels: &MeterLevels) -> f32 {
     }
 }
 
-/// Bring `shown` (the level drawn per node) up to `readings`. A node no
-/// longer read falls to silence but keeps its entry, so that a steady
-/// set of meters allocates nothing. Returns whether a level drawn
-/// changed.
-pub(super) fn update(
-    shown: &mut BTreeMap<NodeRef, f32>,
-    readings: &[MeterLevels],
-    master: Option<BusId>,
-) -> bool {
-    let mut changed = false;
-    for (node, level) in shown.iter_mut() {
-        let now = readings
-            .iter()
-            .find(|r| node_of(r.target, master) == Some(*node))
-            .map_or(f32::NEG_INFINITY, shown_level);
-        if now.to_bits() != level.to_bits() {
-            *level = now;
-            changed = true;
-        }
+/// The level drawn per node, with whether each node's meter is still
+/// rendered.
+#[derive(Debug, Clone, Default)]
+pub(super) struct LinkLevels {
+    shown: BTreeMap<NodeRef, f32>,
+    /// Same keys as `shown`.
+    freshness: BTreeMap<NodeRef, Freshness>,
+}
+
+impl LinkLevels {
+    /// The level drawn per node.
+    pub(super) fn shown(&self) -> &BTreeMap<NodeRef, f32> {
+        &self.shown
     }
-    for reading in readings {
-        let Some(node) = node_of(reading.target, master) else {
-            continue;
-        };
-        if shown.contains_key(&node) {
-            continue;
-        }
-        let level = shown_level(reading);
-        if level > f32::NEG_INFINITY {
-            shown.insert(node, level);
-            changed = true;
-        }
+
+    /// Forget every node: nothing is lit.
+    pub(super) fn clear(&mut self) {
+        self.shown.clear();
+        self.freshness.clear();
     }
-    changed
+
+    /// Bring the levels drawn up to `readings`. A node no longer read,
+    /// or whose meter went stale, falls to silence but keeps its entry,
+    /// so that a steady set of meters allocates nothing. Returns whether
+    /// a level drawn changed.
+    pub(super) fn update(&mut self, readings: &[MeterLevels], master: Option<BusId>) -> bool {
+        let mut changed = false;
+        for (node, level) in &mut self.shown {
+            let freshness = self.freshness.entry(*node).or_default();
+            let now = match readings
+                .iter()
+                .find(|r| node_of(r.target, master) == Some(*node))
+            {
+                Some(reading) if freshness.advance(reading.blocks) => shown_level(reading),
+                Some(_) => f32::NEG_INFINITY,
+                None => {
+                    *freshness = Freshness::default();
+                    f32::NEG_INFINITY
+                }
+            };
+            if now.to_bits() != level.to_bits() {
+                *level = now;
+                changed = true;
+            }
+        }
+        for reading in readings {
+            let Some(node) = node_of(reading.target, master) else {
+                continue;
+            };
+            if self.shown.contains_key(&node) {
+                continue;
+            }
+            let mut freshness = Freshness::default();
+            let live = freshness.advance(reading.blocks);
+            let level = shown_level(reading);
+            if live && level > f32::NEG_INFINITY {
+                self.shown.insert(node, level);
+                self.freshness.insert(node, freshness);
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 #[cfg(test)]
@@ -141,10 +176,10 @@ mod tests {
     fn a_sounding_processor_lights_the_links_that_leave_it() {
         let processor = ProcessorId::from_raw(4);
         let node = NodeRef::Processor(processor);
-        let mut shown = BTreeMap::new();
+        let mut shown = LinkLevels::default();
         let readings = [levels(MeterTarget::Processor(processor), &[-12.0, -14.0])];
-        assert!(update(&mut shown, &readings, None));
-        let level = shown.get(&node).copied();
+        assert!(shown.update(&readings, None));
+        let level = shown.shown().get(&node).copied();
         assert_eq!(level, Some(-12.0));
         // Through a unity link.
         assert!(matches!(
@@ -154,9 +189,9 @@ mod tests {
         // A muted link out of it stays idle.
         assert_eq!(link_activity(level, 1.0, true), Activity::Idle);
         // The processor stops: its links fall idle.
-        assert!(update(&mut shown, &[], None));
+        assert!(shown.update(&[], None));
         assert_eq!(
-            link_activity(shown.get(&node).copied(), 1.0, false),
+            link_activity(shown.shown().get(&node).copied(), 1.0, false),
             Activity::Idle
         );
     }
@@ -177,19 +212,52 @@ mod tests {
     fn only_a_change_in_what_is_drawn_counts() {
         let source = MeterTarget::Source(SourceKey(1));
         let input = NodeRef::Input(InputId::from_raw(1));
-        let mut shown = BTreeMap::new();
-        assert!(!update(&mut shown, &[], None));
-        assert!(update(&mut shown, &[levels(source, &[-12.0])], None));
-        assert_eq!(shown.get(&input), Some(&-12.0));
+        let mut shown = LinkLevels::default();
+        assert!(!shown.update(&[], None));
+        assert!(shown.update(&[levels(source, &[-12.0])], None));
+        assert_eq!(shown.shown().get(&input), Some(&-12.0));
         // Within the same step: nothing to redraw.
-        assert!(!update(&mut shown, &[levels(source, &[-11.0])], None));
+        assert!(!shown.update(&[levels(source, &[-11.0])], None));
         // The meter stops: silence, the entry kept.
-        assert!(update(&mut shown, &[], None));
-        assert_eq!(shown.get(&input), Some(&f32::NEG_INFINITY));
-        assert!(!update(&mut shown, &[], None));
+        assert!(shown.update(&[], None));
+        assert_eq!(shown.shown().get(&input), Some(&f32::NEG_INFINITY));
+        assert!(!shown.update(&[], None));
         // A silent meter never seen adds nothing.
         let other = MeterTarget::Source(SourceKey(2));
-        assert!(!update(&mut shown, &[levels(other, &[-90.0])], None));
-        assert_eq!(shown.len(), 1);
+        assert!(!shown.update(&[levels(other, &[-90.0])], None));
+        assert_eq!(shown.shown().len(), 1);
+    }
+
+    #[test]
+    fn a_meter_whose_blocks_stop_lights_nothing_until_they_move_again() {
+        use super::super::super::meter::STALE_TICKS;
+        let source = MeterTarget::Source(SourceKey(1));
+        let input = NodeRef::Input(InputId::from_raw(1));
+        let mut shown = LinkLevels::default();
+        let stuck = [levels(source, &[-12.0])];
+        assert!(shown.update(&stuck, None));
+        for _ in 1..STALE_TICKS {
+            assert!(!shown.update(&stuck, None));
+        }
+        assert_eq!(shown.shown().get(&input), Some(&-12.0));
+        // The count stood still for the whole rule: the links go out.
+        assert!(shown.update(&stuck, None));
+        assert_eq!(shown.shown().get(&input), Some(&f32::NEG_INFINITY));
+        assert!(!shown.update(&stuck, None));
+        // It moves again: lit at once.
+        let mut moving = stuck;
+        moving[0].blocks = 2;
+        assert!(shown.update(&moving, None));
+        assert_eq!(shown.shown().get(&input), Some(&-12.0));
+        // A stale meter never seen lights nothing either.
+        let other = MeterTarget::Source(SourceKey(2));
+        let mut fresh = LinkLevels::default();
+        for _ in 0..=STALE_TICKS {
+            fresh.update(&[levels(other, &[-6.0])], None);
+        }
+        assert_eq!(
+            fresh.shown().get(&NodeRef::Input(InputId::from_raw(2))),
+            Some(&f32::NEG_INFINITY)
+        );
     }
 }
