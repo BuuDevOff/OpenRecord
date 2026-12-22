@@ -33,7 +33,7 @@ real publisher.
 
 | | Component plugin | Process plugin (`media-process`) |
 |---|---|---|
-| For | control-plane work: widget data, chat filters, automation | sources, audio effects, video filters, and control-plane work until components can run |
+| For | control-plane work: widget data, chat filters, automation | sources, audio effects, video filters, and control-plane work that needs more than `notify` and `storage` |
 | Runs as | a WebAssembly component inside Open Record | a separate native process |
 | Boundary | the WIT world `openrecord:plugin@0.1.0` *(built)* | protocol 1 on standard input and output *(built)*, plus shared memory rings for frames and samples (ADR-0064, not built) |
 | Isolation | a sandbox with no ambient authority | a process boundary; **not a sandbox** |
@@ -419,7 +419,8 @@ plugin.
 **Trust boundaries.** The package (untrusted bytes until verified); the
 manifest (signed third-party text); the pipe between host and plugin
 (untrusted messages); the plugin process itself (what the user can read,
-with a lowered token on Windows; not a sandbox); a future component (sandboxed).
+with a lowered token on Windows; not a sandbox); a component
+(third-party code inside Open Record, held by wasmtime's sandbox).
 
 | Threat | Mitigation | State |
 |---|---|---|

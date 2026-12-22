@@ -100,7 +100,8 @@ Limits (`quota.rs`, `supervisor.rs`, `lifecycle.rs`) and what breaking
 each one does:
 
 - **The plugin is stopped** (a fault) when its `welcome` does not come
-  within 5 seconds of `hello`, a `pong` does not come within 2 seconds
+  within 5 seconds of `hello` (30 for a component, which is compiled
+  then), a `pong` does not come within 2 seconds
   of its `ping` (sent every second), it sends more than 200 messages in
   a second, a frame or message breaks the protocol (malformed, too
   large, unexpected, a `pong` for another `seq`), its process exits, or

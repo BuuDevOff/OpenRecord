@@ -15,7 +15,7 @@
   `host.rs`; `LimitHit::CallTime` in
   `crates/application/src/ports/plugin_process.rs`.
 - **Tests:** `component/tests.rs`, `component/pipe.rs`,
-  `tests/component_plugins.rs`,
+  `tests/component_plugins.rs`, `tests/component_world.rs`,
   `apps/desktop/src/plugins_component_tests.rs`.
 - **Supersedes / superseded by:** replaces decision 7 of ADR-0215
   (component plugins refused for want of a runtime).
@@ -86,6 +86,8 @@ kind exists.
 9. **The example is written by hand** in the WebAssembly text format
    (`components/run_counter.wat`) and built by the `wat` crate, a
    dev-dependency: no WebAssembly target or tool is needed here or in CI.
+   `openrecord-plugin-pack` packages a component as it does a program,
+   after the check of decision 5.
 
 ## What it costs
 
@@ -137,8 +139,13 @@ build was not run.
 - Memory used by compiled code and by wasmtime itself is not counted in
   a plugin's limit; the file size bounds it.
 - Compiling cannot be interrupted. Turning off a plugin that is being
-  compiled returns after a quarter of a second, and its thread ends when
-  the compiler does.
+  compiled returns after at most three quarters of a second (half a
+  second for its goodbye, a quarter for its thread), and its thread ends
+  when the compiler does. Compiling has no time limit of its own when a
+  package is checked: code nested on purpose is slow to compile. An
+  unoptimised build took 25 seconds for 20,000 nested `if`, and did not
+  run out of stack. The signature is checked first, so such a package
+  comes from a publisher the user trusts.
 - `scenes`, `outputs` and `chat` are not in the world yet: protocol 1
   has no call for them, for a process either. A component that imports
   one is refused as needing another version of Open Record.
