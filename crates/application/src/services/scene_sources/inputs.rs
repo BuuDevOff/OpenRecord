@@ -618,18 +618,7 @@ impl Input {
                 )))
             }
             SourceKind::VideoFile(video) => {
-                let from_ns = opening
-                    .resume
-                    .filter(|place| {
-                        !video.restart_on_activate && video.file.as_ref() == Some(&place.file)
-                    })
-                    .map_or(0, |place| place.played_ns);
-                State::Video(Box::new(VideoPlayer::open(
-                    video,
-                    opening.now,
-                    from_ns,
-                    opening.videos,
-                )))
+                State::Video(Box::new(VideoPlayer::start(video, opening)))
             }
         };
         input

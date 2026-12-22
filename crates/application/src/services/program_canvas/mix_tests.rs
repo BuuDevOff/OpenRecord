@@ -146,7 +146,7 @@ struct Rig {
 /// with a transition composer, failing when `fails`.
 fn rig(transition: Transition, fails: bool) -> Rig {
     let (scenes, second) = two_scenes();
-    rig_over(Arc::new(scenes), second, transition, fails)
+    rig_over(&Arc::new(scenes), second, transition, fails)
 }
 
 /// An active scene of one colour, then a second of three, returned.
@@ -164,19 +164,19 @@ fn two_scenes() -> (SceneService, SceneId) {
 }
 
 fn rig_over(
-    scenes: Arc<SceneService>,
+    scenes: &Arc<SceneService>,
     second: SceneId,
     transition: Transition,
     fails: bool,
 ) -> Rig {
-    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let studio = Arc::new(StudioService::new(Arc::clone(scenes)));
     studio.set_canvas_transition(CanvasTarget::Both, transition);
     let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
     let clock = Arc::new(Clock::default());
     let calls = Calls::default();
     let made = Arc::clone(&calls);
     let canvas = ProgramCanvas::new(
-        Arc::clone(&scenes),
+        Arc::clone(scenes),
         CanvasPorts {
             capture: None,
             capture_unavailable: "No capture here.".into(),
@@ -408,7 +408,7 @@ fn a_collection_switched_during_a_fade_mixes_no_scene_of_the_new_one() {
     let other = library.create(&scenes.document()).unwrap();
     let collections = SceneCollections::open(library).unwrap().collections;
     let rig = rig_over(
-        Arc::clone(collections.service()),
+        collections.service(),
         second,
         Transition::fade(1_000).unwrap(),
         false,

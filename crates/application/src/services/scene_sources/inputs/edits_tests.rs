@@ -225,7 +225,7 @@ fn the_picture_of_another_display_goes_when_the_new_one_sends_none() {
     let mut rig = Rig::shown();
     rig.edit(display("two", "Second", true));
     rig.poll_until("the new capture", |rig| rig.opened().len() == 2);
-    rig.at(HOLD_LIMIT - JUST_BEFORE);
+    rig.at(HOLD_LIMIT.checked_sub(JUST_BEFORE).unwrap());
     assert!(rig.drawn());
     // Another edit of the same display does not make the old one last.
     rig.edit(display("two", "Second", false));

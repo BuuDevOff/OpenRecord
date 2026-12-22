@@ -37,6 +37,7 @@ use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
 use super::ending::Ending;
+use super::Opening;
 use crate::ports::program::{VideoFilePicture, VideoFileReader, VideoFileStream};
 
 /// Pictures decoded ahead of the one shown.
@@ -126,6 +127,17 @@ pub(super) struct VideoPlayer {
 }
 
 impl VideoPlayer {
+    /// Start `video` as `opening` says: where it was when it does not
+    /// restart and still plays the same file, from its beginning
+    /// otherwise.
+    pub(super) fn start(video: &VideoFile, opening: &Opening<'_>) -> Self {
+        let from_ns = opening
+            .resume
+            .filter(|place| !video.restart_on_activate && video.file.as_ref() == Some(&place.file))
+            .map_or(0, |place| place.played_ns);
+        Self::open(video, opening.now, from_ns, opening.videos)
+    }
+
     /// Start `video` at clock time `now`, from playing time `from_ns`.
     /// Without `reader`, the video says it cannot be played in this build.
     pub(super) fn open(
@@ -195,7 +207,7 @@ impl VideoPlayer {
         }
         Some(Resume {
             file: self.settings.file.clone()?,
-            played_ns: self.into_ns(now),
+            played_ns: self.place_ns(now),
         })
     }
 
@@ -208,7 +220,7 @@ impl VideoPlayer {
     /// How far into its file the video is at clock time `now`, at most to
     /// its end. The loops before this pass do not count: a video that
     /// stopped looping would otherwise be past its end.
-    fn into_ns(&self, now: Timestamp) -> u64 {
+    fn place_ns(&self, now: Timestamp) -> u64 {
         let played = self.played_ns(now);
         let end = self.ending.ended_ns().unwrap_or(u64::MAX);
         played.min(end).saturating_sub(self.started_ns)
@@ -233,7 +245,7 @@ impl VideoPlayer {
         if let Some(end) = left.filter(|_| new.looping) {
             // Its last pictures may still be to come.
             let from_ns = if self.played_ns(now) < end {
-                self.into_ns(now)
+                self.place_ns(now)
             } else {
                 0
             };
