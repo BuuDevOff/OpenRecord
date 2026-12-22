@@ -4,7 +4,9 @@ Status: `TASK.md` section 13, "Document privacy model, data retention and
 vulnerability reporting". Written on 2026-12-22 against `main`; it
 describes the code on that date. Settings > Privacy in the app says the
 same things in short; if the two ever differ, the code decides and both
-are corrected.
+are corrected. One difference is known: the page says scenes are saved
+in `scenes.json`, while the app saves them in `scene-collections/` and
+keeps an older `scenes.json` only as it was.
 
 Related: [`threat-model.md`](threat-model.md),
 [`../../SECURITY.md`](../../SECURITY.md).
@@ -68,10 +70,11 @@ atomically, so a crash leaves the old or the new contents.
 | `scenes.json` | The single scene file of older versions | As above | Left as it was after it is copied into `scene-collections/` once; Open Record does not delete it | Yes, while it exists |
 | `audio-routing.json` | Inputs, buses, tracks, effects, monitoring | Names the user gave to inputs; audio device identifiers and device name hints; executable names of captured applications; paths of audio files | Changed or reset | Yes |
 | `destinations.json` | Destinations: platform, channel name, protocol, server URL, on or off; a profile identifier | Channel names; a server URL, and any key the user pasted into it | Changed or reset | Yes |
-| `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed or reset | Yes |
+| `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed or reset | No |
 | `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
+| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`). The desktop app does not write them yet. | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
 | `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
 
 The settings archive (Settings > Advanced, ADR-0159) copies the files
@@ -117,10 +120,11 @@ user's Videos folder.
 | Replay buffer; chat history and the Instant Delay packet store, which the app does not use yet | Memory only | Open Record closes, or the buffer is emptied |
 | Logs | Standard output only; no log file. A Windows release build has no console, so they are not shown | The terminal that shows them is closed |
 
-Logs never hold a secret. They can hold names the user typed (an audio
-input's name), hardware names (the graphics adapter) and the names of
-settings files, never the settings folder's path (2026-12-22, see the
-threat model, section 5.11).
+Logs are written to hold no secret (the threat model, section 5.2, says
+which tests check it). They can hold names the user typed (an audio
+input's name), hardware names (the graphics adapter) and file names.
+The errors of settings files and recovery name the file, not its folder
+(see the threat model, section 5.11).
 
 ## What never leaves the computer
 
@@ -131,7 +135,7 @@ threat model, section 5.11).
   server and OAuth tokens to their own platform;
 - the camera, microphone, screen and application audio, except inside a
   stream the user started;
-- logs and crash information.
+- logs and crash logs.
 
 ## Removing everything
 

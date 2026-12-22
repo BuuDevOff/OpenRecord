@@ -108,7 +108,7 @@ missing.
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
 | A capture starts without the user knowing, or works around a permission the system denied. | I | Recordings, the program output and the display pictures open their capture through `open_with_consent` and `permission_for` (`crates/application/src/ports/capture/consent.rs`, ADR-0132; callers in `services/recording.rs`, `services/program_output.rs`, `services/display_pictures.rs`): a denied permission opens nothing and is not retried another way. | The program preview's captures do not call `open_with_consent` (ADR-0132 says they should). The system's own check when a capture opens stays the gate for them. |
-| Recording a window the system protects (`WDA_MONITOR`, `WDA_EXCLUDEFROMCAPTURE`, hardware DRM). | I | Open Record records what the capture API delivers (black or nothing) and never works around it; `crates/capture/tests/protected_content_policy.rs` fails the build on any name of a known way around it. The Windows 11 capture border is left on. | None known. |
+| Recording a window the system protects (`WDA_MONITOR`, `WDA_EXCLUDEFROMCAPTURE`, hardware DRM). | I | Open Record records what the capture API delivers (black or nothing) and never works around it; `crates/capture/tests/protected_content_policy.rs` fails the test run on any name of a known way around it. The Windows 11 capture border is left on. | None known. |
 | Window titles and file paths are user content and leak through logs. | I | Capture, image and video errors do not repeat a path or a title (`crates/capture/src/still_image.rs`, `image_folder.rs` module comments); window keys hold the executable and class, never the title (ADR-0140). | Window titles are saved as source labels in the scene files ([`privacy.md`](privacy.md)). |
 | A hostile image, video or stinger file crashes or takes over the process. | T, D, E | Images: the `image` crate with five formats only, size and pixel limits before decoding (`crates/capture/src/still_image.rs`: `MAX_FILE_BYTES`, `MAX_SIDE`, `MAX_PIXELS`). Video files: Media Foundation (`crates/capture/src/video_file.rs`). | Media Foundation decodes in Open Record's process with the system's codecs. Fuzzing of parsers is a separate open item of section 13. |
 
@@ -135,7 +135,7 @@ missing.
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| Another local process steals the authorization code from the redirect. | S, I | PKCE `S256` (`crates/application/src/services/oauth/pkce.rs`): a code is useless without the verifier, which never leaves the process. The listener binds `127.0.0.1` only (`LoopbackRedirectListener`, `crates/updates/src/oauth/listener.rs`), on a port the system picks unless the owner's file fixes one. The `state` is compared in constant time (`constant_time_eq`). | None known. |
+| Another local process steals the authorization code from the redirect. | S, I | PKCE `S256` (`crates/application/src/services/oauth/pkce.rs`): a code is useless without the verifier, which is kept in memory and sent only to the token endpoint, never through the browser. The listener binds `127.0.0.1` only (`LoopbackRedirectListener`, `crates/updates/src/oauth/listener.rs`), on a port the system picks unless the owner's file fixes one. The `state` is compared in constant time (`constant_time_eq`). | None known. |
 | A local process sends a fake callback or holds the connection. | D | A wrong `state` ends the attempt with `StateMismatch`; the request head is capped at 8 KiB and each connection has a 5 s read budget. | A local process can make a sign-in fail. It gains nothing else. |
 | Endpoints in `oauth-providers.json` point to plain HTTP. | I, S | Only `https`, or `http` to a loopback host, is accepted (`endpoint` in `crates/application/src/ports/oauth.rs`); the file is only read, and its errors never repeat a value (`crates/storage/src/oauth_providers.rs`). | The file may hold a client secret; it is the owner's file, written by hand, outside the settings archive. |
 
@@ -149,6 +149,9 @@ screen permission; be listed in this document with its process rights.
 Until then there is nothing to mitigate.
 
 ### 5.6 Chat, not yet in the app
+
+ADR-0214, cited below, was still being written on another branch on
+2026-12-22; the domain code it describes is merged.
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
@@ -178,7 +181,7 @@ What the code does today:
 | A network attacker serves a different installer. | T | HTTPS only for both requests, verified with the system's trust store (`crates/updates/src/http.rs`). The installer's SHA-256 must match the line of the same release's `SHA256SUMS.txt`; a mismatch deletes the file and starts nothing (`crates/updates/src/installer.rs`, tests `an_installer_that_does_not_match_its_checksum_is_deleted_and_not_started`). File names that could leave the download folder are refused (`is_plain_file_name`). | Anyone who can publish a release on the repository can ship an update: nothing is signed (ADR-0035, ADR-0036). Code signing and a signature check are `TASK.md` section 14. |
 | The checked installer is swapped before it starts. | T, E | The installer is written to the user's own temporary folder. | It is not checked again just before it starts. Only a process of the same user can write there, so this gives that process nothing it did not have, unless the installer is then elevated (next row). |
 | The elevated camera setup step runs or installs code chosen by a same-user process. | E | The step is Open Record's own executable relaunched with `runas` and one of two fixed command lines; it takes the camera DLL only from next to the running executable, checks it is a PE file for the right machine with the two expected exports, and installs the bytes it checked (ADR-0033, `crates/virtual-camera/src/setup`). It refuses group SIDs and logs no path or SID. | The release installer defaults to a per-user install (`PrivilegesRequired=lowest`, `tools/release/windows/openrecord.iss`), in `%LOCALAPPDATA%\Programs`, a folder the user's processes can write. A same-user process can replace the executable or the DLL there before the user accepts the prompt, and its code then runs as administrator or is loaded by Frame Server. The DLL is not signed or authenticated. Proposed fixes, for the owner: install the camera component only from an all-users install in `Program Files`, or check a signature on the DLL in the elevated step. |
-| Open Record runs with more rights than it needs. | E | It asks for administrator rights only for the camera setup step. | The executable carries no application manifest with `requestedExecutionLevel asInvoker` (`apps/desktop/build.rs` embeds the icon and version only). A 64-bit program without one runs as the invoker, so this is hardening, not a hole. |
+| Open Record runs with more rights than it needs. | E | It asks for administrator rights only for the camera setup step. GPUI's `windows-manifest` feature, on in `crates/ui/Cargo.toml`, carries a manifest with `requestedExecutionLevel asInvoker`. | Not checked: that this manifest is the one in the released `openrecord.exe` (`apps/desktop/build.rs` adds the icon and version only). |
 
 ### 5.9 Local IPC
 
@@ -203,7 +206,7 @@ What the code does today:
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. | No redaction layer filters every event. Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). A crash log with redaction is being built in `crates/telemetry` under another item of section 13; check it against this section when it lands. |
+| Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. | No redaction layer filters every log event. Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). Crash logs: `crates/telemetry/src/crash_log.rs` writes a redacted file per panic (`crates/telemetry/src/redact.rs` removes the home folder, user and computer names, quoted strings, URL paths, absolute paths, named secrets and token-shaped words) and keeps the newest 10; the desktop app does not install its hook yet. The redactor says what it cannot catch: unquoted titles or names written as plain words. |
 | Data leaves the computer without consent. | I | There is no telemetry and no crash upload. | When opt-in crash reports are added, they must be off by default, ask first, and be listed in [`privacy.md`](privacy.md). |
 
 ## 6. Privileges
@@ -251,7 +254,8 @@ Rules for new code (from the mitigations above):
 7. Uninstalling leaves secrets and settings behind (5.2).
 8. No redaction layer for logs; control characters are not escaped
    (5.9, 5.11).
-9. No `asInvoker` manifest (5.8).
+9. Not checked that the released executable carries GPUI's `asInvoker`
+   manifest (5.8).
 
 ## 8. Keeping this current
 
