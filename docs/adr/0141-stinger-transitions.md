@@ -127,7 +127,11 @@ added, and the stinger must work on the CPU reference and on Direct3D
   60 fps on 30 fps, and 30 and 60 fps stingers at the canvas rate;
   past the end, the incoming scene byte for byte; studio mode playing a
   PC canvas stinger through the program track while the Mobile canvas
-  fades.
+  fades; scenes with filter chains taking the stinger after
+  `filter_scene`, equal to `compose_filtered` under transparent frames.
+- `cargo test -p openrecord-capture --test stinger_folder`: PNG frames
+  written to a folder, loaded, timed by `StingerSettings` and drawn by
+  the CPU reference, from the folder to the canvas.
 - `cargo test -p openrecord-compositor --test d3d11_stinger` (WARP
   only; tolerance stated before measuring: max |Δ| ≤ 1, mean ≤ 0.25):
   ten canvas frames each before, on and after the cut and past the end,
