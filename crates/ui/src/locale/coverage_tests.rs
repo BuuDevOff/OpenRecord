@@ -37,12 +37,10 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "components/text_input/buffer.rs",
         "still English: a shared control",
     ),
-    ("exposure.rs", "still English"),
     (
         "native/notifications.rs",
         "still English: the notification centre",
     ),
-    ("preview_quality.rs", "still English"),
     (
         "probe.rs",
         "a render probe's labels and its panic text, never drawn",
@@ -223,10 +221,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ("views/projector.rs", "still English"),
     ("views/projector/windows.rs", "still English"),
     (
-        "views/settings/appearance.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/audio_devices.rs",
         "still English: a Settings page or its parts",
     ),
@@ -295,12 +289,16 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "a test catalog of destinations, never drawn",
     ),
     ("views/shell.rs", "still English"),
-    ("views/shell/display_settings.rs", "still English"),
 ];
 
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "exposure.rs",
+        "Exposed",
+        "a type's name in its Debug output, never shown",
+    ),
     (
         "views/title_bar.rs",
         "Open Record",

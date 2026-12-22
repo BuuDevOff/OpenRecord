@@ -1706,6 +1706,100 @@ keys! {
     SystemNoticeSoftwareEncoding = "settings.system.notice.software_encoding",
     /// Notice: no translucent windows.
     SystemNoticeOpaqueWindows = "settings.system.notice.opaque_windows",
+
+    // Settings > Appearance and the display settings.
+    /// Under the title, when the appearance is saved.
+    AppearanceNoteSaved = "settings.appearance.note_saved",
+    /// Under the title, when the appearance is kept in memory.
+    AppearanceNoteMemory = "settings.appearance.note_memory",
+    /// The Theme section's title.
+    AppearanceThemeTitle = "settings.appearance.theme",
+    /// The dark theme.
+    AppearanceDarkGlass = "settings.appearance.theme.dark_glass",
+    /// The light theme.
+    AppearanceLightGlass = "settings.appearance.theme.light_glass",
+    /// The Glass section's title.
+    AppearanceGlassTitle = "settings.appearance.glass",
+    /// Said in the Glass section while the system's high contrast is on.
+    AppearanceHighContrast = "settings.appearance.high_contrast",
+    /// The window opacity slider.
+    AppearanceOpacity = "settings.appearance.opacity",
+    /// Under the window opacity slider.
+    AppearanceOpacityCaption = "settings.appearance.opacity_caption",
+    /// The background blur slider.
+    AppearanceBlur = "settings.appearance.blur",
+    /// Under the background blur slider.
+    AppearanceBlurCaption = "settings.appearance.blur_caption",
+    /// The ambient light slider.
+    AppearanceLight = "settings.appearance.light",
+    /// Under the ambient light slider.
+    AppearanceLightCaption = "settings.appearance.light_caption",
+    /// The glow slider.
+    AppearanceGlow = "settings.appearance.glow",
+    /// Under the glow slider.
+    AppearanceGlowCaption = "settings.appearance.glow_caption",
+    /// The blur material row.
+    AppearanceMaterialTitle = "settings.appearance.material",
+    /// Under the blur material row.
+    AppearanceMaterialCaption = "settings.appearance.material_caption",
+    /// The acrylic material.
+    AppearanceAcrylic = "settings.appearance.material.acrylic",
+    /// The Mica material.
+    AppearanceMica = "settings.appearance.material.mica",
+    /// The opaque mode switch.
+    AppearanceOpaque = "settings.appearance.opaque",
+    /// Under the opaque mode switch.
+    AppearanceOpaqueCaption = "settings.appearance.opaque_caption",
+    /// The opaque canvases switch.
+    AppearanceOpaqueCanvases = "settings.appearance.opaque_canvases",
+    /// Under the opaque canvases switch.
+    AppearanceOpaqueCanvasesCaption = "settings.appearance.opaque_canvases_caption",
+    /// The pointer light switch.
+    AppearancePointerLight = "settings.appearance.pointer_light",
+    /// Under the pointer light switch.
+    AppearancePointerLightCaption = "settings.appearance.pointer_light_caption",
+    /// The Display section's title.
+    AppearanceDisplayTitle = "settings.appearance.display",
+    /// The interface scale row.
+    AppearanceScaleTitle = "settings.appearance.scale",
+    /// Under the interface scale row.
+    AppearanceScaleCaption = "settings.appearance.scale_caption",
+    /// The motion row.
+    AppearanceMotionTitle = "settings.appearance.motion",
+    /// Under the motion row, where the system's setting is read.
+    AppearanceMotionCaption = "settings.appearance.motion_caption",
+    /// Under the motion row, where the system's setting is not read.
+    AppearanceMotionCaptionUnread = "settings.appearance.motion_caption_unread",
+    /// Motion as the system says.
+    AppearanceMotionSystem = "settings.appearance.motion.system",
+    /// Full motion.
+    AppearanceMotionFull = "settings.appearance.motion.full",
+    /// Reduced motion.
+    AppearanceMotionReduced = "settings.appearance.motion.reduced",
+    /// The preview quality row.
+    AppearancePreviewQualityTitle = "settings.appearance.preview_quality",
+    /// Under the preview quality row.
+    AppearancePreviewQualityCaption = "settings.appearance.preview_quality_caption",
+    /// The full preview quality.
+    PreviewQualityFull = "settings.appearance.preview_quality.full",
+    /// The balanced preview quality.
+    PreviewQualityBalanced = "settings.appearance.preview_quality.balanced",
+    /// The low preview quality.
+    PreviewQualityLow = "settings.appearance.preview_quality.low",
+    /// The layout row.
+    AppearanceLayoutTitle = "settings.appearance.layout",
+    /// Under the layout row.
+    AppearanceLayoutCaption = "settings.appearance.layout_caption",
+    /// The first layout preset.
+    AppearanceLayoutDefault = "settings.appearance.layout.default",
+    /// The layout preset that gives the preview the room.
+    AppearanceLayoutPreview = "settings.appearance.layout.preview",
+    /// The layout preset with a large mixer.
+    AppearanceLayoutMixer = "settings.appearance.layout.mixer",
+    /// The display settings could not be read: `{error}`.
+    DisplayReadFailed = "settings.appearance.display_read_failed",
+    /// The display settings could not be saved: `{error}`.
+    DisplaySaveFailed = "settings.appearance.display_save_failed",
     /// The Output page's video encoder section title (ADR-0245).
     OutputEncoderSection = "settings.output.encoder.section",
     /// Said when the build does not say which encoder records.

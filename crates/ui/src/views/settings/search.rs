@@ -123,16 +123,11 @@ const fn section(category: SettingsCategory, label: Text, words: Option<Key>) ->
 
 /// A setting of the Appearance page, in its section `section`, whose
 /// control has the focus handle `focus`.
-const fn appearance(
-    section: &'static str,
-    label: &'static str,
-    words: Key,
-    focus: (&'static str, u64),
-) -> Entry {
+const fn appearance(section: Key, label: Key, words: Key, focus: (&'static str, u64)) -> Entry {
     Entry {
         category: SettingsCategory::Appearance,
-        label: Text::Plain(label),
-        section: Some(Text::Plain(section)),
+        label: Text::Key(label),
+        section: Some(Text::Key(section)),
         words: Some(words),
         focus: Some(focus),
     }
@@ -164,12 +159,12 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Appearance.
     section(
         C::Appearance,
-        Text::Plain(THEME_TITLE),
+        Text::Key(THEME_TITLE),
         Some(Key::SearchWordsTheme),
     ),
     section(
         C::Appearance,
-        Text::Plain(GLASS_TITLE),
+        Text::Key(GLASS_TITLE),
         Some(Key::SearchWordsGlass),
     ),
     appearance(
@@ -222,7 +217,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     section(
         C::Appearance,
-        Text::Plain(DISPLAY_TITLE),
+        Text::Key(DISPLAY_TITLE),
         Some(Key::SearchWordsDisplay),
     ),
     appearance(
@@ -453,11 +448,11 @@ mod tests {
         let found = find("transparency", Language::English);
         assert!(found
             .iter()
-            .any(|entry| entry.label == Text::Plain(SLIDERS[0].title)));
+            .any(|entry| entry.label == Text::Key(SLIDERS[0].title)));
         let found = find("animation", Language::English);
         assert!(found
             .iter()
-            .any(|entry| entry.label == Text::Plain(MOTION_TITLE)));
+            .any(|entry| entry.label == Text::Key(MOTION_TITLE)));
     }
 
     #[test]
@@ -471,7 +466,7 @@ mod tests {
         ] {
             let found = find(query, Language::French);
             assert!(
-                found.iter().any(|entry| entry.label == Text::Plain(label)),
+                found.iter().any(|entry| entry.label == Text::Key(label)),
                 "{query}: {:?}",
                 names(query, Language::French)
             );
@@ -497,7 +492,7 @@ mod tests {
         // "acity" starts no word, but is inside "opacity".
         let found = find("acity", Language::English);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].label, Text::Plain(SLIDERS[0].title));
+        assert_eq!(found[0].label, Text::Key(SLIDERS[0].title));
         // Two letters inside a word are not enough.
         assert_eq!(names("ty", Language::English), Vec::<&str>::new());
     }

@@ -1,6 +1,6 @@
 //! The English table of the window's frame and the smaller views around
-//! it: the title bar, the Marketplace tab and the System section of
-//! Settings > Advanced (ADR-0207).
+//! it: the title bar, the Marketplace tab, the System section of
+//! Settings > Advanced and the Appearance page (ADR-0207).
 
 use super::Key;
 
@@ -176,4 +176,51 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The system cannot show translucent windows. Opaque surfaces, in Appearance, look \
          right here.",
     ),
+    // Settings > Appearance.
+    (Key::AppearanceNoteSaved, "Changes apply live and are saved."),
+    (Key::AppearanceNoteMemory, "Changes apply live and reset when Open Record closes."),
+    (Key::AppearanceThemeTitle, "Theme"),
+    (Key::AppearanceDarkGlass, "Dark Glass"),
+    (Key::AppearanceLightGlass, "Light Glass"),
+    (Key::AppearanceGlassTitle, "Glass"),
+    (Key::AppearanceHighContrast, "High contrast is on in this computer's settings, so Open Record draws opaque high-contrast colours without lights, and the glass settings below have no effect. They apply again once you turn it off."),
+    (Key::AppearanceOpacity, "Window opacity"),
+    (Key::AppearanceOpacityCaption, "How much of the desktop shows through."),
+    (Key::AppearanceBlur, "Background blur"),
+    (Key::AppearanceBlurCaption, "Blurs what is behind the window."),
+    (Key::AppearanceLight, "Ambient light"),
+    (Key::AppearanceLightCaption, "Coloured light and edge reflections."),
+    (Key::AppearanceGlow, "Glow"),
+    (Key::AppearanceGlowCaption, "Halo around active controls."),
+    (Key::AppearanceMaterialTitle, "Blur material"),
+    (Key::AppearanceMaterialCaption, "Acrylic blurs windows; Mica tints from the wallpaper."),
+    (Key::AppearanceAcrylic, "Acrylic"),
+    (Key::AppearanceMica, "Mica"),
+    (Key::AppearanceOpaque, "Opaque mode"),
+    (Key::AppearanceOpaqueCaption, "Solid surfaces instead of glass."),
+    (Key::AppearanceOpaqueCanvases, "Opaque canvases"),
+    (Key::AppearanceOpaqueCanvasesCaption, "Previews never show the desktop."),
+    (Key::AppearancePointerLight, "Pointer light"),
+    (Key::AppearancePointerLightCaption, "Glass catches light from the pointer."),
+    (Key::AppearanceDisplayTitle, "Display"),
+    (Key::AppearanceScaleTitle, "Interface scale"),
+    (Key::AppearanceScaleCaption, "Sizes text and controls as far as the window has room."),
+    (Key::AppearanceMotionTitle, "Motion"),
+    (Key::AppearanceMotionCaption, "System follows the animation setting of this computer."),
+    (Key::AppearanceMotionCaptionUnread, "This computer's animation setting is not read here."),
+    (Key::AppearanceMotionSystem, "System"),
+    (Key::AppearanceMotionFull, "Full"),
+    (Key::AppearanceMotionReduced, "Reduced"),
+    (Key::AppearancePreviewQualityTitle, "Preview quality"),
+    (Key::AppearancePreviewQualityCaption, "Lower draws fewer preview pixels."),
+    (Key::PreviewQualityFull, "Full"),
+    (Key::PreviewQualityBalanced, "Balanced"),
+    (Key::PreviewQualityLow, "Low"),
+    (Key::AppearanceLayoutTitle, "Layout"),
+    (Key::AppearanceLayoutCaption, "Arranges the Production tab at once."),
+    (Key::AppearanceLayoutDefault, "Default"),
+    (Key::AppearanceLayoutPreview, "Focus on the preview"),
+    (Key::AppearanceLayoutMixer, "Large mixer"),
+    (Key::DisplayReadFailed, "Could not read the display settings, so defaults are used: {error}."),
+    (Key::DisplaySaveFailed, "Could not save the display settings: {error}."),
 ];

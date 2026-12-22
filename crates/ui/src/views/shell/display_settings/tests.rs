@@ -224,13 +224,20 @@ fn a_store_that_keeps_no_display_settings_is_reported_on_save() {
     app.executor().advance_clock(SAVE_DELAY * 2);
     app.run_until_parked();
     app.update(|cx| {
-        let error = error(cx).expect("the failed save is reported");
+        let english = error(cx).expect("the failed save is reported");
         assert!(
-            error.starts_with("Could not save the display settings"),
-            "{error}"
+            english.starts_with("Could not save the display settings"),
+            "{english}"
         );
         // Still in force for the session.
         assert_eq!(PreviewQuality::current(cx), PreviewQuality::Balanced);
+        // Said again in the language the interface speaks now.
+        cx.set_global(crate::locale::Locale::from_system_tags(["fr-FR"]));
+        let french = error(cx).expect("the failed save is still reported");
+        assert!(
+            french.starts_with("Impossible d’enregistrer les réglages d’affichage"),
+            "{french}"
+        );
     });
 }
 

@@ -463,16 +463,19 @@ and `production::indicators::tests` (present).
   shrinks. Moved onto the catalog since the audit: the recovery notice
   and report, the resource indicators, the library, the mixer and
   patchbay, most of the scenes rail, and in round 5 the title bar
-  (window buttons and badges), the Marketplace tab and the System
-  section of Settings > Advanced. Evidence:
+  (window buttons and badges), the Marketplace tab, the System section
+  of Settings > Advanced, and the Appearance page with the preview
+  quality names and the display settings' errors. Evidence:
   `title_bar::tests::the_window_buttons_are_named_in_the_language_of_the_interface`,
   `marketplace::tests::the_categories_are_named_in_the_language_of_the_interface`,
-  `settings::system_report::tests::the_report_is_said_in_french`. Still
+  `settings::system_report::tests::the_report_is_said_in_french`,
+  `settings::appearance::tests::the_page_names_its_controls_in_the_language_of_the_interface`,
+  `shell::display_settings::tests::a_store_that_keeps_no_display_settings_is_reported_on_save`. Still
   English (the list in `NOT_COVERED`): parts of Production (actions,
   transport bar, studio, stage, workspace menu, drawers, readout,
   inspector, effect editors, display picker, source settings and tree),
-  the Appearance, Destinations, Hotkeys, backup and audio devices parts
-  of Settings, the shell and its display settings, the projector, the
+  the Destinations, Hotkeys, backup and audio devices parts of
+  Settings, the shell (its tab names), the projector, the
   notification centre, the shared menu and text field. The operating
   system's name in the System section comes from the application
   crate's `Display` and stays English. Evidence of the check itself:

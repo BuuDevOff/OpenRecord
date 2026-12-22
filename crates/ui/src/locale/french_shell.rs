@@ -1,8 +1,9 @@
 //! The French table of the window's frame and the smaller views around
-//! it: the title bar, the Marketplace tab and the System section of
-//! Settings > Advanced (ADR-0207). The window buttons are named as
-//! Windows names them in French; the names of Windows interfaces
-//! (Desktop Duplication) are kept as Microsoft writes them.
+//! it: the title bar, the Marketplace tab, the System section of
+//! Settings > Advanced and the Appearance page (ADR-0207). The window
+//! buttons are named as Windows names them in French; the names of
+//! Windows interfaces (Desktop Duplication) and of the Mica material
+//! are kept as Microsoft writes them.
 
 use super::Key;
 
@@ -13,6 +14,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::MarketplaceSources,
     Key::MarketplaceWidgets,
     Key::MarketplaceDestinations,
+    Key::AppearanceMica,
 ];
 
 /// The keys of the frame with their French text.
@@ -188,4 +190,51 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le système ne peut pas afficher de fenêtres translucides. Les surfaces opaques, dans \
          Apparence, conviennent ici.",
     ),
+    // Paramètres > Apparence.
+    (Key::AppearanceNoteSaved, "Les changements s’appliquent aussitôt et sont enregistrés."),
+    (Key::AppearanceNoteMemory, "Les changements s’appliquent aussitôt et sont annulés à la fermeture d’Open Record."),
+    (Key::AppearanceThemeTitle, "Thème"),
+    (Key::AppearanceDarkGlass, "Verre sombre"),
+    (Key::AppearanceLightGlass, "Verre clair"),
+    (Key::AppearanceGlassTitle, "Verre"),
+    (Key::AppearanceHighContrast, "Le contraste élevé est activé dans les paramètres de cet ordinateur\u{a0}: Open Record dessine des couleurs opaques à contraste élevé, sans lumières, et les réglages du verre ci-dessous sont sans effet. Ils s’appliquent de nouveau une fois le contraste élevé désactivé."),
+    (Key::AppearanceOpacity, "Opacité de la fenêtre"),
+    (Key::AppearanceOpacityCaption, "La part du bureau visible au travers."),
+    (Key::AppearanceBlur, "Flou de l’arrière-plan"),
+    (Key::AppearanceBlurCaption, "Floute ce qui est derrière la fenêtre."),
+    (Key::AppearanceLight, "Lumière ambiante"),
+    (Key::AppearanceLightCaption, "Lumière colorée et reflets sur les bords."),
+    (Key::AppearanceGlow, "Lueur"),
+    (Key::AppearanceGlowCaption, "Halo autour des contrôles actifs."),
+    (Key::AppearanceMaterialTitle, "Matière du flou"),
+    (Key::AppearanceMaterialCaption, "Acrylique floute les fenêtres\u{a0}; Mica teinte d’après le fond d’écran."),
+    (Key::AppearanceAcrylic, "Acrylique"),
+    (Key::AppearanceMica, "Mica"),
+    (Key::AppearanceOpaque, "Mode opaque"),
+    (Key::AppearanceOpaqueCaption, "Des surfaces pleines au lieu du verre."),
+    (Key::AppearanceOpaqueCanvases, "Canevas opaques"),
+    (Key::AppearanceOpaqueCanvasesCaption, "Les aperçus ne montrent jamais le bureau."),
+    (Key::AppearancePointerLight, "Lumière du pointeur"),
+    (Key::AppearancePointerLightCaption, "Le verre capte la lumière du pointeur."),
+    (Key::AppearanceDisplayTitle, "Affichage"),
+    (Key::AppearanceScaleTitle, "Échelle de l’interface"),
+    (Key::AppearanceScaleCaption, "Agrandit le texte et les contrôles autant que la fenêtre le permet."),
+    (Key::AppearanceMotionTitle, "Animations"),
+    (Key::AppearanceMotionCaption, "Système suit le réglage des animations de cet ordinateur."),
+    (Key::AppearanceMotionCaptionUnread, "Le réglage des animations de cet ordinateur n’est pas lu ici."),
+    (Key::AppearanceMotionSystem, "Système"),
+    (Key::AppearanceMotionFull, "Complètes"),
+    (Key::AppearanceMotionReduced, "Réduites"),
+    (Key::AppearancePreviewQualityTitle, "Qualité de l’aperçu"),
+    (Key::AppearancePreviewQualityCaption, "Plus basse, elle dessine moins de pixels d’aperçu."),
+    (Key::PreviewQualityFull, "Complète"),
+    (Key::PreviewQualityBalanced, "Équilibrée"),
+    (Key::PreviewQualityLow, "Basse"),
+    (Key::AppearanceLayoutTitle, "Disposition"),
+    (Key::AppearanceLayoutCaption, "Dispose l’onglet Production aussitôt."),
+    (Key::AppearanceLayoutDefault, "Par défaut"),
+    (Key::AppearanceLayoutPreview, "Priorité à l’aperçu"),
+    (Key::AppearanceLayoutMixer, "Grand mixeur"),
+    (Key::DisplayReadFailed, "Impossible de lire les réglages d’affichage, les valeurs par défaut sont utilisées\u{a0}: {error}."),
+    (Key::DisplaySaveFailed, "Impossible d’enregistrer les réglages d’affichage\u{a0}: {error}."),
 ];

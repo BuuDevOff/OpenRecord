@@ -18,6 +18,7 @@ use crate::components::{
     button, glass_panel, rim, section_header, segmented, sheen, slider, toggle, ButtonKind,
     OnChange, SWITCH_RADIUS,
 };
+use crate::locale::{self, text, Key, Language};
 use crate::preview_quality::PreviewQuality;
 use crate::services::{Persistence, UiServices};
 use crate::theme::{
@@ -45,13 +46,13 @@ pub(super) fn preferences_persistence(cx: &App) -> Persistence {
         })
 }
 
-/// What happens to a change, said under the page title and on the
-/// General page.
-pub(super) fn saving_note(persistence: Persistence) -> &'static str {
-    match persistence {
-        Persistence::Saved => "Changes apply live and are saved.",
-        Persistence::Memory => "Changes apply live and reset when Open Record closes.",
-    }
+/// What happens to a change, said under the page title, in `language`.
+pub(super) fn saving_note(persistence: Persistence, language: Language) -> &'static str {
+    let key = match persistence {
+        Persistence::Saved => Key::AppearanceNoteSaved,
+        Persistence::Memory => Key::AppearanceNoteMemory,
+    };
+    text(key, language)
 }
 
 /// A slider of the page: its focus name, label, caption and the setting
@@ -59,8 +60,8 @@ pub(super) fn saving_note(persistence: Persistence) -> &'static str {
 pub(super) struct SliderRow {
     id: &'static str,
     /// Its label, which Settings search finds.
-    pub(super) title: &'static str,
-    caption: &'static str,
+    pub(super) title: Key,
+    caption: Key,
     get: fn(&ThemeSettings) -> Percent,
     set: fn(&mut ThemeSettings, Percent),
 }
@@ -69,29 +70,29 @@ pub(super) struct SliderRow {
 pub(super) const SLIDERS: [SliderRow; 4] = [
     SliderRow {
         id: "opacity",
-        title: "Window opacity",
-        caption: "How much of the desktop shows through.",
+        title: Key::AppearanceOpacity,
+        caption: Key::AppearanceOpacityCaption,
         get: |settings| settings.window_opacity,
         set: |settings, value| settings.window_opacity = value,
     },
     SliderRow {
         id: "blur",
-        title: "Background blur",
-        caption: "Blurs what is behind the window.",
+        title: Key::AppearanceBlur,
+        caption: Key::AppearanceBlurCaption,
         get: |settings| settings.blur,
         set: |settings, value| settings.blur = value,
     },
     SliderRow {
         id: "light",
-        title: "Ambient light",
-        caption: "Coloured light and edge reflections.",
+        title: Key::AppearanceLight,
+        caption: Key::AppearanceLightCaption,
         get: |settings| settings.light,
         set: |settings, value| settings.light = value,
     },
     SliderRow {
         id: "glow",
-        title: "Glow",
-        caption: "Halo around active controls.",
+        title: Key::AppearanceGlow,
+        caption: Key::AppearanceGlowCaption,
         get: |settings| settings.glow,
         set: |settings, value| settings.glow = value,
     },
@@ -102,56 +103,82 @@ pub(super) const SLIDERS: [SliderRow; 4] = [
 pub(super) struct SwitchRow {
     id: &'static str,
     /// Its label, which Settings search finds.
-    pub(super) title: &'static str,
-    caption: &'static str,
+    pub(super) title: Key,
+    caption: Key,
     get: fn(&ThemeSettings) -> bool,
     flip: fn(&mut ThemeSettings),
 }
 
 /// What the Motion row says under its title while the system's
 /// animation setting can be read.
-const MOTION_CAPTION: &str = "System follows the animation setting of this computer.";
+const MOTION_CAPTION: Key = Key::AppearanceMotionCaption;
 
 /// What the Motion row says where the system's setting cannot be read:
 /// System is then Full.
-const MOTION_CAPTION_UNREAD: &str = "This computer's animation setting is not read here.";
+const MOTION_CAPTION_UNREAD: Key = Key::AppearanceMotionCaptionUnread;
 
 /// What the Glass section says while the system's high contrast is on:
 /// the palette then follows the system (ADR-0157), and the glass
 /// settings, kept as they are, show again once it is off.
-const HIGH_CONTRAST_NOTE: &str = "High contrast is on in this computer's settings, so Open \
-                                  Record draws opaque high-contrast colours without lights, and \
-                                  the glass settings below have no effect. They apply again \
-                                  once you turn it off.";
+const HIGH_CONTRAST_NOTE: Key = Key::AppearanceHighContrast;
 
 /// The titles of the sections and of the rows that are not sliders or
 /// switches, which Settings search finds (`search.rs`).
-pub(super) const THEME_TITLE: &str = "Theme";
-pub(super) const GLASS_TITLE: &str = "Glass";
-pub(super) const DISPLAY_TITLE: &str = "Display";
-pub(super) const MATERIAL_TITLE: &str = "Blur material";
-pub(super) const SCALE_TITLE: &str = "Interface scale";
-pub(super) const MOTION_TITLE: &str = "Motion";
-pub(super) const PREVIEW_QUALITY_TITLE: &str = "Preview quality";
-pub(super) const LAYOUT_TITLE: &str = "Layout";
+pub(super) const THEME_TITLE: Key = Key::AppearanceThemeTitle;
+pub(super) const GLASS_TITLE: Key = Key::AppearanceGlassTitle;
+pub(super) const DISPLAY_TITLE: Key = Key::AppearanceDisplayTitle;
+pub(super) const MATERIAL_TITLE: Key = Key::AppearanceMaterialTitle;
+pub(super) const SCALE_TITLE: Key = Key::AppearanceScaleTitle;
+pub(super) const MOTION_TITLE: Key = Key::AppearanceMotionTitle;
+pub(super) const PREVIEW_QUALITY_TITLE: Key = Key::AppearancePreviewQualityTitle;
+pub(super) const LAYOUT_TITLE: Key = Key::AppearanceLayoutTitle;
 
 /// What the Interface scale row says under its title.
 /// Above 100 %, a small window lowers the scale (`display::fit`).
-const SCALE_CAPTION: &str = "Sizes text and controls as far as the window has room.";
+const SCALE_CAPTION: Key = Key::AppearanceScaleCaption;
 
 /// What the Layout row says under its title.
-const LAYOUT_CAPTION: &str = "Arranges the Production tab at once.";
+const LAYOUT_CAPTION: Key = Key::AppearanceLayoutCaption;
 
 /// What the Preview quality row says under its title.
-const PREVIEW_QUALITY_CAPTION: &str = "Lower draws fewer preview pixels.";
+const PREVIEW_QUALITY_CAPTION: Key = Key::AppearancePreviewQualityCaption;
 
-/// The name of `motion` in the Motion row.
-fn motion_label(motion: MotionChoice) -> &'static str {
-    match motion {
-        MotionChoice::System => "System",
-        MotionChoice::Full => "Full",
-        MotionChoice::Reduced => "Reduced",
-    }
+/// The names of the layouts of [`LAYOUT_PRESETS`], in their order: the
+/// port names them in English, the page in the language of the
+/// interface. A preset added to the port without a name here does not
+/// compile.
+const LAYOUT_NAMES: [Key; LAYOUT_PRESETS.len()] = [
+    Key::AppearanceLayoutDefault,
+    Key::AppearanceLayoutPreview,
+    Key::AppearanceLayoutMixer,
+];
+
+/// The name of `motion` in the Motion row, in `language`.
+fn motion_label(motion: MotionChoice, language: Language) -> &'static str {
+    let key = match motion {
+        MotionChoice::System => Key::AppearanceMotionSystem,
+        MotionChoice::Full => Key::AppearanceMotionFull,
+        MotionChoice::Reduced => Key::AppearanceMotionReduced,
+    };
+    text(key, language)
+}
+
+/// The name of a theme, in `language`.
+fn theme_name(kind: ThemeKind, language: Language) -> &'static str {
+    let key = match kind {
+        ThemeKind::DarkGlass => Key::AppearanceDarkGlass,
+        ThemeKind::LightGlass => Key::AppearanceLightGlass,
+    };
+    text(key, language)
+}
+
+/// The name of a blur material, in `language`.
+fn material_name(material: BlurMaterial, language: Language) -> &'static str {
+    let key = match material {
+        BlurMaterial::Acrylic => Key::AppearanceAcrylic,
+        BlurMaterial::Mica => Key::AppearanceMica,
+    };
+    text(key, language)
 }
 
 /// The name of an interface scale in percent, as the sliders write
@@ -172,22 +199,22 @@ fn scale_label(percent: u16) -> &'static str {
 pub(super) const SWITCHES: [SwitchRow; 3] = [
     SwitchRow {
         id: "opaque",
-        title: "Opaque mode",
-        caption: "Solid surfaces instead of glass.",
+        title: Key::AppearanceOpaque,
+        caption: Key::AppearanceOpaqueCaption,
         get: |settings| settings.opaque,
         flip: |settings| settings.opaque = !settings.opaque,
     },
     SwitchRow {
         id: "opaque-canvases",
-        title: "Opaque canvases",
-        caption: "Previews never show the desktop.",
+        title: Key::AppearanceOpaqueCanvases,
+        caption: Key::AppearanceOpaqueCanvasesCaption,
         get: |settings| settings.opaque_canvases,
         flip: |settings| settings.opaque_canvases = !settings.opaque_canvases,
     },
     SwitchRow {
         id: "pointer-sheen",
-        title: "Pointer light",
-        caption: "Glass catches light from the pointer.",
+        title: Key::AppearancePointerLight,
+        caption: Key::AppearancePointerLightCaption,
         get: |settings| settings.pointer_sheen,
         flip: |settings| settings.pointer_sheen = !settings.pointer_sheen,
     },
@@ -202,6 +229,7 @@ impl SettingsView {
     ) -> AnyElement {
         let settings = cx.global::<Appearance>().settings;
         let category = SettingsCategory::Appearance;
+        let language = locale::language(cx);
         let error = self
             .shell
             .upgrade()
@@ -209,7 +237,7 @@ impl SettingsView {
         column()
             .child(page_header(
                 category.label(),
-                saving_note(preferences_persistence(cx)),
+                saving_note(preferences_persistence(cx), language),
                 palette,
             ))
             .children(
@@ -217,13 +245,10 @@ impl SettingsView {
                     error_note("appearance-error", SharedString::from(error), palette)
                 }),
             )
-            .children(display::error(cx).map(|error| {
-                error_note(
-                    "display-error",
-                    SharedString::from(error.to_owned()),
-                    palette,
-                )
-            }))
+            .children(
+                display::error(cx)
+                    .map(|error| error_note("display-error", SharedString::from(error), palette)),
+            )
             .child(self.theme_section(settings, palette, cx))
             .child(self.glass_section(settings, palette, cx))
             .child(self.display_section(palette, cx))
@@ -242,6 +267,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
         let mut cards = div().flex().flex_wrap().gap(px(spacing::M));
         for kind in ThemeKind::ALL {
             let focus = self.focus.get(
@@ -252,13 +278,13 @@ impl SettingsView {
             let pick = self.edit(move |settings, ()| settings.theme = kind);
             let card = self
                 .focusable(
-                    theme_card(kind, settings, palette),
+                    theme_card(kind, settings, language, palette),
                     &focus,
                     radius::LG,
                     palette,
                 )
                 .role(Role::RadioButton)
-                .aria_label(kind.label())
+                .aria_label(theme_name(kind, language))
                 .aria_toggled(if settings.theme == kind {
                     Toggled::True
                 } else {
@@ -268,7 +294,7 @@ impl SettingsView {
             cards = cards.child(card);
         }
         glass_panel(palette)
-            .child(section_header(THEME_TITLE, None, palette))
+            .child(section_header(text(THEME_TITLE, language), None, palette))
             .child(cards)
     }
 
@@ -279,10 +305,13 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let mut section = glass_panel(palette).child(section_header(GLASS_TITLE, None, palette));
+        let language = locale::language(cx);
+        let say = |key| text(key, language);
+        let mut section =
+            glass_panel(palette).child(section_header(say(GLASS_TITLE), None, palette));
         if settings.contrast == Contrast::High {
             section = section.child(
-                note(HIGH_CONTRAST_NOTE, palette)
+                note(say(HIGH_CONTRAST_NOTE), palette)
                     .debug_selector(|| "appearance-high-contrast".to_owned()),
             );
         }
@@ -303,10 +332,10 @@ impl SettingsView {
                 &on_change,
                 cx,
             )
-            .aria_label(row.title);
+            .aria_label(say(row.title));
             section = section.child(setting_row(
-                row.title,
-                row.caption,
+                say(row.title),
+                say(row.caption),
                 control.into_any_element(),
                 palette,
             ));
@@ -327,9 +356,10 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
         let labels: Vec<SharedString> = BlurMaterial::ALL
             .iter()
-            .map(|material| material.label().into())
+            .map(|material| SharedString::new_static(material_name(*material, language)))
             .collect();
         let selected = BlurMaterial::ALL
             .iter()
@@ -345,10 +375,10 @@ impl SettingsView {
         let choices = segmented(
             "material", &labels, selected, &focus, ringed, palette, &on_select,
         )
-        .aria_label(MATERIAL_TITLE);
+        .aria_label(text(MATERIAL_TITLE, language));
         setting_row(
-            MATERIAL_TITLE,
-            "Acrylic blurs windows; Mica tints from the wallpaper.",
+            text(MATERIAL_TITLE, language),
+            text(Key::AppearanceMaterialCaption, language),
             choices.into_any_element(),
             palette,
         )
@@ -358,8 +388,10 @@ impl SettingsView {
     /// moves, the preview quality, and layouts of the Production tab to
     /// start from.
     fn display_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
         let mut presets = div().flex().flex_wrap().gap(px(spacing::S));
-        for (index, preset) in LAYOUT_PRESETS.iter().enumerate() {
+        for (index, (preset, name)) in LAYOUT_PRESETS.iter().zip(LAYOUT_NAMES).enumerate() {
+            let name = text(name, language);
             let focus = self.focus.get(
                 "appearance-layout",
                 u64::try_from(index).unwrap_or(u64::MAX),
@@ -371,7 +403,7 @@ impl SettingsView {
                 self.focusable(
                     button(
                         ("layout-preset", index),
-                        preset.name,
+                        name,
                         ButtonKind::Secondary,
                         false,
                         palette,
@@ -380,7 +412,7 @@ impl SettingsView {
                     radius::MD,
                     palette,
                 )
-                .aria_label(preset.name)
+                .aria_label(name)
                 .on_click(move |_, _, cx| {
                     // The shell only goes away with its window.
                     let _ = shell.update(cx, |shell, cx| shell.apply_layout(layout, cx));
@@ -388,13 +420,13 @@ impl SettingsView {
             );
         }
         glass_panel(palette)
-            .child(section_header(DISPLAY_TITLE, None, palette))
+            .child(section_header(text(DISPLAY_TITLE, language), None, palette))
             .child(self.scale_row(palette, cx))
             .child(self.motion_row(palette, cx))
             .child(self.preview_quality_row(palette, cx))
             .child(setting_row(
-                LAYOUT_TITLE,
-                LAYOUT_CAPTION,
+                text(LAYOUT_TITLE, language),
+                text(LAYOUT_CAPTION, language),
                 presets.into_any_element(),
                 palette,
             ))
@@ -403,6 +435,7 @@ impl SettingsView {
     /// The interface scale, one of [`UI_SCALE_STEPS`], applied to every
     /// window at once.
     fn scale_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
         let current = display::settings(cx).ui_scale;
         let labels: Vec<SharedString> = UI_SCALE_STEPS
             .iter()
@@ -422,10 +455,10 @@ impl SettingsView {
         let choices = segmented(
             "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
         )
-        .aria_label(SCALE_TITLE);
+        .aria_label(text(SCALE_TITLE, language));
         setting_row(
-            SCALE_TITLE,
-            SCALE_CAPTION,
+            text(SCALE_TITLE, language),
+            text(SCALE_CAPTION, language),
             choices.into_any_element(),
             palette,
         )
@@ -434,10 +467,11 @@ impl SettingsView {
     /// How much the interface moves: as the system says, or always full
     /// or reduced.
     fn motion_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
         let current = display::settings(cx).motion;
         let labels: Vec<SharedString> = MotionChoice::ALL
             .iter()
-            .map(|motion| SharedString::new_static(motion_label(*motion)))
+            .map(|motion| SharedString::new_static(motion_label(*motion, language)))
             .collect();
         let selected = MotionChoice::ALL
             .iter()
@@ -464,22 +498,28 @@ impl SettingsView {
         let choices = segmented(
             "motion", &labels, selected, &focus, ringed, palette, &on_select,
         )
-        .aria_label(MOTION_TITLE);
+        .aria_label(text(MOTION_TITLE, language));
         let caption = if display::system_reduces(cx).is_some() {
             MOTION_CAPTION
         } else {
             MOTION_CAPTION_UNREAD
         };
-        setting_row(MOTION_TITLE, caption, choices.into_any_element(), palette)
+        setting_row(
+            text(MOTION_TITLE, language),
+            text(caption, language),
+            choices.into_any_element(),
+            palette,
+        )
     }
 
     /// The preview quality, a choice between Full, Balanced and Low,
     /// applied to the preview stage at its next poll.
     fn preview_quality_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
         let current = display::preview_quality(display::settings(cx).preview);
         let labels: Vec<SharedString> = PreviewQuality::ALL
             .iter()
-            .map(|quality| SharedString::new_static(quality.label()))
+            .map(|quality| SharedString::new_static(quality.label(language)))
             .collect();
         let selected = PreviewQuality::ALL
             .iter()
@@ -503,10 +543,10 @@ impl SettingsView {
             palette,
             &on_select,
         )
-        .aria_label(PREVIEW_QUALITY_TITLE);
+        .aria_label(text(PREVIEW_QUALITY_TITLE, language));
         setting_row(
-            PREVIEW_QUALITY_TITLE,
-            PREVIEW_QUALITY_CAPTION,
+            text(PREVIEW_QUALITY_TITLE, language),
+            text(PREVIEW_QUALITY_CAPTION, language),
             choices.into_any_element(),
             palette,
         )
@@ -522,6 +562,8 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let on = (row.get)(&settings);
+        let language = locale::language(cx);
+        let (title, caption) = (text(row.title, language), text(row.caption, language));
         let focus = self.focus.get(
             "appearance-switch",
             u64::try_from(index).unwrap_or(u64::MAX),
@@ -533,7 +575,7 @@ impl SettingsView {
             .focusable(
                 toggle(row.id, on, palette)
                     .role(Role::Switch)
-                    .aria_label(row.title)
+                    .aria_label(title)
                     .aria_toggled(if on { Toggled::True } else { Toggled::False }),
                 &focus,
                 SWITCH_RADIUS,
@@ -546,7 +588,7 @@ impl SettingsView {
             .justify_between()
             .gap(px(spacing::L))
             .py(px(spacing::XS))
-            .child(label(row.title, row.caption, palette).flex_1().min_w_0())
+            .child(label(title, caption, palette).flex_1().min_w_0())
             .child(switch)
     }
 }
@@ -598,7 +640,12 @@ fn label(title: &'static str, caption: &'static str, palette: &Palette) -> Div {
 }
 
 /// A clickable preview of `kind` drawn with the current glass settings.
-fn theme_card(kind: ThemeKind, current: ThemeSettings, palette: &Palette) -> Stateful<Div> {
+fn theme_card(
+    kind: ThemeKind,
+    current: ThemeSettings,
+    language: Language,
+    palette: &Palette,
+) -> Stateful<Div> {
     let preview = ThemeSettings {
         theme: kind,
         ..current
@@ -656,7 +703,11 @@ fn theme_card(kind: ThemeKind, current: ThemeSettings, palette: &Palette) -> Sta
         .cursor_pointer()
         .border_2()
         .child(swatch)
-        .child(div().font_weight(FontWeight::MEDIUM).child(kind.label()));
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(theme_name(kind, language)),
+        );
     if selected {
         card.border_color(palette.shared.accent)
             .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
@@ -854,7 +905,8 @@ mod tests {
     fn the_glass_section_says_when_the_system_high_contrast_is_on() {
         assert!(says_high_contrast(true), "said under high contrast");
         assert!(!says_high_contrast(false), "not said otherwise");
-        assert!(HIGH_CONTRAST_NOTE.starts_with("High contrast is on"));
+        assert!(text(HIGH_CONTRAST_NOTE, Language::English).starts_with("High contrast is on"));
+        assert!(text(HIGH_CONTRAST_NOTE, Language::French).starts_with("Le contraste élevé"));
     }
 
     #[test]
@@ -863,8 +915,17 @@ mod tests {
             let label = scale_label(percent);
             assert_eq!(label, format!("{percent} %"));
         }
-        let names: Vec<_> = MotionChoice::ALL.into_iter().map(motion_label).collect();
-        assert_eq!(names, ["System", "Full", "Reduced"]);
+        let names = |language| {
+            MotionChoice::ALL
+                .into_iter()
+                .map(|motion| motion_label(motion, language))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Language::English), ["System", "Full", "Reduced"]);
+        assert_eq!(
+            names(Language::French),
+            ["Système", "Complètes", "Réduites"]
+        );
     }
 
     #[test]
@@ -949,9 +1010,66 @@ mod tests {
                 PREVIEW_QUALITY_CAPTION,
             ]);
         for caption in captions {
-            assert!(caption.len() <= 60, "{caption}");
-            assert!(caption.ends_with('.'), "{caption}");
-            assert_eq!(caption.matches(". ").count(), 0, "{caption}");
+            let english = text(caption, Language::English);
+            assert!(english.len() <= 60, "{english}");
+            for said in Language::ALL.map(|language| text(caption, language)) {
+                assert!(said.ends_with('.'), "{said}");
+                assert_eq!(said.matches(". ").count(), 0, "{said}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_layout_preset_is_named_and_english_keeps_the_port_names() {
+        for (preset, name) in LAYOUT_PRESETS.iter().zip(LAYOUT_NAMES) {
+            assert_eq!(text(name, Language::English), preset.name);
+            assert_ne!(text(name, Language::French), preset.name);
+        }
+    }
+
+    #[test]
+    fn the_page_names_its_controls_in_the_language_of_the_interface() {
+        use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity, Window};
+
+        use crate::locale::Locale;
+
+        let mut app = TestAppContext::single();
+        app.set_global(UiServices::in_memory());
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        app.set_global(Locale::from_system_tags(["fr-FR"]));
+        let window = app.open_window(size(px(1280.0), px(900.0)), |_, cx| {
+            let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+            view.select(SettingsCategory::Appearance, cx);
+            view
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a screen reader is attached");
+        for name in [
+            "Verre sombre",
+            "Opacité de la fenêtre",
+            "Mode opaque",
+            "Matière du flou",
+            "Grand mixeur",
+        ] {
+            assert!(
+                tree.contains(&format!("\"label\": \"{name}\"")),
+                "{name} is not named: {tree}"
+            );
+        }
+        for english in ["Dark Glass", "Window opacity", "Large mixer"] {
+            assert!(
+                !tree.contains(&format!("\"label\": \"{english}\"")),
+                "{english} is still named in English"
+            );
         }
     }
 }

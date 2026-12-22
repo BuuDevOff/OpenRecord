@@ -32,6 +32,7 @@ use openrecord_application::ports::preferences::{
 use openrecord_application::ports::system_motion::SystemMotion;
 use openrecord_application::ports::workspace::Motion;
 
+use crate::locale::{self, fill, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
 use crate::tokens;
@@ -56,7 +57,17 @@ pub(crate) struct DisplayState {
     save_task: Option<Task<()>>,
     /// Why the settings could not be read or saved, for the Appearance
     /// page.
-    error: Option<String>,
+    error: Option<DisplayError>,
+}
+
+/// Why the display settings could not be read or saved: the store's
+/// cause, said in the language of the page that shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DisplayError {
+    /// Reading them failed, so the defaults are in force.
+    Read(String),
+    /// Saving them failed; they stay in force for the session.
+    Save(String),
 }
 
 impl Global for DisplayState {}
@@ -71,9 +82,7 @@ pub(crate) fn init(workspace_motion: Motion, cx: &mut App) {
         Some(Ok(Some(settings))) if settings.is_valid() => (settings, None),
         Some(Err(error)) => (
             DisplaySettings::DEFAULT,
-            Some(format!(
-                "Could not read the display settings, so defaults are used: {error}."
-            )),
+            Some(DisplayError::Read(error.to_string())),
         ),
         _ => (
             DisplaySettings {
@@ -118,10 +127,15 @@ pub(crate) fn system_reduces(cx: &App) -> Option<bool> {
         .and_then(|state| state.system_reduces)
 }
 
-/// Why the settings could not be read or saved, if they could not.
-pub(crate) fn error(cx: &App) -> Option<&str> {
-    cx.try_global::<DisplayState>()
-        .and_then(|state| state.error.as_deref())
+/// Why the settings could not be read or saved, if they could not, in
+/// the language of the interface.
+pub(crate) fn error(cx: &App) -> Option<String> {
+    let error = cx.try_global::<DisplayState>()?.error.as_ref()?;
+    let (key, cause) = match error {
+        DisplayError::Read(cause) => (Key::DisplayReadFailed, cause),
+        DisplayError::Save(cause) => (Key::DisplaySaveFailed, cause),
+    };
+    Some(fill(key, locale::language(cx), &[("error", cause)]))
 }
 
 /// Apply `change` to the settings, redraw every window with them, and
@@ -252,7 +266,7 @@ fn schedule_save(cx: &mut App) {
                     state.error = None;
                 }
                 Err(error) => {
-                    state.error = Some(format!("Could not save the display settings: {error}."));
+                    state.error = Some(DisplayError::Save(error.to_string()));
                 }
             }
             cx.refresh_windows();

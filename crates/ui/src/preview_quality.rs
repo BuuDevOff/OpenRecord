@@ -18,6 +18,8 @@
 use gpui::{App, Global};
 use openrecord_application::services::adaptive_policy::PreviewLevel;
 
+use crate::locale::{text, Key, Language};
+
 /// How finely the preview stage draws the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PreviewQuality {
@@ -44,14 +46,15 @@ impl PreviewQuality {
     /// them.
     pub const ALL: [Self; 3] = [Self::Full, Self::Balanced, Self::Low];
 
-    /// The name the Appearance page shows.
+    /// The name the Appearance page shows, in `language`.
     #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Full => "Full",
-            Self::Balanced => "Balanced",
-            Self::Low => "Low",
-        }
+    pub(crate) fn label(self, language: Language) -> &'static str {
+        let key = match self {
+            Self::Full => Key::PreviewQualityFull,
+            Self::Balanced => Key::PreviewQualityBalanced,
+            Self::Low => Key::PreviewQualityLow,
+        };
+        text(key, language)
     }
 
     /// The share of the well's size, on each side, the preview is drawn
@@ -144,15 +147,24 @@ mod tests {
 
     #[test]
     fn labels_are_short_distinct_words_in_sentence_case() {
-        let labels: Vec<&str> = PreviewQuality::ALL.iter().map(|q| q.label()).collect();
-        for label in &labels {
-            assert!(!label.is_empty() && label.len() <= 12, "{label}");
-            assert!(label.chars().next().is_some_and(char::is_uppercase));
-            assert!(label.chars().skip(1).all(char::is_lowercase), "{label}");
+        for language in Language::ALL {
+            let labels: Vec<&str> = PreviewQuality::ALL
+                .iter()
+                .map(|q| q.label(language))
+                .collect();
+            for label in &labels {
+                assert!(!label.is_empty() && label.chars().count() <= 12, "{label}");
+                assert!(label.chars().next().is_some_and(char::is_uppercase));
+                assert!(label.chars().skip(1).all(char::is_lowercase), "{label}");
+            }
+            for (index, label) in labels.iter().enumerate() {
+                assert!(!labels[index + 1..].contains(label), "{label} twice");
+            }
         }
-        for (index, label) in labels.iter().enumerate() {
-            assert!(!labels[index + 1..].contains(label), "{label} twice");
-        }
+        assert_eq!(
+            PreviewQuality::Balanced.label(Language::French),
+            "Équilibrée"
+        );
     }
 
     #[test]
