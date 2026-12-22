@@ -95,6 +95,31 @@ impl StingerSettings {
         u32::try_from(numerator.div_ceil(denominator)).ok()
     }
 
+    /// The same stinger played at `frame_rate`, the cut point on the same
+    /// frame: a stinger half as fast cuts twice as late. Refused as
+    /// [`new`](Self::new) refuses a frame rate.
+    pub fn at_rate(&self, frame_rate: FrameRate) -> Result<Self, StudioError> {
+        let same = Self::new(self.folder.clone(), frame_rate, 0)?;
+        // cut · (num / den) frames, played at the new rate, rounded down so
+        // that a cut point within the length stays within it.
+        let numerator =
+            u128::from(self.cut_ms) * u128::from(self.frame_rate.num) * u128::from(frame_rate.den);
+        let denominator = u128::from(self.frame_rate.den) * u128::from(frame_rate.num);
+        Ok(Self {
+            cut_ms: u32::try_from(numerator / denominator).unwrap_or(u32::MAX),
+            ..same
+        })
+    }
+
+    /// The same stinger cutting `cut_ms` after its start.
+    #[must_use]
+    pub fn cutting_at(&self, cut_ms: u32) -> Self {
+        Self {
+            cut_ms,
+            ..self.clone()
+        }
+    }
+
     /// The transition that plays `frame_count` frames of this stinger.
     /// Refused: a length outside the duration range of a fade (no frame
     /// at all included), and a cut point after the last frame ends,
@@ -222,6 +247,23 @@ mod tests {
         let slow = settings(FrameRate { num: 1, den: 1 }, 0);
         assert_eq!(slow.transition(21), none);
         assert!(slow.transition(20).is_ok());
+    }
+
+    #[test]
+    fn another_frame_rate_keeps_the_cut_point_on_its_frame() {
+        // Frame 12 of 24: half a second at 24 fps, 200 ms at 60.
+        let film = settings(FrameRate { num: 24, den: 1 }, 500);
+        let fast = film.at_rate(FrameRate::FPS_60).unwrap();
+        assert_eq!((fast.cut_ms(), fast.frame_rate()), (200, FrameRate::FPS_60));
+        assert_eq!(fast.folder(), film.folder());
+        // A cut on the very end stays within the shorter length.
+        let end = settings(FrameRate::FPS_30, 700).at_rate(FrameRate::FPS_60);
+        assert!(end.unwrap().transition(21).is_ok());
+        assert_eq!(
+            film.at_rate(FrameRate { num: 0, den: 1 }),
+            Err(StudioError::StingerFrameRate)
+        );
+        assert_eq!(film.cutting_at(40).cut_ms(), 40);
     }
 
     #[test]

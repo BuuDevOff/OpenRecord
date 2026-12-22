@@ -44,6 +44,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 pub use self::stinger::{CanvasStingers, StingerSettings};
+pub use self::wipe::WipeDirection;
 use crate::canvas::CanvasMode;
 use crate::errors::DomainError;
 use crate::ids::SceneId;
@@ -163,13 +164,16 @@ impl fmt::Display for TransitionKind {
 /// A transition: a kind and, for a fade, a wipe or a stinger, a duration
 /// in whole milliseconds between [`Transition::MIN_MS`] and
 /// [`Transition::MAX_MS`]. A cut lasts zero milliseconds. A stinger also
-/// has a cut point, in milliseconds from its start, within its duration.
+/// has a cut point, in milliseconds from its start, within its duration;
+/// a wipe has the [direction](WipeDirection) its edge travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Transition {
     kind: TransitionKind,
     duration_ms: u32,
     /// The stinger's cut point; zero for the other kinds.
     cut_ms: u32,
+    /// Where a wipe's edge travels; the default for the other kinds.
+    direction: WipeDirection,
 }
 
 impl Transition {
@@ -182,12 +186,14 @@ impl Transition {
         kind: TransitionKind::Cut,
         duration_ms: 0,
         cut_ms: 0,
+        direction: WipeDirection::Left,
     };
     /// The transition a new studio starts with: a 300 ms fade.
     pub const DEFAULT: Self = Self {
         kind: TransitionKind::Fade,
         duration_ms: 300,
         cut_ms: 0,
+        direction: WipeDirection::Left,
     };
 
     /// A transition of `kind` lasting `duration_ms`. A cut ignores the
@@ -205,6 +211,7 @@ impl Transition {
                         kind,
                         duration_ms,
                         cut_ms: 0,
+                        direction: WipeDirection::Left,
                     })
                 } else {
                     Err(StudioError::TransitionDuration(kind))
@@ -227,6 +234,7 @@ impl Transition {
             kind: TransitionKind::Stinger,
             duration_ms,
             cut_ms,
+            direction: WipeDirection::Left,
         })
     }
 
@@ -235,9 +243,23 @@ impl Transition {
         Self::new(TransitionKind::Fade, duration_ms)
     }
 
-    /// A wipe lasting `duration_ms`.
+    /// A wipe toward the left lasting `duration_ms`.
     pub fn wipe(duration_ms: u32) -> Result<Self, StudioError> {
         Self::new(TransitionKind::Wipe, duration_ms)
+    }
+
+    /// A wipe toward `direction` lasting `duration_ms`.
+    pub fn wipe_toward(direction: WipeDirection, duration_ms: u32) -> Result<Self, StudioError> {
+        Self::wipe(duration_ms).map(|wipe| Self { direction, ..wipe })
+    }
+
+    /// Where a wipe's edge travels; `None` for the other kinds.
+    #[must_use]
+    pub const fn wipe_direction(self) -> Option<WipeDirection> {
+        match self.kind {
+            TransitionKind::Wipe => Some(self.direction),
+            TransitionKind::Cut | TransitionKind::Fade | TransitionKind::Stinger => None,
+        }
     }
 
     /// The kind.
@@ -651,3 +673,4 @@ const fn canvas_index(canvas: StudioCanvas) -> usize {
 mod stinger;
 #[cfg(test)]
 mod tests;
+mod wipe;
