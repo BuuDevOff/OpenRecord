@@ -9,6 +9,9 @@
   ADR-0052 (the NVENC mapping), ADR-0090 (one encoder for Record and Go
   Live).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0245 (rav1e takes a constant bitrate, held over
+  its buffer through rav1e's reservoir, with no filler; option A is
+  taken).
 
 ## Context
 

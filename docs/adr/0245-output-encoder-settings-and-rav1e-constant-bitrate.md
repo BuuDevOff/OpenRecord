@@ -53,8 +53,10 @@ closely than the variable bitrate does:
    names them. Each adapter builds its own:
    - rav1e: `Rav1eBackend::controls()`, no B-frames, presets
      `speed 10`, `9`, `7`, `4`, `0` from UltraFast to Placebo;
-   - NVENC: from the driver's caps, the presets P1, P3, P4, P6, P7 of
-     `config.rs` (left to its owner, see below);
+   - NVENC: `nvenc::controls(&probe)`, from the probe: the largest
+     smallest size of the usable codecs, bitrates that fit NVENC's `u32`
+     bit/s with the peak held, the fewest B-frames of the usable codecs,
+     and the presets P1, P3, P4, P6, P7 of `config.rs`;
    - Media Foundation: its own lane (ADR-0062).
 2. **`OutputVideoSettings`** is what the user picks: a rate control; a
    bitrate (the CBR target or the VBR average) and a VBR peak, in
@@ -82,7 +84,14 @@ closely than the variable bitrate does:
    the frame rate (at most 60), B-frames 0 to the backend's count.
    Whatever the form passes, the backend's own check takes, for any
    picture the backend takes: a test runs every rate control, preset,
-   latency and bound on two backends at three frame rates through both.
+   latency and bound on two backends at three frame rates through both,
+   and another runs them through NVENC's own mapping and caps check.
+   `OutputEncoder` pairs the controls with the frame rate the encoder is
+   fed. Kept settings are **fitted** to the encoder in use before they
+   are shown or used (`OutputVideoSettings::fit`): a rate control it
+   lacks becomes its default's, bitrates, the keyframe interval and
+   B-frames are held to its bounds, so settings kept on NVENC never
+   reach rav1e as they were.
 4. **rav1e takes a constant bitrate.** The descriptor lists CBR. It maps
    to rav1e's bitrate mode with the quantizer uncapped, as VBR, and the
    reservoir (`reservoir_frame_delay`) set to the buffer in frames at the
@@ -93,7 +102,20 @@ closely than the variable bitrate does:
    undershoots, and there is no per-frame bound. AV1 padding OBUs could
    fill, but AV1 in ISOBMFF asks for samples without them, so the
    streams stay without filler.
-5. **Stated tolerance** (`a_constant_bitrate_holds_its_rate_over_its_buffer`):
+5. **Where it lives.** The preferences port gains `output_video` and
+   `save_output_video` (defaults: nothing kept, saving refused); the
+   in-memory store keeps them. Settings > Output shows a Video encoder
+   section under its facts, from `UiServices::output_encoder`: the
+   offered rate controls, the fields of the one picked, B-frames where
+   the encoder makes them, the presets with their native parameters and
+   the low-latency switch, each field's problem under it while typing,
+   Save, Enter and Use defaults. While no encoder is named the section
+   says so and the page keeps "cannot be changed yet".
+6. **Encoder latency per packet.** The encode loop timed each picture
+   to its packet while at most 32 waited; rav1e holds 33 pictures at
+   HighQuality and 43 at Placebo with low latency off, so their samples
+   were lost. It times 64 now.
+7. **Stated tolerance** (`a_constant_bitrate_holds_its_rate_over_its_buffer`):
    over 4 s of busy pictures (noise, 128x72, 30 fps) at 300 kbit/s with a
    one-second buffer, the whole clip is within 10 % of the target and
    every one-second window within 0.5 to 1.5 times it. Measured: 300
@@ -134,16 +156,21 @@ against the same controls, and a test shows the two checks agree.
 - A rav1e stream may now be opened at a constant bitrate; the app's
   stream plan (`apps/desktop/src/recording/plan.rs`) still asks rav1e
   for a VBR with its peak at the average, unchanged by this ADR.
-- The settings are not saved or applied yet: the preferences store, the
-  Settings > Output controls and the desktop wiring that hands the saved
-  settings to the recorder and Go Live are the next steps of 7.3.
-- NVENC still validates on its own (`crates/nvenc/src/config.rs`); its
-  controls (B-frames from the caps, presets P1 to P7) are left to its
-  owner, as in ADR-0097.
-- Encoder latency per packet was already measured: the encode loop's
-  `feed_to_packet` histogram (ADR-0050) times each frame from `feed` to
-  the drain that returns its packet, and `MediaMetrics::observe_encode`
-  merges it when a loop stops. Nothing changes there.
+- Not done here: the JSON preferences file does not keep the settings
+  yet (its format was being changed by another lane), the composition
+  root does not name the encoder in `UiServices::output_encoder`, and
+  the recorder and Go Live do not open their encoder with the saved
+  settings (`apps/desktop/src/recording/plan.rs` keeps its constants).
+  Until then the section says the build names no encoder.
+- NVENC still validates on its own (`crates/nvenc/src/config.rs`);
+  moving it onto the shared check is left, as in ADR-0097. Its controls
+  agree with it (tested).
+- Encoder latency per packet: the encode loop's `feed_to_packet`
+  histogram (ADR-0050) times each picture from `feed` to the drain that
+  returns its packet, and `MediaMetrics::observe_encode` merges it when
+  a loop stops. With 64 inputs timed, every packet of every rav1e preset
+  is counted. The running figure is still merged only at the loop's
+  stop.
 
 ## Compliance and license notes
 
@@ -153,16 +180,27 @@ its rate-control behaviour were read from the rav1e 0.8.1 sources
 
 ## References
 
-- Application tests (`services::encoder_settings::output`, 9): the
+- Application tests (`services::encoder_settings::output`, 13): the
   controls per backend, the stream default, a round trip of saved
   settings, each field problem named, a rate control the backend lacks,
-  only the picked rate control's fields checked, `apply`, and the form
-  and the backend check agreeing over 420 cases.
+  only the picked rate control's fields checked, `apply`, validity, the
+  form and the backend check agreeing over 420 cases, the output
+  encoder, and kept settings fitted to another encoder and passing both
+  checks at every bound. `encode_loop`: 100 inputs behind a 45-picture
+  lookahead all timed. The in-memory store keeps the settings.
+- NVENC tests (`backend::tests`, pure, no GPU): the controls from a
+  probe, and 80 form cases through `config::settings` and `check_caps`.
+- UI tests (`settings::output_encoder`, 8): the fields per rate control,
+  each problem under its field in English and French, the form from the
+  picks and the typed texts, the save notices, the labels, the read, and
+  the page's facts once an encoder is named. The section was not drawn
+  in a window.
 - rav1e tests (`software_av1::rate_tests`): the buffer mapped to the
   reservoir; the stated CBR tolerance on a test clip with its keyframes;
   each preset's speed reaching rav1e (the backend's packets equal those
   of a context given the speed by hand, over a gradient and over noise,
   and no two presets alike); the Output form's settings reaching the
-  packets (a keyframe every second at 30 fps: keyframes 0, 30, 60).
+  packets (a keyframe every second at 30 fps: keyframes 0, 30, 60);
+  the deepest delay (43 frames at Placebo) below the 64 inputs timed.
 - Not measured: picture quality per preset; CBR on real content or at
   real sizes; an external decode of the CBR streams.
