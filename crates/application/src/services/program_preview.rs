@@ -13,6 +13,8 @@
 //! the sources the active scene shows, and closed as soon as it stops
 //! showing them.
 
+mod effects;
+mod program;
 #[cfg(test)]
 mod tests;
 
@@ -29,18 +31,23 @@ use futures::{Stream, StreamExt};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::source::CaptureTarget;
-use openrecord_media_core::FrameRate;
+use openrecord_domain::studio::StudioCanvas;
+use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
 use tracing::warn;
 
+use self::effects::{effect_scene, EffectScene};
+use self::program::{ProgramSource, Shot};
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
+use crate::ports::compositor::{Layer, Rect, Scene, SceneFilterer, StingerOverlay};
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, PreviewFrame, PreviewRenderer, PreviewStatus,
     ProgramPreview, StillImageLoader,
 };
+use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
-use crate::services::scene_sources::layers::preview_scene;
 use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::studio::{ProgramTrack, StudioService};
 
 /// How the preview draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +115,14 @@ struct Inner {
     capture_unavailable: String,
     images: Arc<dyn StillImageLoader>,
     renderer: Arc<dyn PreviewRenderer>,
+    /// Draws text sources (ADR-0139); without it they are reported as
+    /// not drawn.
+    text: Option<Arc<dyn TextRasterizer>>,
+    /// Passes layers through their filter chains (ADR-0127); without it
+    /// they are drawn unfiltered.
+    filters: Option<Arc<dyn SceneFilterer>>,
+    /// The Program shown instead of the active scene, if any.
+    program: Option<ProgramSource>,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -137,6 +152,9 @@ impl ProgramPreviewService {
                 capture_unavailable: ports.capture_unavailable,
                 images: ports.images,
                 renderer: ports.renderer,
+                text: None,
+                filters: None,
+                program: None,
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
@@ -148,6 +166,63 @@ impl ProgramPreviewService {
             }),
             worker: Mutex::new(None),
         }
+    }
+
+    /// The same preview, drawing text sources with `text` (ADR-0139). A
+    /// running preview is stopped first.
+    #[must_use]
+    pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
+        self.inner_mut().text = Some(text);
+        self
+    }
+
+    /// The same preview, passing every layer's source through its filter
+    /// chain with `filters` before drawing it (ADR-0127). A running
+    /// preview is stopped first.
+    #[must_use]
+    pub fn with_filters(mut self, filters: Arc<dyn SceneFilterer>) -> Self {
+        self.inner_mut().filters = Some(filters);
+        self
+    }
+
+    /// The same preview, showing the Program of `canvas` in `studio` and
+    /// its transitions, timed on `clock` as the canvas's outputs are,
+    /// instead of the active scene. A stinger is drawn once given by
+    /// [`set_stinger`](Self::set_stinger); a fade or a wipe is shown as a
+    /// cut. A running preview is stopped first.
+    #[must_use]
+    pub fn with_program(
+        mut self,
+        studio: Arc<StudioService>,
+        canvas: StudioCanvas,
+        clock: Arc<dyn MediaClock>,
+    ) -> Self {
+        self.inner_mut().program = Some(ProgramSource {
+            studio,
+            canvas,
+            clock,
+            stinger: Mutex::new(None),
+        });
+        self
+    }
+
+    /// Play `stinger` over the Program changes whose transition is a
+    /// stinger, or none: such a change is then shown as a cut. Does
+    /// nothing on a preview that does not follow a Program.
+    pub fn set_stinger(&self, stinger: Option<Arc<dyn StingerOverlay>>) {
+        if let Some(program) = &self.inner.program {
+            *program
+                .stinger
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = stinger;
+        }
+    }
+
+    /// The preview's state, to set it up: the preview is stopped first, so
+    /// no thread holds it.
+    fn inner_mut(&mut self) -> &mut Inner {
+        self.stop();
+        Arc::get_mut(&mut self.inner).expect("a stopped preview's state is held by nothing else")
     }
 
     fn worker(&self) -> MutexGuard<'_, Option<Worker>> {
@@ -281,6 +356,11 @@ struct Drawn {
     revision: u64,
     size: Size,
     generation: u64,
+    /// The scene shown.
+    scene: Option<openrecord_domain::ids::SceneId>,
+    /// Whether a transition was drawing: its last frame is drawn again
+    /// without it.
+    moving: bool,
 }
 
 impl Inner {
@@ -290,31 +370,53 @@ impl Inner {
 
     /// The preview thread: draw what changed, then wait for the next tick
     /// of the frame rate or a change of the scenes, until told to stop.
+    /// While a transition draws, every tick draws.
     fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
         let mut inputs = Inputs::new(InputPorts {
             capture: self.capture.clone(),
             capture_unavailable: self.capture_unavailable.clone(),
             images: Arc::clone(&self.images),
             frame_rate: self.config.frame_rate,
-        });
+        })
+        .with_text(self.text.clone());
         let interval = frame_interval(self.config.frame_rate);
         let (wake, woken) = crossbeam_channel::bounded(1);
         let waker = Waker::from(Arc::new(ChannelWaker(wake)));
         let mut context = Context::from_waker(&waker);
         let mut changes = scene_changes(&self.scenes);
+        let mut studio_changes = self
+            .program
+            .as_ref()
+            .map(|program| studio_changes(&program.studio));
+        let mut track = self
+            .program
+            .as_ref()
+            .map(|program| ProgramTrack::new(program.canvas, &program.studio));
         let mut drawn: Option<Drawn> = None;
         let mut tick = Instant::now();
         loop {
             // Take the changes so far; the next one wakes this thread.
             while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
+            if let Some(studio_changes) = &mut studio_changes {
+                while let Poll::Ready(Some(())) = studio_changes.poll_next_unpin(&mut context) {}
+            }
             inputs.poll();
+            let shot = match (&self.program, &mut track) {
+                (Some(program), Some(track)) => program.shot(track),
+                _ => Shot {
+                    scene: self.scenes.active(),
+                    ..Shot::default()
+                },
+            };
             let wanted = Drawn {
                 revision: self.scenes.revision(),
                 size: self.shared().size,
                 generation: inputs.generation(),
+                scene: shot.scene,
+                moving: shot.moving,
             };
-            if drawn != Some(wanted) {
-                self.draw(&mut inputs, wanted.size, wanted.revision);
+            if shot.moving || drawn != Some(wanted) {
+                self.draw(&mut inputs, wanted.size, wanted.revision, shot);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
                     ..wanted
@@ -336,24 +438,24 @@ impl Inner {
         inputs.close_all();
     }
 
-    /// Draw the active scene at `size` and publish it. `revision` is the
+    /// Draw what `shot` shows at `size` and publish it. `revision` is the
     /// revision of the scenes read before this call.
-    fn draw(&self, inputs: &mut Inputs, size: Size, revision: u64) {
+    fn draw(&self, inputs: &mut Inputs, size: Size, revision: u64, shot: Shot) {
         let collection = self.scenes.snapshot();
         let mut not_drawn = Vec::new();
         let mut problem = None;
         let scale = scale_of(size, self.config.canvas);
-        let mut scene = crate::ports::compositor::Scene {
+        let mut scene = Scene {
             background: self.config.background,
             layers: Vec::new(),
         };
         let mut frames = Vec::new();
         let mut sizes = HashMap::new();
-        let active = self.scenes.active();
+        let active = shot.scene;
         match active {
             None => inputs.reconcile(&collection, &HashSet::new()),
             Some(active) => {
-                let list = openrecord_domain::scene::render_list(
+                let list = openrecord_domain::scene::render_list_with_effects(
                     &collection,
                     active,
                     self.config.canvas,
@@ -364,7 +466,7 @@ impl Inner {
                         warn!(%error, "the active scene could not be laid out");
                         problem = Some("The scene could not be laid out.".to_owned());
                     }
-                    Ok(list) => {
+                    Ok((list, effects)) => {
                         sizes.extend(
                             list.layers
                                 .iter()
@@ -378,16 +480,21 @@ impl Inner {
                             .collect();
                         inputs.reconcile(&collection, &needed);
                         let (sources, infos) = inputs.frames();
-                        let (built, skipped) =
-                            preview_scene(&list, scale, self.config.background, &|source| {
-                                infos.get(&source).copied()
-                            });
-                        scene = built;
-                        frames = sources;
-                        not_drawn = reasons(inputs, &skipped);
+                        let built = effect_scene(
+                            &list,
+                            &effects,
+                            scale,
+                            self.config.background,
+                            &|source| infos.get(&source).copied(),
+                        );
+                        not_drawn = reasons(inputs, &built.skipped);
+                        (scene, frames) = self.filtered(built, sources, &mut problem);
                     }
                 }
             }
+        }
+        if let Some(overlay) = shot.overlay {
+            place_overlay(&mut scene, &mut frames, overlay, self.config.canvas, scale);
         }
         let bgra = match self
             .renderer
@@ -424,13 +531,32 @@ impl Inner {
         }
         shared.status = PreviewStatus::Running { not_drawn, problem };
         if published {
-            shared
-                .subscribers
-                .retain_mut(|subscriber| match subscriber.try_send(()) {
-                    Ok(()) => true,
-                    // Full: a wake is pending already.
-                    Err(error) => !error.is_disconnected(),
-                });
+            wake_subscribers(&mut shared.subscribers);
+        }
+    }
+}
+
+impl Inner {
+    /// The scene of `built` and the sources it names: its layers pointed
+    /// at filtered copies of `sources` when a layer has a chain and the
+    /// preview has a filterer. When filtering fails the scene is drawn
+    /// unfiltered and `problem` says so.
+    fn filtered(
+        &self,
+        built: EffectScene,
+        sources: Vec<VideoFrame>,
+        problem: &mut Option<String>,
+    ) -> (Scene, Vec<VideoFrame>) {
+        let Some(filterer) = self.filters.as_ref().filter(|_| !built.chains.is_empty()) else {
+            return (built.scene, sources);
+        };
+        match filterer.filter_scene(&built.scene, &built.chains, &sources) {
+            Ok(drawn) => drawn,
+            Err(error) => {
+                warn!(%error, "the preview's filters could not be drawn");
+                *problem = Some("The filters could not be drawn.".to_owned());
+                (built.scene, sources)
+            }
         }
     }
 }
@@ -458,6 +584,55 @@ fn scene_changes(scenes: &SceneService) -> Pin<Box<dyn Stream<Item = ()>>> {
         })
         .fuse(),
     )
+}
+
+/// `overlay` drawn over the whole of a `canvas` drawn `scale` times its
+/// size, as the outputs draw a stinger frame (ADR-0141): one more layer
+/// over `scene`, its frame after `frames`.
+fn place_overlay(
+    scene: &mut Scene,
+    frames: &mut Vec<VideoFrame>,
+    overlay: VideoFrame,
+    canvas: Size,
+    scale: f64,
+) {
+    scene.layers.push(Layer::new(
+        frames.len(),
+        Rect::new(
+            0.0,
+            0.0,
+            narrow(f64::from(canvas.width) * scale),
+            narrow(f64::from(canvas.height) * scale),
+        ),
+    ));
+    frames.push(overlay);
+}
+
+/// Wake every subscriber of a published frame, forgetting those gone.
+fn wake_subscribers(subscribers: &mut Vec<mpsc::Sender<()>>) {
+    subscribers.retain_mut(|subscriber| match subscriber.try_send(()) {
+        Ok(()) => true,
+        // Full: a wake is pending already.
+        Err(error) => !error.is_disconnected(),
+    });
+}
+
+/// The changes of `studio`, one item each wake, until the service is
+/// gone; polled after that, it stays ended.
+fn studio_changes(studio: &StudioService) -> Pin<Box<dyn Stream<Item = ()>>> {
+    Box::pin(
+        futures::stream::unfold(studio.subscribe(), |mut subscription| async move {
+            subscription.changed().await.map(|_| ((), subscription))
+        })
+        .fuse(),
+    )
+}
+
+/// `value` as the compositor's `f32`. Canvas sizes are far inside its
+/// range.
+#[allow(clippy::cast_possible_truncation)]
+fn narrow(value: f64) -> f32 {
+    value as f32
 }
 
 /// `size` scaled down, keeping its aspect ratio, to fit `max`; at least
