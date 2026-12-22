@@ -22,7 +22,8 @@
   `crates/domain/src/studio.rs` (`StudioCanvas::of_mode`),
   `apps/desktop/src/studio_wiring.rs` (`scene_on_air`,
   `with_kept_studio`),
-  `apps/desktop/src/recording/windows/studio_canvas.rs`; tests in `studio/frozen_tests.rs`,
+  `apps/desktop/src/recording/windows/studio_canvas.rs`,
+  `apps/desktop/src/recording/windows/camera.rs`; tests in `studio/frozen_tests.rs`,
   `studio/saved_tests.rs`, `studio_state/tests.rs`,
   `program_canvas/program_tests.rs`,
   `program_preview/tests/program.rs`,
@@ -120,6 +121,11 @@ time. Startup only reads that small file.
   the Program of its studio canvas
   (`apps/desktop/src/recording/windows/studio_canvas.rs`): with only the
   Mobile canvas enabled, Record and Go Live get the Mobile Program.
+- The virtual camera's canvas composes the studio's Program too
+  (`recording::fed_camera` given the followed Program): the Mobile
+  Program when the watching application asks for a portrait picture,
+  the PC Program otherwise. The studio's stingers reach the follower of
+  each canvas.
 
 ## Consequences
 
@@ -135,9 +141,6 @@ time. Startup only reads that small file.
 
 ## Not done here
 
-- The virtual camera's canvas still composes the active scene: wiring
-  `FollowedProgram` into `recording::fed_camera` waits for that file to be
-  free of another change in flight.
 - Each canvas pipeline of ADR-0276 beyond the first should follow
   `followed.on(StudioCanvas::of_mode(mode))` of its own canvas; that is
   left to the wiring of those launchers.
