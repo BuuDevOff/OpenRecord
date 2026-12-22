@@ -13,12 +13,13 @@ use gpui::{
 use openrecord_application::services::scene::EditLabel;
 use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
-use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
+use openrecord_domain::scene::{ItemContent, ScaleFilter, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
 use super::keys;
 use super::media_settings::{AudioFileEdit, PlaylistEdit};
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
+use super::scale_filter::scale_filter_entry;
 use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
 use super::video_file_settings::VideoFileEdit;
@@ -145,6 +146,9 @@ pub(super) enum Command {
     /// Forget the alerts an alert widget shows and keeps waiting.
     ClearAlerts(SourceId),
     Arrange(SceneItemId, Arrangement),
+    /// Sample an item's source with this filter at another size
+    /// (ADR-0293).
+    ScaleFilter(SceneItemId, ScaleFilter),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
     NewCollection,
@@ -313,6 +317,7 @@ pub(super) fn item_menu(
     ]);
     lines.push(MenuLine::Separator);
     lines.extend(transform_section(item, found));
+    lines.extend(scale_filter_entry(item, found));
     lines.push(MenuLine::Separator);
     if let Some(group) = group_to_ungroup(scene, &[item]) {
         lines.push(entry(say(Key::RailUngroup), &[], Command::Ungroup(group)));

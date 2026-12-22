@@ -115,6 +115,23 @@ position and size and **Align with each other** (**Left edges**,
 edges**). A typed value takes effect with Enter, and each change is one
 undo step.
 
+**Scale filter.** How a source is drawn at another size than its own,
+for each item that shows a source. The transform editor lists the
+choices, for one item or for all those selected; **Scale filter** in the
+item's menu shows the one in use and moves to the next:
+
+- **Automatic** suits most sources: smooth when enlarged, averaged when
+  reduced;
+- **Nearest** keeps hard pixels, for pixel art and old games;
+- **Bilinear** is smooth and light;
+- **Bicubic** is sharper than Bilinear in an enlargement;
+- **Area** averages at any size and angle, for a source drawn much
+  smaller, turned or not.
+
+It is saved with the scene, and Record, Go Live and the previews draw it.
+A preview samples at its own size, so a fine difference shows best in a
+recording.
+
 **Blend modes and filters.** Alt+Enter on a selected item opens the
 **source inspector**: the item's **Blend mode** (**Normal**, **Add**,
 **Multiply**, **Screen**) and its filters, in the order they apply.

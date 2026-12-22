@@ -34,6 +34,7 @@ mod menus;
 mod model;
 mod plugin_settings;
 mod projector_menu;
+mod scale_filter;
 mod scene_list;
 mod slideshow_settings;
 #[cfg(all(test, debug_assertions))]
@@ -77,6 +78,7 @@ use self::keys::{
 };
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
+pub(super) use self::scale_filter::filter_name;
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
 pub(crate) use self::widget_settings::alert_phrases;
 use super::light::PanelLight;
@@ -1139,6 +1141,7 @@ impl ScenesRail {
                 }
             }
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
+            Command::ScaleFilter(item, filter) => self.set_scale_filter(item, filter, cx),
             Command::SwitchCollection(index) => self.switch_collection(index, cx),
             Command::NewCollection => self.new_collection(cx),
             Command::DuplicateCollection => self.duplicate_collection(cx),

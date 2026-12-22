@@ -6,7 +6,8 @@
 //! content's alignment in them) as choices, buttons that align it on the
 //! canvas, and Reset. For several items it shows where their extent lies
 //! and how large it is, and buttons that align them with each other;
-//! locked items stay where they are. It follows the selection while it is
+//! locked items stay where they are. The scale filter of the items that
+//! show a source is chosen here too (ADR-0293). It follows the selection while it is
 //! open, and the values follow the scene, whoever changes it.
 //!
 //! Every change goes through `SceneService::set_item_transforms`, so it
@@ -38,9 +39,10 @@ use openrecord_application::services::scene::{GestureId, SceneService};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{
-    Alignment, Bounds, BoundsFit, ItemContent, RectF, SceneError, Transform,
+    Alignment, Bounds, BoundsFit, ItemContent, RectF, ScaleFilter, SceneError, Transform,
 };
 
+use self::draw::scale::{scaled, Scaled};
 use self::model::{item_name, parse, several_title, Field, One, Target};
 use super::arrange::{self, align_target, aligned, bounded, chosen, realigned, Align, Placed};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
@@ -133,6 +135,8 @@ enum Stop {
     Fit(Option<BoundsFit>),
     /// Where the content sits in its bounds.
     BoundsPin(Alignment),
+    /// The scale filter of the items showing a source (ADR-0293).
+    Scale(ScaleFilter),
     /// Align on the canvas, or with each other.
     Align(Align),
     Reset,
@@ -146,6 +150,8 @@ struct Shown {
     selected: Vec<SceneItemId>,
     title: String,
     target: Target,
+    /// The scale filter of the items that show a source.
+    scale: Option<Scaled>,
 }
 
 /// The transform editor.
@@ -382,6 +388,7 @@ impl TransformEditor {
             scene,
             selected,
             title,
+            scale: scaled(&snapshot, scene, &target),
             target,
         })
     }
@@ -664,6 +671,10 @@ impl TransformEditor {
     /// A press on the button `stop`.
     fn press(&mut self, stop: Stop, cx: &mut Context<'_, Self>) {
         self.end_held();
+        if let Stop::Scale(filter) = stop {
+            self.set_scale(filter, cx);
+            return;
+        }
         let Some(shown) = &self.shown else {
             return;
         };

@@ -3219,6 +3219,14 @@ keys! {
     TransformLockedNotice = "production.transform.locked_notice",
     /// A change the scene refused.
     TransformNotApplied = "production.transform.not_applied",
+    /// The scale filter's caption, and its entry in an item's menu
+    /// (ADR-0293).
+    ScaleFilterTitle = "production.scale_filter.title",
+    ScaleFilterAutomatic = "production.scale_filter.automatic",
+    ScaleFilterNearest = "production.scale_filter.nearest",
+    ScaleFilterBilinear = "production.scale_filter.bilinear",
+    ScaleFilterBicubic = "production.scale_filter.bicubic",
+    ScaleFilterArea = "production.scale_filter.area",
     // Production: the chat panel and the chat widget (ADR-0232).
     ChatTitleGlobal = "production.chat.title_global",
     ChatTitleProvider = "production.chat.title_provider",

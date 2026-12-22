@@ -21,6 +21,8 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{Source, SourceKind};
 
+mod scale_tests;
+
 use super::model::Field;
 use super::{EditTransform, TransformEditor, EDIT_KEYS};
 use crate::locale::{self, Language, LanguageChoice};

@@ -6,6 +6,8 @@
 //! Shift+Tab go round the panel's controls in the order they are drawn.
 //! The texts come from the catalog in the chosen language.
 
+pub(super) mod scale;
+
 use gpui::{
     div, prelude::*, ClickEvent, Context, Div, FontWeight, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, Role, SharedString, Stateful, Toggled, Window,
@@ -26,7 +28,7 @@ use crate::views::production::arrange::Align;
 /// Width of the panel.
 const WIDTH: f32 = 340.0;
 /// Most the panel grows before it scrolls.
-const MAX_HEIGHT: f32 = 760.0;
+const MAX_HEIGHT: f32 = 820.0;
 /// Width of a field's short label.
 const LABEL: f32 = 44.0;
 /// Width of a field.
@@ -594,6 +596,10 @@ impl TransformEditor {
             if items.iter().any(|placed| placed.locked) {
                 notes.push(Key::TransformSomeLocked);
             }
+        }
+        if let Some(scaled) = &shown.scale {
+            let row = self.scale_row(scaled, order, palette, window, cx);
+            panel = self.add(panel, row);
         }
         for note in notes {
             panel = self.add(panel, caption(text(note, language), palette.text_muted));
