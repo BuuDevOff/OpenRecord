@@ -14,6 +14,9 @@ use openrecord_application::in_memory::{
     UnavailableRecordingsFolder, UnavailableResourceMonitor, UnavailableSceneFiles,
     UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
+use openrecord_application::ports::audio_device_settings::{
+    AudioDeviceSettings, NoAudioDeviceSettings,
+};
 use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
@@ -307,6 +310,11 @@ pub struct UiServices {
     pub system_motion: Arc<dyn SystemMotion>,
     /// The audio routing and meters of the mixer (ADR-0074).
     pub audio: AudioServices,
+    /// The audio devices as Settings > Audio shows them: each input's
+    /// state, its buffer sizes and its latency to the monitor, and what
+    /// the feedback guard refused (TASK.md 6.10b, ADR-0113). Read and set
+    /// on the background executor: both may list devices.
+    pub audio_devices: Arc<dyn AudioDeviceSettings>,
     /// The replay save, the screenshot and the recordings library
     /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
     /// controls disabled with the reason.
@@ -366,6 +374,7 @@ impl UiServices {
             system_contrast: Arc::new(FixedContrast::standard()),
             system_motion: Arc::new(FixedMotion::unknown()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
+            audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
         }
     }

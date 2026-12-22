@@ -457,7 +457,8 @@ impl SettingsView {
             page = page
                 .child(self.tracks_panel(document, locked, palette, cx))
                 .child(self.stream_panel(document, locked, palette, cx))
-                .child(self.routing_panel(palette, cx));
+                .child(self.routing_panel(palette, cx))
+                .child(self.devices_panel(palette, cx));
             if locked {
                 page = page.child(note(text(OUTPUTS_RUN, language), palette));
             }

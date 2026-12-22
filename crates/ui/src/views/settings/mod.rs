@@ -15,6 +15,7 @@
 
 mod accounts;
 mod appearance;
+mod audio_devices;
 mod audio_settings;
 mod category;
 #[cfg(debug_assertions)]
@@ -93,6 +94,9 @@ pub struct SettingsView {
     /// The Audio page: the routing in Simple or Advanced mode, made when
     /// the page is first drawn.
     routing_modes: Option<Entity<RoutingModesView>>,
+    /// The Audio page: the devices of the inputs and the monitor
+    /// (TASK.md 6.10b).
+    audio_devices: audio_devices::DeviceSection,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -128,6 +132,7 @@ impl SettingsView {
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,
+            audio_devices: audio_devices::DeviceSection::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
