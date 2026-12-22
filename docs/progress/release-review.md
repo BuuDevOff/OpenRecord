@@ -7,14 +7,15 @@ says what is still needed for each one, and ends with the shortest path to
 each release gate. It ticks nothing. The boxes in `TASK.md` belong to the
 lead and the owner.
 
-- **Pinned to** `ba4c7d2c` on `v1/waves` (the same line as `main`), on
+- **Pinned to** `786ab73a` on `v1/waves` (the same line as `main`), on
   2026-12-22. Other lanes were committing while this review was written.
   Where a commit landed during the review and changed an item, the item
   cites it. Anything later is not described here.
 - **Read for it:** `TASK.md` (all 239 unchecked boxes, with their
   "Done so far" notes); the audits `docs/progress/capture-status.md`,
   `ui-status.md`, `scenes-status.md` and `audio-status.md`;
-  `docs/progress.md`; the ADRs each item names; and the code at the pinned
+  `docs/progress.md`; the status and "Consequences" or "Not done" sections
+  of the ADRs the entries cite; and the code at the pinned
   commit, mainly what `apps/desktop` builds and what `UiServices::in_memory`
   (`crates/ui/src/services.rs`) leaves as a stand-in. When the code and a
   note disagree, the code wins. TASK.md notes and the four audits are
@@ -22,8 +23,10 @@ lead and the owner.
 - **Not run for it:** no test, no build and no app. The only commands run
   were read-only: `git`, `gh` (issues, runs, releases), and `cargo deny`
   (see "Licensing state"). A "test" named below was found in the tree, not
-  run again here. A "lane at work" is one whose uncommitted files were seen
-  in the shared tree during the review.
+  run again here. A "lane at work" is a wiring lane that this round's brief
+  names (settings backup, OAuth, monitor output, chat, plugins, region
+  capture, Instant Delay); for some of them, their uncommitted files were
+  also seen in the shared tree.
 
 ## How the boxes are sorted
 
@@ -70,10 +73,10 @@ tagged, so the counts stay A to F:
 
 | List | Boxes | Of which standing rules | Of which candidates to tick |
 | --- | ---: | ---: | ---: |
-| A. Code left that agents can write on this Windows machine | 80 | 0 | 0 |
-| B. Built and tested, waiting only for wiring into the app | 40 | 0 | 0 |
-| C. Waiting for an owner decision | 56 | 11 | 4 |
-| D. Waiting for hardware or a live run | 42 | 0 | 2 |
+| A. Code left that agents can write on this Windows machine | 93 | 0 | 1 |
+| B. Built and tested, waiting only for wiring into the app | 29 | 0 | 0 |
+| C. Waiting for an owner decision | 57 | 11 | 3 |
+| D. Waiting for hardware or a live run | 39 | 0 | 2 |
 | E. Waiting for Linux or macOS | 16 | 0 | 0 |
 | F. Waiting for accounts, signing, a release or a legal review | 5 | 0 | 0 |
 | **Total** | **239** | **11** | **6** |
@@ -83,10 +86,11 @@ tagged, so the counts stay A to F:
 This affects every gate, so it comes first.
 
 - The last `ci` run on `main` that completed green is on `dc825184`
-  (2026-12-21 22:25 UTC, run 50914024962), 1135 commits before the pinned
-  commit. Since then the runs on `main` were 292 cancelled (each push
-  cancels the run before it), 7 failed and 1 pending, at the time of
-  writing (`gh run list --workflow ci --branch main`). The latest failure
+  (2026-12-21 22:25 UTC, run 50914024962), 1153 commits before the
+  pinned commit. Of the 697 `ci` runs on `main` since then (`gh run list
+  --workflow ci --branch main --limit 1000`, at the time of writing), 567
+  were cancelled (each push cancels the run before it), 129 failed and 1
+  was pending; none passed. The latest failure
   (run 51019836182, on `77a7cb22`) stopped at `cargo check` on all three
   systems: the locale keys `StatusRepairAtStartup` and `LanguageMemory`
   were used but not defined. The keys were later replaced by `e37dc896`
@@ -103,7 +107,7 @@ that cannot happen while each push cancels the run in progress.
 
 ## A. Code left that agents can write on this Windows machine
 
-80 boxes.
+93 boxes.
 
 - **2.6** Define domain entities, use cases, inbound/outbound ports, adapters and ... (line 83). Open through 2.6c (A) and 2.6d (A).
 - **2.6c** Use cases and the remaining ports (line 86). 2.6c.1 ticked; open through 2.6c.2.
@@ -122,15 +126,16 @@ that cannot happen while each push cancels the run in progress.
 - **5.6** Share capture resources across canvases; allow independent layout, crop ... (line 158). `SharedCaptures` and `SharedCapturePort` exist (ADR-0130, ADR-0194). Left: the canvas plan on the running pipeline, sending each destination to a canvas (9.4b), and cameras that cannot be opened twice (scenes-status list 4).
 - **5.7** Implement per-canvas preview enable/disable, fullscreen projector, preview/program studio mode ... (line 159). The preview switch and the projector exist (ADR-0166) but the app uses neither (`CanvasPreviews` unused; no `ProjectorHost`). Open also through 5.7a (A) and 5.7b (A).
 - **5.7a** Studio mode (owner request, 2026-12-21), as in OBS: a ... (line 160). Studio mode with a Program view and shared captures is in the app (ADR-0194; `e1c4c9bd`, `cb7f1458`). Left (scenes-status list 4): the Mobile Program; the virtual camera and `{scene}` following the Program; a control that chooses the stinger folder; studio state saved; Preview edits kept off the Program; a transition picker.
-- **5.7b** Transitions for studio mode and scene switches on both ... (line 161). Cut, fade, wipe and stinger exist on the CPU and Direct3D 11 (ADR-0079, ADR-0141, ADR-0195). `d13beaed` composes studio fades and wipes through a transition port. Left (scenes-status list 4): fades and wipes on Record and Go Live in the app (a cut today), a stinger setting, and the preview's Direct3D 11 transitions in the app. Then D: the frame time measured again on an idle GPU.
+- **5.7b** Transitions for studio mode and scene switches on both ... (line 161). Cut, fade, wipe and stinger exist on the CPU and Direct3D 11 (ADR-0079, ADR-0141, ADR-0195). `d13beaed` composes studio fades and wipes through a transition port, and since `786ab73a` the program canvas mixes them; whether the app's NVENC canvas is given that renderer was not checked. Left (scenes-status list 4): fades and wipes seen on Record and Go Live in the app (a cut before these commits), a stinger setting, and the preview's Direct3D 11 transitions in the app. Then D: the frame time measured again on an idle GPU.
 - **5.8** Test simultaneous canvases and single-canvas mode without unnecessary rendering ... (line 163). The canvas plan's tests over fakes (ADR-0130). Next: the same checks on the running pipeline once 5.5 runs one canvas per enabled canvas. Then D: hardware.
 - **6.1** Advanced audio track mapping (owner specification, 2026-12-12) (line 166). Most of 6.1 is ticked. Open: 6.1i (B), 6.1j (D), 6.1k (E), 6.1q (C), 6.1t (D), 6.1v (D), 6.1x (A), 6.1z (C).
+- **6.1i** Separate monitoring, recording, live streaming and VOD routing (line 175). Separation of mixes is tested (`output_mixes`, `source_monitoring`). The VOD track goes to Twitch over Enhanced RTMP (ADR-0181; `crates/streaming/src/transport.rs` reads `rtmp_audio_tracks`), and the matrix names a monitoring bus that feeds an output (`a6396ae0`). The monitor output is built (ADR-0199), and since `20559193` `MonitorOutputs` owns it behind a feedback guard and reopens it on device changes. Left in code: no editor picks the monitoring device (`set_monitoring_device` has no caller in `crates/ui`). Then B: `apps/desktop` builds `MonitorOutputs` (the round's monitor-output lane); D: `wasapi_render_live` and listening.
 - **6.1x** Real-time routing graph engine: input, processing, routing and output ... (line 190). The engine runs splitter, merger, sidechain and conditional nodes and the latency delays (ADR-0200). Left (audio-status): those kinds in the routing document, its storage and the editor; `set_condition` called by the recording and Go Live paths; tap timestamps moved back by the common latency. Then D: a listening check.
 - **6.2** Enumerate and capture microphones, system audio, application audio and ... (line 193). 6.2a ticked. Open through 6.2b (D) and 6.2c (A).
 - **6.2c** Per-application audio; PipeWire/PulseAudio and CoreAudio backends (line 196). `WasapiBackend::applications()` and process-loopback streams (`open_application`, ADR-0201) exist; the app neither offers nor opens an application source. Next: an application input in the routing and the sources menu, opened through the backend. Then D: `wasapi_streams_live --ignored`; E: PipeWire, PulseAudio and CoreAudio.
 - **6.10** Implement audio device hotplug, reconnect, buffer size configuration, monitoring ... (line 214). 6.10a ticked; open through 6.10b.
 - **6.10b** Buffer size configuration, monitoring latency and feedback prevention; hotplug ... (line 216). The Devices panel (ADR-0183), WASAPI periods (`open_with_period`, ADR-0201) and the monitor output (ADR-0199) exist. `AudioDeviceSettings` has no implementation outside the UI's test double: `audio_devices` stays `NoAudioDeviceSettings` in the app, the source plan has no buffer field, and the engine opens streams without a period (audio-status, 6.10). Next: that adapter and the buffer field through the engine. Then B: the monitor output; D: `wasapi_details_live` and hotplug on real hardware.
-- **7.3** Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes ... (line 231). 7.3a to 7.3c ticked. The shared settings check and rav1e CBR exist (ADR-0097, ADR-0245). Output encoder settings are modelled and kept in memory (`c23b629e`), and the preferences can keep them (`eae8a4fd`). ADR-0245 "Consequences" says the stream plan (`apps/desktop/src/recording/plan.rs`) still uses constants. Next: NVENC on the shared check, and the plan reading the saved settings. Then D: an external decode of the new rav1e streams, and hardware encoders.
+- **7.3** Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes ... (line 231). 7.3a to 7.3c ticked. The shared settings check and rav1e CBR exist (ADR-0097, ADR-0245). Output encoder settings are modelled and kept in memory (`c23b629e`), and they are saved in preferences format 23 (`93e9ecd8`). ADR-0245 "Consequences" says the stream plan (`apps/desktop/src/recording/plan.rs`) still uses constants. Next: NVENC on the shared check, and the plan reading the saved settings. Then D: an external decode of the new rav1e streams, and hardware encoders.
 - **7.5** Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit ... (line 238). 7.5a to 7.5i ticked; open through 7.5j.
 - **7.5j** Recordings into MP4, MOV, MKV or WebM. Recovery now ... (line 248). fMP4, MKV and WebM recordings with named refusals, the container setting, and a remux to classic MP4 (ADR-0123, 0149, 0177). Next: ffprobe checks of rav1e MKV and WebM recordings written by the program recorder (ffprobe 9.1 is on this machine; `crates/muxing/tests/playback_ffprobe.rs` is the pattern). Then D: the same with NVENC.
 - **7.6** Implement independent recording/stream encoder profiles, shared encoded packets only ... (line 249). The hub, the fan-out and timestamp guards exist (ADR-0100, 0124, 0146). Left: the app's pipeline on the hub (one canvas feeding its own recording and stream encoders), the guard's counts in the app's recording report and UI, and the split recording path. Then D: a run on the NVIDIA GPU.
@@ -139,37 +144,42 @@ that cannot happen while each push cancels the run in progress.
 - **7.9g** Feed the virtual camera from the program output once ... (line 263). The feed composes the program only while watched, wired in the app (ADR-0180, `502e79ec`). Left in code: it shows the active scene, not the studio Program, and its canvas has no filterer (see 4.7). Then D: the owner checks it in other applications.
 - **8.1** Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting ... (line 267). 8.1a to 8.1e ticked; open through 8.1f.
 - **8.1f** Configurable naming, file splitting, canvas and track selection (line 270). Naming tokens, splitting on both pipelines and canvas and track selection are in the app (ADR-0082, 0083, 0176, 0191). Left: recording the Mobile canvas and Both (refused; no Mobile launcher), and converting split parts with the remux. Then D: NVENC split runs.
+- **9.3** Implement OAuth/PKCE where supported, manual stream keys, secure credential ... (line 302). OAuth with PKCE, refresh, revocation and tokens in the credential store are built (ADR-0189; `crates/application/src/services/oauth.rs`, `crates/updates/src/oauth/`). The Accounts page says sign-in is not built and keeps every Connect disabled (`crates/ui/src/views/settings/accounts.rs`), and `apps/desktop` builds no OAuth service. Next: sign-in on the Accounts page over the OAuth service; then B: the composition root (the round's OAuth wiring lane). Then F: the owner's registrations (`docs/accounts/oauth.md`) and a real sign-in; D: 9.3a.
 - **9.4** Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop ... (line 307). 9.4a ticked; open through 9.4b.
 - **9.4b** Canvas assignment, per-destination codec, bitrate, frame rate and audio ... (line 309). Stream profiles per destination are saved, checked and edited (ADR-0178). Go Live applies the bitrate cap and the codec, and the app hands its encoders to the check (`f59896e9`). Next: stream each destination's canvas, frame rate and audio profile. Then D: a stream with sound from the app to a real server.
 - **9.6** Implement local direct fan-out and optional user-configured relay; estimate ... (line 312). The upload estimate and the optional relay are used by Go Live (ADR-0179, `91cedf46`). Left: a Settings page for the upload figure and the relay (nothing edits `upload.json`), and 9.6c. Then D: a real relay.
 - **9.8** Implement provider metadata/title/category where official APIs permit; respect platform ... (line 318). A title and category per destination, request builders for Twitch, YouTube and Kick, and a terms check whose table is empty (ADR-0190). Next: an HTTPS sender behind the OAuth sign-in. Then C: the owner fills `METADATA_APIS` and the terms table from official pages; F: real accounts.
 - **10.1** Implement provider chat adapters using authorized APIs; document unavailable ... (line 323). A chat provider port and an anonymous Twitch reader over IRC with TLS (ADR-0214; `crates/streaming/tests/twitch_chat.rs` on loopback). Next: the other providers and writing, per `docs/accounts/chat-providers.md`. That page was written from memory and is marked to verify (C: the owner). D: a run against Twitch.
 - **10.2** Implement unified Chat Global with per-message platform badge, timestamps ... (line 324). 10.2a ticked. The Production chat drawer shows Chat Global (`ea8e87ab`; ADR-0232), and the service joins the chats of enabled destinations (`898118d6`). The app still builds `ChatService::default()` with no provider (`UiServices::in_memory`), and a wiring lane is at work. Left in code: avatars and emote pictures (emotes are drawn as codes; `crates/ui/src/views/production/chat/mod.rs`).
-- **10.4** Implement detachable, dockable, resizable chat dialog, pinning and optional ... (line 327). The chat drawer docks in the right rail or is pinned above it, and can be hidden (ADR-0232). A detachable, resizable chat window is not built, and agents may not add code that opens new windows this round. The on-stream widget is a separate source (ADR-0232). Next: the owner allows a detached window (C), then the window.
 - **10.5** Implement native chat widget editor: fonts, colors, opacity, background ... (line 328). Widget editors for the chat and alert widgets are in the item menu (`5f9ec28b`, ADR-0239). ADR-0239 lists what is not built: animations, the platform filter edit, per-canvas layout. Next: those.
 - **10.6** Implement alert widgets and preview/test events; sanitize untrusted content ... (line 329). Alerts are modelled, paced, sanitized and drawn, and test alerts reach the views (ADR-0239; `77a7cb22`, `1cdcf54f`). Chat text is sanitized and outgoing messages are rate-limited (ADR-0214). Not built (ADR-0239): the scene inputs and the program canvas do not draw alert widgets, and no provider produces alerts. Next: draw alert widgets through the scene inputs. Then B: one `AlertService` for the views and the canvas in the app.
 - **11.6** Implement bottom transport controls: stream, record, replay, screenshot, timers ... (line 359). Transport, timers, Replay, Screenshot, Library and the readout are in the app (ADR-0148, ADR-0162). Since `85d16cac` the optional Instant Delay quick control is in the transport bar. Left in code: dropped frames and encoder load have no reading the app can take without blocking, and the output figures are not in the Performance panel (ADR-0240 proposes the producers). Then D: a look on screen.
 - **11.7** Implement Settings categories: general, accounts, destinations, output, recording, recovery ... (line 363). Every category has a page. Since round 6 the backup section shows on the Advanced page (`bf546046`) and the Recovery page has controls (ADR-0249). The Output page's encoder section is in progress (`873b8cf6`, `1b472567`). Left in code: an editable Output page saved to the preferences (ADR-0245), and the Plugins and Instant Delay pages fed by real services in the app. Then D: a look on screen; F: 11.7f.
 - **11.9** Implement Marketplace browsing, search, categories, installed plugins, permissions, updates ... (line 377). The Marketplace tab is a placeholder (`crates/ui/src/views/marketplace.rs`). Settings > Plugins lists installed plugins (`9efed92e`), and packages install, update and roll back (`ec53054b`, ADR-0233). Next: installed plugins, permissions, updates and uninstall in the tab, over a local registry index. Then C: ADR-0233's registry operator, key custody and a network registry source; F: a hosted registry.
+- **11.10** Validate UI at 720p/1080p/1440p/4K and multiple DPI settings; test ... (line 379). Layout at four displays and four scales, keyboard-only flows and layout persistence are tested headless (11.10a to 11.10e ticked). The mixer-strip overlaps those tests found (clip over pan, trim over mute and clip) have no fix in the log. Next: fix them. Then D: a look on real screens at 720p to 4K and several DPI settings.
 - **12.3** Implement plugin lifecycle, permissions, resource quotas, crash containment and ... (line 390). Supervisor, heartbeat, restart policy, quotas and the permission prompt model (ADR-0215), with the runtime (`8ef65cb1`) and the Plugins page in both languages (`5787c5e8`). Left: memory and processor limits through job objects (ADR-0233: not built). Then B: the host in the app; E: Linux and macOS.
 - **12.5** Implement example source, audio effect, widget and destination plugins ... (line 392). Four example plugins and the SDK guide exist (`8fdf6fc2`, `docs/guide/plugin-sdk.md`). ADR-0233 lists what is not built: a smaller SDK crate published apart from the host, and templates for other languages tested by the workspace. Media plugins need media rings (not built). Next: the SDK crate and templates. Then F: publishing the templates.
 - **13.5** Threat-model capture, credentials, browser sources, chat, plugins, updates and ... (line 413). `docs/security/threat-model.md` covers capture, credentials, browser sources, chat, plugins, updates and IPC, with privileges. Its §7 lists gaps that are code: no redaction layer for logs (8), the plain-RTMP warning (4), a key pasted into a URL saved (5), the camera writer mutex (6). Owner gaps: unsigned updates and plugins (1), the elevated camera setup (2). Next: the code gaps, most serious first.
 - **13.6** Run dependency audit, license checks, fuzzing of parsers and ... (line 414). cargo-deny runs in CI. Seeded randomized parser tests and the secret scan exist (`docs/security/fuzzing.md`, `xtask check-secrets`). "Not covered yet" in that page: chat parsers, the RTMP handshake end to end, `apply_pending` with damaged files, the packet store's records, stinger and image-sequence loaders. Next: those randomized tests. C: a coverage-guided engine (cargo-fuzz) is a new tool; 14.1b covers cargo-audit.
+- **13.7** Document privacy model, data retention and vulnerability reporting (line 415) *(candidate to tick)*. `docs/security/privacy.md` (privacy model and retention) and `SECURITY.md` (vulnerability reporting) exist. `privacy.md` names one known mismatch with Settings > Privacy: the page says `scenes.json`, while the app saves `scene-collections/`. Next: fix that text; then the lead can tick the box.
 - **14.1** Configure rustfmt, Clippy, cargo test, cargo-nextest where suitable, cargo-deny ... (line 418). 14.1a ticked; open through 14.1b.
 - **14.1b** cargo-audit (cargo-deny already checks RustSec advisories) and cargo-nextest once ... (line 420). cargo-audit and cargo-nextest are installed on this machine but not in CI; cargo-deny already checks RustSec. Next: a cargo-audit step, or a written decision that cargo-deny's advisories check replaces it; nextest once the suite warrants it. Adding a CI tool may need the owner's yes (C).
 - **14.3** Add domain unit tests, adapter contract tests, integration tests ... (line 424). Unit, integration, seeded randomized ("property") tests, headless UI tests (`crates/ui/tests/headless_smoke.rs`) and picture-exact playback checks (ADR-0227) exist. Missing by name: adapter contract tests shared by a port's adapters and its fakes, and media golden files checked in. Next: a contract test per port for its in-memory and OS adapters, and golden media for the muxers.
 - **16.2** Write user guide for scenes, sources, audio routing, multistream ... (line 448). `docs/guide/user-guide.md` (484 lines, checked against `d114e74`) and `docs/guide/instant-delay.md` exist. Next: sections for what landed since `d114e74` (the chat drawer, plugins page, backup, Instant Delay quick control). Marketplace and themes are written as the app gains them.
-- **16.3** Write developer guide, ADR index, API/SDK docs, troubleshooting and ... (line 449). The developer guide, the plugin SDK guide, the threat model and the ADR index exist. The index has no row for seven ADR files at this review: 0208, 0230, 0232, 0235, 0237, 0240, 0246. Next: add those rows; a troubleshooting page (only sections of `docs/README.md` and the developer guide mention it); API docs built with `cargo doc` in CI.
-- **16.4** Review all unchecked tasks, open issues, licensing and release ... (line 450). This document (`docs/progress/release-review.md`) is the review. The release criteria it should be checked against are not defined (see 16.5), so the box stays open until the owner sets the gates and the review is redone against them.
+- **16.3** Write developer guide, ADR index, API/SDK docs, troubleshooting and ... (line 449). The developer guide, the plugin SDK guide, the threat model and the ADR index exist. The index has no row for six ADR files at this review: 0208, 0230, 0232, 0235, 0237, 0246. Next: add those rows; a troubleshooting page (only sections of `docs/README.md` and the developer guide mention it); API docs built with `cargo doc` in CI.
 - **17 Phase 2** Phase 2: shared encoded packet store (depends on 17.1b) (line 458). 17.2a and 17.2b ticked. Open: 17.2c (B) and 17.2d (A).
 - **17.2d** The replay buffer of 8.3 delivered as a cursor ... (line 462). Not started: the replay buffer still writes a store of its own (ADR-0236). Next: a `Holder::Replay` hold and a cursor saving from the keyframe at or before now - N.
 - **17 Phase 4** Phase 4: timeline and synchronization (depends on 17.2a) (line 469). 17.4c ticked. Open: 17.4a and 17.4b (A).
 - **17.4a** Output timeline per cursor: continuous, monotonic DTS and PTS ... (line 470). `OutputTimeline` over a model, checked over 24 h at 9 rates (ADR-0213; `delay_timeline` tests), and cursor lanes (17.4c). Left: real encoder packets through the real store and cursor, and the codec pairs. Next: rav1e AV1 with Media Foundation AAC on this machine. Then D: NVENC H.264 and HEVC.
 - **17.4b** Splice rules: video at stored keyframes of the connection's ... (line 471). The splice rules on the timeline side (ADR-0213). A delayed lane's leading audio is no longer sent before its delay (`51303515`). Left: the cursor reading the AAC frame that covers the splice, which the store may hold before the keyframe.
-- **17 Phase 5** Phase 5: core Instant Delay (depends on 17.2, 17.3a ... (line 473). 17.5a ticked. Open: 17.5b (B), 17.5c (A), 17.5d (B), 17.5e (A).
+- **17 Phase 5** Phase 5: core Instant Delay (depends on 17.2, 17.3a ... (line 473). 17.5a ticked. Open: 17.5b to 17.5e (A).
+- **17.5b** Activation and increase: protection boundary at the command, filler ... (line 475). The controller fills with a Replay Loop, then the slate, until the target is built, and reports target, built and effective delay (`Filler`, `DelayStatus` in `services/delay_controller.rs`; tests `sequences`, `transitions`; ADR-0230), over the memory medium and fake lanes. No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
 - **17.5c** Decrease: Instant Skip to a keyframe and GOP-tail catch-up ... (line 476). Instant Skip and GOP-tail catch-up with their estimate are in the controller (`delay_controller/catch_up.rs`, `SkippedSpan`). Saving the skipped span as a clip has no writer: `SkippedSpan` is reported and nothing writes it (ADR-0230 lists "a clip writer" as not verified). Next: a clip writer off the streaming threads.
+- **17.5d** Return to live, immediate or gradual, behind a configurable ... (line 477). Return to live with a confirmation (`DelayEvent::NeedsConfirmation`) is in the controller and tested, and the quick control has Return to live (`85d16cac`). No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
 - **17.5e** Stopping with content pending: stop immediately, finish the delayed ... (line 478). Stop now, finish with a cancellable countdown, save the remainder and emergency stop are tested (`delay_controller/tests/stops.rs`). The saved content has no writer (`DelayEvent::SaveRemaining` names a span). Next: the same clip writer as 17.5c; per destination it follows 17.8a.
-- **17 Phase 6** Phase 6: protection and fallback (depends on 17.5a) (line 479). Open: 17.6a (B), 17.6b (B), 17.6c (A), 17.6d (A).
+- **17 Phase 6** Phase 6: protection and fallback (depends on 17.5a) (line 479). Open: 17.6a to 17.6d (A).
+- **17.6a** Leak guard between cursor and lane, independent of the ... (line 480). The leak guard sits in front of the controller's lane (`cfb1f7e9`, ADR-0224). Time-marked media goes through loopback RTMP servers under drops, refusals, a stall and a late destination (`crates/streaming/tests/delayed_multistream.rs`, `fda2d879`). D later: a decode at a real ffmpeg receiver. No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
+- **17.6b** Fail-closed fallback order (valid delayed data, allowed flashback, emergency ... (line 481). The fallback order (delayed data, flashback, slate, suspend; never live) is built and tested (`delay_protection/fallback.rs`, ADR-0224; `crates/application/tests/delay_fault_injection.rs`). No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
 - **17.6c** Emergency slate and silent AAC frames prepared when the ... (line 482). The slate and silent AAC frames are made for rav1e and decoded back (`66217351`, `f188d8ff`; `delay_protection/slate.rs`). ADR-0224 says it is not known for NVENC and Media Foundation H.264. Next: a slate from the Media Foundation software H.264 encoder (ADR-0237) with its parameter sets checked. Then D: NVENC.
 - **17.6d** Fault injection: hand-off full, disk full, disk removed, slow ... (line 483). `crates/application/tests/delay_fault_injection.rs` covers a full hand-off, a removed disk, a failed write, a corrupt record, an overrun, a profile change and a reconnect with no stored keyframe. It says slow reads, a worker crash and the memory cap are not covered (they need the scheduler and the store's threads). Next: those three.
 - **17 Phase 7** Phase 7: flashbacks and transitions (optional for the first ... (line 484). Optional for the first version. Open: 17.7a to 17.7d (A).
@@ -177,31 +187,37 @@ that cannot happen while each push cancels the run in progress.
 - **17.7b** Custom Media and a BRB scene as filler, pre-encoded ... (line 486). Not built (ADR-0244 "Later versions"): Custom Media and a BRB scene as filler.
 - **17.7c** Smart Skip of marked or detected spans (menus, matchmaking ... (line 487). Smart Skip jumps are planned from marks (`delay_flashback/skip.rs`, ADR-0244). No UI places marks, detection is not built, and the controller does not call `next_jump`.
 - **17.7d** Slow motion and time-stretched catch-up (x1.05 to x2) with ... (line 488). Not built: no decode and re-encode path, no Cinematic profile (ADR-0244).
-- **17 Phase 8** Phase 8: multistream (depends on 17.5 and 17.6) (line 489). Open: 17.8a (B), 17.8b (A), 17.8c (B).
+- **17 Phase 8** Phase 8: multistream (depends on 17.5 and 17.6) (line 489). Open: 17.8a (A), 17.8b (A), 17.8c (A).
+- **17.8a** A delay and a cursor per destination over one ... (line 490). A delay and a cursor per destination over one store, and the synchronized mode (`services/delay_multistream/`, ADR-0235), tested to loopback RTMP servers (`crates/streaming/tests/delayed_multistream.rs`). ADR-0235: `DelayedDestinations` has no controller behind it yet. No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
 - **17.8b** Competitive Protection: a minimum delay for public destinations, a ... (line 491). Competitive Protection's minimum and warnings are in the plan (`9afe7bb8`, ADR-0235). ADR-0235: "nothing in the UI shows them yet". Next: show the plan's warnings on the Instant Delay page and the quick control.
+- **17.8c** Isolation: a slow or failed destination never blocks the ... (line 492). Isolation is tested with one destination dropped, one refused, one stalled and one enabled late (`delayed_multistream`); retention is never pinned past its bound (17.2b). No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
+- **17 Phase 9** Phase 9: audio (depends on 17.5) (line 493). Open: 17.9a (A), 17.9b (A).
+- **17.9a** Every routed source delayed with the video by default ... (line 494). Delayed audio with the video, and the A/V offset measured per connection from the RTMP timestamps (`delayed_multistream`, ADR-0235). D later: the offset at splices on real encoders. No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
+- **17.9b** Sources kept live (microphone, music, alerts), per bus or ... (line 495). Sources kept live past the delay, with the warning and a measured cost of about 1 % of a core (ADR-0243, `2f18387b`; `services/delay_live_audio/`); it uses 9.4b's per-destination mixes where they exist. No service runs the controller in the app's terms: nothing outside tests implements `InstantDelayControl` (`crates/application/src/ports/instant_delay.rs`), the port the quick control drives, and nothing outside tests creates a `DelayController` or its scheduler thread (ADR-0230 lists the scheduler thread as not verified). Next: an Instant Delay service that runs one controller per delayed destination over the ring medium and cursor lanes and implements that port; then B: the composition root.
 - **17 Phase 10** Phase 10: GPUI (depends on 17.1b and 17.5) (line 496). Open: 17.10a to 17.10e (A).
 - **17.10a** Quick control in the transport bar: current and target ... (line 497). The quick control and its shortcuts are in the transport bar behind an optional `InstantDelay` (`282a70f1`, `85d16cac`; `crates/ui/src/views/production/delay_control.rs` and its tests). ADR-0236: until the composition root creates an Instant Delay, the bar shows no quick control. Next: check the degraded indicator and presets popover against the item, then B: the wiring lane.
 - **17.10b** Settings: seconds and MM:SS entry kept in sync, slider ... (line 498). The page keeps the target, unit, user presets and the folder, entry in seconds and MM:SS with a slider (`crates/ui/src/views/settings/delay/`, ADR-0225, preferences formats 18 and 19). ADR-0225 lists what is not built: per-destination delays, storage mode, budgets, filler, emergency media, return policy, audio options, profile, failure behaviour.
 - **17.10c** User presets: add, rename, bind to a shortcut, saved ... (line 499). Add, rename and save user presets within 0..=1200 s (`crates/ui/src/views/settings/delay/presets.rs`, ADR-0225). Binding a preset to a shortcut is not built (ADR-0225).
 - **17.10d** Shortcuts: last delay on, off, increase, decrease, apply a ... (line 500). In-app delay shortcuts are in the quick control (`85d16cac`, ADR-0236). The global ones need switches like the other background shortcuts (ADR-0248; "the Instant Delay shortcuts have no switch", ui-status) and the OS adapter installed (3.3, B).
 - **17.10e** Keyboard navigation, screen reader labels and a confirmation before ... (line 501). The quick control and the page have Tab stops and names in their tests. A confirmation before a large drop in protection exists in the controller (`NeedsConfirmation`). Next: check the screen reader labels of both views and the drop confirmation in the UI. Then D: a screen reader.
+- **17 Phase 11** Phase 11: performance and validation (depends on the phases ... (line 502). 17.11d ticked. Open: 17.11a (D), 17.11b (D), 17.11c (A).
+- **17.11c** Linux and macOS, and NVIDIA, AMD, Intel and software ... (line 505). Next, here: run the delayed path with rav1e and the Media Foundation software encoder in tests, and mark every other pair untested in `docs/benchmarks.md`. Then D: NVIDIA, AMD and Intel GPUs; E: Linux and macOS.
 
 ## B. Built and tested, waiting only for wiring into the app
 
-40 boxes.
+29 boxes.
 
 - **2.1** Write ADRs for GPUI, graphics backend, media pipeline, encoder ... (line 39). Every ADR it names is written (ADR-0001, 0004, 0005 to 0007, 0011, 0019 to 0022, 0060 to 0064, 0237). Open under it: 2.1e's Media Foundation backend is built and not offered by the app (B, see 2.1e.2b); the acceptances of ADR-0060 to 0064 (C); 2.1d.2b.3c's hardware run (D).
 - **2.1e** Encoder integration (concrete hardware and software backends) (line 56). Open through 2.1e.2.
 - **2.1e.2** Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API ... (line 58). 2.1e.2a (NVENC) ticked; open through 2.1e.2b.
 - **2.1e.2b** Media Foundation, AMF, Quick Sync, VA-API and VideoToolbox backends (line 60). Media Foundation H.264 and HEVC backend built (`crates/encoding/src/media_foundation/`, ADR-0237, proposed; test `crates/encoding/tests/mf_video_software.rs` on the software MFT). ADR-0237 says the app does not offer it: `windows_encoders` in `apps/desktop/src/recording.rs` must push `MediaFoundationBackend`. Then D: AMD (AMF MFT) and Intel (Quick Sync MFT) hardware; E: VA-API and VideoToolbox; C: ADR-0062.
-- **3.3** Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling ... (line 113). Built and tested but not installed by `apps/desktop/src/main.rs`: Windows toasts (ADR-0247, `fb082bda`; `system_notifier` is `None`), background shortcuts through `SystemGlobalHotkeys` (ADR-0248; `global_hotkeys` stays `NoGlobalHotkeys`), and projector windows on another display (ADR-0166; no caller, no `ProjectorHost`). File dialogs, clipboard, DPI and window lifecycle are in code (ADR-0206). Then D: real displays at 125 to 200 %, a real keyboard, a screen reader; E: Linux and macOS.
+- **3.3** Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling ... (line 113). Built and tested but not installed by `apps/desktop/src/main.rs`: Windows toasts (ADR-0247, `fb082bda`; `system_notifier` is `None`), background shortcuts through `SystemGlobalHotkeys` (ADR-0248; `global_hotkeys` stays `NoGlobalHotkeys`), and projector windows on another display (ADR-0166; `ProjectorHost` exists in `crates/ui/src/views/projector.rs`, and nothing installs it or opens one; opening windows needs the owner's leave in these rounds). File dialogs, clipboard, DPI and window lifecycle are in code (ADR-0206). Then D: real displays at 125 to 200 %, a real keyboard, a screen reader; E: Linux and macOS.
 - **4.5** Implement cursor capture, region cropping, multi-monitor capture, resize and ... (line 130). 4.5a ticked; open through 4.5b (B) and 4.5c (B).
 - **4.5b** Windows: resize and source-loss handling are implemented but not ... (line 132). Source loss and resize are handled and tested with fakes and WARP (`docs/progress/capture-status.md`, list 2). Since `40fd8952` the preview reopens a source on request (`with_reconnects`), and since `72a566f1` the views send Reconnect through `UiServices::source_reconnects`. The app still leaves that field at `None` (`crates/ui/src/services.rs`), so Reconnect stays greyed with "Reconnecting is not available in this build" (`crates/ui/src/views/production/scenes/source_status.rs`). Next: hand `SourceReconnects` to the views and the preview in `apps/desktop/src/main.rs`. Then D: a monitor unplugged and a window resized live.
 - **4.5c** Region cropping; Linux and macOS equivalents (line 133). Region capture on WGC and duplication (ADR-0107), the region saved and picked (ADR-0196). Since `1788cc9e` the scene inputs open a display source's region through `RegionCapturePort`, and the program canvas takes it with `with_region_capture`. The app passes no region port yet (no `with_region_capture` in `apps/desktop`), so a display source with a region is not drawn. Then D: the ignored `wgc_region_live`; E: Linux and macOS.
 - **4.6** Implement shared GPU textures and native interop (D3D, DMA-BUF ... (line 134). 4.6a ticked; open through 4.6b.
 - **4.6b** Zero-copy GPU texture interop (D3D11 shared textures, DMA-BUF, IOSurface/Metal) (line 136). 4.6b.1 is ticked. Transfer counters and the device bridge exist (ADR-0128, `d3d11_transfers`, `d3d11_bridge` on WARP). The app's metrics and log read no counter (`docs/progress/capture-status.md`, list 4). Next: read `D3d11Device::transfers()` into the app's metrics or log. Then D: the bridge between two real GPUs (two devices on the RTX 3090 Ti; the AMD iGPU to the NVIDIA GPU); E: 4.6b.2.
 - **4.9** Implement frame pacing, dropped-frame accounting, GPU device loss recovery ... (line 144). Pacing, lost-frame counts, device-loss recovery and preview throttling are in code (capture-status lists 1 and 2). Not wired: `UiServices::media_meters` stays `NoMediaMeters` in the app, and nothing sets the preview's `PreviewPressureSignal` (`apps/desktop/src/preview.rs`). The render latency producers are proposed in ADR-0240. Then D: a real GPU reset, and a loaded machine.
-- **6.1i** Separate monitoring, recording, live streaming and VOD routing (line 175). Separation of mixes is tested (`output_mixes`, `source_monitoring`). The VOD track goes to Twitch over Enhanced RTMP (ADR-0181; `crates/streaming/src/transport.rs` reads `rtmp_audio_tracks`), and the matrix names a monitoring bus that feeds an output (`a6396ae0`). Left: the app opening the monitor output. ADR-0199's output is built, and since `20559193` `MonitorOutputs` (`crates/application/src/services/monitor_output.rs`) owns it behind a feedback guard and reopens it on device changes; `apps/desktop` does not build it yet, and a wiring lane is at work. Then D: `wasapi_render_live` and listening.
 - **6.5** Implement mixer strips with gain, fader, mute, solo, pan ... (line 201). 6.5a ticked; strips have sends and a monitor dot (ADR-0184). Left: per-strip monitoring heard, which needs the monitor output opened by the app (see 6.1i; a lane is wiring it).
 - **6.6** Implement input/output buses, master bus, per-source monitoring, sends, routing ... (line 203). Buses, sends, the matrix and the track kinds are in the app. Left: the app opening the monitor output (as 6.1i).
 - **7.1** Implement encoder abstraction and capability negotiation for H.264, HEVC ... (line 222). 7.1a and 7.1b ticked; open through 7.1c.
@@ -209,31 +225,21 @@ that cannot happen while each push cancels the run in progress.
 - **7.1c.2** VP8/VP9, and H.264/HEVC on other GPUs and platforms (line 227). H.264 and HEVC through Media Foundation are built (ADR-0237, see 2.1e.2b), not offered by the app. VP8 and VP9 have no encoder: a libvpx binding is a new dependency (C). Then D: AMD and Intel GPUs; E: Linux and macOS.
 - **7.2** Integrate NVENC, AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox ... (line 228). 7.2a ticked; open through 7.2b.
 - **7.2b** AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox (line 230). ADR-0062 routes Quick Sync (and the AMD and Intel hardware MFTs) through Media Foundation; that backend is built (ADR-0237) and not offered by the app. A native AMF or oneVPL SDK is deferred (C). Then D: AMD and Intel hardware; E: VA-API and VideoToolbox.
-- **9.3** Implement OAuth/PKCE where supported, manual stream keys, secure credential ... (line 302). OAuth with PKCE, refresh, revocation and tokens in the credential store are built (ADR-0189; tests in `crates/application/src/services/oauth.rs` and `crates/updates/src/oauth/`). The app does not build it, and Settings > Accounts keeps Connect disabled (`docs/security/threat-model.md` §1). An OAuth wiring lane is at work this round. Then F: the owner's registrations (`docs/accounts/oauth.md`) and a real sign-in; D: 9.3a.
 - **10.3** Rename chat to provider-specific title only when exactly that ... (line 326). The title rule and the destination selector are in the model (10.2a) and in the chat panel (`crates/ui/src/views/production/chat/mod.rs`, ADR-0232). Left: a provider joined in the app (see 10.2), then D: seen on screen.
 - **12.1** Define versioned plugin manifest, capability model, SDK and stable ... (line 387). 12.1a ticked. Protocol 1 over stdio (ADR-0215), the SDK guide and four example plugins (`docs/guide/plugin-sdk.md`, `8fdf6fc2`), and since `8ef65cb1` a runtime that runs the plugins the user turns on (`crates/plugins/src/runtime.rs`, `crates/plugins/tests/plugin_runtime.rs`). The app sets `plugins: None` (`UiServices::in_memory`); a plugin wiring lane is at work. Then C: ADR-0064, 0215 and 0233 accepted.
 - **12.4** Implement signed package verification, hashes, trusted registry configuration, install/update/rollback/uninsta (line 391). Signed folders, hashes, the trust store, install, update, rollback and uninstall are built and tested in temporary folders (ADR-0233, `ec53054b`; `ring` added to the plugins crate in `Cargo.lock`, `60c0f06e`). The desktop app creates no `PackageHost`. Then C: a zip or tar reader for single-file packages, the registry operator and key custody, a network registry source, and whether `ring` may be a direct dependency of the plugins crate (`43fdc222`).
 - **13.1** Instrument process CPU, RAM, GPU engine utilization, VRAM, encode/render ... (line 396). 13.1a, 13.1c and 13.1e.1 to 13.1e.2 ticked. Open through 13.1b (E), 13.1d (E) and 13.1e (B).
 - **13.1e** Encode and render latency, frame drops, audio underruns and ... (line 401). Open through 13.1e.3.
-- **13.1e.3** The app owns and feeds the media metrics and ... (line 404). `MediaMeters` and `RenderMetrics` ports exist (`359d9c89`). The telemetry keeps frames lost by stage and render latencies (`ad4a00ef`), and the Performance panel says the media figures in both languages (`e8b3e746`). ADR-0240 proposes the render latency producers and the Stats panel. The app leaves `media_meters` on `NoMediaMeters`. Next: the app owns and feeds `MediaMetrics`.
-- **13.3** Implement opt-in adaptive resource policy; never silently degrade recording ... (line 411). `adaptive_policy` (ADR-0220) never lowers a recording without leave and is kept in the preferences (fixtures v17, v18). ADR-0220 says it is not wired: the desktop has to sample the load about once a second and apply the policy. Next: that sampling in the app.
+- **13.1e.3** The app owns and feeds the media metrics and ... (line 404). `MediaMeters` and `RenderMetrics` ports exist (`359d9c89`). The telemetry keeps frames lost by stage and render latencies (`ad4a00ef`), and the Performance panel says the media figures in both languages (`e8b3e746`). ADR-0240 proposes the render latency producers and the Stats panel; the preview times capture to preview (`6e7c4e72`), and stopped pipelines hand their reports to one hook (`bf00b87c`). `MediaMetrics` implements `MediaMeters` (`crates/telemetry/src/media.rs`). The app leaves `media_meters` on `NoMediaMeters`. Next: the app owns and feeds `MediaMetrics`.
+- **13.3** Implement opt-in adaptive resource policy; never silently degrade recording ... (line 411). `adaptive_policy` (ADR-0220) never lowers a recording without leave and is kept in the preferences (fixtures v17, v18). Since `6b45d6f1` an `AdaptiveService` runs it for a session: it samples the load and leaves each step on an `AdaptiveBoard` for the interface (`services/adaptive_policy/session.rs`). `apps/desktop` does not build it yet. Next: build it in the composition root and draw the board.
 - **13.4** Implement graceful shutdown, crash logs with redaction, optional consent-based ... (line 412). Graceful shutdown in phases with per-step limits, redacted crash logs (`crates/telemetry/src/crash_log.rs`), safe mode (`services/safe_mode.rs`) and the telemetry consent, kept in files (ADR-0219; tests `crash_hook`, `safe_mode_start`). Nothing in `apps/desktop` installs the crash hook, reads the start history or builds `GracefulShutdown` (ADR-0219, "Consequences"). Then D: a real crash.
-- **17.2c** Program pipeline hook: the fan-out feeds the store only ... (line 461). The hook is built: no medium, thread or pool before a hold and after the last release, shown by counting fakes (ADR-0236). The composition root creates no hook, medium source or Instant Delay; the quick control is now in the transport bar (`85d16cac`), and an Instant Delay wiring lane is at work. Then D: the cost of a woken store on the fan-out (17.11a).
+- **17.2c** Program pipeline hook: the fan-out feeds the store only ... (line 461). The hook is built: no medium, thread or pool before a hold and after the last release, shown by counting fakes (ADR-0236). The composition root creates no hook, medium source or Instant Delay; the quick control is now in the transport bar (`85d16cac`), and an Instant Delay wiring lane is at work. Then D: the cost of a woken store on the fan-out (17.11a). Its holder, the Instant Delay service, is not built (see 17.5b).
 - **17 Phase 3** Phase 3: persistent circular storage (depends on 17.2a) (line 463). 17.3a and 17.3d ticked. Open: 17.3b (D), 17.3c (E), 17.3e (B).
 - **17.3e** Folder choice, size estimate and free-space check before activation ... (line 468). Activation with a free-space check, deletion at stop and a sweep at the next start are in the ring adapter (ADR-0223 §6). The folder is chosen on the Instant Delay page (`4e16e779`, preferences format 19). ADR-0242 names three things the composition root must wire: `FsDelayRing::default()`, the start-up sweep, and a `DelayFolderService` (`delay_folder` stays `UnavailableDelayFolder`).
-- **17.5b** Activation and increase: protection boundary at the command, filler ... (line 475). The controller fills with a Replay Loop, then the slate, until the target is built, and reports target, built and effective delay (`Filler`, `DelayStatus` in `services/delay_controller.rs`; tests `sequences`, `transitions`; ADR-0230). Memory medium and fake lanes only. Left: the controller in the app (an Instant Delay wiring lane is at work).
-- **17.5d** Return to live, immediate or gradual, behind a configurable ... (line 477). Return to live with a confirmation (`DelayEvent::NeedsConfirmation`) is in the controller and tested. The quick control has Return to live (`85d16cac`). Left: the controller behind it in the app.
-- **17.6a** Leak guard between cursor and lane, independent of the ... (line 480). The leak guard sits in front of the controller's lane (`cfb1f7e9`, ADR-0224). Time-marked media goes through loopback RTMP servers under drops, refusals, a stall and a late destination (`crates/streaming/tests/delayed_multistream.rs`, `fda2d879`). Left: the app's lanes behind it. D: a decode at a real ffmpeg receiver.
-- **17.6b** Fail-closed fallback order (valid delayed data, allowed flashback, emergency ... (line 481). The fallback order (delayed data, flashback, slate, suspend; never live) is built and tested (`delay_protection/fallback.rs`, ADR-0224; `crates/application/tests/delay_fault_injection.rs`). Left: in the app with the controller.
-- **17.8a** A delay and a cursor per destination over one ... (line 490). A delay and a cursor per destination over one store, and the synchronized mode (`services/delay_multistream/`, ADR-0235). Tested to loopback RTMP servers (`crates/streaming/tests/delayed_multistream.rs`). ADR-0235: `DelayedDestinations` has no controller behind it yet, and nothing in the app builds the set.
-- **17.8c** Isolation: a slow or failed destination never blocks the ... (line 492). Isolation is tested with one destination dropped, one refused, one stalled and one enabled late (`delayed_multistream`); retention never pinned past its bound (17.2b). Left: in the app.
-- **17 Phase 9** Phase 9: audio (depends on 17.5) (line 493). Open: 17.9a (B), 17.9b (B).
-- **17.9a** Every routed source delayed with the video by default ... (line 494). Delayed audio with the video and the A/V offset measured per connection from the RTMP timestamps (`delayed_multistream`, ADR-0235). Left: in the app; D: the offset at splices on real encoders.
-- **17.9b** Sources kept live (microphone, music, alerts), per bus or ... (line 495). Sources kept live past the delay, with the warning and a measured cost of about 1 % of a core (ADR-0243, `2f18387b`; `services/delay_live_audio/`). Left: in the app; it uses 9.4b's per-destination mixes where they exist.
 
 ## C. Waiting for an owner decision
 
-56 boxes.
+57 boxes.
 
 - **0.2** Maintain dependency-ordered milestones; assign stable task IDs when splitting ... (line 13) *(standing rule)*. Standing rule (milestones and stable IDs). The note under the section 0 heading says these rules stay open; compliance is recorded per task in `docs/progress.md`. Decision: whether standing rules are ever ticked, or closed at a release.
 - **0.3** For each task: design, implement, test, document, review diff ... (line 14) *(standing rule)*. Standing rule (design, implement, test, document, review, commit, push for each task). Followed per entry in `docs/progress.md`. Same decision as 0.2.
@@ -281,23 +287,24 @@ that cannot happen while each push cancels the run in progress.
 - **9.2c** SRT and WHIP: evaluated in ADR-0023 and deferred; SRT ... (line 301). ADR-0023 evaluated SRT and WHIP and deferred them. SRT needs libsrt and WHIP a WebRTC stack, both new dependencies. Decision: un-defer and choose the libraries.
 - **9.6a** Local direct fan-out: one encoded stream to N destinations ... (line 313) *(candidate to tick)*. The fan-out it describes is done and tested (ADR-0023, `crates/streaming/tests/fanout.rs`); its sentence points the relay and estimate to the parent item. Decision: the lead ticks it.
 - **9.9** Test against local RTMP/SRT/WHIP receivers; real platform tests require ... (line 319). 9.9a ticked (loopback RTMP with ffmpeg on Linux CI). SRT and WHIP receivers wait on 9.2c. Then F: real platform tests on authorized accounts, recorded apart.
+- **10.4** Implement detachable, dockable, resizable chat dialog, pinning and optional ... (line 327). The chat drawer docks in the right rail, can be pinned above it and hidden (ADR-0232); the on-stream widget is a separate source. A detachable, resizable chat window is not built: it opens a new window, which the lanes may not add (the owner stopped app windows). Decision: whether chat may leave the main window, as for 11.5e. Then A.
 - **11.2** Implement four themes: Darker, Translucent Dark, Light, Translucent Light ... (line 334). 11.2a and 11.2b ticked; open through 11.2c.
 - **11.2c** Persist the appearance settings (storage adapter), follow the system ... (line 337). The settings are kept, and high contrast follows Windows (ADR-0157). Reduce transparency changes the window backdrop, which is closed to the lanes (`theme.rs`, `shell.rs`, `backdrop.rs`). Decision: who may change it, and whether the opaque fallback or a thicker tint answers the setting (ui-status list 3). Then E: the glass and the settings on Linux and macOS.
 - **11.5** Implement resizable split panes, detachable windows, saved layouts, hide/collapse ... (line 353). 11.5a to 11.5d ticked; open through 11.5e.
 - **11.5e** Detachable windows that stay open: not started (line 358). Not started, no ADR. These rounds forbid code that opens new windows (the owner stopped app windows, see the projector too). Decision: whether panels may leave the main window, and how. Then A.
 - **12.2** Evaluate WASM sandbox for control-plane extensions and isolated native ... (line 389). The evaluation (`docs/architecture/plugins.md`) recommends wasmtime's long-term-support line for control-plane plugins and processes for media plugins. Component plugins are refused for want of a runtime. Decision: wasmtime as a new dependency (ADR-0064).
 - **12.6** Threat-model marketplace supply chain and prevent arbitrary silent code ... (line 393). The threat model of plugin processes (`docs/architecture/plugins.md`), the permission prompt, and signed packages (ADR-0233) exist. Left (`docs/security/threat-model.md` §7, gaps 1 and 3): confinement of process plugins (job objects, sandbox), and the marketplace's supply chain, which depends on the registry operator and key custody. Decision: ADR-0233's registry questions and the confinement level.
-- **13.7** Document privacy model, data retention and vulnerability reporting (line 415) *(candidate to tick)*. `docs/security/privacy.md` (privacy model and retention) and `SECURITY.md` (vulnerability reporting) exist. `privacy.md` names one known mismatch with Settings > Privacy (`scenes.json` against `scene-collections/`), which is a text fix (A). Decision: the lead ticks it after that fix.
+- **16.4** Review all unchecked tasks, open issues, licensing and release ... (line 450). This document (`docs/progress/release-review.md`) is the review of the unchecked tasks, issues and licensing. The release criteria it must be checked against are not defined (see 16.5). Decision: the gates; then this review is redone against them, and the box can close.
 - **16.5** Publish alpha, beta and stable only when their respective ... (line 451). TASK.md section 16 names alpha, beta and stable gates but defines none, and neither does ADR-0035 or `CONTRIBUTING.md`. Decision: the gates themselves (a proposal is in "Release gates" below). No release exists; the workspace version is `0.0.0`.
 - **17 Phase 1** Phase 1: architecture and specification (line 455). 17.1b ticked; open through 17.1a.
 - **17.1a** ADR-0089 accepted by the owner, with answers to its ... (line 456). ADR-0089 is proposed. Its open questions (sequence headers mid-connection, slate parameters, cached or unbuffered I/O, ring encryption, lane purge, GOP-tail trimming, filler audio, which destinations are public) wait for the owner. Several later ADRs took provisional answers (ADR-0224, 0242, 0235).
 
 ## D. Waiting for hardware or a live run
 
-42 boxes.
+39 boxes.
 
 - **2.1d.2b.3** The active scene in Record and Go Live, in ... (line 52). 3a and 3b ticked; open only through 2.1d.2b.3c.
-- **2.1d.2b.3c** Wiring on NVENC, the Record note for a scene ... (line 55). Wired: the NVENC program composes the active scene (`apps/desktop/src/recording/windows.rs`). Left: the ignored tests `records_the_active_scene_on_the_program` and `an_empty_scene_records_black_and_says_so` (`apps/desktop/src/recording/program_live.rs`) on an idle NVIDIA RTX 3090 Ti, then the owner's run in the app. Agents may not use NVENC.
+- **2.1d.2b.3c** Wiring on NVENC, the Record note for a scene ... (line 55). Wired: the NVENC program composes the active scene (`apps/desktop/src/recording/windows.rs`). Left: the ignored tests `records_the_active_scene_on_the_program` and `an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so` (`apps/desktop/src/recording/program_live.rs`; TASK.md still gives its older name) on an idle NVIDIA RTX 3090 Ti, then the owner's run in the app. Agents may not use NVENC.
 - **3.4** Implement versioned settings, atomic writes, migrations, backup and reset ... (line 114). Versioned atomic settings (3.4a, 3.4b), migrations with upgrade fixtures (ADR-0216), and backup and reset in the app: the Settings section on the Advanced page (`bf546046`), and a scheduled import or reset applied at startup with `FsSettingsArchive` wired (`90a10b9a`, `apps/desktop/src/settings_backup.rs`). Left: the live OS credential store (9.3a) and the owner's look at the backup section; E: Linux and macOS stores.
 - **4.1f** Window keys that survive a restart, the app switched ... (line 126). Done in code: window keys (`window_keys` tests), the duplication fallback chosen for Record, Go Live and the virtual camera (`778b0960`, `e1333d9a`), and the pointer in duplication frames (`windows::duplication::pointer` tests). Left: a live restart of a captured program, the pointer seen live, and a Windows system without WGC.
 - **4.10** Verify protected content is handled according to platform restrictions ... (line 145). Since `3d3eaf7` every capture of displays and windows the app makes opens through `open_with_consent`. The display-affinity probe is in the app (`708f1523`, `750580ba`). Left: the owner captures a real protected window, a DRM video and a permission prompt (capture-status list 2).
@@ -321,7 +328,6 @@ that cannot happen while each push cancels the run in progress.
 - **11.3** Implement design tokens, reusable components, typography, compact spacing, icons ... (line 338). 11.3a, 11.3c and 11.3d ticked; open through 11.3b.
 - **11.3b** Icons, tooltips, visible focus rings, measured WCAG AA contrast ... (line 340). Contrast is held to WCAG AA by tests, and names and tooltips exist (11.3b.1 to 11.3b.5 ticked). Left: text on the bare window at low opacity and the splitter grip looked at, a look on screen, and a screen reader (Narrator). The owner's word on two colours (ui-status).
 - **11.8** Implement Display settings for themes, layout, preview quality, UI ... (line 371). Preview quality, interface scale and motion are kept and in the app (ADR-0095, ADR-0161). The stage fix for scales other than 100 % is now committed (`b13a3090`). Left: a look on screen at 80 and 150 %. C: the owner's view on lowering the scale in small windows.
-- **11.10** Validate UI at 720p/1080p/1440p/4K and multiple DPI settings; test ... (line 379). Layout at four displays and four scales, keyboard-only flows and layout persistence are tested headless (11.10a to 11.10e ticked). Left: a look on real screens at 720p to 4K and several DPI settings. Also the mixer-strip overlaps the tests found (clip over pan, trim over mute), which is code (A) if not fixed yet.
 - **13.2** Implement bounded pools, texture reuse, zero-copy where supported, idle ... (line 405). 13.2a to 13.2d ticked. Open through 13.2e.
 - **13.2e** Not verified live: a display turned off and a ... (line 410). Exposure tracking is tested with fakes for a display turned off and a locked session. Left: those two live on Windows, and the Z-order reorder event checked; then E: Linux and macOS answer Unknown.
 - **15.1** Define repeatable baseline against a specified OBS version with ... (line 436). `docs/benchmarks.md` has the method and an OBS column mapping, but says "OBS Studio version: TBD", and no OBS run exists; the harness is ADR-0221's. Needs OBS installed on the reference machine (agents install nothing) and an idle NVIDIA RTX 3090 Ti.
@@ -334,10 +340,8 @@ that cannot happen while each push cancels the run in progress.
 - **15.8** Verify all supported OS/backend combinations or explicitly mark untested ... (line 444). `docs/testing/hardware-test-plan.md` lists each test by kind and platform. Left: run or mark every OS and backend pair, which needs AMD, Intel and NVIDIA GPUs and Linux and macOS desktops (E after D).
 - **16.1** Complete professional README with actual capabilities, screenshots, architecture, build ... (line 447). `README.md` was brought in line with the app (`3b3b897c`). It says pre-alpha and Windows only. Screenshots must be real and labelled; agents may not open the app, so the owner takes them.
 - **17.3b** Windows I/O chosen by benchmark (overlapped I/O or an ... (line 465). Ring I/O on Windows chosen by benchmark: writes around the system cache (`841f774b`; ADR-0242; `docs/benchmarks/delay-ring-io.md`). ADR-0242 leaves unverified the real `RingFile` and store under the benchmark, and the frame times of the app or a game. Overlapped I/O is not measured. Needs live runs with the app streaming.
-- **17 Phase 11** Phase 11: performance and validation (depends on the phases ... (line 502). 17.11d ticked. Open: 17.11a (D), 17.11b (D), 17.11c (D).
 - **17.11a** Benchmark protocol of the specification (§ 15, scenarios B1 ... (line 503). Ring I/O benchmarks exist (`docs/benchmarks/delay-ring-io.md`). Scenarios B1 to B13 of the specification need the delay in the app (B) and Windows reference machines; raw results go in `bench-results/`.
 - **17.11b** Long sessions of 2, 8 and 24 h with ... (line 504). Simulated 24 h timelines exist (17.4a). 2, 8 and 24 h live sessions with a 20-minute delay need the delay in the app and a machine left streaming.
-- **17.11c** Linux and macOS, and NVIDIA, AMD, Intel and software ... (line 505). Encoders: rav1e and the Media Foundation software encoder can be checked here. NVIDIA, AMD and Intel need their GPUs, and Linux and macOS need their systems (E after D). Each is to be marked verified or untested.
 
 ## E. Waiting for Linux or macOS
 
@@ -409,8 +413,8 @@ here so that none is dropped. None of them is fixed by this review.
   - the monitor latency leaves out the compensation delays and the ring's
     priming;
   - tap times are not moved back by the output latency.
-- `docs/adr/README.md` has no row for seven ADR files at the pinned commit:
-  0208, 0230, 0232, 0235, 0237, 0240 and 0246 (16.3).
+- `docs/adr/README.md` has no row for six ADR files at the pinned commit:
+  0208, 0230, 0232, 0235, 0237 and 0246 (16.3).
 - `docs/security/privacy.md` says scenes are saved in `scenes.json`, while
   the app saves them in `scene-collections/` (16.3, 13.7).
 - Audits behind the code:
@@ -463,9 +467,21 @@ here so that none is dropped. None of them is fixed by this review.
   - whether `ring` may be a direct dependency of the plugins crate
     (`43fdc222`, `docs/owner-checks.md`);
   - an SBOM tool (14.8b).
-- **No GPL code**, and no new dependency was added in these rounds. The
-  workflow forbids new dependencies; Opus, VP8 and VP9, SRT, WHIP, a
-  browser engine and wasmtime all wait on that (C).
+- **What changed since the matrix.** 43 crate names entered `Cargo.lock`
+  after `7af8869`, among them `ureq`, `winresource`, `criterion` and
+  `proptest`. Direct dependency lines were also added to workspace
+  manifests: `ureq`, `rustls` and `ring` (`f3fe78ca`), `winresource`
+  (`9e97aada`), `raw-window-handle` (`3ef3ebe8`), `crc32fast` (`bd8d801b`),
+  `fs4` (`2d0e85aa`), `resvg` (`c692fc3b`), and `ring` for the plugins
+  crate (`60c0f06e`). Each of those crates was already in the lock
+  through another crate. Whether each addition was recorded in an ADR is
+  not checked here; the matrix re-run covers their licences, and
+  `cargo deny check licenses` passes. `Cargo.lock` and `deny.toml` did not
+  change between `06d62de3`, where the local check ran, and the pinned
+  commit.
+- **No GPL code ships.** The current workflow forbids new dependencies.
+  Opus, VP8 and VP9, SRT, WHIP, a browser engine and wasmtime all wait on
+  that rule (C).
 
 ## Release gates and the shortest path to each
 
@@ -497,9 +513,8 @@ untested.
 Shortest path:
 
 1. **C, the owner:**
-   - an alpha licence text in force for testers, and the holder and
-     CLA or DCO (1.5a, 1.6; `CONTRIBUTING.md` puts the CLA before the
-     first alpha);
+   - the holder of record and CLA or DCO (1.6; `CONTRIBUTING.md` puts
+     the CLA before the first alpha);
    - the patent posture for what ships: H.264 and HEVC through NVENC,
      AAC through Media Foundation (2.4c);
    - the gates themselves (16.5).
@@ -514,8 +529,12 @@ Shortest path:
    - real screenshots for `README.md` (16.1).
 3. **A, docs:** the user guide brought up to the pinned commit (16.2), and
    the ADR index rows (16.3).
-4. **F, recorded and not solved:** builds are unsigned (14.7). The release
-   notes say so.
+4. **F:**
+   - an alpha licence text in force for testers, approved by the owner
+     (part of 1.5a; the final text and the legal review can wait for
+     stable);
+   - builds are unsigned (14.7), recorded and not solved: the release
+     notes say so.
 
 Nothing in lists B or E blocks this alpha, if its notes say what is not
 in the app.
@@ -530,20 +549,20 @@ Upgrading from the alpha works.
 
 Shortest path, after the alpha:
 
-1. **B, all of it:** wire every box of list B (40 boxes at this review),
+1. **B, all of it:** wire every box of list B (29 boxes at this review),
    most of them one composition-root change each:
    - region capture (4.5c) and Reconnect (4.5b);
    - Media Foundation encoders (2.1e.2b, 7.1c.2, 7.2b);
-   - the monitor output (6.1i, 6.5, 6.6);
-   - OAuth (9.3);
+   - the monitor output (6.5, 6.6);
    - media meters and the preview's pressure signal (13.1e.3, 4.9), the
      transfer counts (4.6b) and the adaptive policy (13.3);
    - a chat provider joined in the app (10.3);
    - shutdown, crash logs and safe mode (13.4);
    - the plugin host (12.1, 12.4);
-   - the Instant Delay hook, ring and controller (17.2c, 17.3e, 17.5b,
-     17.5d, 17.6a, 17.6b, 17.8a, 17.8c, 17.9a, 17.9b);
-   - toasts, background shortcuts and projectors (3.3).
+   - the Instant Delay hook and ring (17.2c, 17.3e), once the delay
+     service of list A exists;
+   - toasts and background shortcuts (3.3); the projector also needs
+     the owner's leave, since it opens windows.
 2. **A, the V1 features still in code:**
    - the Mobile canvas on the pipeline (5.5, 5.6, 5.8, 8.1f);
    - studio mode's Program on both canvases, with transitions on Record
@@ -552,9 +571,12 @@ Shortest path, after the alpha:
    - a camera capture session (4.4, 5.2a);
    - audio device settings and buffer sizes (6.10b);
    - application audio (6.2c);
-   - the Instant Delay items of list A that the owner keeps for V1 (17.2d,
-     17.4a, 17.4b, 17.5c, 17.5e, 17.6c, 17.6d, 17.8b, 17.10a to 17.10e);
-     17.7 is optional;
+   - the Instant Delay service that runs the controller and implements
+     `InstantDelayControl` (17.5b to 17.5e, 17.6a to 17.6d, 17.8a to
+     17.8c, 17.9a, 17.9b), then the list A items the owner keeps for V1
+     (17.2d, 17.4a, 17.4b, 17.10a to 17.10e); 17.7 is optional;
+   - OAuth sign-in on the Accounts page (9.3), and the monitoring device
+     picker (6.1i);
    - chat providers and alerts (10.1, 10.2, 10.6);
    - the encoder settings (7.3);
    - the hub (7.6);
@@ -621,10 +643,10 @@ Shortest path, after the beta:
 
 | List | Boxes | Of which standing rules | Of which candidates to tick |
 | --- | ---: | ---: | ---: |
-| A. Code left that agents can write on this Windows machine | 80 | 0 | 0 |
-| B. Built and tested, waiting only for wiring into the app | 40 | 0 | 0 |
-| C. Waiting for an owner decision | 56 | 11 | 4 |
-| D. Waiting for hardware or a live run | 42 | 0 | 2 |
+| A. Code left that agents can write on this Windows machine | 93 | 0 | 1 |
+| B. Built and tested, waiting only for wiring into the app | 29 | 0 | 0 |
+| C. Waiting for an owner decision | 57 | 11 | 3 |
+| D. Waiting for hardware or a live run | 39 | 0 | 2 |
 | E. Waiting for Linux or macOS | 16 | 0 | 0 |
 | F. Waiting for accounts, signing, a release or a legal review | 5 | 0 | 0 |
 | **Total** | **239** | **11** | **6** |
