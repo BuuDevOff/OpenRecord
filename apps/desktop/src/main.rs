@@ -115,6 +115,7 @@ mod preview;
 mod preview_media;
 mod recording;
 mod recovery;
+mod saves;
 mod scene_audio;
 mod settings_backup;
 mod sound;
@@ -286,6 +287,11 @@ fn main() {
     // the recordings folder, each keeping the critical disk space level
     // free.
     services.media = media::services(&services, &recordings, &outputs, &program);
+    // A replay is only in memory until its file is complete: the exit
+    // waits for a save in progress.
+    let saves;
+    (services.media, saves) = saves::counted(services.media);
+    run.finish_at_exit("saves", saves);
     // A replay length or memory cap saved in Settings reaches the replay
     // buffer within a second, whatever runs (ADR-0149).
     let replay_settings = program.follow_replay_settings(

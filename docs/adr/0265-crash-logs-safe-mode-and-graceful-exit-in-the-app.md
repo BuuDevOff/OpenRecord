@@ -88,6 +88,7 @@ one after another without a budget, and showed no consent.
 | Stop outputs | virtual camera | The camera stops with its feed |
 | Stop outputs | plugins | Every running plugin stops; those turned on stay so for the next start |
 | Finish files | recording | The recording stops and its file is finished |
+| Finish files | saves | A replay or a screenshot being written is waited for |
 | Flush journals | scenes | The open scene collection is saved, when it is the saved one |
 | Flush journals | studio mode | Studio mode is written once more, when it is kept |
 | Release devices | audio engine | The engine and its device streams stop, after the recording that reads it |

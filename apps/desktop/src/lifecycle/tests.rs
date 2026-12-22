@@ -346,6 +346,11 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
         audio: Arc::new(Audio(Arc::clone(&log))),
         held: vec![
             Held::new(
+                ShutdownPhase::FinishFiles,
+                "saves",
+                Dropped(Arc::clone(&log), "saves"),
+            ),
+            Held::new(
                 ShutdownPhase::ReleaseDevices,
                 "adaptive policy",
                 Dropped(Arc::clone(&log), "adaptive"),
@@ -378,6 +383,7 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
             ("virtual camera", ShutdownPhase::StopOutputs),
             ("plugins", ShutdownPhase::StopOutputs),
             ("recording", ShutdownPhase::FinishFiles),
+            ("saves", ShutdownPhase::FinishFiles),
             ("scenes", ShutdownPhase::FlushJournals),
             ("studio mode", ShutdownPhase::FlushJournals),
             ("audio engine", ShutdownPhase::ReleaseDevices),
@@ -406,6 +412,7 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
             "camera",
             "plugins",
             "recording",
+            "saves",
             "studio",
             "audio",
             "adaptive"

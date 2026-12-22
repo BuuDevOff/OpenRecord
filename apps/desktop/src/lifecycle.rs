@@ -402,6 +402,12 @@ impl Run {
         self.hold(Held::new(ShutdownPhase::ReleaseDevices, name, guard));
     }
 
+    /// Hold `guard`, which waits for files being saved when dropped, until
+    /// the exit, and drop it there after the recording is finished.
+    pub fn finish_at_exit(&self, name: &'static str, guard: impl Send + 'static) {
+        self.hold(Held::new(ShutdownPhase::FinishFiles, name, guard));
+    }
+
     /// Hold `guard`, such as a state written once more when dropped, until
     /// the exit, and drop it there with the journals.
     pub fn flush_at_exit(&self, name: &'static str, guard: impl Send + 'static) {
