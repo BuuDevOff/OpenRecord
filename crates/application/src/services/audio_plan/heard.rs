@@ -60,7 +60,7 @@ fn carries(
             NodeKey::Bus(id) => NodeRef::Bus(id),
             NodeKey::Track(id) => NodeRef::Track(id),
             NodeKey::Processor(id) => NodeRef::Processor(id),
-            _ => return false,
+            NodeKey::Destination(_) => return false,
         };
         document.strip(node).is_some_and(|s| s.muted)
     };
