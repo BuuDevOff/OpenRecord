@@ -60,6 +60,7 @@ use crate::ports::audio_engine::{
     NodeKind, NodePlan, SourceKey, SourcePlan, TapId,
 };
 
+pub mod heard;
 pub mod latency;
 pub mod monitoring;
 pub mod outputs;

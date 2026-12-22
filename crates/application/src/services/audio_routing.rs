@@ -63,6 +63,7 @@ use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 mod audio_files;
 mod changes;
 mod effect_presets;
+mod heard;
 mod monitoring;
 mod sync_offset;
 
