@@ -45,8 +45,13 @@ use crate::ports::destinations::{
 };
 use crate::ports::encoding::BackendDescriptor;
 
+mod metadata;
 mod profiles;
 
+pub use metadata::{
+    metadata_api, EnabledMetadata, MetadataApi, MetadataFormProblem, MetadataOutcome,
+    MetadataPublisher, METADATA_APIS,
+};
 pub use profiles::{
     check_encoders, stream_codec, video_codec, EnabledProfile, EncoderProblem, ResolvedProfiles,
     StreamProfiles,

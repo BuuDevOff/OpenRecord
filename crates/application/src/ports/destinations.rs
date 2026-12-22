@@ -15,6 +15,8 @@ use openrecord_domain::stream::Destination;
 
 use crate::errors::ApplicationError;
 
+pub mod metadata;
+
 /// The user's configured destinations.
 pub trait DestinationRepository: Send + Sync {
     /// Every destination, in the order the user arranged them.
