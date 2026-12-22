@@ -50,12 +50,24 @@ use crate::NVENC_BACKEND_ID;
 /// The compositor's pool hands out a handful of textures again and again.
 const MAX_REGISTRATIONS: usize = 32;
 
-/// Encoder-owned NV12 textures for frames whose texture is still mapped.
-const COPY_TEXTURES: usize = 4;
-
 /// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
 /// `drain` by a picture or two.
 const EXTRA_BITSTREAMS: usize = 2;
+
+/// Bitstream buffers of an encoder making `b_frames` B-frames: the
+/// pictures that can be in flight at once.
+fn bitstream_buffers(b_frames: u8) -> usize {
+    1 + usize::from(b_frames) + EXTRA_BITSTREAMS
+}
+
+/// Encoder-owned NV12 textures for frames whose texture is still mapped,
+/// made on demand. On a still screen every picture is the same texture:
+/// all those queued but one are copies, and the copies of the pictures
+/// just read are released only after the next one is submitted, so there
+/// may be as many as pictures in flight.
+fn copy_textures(b_frames: u8) -> usize {
+    bitstream_buffers(b_frames)
+}
 
 /// Size of each packet arena: tens of packets at the bitrates of
 /// ADR-0018 (a 2160p60 frame at 40 Mb/s is about 85 KB).
@@ -408,14 +420,15 @@ impl NvencEncoder {
                 "the parameter sets NVENC returned cannot be stored: {error}"
             ))
         })?;
-        let buffers = 1 + usize::from(settings.b_frames) + EXTRA_BITSTREAMS;
+        let buffers = bitstream_buffers(settings.b_frames);
         let free = (0..buffers)
             .map(|_| session.create_bitstream())
             .collect::<Result<Vec<_>, _>>()
             .map_err(open_error)?;
+        let copies = copy_textures(settings.b_frames);
         let copies = TexturePool::new(
             Arc::clone(device),
-            TexturePoolConfig::nv12_render_target(COPY_TEXTURES, COPY_TEXTURES),
+            TexturePoolConfig::nv12_render_target(copies, copies),
         )
         .map_err(|error| EncoderError::InitializationFailed(error.to_string()))?;
         tracing::info!(
@@ -800,6 +813,49 @@ mod tests {
                 full_range: false,
             },
         }
+    }
+
+    /// The most copies alive at once while one texture is encoded again
+    /// and again: the bookkeeping of `feed`, `submit` and `drain`, without
+    /// a driver. Packets are read after every picture, or only once no
+    /// bitstream buffer is free.
+    fn most_copies_of_a_still_screen(b_frames: u8, read_when_busy: bool) -> usize {
+        let group = usize::from(b_frames) + 1;
+        // Whether each picture is a copy; the first `ready` can be read.
+        let (mut pending, mut done) = (Vec::<bool>::new(), Vec::<bool>::new());
+        let (mut ready, mut most) = (0, 0);
+        for picture in 0..10 * group {
+            if !read_when_busy || pending.len() == bitstream_buffers(b_frames) {
+                done.extend(pending.drain(..ready));
+                ready = 0;
+            }
+            assert!(pending.len() < bitstream_buffers(b_frames), "a free buffer");
+            let copy = pending.contains(&false);
+            let held = pending.iter().chain(&done).filter(|&&copy| copy).count();
+            most = most.max(held + usize::from(copy));
+            done.clear();
+            pending.push(copy);
+            if picture % group == 0 {
+                ready = pending.len();
+            }
+        }
+        most
+    }
+
+    #[test]
+    fn a_still_screen_never_runs_out_of_copies_whatever_the_b_frames() {
+        // The most the driver reports is 7, for H.264 (ADR-0018).
+        for b_frames in 0..=7 {
+            for read_when_busy in [false, true] {
+                let copies = most_copies_of_a_still_screen(b_frames, read_when_busy);
+                assert!(
+                    copies <= copy_textures(b_frames),
+                    "{copies} copies with {b_frames} B-frames, read when busy: {read_when_busy}"
+                );
+            }
+        }
+        // More than the four textures there once were.
+        assert_eq!(most_copies_of_a_still_screen(5, false), 5);
     }
 
     #[test]
