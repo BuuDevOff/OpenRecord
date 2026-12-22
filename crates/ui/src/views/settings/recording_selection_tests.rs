@@ -92,7 +92,10 @@ fn switching_tracks_changes_the_choice_and_keeps_the_canvases() {
 fn the_section_says_when_the_choice_cannot_be_recorded() {
     let standard = read_of(None, CanvasSet::standard());
     let default = RecordingSelection::default();
-    assert!(problems(&default, &standard, RecordingContainer::FragmentedMp4).is_empty());
+    assert_eq!(
+        problems(&default, &standard, RecordingContainer::FragmentedMp4),
+        Vec::<String>::new()
+    );
 
     // WebM refuses the AAC tracks, but not a choice of no track.
     let webm = problems(&default, &standard, RecordingContainer::WebM);
@@ -105,7 +108,10 @@ fn the_section_says_when_the_choice_cannot_be_recorded() {
         canvases: RecordedCanvases::Pc,
         tracks: RecordedTracks::only([]),
     };
-    assert!(problems(&silent, &standard, RecordingContainer::WebM).is_empty());
+    assert_eq!(
+        problems(&silent, &standard, RecordingContainer::WebM),
+        Vec::<String>::new()
+    );
 
     // Both with the Mobile canvas off on the Video page.
     let mut pc_only = CanvasSet::standard();
@@ -127,7 +133,10 @@ fn the_section_says_when_the_choice_cannot_be_recorded() {
         routing: None,
         ..standard
     };
-    assert!(problems(&default, &no_routing, RecordingContainer::WebM).is_empty());
+    assert_eq!(
+        problems(&default, &no_routing, RecordingContainer::WebM),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
