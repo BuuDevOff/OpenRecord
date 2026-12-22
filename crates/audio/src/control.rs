@@ -868,7 +868,10 @@ impl ControlCore {
 
     /// The sources of the plan last applied.
     pub(crate) fn source_plans(&self) -> Vec<SourcePlan> {
-        self.sources.values().map(|entry| entry.plan.clone()).collect()
+        self.sources
+            .values()
+            .map(|entry| entry.plan.clone())
+            .collect()
     }
 
     /// Open a tap whose ring the caller reads instead of the pump: the
