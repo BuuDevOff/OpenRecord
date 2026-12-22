@@ -2,14 +2,21 @@
 //! (ADR-0274), with the routing kept in memory and no engine: nothing is
 //! opened, no device and no file.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
+use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointInfo};
+use openrecord_application::ports::audio_engine::{
+    AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
+    MeterReading, MixPlan, SourceKey, TapConfig, TapId,
+};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::studio::StudioService;
 use openrecord_domain::audio_routing::InputKind;
-use openrecord_domain::source::{AudioFile, SourceKind};
+use openrecord_domain::source::{AudioFile, SourceKind, VideoFile};
+use openrecord_domain::studio::CanvasTarget;
 use openrecord_storage::JsonAudioPresetCodec;
 
 use super::follow;
@@ -35,7 +42,8 @@ fn an_audio_file_added_to_a_scene_gets_its_input_in_the_mixer() {
         )
         .unwrap(),
     );
-    let routing = follow(&scenes, routing);
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let routing = follow(&studio, routing);
     let (source, _) = scenes
         .add_source(
             scene,
@@ -53,4 +61,89 @@ fn an_audio_file_added_to_a_scene_gets_its_input_in_the_mixer() {
             .iter()
             .any(|input| input.kind == InputKind::SceneSource(source) && input.name == "Music bed")
     });
+}
+
+/// An engine that keeps the last plan it was given.
+#[derive(Default)]
+struct LastPlan(Mutex<Option<MixPlan>>);
+
+impl AudioEnginePort for LastPlan {
+    fn apply(&self, plan: MixPlan) -> Result<(), AudioEngineError> {
+        *self.0.lock().unwrap() = Some(plan);
+        Ok(())
+    }
+
+    fn open_tap(&self, _: TapId, _: TapConfig) -> Result<AudioTapStream, AudioEngineError> {
+        Err(AudioEngineError::Stopped)
+    }
+
+    fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        #[derive(Debug)]
+        struct NoMeters;
+        impl AudioMeterSource for NoMeters {
+            fn read(&self, out: &mut Vec<MeterReading>) {
+                out.clear();
+            }
+        }
+        Arc::new(NoMeters)
+    }
+
+    fn metrics(&self) -> AudioEngineMetrics {
+        AudioEngineMetrics::default()
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn in_studio_mode_a_video_is_heard_once_it_is_on_air() {
+    let scenes = Arc::new(SceneService::in_memory());
+    let main = scenes.add_scene(Some("Main")).unwrap();
+    let next = scenes.add_scene(Some("Next")).unwrap();
+    let (video, _) = scenes
+        .add_source(
+            next,
+            SourceKind::VideoFile(VideoFile {
+                file: Some("clip.mp4".into()),
+                ..VideoFile::default()
+            }),
+            Some("Clip"),
+        )
+        .unwrap();
+    scenes.set_active(main).unwrap();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let routing = Arc::new(
+        AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::default()),
+            Arc::new(JsonAudioPresetCodec),
+        )
+        .unwrap(),
+    );
+    let engine = Arc::new(LastPlan::default());
+    routing.attach_engine(Arc::clone(&engine) as _).unwrap();
+    let routing = follow(&studio, routing);
+    // Whether the video is muted in the plan the engine runs.
+    let muted = || {
+        let document = routing.document();
+        let input = document
+            .inputs
+            .iter()
+            .find(|input| input.kind == InputKind::SceneSource(video))?;
+        let plan = engine.0.lock().unwrap();
+        let mut sources = plan.as_ref()?.sources.iter();
+        let source = sources.find(|source| source.key == SourceKey(input.id.get()))?;
+        Some(source.muted)
+    };
+    wait_for("the video linked", || muted() == Some(true));
+
+    studio.enter();
+    studio.pick_scene(CanvasTarget::Both, next).unwrap();
+    // Once the thread has looked at it, as this does: the Preview shows it.
+    super::sync(&studio, &routing);
+    assert_eq!(muted(), Some(true), "only prepared");
+
+    studio.transition(CanvasTarget::Both).unwrap();
+    wait_for("the video on air", || muted() == Some(false));
 }

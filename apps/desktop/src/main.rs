@@ -226,8 +226,9 @@ fn main() {
     // (ADR-0074).
     services.audio = match routing {
         Some(routing) => AudioServices {
-            // The scenes' audio files play as its inputs (ADR-0274).
-            routing: Some(scene_audio::follow(&services.scenes.service, routing)),
+            // The sound of the scenes on air plays as its inputs
+            // (ADR-0274, ADR-0304).
+            routing: Some(scene_audio::follow_scenes(&services, routing)),
             meters: audio.meters(),
             levels: audio.meter_levels(),
             unavailable: String::new(),

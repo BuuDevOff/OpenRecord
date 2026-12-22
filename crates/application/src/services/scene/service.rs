@@ -21,6 +21,7 @@ use super::import;
 use super::items::{self, Ids};
 use super::notify::{Notifier, SceneSubscription};
 use super::playlists::PlaylistBoard;
+use super::sounds::SoundBoard;
 use crate::errors::ApplicationError;
 use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
@@ -86,6 +87,8 @@ pub struct SceneService {
     gestures: AtomicU64,
     /// What the media playlists of the collection play (ADR-0274).
     playlists: Arc<PlaylistBoard>,
+    /// What the videos of the collection play, for their sound (ADR-0304).
+    sounds: Arc<SoundBoard>,
 }
 
 impl fmt::Debug for SceneService {
@@ -180,6 +183,7 @@ impl SceneService {
             repository,
             gestures: AtomicU64::new(1),
             playlists: Arc::default(),
+            sounds: Arc::default(),
         }
     }
 
@@ -200,6 +204,13 @@ impl SceneService {
     #[must_use]
     pub fn playlists(&self) -> Arc<PlaylistBoard> {
         Arc::clone(&self.playlists)
+    }
+
+    /// What the videos and playlists play, written by the inputs that
+    /// show them and followed by the audio engine (ADR-0304).
+    #[must_use]
+    pub fn sounds(&self) -> Arc<SoundBoard> {
+        Arc::clone(&self.sounds)
     }
 
     /// The collection as it is now. Cheap: the scenes are shared.

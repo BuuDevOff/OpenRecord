@@ -21,6 +21,7 @@ mod items;
 mod notify;
 pub mod playlists;
 mod service;
+pub mod sounds;
 mod transforms;
 
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};

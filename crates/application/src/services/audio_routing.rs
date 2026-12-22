@@ -265,6 +265,7 @@ impl AudioRoutingService {
         let mut inner = self.lock();
         let valid = applied(&inner);
         engine.set_audio_files(files_of(&inner, &valid));
+        engine.set_followed_sounds(inner.scene_files.followed_sounds(valid.document()));
         engine.apply(guarded_plan(&inner, &valid))?;
         inner.engine = Some(engine);
         Ok(())
@@ -893,6 +894,7 @@ fn send(inner: &Inner, valid: &ValidatedRouting) -> Result<(), AudioRoutingError
     if let Some(engine) = &inner.engine {
         // The files first: the plan's file sources resolve to them.
         engine.set_audio_files(files_of(inner, valid));
+        engine.set_followed_sounds(inner.scene_files.followed_sounds(valid.document()));
         engine.apply(guarded_plan(inner, valid))?;
     }
     Ok(())

@@ -115,7 +115,11 @@ impl Rig {
 
     fn follow(&self) {
         self.routing
-            .follow_scene_audio(&self.scenes.snapshot(), self.scenes.active())
+            .follow_scene_audio(
+                &self.scenes.snapshot(),
+                self.scenes.active(),
+                &self.scenes.sounds(),
+            )
             .unwrap();
     }
 

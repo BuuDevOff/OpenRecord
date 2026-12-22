@@ -1,12 +1,13 @@
-//! Audio file sources of the scenes, played by the audio engine
-//! (ADR-0274).
+//! Audio file sources of the scenes, and the sound of their videos and
+//! media playlists, played by the audio engine (ADR-0274, ADR-0304).
 //!
 //! An audio file source of a scene is heard through an input of the
 //! routing of kind `InputKind::SceneSource`, linked to it by its source
 //! identifier. [`AudioRoutingService::follow_scene_audio`] keeps the
 //! routing in step with the scenes:
 //!
-//! - every audio file source gets such an input, named after the source
+//! - every audio file source, and every video or playlist with a file,
+//!   gets such an input, named after the source
 //!   and sent to the Master bus, once per session (an input the user then
 //!   removes is not added back until the next start);
 //! - the engine learns the file of each linked input through the files of
@@ -14,12 +15,15 @@
 //!   pseudo-endpoint, with the input's trim and sync offset;
 //! - the source is heard while the active scene places it, visible, and
 //!   muted otherwise; a source that restarts when shown plays from the
-//!   start of its file each time it becomes heard.
+//!   start of its file each time it becomes heard;
+//! - a video or a playlist is heard as it is shown: its input reads the
+//!   sound that follows the picture, from the scenes' [`SoundBoard`].
 //!
 //! The routing document itself never holds the path: it stays with the
 //! scene, where the user chose it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use openrecord_domain::audio_routing::limits::MAX_NAME_CHARS;
 use openrecord_domain::audio_routing::{
@@ -34,17 +38,56 @@ use tracing::warn;
 use super::{send, AudioRoutingError, AudioRoutingService};
 use crate::ports::audio::{AudioFlow, DeviceRef, EndpointSelector, StreamMode};
 use crate::ports::audio_engine::{
-    audio_file_endpoint, AudioFileSource, MixPlan, SourceKey, SourcePlan,
+    audio_file_endpoint, followed_sound_endpoint, AudioFileSource, FollowedSound, MixPlan,
+    SoundTimeline, SourceKey, SourcePlan,
 };
+use crate::services::scene::sounds::SoundBoard;
 
-/// One audio file source, as the routing plays it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a source of the scenes plays.
+#[derive(Clone)]
+enum Played {
+    /// A file from its start.
+    File {
+        /// Path of the file. Never logged.
+        path: String,
+        /// Whether the file starts again at its end.
+        looping: bool,
+    },
+    /// The sound of what its picture shows.
+    Followed(Arc<SoundTimeline>),
+}
+
+impl PartialEq for Played {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::File { path, looping },
+                Self::File {
+                    path: other,
+                    looping: other_looping,
+                },
+            ) => path == other && looping == other_looping,
+            (Self::Followed(timeline), Self::Followed(other)) => Arc::ptr_eq(timeline, other),
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Debug for Played {
+    // The path is user data: left out.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::File { .. } => "File",
+            Self::Followed(_) => "Followed",
+        })
+    }
+}
+
+/// One source with sound, as the routing plays it.
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct SceneAudioFile {
-    /// Path of the file. Never logged.
-    path: String,
-    /// Whether the file starts again at its end.
-    looping: bool,
-    /// Whether the active scene places the source, so it is heard.
+    played: Played,
+    /// Whether the scene on air places the source, so it is heard.
     heard: bool,
 }
 
@@ -79,8 +122,27 @@ impl SceneFiles {
         self.files
             .iter()
             .filter_map(|(source, file)| {
+                let Played::File { path, looping } = &file.played else {
+                    return None;
+                };
                 let key = linked_input(document, *source)?;
-                Some(AudioFileSource::new(key, file.path.clone(), file.looping))
+                Some(AudioFileSource::new(key, path.clone(), *looping))
+            })
+            .collect()
+    }
+
+    /// The sounds the linked inputs of `document` follow, for the engine.
+    pub(super) fn followed_sounds(&self, document: &RoutingDocument) -> Vec<FollowedSound> {
+        self.files
+            .iter()
+            .filter_map(|(source, file)| {
+                let Played::Followed(timeline) = &file.played else {
+                    return None;
+                };
+                Some(FollowedSound {
+                    key: linked_input(document, *source)?,
+                    timeline: Arc::clone(timeline),
+                })
             })
             .collect()
     }
@@ -101,7 +163,10 @@ impl SceneFiles {
                 label: input.name.clone(),
                 endpoint: EndpointSelector::Device(DeviceRef {
                     flow: AudioFlow::Capture,
-                    id: audio_file_endpoint(key, &file.path),
+                    id: match &file.played {
+                        Played::File { path, .. } => audio_file_endpoint(key, path),
+                        Played::Followed(_) => followed_sound_endpoint(key),
+                    },
                     name_hint: None,
                 }),
                 mode: StreamMode::Capture,
@@ -126,9 +191,9 @@ fn shown(collection: &SceneCollection, active: Option<SceneId>) -> BTreeSet<Sour
 }
 
 impl AudioRoutingService {
-    /// Bring the routing in step with the audio file sources of
-    /// `collection`, `active` being the scene the program shows: link a
-    /// new source to an input of its own, hand the engine every file, hear
+    /// Bring the routing in step with the audio file sources, the videos
+    /// and the playlists of `collection`, `active` being the scene on air
+    /// and `sounds` what the pictures say they play: link a new source to an input of its own, hand the engine every file, hear
     /// the sources `active` places and mute the others, and play from the
     /// start the sources that became heard and restart when shown. Cheap
     /// when nothing changed: call it on every change of the scenes.
@@ -141,39 +206,50 @@ impl AudioRoutingService {
         &self,
         collection: &SceneCollection,
         active: Option<SceneId>,
+        sounds: &SoundBoard,
     ) -> Result<(), AudioRoutingError> {
-        let audio: Vec<_> = collection
-            .sources()
-            .iter()
-            .filter_map(|source| match &source.kind {
-                SourceKind::AudioFile(audio) => Some((source, audio)),
-                _ => None,
-            })
-            .collect();
-        for (source, _) in &audio {
-            self.link(source.id, &source.name)?;
+        for source in collection.sources() {
+            let has_sound = match &source.kind {
+                SourceKind::AudioFile(_) => true,
+                SourceKind::VideoFile(video) => video.file.is_some(),
+                SourceKind::MediaPlaylist(playlist) => !playlist.files.is_empty(),
+                _ => false,
+            };
+            if has_sound {
+                self.link(source.id, &source.name)?;
+            }
         }
         let shown = shown(collection, active);
-        let files: BTreeMap<SourceId, SceneAudioFile> = audio
+        let files: BTreeMap<SourceId, SceneAudioFile> = collection
+            .sources()
             .iter()
-            .filter_map(|(source, audio)| {
-                Some((
-                    source.id,
-                    SceneAudioFile {
+            .filter_map(|source| {
+                let followed = || Played::Followed(sounds.timeline(source.id));
+                let played = match &source.kind {
+                    SourceKind::AudioFile(audio) => Played::File {
                         path: audio.file.clone()?,
                         looping: audio.looping,
-                        heard: shown.contains(&source.id),
                     },
-                ))
+                    SourceKind::VideoFile(video) if video.file.is_some() => followed(),
+                    SourceKind::MediaPlaylist(playlist) if !playlist.files.is_empty() => followed(),
+                    _ => return None,
+                };
+                let heard = shown.contains(&source.id);
+                Some((source.id, SceneAudioFile { played, heard }))
             })
             .collect();
         let mut inner = self.lock();
         if inner.scene_files.files == files {
             return Ok(());
         }
-        let restarts: Vec<SourceId> = audio
+        let restarts: Vec<SourceId> = collection
+            .sources()
             .iter()
-            .filter(|(source, audio)| {
+            .filter(|source| {
+                let SourceKind::AudioFile(audio) = &source.kind else {
+                    // A video restarts its own sound.
+                    return false;
+                };
                 let now = files.get(&source.id).is_some_and(|file| file.heard);
                 let before = inner
                     .scene_files
@@ -182,7 +258,7 @@ impl AudioRoutingService {
                     .is_some_and(|file| file.heard);
                 audio.restart_on_activate && now && !before
             })
-            .map(|(source, _)| source.id)
+            .map(|source| source.id)
             .collect();
         inner.scene_files.files = files;
         let valid = super::applied(&inner);

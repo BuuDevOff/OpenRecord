@@ -14,7 +14,8 @@ use crate::in_memory::InMemoryAudioRoutingRepository;
 use crate::ports::audio::{AudioDeviceError, AudioEndpointInfo, EndpointSelector};
 use crate::ports::audio_engine::{
     audio_file_endpoint, AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioFileSource,
-    AudioMeterSource, AudioTapStream, MeterReading, MixPlan, SourceKey, TapConfig, TapId,
+    AudioMeterSource, AudioTapStream, FollowedSound, MeterReading, MixPlan, SourceKey, TapConfig,
+    TapId,
 };
 use crate::services::audio_routing::tests::MemoryCodec;
 use crate::services::audio_routing::EditOutcome;
@@ -24,6 +25,8 @@ use crate::services::scene::SceneService;
 enum Call {
     Files(Vec<AudioFileSource>),
     Plan(MixPlan),
+    /// Sounds followed, when there are any.
+    Followed(Vec<SourceKey>),
     Restart(SourceKey),
 }
 
@@ -71,6 +74,13 @@ impl AudioEnginePort for FileEngine {
 
     fn set_audio_files(&self, files: Vec<AudioFileSource>) {
         self.calls.lock().unwrap().push(Call::Files(files));
+    }
+
+    fn set_followed_sounds(&self, sounds: Vec<FollowedSound>) {
+        if !sounds.is_empty() {
+            let keys = sounds.iter().map(|sound| sound.key).collect();
+            self.calls.lock().unwrap().push(Call::Followed(keys));
+        }
     }
 
     fn restart_audio_file(&self, key: SourceKey) -> bool {
@@ -123,7 +133,11 @@ impl Rig {
 
     fn follow(&self) -> Vec<Call> {
         self.routing
-            .follow_scene_audio(&self.scenes.snapshot(), self.scenes.active())
+            .follow_scene_audio(
+                &self.scenes.snapshot(),
+                self.scenes.active(),
+                &self.scenes.sounds(),
+            )
             .unwrap();
         self.engine.take()
     }
@@ -282,7 +296,7 @@ fn a_source_without_a_file_is_linked_but_silent() {
     assert!(calls.iter().all(|call| match call {
         Call::Files(files) => files.is_empty(),
         Call::Plan(plan) => plan.sources.iter().all(|source| source.key != key),
-        Call::Restart(_) => false,
+        Call::Followed(_) | Call::Restart(_) => false,
     }));
 }
 
@@ -374,4 +388,69 @@ fn a_source_past_the_last_input_leaves_the_mixer_working_and_is_linked_once_ther
     rig.follow();
     // The input is there now.
     rig.key();
+}
+
+#[test]
+fn a_video_and_a_playlist_are_heard_as_they_are_shown() {
+    use openrecord_domain::source::{MediaPlaylist, VideoFile};
+
+    let rig = Rig::new(bed());
+    let video = SourceKind::VideoFile(VideoFile {
+        file: Some("clips/private.mp4".into()),
+        ..VideoFile::default()
+    });
+    let (clip, item) = rig
+        .scenes
+        .add_source(rig.main, video, Some("Clip"))
+        .unwrap();
+    let playlist = SourceKind::MediaPlaylist(MediaPlaylist {
+        files: vec!["clips/one.mp4".into()],
+        ..MediaPlaylist::default()
+    });
+    let (list, _) = rig
+        .scenes
+        .add_source(rig.other, playlist, Some("List"))
+        .unwrap();
+    // A video without a file has no input yet.
+    let empty = SourceKind::VideoFile(VideoFile::default());
+    let (empty, _) = rig.scenes.add_source(rig.main, empty, None).unwrap();
+    let calls = rig.follow();
+
+    let document = rig.routing.document();
+    let key = |source| {
+        let input = document
+            .inputs
+            .iter()
+            .find(|input| input.kind == InputKind::SceneSource(source))?;
+        Some(SourceKey(input.id.get()))
+    };
+    let (clip, list) = (key(clip).unwrap(), key(list).unwrap());
+    assert_eq!(key(empty), None);
+    // The engine learns what to follow before the plan that reads it.
+    let followed = calls
+        .iter()
+        .rposition(|call| *call == Call::Followed(vec![clip, list]))
+        .expect("the followed sounds");
+    assert!(matches!(&calls[followed + 1], Call::Plan(_)));
+    let source = |plan: &MixPlan, key| {
+        let found = plan.sources.iter().find(|source| source.key == key);
+        found.cloned().expect("a source of the plan")
+    };
+    let plan = last_plan(&calls);
+    assert_eq!(
+        source(plan, clip).endpoint,
+        EndpointSelector::Device(crate::ports::audio::DeviceRef {
+            flow: crate::ports::audio::AudioFlow::Capture,
+            id: crate::ports::audio_engine::followed_sound_endpoint(clip),
+            name_hint: None,
+        })
+    );
+    assert!(!source(plan, clip).muted, "the active scene shows it");
+    assert!(source(plan, list).muted, "in another scene");
+    assert!(!format!("{:?}", rig.routing.lock().scene_files).contains("private"));
+
+    // Another file, the same stream: only the picture says what plays.
+    assert!(rig.follow().is_empty(), "nothing changed");
+    rig.scenes.set_item_visible(rig.main, item, false).unwrap();
+    assert!(source(last_plan(&rig.follow()), clip).muted, "hidden");
 }
