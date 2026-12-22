@@ -19,7 +19,7 @@ use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
 use super::updates::NEVER_CHECKS;
-use super::SettingsCategory;
+use super::{service_status, SettingsCategory};
 use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
 
@@ -42,7 +42,8 @@ pub(super) struct Lacks {
 
 impl Lacks {
     /// What the services in `cx` lack. The statuses read here are cheap
-    /// and never touch the disk.
+    /// and never touch the disk; the recorder and Go Live lack nothing
+    /// until their first status is known ([`service_status`]).
     pub(super) fn of(cx: &App) -> Self {
         let Some(services) = cx.try_global::<UiServices>() else {
             return Self {
@@ -53,12 +54,12 @@ impl Lacks {
         Self {
             services: false,
             update_check: services.updates.check.is_none(),
-            recorder: match services.recorder.status() {
-                RecorderStatus::Unavailable { reason } => Some(reason),
+            recorder: match service_status::recorder(cx) {
+                Some(RecorderStatus::Unavailable { reason }) => Some(reason),
                 _ => None,
             },
-            live: match services.live.status() {
-                LiveStatus::Unavailable { reason } => Some(reason),
+            live: match service_status::live(cx) {
+                Some(LiveStatus::Unavailable { reason }) => Some(reason),
                 _ => None,
             },
             recovery: match services.recovery.status() {
@@ -255,6 +256,7 @@ mod tests {
         app.update(|cx| {
             assert!(Lacks::of(cx).services);
             cx.set_global(UiServices::in_memory());
+            super::service_status::answer(cx);
             let lacks = Lacks::of(cx);
             assert!(!lacks.services);
             assert!(lacks.update_check);

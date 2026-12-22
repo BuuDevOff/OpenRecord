@@ -29,7 +29,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Task};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Task};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::{
@@ -43,7 +43,7 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::page::{column, error_note, note, page_header};
 use super::status_pages::{audio_page, facts_panel, routing_service, AudioRouting};
-use super::{SettingsCategory, SettingsView};
+use super::{service_status, SettingsCategory, SettingsView};
 use crate::components::{
     button, glass_panel, section_header, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
 };
@@ -393,6 +393,15 @@ pub(super) fn default_choices(document: &RoutingDocument) -> Vec<(AudioTrackId, 
         .collect()
 }
 
+/// [`outputs_run`] for the services in `cx`. Nothing runs before the
+/// first statuses are known.
+fn outputs_run_now(cx: &App) -> bool {
+    match (service_status::recorder(cx), service_status::live(cx)) {
+        (Some(recorder), Some(live)) => outputs_run(&recorder, &live),
+        _ => false,
+    }
+}
+
 /// Whether a recording or a stream runs, or is starting or stopping.
 pub(super) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool {
     let recording = matches!(
@@ -549,12 +558,10 @@ impl SettingsView {
         let Ok(routing) = routing_service(services.as_ref(), Language::English) else {
             return;
         };
-        if let Some(services) = &services {
-            if outputs_run(&services.recorder.status(), &services.live.status()) {
-                self.audio_edits.problem = Some(AudioProblem::OutputsRun);
-                cx.notify();
-                return;
-            }
+        if outputs_run_now(cx) {
+            self.audio_edits.problem = Some(AudioProblem::OutputsRun);
+            cx.notify();
+            return;
         }
         self.audio_edits.saving = true;
         self.audio_edits.problem = None;
@@ -608,9 +615,7 @@ impl SettingsView {
         let facts = audio_page(&routing, language);
         let mut page = column().child(header);
         if let Ok(Some(document)) = &document {
-            let locked = services.as_ref().is_some_and(|services| {
-                outputs_run(&services.recorder.status(), &services.live.status())
-            });
+            let locked = outputs_run_now(cx);
             page = page
                 .child(self.tracks_panel(document, locked, palette, cx))
                 .child(self.stream_panel(document, locked, palette, cx))

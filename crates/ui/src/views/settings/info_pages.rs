@@ -121,10 +121,8 @@ impl Wiring {
             } else {
                 Persistence::Memory
             },
-            records: !matches!(
-                services.recorder.status(),
-                RecorderStatus::Unavailable { .. }
-            ),
+            records: super::service_status::recorder(cx)
+                .is_some_and(|status| !matches!(status, RecorderStatus::Unavailable { .. })),
             updates,
             installs_updates: checks && services.updates.installer.is_some(),
             recovery: !matches!(

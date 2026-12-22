@@ -17,7 +17,7 @@ use openrecord_domain::canvas::{
 use openrecord_domain::ids::CanvasId;
 
 use super::super::page::{column, error_note, note, page_header};
-use super::super::status_pages::setup_line;
+use super::super::status_pages::setup_now;
 use super::super::{SettingsCategory, SettingsView};
 use super::{
     canvas_summary, free_name, parse_canvas, rate_text, setup_label, shape_label, CanvasField,
@@ -253,10 +253,7 @@ impl SettingsView {
     ) -> AnyElement {
         let category = SettingsCategory::Video;
         let language = locale::language(cx);
-        let recorder = cx.try_global::<UiServices>().map_or_else(
-            || text(Key::StatusNotWired, language).to_owned(),
-            |services| setup_line(&services.recorder.status(), language),
-        );
+        let recorder = setup_now(cx, language);
         let facts = glass_panel(palette)
             .child(section_header(
                 text(Key::PageInThisBuild, language),

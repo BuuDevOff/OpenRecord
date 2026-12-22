@@ -416,6 +416,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::StatusReadingRouting, "Reading the audio routing."),
     (
+        Key::StatusReadingSetup,
+        "Reading what this computer can record with.",
+    ),
+    (
         Key::StatusAudioLater,
         "Input devices and the monitoring output.",
     ),

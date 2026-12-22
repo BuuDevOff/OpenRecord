@@ -22,7 +22,7 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::RoutingDocument;
 
 use super::page::{column, page_header};
-use super::{SettingsCategory, SettingsView};
+use super::{service_status, SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -54,6 +54,17 @@ pub(super) fn setup_line(recorder: &RecorderStatus, language: Language) -> Strin
         | RecorderStatus::Recording { .. }
         | RecorderStatus::Stopping { .. } => text(Key::StatusRecordingRuns, language).to_owned(),
     }
+}
+
+/// [`setup_line`] of the recorder in `cx`.
+pub(super) fn setup_now(cx: &App, language: Language) -> String {
+    if cx.try_global::<UiServices>().is_none() {
+        return text(NOT_WIRED, language).to_owned();
+    }
+    service_status::recorder(cx).map_or_else(
+        || text(Key::StatusReadingSetup, language).to_owned(),
+        |recorder| setup_line(&recorder, language),
+    )
 }
 
 /// The Output page: the encoder the recorder chose and whether Go Live
@@ -253,19 +264,18 @@ impl SettingsView {
 fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
     let services = cx.try_global::<UiServices>();
     let language = locale::language(cx);
-    let unwired = || RecorderStatus::Unavailable {
-        reason: text(NOT_WIRED, language).to_owned(),
-    };
-    let recorder = || services.map_or_else(unwired, |services| services.recorder.status());
     let page = match category {
         SettingsCategory::Output => {
-            let live = services.map_or_else(
-                || LiveStatus::Unavailable {
-                    reason: text(NOT_WIRED, language).to_owned(),
-                },
-                |services| services.live.status(),
-            );
-            let mut page = output_page(&recorder(), &live, language);
+            let statuses = service_status::recorder(cx).zip(service_status::live(cx));
+            let mut page = if let Some((recorder, live)) = statuses {
+                output_page(&recorder, &live, language)
+            } else {
+                // Not wired, or not answered yet.
+                StatusPage {
+                    now: vec![setup_now(cx, language)],
+                    later: vec![text(Key::StatusOutputLater, language)],
+                }
+            };
             if services.is_some_and(|services| services.output_encoder.output_encoder().is_some()) {
                 encoder_named(&mut page, language);
             }

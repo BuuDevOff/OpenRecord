@@ -47,6 +47,7 @@ mod search_bar;
 #[cfg(test)]
 mod search_tests;
 mod service_notice;
+mod service_status;
 mod status_pages;
 mod system_report;
 mod telemetry_consent;
@@ -273,6 +274,7 @@ impl Render for SettingsView {
         #[cfg(debug_assertions)]
         debug_start::finish(self, window, cx);
         self.sync_hotkey_capture(Some(&mut *window), cx);
+        service_status::ask(cx);
         self.visible_focus = window
             .last_input_was_keyboard()
             .then(|| window.focused(cx))

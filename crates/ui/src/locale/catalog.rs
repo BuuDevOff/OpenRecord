@@ -589,6 +589,8 @@ keys! {
     StatusMixes = "settings.status.mixes",
     StatusMixer = "settings.status.mixer",
     StatusReadingRouting = "settings.status.reading_routing",
+    /// The recorder has not said yet what it captures and encodes with.
+    StatusReadingSetup = "settings.status.reading_setup",
     StatusAudioLater = "settings.status.audio_later",
     StatusNotScanned = "settings.status.not_scanned",
     StatusScanning = "settings.status.scanning",
