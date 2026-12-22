@@ -51,7 +51,9 @@
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
-//! - Wire the operating system's resource counters (ADR-0015).
+//! - Wire the operating system's resource counters (ADR-0015), and the
+//!   capability probes the System section of Settings > Advanced reports
+//!   (ADR-0167).
 //! - Wire the platform's exposure tracker, which tells the views whether a
 //!   part of the window can be seen (ADR-0034).
 //! - Wire the display languages the system prefers, which the interface
@@ -93,6 +95,7 @@ use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
@@ -230,6 +233,7 @@ fn main() {
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
+    services = with_capabilities(services);
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
     // Its thread and hooks start with the first watched region.
     services.exposure = Arc::new(SystemExposureTracker::new());
@@ -496,6 +500,39 @@ fn with_system_motion(services: UiServices) -> UiServices {
     UiServices {
         system_motion: Arc::new(SystemAnimations),
         ..services
+    }
+}
+
+/// The capability probes of the System section of Settings > Advanced
+/// (ADR-0167). Nothing is probed here: the page asks for the report on
+/// its background executor, as drivers load while it is made.
+fn with_capabilities(services: UiServices) -> UiServices {
+    UiServices {
+        capabilities: Some(capability_service()),
+        ..services
+    }
+}
+
+/// The probes of this system: the operating system and the window's
+/// transparency, the GPU adapters and the capture APIs, and NVENC's
+/// driver library on Windows; elsewhere only the operating system is
+/// asked, and the rest says it is not known.
+fn capability_service() -> CapabilityService {
+    let platform = Arc::new(openrecord_platform::SystemPlatformCapabilities);
+    #[cfg(windows)]
+    {
+        CapabilityService::new(
+            platform,
+            Arc::new(openrecord_capture::windows::WindowsCaptureCapabilities),
+            Arc::new(openrecord_nvenc::NvencDriverProbe),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let unknown = Arc::new(
+            openrecord_application::ports::system_capabilities::FixedCapabilities::unknown(),
+        );
+        CapabilityService::new(platform, Arc::clone(&unknown) as _, unknown)
     }
 }
 

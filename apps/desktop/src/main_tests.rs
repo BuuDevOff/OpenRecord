@@ -53,6 +53,16 @@ fn the_motion_follows_the_animation_setting_of_the_system() {
     assert_eq!(UiServices::in_memory().system_motion.reduces_motion(), None);
 }
 
+/// Settings > Advanced reports what this computer can do (ADR-0167).
+/// Building the service probes nothing: no driver is loaded here.
+#[test]
+fn the_advanced_page_reports_the_capabilities_of_this_computer() {
+    assert!(UiServices::in_memory().capabilities.is_none());
+    let services = with_capabilities(UiServices::in_memory());
+    assert!(services.capabilities.is_some());
+    assert_eq!(services.persistence, Persistence::Memory);
+}
+
 /// The preview's capture comes from the port that falls back to DXGI
 /// Desktop Duplication (ADR-0140). Building it and listing its sources
 /// opens no capture.
