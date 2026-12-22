@@ -167,7 +167,7 @@ pub enum NegotiationError {
 }
 
 /// A frame rate as people write it: "30", "29.97".
-fn rate_text(rate: FrameRate) -> String {
+pub(super) fn rate_text(rate: FrameRate) -> String {
     if rate.den == 1 {
         return rate.num.to_string();
     }

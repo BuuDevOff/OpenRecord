@@ -10,15 +10,24 @@
 //! - [`VideoDeviceLink`] follows one chosen device through unplug and
 //!   replug: it closes the session when the device goes, and reopens it
 //!   with the last mode when the device with the same stable id is back.
+//! - [`mode_choices`] and [`resolve_mode`] are what a video device
+//!   source's settings offer: Automatic or a size and frame rate, the
+//!   format negotiated (ADR-0164).
+//! - [`VideoDeviceWatch`] polls the device list and [`follow_poll`] drives
+//!   a link from each poll (ADR-0164).
 
 mod link;
 mod negotiation;
+mod picker;
+mod watch;
 
 pub use link::{LinkAction, LinkProblem, LinkState, VideoDeviceLink};
 pub use negotiation::{
     negotiate_mode, FormatRequest, ModeRequest, NegotiatedMode, NegotiationError,
     NegotiationPriority, RateRequest, SizeRequest,
 };
+pub use picker::{mode_choices, request_for, resolve_mode, ModeChoice, ResolvedMode};
+pub use watch::{follow_poll, DevicePoll, VideoDeviceWatch};
 
 use std::collections::HashSet;
 
