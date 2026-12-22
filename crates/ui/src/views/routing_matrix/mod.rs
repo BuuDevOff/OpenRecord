@@ -8,8 +8,15 @@
 //! the source reaches the track through a bus anyway (Desktop Audio
 //! reaches Track 1 through the Master bus by default). A click, Space or
 //! Return connects or disconnects; + and - change the gain by a decibel
-//! and 0 puts it back to unity. The keys of one held key make one undo
-//! step ([`EditGesture`]); Ctrl+Z and Ctrl+Y undo and redo.
+//! and 0 puts it back to unity; M mutes or unmutes a connected
+//! crosspoint, and so does the Mute button under the grid. The keys of
+//! one held key make one undo step ([`EditGesture`]); Ctrl+Z and Ctrl+Y
+//! undo and redo.
+//!
+//! Under the grid, the matrix says each monitoring bus that feeds a
+//! recorded track, the stream mix, the VOD track or a channel's mix
+//! ([`separation`], TASK.md 6.1i): solo and the monitor's fader would
+//! change what leaves the program.
 //!
 //! [`RoutingMatrixView`] reads the routing's draft from
 //! [`AudioRoutingService`] and sends every change back through it, which
@@ -31,11 +38,14 @@
 //! Only the crosspoints the viewport shows are built, so a large matrix
 //! costs no more to draw than a small one.
 
+#[cfg(test)]
+mod controls_tests;
 mod draw;
 mod grid;
 mod rename;
 #[cfg(test)]
 mod rename_tests;
+mod separation;
 #[cfg(test)]
 mod tests;
 
@@ -48,7 +58,8 @@ use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString, Task};
 use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditGesture, EditOutcome,
 };
-use openrecord_domain::audio_routing::{InputId, NodeRef, RoutingDocument};
+use openrecord_domain::audio_routing::node_editor::edit::link_mute_command;
+use openrecord_domain::audio_routing::{InputId, NodeRef, RoutingCommand, RoutingDocument};
 use openrecord_domain::ids::AudioTrackId;
 
 use self::grid::{Cell, GainKey, Grid};
@@ -70,6 +81,12 @@ enum MatrixEdit {
         track: AudioTrackId,
         gain: f32,
         gesture: Option<EditGesture>,
+    },
+    /// Mute or unmute the direct connection from `input` to `track`.
+    Mute {
+        input: InputId,
+        track: AudioTrackId,
+        muted: bool,
     },
 }
 
@@ -311,6 +328,12 @@ impl RoutingMatrixView {
                 }
                 true
             }
+            "m" => {
+                if !held {
+                    self.toggle_mute(self.cursor, cx);
+                }
+                true
+            }
             _ => match grid::gain_key(key, typed) {
                 Some(change) => {
                     self.gain_key(self.cursor, change, held, cx);
@@ -354,6 +377,31 @@ impl RoutingMatrixView {
         cell.muted = false;
         self.gesture = None;
         self.send(MatrixEdit::Connect { input, track, on }, cx);
+    }
+
+    /// Mute or unmute the crosspoint at `at`; only a connected one has a
+    /// connection to mute. One undo step.
+    fn toggle_mute(&mut self, at: Cell, cx: &mut Context<'_, Self>) {
+        let (Some(row), Some(column)) =
+            (self.grid.rows.get(at.row), self.grid.columns.get(at.column))
+        else {
+            return;
+        };
+        let (input, track) = (row.input, column.track);
+        let Some(cell) = self.grid.cell_mut(at).filter(|c| c.on) else {
+            return;
+        };
+        let muted = !cell.muted;
+        cell.muted = muted;
+        self.gesture = None;
+        self.send(
+            MatrixEdit::Mute {
+                input,
+                track,
+                muted,
+            },
+            cx,
+        );
     }
 
     /// A gain key on the crosspoint at `at`. Only a connected crosspoint
@@ -526,6 +574,11 @@ fn apply(
         } => {
             routing.set_connection_gain(NodeRef::Input(input), NodeRef::Track(track), gain, gesture)
         }
+        MatrixEdit::Mute {
+            input,
+            track,
+            muted,
+        } => routing.edit_with(|draft| mute_command(draft, input, track, muted)),
     };
     match outcome {
         Ok(EditOutcome::Applied | EditOutcome::Unchanged) => Ok(()),
@@ -536,6 +589,23 @@ fn apply(
             &[("error", &error.to_string())],
         )),
     }
+}
+
+/// The command that mutes (`muted`) or unmutes the direct connection
+/// from `input` to `track`, or `None` when there is none or it already
+/// is.
+fn mute_command(
+    draft: &RoutingDocument,
+    input: InputId,
+    track: AudioTrackId,
+    muted: bool,
+) -> Option<RoutingCommand> {
+    let (from, to) = (NodeRef::Input(input), NodeRef::Track(track));
+    let connection = draft
+        .connections
+        .iter()
+        .find(|c| c.from == from && c.to == to && c.muted != muted)?;
+    link_mute_command(draft, connection.id, muted).ok()
 }
 
 /// What a change the routing keeps pending says: how many problems are

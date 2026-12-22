@@ -433,7 +433,8 @@ impl RoutingMatrixView {
             .child(source.name.clone())
     }
 
-    /// What the cursor's crosspoint does, its gain buttons, the hint and
+    /// What the cursor's crosspoint does, its gain and mute buttons, the
+    /// hint, the monitoring buses that feed what leaves the program, and
     /// the last error.
     fn footer(&self, language: Language, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let at = self.cursor;
@@ -476,6 +477,12 @@ impl RoutingMatrixView {
                 button
             }
         };
+        let muted = cell.is_some_and(|c| c.on && c.muted);
+        let hint = format!(
+            "{} {}",
+            text(HINT, language),
+            text(Key::MatrixMuteHint, language)
+        );
         let caption = |text: SharedString, color| {
             div()
                 .text_size(px(font_size::CAPTION))
@@ -515,14 +522,49 @@ impl RoutingMatrixView {
                         "+1 dB",
                         GainKey::Step(GAIN_STEP_DB),
                     ))
-                    .child(gain_button("matrix-gain-unity", "0 dB", GainKey::Unity)),
+                    .child(gain_button("matrix-gain-unity", "0 dB", GainKey::Unity))
+                    .child(Self::mute_button(on, muted, language, palette, cx)),
             )
-            .child(caption(text(HINT, language).into(), palette.text_faint))
+            .child(caption(hint.into(), palette.text_faint))
+            .children(self.grid.leaks.iter().enumerate().map(|(index, leak)| {
+                caption(leak.sentence(language).into(), palette.error_text)
+                    .debug_selector(move || format!("matrix-leak-{index}"))
+            }))
             .children(
                 self.error
                     .clone()
                     .map(|error| caption(error, palette.error_text)),
             )
+    }
+
+    /// The button that mutes or unmutes the cursor's crosspoint, when it
+    /// is connected.
+    fn mute_button(
+        on: bool,
+        muted: bool,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let (label, name) = if muted {
+            (Key::MatrixUnmute, Key::MatrixUnmuteName)
+        } else {
+            (Key::MatrixMute, Key::MatrixMuteName)
+        };
+        let button = ghost_button("matrix-mute", muted, !on, palette)
+            .debug_selector(|| "matrix-mute".to_owned())
+            .role(Role::Button)
+            .aria_label(text(name, language))
+            .aria_toggled(if muted { Toggled::True } else { Toggled::False })
+            .child(text(label, language));
+        if on {
+            button.on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.toggle_mute(view.cursor, cx);
+                window.focus(&view.focus, cx);
+            }))
+        } else {
+            button
+        }
     }
 }
 

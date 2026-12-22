@@ -426,6 +426,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioStreamsCarry, "Streams carry {mix}."),
     (Key::AudioStreamName, "Stream {mix}"),
     (Key::AudioRoutingTitle, "Routing"),
+    (
+        Key::AudioMonitorFeedsTrack,
+        "The monitoring bus {bus} feeds it: solo and the monitor's fader would change what \
+         it records.",
+    ),
+    (
+        Key::AudioMonitorFeedsStream,
+        "The monitoring bus {bus} feeds the stream mix: solo and the monitor's fader would \
+         change what streams carry.",
+    ),
+    (
+        Key::AudioMonitorFeedsVod,
+        "The monitoring bus {bus} feeds the VOD track: solo and the monitor's fader would \
+         change what it carries.",
+    ),
+    (
+        Key::AudioMonitorFeedsChannel,
+        "The monitoring bus {bus} feeds a channel's own mix: solo and the monitor's fader \
+         would change what that channel carries.",
+    ),
+    (
+        Key::AudioMonitorFeedsNamedTrack,
+        "The monitoring bus {bus} feeds {track}: solo and the monitor's fader would change \
+         what it records.",
+    ),
+    (Key::MatrixMute, "Mute"),
+    (Key::MatrixUnmute, "Unmute"),
+    (Key::MatrixMuteName, "Mute the crosspoint"),
+    (Key::MatrixUnmuteName, "Unmute the crosspoint"),
+    (Key::MatrixMuteHint, "M mutes or unmutes it."),
     // The update notice and the Updates page's status line.
     (Key::UpdateAvailable, "Open Record {version} is available."),
     (

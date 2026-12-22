@@ -480,6 +480,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioStreamsCarry, "Les diffusions portent {mix}."),
     (Key::AudioStreamName, "Diffuser {mix}"),
     (Key::AudioRoutingTitle, "Routage"),
+    (
+        Key::AudioMonitorFeedsTrack,
+        "Le bus de retour {bus} l’alimente\u{a0}: le solo et le fader de retour changeraient \
+         ce qu’elle enregistre.",
+    ),
+    (
+        Key::AudioMonitorFeedsStream,
+        "Le bus de retour {bus} alimente le mix de diffusion\u{a0}: le solo et le fader de \
+         retour changeraient ce que portent les diffusions.",
+    ),
+    (
+        Key::AudioMonitorFeedsVod,
+        "Le bus de retour {bus} alimente la piste VOD\u{a0}: le solo et le fader de retour \
+         changeraient ce qu’elle porte.",
+    ),
+    (
+        Key::AudioMonitorFeedsChannel,
+        "Le bus de retour {bus} alimente le mix propre d’une chaîne\u{a0}: le solo et le \
+         fader de retour changeraient ce que porte cette chaîne.",
+    ),
+    (
+        Key::AudioMonitorFeedsNamedTrack,
+        "Le bus de retour {bus} alimente {track}\u{a0}: le solo et le fader de retour \
+         changeraient ce qu’elle enregistre.",
+    ),
+    (Key::MatrixMute, "Couper"),
+    (Key::MatrixUnmute, "Rétablir"),
+    (Key::MatrixMuteName, "Couper le point de croisement"),
+    (Key::MatrixUnmuteName, "Rétablir le point de croisement"),
+    (Key::MatrixMuteHint, "M le coupe ou le rétablit."),
     // The update notice and the Updates page's status line.
     (
         Key::UpdateAvailable,

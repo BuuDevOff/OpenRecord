@@ -12,6 +12,8 @@ use openrecord_domain::audio_routing::limits::MAX_GAIN;
 use openrecord_domain::audio_routing::{InputId, Rgb, RoutingDocument};
 use openrecord_domain::ids::AudioTrackId;
 
+use super::separation::{leaks, Leak};
+
 /// Width of the column of source names.
 pub const ROW_HEADER: f32 = 168.0;
 /// Height of the row of track names.
@@ -80,6 +82,8 @@ pub struct Grid {
     /// Columns, in document order.
     pub columns: Vec<Column>,
     cells: Vec<Crosspoint>,
+    /// The monitoring buses that feed what leaves the program.
+    pub leaks: Vec<Leak>,
 }
 
 /// A routing colour as the views draw it.
@@ -135,6 +139,7 @@ impl Grid {
             rows,
             columns,
             cells,
+            leaks: leaks(document),
         }
     }
 
