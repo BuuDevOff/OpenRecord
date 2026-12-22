@@ -6,6 +6,7 @@ use super::Key;
 
 /// The reasons a plugin was refused: clauses said after a colon, so they
 /// start small.
+#[cfg(test)]
 pub(super) const FRAGMENTS: &[Key] = &[
     Key::PluginsWhyUntrusted,
     Key::PluginsWhyDamaged,
