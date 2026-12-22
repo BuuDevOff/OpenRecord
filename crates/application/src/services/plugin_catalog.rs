@@ -11,7 +11,13 @@
 //! [`PluginCatalog::enable`], which follows a user action.
 //!
 //! Every call reaches the host synchronously: call the catalog from a
-//! background executor.
+//! background executor. What running plugins do that the user is told
+//! ([`PluginEvents`]) comes through the catalog too, from the host's
+//! adapter.
+
+mod events;
+
+pub use events::{PluginEvent, PluginEventKind, PluginEvents, EVENTS_KEPT};
 
 use std::fmt;
 use std::path::Path;
@@ -27,6 +33,7 @@ use crate::ports::plugin_host::{
 pub struct PluginCatalog {
     host: Arc<dyn PluginHostPort>,
     host_api: PluginVersion,
+    events: Arc<PluginEvents>,
 }
 
 impl fmt::Debug for PluginCatalog {
@@ -42,7 +49,25 @@ impl PluginCatalog {
     /// `host_api`.
     #[must_use]
     pub fn new(host: Arc<dyn PluginHostPort>, host_api: PluginVersion) -> Self {
-        Self { host, host_api }
+        Self {
+            host,
+            host_api,
+            events: Arc::new(PluginEvents::default()),
+        }
+    }
+
+    /// The same catalog, whose running plugins' events the host's adapter
+    /// pushes to `events`.
+    #[must_use]
+    pub fn with_events(self, events: Arc<PluginEvents>) -> Self {
+        Self { events, ..self }
+    }
+
+    /// What running plugins did that the user is told, and the count of
+    /// their state changes.
+    #[must_use]
+    pub fn events(&self) -> &Arc<PluginEvents> {
+        &self.events
     }
 
     /// The plugin API version this host provides.
