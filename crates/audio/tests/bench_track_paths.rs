@@ -543,7 +543,12 @@ fn manual_run(tracks: u64, blocks: usize) -> ManualRun {
         .into_iter()
         .map(|(path, id, tap)| (path, id, h.engine.open_tap(tap, tap_config).unwrap()))
         .collect();
-    let mut seen: Vec<Vec<Seen>> = vec![Vec::with_capacity(blocks / 20); streams.len()];
+    // One vector per tap, each with room for every click (one per 25.37
+    // blocks): `vec![v; n]` would clone `v` without its capacity, and the
+    // growth would show as heap growth.
+    let mut seen: Vec<Vec<Seen>> = (0..streams.len())
+        .map(|_| Vec::with_capacity((WARM_UP + blocks) / 20))
+        .collect();
     let mut mix_us = Vec::with_capacity(blocks);
     let mut total_us = Vec::with_capacity(blocks);
     let mut heap_after_warm_up = 0;
