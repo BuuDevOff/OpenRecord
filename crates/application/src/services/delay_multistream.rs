@@ -27,7 +27,7 @@ mod outputs_tests;
 #[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 pub use audio::{check_stored_audio, StoredAudioError};
 pub use outputs::{DelayedDestinations, DestinationReport, DestinationsError};

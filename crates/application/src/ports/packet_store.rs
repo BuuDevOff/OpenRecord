@@ -79,3 +79,41 @@ pub trait PacketMediumSource: Send + Sync + fmt::Debug {
     /// folder, a failed allocation of the file).
     fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError>;
 }
+
+/// What a delayed stream writes, to size its storage (TASK.md 17.3e).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelaySizing {
+    /// The delay the storage must hold.
+    pub delay: openrecord_domain::stream::delay::StreamDelay,
+    /// The video's rate at most, in kilobits per second.
+    pub video_kbps: u32,
+    /// The audio tracks together, in kilobits per second.
+    pub audio_kbps: u32,
+    /// Video frames per second, rounded up.
+    pub frames_per_second: u32,
+}
+
+/// The storage of an Instant Delay: a medium sized for a delay, in the
+/// folder the user chose, after a free-space check (TASK.md 17.3e,
+/// ADR-0223). The composition root gives the ring file of
+/// `openrecord-storage`; tests give memory.
+///
+/// A refusal is a sentence for the user's screen. It never holds a path:
+/// the folder names the account.
+pub trait DelayStorage: Send + Sync + fmt::Debug {
+    /// Whether storage for `sizing` could be made now: the folder, the
+    /// free space. Nothing is created.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not, in words.
+    fn check(&self, sizing: &DelaySizing) -> Result<(), String>;
+
+    /// A new, empty medium for `sizing`. Dropping it gives back its
+    /// memory or deletes its file.
+    ///
+    /// # Errors
+    ///
+    /// [`MediumError::Failed`] with why, in words.
+    fn open(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError>;
+}

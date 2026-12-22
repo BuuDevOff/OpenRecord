@@ -1,0 +1,253 @@
+//! Go Live with Instant Delay on the fake pipeline and fake transport
+//! (ADR-0258): a delayed stream sends nothing newer than the delay, a
+//! delay that cannot start stops the stream and says why, and a stream
+//! without a delay is as before.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
+use openrecord_domain::stream::delay::StreamDelay;
+use openrecord_domain::stream::Protocol;
+use openrecord_media_core::{FrameRate, ManualMediaClock};
+
+use super::delay::{InstantDelay, SET_BEFORE_LIVE};
+use super::*;
+use crate::in_memory::{
+    InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
+};
+use crate::ports::destinations::Secret;
+use crate::ports::instant_delay::{DelayCommand, DelayCommandError, InstantDelayControl};
+use crate::ports::live::GoLive;
+use crate::ports::muxing::MuxingPort;
+use crate::ports::packet_store::{DelayStorage, MediumError, PacketMedium};
+use crate::ports::preferences::{DelayPreferences, PreferencesStore};
+use crate::ports::streaming::{LinkStatus, StreamStatusPort};
+use crate::services::destinations::DestinationDraft;
+use crate::services::packet_store::MemoryMedium;
+use crate::services::program_output::fakes::{
+    streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
+};
+use crate::services::program_output::ProgramLauncher;
+
+/// Storage in memory, or a refusal in words.
+#[derive(Debug, Default)]
+struct MemoryStorage {
+    refuse: Option<String>,
+}
+
+impl DelayStorage for MemoryStorage {
+    fn check(&self, _sizing: &DelaySizing) -> Result<(), String> {
+        self.refuse.clone().map_or(Ok(()), Err)
+    }
+
+    fn open(&self, _sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        match &self.refuse {
+            Some(reason) => Err(MediumError::Failed(reason.clone())),
+            None => Ok(Box::new(MemoryMedium::new(8 * 1024 * 1024))),
+        }
+    }
+}
+
+struct Rig {
+    launcher: Arc<FakeLauncher>,
+    outputs: Arc<ProgramOutputs>,
+    transport: Arc<LaneTransport>,
+    streaming: Arc<StreamingService>,
+    preferences: Arc<InMemoryPreferencesStore>,
+    clock: Arc<ManualMediaClock>,
+    delay: Arc<InstantDelay>,
+    live: LiveService,
+    destination: DestinationId,
+}
+
+fn rig(storage: MemoryStorage) -> Rig {
+    let clock = Arc::new(ManualMediaClock::new());
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.clock = Some(Arc::clone(&clock));
+    let launcher = Arc::new(launcher);
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+        Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>,
+    ));
+    let destinations = Arc::new(DestinationService::new(
+        Arc::new(InMemoryDestinationRepository::default()),
+        Arc::new(InMemoryCredentialStore::default()),
+    ));
+    let destination = destinations
+        .add(
+            &DestinationDraft {
+                platform: PlatformId::new("custom"),
+                channel: "test_channel".into(),
+                protocol: Protocol::Rtmp,
+                ingest_url: Some("rtmp://127.0.0.1/live".into()),
+                enabled: true,
+            },
+            Some(Secret::new("key")),
+        )
+        .unwrap();
+    let transport = Arc::new(LaneTransport::default());
+    let streaming = Arc::new(streaming(Arc::clone(&transport)));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let delay = Arc::new(InstantDelay::new(
+        Arc::new(storage),
+        Arc::clone(&preferences) as _,
+        Arc::clone(&clock) as _,
+    ));
+    outputs.set_store_hook(Some(delay.hook()));
+    let live = LiveService::new(
+        Arc::clone(&outputs),
+        Arc::clone(&streaming),
+        Arc::clone(&destinations),
+    )
+    .with_delay(Arc::clone(&delay));
+    Rig {
+        launcher,
+        outputs,
+        transport,
+        streaming,
+        preferences,
+        clock,
+        delay,
+        live,
+        destination,
+    }
+}
+
+impl Rig {
+    fn set_delay(&self, seconds: u32) {
+        self.preferences
+            .save_delay_preferences(&DelayPreferences {
+                target: StreamDelay::from_seconds(seconds).unwrap(),
+                ..DelayPreferences::default()
+            })
+            .unwrap();
+    }
+
+    fn wait_live(&self) {
+        wait_until("the destination to go live", || {
+            self.streaming
+                .statuses()
+                .iter()
+                .all(|status| matches!(status.status, LinkStatus::Live { .. }))
+        });
+    }
+
+    /// Feed `count` frames and move the media clock to the last one.
+    fn feed(&self, count: i64) {
+        assert_eq!(self.launcher.capture.feed(count), count);
+        let last = self.launcher.capture.next_index() - 1;
+        self.clock.set(FrameRate::FPS_30.pts(last)).unwrap();
+    }
+
+    fn received(&self) -> usize {
+        self.transport.received(self.destination.get()).len()
+    }
+}
+
+#[test]
+fn a_delayed_stream_sends_nothing_newer_than_the_delay_and_lets_the_store_go_at_its_end() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert!(!rig.delay.hook().status().active);
+
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    assert!(
+        rig.delay.hook().status().active,
+        "the store woke for the stream"
+    );
+
+    // Half a second captured: building, nothing sent.
+    rig.feed(15);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.received(), 0, "sent before the delay");
+    let readout = rig.delay.readout();
+    assert_eq!(readout.state.output, OutputState::Priming);
+    assert_eq!(readout.state.protection, ProtectionState::Requested);
+
+    // Three seconds captured: what is one second old or more leaves, in
+    // stored order from a keyframe, and nothing newer.
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    wait_until("the delayed frames", || rig.received() > 0);
+    wait_until("the readout to say protected", || {
+        let readout = rig.delay.readout();
+        readout.state.output == OutputState::Delayed
+            && readout.state.protection == ProtectionState::Active
+    });
+    let captured = rig.launcher.capture.next_index();
+    let received = rig.transport.received(rig.destination.get());
+    assert!(received[0].1, "the first frame sent is a keyframe");
+    // Frames up to the one captured a second before the newest.
+    assert!(
+        i64::try_from(received.len()).unwrap() <= captured - 30,
+        "{} frames sent of {captured} captured",
+        received.len()
+    );
+    assert!(received.windows(2).all(|pair| pair[0].0 < pair[1].0));
+
+    // A change while delayed is refused in words.
+    assert!(matches!(
+        rig.delay
+            .command(DelayCommand::Target(StreamDelay::OFF), true),
+        Err(DelayCommandError::Refused(_))
+    ));
+
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert!(!rig.delay.hook().status().active, "the store sleeps again");
+    assert_eq!(
+        rig.delay.readout().target,
+        StreamDelay::from_seconds(1).unwrap()
+    );
+    assert_eq!(rig.delay.readout().state.output, OutputState::Armed);
+}
+
+#[test]
+fn a_delay_that_cannot_start_stops_the_stream_and_says_why() {
+    let rig = rig(MemoryStorage {
+        refuse: Some("The delay needs 2 GB on disk and only 1 GB are free.".into()),
+    });
+    rig.set_delay(30);
+    assert_eq!(
+        rig.live.start(),
+        Err(LiveError::Failed(
+            "The delay needs 2 GB on disk and only 1 GB are free.".into()
+        ))
+    );
+    assert!(!rig.outputs.is_streaming());
+    assert!(!rig.delay.hook().status().active);
+    assert!(matches!(
+        rig.live.status(),
+        LiveStatus::Ready { problem: Some(_) }
+    ));
+    assert_eq!(rig.received(), 0);
+}
+
+#[test]
+fn a_stream_without_a_delay_is_live_at_once_and_refuses_a_delay_until_it_ends() {
+    let rig = rig(MemoryStorage::default());
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    rig.feed(15);
+    wait_until("the live frames", || rig.received() == 15);
+    assert!(
+        !rig.delay.hook().status().active,
+        "no store without a delay"
+    );
+    assert_eq!(
+        rig.delay.command(
+            DelayCommand::Target(StreamDelay::from_seconds(30).unwrap()),
+            false
+        ),
+        Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()))
+    );
+    assert_eq!(rig.live.stop(), Ok(()));
+    rig.delay
+        .command(
+            DelayCommand::Target(StreamDelay::from_seconds(30).unwrap()),
+            false,
+        )
+        .expect("set once the stream ended");
+}

@@ -1,0 +1,451 @@
+//! Instant Delay in the app: the store's hook, the activation of the
+//! delay's storage, the scheduler thread that feeds the delayed lanes,
+//! and the port the quick control drives (TASK.md 17.3e, 17.4c, 17.5,
+//! 17.10a; ADR-0258).
+//!
+//! **Dormant until a stream starts delayed.** [`InstantDelay::new`] makes
+//! a dormant [`StoreHook`] for the program outputs and nothing else: no
+//! thread, no medium, no file. The delay the user sets (the quick control
+//! or Settings) is the saved target of [`DelayPreferences`]; setting it
+//! checks the folder and the free space and refuses in words when the
+//! storage could not be made, but creates nothing.
+//!
+//! **Go Live.** When a delay is set, [`LiveService`] starts the stream
+//! with every destination fed from the store
+//! ([`StreamingService::start_fed`]), then calls
+//! [`InstantDelay::start_delayed`]: the store's medium is made for the
+//! stream's rates (the ring file, after its free-space check), the store
+//! wakes and the scheduler thread ([`SCHEDULER_THREAD`]) starts. It pumps
+//! one [`CursorFeed`] per destination ([`pumps`]) on the media clock the
+//! capture stamps frames on. Each feed splices at a stored keyframe
+//! captured at least the delay ago, so nothing reaches a destination
+//! before its capture time plus the delay (ADR-0231). When the stream
+//! stops, [`InstantDelay::end`] stops the thread, closes the cursors and
+//! lets go of the store: the ring file is deleted.
+//!
+//! **What is not built.** The delay is fixed for a stream: a change while
+//! delayed is refused in words, as is a delay set while live without one.
+//! The [`DelayController`](crate::services::delay_controller::DelayController),
+//! which raises and lowers a delay while live, needs a `DelayLane` over a
+//! streaming lane that does not exist yet. Emergency protection is
+//! refused in words for the same reason.
+//!
+//! [`LiveService`]: super::LiveService
+//! [`StreamingService::start_fed`]: crate::services::streaming::StreamingService::start_fed
+//! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
+
+pub mod pumps;
+
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use openrecord_domain::stream::delay::state::{
+    DelayState, OutputState, ProtectionState, StorageHealth,
+};
+use openrecord_domain::stream::delay::StreamDelay;
+use openrecord_media_core::{FrameRate, MediaClock};
+use tracing::{info, warn};
+
+use self::pumps::DelayPumps;
+use crate::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+};
+use crate::ports::packet_store::{
+    DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
+};
+use crate::ports::preferences::{is_large_drop, DelayPreferences, PreferencesStore};
+use crate::services::delay_timeline::feed::FedLane;
+use crate::services::packet_store::hook::{
+    Holder, HookError, HookSettings, NamedThreads, StoreHold, StoreHook, WriterThreads,
+};
+
+/// Name of the delay scheduler's thread, which runs only while a stream
+/// is delayed.
+pub const SCHEDULER_THREAD: &str = "openrecord-delay-scheduler";
+
+/// How often the scheduler pumps the feeds: well under a frame at 60 fps.
+const TICK: Duration = Duration::from_millis(5);
+
+/// The video rate the storage is checked for before the stream's own is
+/// known, in kilobits per second: the highest rate the main platforms
+/// take for 1080p.
+pub const CHECK_VIDEO_KBPS: u32 = 12_000;
+
+/// The audio the storage is sized for, in kilobits per second: four
+/// streamed tracks at the stream's AAC rate.
+pub const AUDIO_KBPS: u32 = 4 * crate::services::recording_audio::STREAM_BITRATE_KBPS;
+
+/// The frame rate the storage is checked for before the stream's own is
+/// known.
+pub const CHECK_FRAMES_PER_SECOND: u32 = 60;
+
+/// Why a change is refused while the stream is delayed.
+pub const CHANGE_WHILE_DELAYED: &str =
+    "The delay is fixed while the stream runs: stop the stream to change it.";
+
+/// Why a delay is refused while the stream runs without one.
+pub const SET_BEFORE_LIVE: &str =
+    "The stream started without a delay: stop it, set the delay, then go live again.";
+
+/// Why emergency protection is refused.
+pub const EMERGENCY_UNAVAILABLE: &str = "Emergency protection is not available in this build.";
+
+/// Why the delay could not be read or saved.
+pub const NOT_SAVED: &str = "The delay setting could not be read or saved.";
+
+/// Starts the scheduler thread. [`InstantDelay`] uses
+/// [`SchedulerThread`]; tests count the threads with one of their own.
+pub trait SchedulerThreads: Send + Sync + fmt::Debug {
+    /// Run `work` on a new thread.
+    ///
+    /// # Errors
+    ///
+    /// The system's refusal to start a thread.
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>;
+}
+
+/// Threads named [`SCHEDULER_THREAD`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SchedulerThread;
+
+impl SchedulerThreads for SchedulerThread {
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        std::thread::Builder::new()
+            .name(SCHEDULER_THREAD.into())
+            .spawn(work)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every critical section leaves a valid value before anything that
+    // can panic.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The hook's medium source: the storage, sized for the delay being
+/// started.
+#[derive(Debug)]
+struct PlannedMedia {
+    storage: Arc<dyn DelayStorage>,
+    sizing: Mutex<Option<DelaySizing>>,
+}
+
+impl PacketMediumSource for PlannedMedia {
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let sizing = (*lock(&self.sizing))
+            .ok_or_else(|| MediumError::Failed("no delay is being started".to_owned()))?;
+        self.storage.open(&sizing)
+    }
+}
+
+/// The frames per second of `rate`, rounded up; at least one.
+#[must_use]
+pub fn frames_per_second(rate: FrameRate) -> u32 {
+    rate.num.div_ceil(rate.den.max(1)).max(1)
+}
+
+/// A stream delayed now.
+struct Delayed {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// Dropped after the thread joined: the cursors go first.
+    hold: Option<StoreHold>,
+    readout: Arc<Mutex<DelayReadout>>,
+}
+
+impl Delayed {
+    /// Stop the thread, close the cursors, let go of the store.
+    fn end(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            if thread.join().is_err() {
+                warn!("the delay scheduler panicked");
+            }
+        }
+        drop(self.hold.take());
+    }
+}
+
+impl Drop for Delayed {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+enum Phase {
+    /// No stream.
+    Idle,
+    /// A stream runs without a delay.
+    Undelayed,
+    /// A stream runs delayed.
+    Delayed(Delayed),
+}
+
+/// Instant Delay in the app; see the module documentation.
+pub struct InstantDelay {
+    hook: Arc<StoreHook>,
+    media: Arc<PlannedMedia>,
+    preferences: Arc<dyn PreferencesStore>,
+    clock: Arc<dyn MediaClock>,
+    threads: Arc<dyn SchedulerThreads>,
+    phase: Mutex<Phase>,
+}
+
+impl fmt::Debug for InstantDelay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstantDelay")
+            .field("hook", &self.hook.status())
+            .finish_non_exhaustive()
+    }
+}
+
+impl InstantDelay {
+    /// Instant Delay over `storage`, the saved target of `preferences`
+    /// and the media clock the capture stamps frames on. Dormant: nothing
+    /// is made until a stream starts delayed.
+    #[must_use]
+    pub fn new(
+        storage: Arc<dyn DelayStorage>,
+        preferences: Arc<dyn PreferencesStore>,
+        clock: Arc<dyn MediaClock>,
+    ) -> Self {
+        Self::with_threads(
+            storage,
+            preferences,
+            clock,
+            Arc::new(NamedThreads),
+            Arc::new(SchedulerThread),
+        )
+    }
+
+    /// [`Self::new`], starting the store's writer through `writers` and
+    /// the scheduler through `threads`.
+    #[must_use]
+    pub fn with_threads(
+        storage: Arc<dyn DelayStorage>,
+        preferences: Arc<dyn PreferencesStore>,
+        clock: Arc<dyn MediaClock>,
+        writers: Arc<dyn WriterThreads>,
+        threads: Arc<dyn SchedulerThreads>,
+    ) -> Self {
+        let media = Arc::new(PlannedMedia {
+            storage,
+            sizing: Mutex::new(None),
+        });
+        let hook = Arc::new(StoreHook::with_threads(
+            Arc::clone(&media) as _,
+            writers,
+            HookSettings::default(),
+        ));
+        Self {
+            hook,
+            media,
+            preferences,
+            clock,
+            threads,
+            phase: Mutex::new(Phase::Idle),
+        }
+    }
+
+    /// The hook to tap the program pipeline into
+    /// ([`ProgramOutputs::set_store_hook`]); dormant until a stream starts
+    /// delayed.
+    ///
+    /// [`ProgramOutputs::set_store_hook`]: crate::services::program_output::ProgramOutputs::set_store_hook
+    #[must_use]
+    pub fn hook(&self) -> Arc<StoreHook> {
+        Arc::clone(&self.hook)
+    }
+
+    fn settings(&self) -> Result<DelayPreferences, String> {
+        self.preferences
+            .delay_preferences()
+            .map(Option::unwrap_or_default)
+            .map_err(|error| {
+                warn!(%error, "the Instant Delay settings could not be read");
+                NOT_SAVED.to_owned()
+            })
+    }
+
+    /// The delay the next stream starts with: the saved target, `None`
+    /// when it is off.
+    ///
+    /// # Errors
+    ///
+    /// Why the setting could not be read, in words: the stream must not
+    /// start then, as it could start without the delay the user set.
+    pub fn armed(&self) -> Result<Option<StreamDelay>, String> {
+        let target = self.settings()?.target;
+        Ok((!target.is_off()).then_some(target))
+    }
+
+    /// A stream started without a delay.
+    pub fn start_undelayed(&self) {
+        *lock(&self.phase) = Phase::Undelayed;
+    }
+
+    /// The stream started with every destination of `lanes` handed over
+    /// to cursors: make the storage for `sizing`, wake the store and
+    /// start the scheduler thread.
+    ///
+    /// # Errors
+    ///
+    /// Why the delay could not start, in words; nothing is left running
+    /// and the caller stops the stream.
+    pub fn start_delayed<L: FedLane + Send + 'static>(
+        &self,
+        sizing: DelaySizing,
+        lanes: Vec<L>,
+    ) -> Result<(), String> {
+        // A stream that ended without `end` leaves nothing running. The
+        // phase is not held while the medium is made: the quick control
+        // reads it meanwhile.
+        self.end();
+        *lock(&self.media.sizing) = Some(sizing);
+        let hold = self.hook.hold(Holder::Delay);
+        *lock(&self.media.sizing) = None;
+        let hold = hold.map_err(|error| match error {
+            HookError::Medium(MediumError::Failed(reason)) => reason,
+            other => {
+                warn!(error = %other, "the delay store could not wake");
+                "The delay could not start.".to_owned()
+            }
+        })?;
+        let store = hold
+            .store()
+            .ok_or_else(|| "The delay could not start.".to_owned())?;
+        let mut pumps = DelayPumps::new(store, sizing.delay, lanes);
+        let stop = Arc::new(AtomicBool::new(false));
+        let readout = Arc::new(Mutex::new(DelayReadout {
+            state: DelayState {
+                output: OutputState::Priming,
+                protection: ProtectionState::Requested,
+                storage: StorageHealth::Healthy,
+            },
+            target: sizing.delay,
+            current: Duration::ZERO,
+            build_left: Some(sizing.delay.duration()),
+        }));
+        let work = {
+            let stop = Arc::clone(&stop);
+            let readout = Arc::clone(&readout);
+            let clock = Arc::clone(&self.clock);
+            Box::new(move || {
+                while !stop.load(Ordering::Acquire) {
+                    let now = pumps.step(clock.now());
+                    *lock(&readout) = now;
+                    std::thread::sleep(TICK);
+                }
+            })
+        };
+        let thread = self.threads.spawn(work).map_err(|error| {
+            warn!(%error, "the delay scheduler did not start");
+            "The delay could not start.".to_owned()
+        })?;
+        info!(
+            delay_seconds = sizing.delay.seconds(),
+            "the stream is delayed"
+        );
+        *lock(&self.phase) = Phase::Delayed(Delayed {
+            stop,
+            thread: Some(thread),
+            hold: Some(hold),
+            readout,
+        });
+        Ok(())
+    }
+
+    /// The stream stopped: stop the scheduler, close the cursors and let
+    /// go of the store (its ring file is deleted).
+    pub fn end(&self) {
+        let ended = std::mem::replace(&mut *lock(&self.phase), Phase::Idle);
+        if let Phase::Delayed(mut delayed) = ended {
+            delayed.end();
+            info!("the delay ended");
+        }
+    }
+
+    /// Save `target` as the delay, after the large-drop question and the
+    /// storage check.
+    fn set_target(&self, target: StreamDelay, confirmed: bool) -> Result<(), DelayCommandError> {
+        let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
+        if settings.target == target {
+            return Ok(());
+        }
+        if settings.confirm_large_drop && !confirmed && is_large_drop(settings.target, target) {
+            return Err(DelayCommandError::NeedsConfirmation);
+        }
+        if !target.is_off() {
+            self.media
+                .storage
+                .check(&DelaySizing {
+                    delay: target,
+                    video_kbps: CHECK_VIDEO_KBPS,
+                    audio_kbps: AUDIO_KBPS,
+                    frames_per_second: CHECK_FRAMES_PER_SECOND,
+                })
+                .map_err(DelayCommandError::Refused)?;
+        }
+        settings.target = target;
+        self.preferences
+            .save_delay_preferences(&settings)
+            .map_err(|error| {
+                warn!(%error, "the delay could not be saved");
+                DelayCommandError::Refused(NOT_SAVED.to_owned())
+            })
+    }
+}
+
+impl Drop for InstantDelay {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+impl InstantDelayControl for InstantDelay {
+    fn readout(&self) -> DelayReadout {
+        match &*lock(&self.phase) {
+            Phase::Delayed(delayed) => *lock(&delayed.readout),
+            Phase::Undelayed => DelayReadout::OFF,
+            Phase::Idle => match self.armed() {
+                Ok(Some(target)) => DelayReadout {
+                    state: DelayState {
+                        output: OutputState::Armed,
+                        protection: ProtectionState::Requested,
+                        ..DelayState::OFF
+                    },
+                    target,
+                    ..DelayReadout::OFF
+                },
+                Ok(None) | Err(_) => DelayReadout::OFF,
+            },
+        }
+    }
+
+    fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
+        let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
+        let phase = lock(&self.phase);
+        match (&*phase, command) {
+            (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
+            (Phase::Delayed(_), _) => refused(CHANGE_WHILE_DELAYED),
+            (Phase::Undelayed, DelayCommand::Target(target)) if !target.is_off() => {
+                refused(SET_BEFORE_LIVE)
+            }
+            (Phase::Undelayed | Phase::Idle, DelayCommand::ReturnToLive) => {
+                drop(phase);
+                self.set_target(StreamDelay::OFF, true)
+            }
+            (Phase::Undelayed | Phase::Idle, DelayCommand::Target(target)) => {
+                drop(phase);
+                self.set_target(target, confirmed)
+            }
+        }
+    }
+}

@@ -1,0 +1,305 @@
+//! Instant Delay with counting fakes: dormant until a stream starts
+//! delayed, the target set and refused in words, the storage made and
+//! let go with the scheduler thread.
+
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
+use openrecord_domain::stream::delay::StreamDelay;
+use openrecord_media_core::ManualMediaClock;
+
+use super::{
+    InstantDelay, SchedulerThreads, CHANGE_WHILE_DELAYED, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
+    SET_BEFORE_LIVE,
+};
+use crate::in_memory::InMemoryPreferencesStore;
+use crate::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+};
+use crate::ports::packet_store::{
+    DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
+};
+use crate::ports::preferences::{DelayPreferences, PreferencesStore};
+use crate::services::delay_multistream::test_support::FakeLane;
+use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
+
+/// Storage in memory that counts checks and media, and refuses when told.
+#[derive(Debug, Default)]
+struct CountingStorage {
+    media: CountingMedia,
+    checked: Mutex<Vec<DelaySizing>>,
+    opened_for: Mutex<Vec<DelaySizing>>,
+    refuse: Mutex<Option<String>>,
+}
+
+impl DelayStorage for CountingStorage {
+    fn check(&self, sizing: &DelaySizing) -> Result<(), String> {
+        self.checked.lock().unwrap().push(*sizing);
+        self.refuse.lock().unwrap().clone().map_or(Ok(()), Err)
+    }
+
+    fn open(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        if let Some(reason) = self.refuse.lock().unwrap().clone() {
+            return Err(MediumError::Failed(reason));
+        }
+        self.opened_for.lock().unwrap().push(*sizing);
+        self.media.open()
+    }
+}
+
+/// Scheduler threads counted as the writer threads are.
+#[derive(Debug, Default)]
+struct Schedulers {
+    threads: CountingThreads,
+    spawned: AtomicUsize,
+}
+
+impl SchedulerThreads for Schedulers {
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        self.spawned.fetch_add(1, Ordering::SeqCst);
+        crate::services::packet_store::hook::WriterThreads::spawn(&self.threads, work)
+    }
+}
+
+struct Rig {
+    storage: Arc<CountingStorage>,
+    preferences: Arc<InMemoryPreferencesStore>,
+    writers: Arc<CountingThreads>,
+    schedulers: Arc<Schedulers>,
+    delay: InstantDelay,
+}
+
+fn rig() -> Rig {
+    let storage = Arc::new(CountingStorage::default());
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let writers = Arc::new(CountingThreads::default());
+    let schedulers = Arc::new(Schedulers::default());
+    let delay = InstantDelay::with_threads(
+        Arc::clone(&storage) as _,
+        Arc::clone(&preferences) as _,
+        Arc::new(ManualMediaClock::new()),
+        Arc::clone(&writers) as _,
+        Arc::clone(&schedulers) as _,
+    );
+    Rig {
+        storage,
+        preferences,
+        writers,
+        schedulers,
+        delay,
+    }
+}
+
+fn seconds(seconds: u32) -> StreamDelay {
+    StreamDelay::from_seconds(seconds).expect("delay")
+}
+
+fn sizing(delay: StreamDelay) -> DelaySizing {
+    DelaySizing {
+        delay,
+        video_kbps: 6_000,
+        audio_kbps: 160,
+        frames_per_second: 30,
+    }
+}
+
+fn saved_target(rig: &Rig) -> StreamDelay {
+    rig.preferences
+        .delay_preferences()
+        .expect("read")
+        .unwrap_or_default()
+        .target
+}
+
+impl Rig {
+    /// Nothing made, nothing running.
+    fn assert_dormant(&self) {
+        assert_eq!(self.storage.media.alive(), 0, "a medium is alive");
+        assert_eq!(self.writers.running(), 0, "a writer runs");
+        assert_eq!(self.schedulers.threads.running(), 0, "a scheduler runs");
+        assert!(!self.delay.hook().status().active, "the store is awake");
+    }
+}
+
+#[test]
+fn a_new_instant_delay_makes_nothing_until_a_stream_starts_delayed() {
+    let rig = rig();
+    rig.assert_dormant();
+    assert_eq!(rig.storage.media.opened(), 0);
+    assert_eq!(rig.writers.started(), 0);
+    assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+    assert_eq!(rig.delay.armed(), Ok(None));
+
+    // Setting a delay checks the storage and makes nothing either.
+    rig.delay
+        .command(DelayCommand::Target(seconds(90)), false)
+        .expect("set");
+    rig.assert_dormant();
+    assert_eq!(rig.storage.media.opened(), 0);
+    let checked = rig.storage.checked.lock().unwrap().clone();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].delay, seconds(90));
+    assert_eq!(checked[0].video_kbps, CHECK_VIDEO_KBPS);
+}
+
+#[test]
+fn a_set_delay_is_saved_armed_for_the_next_stream_and_read_as_ready_never_protected() {
+    let rig = rig();
+    rig.delay
+        .command(DelayCommand::Target(seconds(90)), false)
+        .expect("set");
+    assert_eq!(saved_target(&rig), seconds(90));
+    assert_eq!(rig.delay.armed(), Ok(Some(seconds(90))));
+    let readout = rig.delay.readout();
+    assert_eq!(readout.target, seconds(90));
+    assert_eq!(readout.state.output, OutputState::Armed);
+    assert_eq!(readout.state.protection, ProtectionState::Requested);
+
+    // A delay saved in Settings is the same delay.
+    rig.preferences
+        .save_delay_preferences(&DelayPreferences {
+            target: seconds(30),
+            ..DelayPreferences::default()
+        })
+        .expect("save");
+    assert_eq!(rig.delay.readout().target, seconds(30));
+
+    // Return to live turns it off.
+    rig.delay
+        .command(DelayCommand::ReturnToLive, false)
+        .expect("off");
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+    assert_eq!(rig.delay.armed(), Ok(None));
+}
+
+#[test]
+fn a_delay_the_storage_cannot_hold_is_refused_in_words_and_not_saved() {
+    let rig = rig();
+    *rig.storage.refuse.lock().unwrap() =
+        Some("The delay needs 2 GB on disk and only 1 GB are free.".to_owned());
+    let refused = rig.delay.command(DelayCommand::Target(seconds(600)), false);
+    assert_eq!(
+        refused,
+        Err(DelayCommandError::Refused(
+            "The delay needs 2 GB on disk and only 1 GB are free.".to_owned()
+        ))
+    );
+    assert_eq!(saved_target(&rig), StreamDelay::OFF);
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_large_drop_asks_first_unless_confirmed() {
+    let rig = rig();
+    rig.delay
+        .command(DelayCommand::Target(seconds(120)), false)
+        .expect("set");
+    assert_eq!(
+        rig.delay.command(DelayCommand::Target(seconds(60)), false),
+        Err(DelayCommandError::NeedsConfirmation)
+    );
+    assert_eq!(saved_target(&rig), seconds(120));
+    rig.delay
+        .command(DelayCommand::Target(seconds(60)), true)
+        .expect("confirmed");
+    assert_eq!(saved_target(&rig), seconds(60));
+}
+
+#[test]
+fn emergency_protection_is_refused_in_words() {
+    let rig = rig();
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, true),
+        Err(DelayCommandError::Refused(EMERGENCY_UNAVAILABLE.to_owned()))
+    );
+}
+
+#[test]
+fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_end() {
+    let rig = rig();
+    let lanes = vec![Arc::new(FakeLane::default()), Arc::new(FakeLane::default())];
+    rig.delay
+        .start_delayed(sizing(seconds(20)), lanes)
+        .expect("delayed");
+    assert_eq!(rig.storage.media.opened(), 1);
+    assert_eq!(rig.storage.media.alive(), 1);
+    assert_eq!(
+        rig.storage.opened_for.lock().unwrap()[0],
+        sizing(seconds(20))
+    );
+    assert_eq!(rig.writers.started(), 1);
+    assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 1);
+    assert!(rig.delay.hook().status().active);
+    let readout = rig.delay.readout();
+    assert_eq!(readout.target, seconds(20));
+    assert_eq!(readout.state.output, OutputState::Priming);
+    assert_eq!(readout.state.protection, ProtectionState::Requested);
+
+    // No change while delayed: in words, nothing saved.
+    assert_eq!(
+        rig.delay.command(DelayCommand::Target(seconds(30)), true),
+        Err(DelayCommandError::Refused(CHANGE_WHILE_DELAYED.to_owned()))
+    );
+    assert_eq!(
+        rig.delay.command(DelayCommand::ReturnToLive, true),
+        Err(DelayCommandError::Refused(CHANGE_WHILE_DELAYED.to_owned()))
+    );
+
+    rig.delay.end();
+    rig.assert_dormant();
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+
+    // A second stream makes a second store, and lets it go too.
+    rig.delay
+        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())])
+        .expect("delayed again");
+    assert_eq!(rig.storage.media.opened(), 2);
+    rig.delay.end();
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_delay_whose_storage_fails_at_go_live_starts_nothing_and_says_why() {
+    let rig = rig();
+    *rig.storage.refuse.lock().unwrap() = Some("The disk filled up.".to_owned());
+    let started = rig
+        .delay
+        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())]);
+    assert_eq!(started, Err("The disk filled up.".to_owned()));
+    assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 0);
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_scheduler_that_cannot_start_leaves_no_store_awake() {
+    let rig = rig();
+    rig.schedulers.threads.refuse.store(true, Ordering::SeqCst);
+    let started = rig
+        .delay
+        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())]);
+    assert!(started.is_err());
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_stream_without_a_delay_refuses_one_in_words_until_it_ends() {
+    let rig = rig();
+    rig.delay.start_undelayed();
+    assert_eq!(
+        rig.delay.command(DelayCommand::Target(seconds(30)), false),
+        Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()))
+    );
+    rig.delay
+        .command(DelayCommand::Target(StreamDelay::OFF), false)
+        .expect("off stays off");
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+    rig.delay.end();
+    rig.delay
+        .command(DelayCommand::Target(seconds(30)), false)
+        .expect("set after the stream");
+    rig.assert_dormant();
+}

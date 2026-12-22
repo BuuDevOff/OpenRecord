@@ -80,6 +80,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+pub mod delay;
 pub mod relay;
 pub mod upload;
 
@@ -89,18 +90,20 @@ use openrecord_domain::stream::simultaneous::{self, simultaneous_streams, Simult
 use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
 
+use self::delay::{frames_per_second, InstantDelay, AUDIO_KBPS, CHECK_VIDEO_KBPS};
 use self::relay::{validate_relay_url, UploadService};
 use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
 use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
+use crate::ports::packet_store::DelaySizing;
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::destinations::{
     DestinationError, DestinationService, MetadataOutcome, MetadataPublisher, PublishTarget,
     ResolvedTarget, StreamProfiles,
 };
-use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth};
-use crate::services::streaming::{RetryError, StreamingError, StreamingService};
+use crate::services::program_output::{OutputError, ProgramOutputs, ProgramVideo, StreamHealth};
+use crate::services::streaming::{RetryError, StreamingError, StreamingService, TargetGate};
 
 /// Why the destinations could not be read. Shown after "Could not go
 /// live: ".
@@ -209,6 +212,7 @@ pub struct LiveService {
     simultaneous: SimultaneousPolicy,
     metadata: Option<Arc<MetadataPublisher>>,
     metadata_outcomes: Mutex<Vec<MetadataOutcome>>,
+    delay: Option<Arc<InstantDelay>>,
     setup: OnceLock<Result<String, String>>,
     state: Mutex<State>,
 }
@@ -239,6 +243,7 @@ impl LiveService {
             simultaneous: simultaneous_streams,
             metadata: None,
             metadata_outcomes: Mutex::default(),
+            delay: None,
             setup: OnceLock::new(),
             state: Mutex::new(State::Idle { problem: None }),
         }
@@ -265,6 +270,15 @@ impl LiveService {
     #[must_use]
     pub fn with_metadata(mut self, publisher: Arc<MetadataPublisher>) -> Self {
         self.metadata = Some(publisher);
+        self
+    }
+
+    /// Delay the stream by the delay saved in `delay` when one is set
+    /// (ADR-0258): every destination is fed from the packet store, and the
+    /// stream does not start when the delay cannot.
+    #[must_use]
+    pub fn with_delay(mut self, delay: Arc<InstantDelay>) -> Self {
+        self.delay = Some(delay);
         self
     }
 
@@ -405,13 +419,7 @@ impl LiveService {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
         };
-        let streaming = &self.streaming;
-        let video = self
-            .outputs
-            .start_stream_routed(max_kbps, move |layout, audio| {
-                streaming.start_routed(resolved, layout, &audio, &gate)
-            })
-            .map_err(|error| start_failure(&error))?;
+        let video = self.start_stream(max_kbps, resolved, &gate)?;
         info!(
             destinations = count,
             codec = ?video.codec,
@@ -422,6 +430,65 @@ impl LiveService {
             destinations: count,
             relayed: false,
         })
+    }
+
+    /// Start the stream to `resolved` on the program pipeline, at most
+    /// `max_kbps`. With a delay set, every destination is handed over to
+    /// a cursor of the packet store before any of them connects, then the
+    /// delay starts; when it cannot, the stream stops and the start fails
+    /// with why (ADR-0258).
+    fn start_stream(
+        &self,
+        max_kbps: Option<u32>,
+        resolved: Vec<ResolvedTarget>,
+        gate: &TargetGate<'_>,
+    ) -> Result<ProgramVideo, LiveError> {
+        let streaming = &self.streaming;
+        let armed = match &self.delay {
+            Some(instant) => instant
+                .armed()
+                .map_err(LiveError::Failed)?
+                .map(|delay| (instant, delay)),
+            None => None,
+        };
+        let Some((instant, delay)) = armed else {
+            let video = self
+                .outputs
+                .start_stream_routed(max_kbps, move |layout, audio| {
+                    streaming.start_routed(resolved, layout, &audio, gate)
+                })
+                .map_err(|error| start_failure(&error))?;
+            if let Some(instant) = &self.delay {
+                instant.start_undelayed();
+            }
+            return Ok(video);
+        };
+        let fed: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
+        let mut lanes = Vec::new();
+        let handed = &mut lanes;
+        let video = self
+            .outputs
+            .start_stream_routed(max_kbps, move |layout, audio| {
+                let (session, cursor_lanes) =
+                    streaming.start_fed(resolved, layout, &audio, gate, &fed)?;
+                *handed = cursor_lanes;
+                Ok(session)
+            })
+            .map_err(|error| start_failure(&error))?;
+        let sizing = DelaySizing {
+            delay,
+            video_kbps: video.bitrate_kbps.unwrap_or(CHECK_VIDEO_KBPS),
+            audio_kbps: AUDIO_KBPS,
+            frames_per_second: frames_per_second(video.frame_rate),
+        };
+        if let Err(reason) = instant.start_delayed(sizing, lanes) {
+            warn!("the delay could not start: the stream stops");
+            if let Err(error) = self.outputs.stop_stream() {
+                warn!(%error, "the stream did not stop cleanly");
+            }
+            return Err(LiveError::Failed(reason));
+        }
+        Ok(video)
     }
 
     /// What `destination` of the running stream connects to again, for a
@@ -484,13 +551,7 @@ impl LiveService {
                 Err(StreamFailure::UnsupportedCodec)
             }
         };
-        let streaming = &self.streaming;
-        let video = self
-            .outputs
-            .start_stream_routed(max_kbps, move |layout, audio| {
-                streaming.start_routed(vec![(RELAY_DESTINATION, relay)], layout, &audio, &gate)
-            })
-            .map_err(|error| start_failure(&error))?;
+        let video = self.start_stream(max_kbps, vec![(RELAY_DESTINATION, relay)], &gate)?;
         info!(
             codec = ?video.codec,
             bitrate_kbps = video.bitrate_kbps,
@@ -622,6 +683,9 @@ impl GoLive for LiveService {
             *state = State::Stopping;
         }
         let stopped = self.outputs.stop_stream();
+        if let Some(instant) = &self.delay {
+            instant.end();
+        }
         let mut state = self.lock();
         *state = State::Idle { problem: None };
         match stopped {
@@ -741,6 +805,8 @@ impl GoLive for LiveService {
     }
 }
 
+#[cfg(test)]
+mod delay_tests;
 #[cfg(test)]
 mod terms_tests;
 #[cfg(test)]
