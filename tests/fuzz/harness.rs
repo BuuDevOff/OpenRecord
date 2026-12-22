@@ -34,9 +34,10 @@ const DEFAULT_SEED: u64 = 0x0E5E_C0DE_F022_2026;
 /// set. Generous: the machine may be busy with other builds and tests.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Longest prefix list: inputs longer than this many bytes are cut at
-/// this many evenly spaced lengths instead of at every length.
-const MAX_TRUNCATIONS: usize = 512;
+/// Longest prefix list of [`check`]: inputs longer than this many bytes
+/// are cut at this many evenly spaced lengths instead of at every
+/// length.
+pub const MAX_TRUNCATIONS: usize = 512;
 
 /// Most bytes of a failing input printed.
 const MAX_PRINTED: usize = 4096;
@@ -209,15 +210,15 @@ fn mutate_once(rng: &mut Rng, data: &mut Vec<u8>) {
     }
 }
 
-/// Every length `input` is cut at: all of them for short inputs,
-/// [`MAX_TRUNCATIONS`] evenly spaced ones for longer inputs.
-pub fn truncations(input: &[u8]) -> Vec<Vec<u8>> {
+/// `input` cut short: at every length for inputs of at most `cuts`
+/// bytes, at `cuts` evenly spaced lengths for longer ones.
+pub fn truncations(input: &[u8], cuts: usize) -> Vec<Vec<u8>> {
     let len = input.len();
-    if len <= MAX_TRUNCATIONS {
+    if len <= cuts {
         (0..len).map(|cut| input[..cut].to_vec()).collect()
     } else {
-        (0..MAX_TRUNCATIONS)
-            .map(|step| input[..step * len / MAX_TRUNCATIONS].to_vec())
+        (0..cuts)
+            .map(|step| input[..step * len / cuts].to_vec())
             .collect()
     }
 }
@@ -279,14 +280,23 @@ where
             parse,
         );
     }
-    check_with(name, seeds, default_iterations, mutate, parse)
+    check_with(
+        name,
+        seeds,
+        MAX_TRUNCATIONS,
+        default_iterations,
+        mutate,
+        parse,
+    )
 }
 
-/// [`check`] with the random cases made by `mutate` from a seed chosen
-/// at random, for formats that need mutations of their own.
+/// [`check`] with each seed cut at `cuts` lengths at most (see
+/// [`truncations`]) and the random cases made by `mutate` from a seed
+/// chosen at random, for formats that need mutations of their own.
 pub fn check_with<M, F>(
     name: &str,
     seeds: Vec<Vec<u8>>,
+    cuts: usize,
     default_iterations: usize,
     mut mutate: M,
     parse: F,
@@ -298,7 +308,7 @@ where
     assert!(!seeds.is_empty(), "{name}: no seed");
     let fixed: Vec<Vec<u8>> = seeds
         .iter()
-        .flat_map(|input| std::iter::once(input.clone()).chain(truncations(input)))
+        .flat_map(|input| std::iter::once(input.clone()).chain(truncations(input, cuts)))
         .collect();
     let total = fixed.len() + iterations(default_iterations);
     let mut rng = Rng::new(seed_for(name));

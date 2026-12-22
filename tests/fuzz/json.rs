@@ -137,9 +137,14 @@ pub fn mutate(rng: &mut Rng, document: &Value) -> Vec<u8> {
     }
 }
 
+/// Each seed of [`check`] is cut at this many lengths: text formats
+/// refuse a cut file at its first missing byte, and the stores write a
+/// file for each case.
+const CUTS: usize = 24;
+
 /// Like [`super::harness::check`] for a JSON file format: `seeds` are
-/// valid files, parsed as they are and cut at every length; the random
-/// cases are structural mutations of them.
+/// valid files, parsed as they are and cut at [`CUTS`] lengths; the
+/// random cases are structural mutations of them.
 pub fn check<F>(name: &str, seeds: Vec<Vec<u8>>, default_iterations: usize, parse: F) -> usize
 where
     F: Fn(&[u8]) + Send + 'static,
@@ -147,6 +152,7 @@ where
     super::harness::check_with(
         name,
         seeds,
+        CUTS,
         default_iterations,
         |rng, seed| {
             let document = serde_json::from_slice(seed).expect("a seed is valid JSON");

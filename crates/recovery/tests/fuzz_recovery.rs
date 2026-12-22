@@ -107,6 +107,7 @@ fn fuzz_the_journal_reader() {
     harness::check_with(
         "journal",
         seeds,
+        harness::MAX_TRUNCATIONS,
         JOURNAL_ITERATIONS,
         |rng, journal| {
             if rng.chance(50) {
