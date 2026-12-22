@@ -158,7 +158,6 @@ fn paint_links(screen: &Screen, visible: Rect, frame: &Frame, window: &mut Windo
     let width = link_width(screen);
     let mut count = 0;
     for link in frame.scene.visible_links(visible) {
-        count += 1;
         let level = frame.levels.get(&link.from).copied();
         let base = link.color.map_or(palette.text_muted, rgb);
         let (color, extra) = if frame.selection.has_link(link.connection) {
@@ -171,8 +170,10 @@ fn paint_links(screen: &Screen, visible: Rect, frame: &Frame, window: &mut Windo
                 Activity::Idle => (base.opacity(0.7), 0.0),
             }
         };
+        // Counted once painted: a path that fails to build is not drawn.
         if let Ok(path) = stroke_curve(screen, &link.curve, width + extra, link.muted).build() {
             window.paint_path(path, color);
+            count += 1;
         }
     }
     count

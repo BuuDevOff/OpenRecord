@@ -368,8 +368,12 @@ fn a_clicked_link_is_selected_muted_and_deleted() {
     assert!(rig
         .view
         .read_with(&rig.cx, |v, _| v.selection().has_link(link)));
+    let drawn = rig.stats().links;
     rig.key("m");
     assert!(rig.routing.draft().connection(link).unwrap().muted);
+    // The muted link is still drawn, dashed.
+    frames(&mut rig.cx, 1);
+    assert_eq!(rig.stats().links, drawn);
     rig.key("delete");
     assert!(rig.routing.draft().connection(link).is_none());
     rig.key("ctrl-z");
@@ -450,4 +454,23 @@ fn a_click_in_the_minimap_moves_the_view() {
     rig.press(MouseButton::Left, at, Modifiers::none());
     rig.release(MouseButton::Left, at);
     assert!(close(rig.camera().viewport.center, after));
+}
+
+#[gpui::test]
+fn an_idle_view_is_not_redrawn() {
+    let mut rig = open(document());
+    frames(&mut rig.cx, 2);
+    let paints = rig.stats().paints;
+    let builds = rig.view.read_with(&rig.cx, |v, _| v.builds());
+    frames(&mut rig.cx, 30);
+    assert_eq!(
+        rig.stats().paints,
+        paints,
+        "nothing changed, nothing painted"
+    );
+    assert_eq!(rig.view.read_with(&rig.cx, |v, _| v.builds()), builds);
+    // A change of view paints again.
+    rig.focus();
+    rig.key("+");
+    assert!(rig.stats().paints > paints);
 }
