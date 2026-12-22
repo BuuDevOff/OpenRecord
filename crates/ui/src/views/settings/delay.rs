@@ -2,7 +2,8 @@
 //! ADR-0225): the target delay entered in seconds and in `MM:SS`, kept
 //! in sync, with a slider by the second and steps of one second; the
 //! unit delays are shown in; the user's presets; and whether a large
-//! drop in protection asks first.
+//! drop in protection asks first; and the folder of the ring file, with
+//! the free space on its drive (17.3e, ADR-0242).
 //!
 //! The settings come from the preferences port and are saved through it,
 //! on the background executor. The delay is a draft until Save: typing,
@@ -21,6 +22,7 @@
 //! (ADR-0118).
 
 mod draft;
+mod folder;
 mod presets;
 mod slider;
 #[cfg(test)]
@@ -159,6 +161,8 @@ pub(super) struct DelayPage {
     add_problem: Option<PresetError>,
     /// The line under the delay.
     notice: Option<DelayNotice>,
+    /// The ring file's folder (ADR-0242).
+    folder: folder::FolderRow,
 }
 
 impl DelayPage {
@@ -465,6 +469,7 @@ impl SettingsView {
             .child(self.delay_section(palette, cx))
             .child(self.delay_presets_section(palette, cx))
             .child(self.delay_drop_section(palette, cx))
+            .child(self.delay_folder_section(palette, cx))
             .into_any_element()
     }
 

@@ -106,4 +106,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "You have 16 presets, the most kept. Delete one to add another.",
     ),
     (Key::DelayPresetMissing, "That preset is no longer there."),
+    // The ring file's folder (ADR-0242).
+    (Key::DelayFolderSection, "Delay file folder"),
+    (Key::DelayFolderHelp, "While a delay runs, the stream waits in a file in this folder. The file is deleted when the delay stops."),
+    (Key::DelayFolderReading, "Reading the folder…"),
+    (Key::DelayFolderOriginDefault, "The default: Open Record's cache folder."),
+    (Key::DelayFolderNone, "This system names no cache folder. Choose one."),
+    (Key::DelayFolderFree, "{free} GB free of {total} GB on this drive."),
+    (Key::DelayFolderFreeUnknown, "Free space on this drive could not be read."),
+    (Key::DelayFolderChoose, "Choose folder"),
+    (Key::DelayFolderUseDefault, "Use default"),
+    (Key::DelayFolderUnavailable, "Choosing a folder for the delay is not available in this build."),
 ];

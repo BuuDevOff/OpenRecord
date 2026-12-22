@@ -110,4 +110,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Vous avez 16 préréglages, le maximum. Supprimez-en un pour en ajouter un autre.",
     ),
     (Key::DelayPresetMissing, "Ce préréglage n’existe plus."),
+    // Le dossier du fichier du délai (ADR-0242).
+    (Key::DelayFolderSection, "Dossier du fichier du délai"),
+    (Key::DelayFolderHelp, "Pendant un délai, le flux attend dans un fichier de ce dossier. Le fichier est supprimé quand le délai s’arrête."),
+    (Key::DelayFolderReading, "Lecture du dossier…"),
+    (Key::DelayFolderOriginDefault, "Par défaut\u{a0}: le dossier de cache d’Open Record."),
+    (Key::DelayFolderNone, "Ce système n’indique aucun dossier de cache. Choisissez-en un."),
+    (Key::DelayFolderFree, "{free}\u{a0}Go libres sur {total}\u{a0}Go sur ce disque."),
+    (Key::DelayFolderFreeUnknown, "L’espace libre de ce disque n’a pas pu être lu."),
+    (Key::DelayFolderChoose, "Choisir un dossier"),
+    (Key::DelayFolderUseDefault, "Dossier par défaut"),
+    (Key::DelayFolderUnavailable, "Le choix d’un dossier pour le délai n’est pas disponible dans cette version."),
 ];

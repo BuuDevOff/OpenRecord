@@ -1569,6 +1569,26 @@ keys! {
     DelayPresetFull = "settings.delay.presets.full",
     /// A preset gone from the list.
     DelayPresetMissing = "settings.delay.presets.missing",
+    /// The ring file folder section's header (ADR-0242).
+    DelayFolderSection = "settings.delay.folder.section",
+    /// What the ring file is.
+    DelayFolderHelp = "settings.delay.folder.help",
+    /// Before the folder is read.
+    DelayFolderReading = "settings.delay.folder.reading",
+    /// The folder is the default one.
+    DelayFolderOriginDefault = "settings.delay.folder.origin_default",
+    /// No folder chosen and no cache folder.
+    DelayFolderNone = "settings.delay.folder.none",
+    /// Free space, `{free}` and `{total}` whole gigabytes.
+    DelayFolderFree = "settings.delay.folder.free",
+    /// Free space that could not be read.
+    DelayFolderFreeUnknown = "settings.delay.folder.free_unknown",
+    /// The button that picks a folder.
+    DelayFolderChoose = "settings.delay.folder.choose",
+    /// The button that goes back to the default folder.
+    DelayFolderUseDefault = "settings.delay.folder.use_default",
+    /// No folder can be chosen in this build.
+    DelayFolderUnavailable = "settings.delay.folder.unavailable",
     /// The quick control with no delay (ADR-0236).
     DelayQuickOff = "production.delay.off",
     /// A `{delay}` set before the stream goes live.

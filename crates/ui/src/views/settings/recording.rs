@@ -256,7 +256,7 @@ impl RecordingPage {
 
 /// The key of `problem`'s sentence. In English it reads as the port's
 /// own text.
-fn problem_key(problem: FolderProblem) -> Key {
+pub(super) fn problem_key(problem: FolderProblem) -> Key {
     match problem {
         FolderProblem::NoFolder => Key::FolderProblemNoFolder,
         FolderProblem::SettingUnreadable => Key::FolderProblemSettingUnreadable,
@@ -619,7 +619,7 @@ fn folders(cx: &App) -> Option<Arc<dyn RecordingsFolderSettings>> {
 }
 
 /// The folder's path in a quiet box, wrapped when it is long.
-fn path_box(path: SharedString, palette: &Palette) -> Div {
+pub(super) fn path_box(path: SharedString, palette: &Palette) -> Div {
     div()
         .px(px(spacing::M))
         .py(px(spacing::S))
