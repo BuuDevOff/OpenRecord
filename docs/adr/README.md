@@ -106,6 +106,7 @@ supersede an earlier one; we never edit history.
 | [0136](0136-separate-output-mixes-and-audio-per-destination.md) | Separate output mixes and audio per destination | proposed |
 | [0137](0137-wasapi-endpoint-details-and-application-sessions.md) | WASAPI endpoint details and application audio sessions | proposed |
 | [0138](0138-track-layouts-in-recordings.md) | Track layouts in recordings | proposed |
+| [0139](0139-text-sources-drawn-with-the-system-fonts.md) | Text sources drawn with the system fonts | proposed |
 | [0140](0140-window-keys-across-restarts-and-the-pointer-in-duplication.md) | Window keys across restarts, and the pointer in duplication frames | proposed |
 | [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
 | [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
