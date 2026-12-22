@@ -76,12 +76,17 @@ not thirty. `watch`, `revision` and `new_gesture` take no lock of the
 state and may be called on the UI thread; everything else still runs on
 the background executor.
 
-The routing matrix follows the routing for as long as it lives: it keeps
+The routing matrix and the mixer's panel follow the routing for as long
+as they live. The matrix keeps
 the watching task in a field, so dropping the view stops it, and on a
 change it reads the draft again unless one of its own changes, undos or
 redos is on its way; then the read it makes when its queue is through
 shows the other view's change too, and the change it shows before the
-routing has it is never overwritten by an older draft.
+routing has it is never overwritten by an older draft. The mixer's
+panel waits, on a change, until its own strip, trim, monitoring, effect
+and name edits and its undos are through, then reads the draft and what
+the monitor hears; a solo pressed on one strip therefore relights every
+strip's monitoring dot, which the panel did not read again before.
 
 ### 2. The service numbers gestures
 
@@ -114,8 +119,12 @@ from the input's monitoring button (ADR-0154).
 What the monitor hears is read from the plan, not re-derived in the
 view: `audio_plan::heard::heard_on_monitor` builds the plan of the
 applied routing and lists every node that reaches the routes' monitoring
-bus through connections that carry its signal (`already_reaches`, the
-rule the monitoring sends already use), the bus itself left out;
+bus through connections that carry its signal: unmuted, and not reading
+the post-fader signal of a muted node, the node itself included, so a
+muted strip is not heard through its post-fader routes (the plan's own
+check for doubled sends, `already_reaches`, leaves the input's mute
+aside, since the send it decides on would be silenced too). The bus
+itself is left out;
 `AudioRoutingService::heard_on_monitor` gives it for the applied routing
 and the mixer reads it in the same background read as the draft.
 
@@ -129,12 +138,12 @@ and the mixer reads it in the same background read as the draft.
   changed, and the service's other methods keep their signatures.
 - A borrow of the state that changed nothing still wakes watchers: one
   needless read each time, never a wrong one.
-- `heard_on_monitor` builds a plan per read: a few microseconds for the
-  default routing, off the UI thread.
+- `heard_on_monitor` builds a plan per read, off the UI thread; its cost
+  was not measured.
 
 ### Not done yet
 
-- The mixer panel and the patchbay do not watch the revision yet; they
+- The patchbay and the Simple list do not watch the revision yet; they
   read the routing when they are shown and after their own edits.
 - The routing line sits in the column beside the fader; at the mixer's
   smallest height that column was already taller than the fader, and
@@ -152,8 +161,10 @@ and the mixer reads it in the same background read as the draft.
 - `audio_plan/heard.rs`: nothing is heard without a monitoring bus or a
   route into it; a monitored input, monitor only or monitor and output,
   is heard through its send; Master into the monitoring bus makes
-  Desktop Audio, the microphone and Master heard, and a muted Master
-  leaves only Master; solo leaves only the soloed node.
+  Desktop Audio, the microphone and Master heard; a muted Master leaves
+  nothing heard, a muted microphone is not heard through Master but is
+  through a pre-fader route of its own, a muted monitored input is not
+  heard; solo leaves only the soloed node.
   `audio_routing/heard.rs`: the service's answer follows a mode and its
   undo.
 - `views/routing_matrix/tests.rs` (headless GPUI, 1440 x 900): an edit
@@ -165,7 +176,9 @@ and the mixer reads it in the same background read as the draft.
   elsewhere.
 - `views/production/mixer/patchbay/tests.rs` (headless GPUI, 1200 x
   800): a press and four repeats of `]` are one undo step, a second hold
-  another.
+  another. In the matrix, the keys reach `gain_key` with the event's
+  `is_held`; its footer's gain buttons are clicks, one step each, which
+  a pointer cannot repeat.
 - `views/production/mixer/routes.rs`: the count of sends that carry
   sound, a muted send and an input monitored only, Master's track route
   not counted, and what a screen reader says.
@@ -174,7 +187,10 @@ and the mixer reads it in the same background read as the draft.
   bus, Desktop Audio's line reads one send and lit, Master's lit through
   Track 1, the Aux bus and the monitoring bus out; the line is drawn
   under the clipping indicator; soloing the Aux bus lights it and
-  Desktop Audio through it and puts Master out.
+  Desktop Audio through it and puts Master out. A solo pressed on a
+  strip from the keyboard puts Master's dot out with no reload asked,
+  and an undo made through the routing, as another view would, lights it
+  again.
   `tests/tests/ui_mixer_meters.rs` still allocates the same on every
   render.
 - Not verified: on screen, with a screen reader, on real devices.
