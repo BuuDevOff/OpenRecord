@@ -264,7 +264,7 @@ const TABLE: &[(Key, &str)] = &[
         Key::SplitHelp,
         "Once a file reaches a limit, the recording goes on in a new file from the next \
          keyframe, named after the first with a part number. Leave both fields empty to \
-         record one file. This build keeps the setting but Record does not split yet.",
+         record one file.",
     ),
     (Key::SplitMinutesLabel, "New file after, in minutes"),
     (

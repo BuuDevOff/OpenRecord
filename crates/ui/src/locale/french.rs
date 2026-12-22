@@ -316,8 +316,7 @@ const TABLE: &[(Key, &str)] = &[
         Key::SplitHelp,
         "Quand un fichier atteint une limite, l’enregistrement continue dans un nouveau \
          fichier dès l’image clé suivante, nommé d’après le premier avec un numéro de \
-         partie. Laissez les deux champs vides pour enregistrer un seul fichier. Cette \
-         version garde le réglage, mais Record ne découpe pas encore.",
+         partie. Laissez les deux champs vides pour enregistrer un seul fichier.",
     ),
     (Key::SplitMinutesLabel, "Nouveau fichier après, en minutes"),
     (
