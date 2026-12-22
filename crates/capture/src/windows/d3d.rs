@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::capture::CaptureRegion;
+use openrecord_media_core::hdr::ScrgbToBgra;
 use windows::core::Interface;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::Foundation::E_INVALIDARG;
@@ -80,6 +81,9 @@ pub(super) struct GpuContext {
     context: ID3D11DeviceContext,
     winrt: IDirect3DDevice,
     staging: Option<(ID3D11Texture2D, D3D11_TEXTURE2D_DESC)>,
+    /// Set for an HDR desktop, whose surfaces hold scRGB half floats
+    /// (ADR-0303).
+    hdr: Option<ScrgbToBgra>,
 }
 
 // SAFETY: Direct3D 11 devices are free-threaded and the WinRT device
@@ -95,6 +99,37 @@ impl GpuContext {
             context: device.context,
             winrt: device.winrt,
             staging: None,
+            hdr: None,
+        }
+    }
+
+    /// Read surfaces of an HDR desktop, whose SDR white is at
+    /// `sdr_white_nits`, down to 8-bit SDR.
+    pub(super) fn with_hdr(mut self, sdr_white_nits: Option<f32>) -> Self {
+        self.hdr = sdr_white_nits.map(ScrgbToBgra::new);
+        self
+    }
+
+    /// The image of `bytes`, the rows of a mapped staging texture `pitch`
+    /// bytes apart.
+    fn image(&self, bytes: &[u8], pitch: u32, width: u32, height: u32) -> CpuImage {
+        let sdr = self
+            .hdr
+            .as_ref()
+            .and_then(|hdr| hdr.convert(bytes, pitch as usize, width as usize, height as usize));
+        match sdr {
+            Some(pixels) => CpuImage {
+                width,
+                height,
+                stride: width * 4,
+                data: Arc::from(pixels),
+            },
+            None => CpuImage {
+                width,
+                height,
+                stride: pitch,
+                data: Arc::from(bytes),
+            },
         }
     }
 
@@ -114,22 +149,17 @@ impl GpuContext {
         // SAFETY: both textures belong to `self.device` and share size and
         // format; the staging texture is CPU-readable, so it can be mapped
         // for reading, and it is unmapped below before anyone else uses it.
-        let data = unsafe {
+        let image = unsafe {
             self.context.CopyResource(&staging, source);
             self.context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
             let len = mapped.RowPitch as usize * desc.Height as usize;
             let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len);
-            let data: Arc<[u8]> = Arc::from(bytes);
+            let image = self.image(bytes, mapped.RowPitch, desc.Width, desc.Height);
             self.context.Unmap(&staging, 0);
-            data
+            image
         };
-        Ok(CpuImage {
-            width: desc.Width,
-            height: desc.Height,
-            stride: mapped.RowPitch,
-            data,
-        })
+        Ok(image)
     }
 
     /// Copy `region` of `source` into a new CPU buffer that keeps the GPU
@@ -162,7 +192,7 @@ impl GpuContext {
         // the staging texture's size, so it fits at its origin. The staging
         // texture is CPU-readable and is unmapped below before anyone else
         // uses it.
-        let data = unsafe {
+        let image = unsafe {
             self.context.CopySubresourceRegion(
                 &staging,
                 0,
@@ -177,16 +207,11 @@ impl GpuContext {
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
             let len = mapped.RowPitch as usize * region.height as usize;
             let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len);
-            let data: Arc<[u8]> = Arc::from(bytes);
+            let image = self.image(bytes, mapped.RowPitch, region.width, region.height);
             self.context.Unmap(&staging, 0);
-            data
+            image
         };
-        Ok(CpuImage {
-            width: region.width,
-            height: region.height,
-            stride: mapped.RowPitch,
-            data,
-        })
+        Ok(image)
     }
 
     /// The staging texture matching `source`, recreated when the size or

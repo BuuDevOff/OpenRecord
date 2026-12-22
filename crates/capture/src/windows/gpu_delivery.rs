@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::capture::CaptureRegion;
 use openrecord_gpu::d3d11::{
-    copy_region_from, texture_bytes, ContextGuard, D3d11Device, GpuTimer, PooledTexture,
-    TexturePool, TexturePoolConfig,
+    copy_region_from, filter_output_bind_flags, texture_bytes, ContextGuard, D3d11Device, GpuTimer,
+    PooledTexture, ScrgbEngine, TexturePool, TexturePoolConfig,
 };
 use openrecord_gpu::GpuError;
 use tracing::debug;
@@ -30,6 +30,10 @@ pub(super) struct GpuDelivery {
     device: Arc<D3d11Device>,
     pool: TexturePool,
     timer: Mutex<GpuTimer>,
+    /// Set for an HDR desktop, whose surfaces hold scRGB half floats: the
+    /// pass that draws them in 8-bit SDR instead of copying them, and the
+    /// display's SDR white in cd/m² (ADR-0303).
+    hdr: Option<(ScrgbEngine, f32)>,
 }
 
 /// What [`GpuDelivery::copy`] produced.
@@ -42,14 +46,26 @@ pub(super) enum Copied {
 
 impl GpuDelivery {
     /// A delivery on `device` whose pool keeps `capacity` textures and may
-    /// grow to twice that.
-    pub(super) fn new(device: Arc<D3d11Device>, capacity: usize) -> Result<Self, GpuError> {
-        let pool = TexturePool::new(Arc::clone(&device), TexturePoolConfig::bgra8(capacity))?;
+    /// grow to twice that. `sdr_white_nits` is set for an HDR desktop.
+    pub(super) fn new(
+        device: Arc<D3d11Device>,
+        capacity: usize,
+        sdr_white_nits: Option<f32>,
+    ) -> Result<Self, GpuError> {
+        let mut config = TexturePoolConfig::bgra8(capacity);
+        if sdr_white_nits.is_some() {
+            config.bind_flags = filter_output_bind_flags();
+        }
+        let pool = TexturePool::new(Arc::clone(&device), config)?;
         let timer = GpuTimer::new(&device, TIMER_DEPTH)?;
+        let hdr = sdr_white_nits
+            .map(|nits| ScrgbEngine::new(Arc::clone(&device)).map(|engine| (engine, nits)))
+            .transpose()?;
         Ok(Self {
             device,
             pool,
             timer: Mutex::new(timer),
+            hdr,
         })
     }
 
@@ -83,7 +99,13 @@ impl GpuDelivery {
         let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
         // The timer and the pool belong to this device, whose guard is held.
         let span = timer.begin(&guard)?;
-        let copied = copy_rect(&guard, texture.texture(), surface, region);
+        let copied = match &self.hdr {
+            None => copy_rect(&guard, texture.texture(), surface, region),
+            Some((engine, sdr_white_nits)) => {
+                let origin = (region.x, region.y);
+                engine.draw(&guard, surface, origin, &texture, *sdr_white_nits)
+            }
+        };
         match (span, &copied) {
             (Some(span), Ok(())) => timer.end(&guard, span)?,
             (Some(span), Err(_)) => timer.abandon(&guard, span)?,
@@ -135,7 +157,11 @@ mod tests {
     use std::time::Duration;
 
     use openrecord_gpu::d3d11::{read_texture, write_texture, AdapterPreference};
-    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use openrecord_media_core::hdr::ScrgbToBgra;
+    use windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE;
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+    };
 
     use super::*;
 
@@ -162,7 +188,7 @@ mod tests {
     fn a_region_of_the_surface_lands_in_a_pooled_texture_of_its_size_on_warp() {
         let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
         let surface = patterned(&device, 96, 64);
-        let delivery = GpuDelivery::new(Arc::clone(&device), 2).unwrap();
+        let delivery = GpuDelivery::new(Arc::clone(&device), 2, None).unwrap();
         let stats = WgcStats::default();
 
         let region = CaptureRegion::new(30, 12, 9, 6);
@@ -200,7 +226,7 @@ mod tests {
         const FRAMES: u64 = 24;
         let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
         let surface = patterned(&device, 96, 64);
-        let delivery = GpuDelivery::new(Arc::clone(&device), 4).unwrap();
+        let delivery = GpuDelivery::new(Arc::clone(&device), 4, None).unwrap();
         let stats = WgcStats::default();
         // Setup uploaded the surface; only the frames are measured.
         let before = device.transfers();
@@ -258,7 +284,7 @@ mod tests {
         let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
         let surface = patterned(&device, 16, 16);
         // A pool of one texture, which may grow to two.
-        let delivery = GpuDelivery::new(Arc::clone(&device), 1).unwrap();
+        let delivery = GpuDelivery::new(Arc::clone(&device), 1, None).unwrap();
         let stats = WgcStats::default();
         let before = device.transfers();
         let held: Vec<_> = (0..2)
@@ -282,7 +308,7 @@ mod tests {
     fn a_region_past_the_surface_is_refused() {
         let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
         let surface = patterned(&device, 16, 16);
-        let delivery = GpuDelivery::new(Arc::clone(&device), 2).unwrap();
+        let delivery = GpuDelivery::new(Arc::clone(&device), 2, None).unwrap();
         let stats = WgcStats::default();
         assert!(matches!(
             delivery.copy(&surface, CaptureRegion::new(10, 10, 8, 4), &stats),
@@ -293,6 +319,98 @@ mod tests {
         assert!(matches!(
             delivery.copy(&foreign, CaptureRegion::new(1, 1, 4, 4), &stats),
             Err(GpuError::WrongDevice(_))
+        ));
+    }
+
+    /// Half-float bits of a `value` from 0 up that a half holds exactly.
+    fn half(value: f32) -> u16 {
+        let bits = value.to_bits();
+        if bits == 0 {
+            return 0;
+        }
+        let exponent = u16::try_from((bits >> 23) - 112).unwrap();
+        exponent << 10 | u16::try_from(bits >> 13 & 0x3FF).unwrap()
+    }
+
+    #[test]
+    fn an_hdr_desktop_comes_out_in_sdr_as_the_cpu_reads_it_on_warp() {
+        const NITS: f32 = 200.0;
+        let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let (width, height) = (64_u32, 48_u32);
+        // Light from black to four times SDR white, more or less of it in
+        // each channel.
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let light = f32::from(byte(x)) * 0.15625;
+                for part in [1.0, f32::from(byte(y % 8)) * 0.125, 0.25] {
+                    pixels.extend_from_slice(&half(light * part).to_le_bytes());
+                }
+                pixels.extend_from_slice(&half(1.0).to_le_bytes());
+            }
+        }
+        let surface = device
+            .create_texture(
+                width,
+                height,
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                D3D11_BIND_SHADER_RESOURCE.0.cast_unsigned(),
+                0,
+            )
+            .unwrap();
+        {
+            let guard = device.lock_context();
+            // SAFETY: a default texture of the guard's device; `pixels`
+            // holds its rows, `width * 8` bytes each.
+            unsafe {
+                guard.context().UpdateSubresource(
+                    &surface,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    width * 8,
+                    0,
+                );
+            }
+        }
+
+        let delivery = GpuDelivery::new(Arc::clone(&device), 2, Some(NITS)).unwrap();
+        let region = CaptureRegion::new(3, 5, 60, 40);
+        let Copied::Texture(pooled) = delivery
+            .copy(&surface, region, &WgcStats::default())
+            .unwrap()
+        else {
+            panic!("the pool had a free texture");
+        };
+        assert_eq!(pooled.size(), (60, 40));
+        assert_eq!(pooled.format(), DXGI_FORMAT_B8G8R8A8_UNORM);
+        let gpu = read_texture(&device.lock_context(), pooled.texture()).unwrap();
+        let cpu = ScrgbToBgra::new(NITS)
+            .convert(&pixels, width as usize * 8, width as usize, height as usize)
+            .unwrap();
+        let mut brightest = 0;
+        for y in 0..region.height {
+            let from = (((y + region.y) * width + region.x) * 4) as usize;
+            let want = &cpu[from..from + region.width as usize * 4];
+            for (index, (got, want)) in gpu.row(y).iter().zip(want).enumerate() {
+                assert!(
+                    got.abs_diff(*want) <= 1,
+                    "row {y}, byte {index}: {got}, {want}"
+                );
+                brightest = brightest.max(*got);
+            }
+        }
+        assert_eq!(brightest, 255);
+    }
+
+    #[test]
+    fn an_hdr_pass_refuses_an_sdr_surface() {
+        let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let surface = patterned(&device, 16, 16);
+        let delivery = GpuDelivery::new(Arc::clone(&device), 1, Some(80.0)).unwrap();
+        assert!(matches!(
+            delivery.copy(&surface, CaptureRegion::whole(16, 16), &WgcStats::default()),
+            Err(GpuError::Invalid(_))
         ));
     }
 }

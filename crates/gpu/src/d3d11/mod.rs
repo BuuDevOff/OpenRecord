@@ -21,6 +21,7 @@ mod hdr;
 mod pool;
 mod preview;
 mod readback;
+mod scrgb;
 mod shader;
 mod source_filter;
 mod timing;
@@ -48,6 +49,7 @@ pub use preview::{
     MAX_RING_DEPTH,
 };
 pub use readback::{read_texture, write_texture, CpuImage};
+pub use scrgb::ScrgbEngine;
 pub use source_filter::{
     filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, MaskParams, SourceFilterEngine,
 };

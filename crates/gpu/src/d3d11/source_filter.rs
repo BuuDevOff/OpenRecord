@@ -187,22 +187,8 @@ impl SourceFilterEngine {
     /// The passes on `device`, compiling the shaders if no engine did.
     pub fn new(device: Arc<D3d11Device>) -> Result<Self, GpuError> {
         let compiled = bytecode()?;
-        let vertex = {
-            let mut shader = None;
-            // SAFETY: the bytecode is a complete vs_5_0 DXBC container from
-            // D3DCompile; the out-parameter points to a local.
-            unsafe {
-                device.device().CreateVertexShader(
-                    &compiled.bytecode[VS_FULLSCREEN],
-                    None,
-                    Some(&raw mut shader),
-                )
-            }
-            .map_err(|e| device.error("CreateVertexShader", &e))?;
-            shader.ok_or_else(|| missing("CreateVertexShader"))?
-        };
         Ok(Self {
-            vertex,
+            vertex: vertex_shader(&device, &compiled.bytecode[VS_FULLSCREEN])?,
             color: pixel_shader(&device, &compiled.bytecode[PS_COLOR])?,
             chroma_key: pixel_shader(&device, &compiled.bytecode[PS_CHROMA_KEY])?,
             mask: pixel_shader(&device, &compiled.bytecode[PS_MASK])?,
@@ -301,7 +287,7 @@ impl SourceFilterEngine {
             .collect::<Result<Vec<_>, _>>()?;
         let (width, height) = inputs[0].size();
         let target = self.output_view(output, inputs[0])?;
-        self.write_constants(guard, constants)?;
+        write_constants(guard, &self.constants, constants)?;
         let views: Vec<Option<ID3D11ShaderResourceView>> = views.into_iter().map(Some).collect();
         let slots = u32::try_from(views.len()).unwrap_or(0);
         let context = guard.context();
@@ -390,41 +376,37 @@ impl SourceFilterEngine {
         }
         render_view(&self.device, output.texture(), desc.Format)
     }
+}
 
-    fn write_constants<T: Copy>(
-        &self,
-        guard: &ContextGuard<'_>,
-        value: &T,
-    ) -> Result<(), GpuError> {
-        let size = std::mem::size_of::<T>();
-        debug_assert!(size <= CONSTANTS_SIZE as usize);
-        let context = guard.context();
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: the buffer is a dynamic, CPU-writable buffer of
-        // CONSTANTS_SIZE bytes on the guard's device; WRITE_DISCARD maps a
-        // fresh region of that size, so copying `size` (at most
-        // CONSTANTS_SIZE, checked at compile time for every params type)
-        // bytes of the plain-data `T` stays inside it, and Unmap balances
-        // the Map.
-        unsafe {
-            context
-                .Map(
-                    &self.constants,
-                    0,
-                    D3D11_MAP_WRITE_DISCARD,
-                    0,
-                    Some(&raw mut mapped),
-                )
-                .map_err(|e| self.device.error("Map(constants)", &e))?;
-            std::ptr::copy_nonoverlapping(
-                std::ptr::from_ref(value).cast::<u8>(),
-                mapped.pData.cast::<u8>(),
-                size,
-            );
-            context.Unmap(&self.constants, 0);
-        }
-        Ok(())
+/// Write `value` into `buffer`, a buffer of [`create_constants`] on the
+/// guard's device.
+pub(super) fn write_constants<T: Copy>(
+    guard: &ContextGuard<'_>,
+    buffer: &ID3D11Buffer,
+    value: &T,
+) -> Result<(), GpuError> {
+    let size = std::mem::size_of::<T>();
+    debug_assert!(size <= CONSTANTS_SIZE as usize);
+    let context = guard.context();
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    // SAFETY: the buffer is a dynamic, CPU-writable buffer of
+    // CONSTANTS_SIZE bytes on the guard's device; WRITE_DISCARD maps a
+    // fresh region of that size, so copying `size` (at most
+    // CONSTANTS_SIZE, checked at compile time for every params type)
+    // bytes of the plain-data `T` stays inside it, and Unmap balances
+    // the Map.
+    unsafe {
+        context
+            .Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&raw mut mapped))
+            .map_err(|e| guard.device().error("Map(constants)", &e))?;
+        std::ptr::copy_nonoverlapping(
+            std::ptr::from_ref(value).cast::<u8>(),
+            mapped.pData.cast::<u8>(),
+            size,
+        );
+        context.Unmap(buffer, 0);
     }
+    Ok(())
 }
 
 fn is_rgba8(format: DXGI_FORMAT) -> bool {
@@ -434,11 +416,30 @@ fn is_rgba8(format: DXGI_FORMAT) -> bool {
     )
 }
 
-fn bind(flag: i32) -> u32 {
+pub(super) fn bind(flag: i32) -> u32 {
     flag.cast_unsigned()
 }
 
-fn pixel_shader(device: &D3d11Device, bytecode: &[u8]) -> Result<ID3D11PixelShader, GpuError> {
+pub(super) fn vertex_shader(
+    device: &D3d11Device,
+    bytecode: &[u8],
+) -> Result<ID3D11VertexShader, GpuError> {
+    let mut shader = None;
+    // SAFETY: the bytecode is a complete vs_5_0 DXBC container from
+    // D3DCompile; the out-parameter points to a local.
+    unsafe {
+        device
+            .device()
+            .CreateVertexShader(bytecode, None, Some(&raw mut shader))
+    }
+    .map_err(|e| device.error("CreateVertexShader", &e))?;
+    shader.ok_or_else(|| missing("CreateVertexShader"))
+}
+
+pub(super) fn pixel_shader(
+    device: &D3d11Device,
+    bytecode: &[u8],
+) -> Result<ID3D11PixelShader, GpuError> {
     let mut shader = None;
     // SAFETY: the bytecode is a complete ps_5_0 DXBC container from
     // D3DCompile; the out-parameter points to a local.
@@ -451,7 +452,7 @@ fn pixel_shader(device: &D3d11Device, bytecode: &[u8]) -> Result<ID3D11PixelShad
     shader.ok_or_else(|| missing("CreatePixelShader"))
 }
 
-fn create_rasterizer(device: &D3d11Device) -> Result<ID3D11RasterizerState, GpuError> {
+pub(super) fn create_rasterizer(device: &D3d11Device) -> Result<ID3D11RasterizerState, GpuError> {
     let desc = D3D11_RASTERIZER_DESC {
         FillMode: D3D11_FILL_SOLID,
         CullMode: D3D11_CULL_NONE,
@@ -476,7 +477,7 @@ fn create_rasterizer(device: &D3d11Device) -> Result<ID3D11RasterizerState, GpuE
     state.ok_or_else(|| missing("CreateRasterizerState"))
 }
 
-fn create_constants(device: &D3d11Device) -> Result<ID3D11Buffer, GpuError> {
+pub(super) fn create_constants(device: &D3d11Device) -> Result<ID3D11Buffer, GpuError> {
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: CONSTANTS_SIZE,
         Usage: D3D11_USAGE_DYNAMIC,
@@ -497,7 +498,7 @@ fn create_constants(device: &D3d11Device) -> Result<ID3D11Buffer, GpuError> {
     buffer.ok_or_else(|| missing("CreateBuffer"))
 }
 
-fn render_view(
+pub(super) fn render_view(
     device: &D3d11Device,
     texture: &ID3D11Texture2D,
     format: DXGI_FORMAT,
@@ -527,7 +528,7 @@ fn render_view(
     view.ok_or_else(|| missing("CreateRenderTargetView"))
 }
 
-fn shader_view(
+pub(super) fn shader_view(
     device: &D3d11Device,
     texture: &ID3D11Texture2D,
     format: DXGI_FORMAT,
@@ -561,7 +562,7 @@ fn shader_view(
 }
 
 #[allow(clippy::cast_precision_loss)] // texture sides are far below 2^24
-fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
+pub(super) fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
         TopLeftX: 0.0,
         TopLeftY: 0.0,

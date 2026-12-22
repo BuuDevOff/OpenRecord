@@ -22,6 +22,7 @@
 //! carried over unchanged, as the NV12 converter does (ADR-0011).
 
 mod gamut;
+mod scrgb;
 mod to_sdr;
 mod tone_map;
 mod transfer;
@@ -36,6 +37,7 @@ use crate::{
 pub use gamut::{
     chromaticities, conversion, luminance_weights, multiply_vector, rgb_to_xyz, Matrix3, IDENTITY,
 };
+pub use scrgb::{ScrgbToBgra, SCRGB_UNIT_NITS};
 pub use to_sdr::{P010Planes, P010ToBgra, PictureArea};
 pub use tone_map::Bt2390;
 pub use transfer::{

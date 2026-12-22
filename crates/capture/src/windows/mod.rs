@@ -13,6 +13,9 @@
 //!   texture of a shared `openrecord_gpu` device, as `VideoFrame::Gpu`,
 //!   without any readback (ADR-0017).
 //!
+//! The desktop of a display in HDR is captured in half floats and brought
+//! down to 8-bit SDR on either path (`hdr_display`, ADR-0303).
+//!
 //! A captured window that closes, or whose process exits, ends the capture
 //! with `CaptureEvent::SourceClosed`, as a display that is detached does:
 //! WGC's `Closed` event does not fire for every window, so a window session
@@ -35,6 +38,7 @@ pub mod device_capture;
 mod displays;
 pub mod duplication;
 mod gpu_delivery;
+mod hdr_display;
 mod monitors;
 mod protection;
 mod session;
@@ -63,7 +67,7 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::Graphics::Gdi::{MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
@@ -76,7 +80,7 @@ use crate::region::RegionTracker;
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 use displays::DisplayWatch;
 use gpu_delivery::{GpuDelivery, TEXTURES_BEYOND_QUEUE};
-use session::{window_pool_size, FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
+use session::{pixel_format, window_pool_size, FrameSink, Shared, FRAME_BUFFERS};
 use window_watch::WindowWatch;
 
 /// Prefix of the display identifiers this backend hands out.
@@ -104,6 +108,20 @@ enum TargetKey {
 enum Target {
     Display(HMONITOR),
     Window { handle: isize, process_id: u32 },
+}
+
+impl Target {
+    /// The display it is on, or nearest to.
+    fn monitor(self) -> HMONITOR {
+        match self {
+            Self::Display(monitor) => monitor,
+            // SAFETY: any handle is accepted; one that names no window
+            // gives no display.
+            Self::Window { handle, .. } => unsafe {
+                MonitorFromWindow(top_windows::hwnd(handle), MONITOR_DEFAULTTONEAREST)
+            },
+        }
+    }
 }
 
 fn window_id(handle: isize, process_id: u32, identity: &WindowIdentity) -> CaptureSourceId {
@@ -240,16 +258,18 @@ impl WindowsCapturePort {
     }
 
     /// The frame sink of a new session and the WinRT device its frame pool
-    /// is created from.
+    /// is created from. `sdr_white_nits` is set for an HDR desktop.
     fn open_sink(
         &self,
         config: &VideoCaptureConfig,
+        sdr_white_nits: Option<f32>,
     ) -> Result<(FrameSink, IDirect3DDevice), CaptureError> {
         match &self.delivery {
             Delivery::Readback => {
                 let gpu = d3d::GpuContext::new(
                     d3d::create_device().map_err(|error| backend_error(&error))?,
-                );
+                )
+                .with_hdr(sdr_white_nits);
                 let winrt = gpu.winrt().clone();
                 Ok((FrameSink::Readback(Mutex::new(gpu)), winrt))
             }
@@ -257,6 +277,7 @@ impl WindowsCapturePort {
                 let delivery = GpuDelivery::new(
                     Arc::clone(device),
                     config.frame_queue_capacity + TEXTURES_BEYOND_QUEUE,
+                    sdr_white_nits,
                 )
                 .map_err(|error| gpu_error(&error))?;
                 let winrt = delivery.winrt().map_err(|error| gpu_error(&error))?;
@@ -319,7 +340,9 @@ impl WindowsCapturePort {
         // process exit, as for any long-lived WinRT client thread.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
 
-        let (sink, winrt) = self.open_sink(config)?;
+        let sdr_white_nits = hdr_display::sdr_white_nits(target.monitor());
+        let pixel_format = pixel_format(sdr_white_nits.is_some());
+        let (sink, winrt) = self.open_sink(config, sdr_white_nits)?;
         let open = || -> windows::core::Result<_> {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
@@ -341,7 +364,7 @@ impl WindowsCapturePort {
             };
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &winrt,
-                PIXEL_FORMAT,
+                pixel_format,
                 FRAME_BUFFERS,
                 pool_size,
             )?;
@@ -373,6 +396,7 @@ impl WindowsCapturePort {
             frames: DropNewestProducer::new(frame_tx),
             events: event_tx,
             sink,
+            pixel_format,
             pool_size: Mutex::new(pool_size),
             qpc_offset_nanos,
             stats: Arc::clone(&stats),

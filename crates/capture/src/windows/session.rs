@@ -33,8 +33,16 @@ use crate::shared::{DropNewestProducer, Lifecycle};
 /// Buffers in the WGC frame pool. Two lets the compositor render one frame
 /// while the next one is captured.
 pub(super) const FRAME_BUFFERS: i32 = 2;
-/// WGC delivers 8-bit BGRA, the format desktop composition uses.
-pub(super) const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+/// The format of the pool's surfaces: 8-bit BGRA, which an SDR desktop is
+/// composed in, or half floats for an HDR one, whose light 8 bits would cut
+/// off (ADR-0303).
+pub(super) const fn pixel_format(hdr: bool) -> DirectXPixelFormat {
+    if hdr {
+        DirectXPixelFormat::R16G16B16A16Float
+    } else {
+        DirectXPixelFormat::B8G8R8A8UIntNormalized
+    }
+}
 
 /// Samples kept per timing series; later samples are counted in the mean
 /// and maximum but not in the percentiles.
@@ -262,6 +270,7 @@ pub(super) struct Shared {
     pub frames: DropNewestProducer<CapturedVideoFrame>,
     pub events: Sender<CaptureEvent>,
     pub sink: FrameSink,
+    pub pixel_format: DirectXPixelFormat,
     /// Size of the frame pool's buffers: the content's or larger.
     pub pool_size: Mutex<SizeInt32>,
     /// Media-clock nanoseconds minus QPC nanoseconds, sampled at open.
@@ -362,10 +371,10 @@ impl Shared {
                 // frame arrives in the new ones.
                 match &self.sink {
                     FrameSink::Readback(gpu) => {
-                        pool.Recreate(lock(gpu).winrt(), PIXEL_FORMAT, FRAME_BUFFERS, grown)?;
+                        pool.Recreate(lock(gpu).winrt(), self.pixel_format, FRAME_BUFFERS, grown)?;
                     }
                     FrameSink::Gpu(delivery) => {
-                        pool.Recreate(&delivery.winrt()?, PIXEL_FORMAT, FRAME_BUFFERS, grown)?;
+                        pool.Recreate(&delivery.winrt()?, self.pixel_format, FRAME_BUFFERS, grown)?;
                     }
                 }
                 *size = grown;
@@ -606,6 +615,7 @@ mod tests {
             sink: FrameSink::Readback(Mutex::new(GpuContext::new(
                 create_device_of(D3D_DRIVER_TYPE_WARP).unwrap(),
             ))),
+            pixel_format: pixel_format(false),
             pool_size: Mutex::new(SizeInt32 {
                 Width: 64,
                 Height: 48,

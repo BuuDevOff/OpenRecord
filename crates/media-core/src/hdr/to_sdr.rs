@@ -31,14 +31,15 @@ const FRACTION_BITS: u32 = 23;
 /// doubles, from `2^from` up. Light and gains spread over many doublings,
 /// so this takes neither a root nor an interpolation to stay exact.
 #[derive(Debug, Clone)]
-struct Doublings<T, const BITS: u32> {
-    least: f32,
+pub(super) struct Doublings<T, const BITS: u32> {
+    /// Where the table starts.
+    pub(super) least: f32,
     values: Vec<T>,
 }
 
 impl<T: Copy, const BITS: u32> Doublings<T, BITS> {
     /// `f` over `doublings` doublings from `2^from`.
-    fn of(from: i32, doublings: u32, f: impl Fn(f64) -> T) -> Self {
+    pub(super) fn of(from: i32, doublings: u32, f: impl Fn(f64) -> T) -> Self {
         let least = 2.0_f32.powi(from);
         let step = 1_u32 << (FRACTION_BITS - BITS);
         Self {
@@ -52,7 +53,7 @@ impl<T: Copy, const BITS: u32> Doublings<T, BITS> {
     }
 
     /// The function at `x`, held to the table's ends.
-    fn at(&self, x: f32) -> T {
+    pub(super) fn at(&self, x: f32) -> T {
         let bits = x.max(self.least).to_bits() - self.least.to_bits();
         let index = (bits >> (FRACTION_BITS - BITS)) as usize;
         self.values[index.min(self.values.len() - 1)]
@@ -118,7 +119,7 @@ struct Light {
 }
 
 #[allow(clippy::cast_possible_truncation)] // f32 is the converter's precision
-fn narrow(value: f64) -> f32 {
+pub(super) fn narrow(value: f64) -> f32 {
     value as f32
 }
 
@@ -127,11 +128,45 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// `value`, `0..=255`, rounded to a code.
-fn code(value: f32) -> u8 {
+pub(super) fn code(value: f32) -> u8 {
     // Clamped to a byte's range first.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let code = (value + 0.5).clamp(0.0, 255.0) as u8;
     code
+}
+
+/// BGRA rows of a `width` × `height` picture. `fill` writes the rows from
+/// the one it is given on, or refuses; large pictures are split over a few
+/// threads. `None` when any part was refused.
+pub(super) fn bgra_rows(
+    width: usize,
+    height: usize,
+    fill: impl Fn(usize, &mut [u8]) -> Option<()> + Sync,
+) -> Option<Vec<u8>> {
+    let row_bytes = width.checked_mul(4)?;
+    let mut out = vec![0_u8; row_bytes.checked_mul(height)?];
+    if out.is_empty() {
+        return Some(out);
+    }
+    let threads = if width * height > SPLIT_ABOVE {
+        thread::available_parallelism().map_or(1, |cores| cores.get().min(MAX_THREADS))
+    } else {
+        1
+    };
+    let rows = height.div_ceil(threads);
+    let fill = &fill;
+    let whole = thread::scope(|scope| {
+        let mut parts = out.chunks_mut(rows * row_bytes).enumerate();
+        let first = parts.next();
+        let others: Vec<_> = parts
+            .map(|(index, part)| scope.spawn(move || fill(index * rows, part)))
+            .collect();
+        let first = first.is_none_or(|(_, part)| fill(0, part).is_some());
+        others.into_iter().fold(first, |whole, part| {
+            matches!(part.join(), Ok(Some(()))) && whole
+        })
+    });
+    whole.then_some(out)
 }
 
 impl Light {
@@ -236,31 +271,9 @@ impl P010ToBgra {
     /// each, or `None` when the planes are too short for the area.
     #[must_use]
     pub fn convert(&self, picture: &P010Planes<'_>, area: PictureArea) -> Option<Vec<u8>> {
-        let row_bytes = area.width.checked_mul(4)?;
-        let mut out = vec![0_u8; row_bytes.checked_mul(area.height)?];
-        if out.is_empty() {
-            return Some(out);
-        }
-        let threads = if area.width * area.height > SPLIT_ABOVE {
-            thread::available_parallelism().map_or(1, |cores| cores.get().min(MAX_THREADS))
-        } else {
-            1
-        };
-        let rows = area.height.div_ceil(threads);
-        let whole = thread::scope(|scope| {
-            let mut parts = out.chunks_mut(rows * row_bytes).enumerate();
-            let first = parts.next();
-            let others: Vec<_> = parts
-                .map(|(index, part)| {
-                    scope.spawn(move || self.rows(picture, area, index * rows, part))
-                })
-                .collect();
-            let first = first.is_none_or(|(_, part)| self.rows(picture, area, 0, part).is_some());
-            others.into_iter().fold(first, |whole, part| {
-                matches!(part.join(), Ok(Some(()))) && whole
-            })
-        });
-        whole.then_some(out)
+        bgra_rows(area.width, area.height, |from, part| {
+            self.rows(picture, area, from, part)
+        })
     }
 
     /// Convert the rows of `area` from `from` on into `out`.

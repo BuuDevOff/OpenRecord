@@ -6,12 +6,17 @@
 - **Related:** `TASK.md` 4.8 (SDR/HDR negotiation, colour spaces,
   transfer functions, tone mapping, pixel formats) and 4.8b; ADR-0105
   (P010, PQ, HLG and the BT.2390 tone mapping), ADR-0238 (HDR metadata as
-  data), ADR-0193 (video files), ADR-0271 (cameras and capture cards).
+  data), ADR-0193 (video files), ADR-0271 (cameras and capture cards),
+  ADR-0008 and ADR-0017 (display capture on the CPU and the GPU).
 - **Code:** `crates/media-core/src/hdr/` (the arithmetic, and
   `P010ToBgra` in `to_sdr.rs`), `crates/capture/src/video_file.rs` and
   `crates/capture/src/video_file/ten_bit.rs` (the negotiation with Media
   Foundation), `crates/capture/src/windows/device_capture.rs`; tests in
-  `crates/capture/tests/hdr_video_file.rs`.
+  `crates/capture/tests/hdr_video_file.rs`;
+  `crates/capture/src/windows/hdr_display.rs` (which displays are in HDR
+  and their SDR white), `ScrgbToBgra` in
+  `crates/media-core/src/hdr/scrgb.rs` and its Direct3D 11 pass,
+  `ScrgbEngine` in `crates/gpu/src/d3d11/scrgb.rs`.
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -26,6 +31,12 @@ The PQ curve was then drawn as if it were SDR: washed out and gray. VP9
 was worse: its decoder takes NV12 for a 10-bit file, then hands P010
 over, and the 16-bit samples were read as 8-bit ones. A capture card in
 an HDR mode took the same path.
+
+A display with HDR switched on is composed by Windows in scRGB: linear
+light in half floats, 1 for 80 cd/m², with SDR windows drawn at the white
+level the user set (often 200 cd/m² or more). Windows.Graphics.Capture was
+asked for 8-bit BGRA, which cuts that off at 1: the desktop comes out
+burnt.
 
 ## Decision
 
@@ -47,6 +58,15 @@ primaries is BT.2020, BT.2020 without a matrix uses its own. MaxCLL,
 MaxFALL and the mastering display set the peak the tone mapping brings
 down to SDR white, by the rules of ADR-0238; without them it is 1000
 cd/m².
+
+**HDR desktops.** When a capture opens, DXGI says whether the display (or
+the one a window is on) is in HDR, and the display configuration gives its
+SDR white level. An HDR one is captured in `R16G16B16A16Float`. Light is
+divided by the white level, so SDR windows come back exactly as they were
+drawn; a brighter pixel is brought down to white with its hue kept. The
+BT.2390 roll-off is not used here: it would darken every SDR window to make
+room for highlights. The zero-copy path does this in one pixel shader pass
+in place of its copy, the readback path on the CPU.
 
 **One arithmetic.** The transfer curves, matrices, tone mapping and
 `HdrConversion` move from the compositor to `openrecord-media-core`,
@@ -81,11 +101,18 @@ by the threads.
 
 - HDR10 and HLG files and capture card modes look right in an SDR
   program. Highlights are rolled off, colours outside BT.709 are clipped.
+- A window or display in HDR keeps its colours for what SDR applications
+  draw, and loses the detail of highlights above SDR white.
+- A display switched to or from HDR during a capture keeps its former
+  path until the source is reconnected. Desktop Duplication, used only
+  where Windows.Graphics.Capture is missing, still captures in 8 bits.
 - An HDR program (HDR recordings and streams) is not part of this: no
   canvas is HDR and no encoder is given metadata.
 - Tested on this machine with the system's HEVC, VP9 and AV1 decoders on
   three small clips of known codes, and with synthetic P010 samples for
-  devices. No HDR capture card was opened. Where a decoder is not
+  devices. The scRGB pass is compared with the CPU on WARP, and
+  Windows.Graphics.Capture was seen to give half-float surfaces the pass
+  draws. No HDR capture card was opened and no HDR display was captured. Where a decoder is not
   installed, the test checks the refusal and skips.
 
 ## Compliance and license notes
