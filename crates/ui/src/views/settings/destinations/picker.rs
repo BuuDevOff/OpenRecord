@@ -219,6 +219,7 @@ impl SettingsView {
             palette,
             &on_select,
         )
+        .aria_label("Platform category")
         .flex_wrap()
         .max_w_full()
     }

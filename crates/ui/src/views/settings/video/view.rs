@@ -397,7 +397,8 @@ impl SettingsView {
             ringed,
             palette,
             &on_select,
-        );
+        )
+        .aria_label(text(Key::VideoCanvases, language));
         let caption = text(
             if self.canvases.custom_open {
                 Key::VideoCustomCaption
@@ -481,7 +482,9 @@ impl SettingsView {
             ringed,
             palette,
             &on_shape,
-        );
+        )
+        // The shapes say what they are ("16:9"); the group is the canvas.
+        .aria_label(SharedString::from(canvas.name().to_owned()));
         let mut card = div()
             .id((
                 "video-canvas",

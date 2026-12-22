@@ -555,5 +555,6 @@ impl SettingsView {
             palette,
             &on_select,
         )
+        .aria_label("Protocol")
     }
 }

@@ -377,7 +377,8 @@ impl SettingsView {
         });
         let focus = self.focus.get(id, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let control = segmented(id, &labels, selected, &focus, ringed, palette, &on_select);
+        let control =
+            segmented(id, &labels, selected, &focus, ringed, palette, &on_select).aria_label(label);
         field(label, control, FieldMessage::None, palette)
     }
 }
