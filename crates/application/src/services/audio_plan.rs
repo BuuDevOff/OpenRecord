@@ -44,7 +44,7 @@
 //! latencies where they meet, and the tracks read side by side
 //! (ADR-0156, proposed).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use openrecord_domain::audio_routing::{
     monitor_feedback, separation_issues, BusKind, Connection, DestinationMix, InputId, InputKind,
@@ -395,53 +395,60 @@ fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<Connection
     }
 }
 
-/// Replace what each Monitor bus hears with the soloed nodes (AFL).
+/// Replace what each Monitor bus hears with the soloed nodes (AFL),
+/// except one that the bus feeds itself, which would be a loop. A loop
+/// can go through what solo gives another Monitor bus, so each bus is
+/// checked against the connections as they are by then.
 fn apply_solo(document: &RoutingDocument, connections: &mut Vec<ConnectionPlan>) {
-    let soloed: Vec<NodeRef> = document
+    let soloed: Vec<NodeKey> = document
         .nodes()
         .filter(|node| document.strip(*node).is_some_and(|s| s.solo))
+        .map(node_key)
         .collect();
     if soloed.is_empty() {
         return;
     }
-    let monitors: Vec<NodeRef> = document
+    let mut monitors: Vec<NodeKey> = document
         .buses
         .iter()
         .filter(|b| b.kind == BusKind::Monitor)
-        .map(|b| NodeRef::Bus(b.id))
+        .map(|b| NodeKey::Bus(b.id))
         .collect();
-    let mut outgoing: BTreeMap<NodeRef, Vec<NodeRef>> = BTreeMap::new();
-    for connection in &document.connections {
-        outgoing
-            .entry(connection.from)
-            .or_default()
-            .push(connection.to);
-    }
+    // The bus the user listens to comes first: of two soloed Monitor
+    // buses, which cannot hear each other, it is the one that hears.
+    let route = document.monitoring_bus().map(|b| NodeKey::Bus(b.id));
+    monitors.sort_by_key(|monitor| Some(*monitor) != route);
+    connections.retain(|c| !monitors.contains(&c.to));
     for monitor in monitors {
-        let mut downstream = BTreeSet::new();
-        let mut stack = vec![monitor];
-        while let Some(node) = stack.pop() {
-            for next in outgoing.get(&node).into_iter().flatten() {
-                if downstream.insert(*next) {
-                    stack.push(*next);
-                }
-            }
-        }
-        let key = node_key(monitor);
-        connections.retain(|c| c.to != key);
+        let fed = fed_by(connections, monitor);
         connections.extend(
             soloed
                 .iter()
-                .filter(|s| **s != monitor && !downstream.contains(s))
-                .map(|s| post(node_key(*s), key)),
+                .filter(|node| !fed.contains(node))
+                .map(|node| post(*node, monitor)),
         );
     }
+}
+
+/// `node` and every node it feeds through `connections`, muted ones
+/// included: the engine counts them in a loop.
+fn fed_by(connections: &[ConnectionPlan], node: NodeKey) -> BTreeSet<NodeKey> {
+    let mut fed = BTreeSet::from([node]);
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        for connection in connections.iter().filter(|c| c.from == node) {
+            if fed.insert(connection.to) {
+                stack.push(connection.to);
+            }
+        }
+    }
+    fed
 }
 
 #[cfg(test)]
 mod tests {
     use openrecord_domain::audio_routing::{
-        default_document, validate, CustomMixEntry, RoutingCommand, Strip,
+        default_document, validate, BusId, CustomMixEntry, RoutingCommand, Strip,
     };
     use openrecord_domain::ids::DestinationId;
 
@@ -935,5 +942,41 @@ mod tests {
         assert_eq!(into_monitor, [node_key(track)]);
         // The microphone still reaches no output.
         assert_eq!(sends_from(&graph, NodeRef::Input(mic)).len(), 0);
+    }
+
+    #[test]
+    fn soloing_every_monitor_bus_gives_a_plan_the_engine_takes() {
+        let mut document = default_document();
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        for name in ["Speakers", "Phones"] {
+            let add = document.add_bus_command(name, BusKind::Monitor, ChannelLayout::Stereo);
+            add.apply(&mut document).unwrap();
+        }
+        let (speakers, phones) = (document.buses[1].id, document.buses[2].id);
+        document.routes.monitoring.bus = Some(phones);
+        document.buses[1].strip.solo = true;
+        document.buses[2].strip.solo = true;
+        let into = |graph: &GraphPlan, bus: BusId| -> Vec<NodeKey> {
+            graph
+                .connections
+                .iter()
+                .filter(|c| c.to == NodeKey::Bus(bus))
+                .map(|c| c.from)
+                .collect()
+        };
+        // `plan_of` checks the plan as the engine does: each hearing the
+        // other would be a loop. The bus the user listens to hears both.
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(into(&graph, phones), [NodeKey::Bus(speakers)]);
+        assert_eq!(into(&graph, speakers), Vec::<NodeKey>::new());
+
+        // Whatever else is soloed is still heard on each of them.
+        document.inputs[0].strip.solo = true;
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(
+            into(&graph, phones),
+            [node_key(desktop), NodeKey::Bus(speakers)]
+        );
+        assert_eq!(into(&graph, speakers), [node_key(desktop)]);
     }
 }
