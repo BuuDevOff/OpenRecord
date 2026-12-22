@@ -1,7 +1,7 @@
 //! The mixer's strips, one per input, bus and track of the routing
 //! (TASK.md 6.5, ADR-0074), and what each one keeps between frames. An
 //! input's strip also has its trim (ADR-0110) and its monitoring mode
-//! (ADR-0154).
+//! (ADR-0154); any strip has its sends to Aux buses (ADR-0184).
 //!
 //! A strip's texts are built when the routing is read or the strip
 //! changes, never while drawing: the meters redraw the mixer many times a
@@ -22,6 +22,12 @@ use super::meter::{MeterView, StripMeter};
 use super::monitor;
 use super::pan;
 use super::routes::RouteBadge;
+
+pub(super) mod sends;
+#[cfg(test)]
+mod sends_tests;
+
+use self::sends::SendRow;
 
 /// The Tab stops of one strip, in Tab order.
 #[derive(Debug, Clone)]
@@ -195,6 +201,8 @@ pub(super) struct StripRow {
     /// Its Aux sends and whether the monitor hears it, at a glance
     /// ([`super::routes`]); set by the panel once the strips are rebuilt.
     pub(super) routes: RouteBadge,
+    /// Its sends to Aux buses (ADR-0184).
+    pub(super) sends: Vec<SendRow>,
 }
 
 impl StripRow {
@@ -342,6 +350,8 @@ pub(super) fn rebuild(
                             row.show_monitor(mode);
                         }
                     }
+                    let kept_sends = std::mem::take(&mut row.sends);
+                    row.sends = sends::rebuild(document, spec.node, &row.name, kept_sends, cx);
                     row.target = spec.target;
                     row.role = spec.role;
                     row.color = spec.color.map(swatch);
@@ -349,6 +359,7 @@ pub(super) fn rebuild(
                     row
                 }
                 None => StripRow {
+                    sends: sends::rebuild(document, spec.node, &name, Vec::new(), cx),
                     node: spec.node,
                     target: spec.target,
                     texts: StripTexts::new(&name, spec.strip, spec.trim, spec.monitor),

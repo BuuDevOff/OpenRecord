@@ -812,7 +812,8 @@ fn controls(
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls,
-/// then its trim and its pan. `menu` is its monitoring menu, when open.
+/// then its trim, its pan and its sends ([`super::rows::sends`]). `menu`
+/// is its monitoring menu, when open.
 #[allow(clippy::too_many_arguments)]
 fn strip(
     index: usize,
@@ -867,6 +868,9 @@ fn strip(
         )
         .child(trim_row(index, row, keyboard, palette, window, cx))
         .child(pan_row(index, row, keyboard, palette, window, cx))
+        .children(super::rows::sends::draw(
+            index, row, keyboard, palette, window, cx,
+        ))
 }
 
 impl Render for MixerPanel {

@@ -346,7 +346,8 @@ impl MixerPanel {
 
     /// Whether any strip or the effects editor has an edit on its way.
     fn editing(&self) -> bool {
-        self.effect_edits.busy()
+        self.sends_busy()
+            || self.effect_edits.busy()
             || self.label.busy()
             || self
                 .effects
