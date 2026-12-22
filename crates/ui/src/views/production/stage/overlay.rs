@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, point, quad, size, white, App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity,
+    canvas, point, quad, size, white, BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity,
     Hitbox, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Styled, Window,
 };
@@ -97,13 +97,39 @@ pub(super) struct Overlay {
     pub(super) guide: Hsla,
     /// Safe areas.
     pub(super) safe: Hsla,
+    /// What the last paint drew, for the tests.
+    #[cfg(test)]
+    pub(super) painted: Rc<std::cell::RefCell<Option<Painted>>>,
+}
+
+/// What one paint of the overlay draws, in window pixels, and where it
+/// asks for which cursor.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Painted {
+    /// The safe areas' corners, clockwise from the top left.
+    pub(super) safe_areas: Vec<[Point<Pixels>; 4]>,
+    /// Each guide, from one edge of the canvas to the other.
+    pub(super) guides: Vec<[Point<Pixels>; 2]>,
+    /// The selected items' corners, clockwise from their top left.
+    pub(super) outlines: Vec<[Point<Pixels>; 4]>,
+    /// Each rotation knob's stem, from its edge to the knob's centre.
+    pub(super) stems: Vec<[Point<Pixels>; 2]>,
+    /// The rotation knobs.
+    pub(super) knobs: Vec<Bounds<Pixels>>,
+    /// The resize handles.
+    pub(super) handles: Vec<Bounds<Pixels>>,
+    /// Where a cursor is asked for: each handle's and each knob's reach,
+    /// in the order asked, so that a later one wins where two overlap.
+    pub(super) cursors: Vec<(Hitbox, CursorStyle)>,
+    /// The cursor asked for over the whole window while a drag goes on.
+    pub(super) dragging: Option<CursorStyle>,
 }
 
 /// The overlay element, filling the well inside its border.
 pub(super) fn element(overlay: Overlay) -> impl IntoElement {
     canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |bounds, hitbox, window, cx| overlay.paint(bounds, &hitbox, window, cx),
+        move |bounds, window, _| overlay.prepare(bounds, window),
+        |_, prepared, window, _| prepared.paint(window),
     )
     .absolute()
     .top_0()
@@ -147,25 +173,44 @@ impl View {
     }
 }
 
+/// A square of `side` screen pixels centred on `center`.
+fn square(center: Point<Pixels>, side: f32) -> Bounds<Pixels> {
+    let half = px(side / 2.0);
+    Bounds::new(
+        point(center.x - half, center.y - half),
+        size(px(side), px(side)),
+    )
+}
+
+/// The overlay after its layout: its hitbox, and what it paints.
+pub(super) struct Prepared {
+    overlay: Overlay,
+    hitbox: Hitbox,
+    view: Option<View>,
+    painted: Painted,
+}
+
 impl Overlay {
-    fn paint(self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, _: &mut App) {
-        let Some(view) = View::new(bounds, self.canvas) else {
-            return;
-        };
-        self.screen.set(Some(view));
+    /// What the overlay paints through `view`, and the reach of each
+    /// handle and knob with the cursor it shows. A knob comes after the
+    /// handles, so that it wins where they overlap, as it does for a
+    /// press; a later outline's handles win over an earlier one's.
+    #[allow(clippy::cast_possible_truncation)] // a reach of a few pixels fits in f32
+    fn plan(&self, view: View) -> (Painted, Vec<(Bounds<Pixels>, CursorStyle)>) {
         let (width, height) = (f64::from(self.canvas.width), f64::from(self.canvas.height));
+        let mut painted = Painted {
+            dragging: self.dragging,
+            ..Painted::default()
+        };
         for area in &self.safe_areas {
-            let corners = [
-                PointF::new(area.x, area.y),
-                PointF::new(area.x + area.width, area.y),
-                PointF::new(area.x + area.width, area.y + area.height),
-                PointF::new(area.x, area.y + area.height),
-            ];
-            stroke(
-                window,
-                &corners.map(|corner| view.screen(corner)),
-                true,
-                self.safe,
+            painted.safe_areas.push(
+                [
+                    PointF::new(area.x, area.y),
+                    PointF::new(area.x + area.width, area.y),
+                    PointF::new(area.x + area.width, area.y + area.height),
+                    PointF::new(area.x, area.y + area.height),
+                ]
+                .map(|corner| view.screen(corner)),
             );
         }
         for guide in &self.guides {
@@ -173,80 +218,110 @@ impl Overlay {
                 Guide::Vertical(x) => (PointF::new(x, 0.0), PointF::new(x, height)),
                 Guide::Horizontal(y) => (PointF::new(0.0, y), PointF::new(width, y)),
             };
-            stroke(
-                window,
-                &[view.screen(from), view.screen(to)],
-                false,
-                self.guide,
-            );
+            painted.guides.push([view.screen(from), view.screen(to)]);
         }
+        let reach = (2.0 * HANDLE_REACH) as f32;
+        let mut handle_reach = Vec::new();
+        let mut knob_reach = Vec::new();
         for outline in &self.outlines {
-            stroke(
-                window,
-                &outline.corners.map(|corner| view.screen(corner)),
-                true,
-                self.line,
-            );
+            painted
+                .outlines
+                .push(outline.corners.map(|corner| view.screen(corner)));
             if let Some((edge, at)) = outline.knob(view.scale, self.canvas) {
-                stroke(
-                    window,
-                    &[view.screen(edge), view.screen(at)],
-                    false,
-                    self.line,
-                );
                 let center = view.screen(at);
-                let half = px(KNOB_SIDE / 2.0);
-                window.paint_quad(quad(
-                    Bounds::new(
-                        point(center.x - half, center.y - half),
-                        size(px(KNOB_SIDE), px(KNOB_SIDE)),
-                    ),
-                    half,
-                    white(),
-                    px(1.0),
-                    self.line,
-                    BorderStyle::Solid,
-                ));
+                painted.stems.push([view.screen(edge), center]);
+                painted.knobs.push(square(center, KNOB_SIDE));
+                knob_reach.push((square(center, reach), ROTATE_CURSOR));
             }
-            for (at, _) in &outline.handles {
+            for (at, cursor) in &outline.handles {
                 let center = view.screen(*at);
-                let half = px(HANDLE_SIDE / 2.0);
-                window.paint_quad(quad(
-                    Bounds::new(
-                        point(center.x - half, center.y - half),
-                        size(px(HANDLE_SIDE), px(HANDLE_SIDE)),
-                    ),
-                    px(1.5),
-                    white(),
-                    px(1.0),
-                    self.line,
-                    BorderStyle::Solid,
-                ));
+                painted.handles.push(square(center, HANDLE_SIDE));
+                handle_reach.push((square(center, reach), *cursor));
             }
         }
-        if let Some(cursor) = self.dragging {
+        handle_reach.extend(knob_reach);
+        (painted, handle_reach)
+    }
+
+    /// Lay the overlay out in `bounds`: its hitbox, then one for the
+    /// reach of each handle and knob, which GPUI matches against the
+    /// pointer at every move, so the cursor follows it between paints.
+    fn prepare(self, bounds: Bounds<Pixels>, window: &mut Window) -> Prepared {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let view = View::new(bounds, self.canvas);
+        let painted = view.map_or_else(Painted::default, |view| {
+            let (mut painted, reach) = self.plan(view);
+            painted.cursors = reach
+                .into_iter()
+                .map(|(bounds, cursor)| {
+                    (window.insert_hitbox(bounds, HitboxBehavior::Normal), cursor)
+                })
+                .collect();
+            painted
+        });
+        Prepared {
+            overlay: self,
+            hitbox,
+            view,
+            painted,
+        }
+    }
+}
+
+impl Prepared {
+    fn paint(self, window: &mut Window) {
+        let Self {
+            overlay,
+            hitbox,
+            view,
+            painted,
+        } = self;
+        let Some(view) = view else {
+            return;
+        };
+        overlay.screen.set(Some(view));
+        for corners in &painted.safe_areas {
+            stroke(window, corners, true, overlay.safe);
+        }
+        for line in &painted.guides {
+            stroke(window, line, false, overlay.guide);
+        }
+        for corners in &painted.outlines {
+            stroke(window, corners, true, overlay.line);
+        }
+        for stem in &painted.stems {
+            stroke(window, stem, false, overlay.line);
+        }
+        for knob in &painted.knobs {
+            window.paint_quad(quad(
+                *knob,
+                px(KNOB_SIDE / 2.0),
+                white(),
+                px(1.0),
+                overlay.line,
+                BorderStyle::Solid,
+            ));
+        }
+        for handle in &painted.handles {
+            window.paint_quad(quad(
+                *handle,
+                px(1.5),
+                white(),
+                px(1.0),
+                overlay.line,
+                BorderStyle::Solid,
+            ));
+        }
+        if let Some(cursor) = painted.dragging {
             window.set_window_cursor_style(cursor);
-        } else if hitbox.is_hovered(window) {
-            let mouse = view.canvas(window.mouse_position());
-            let reach = HANDLE_REACH / view.scale;
-            let near = |at: &PointF| (at.x - mouse.x).hypot(at.y - mouse.y) <= reach;
-            let on_knob = self
-                .outlines
-                .iter()
-                .filter_map(|outline| outline.knob(view.scale, self.canvas))
-                .any(|(_, at)| near(&at));
-            let over = self
-                .outlines
-                .iter()
-                .rev()
-                .flat_map(|outline| outline.handles.iter())
-                .find(|(at, _)| near(at))
-                .map(|(_, cursor)| *cursor);
-            if let Some(cursor) = on_knob.then_some(ROTATE_CURSOR).or(over) {
-                window.set_cursor_style(cursor, hitbox);
+        } else {
+            for (reach, cursor) in &painted.cursors {
+                window.set_cursor_style(*cursor, reach);
             }
         }
-        listen(&self.stage, view, hitbox.clone(), window);
+        listen(&overlay.stage, view, hitbox, window);
+        #[cfg(test)]
+        overlay.painted.replace(Some(painted));
     }
 }
 

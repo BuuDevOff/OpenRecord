@@ -37,6 +37,8 @@ mod keys;
 mod latency;
 mod overlay;
 #[cfg(test)]
+mod overlay_tests;
+#[cfg(test)]
 mod quality_tests;
 
 use std::cell::Cell;
@@ -134,6 +136,9 @@ pub struct PreviewStage {
     latency: Option<DragLatency>,
     /// Where the overlay last drew the PC canvas on screen.
     screen: Rc<Cell<Option<View>>>,
+    /// What the overlay painted last, for the tests.
+    #[cfg(test)]
+    painted: Rc<std::cell::RefCell<Option<overlay::Painted>>>,
     /// Redraws when the scenes change.
     _watch: Task<()>,
 }
@@ -246,6 +251,8 @@ impl PreviewStage {
             nudge: None,
             latency: None,
             screen: Rc::default(),
+            #[cfg(test)]
+            painted: Rc::default(),
             _watch: watch,
         }
     }
@@ -913,6 +920,8 @@ impl PreviewStage {
             line: palette.shared.accent,
             guide: palette.shared.accent_hover,
             safe: palette.text_muted,
+            #[cfg(test)]
+            painted: Rc::clone(&self.painted),
         }
     }
 
