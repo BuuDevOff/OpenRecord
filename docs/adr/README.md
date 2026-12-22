@@ -182,6 +182,7 @@ supersede an earlier one; we never edit history.
 | [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
 | [0239](0239-alerts-alert-widget-and-widget-editors.md) | Alerts, the alert widget, and the editors of the chat and alert widgets | proposed |
 | [0241](0241-recycle-bin-refuses-a-delete-for-good.md) | The recycle bin refuses any delete for good | proposed |
+| [0242](0242-delay-ring-io-on-windows-and-its-folder.md) | Delay ring I/O on Windows, chosen by benchmark, and the ring's folder | proposed |
 | [0243](0243-sources-kept-live-past-instant-delay.md) | Sources kept live past Instant Delay | proposed |
 | [0244](0244-smart-flashback-and-smart-skip-selection.md) | Smart Flashback and Smart Skip chosen from the keyframe index | proposed |
 | [0245](0245-output-encoder-settings-and-rav1e-constant-bitrate.md) | Output encoder settings per backend, and a constant bitrate on rav1e | proposed |
