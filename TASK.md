@@ -506,6 +506,7 @@ _V1 is Windows first (owner decision, 2026-12-22). These items keep their number
 - [ ] 4.4 Cameras and capture cards on Linux (V4L2) and macOS (AVFoundation).
 - [ ] 4.5c Region cropping of a display or window on Linux and macOS.
 - [ ] 4.6b.2 Linux DMA-BUF and macOS IOSurface/Metal.
+- [ ] 6.2c Audio devices and per-application audio on Linux (PipeWire or PulseAudio) and macOS (CoreAudio).
 - [ ] 7.9e Linux v4l2loopback backend: the code exists, compiled on CI only, never run against a device.
 - [ ] 7.9f macOS virtual camera (Camera Extension; needs an app bundle, entitlements and signing).
 - [ ] 11.2c The glass, reduce transparency and high contrast on Linux (X11 and Wayland) and macOS.
