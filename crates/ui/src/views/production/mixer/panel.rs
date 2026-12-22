@@ -212,8 +212,13 @@ impl MixerPanel {
         }
     }
 
-    /// A new gesture's number.
+    /// A new gesture's number, from the routing, so that no other view's
+    /// gesture ever has it (ADR-0186).
     pub(super) fn next_gesture(&mut self) -> EditGesture {
+        if let Some(routing) = &self.routing {
+            return routing.new_gesture();
+        }
+        // Nothing is sent without a routing.
         self.gestures += 1;
         EditGesture(self.gestures)
     }
