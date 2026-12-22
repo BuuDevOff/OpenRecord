@@ -191,6 +191,29 @@ impl Rig {
         });
     }
 
+    /// Feed `count` frames a tenth of a second at a time to a channel one
+    /// second behind, each step once the store has the frames of the step,
+    /// stamped with the clock before it, and once the channel has those a
+    /// second old, up to frame `end` where the output stops. In a burst a
+    /// lane starved of CPU by a loaded machine would be congested and drop
+    /// frames, as it should.
+    fn feed_behind(&self, count: i64, end: i64) {
+        let stored = || {
+            let store = self.delay.hook().status().store;
+            store.expect("the store is awake").packets
+        };
+        for _ in 0..count / 3 {
+            let before = stored();
+            assert_eq!(self.launcher.capture.feed(3), 3);
+            wait_until("the frames in the store", || stored() >= before + 3);
+            let last = self.launcher.capture.next_index() - 1;
+            self.clock.set(FrameRate::FPS_30.pts(last)).unwrap();
+            // The newest due is the last of a step stamped a second ago.
+            let due = usize::try_from((last - 31).min(end)).unwrap_or(0);
+            wait_until("the frames a second old", || self.received() >= due);
+        }
+    }
+
     fn received(&self) -> usize {
         self.transport.received(self.destination.get()).len()
     }
@@ -512,10 +535,8 @@ fn finishing_a_delayed_stream_plays_out_what_waits_then_ends_on_its_own() {
     rig.set_delay(1);
     assert_eq!(rig.live.start(), Ok(1));
     rig.wait_live();
-    for _ in 0..5 {
-        rig.feed(15);
-    }
-    rig.feed_until("a second of delay", || {
+    rig.feed_behind(75, i64::MAX);
+    wait_until("a second of delay", || {
         rig.delay.readout().state.output == OutputState::Delayed
     });
     let captured = rig.launcher.capture.next_index();
@@ -528,19 +549,14 @@ fn finishing_a_delayed_stream_plays_out_what_waits_then_ends_on_its_own() {
     // The delay is not changed any more.
     assert!(matches!(rig.command(5), Err(DelayCommandError::Refused(_))));
     // Every frame captured before the command plays, and none after.
-    for _ in 0..8 {
-        rig.feed(15);
-    }
+    rig.feed_behind(60, captured);
     wait_until("the stream to end", || {
         matches!(rig.live.status(), LiveStatus::Ready { problem: None })
     });
     assert!(!rig.outputs.is_streaming());
     assert!(!rig.delay.hook().status().active, "the store sleeps again");
     let sent = i64::try_from(rig.received()).unwrap();
-    assert!(
-        sent >= captured - 30 && sent <= captured + 1,
-        "{sent} frames sent of {captured} captured before the command"
-    );
+    assert_eq!(sent, captured, "frames sent, captured before the command");
 }
 
 #[test]
