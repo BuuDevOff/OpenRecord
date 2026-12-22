@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 17:
+//! Format, version 18:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 17,
+//!   "version": 18,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -99,10 +99,30 @@
 //!     "enabled": true,
 //!     "may_lower_recording": false,
 //!     "stream_floor_percent": 50
+//!   },
+//!   "instant_delay": {
+//!     "seconds": 90,
+//!     "unit": "minutes_seconds",
+//!     "confirm_large_drop": true,
+//!     "presets": [
+//!       { "name": "Ranked", "seconds": 120 }
+//!     ]
 //!   }
 //! }
 //! ```
 //!
+//! `instant_delay` holds the Instant Delay settings (ADR-0225): the
+//! target delay in whole seconds, 0 to 1200, the unit delays are shown
+//! in (`"seconds"` or `"minutes_seconds"`), whether a large drop in
+//! protection asks first, and the user's presets in the order they were
+//! added, each a name and whole seconds; it is `null` while the user has
+//! not changed them (no delay, in seconds, asking first, no preset). A
+//! delay above 1200, negative or with a fraction, an unknown unit, more
+//! than 16 presets, a preset name that is empty, longer than 32
+//! characters, with spaces around it or a control character, or a name
+//! twice ignoring case (`DelayPreferences::is_valid`) make the file
+//! corrupt. Version 17 is the same without it, which then reads as
+//! `null`.
 //! `adaptive_policy` is the opt-in adaptive resource policy (ADR-0220):
 //! whether it acts, whether it may lower a recording that shares the
 //! stream's encoder, and the lowest share of the stream's bitrate it may
@@ -148,7 +168,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 17. Every field is read
+//! versions are read and rewritten as version 18. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -193,9 +213,9 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
-    AppearancePreferences, AppearanceTheme, AudioRoutingMode, BackdropMaterial, DiskSpaceLimits,
-    DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
-    ReplayPreferences, WindowPlacement,
+    AppearancePreferences, AppearanceTheme, AudioRoutingMode, BackdropMaterial, DelayPreferences,
+    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice,
+    PreferencesStore, PreviewDetail, ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -205,6 +225,7 @@ use openrecord_application::services::remux::AutoRemux;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
 use openrecord_domain::ids::{AudioTrackId, CanvasId};
 use openrecord_domain::naming::FileNameTemplate;
+use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 use openrecord_media_core::{
     ColorPrimaries, ColorRange, ColorSpace, FrameRate, MatrixCoefficients, TransferFunction,
 };
@@ -217,7 +238,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 17;
+const VERSION: u64 = 18;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -298,6 +319,7 @@ struct Saved {
     recording_selection: Option<RecordingSelection>,
     window: Option<WindowPlacement>,
     adaptive: Option<AdaptivePolicyPreferences>,
+    delay: Option<DelayPreferences>,
 }
 
 impl Default for Saved {
@@ -320,6 +342,7 @@ impl Default for Saved {
             recording_selection: None,
             window: None,
             adaptive: None,
+            delay: None,
         }
     }
 }
@@ -703,6 +726,24 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn delay_preferences(&self) -> Result<Option<DelayPreferences>, ApplicationError> {
+        Ok(self.lock().delay.clone())
+    }
+
+    fn save_delay_preferences(&self, settings: &DelayPreferences) -> Result<(), ApplicationError> {
+        if !settings.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the Instant Delay presets are not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            delay: Some(settings.clone()),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -730,8 +771,8 @@ struct Envelope {
 /// `replay_buffer` or `auto_remux`, versions 1 to 11 no `display`,
 /// versions 1 to 12 no `hotkeys`, versions 1 to 13 no
 /// `file_splitting`, versions 1 to 14 no `recording_selection`,
-/// versions 1 to 15 no `window` and versions 1 to 16 no
-/// `adaptive_policy`.
+/// versions 1 to 15 no `window`, versions 1 to 16 no
+/// `adaptive_policy` and versions 1 to 17 no `instant_delay`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -786,6 +827,25 @@ struct File {
     /// Missing before version 17: off.
     #[serde(default)]
     adaptive_policy: Option<StoredAdaptive>,
+    /// Missing before version 18: the defaults.
+    #[serde(default)]
+    instant_delay: Option<StoredDelay>,
+}
+
+/// The Instant Delay settings (ADR-0225).
+#[derive(Serialize, Deserialize)]
+struct StoredDelay {
+    seconds: u32,
+    unit: String,
+    confirm_large_drop: bool,
+    presets: Vec<StoredDelayPreset>,
+}
+
+/// One user preset of the Instant Delay.
+#[derive(Serialize, Deserialize)]
+struct StoredDelayPreset {
+    name: String,
+    seconds: u32,
 }
 
 /// The adaptive resource policy (ADR-0220).
@@ -1016,6 +1076,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     }
     Ok(Saved {
         adaptive: decode_adaptive(file.adaptive_policy.as_ref())?,
+        delay: file.instant_delay.as_ref().map(decode_delay).transpose()?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1195,6 +1256,65 @@ fn decode_hotkeys(stored: &BTreeMap<String, String>) -> Result<HotkeyOverrides, 
     }
 }
 
+/// The stored names of the delay units.
+const DELAY_UNITS: [(DelayUnit, &str); 2] = [
+    (DelayUnit::Seconds, "seconds"),
+    (DelayUnit::MinutesSeconds, "minutes_seconds"),
+];
+
+/// The Instant Delay settings kept (ADR-0225): every delay within 0 to
+/// 1200 s and presets that make a valid list.
+fn decode_delay(stored: &StoredDelay) -> Result<DelayPreferences, DecodeError> {
+    let delay = |seconds| StreamDelay::from_seconds(seconds).map_err(|_| DecodeError::Corrupt);
+    let presets = stored
+        .presets
+        .iter()
+        .map(|preset| {
+            Ok(UserDelayPreset {
+                name: preset.name.clone(),
+                delay: delay(preset.seconds)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DecodeError>>()?;
+    let settings = DelayPreferences {
+        target: delay(stored.seconds)?,
+        unit: value_of(&DELAY_UNITS, &stored.unit)?,
+        confirm_large_drop: stored.confirm_large_drop,
+        presets,
+    };
+    if settings.is_valid() {
+        Ok(settings)
+    } else {
+        Err(DecodeError::Corrupt)
+    }
+}
+
+/// The adaptive policy as the file keeps it (ADR-0220).
+fn encode_adaptive(policy: AdaptivePolicyPreferences) -> StoredAdaptive {
+    StoredAdaptive {
+        enabled: policy.enabled,
+        may_lower_recording: policy.may_lower_recording,
+        stream_floor_percent: policy.stream_floor_percent,
+    }
+}
+
+/// The Instant Delay settings as the file keeps them (ADR-0225).
+fn encode_delay(settings: &DelayPreferences) -> StoredDelay {
+    StoredDelay {
+        seconds: settings.target.seconds(),
+        unit: name_of(&DELAY_UNITS, settings.unit).to_owned(),
+        confirm_large_drop: settings.confirm_large_drop,
+        presets: settings
+            .presets
+            .iter()
+            .map(|preset| StoredDelayPreset {
+                name: preset.name.clone(),
+                seconds: preset.delay.seconds(),
+            })
+            .collect(),
+    }
+}
+
 /// The adaptive policy kept, if any (ADR-0220).
 fn decode_adaptive(
     stored: Option<&StoredAdaptive>,
@@ -1336,11 +1456,8 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             maximized: window.maximized,
             display: window.display.clone(),
         }),
-        adaptive_policy: saved.adaptive.map(|policy| StoredAdaptive {
-            enabled: policy.enabled,
-            may_lower_recording: policy.may_lower_recording,
-            stream_floor_percent: policy.stream_floor_percent,
-        }),
+        adaptive_policy: saved.adaptive.map(encode_adaptive),
+        instant_delay: saved.delay.as_ref().map(encode_delay),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1396,7 +1513,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 17";
+    const CURRENT_VERSION: &str = "\"version\": 18";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -2908,5 +3025,125 @@ mod tests {
             assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
             assert_eq!(opened.store.adaptive_policy().unwrap(), None, "{field}");
         }
+    }
+
+    #[test]
+    fn a_version_17_file_reads_without_a_delay_and_keeps_the_rest() {
+        let dir = TempDir::new("prefs-v17");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":17,"check_for_updates":false,"adaptive_policy":{"enabled":true,"may_lower_recording":false,"stream_floor_percent":60}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.delay_preferences().unwrap(), None);
+        let mut chosen = DelayPreferences {
+            target: StreamDelay::from_seconds(90).unwrap(),
+            unit: DelayUnit::MinutesSeconds,
+            confirm_large_drop: false,
+            presets: Vec::new(),
+        };
+        chosen.add_preset("Ranked", StreamDelay::MAX).unwrap();
+        chosen.add_preset("Off air", StreamDelay::OFF).unwrap();
+        store.save_delay_preferences(&chosen).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.delay_preferences().unwrap(), Some(chosen));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store
+                .adaptive_policy()
+                .unwrap()
+                .map(|policy| policy.stream_floor_percent),
+            Some(60)
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"unit\": \"minutes_seconds\""), "{text}");
+        assert!(text.contains("\"seconds\": 1200"), "{text}");
+    }
+
+    #[test]
+    fn delay_settings_that_are_not_valid_are_refused_and_change_nothing() {
+        let dir = TempDir::new("prefs-delay-refused");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        let mut chosen = DelayPreferences::default();
+        chosen.add_preset("Ranked", StreamDelay::MAX).unwrap();
+        store.save_delay_preferences(&chosen).unwrap();
+        let before = fs::read(&path).unwrap();
+        let mut twice = chosen.clone();
+        twice.presets.push(UserDelayPreset {
+            name: "RANKED".to_owned(),
+            delay: StreamDelay::OFF,
+        });
+        assert!(store.save_delay_preferences(&twice).is_err());
+        assert_eq!(store.delay_preferences().unwrap(), Some(chosen));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn delay_settings_out_of_bounds_make_the_file_corrupt() {
+        let preset =
+            |name: &str, seconds: &str| format!(r#"{{"name":{name},"seconds":{seconds}}}"#);
+        let delay = |seconds: &str, unit: &str, presets: &[String]| {
+            format!(
+                r#""instant_delay":{{"seconds":{seconds},"unit":{unit},"confirm_large_drop":true,"presets":[{}]}}"#,
+                presets.join(",")
+            )
+        };
+        let many: Vec<String> = (0..17).map(|n| preset(&format!("\"P{n}\""), "1")).collect();
+        let cases = [
+            delay("1201", r#""seconds""#, &[]),
+            delay("-1", r#""seconds""#, &[]),
+            delay("1.5", r#""seconds""#, &[]),
+            delay("4294967296", r#""seconds""#, &[]),
+            delay("90", r#""mm_ss""#, &[]),
+            delay("90", r#""seconds""#, &[preset(r#""Ranked""#, "1201")]),
+            delay("90", r#""seconds""#, &[preset(r#""""#, "30")]),
+            delay("90", r#""seconds""#, &[preset(r#"" Ranked""#, "30")]),
+            delay("90", r#""seconds""#, &[preset(r#""a\nb""#, "30")]),
+            delay(
+                "90",
+                r#""seconds""#,
+                &[preset(&format!("\"{}\"", "x".repeat(33)), "30")],
+            ),
+            delay(
+                "90",
+                r#""seconds""#,
+                &[preset(r#""Ranked""#, "30"), preset(r#""ranked""#, "60")],
+            ),
+            delay("90", r#""seconds""#, &many),
+            r#""instant_delay":{"seconds":90,"unit":"seconds","presets":[]}"#.to_owned(),
+            r#""instant_delay":90"#.to_owned(),
+        ];
+        for (n, field) in cases.iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-delay-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(r#"{{"format":"openrecord.preferences","version":18,{field}}}"#);
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
+            assert_eq!(opened.store.delay_preferences().unwrap(), None, "{field}");
+        }
+        // The bounds themselves are kept.
+        let dir = TempDir::new("prefs-delay-bounds");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let longest = format!("\"{}\"", "é".repeat(32));
+        let field = delay(
+            "1200",
+            r#""seconds""#,
+            &[preset(&longest, "0"), preset(r#""Max""#, "1200")],
+        );
+        fs::write(
+            &path,
+            format!(r#"{{"format":"openrecord.preferences","version":18,{field}}}"#),
+        )
+        .unwrap();
+        let settings = open(&path).delay_preferences().unwrap().expect("kept");
+        assert_eq!(settings.target, StreamDelay::MAX);
+        assert_eq!(settings.presets.len(), 2);
     }
 }
