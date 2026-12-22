@@ -33,6 +33,11 @@
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
 //!   ask for it (ADR-0122).
+//! - Build the outputs beside a recording for the Production tab
+//!   (ADR-0121, ADR-0122, [`media`]): the replay save, screenshots of the
+//!   program preview, and the recordings library with its conversion to
+//!   classic MP4 and its delete. They reach the tab once `UiServices`
+//!   has its `media` field.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -54,6 +59,7 @@
 // lines then go nowhere; a debug build keeps the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod media;
 mod preview;
 mod recording;
 mod recovery;

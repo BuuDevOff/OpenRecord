@@ -1,0 +1,293 @@
+//! The outputs beside a recording, over in-memory preferences and real
+//! files in a scratch folder.
+
+use std::path::Path;
+
+use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
+use openrecord_application::ports::recorder::LocalTime;
+use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::remux::RemuxFailure;
+use openrecord_storage::FsFolderCheck;
+
+use super::*;
+
+const NOW: LocalTime = LocalTime {
+    year: 2026,
+    month: 12,
+    day: 22,
+    hour: 14,
+    minute: 3,
+    second: 5,
+};
+
+fn now() -> LocalTime {
+    NOW
+}
+
+/// A folder under the system's temporary directory, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("openrecord-media-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        Self(path)
+    }
+
+    /// The names in the folder, sorted.
+    fn names(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(&self.0) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn preferences() -> Arc<InMemoryPreferencesStore> {
+    Arc::new(InMemoryPreferencesStore::default())
+}
+
+/// The recordings folder of the app over `preferences`, defaulting to
+/// `default`, at a fixed time.
+fn folder(
+    preferences: &Arc<InMemoryPreferencesStore>,
+    default: &Path,
+) -> Arc<RecordingsFolderService> {
+    Arc::new(RecordingsFolderService::new(
+        Arc::clone(preferences) as _,
+        Arc::new(FsFolderCheck),
+        Some(default.to_path_buf()),
+        now,
+    ))
+}
+
+#[test]
+fn the_outputs_keep_the_critical_level_of_the_disk_space_settings_free() {
+    let preferences = preferences();
+    assert_eq!(
+        headroom(preferences.as_ref()),
+        DiskSpaceLimits::DEFAULT.thresholds().critical_floor
+    );
+    let limits = DiskSpaceLimits {
+        warn_below_gib: 8,
+        stop_below_gib: 2,
+    };
+    preferences.save_disk_space_limits(Some(limits)).unwrap();
+    assert_eq!(headroom(preferences.as_ref()), 2 * 1024 * 1024 * 1024);
+}
+
+/// A preview with one 4 × 2 frame.
+struct OneFrame;
+
+impl ProgramPreview for OneFrame {
+    fn status(&self) -> PreviewStatus {
+        PreviewStatus::Stopped
+    }
+    fn start(&self, _: u32, _: u32) {}
+    fn stop(&self) {}
+    fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        Some(Arc::new(PreviewFrame {
+            width: 4,
+            height: 2,
+            bgra: vec![0x40; 4 * 2 * 4].into(),
+            sequence: 7,
+        }))
+    }
+}
+
+#[test]
+fn a_screenshot_lands_in_the_recordings_folder_as_png() {
+    let scratch = Scratch::new("screenshot");
+    let preferences = preferences();
+    let shots = screenshots(Arc::new(OneFrame), folder(&preferences, &scratch.0), 0);
+    let shot = shots.take().expect("saved");
+    assert_eq!(shot.path.parent(), Some(scratch.0.as_path()));
+    assert_eq!(scratch.names(), ["Screenshot 2026-12-22 14-03-05.png"]);
+    let bytes = std::fs::read(&shot.path).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(shot.bytes, bytes.len() as u64);
+}
+
+#[test]
+fn a_screenshot_is_refused_when_it_would_eat_into_the_headroom() {
+    let scratch = Scratch::new("screenshot-full");
+    let preferences = preferences();
+    let shots = screenshots(
+        Arc::new(OneFrame),
+        folder(&preferences, &scratch.0),
+        u64::MAX / 2,
+    );
+    assert!(shots.take().is_err());
+    assert!(scratch.names().is_empty(), "{:?}", scratch.names());
+}
+
+#[test]
+fn the_library_lists_the_recordings_folder_without_writing() {
+    let scratch = Scratch::new("library");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    std::fs::write(scratch.0.join("notes.txt"), b"not a recording").unwrap();
+    let listed = library().list(&scratch.0, &[]).expect("listed");
+    assert_eq!(listed.folder, scratch.0);
+    assert!(listed.entries.is_empty(), "{:?}", listed.entries);
+    assert_eq!(scratch.names(), ["notes.txt"]);
+}
+
+#[test]
+fn a_remux_targets_classic_mp4_and_refuses_what_is_no_recording() {
+    let scratch = Scratch::new("remux");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let source = scratch.0.join("clip.mp4");
+    std::fs::write(&source, b"not an MP4 at all").unwrap();
+    let service = remux(0);
+    assert_eq!(service.targets(), [Container::Mp4]);
+    let (_keep, cancel) = cancellation_pair();
+    assert!(matches!(
+        service.remux(&source, Container::Mp4, &cancel),
+        Err(RemuxFailure::Remux(_))
+    ));
+    assert_eq!(
+        service.remux(&source, Container::Mkv, &cancel),
+        Err(RemuxFailure::Remux(RemuxError::TargetUnsupported))
+    );
+    assert_eq!(scratch.names(), ["clip.mp4"], "nothing written");
+}
+
+#[test]
+fn the_replay_control_answers_what_its_save_gives() {
+    let refused = ReplayControl::new(|| Err("The replay buffer is off.".to_owned()));
+    assert_eq!(
+        (&refused as &dyn ReplaySaver).save(),
+        Err("The replay buffer is off.".to_owned())
+    );
+    let file = PathBuf::from("Replay.mp4");
+    let written = ReplayControl::new(move || Ok(file.clone()));
+    assert_eq!(
+        (&written as &dyn ReplaySaver).save(),
+        Ok(PathBuf::from("Replay.mp4"))
+    );
+}
+
+/// The files a fixed list says are being written.
+struct Writing(Vec<PathBuf>);
+
+impl ActiveOutputs for Writing {
+    fn in_progress(&self) -> openrecord_application::ports::startup_recovery::OutputsInProgress {
+        openrecord_application::ports::startup_recovery::OutputsInProgress {
+            generation: 1,
+            files: self.0.clone(),
+        }
+    }
+}
+
+#[test]
+fn a_deleted_recording_takes_its_journal_and_marker_and_nothing_else() {
+    let scratch = Scratch::new("delete");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    for name in [
+        "clip.mp4",
+        "clip.mp4.orjournal",
+        "clip.mp4.ordismissed",
+        "clip.recovered.mp4",
+        "other.mp4",
+        "other.mp4.orjournal",
+    ] {
+        std::fs::write(scratch.0.join(name), name.as_bytes()).unwrap();
+    }
+    let deleter = RecordingDeleter::new(Arc::new(Writing(Vec::new())));
+    deleter
+        .delete(&scratch.0.join("clip.mp4"))
+        .expect("deleted");
+    assert_eq!(
+        scratch.names(),
+        ["clip.recovered.mp4", "other.mp4", "other.mp4.orjournal"]
+    );
+    // Gone already: nothing to do, nothing else touched.
+    deleter.delete(&scratch.0.join("clip.mp4")).expect("gone");
+    assert_eq!(scratch.names().len(), 3);
+}
+
+#[test]
+fn a_recording_being_written_is_never_deleted() {
+    let scratch = Scratch::new("delete-busy");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let busy = scratch.0.join("live.mp4");
+    std::fs::write(&busy, b"recording").unwrap();
+    std::fs::write(scratch.0.join("live.mp4.orjournal"), b"journal").unwrap();
+    let deleter = RecordingDeleter::new(Arc::new(Writing(vec![busy.clone()])));
+    assert_eq!(deleter.delete(&busy), Err(STILL_RECORDING.to_owned()));
+    assert_eq!(scratch.names(), ["live.mp4", "live.mp4.orjournal"]);
+}
+
+/// The program of this system, built without probing anything.
+fn test_program() -> crate::recording::Program {
+    use crate::sound::{AppAudio, AudioEncoders, NoSound};
+    let clock: Arc<dyn openrecord_media_core::MediaClock> =
+        Arc::new(openrecord_media_core::SystemMediaClock::new());
+    let sound = Arc::new(AppAudio::unavailable(
+        NoSound::NoDevices,
+        AudioEncoders::platform(),
+    ));
+    crate::recording::program(
+        clock,
+        sound,
+        Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
+        Arc::new(openrecord_capture::ImageFileLoader::new()),
+    )
+}
+
+#[test]
+fn the_production_tab_gets_every_output_beside_a_recording() {
+    let scratch = Scratch::new("services");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let ui = UiServices::in_memory();
+    let preferences = ui.preferences.clone();
+    let folder = Arc::new(RecordingsFolderService::new(
+        preferences,
+        Arc::new(FsFolderCheck),
+        Some(scratch.0.clone()),
+        now,
+    ));
+    let outputs = Arc::new(crate::recovery::OutputsInUse::default());
+    let program = test_program();
+    let media = services(&ui, &folder, &outputs, &program);
+
+    // Nothing recorded or streamed yet: the replay holds nothing.
+    let replay = media.replay.expect("a replay save");
+    let refused = replay.save().expect_err("nothing to save");
+    assert!(refused.contains("nothing"), "{refused}");
+    // The in-memory preview draws nothing.
+    let shot = media.screenshot.expect("a screenshot").take();
+    assert!(
+        matches!(
+            shot,
+            Err(openrecord_application::services::screenshot::ScreenshotError::NoFrame)
+        ),
+        "{shot:?}"
+    );
+    let in_progress = media.in_progress.expect("the files being written");
+    assert_eq!(in_progress.in_progress().files.len(), 0);
+    let listed = media
+        .library
+        .expect("a library")
+        .list(&scratch.0, &in_progress.in_progress().files)
+        .expect("listed");
+    assert_eq!(listed.entries.len(), 0);
+    assert_eq!(media.remux.expect("a remux").targets(), [Container::Mp4]);
+    assert!(media.files.is_some());
+    assert!(scratch.names().is_empty(), "nothing written");
+}
