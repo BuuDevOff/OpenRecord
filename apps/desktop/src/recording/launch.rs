@@ -571,6 +571,8 @@ impl LaunchedRecording for LiveRecording {
             STOP_FAILED.to_owned()
         })?;
         log_counts(video, &report);
+        // This pipeline of its own, for the Stats panel (ADR-0267).
+        crate::stats::media_metrics().observe_recording(&report);
         #[cfg(test)]
         if let (Some(reports), Some(audio)) = (audio_reports, &report.audio) {
             let _ = reports.send(audio.clone());
