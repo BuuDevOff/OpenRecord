@@ -49,6 +49,7 @@ use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
 
 use crate::media::MediaServices;
+use crate::native::NotificationInbox;
 
 /// Where a port keeps what it is given, as the composition root wired it.
 /// The pages say it to the user, so it must match the adapters.
@@ -399,6 +400,10 @@ pub struct UiServices {
     /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
     /// controls disabled with the reason.
     pub media: MediaServices,
+    /// Where code off the UI thread posts notifications for the window's
+    /// toasts and notification centre, such as the automatic remux's
+    /// result (ADR-0206). `None`: only the views post.
+    pub notifications: Option<Arc<NotificationInbox>>,
 }
 
 impl UiServices {
@@ -457,6 +462,7 @@ impl UiServices {
             audio: AudioServices::unavailable("Audio is not available in this build."),
             audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
+            notifications: None,
         }
     }
 

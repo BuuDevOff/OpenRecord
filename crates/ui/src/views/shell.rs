@@ -204,7 +204,12 @@ impl Shell {
         // Before the Settings view, whose Updates page reads it.
         let update = cx.new(UpdateView::new);
         cx.set_global(UpdateHandle(update.clone()));
-        let notifications = cx.new(|cx| Notifications::new(None, cx));
+        // What code off the UI thread posts, as the composition root wired
+        // it (ADR-0206).
+        let inbox = cx
+            .try_global::<UiServices>()
+            .and_then(|services| services.notifications.clone());
+        let notifications = cx.new(|cx| Notifications::new(inbox, cx));
         let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
         Self {
