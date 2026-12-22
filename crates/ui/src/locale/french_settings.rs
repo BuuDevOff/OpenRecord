@@ -146,7 +146,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyScenesSaved,
-        "Les scènes sont enregistrées dans scenes.json, dans votre dossier de paramètres.",
+        "Les scènes sont enregistrées dans le dossier scene-collections, dans votre dossier de paramètres.",
     ),
     (
         Key::PrivacyScenesMemory,

@@ -137,7 +137,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyScenesSaved,
-        "Scenes are saved in scenes.json in your settings folder.",
+        "Scenes are saved in the scene-collections folder, in your settings folder.",
     ),
     (
         Key::PrivacyScenesMemory,

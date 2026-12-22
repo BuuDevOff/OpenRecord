@@ -4,9 +4,8 @@ Status: `TASK.md` section 13, "Document privacy model, data retention and
 vulnerability reporting". Written on 2026-12-22 against `main`; it
 describes the code on that date. Settings > Privacy in the app says the
 same things in short; if the two ever differ, the code decides and both
-are corrected. One difference is known: the page says scenes are saved
-in `scenes.json`, while the app saves them in `scene-collections/` and
-keeps an older `scenes.json` only as it was.
+are corrected. The page used to say scenes are saved in `scenes.json`;
+since 2026-12-22 it names `scene-collections/`, where the app saves them.
 
 Related: [`threat-model.md`](threat-model.md),
 [`../../SECURITY.md`](../../SECURITY.md).
