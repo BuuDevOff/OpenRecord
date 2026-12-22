@@ -149,7 +149,7 @@ fn stop_held(run: &Mutex<Option<Box<dyn LaunchedRecording>>>) -> Result<Recorded
     let run = run.lock().unwrap_or_else(PoisonError::into_inner).take();
     run.map_or_else(
         || Err("it was stopped already".to_owned()),
-        |run| run.stop(),
+        LaunchedRecording::stop,
     )
 }
 

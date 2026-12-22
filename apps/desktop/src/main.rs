@@ -600,7 +600,7 @@ fn open_audio_routing(path: &Path) -> Option<Arc<AudioRoutingService>> {
 /// stops, waiting up to `wait` for a start or stop in flight; then the
 /// audio engine and every device stream (ADR-0074). Returns whether a
 /// recording was stopped and whether an engine was running.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn stop_media_on_exit(
     recorder: &dyn openrecord_application::ports::recorder::Recorder,
     audio: &sound::AppAudio,

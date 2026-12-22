@@ -2181,7 +2181,7 @@ impl ProgramOutputs {
         if outputs.recording.is_some() {
             return Err(OutputError::AlreadyRecording);
         }
-        self.restore_before_recording(&mut outputs)?;
+        Self::restore_before_recording(&mut outputs)?;
         let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {

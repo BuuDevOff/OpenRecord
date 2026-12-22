@@ -159,10 +159,7 @@ impl ProgramOutputs {
     /// [`OutputError::RateSwitch`] when the encoder did not switch back:
     /// the recording does not start rather than record at the lowered
     /// bitrate.
-    pub(super) fn restore_before_recording(
-        &self,
-        outputs: &mut Outputs,
-    ) -> Result<(), OutputError> {
+    pub(super) fn restore_before_recording(outputs: &mut Outputs) -> Result<(), OutputError> {
         let Some(lowered) = outputs.lowered else {
             return Ok(());
         };

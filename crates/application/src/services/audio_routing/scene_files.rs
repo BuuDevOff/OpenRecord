@@ -217,7 +217,7 @@ impl AudioRoutingService {
             if linked_input(draft, source).is_some() {
                 return None;
             }
-            let add = draft.add_input_command(&input_name(name), InputKind::SceneSource(source));
+            let add = draft.add_input_command(input_name(name), InputKind::SceneSource(source));
             let master = draft.master().map(|bus| bus.id);
             let command = match (&add, master) {
                 (RoutingCommand::AddInput { input, .. }, Some(master)) => {
