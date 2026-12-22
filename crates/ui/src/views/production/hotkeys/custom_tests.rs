@@ -16,10 +16,9 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, PreferencesSto
 
 use super::custom::{canonical, captured, changeable, Captured, Refusal, ShortcutTable};
 use super::keymap;
-use crate::locale::Language;
+use crate::locale::{shortcut_label, Key, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{self, CloseDrawer, ToggleChat, ToggleRecord};
-use crate::views::production::scenes::keys::shortcut_label;
 
 const RECORD: &str = "production::ToggleRecord";
 const CHAT: &str = "production::ToggleChat";
@@ -45,7 +44,7 @@ fn every_binding_of_the_tab_may_be_changed_under_its_page_name() {
     assert_eq!(rows.len(), actions::bindings().len());
     for (row, binding) in rows.iter().zip(actions::bindings()) {
         assert_eq!(row.id, binding.action().name());
-        assert!(!row.action.contains("::"), "{row:?} has no row on the page");
+        assert!(row.action.id().starts_with("settings.hotkeys."), "{row:?}");
         assert!(super::custom::parse(&row.default).is_some(), "{row:?}");
     }
     assert_eq!(ToggleRecord.name(), RECORD);
@@ -118,16 +117,16 @@ fn keys_held_by_another_shortcut_are_refused_with_its_name() {
     let table = ShortcutTable::defaults();
     assert_eq!(
         table.check(RECORD, "ctrl-shift-c"),
-        Err(Refusal::Taken("Open or close the chat"))
+        Err(Refusal::Taken(Key::HotkeysChat))
     );
     // The scenes rail's undo, in a deeper key context.
     assert_eq!(
         table.check(RECORD, "ctrl-z"),
-        Err(Refusal::Taken("Undo the last scene edit"))
+        Err(Refusal::Taken(Key::HotkeysUndo))
     );
     assert_eq!(
         table.check(RECORD, "shift-f10"),
-        Err(Refusal::Taken("Open the menu of the focused row"))
+        Err(Refusal::Taken(Key::HotkeysRowMenu))
     );
     // Its own default is always its own.
     assert_eq!(table.check(RECORD, "ctrl-shift-r"), Ok(()));
@@ -147,10 +146,7 @@ fn a_key_freed_by_one_shortcut_may_go_to_another_and_reset_says_who_holds_it() {
     let table = ShortcutTable::new(&taken);
     assert_eq!(table.keys(RECORD), Some("ctrl-shift-c"));
     assert!(table.is_changed(RECORD) && table.is_changed(CHAT));
-    assert_eq!(
-        table.without(CHAT),
-        Err(Refusal::Taken("Start recording, or stop it"))
-    );
+    assert_eq!(table.without(CHAT), Err(Refusal::Taken(Key::HotkeysRecord)));
     let back = table.without(RECORD).expect("its default is free");
     assert_eq!(back.get(RECORD), None);
     assert_eq!(back.get(CHAT), Some("ctrl-alt-c"));
@@ -273,10 +269,7 @@ fn a_binding_of_the_users_is_kept_when_the_lower_delay_default_moves_onto_it() {
     // It holds after a save and a load, and Reset says who has the keys.
     let again = ShortcutTable::new(table.overrides());
     assert_eq!(again.overrides(), table.overrides());
-    assert_eq!(
-        table.without(LOWER),
-        Err(Refusal::Taken("Open or close the chat"))
-    );
+    assert_eq!(table.without(LOWER), Err(Refusal::Taken(Key::HotkeysChat)));
 
     // Spare keys the user has given away are passed over.
     let table = ShortcutTable::new(&overrides(&[
@@ -300,11 +293,11 @@ fn every_refusal_reads_as_sentences() {
         Refusal::NeedsModifier,
         Refusal::SystemKey,
         Refusal::TextEditing,
-        Refusal::Taken("Open or close the chat"),
+        Refusal::Taken(Key::HotkeysChat),
         Refusal::Notifications,
     ] {
         for language in Language::ALL {
-            let sentence = refusal.sentence("Ctrl+Alt+R", language);
+            let sentence = refusal.sentence("ctrl-alt-r").said_in(language);
             assert!(sentence.starts_with("Ctrl+Alt+R "), "{sentence}");
             assert!(sentence.ends_with('.'), "{sentence}");
         }

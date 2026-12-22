@@ -20,7 +20,7 @@ use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
 use super::updates::NEVER_CHECKS;
 use super::{service_status, SettingsCategory};
-use crate::locale::{text, Key, Language};
+use crate::locale::{text, Key, Language, Reason};
 use crate::services::UiServices;
 
 /// The services a page may depend on that this build lacks.
@@ -91,14 +91,18 @@ pub(super) fn notice(
             _ => Some(text(Key::StatusNotWired, language).to_owned()),
         };
     }
+    let said = |reason: &Option<String>| {
+        let reason = reason.clone()?;
+        Some(Reason::from(reason).said_in(language))
+    };
     match category {
         C::General | C::Updates => lacks
             .update_check
             .then(|| text(NEVER_CHECKS, language).to_owned()),
-        C::Output => lacks.recorder.clone().or_else(|| lacks.live.clone()),
-        C::Recording => lacks.recorder.clone(),
-        C::Recovery => lacks.recovery.clone(),
-        C::Audio => lacks.audio.clone(),
+        C::Output => said(&lacks.recorder).or_else(|| said(&lacks.live)),
+        C::Recording => said(&lacks.recorder),
+        C::Recovery => said(&lacks.recovery),
+        C::Audio => said(&lacks.audio),
         C::Appearance
         | C::Accounts
         | C::Destinations

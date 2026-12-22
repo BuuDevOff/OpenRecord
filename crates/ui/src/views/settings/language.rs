@@ -203,7 +203,7 @@ mod tests {
         );
         assert_eq!(
             save.error_text(FR).as_deref(),
-            Some("Impossible d’enregistrer la langue\u{a0}: disk full.")
+            Some("Impossible d’enregistrer la langue\u{a0}: le disque est plein.")
         );
         assert_eq!(LanguageSave::default().error_text(EN), None);
     }

@@ -15,7 +15,7 @@ use super::simple::{volume_of, Control, Reach, SimpleRoutingView, SourceGroup, S
 use crate::components::{
     empty_state, focus_ring, icon, slider, toggle, IconName, OnChange, SWITCH_RADIUS,
 };
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, service_words, text, Key, Language};
 use crate::theme::{Appearance, Palette, Percent};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -36,7 +36,7 @@ impl Render for SimpleRoutingView {
         if self.routing.is_none() {
             return root.child(empty_state(
                 text(Key::SimpleUnavailable, language),
-                self.unavailable.clone(),
+                service_words(&self.unavailable),
                 &palette,
             ));
         }

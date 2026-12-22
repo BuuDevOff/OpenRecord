@@ -85,6 +85,7 @@ use openrecord_domain::audio_routing::{
 use self::jobs::{Job, Notice, Reply, Request};
 use self::prompt::Prompt;
 use super::panel::METER_PERIOD;
+use crate::locale::service_words;
 use crate::theme::Appearance;
 
 /// How near the pointer must be to a link or a port, in screen pixels.
@@ -1174,7 +1175,7 @@ impl Render for PatchbayView {
                     .bottom(px(8.0))
                     .text_xs()
                     .text_color(palette.error_text)
-                    .child(notice.clone()),
+                    .child(service_words(notice)),
             );
         }
         root

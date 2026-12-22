@@ -13,10 +13,11 @@ use gpui::{
 };
 use openrecord_application::ports::settings_archive::{
     ExportReport, ImportPreview, ImportedFile, PendingSettings, Scheduled, SettingsArchive,
-    SettingsArchiveError, SettingsFile,
+    SettingsArchiveError, SettingsFile, NOT_INCLUDED,
 };
 
 use super::*;
+use crate::locale::{choose, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::SettingsCategory;
@@ -101,9 +102,9 @@ fn every_outcome_is_a_sentence_that_names_what_happened() {
          computer's credential store."
     );
     for line in [
-        INTRO,
-        IMPORT_QUESTION,
-        RESET_QUESTION,
+        say(INTRO),
+        say(IMPORT_QUESTION),
+        say(RESET_QUESTION),
         &scheduled_line(&Scheduled::Reset(SettingsFile::ALL.to_vec())),
         &scheduled_line(&Scheduled::Import(vec![SettingsFile::Scenes])),
         &notice_text(&Notice::Cancelled),
@@ -112,6 +113,56 @@ fn every_outcome_is_a_sentence_that_names_what_happened() {
         assert!(line.starts_with(char::is_uppercase), "{line}");
         assert!(line.ends_with('.') || line.ends_with('?'), "{line}");
     }
+}
+
+#[test]
+fn the_english_of_a_refusal_is_the_port_s_and_the_french_is_not() {
+    let errors = [
+        SettingsArchiveError::Unavailable,
+        SettingsArchiveError::Unreadable,
+        SettingsArchiveError::NotArchive,
+        SettingsArchiveError::TooLarge,
+        SettingsArchiveError::NewerArchive {
+            found: 3,
+            supported: 1,
+        },
+        SettingsArchiveError::Damaged,
+        SettingsArchiveError::Empty,
+        SettingsArchiveError::NewerFile(SettingsFile::Scenes),
+        SettingsArchiveError::UnsupportedFile(SettingsFile::AudioRouting),
+        SettingsArchiveError::DamagedFile(SettingsFile::SceneCollections),
+        SettingsArchiveError::NothingToExport,
+        SettingsArchiveError::SettingsUnreadable,
+        SettingsArchiveError::InsideSettingsFolder,
+        SettingsArchiveError::Unwritable,
+    ];
+    for error in &errors {
+        assert_eq!(why(error), error.to_string());
+    }
+    for name in NOT_INCLUDED {
+        let note = secrets_note().to_lowercase();
+        assert!(note.contains(&name.to_lowercase()), "{name}");
+    }
+    let app = TestAppContext::single();
+    app.update(|cx| choose(LanguageChoice::Fixed(Language::French), cx));
+    for error in &errors {
+        assert_ne!(why(error), error.to_string());
+    }
+    let failed = Notice::Failed(
+        Action::Import,
+        SettingsArchiveError::DamagedFile(SettingsFile::SceneCollections),
+    );
+    assert_eq!(
+        notice_text(&failed),
+        "Impossible d’importer les paramètres. Une partie de cette archive est \
+         endommagée\u{a0}: collections de scènes."
+    );
+    assert_eq!(
+        preview_lines(&preview())[0],
+        "Remplacés\u{a0}: préférences et scènes\u{a0}; les fichiers actuels sont gardés en \
+         copie."
+    );
+    app.update(|cx| choose(LanguageChoice::Fixed(Language::English), cx));
 }
 
 /// A settings archive that remembers what it was asked.

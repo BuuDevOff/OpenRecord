@@ -31,9 +31,10 @@ use gpui::{Action as _, App, Context, Global, KeyBinding, SharedString, Subscrip
 use openrecord_application::ports::preferences::{HotkeyOverrides, UserDelayPreset};
 
 use super::custom::ShortcutTable;
+use crate::locale::{language, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{self, ApplyDelayPreset, Shortcut, KEY_CONTEXT};
-use crate::views::production::scenes::keys::{aria_shortcut, shortcut_label};
+use crate::views::production::scenes::keys::{aria_shortcut, shortcut_label_in};
 
 /// What the keymap holds for the tab's shortcuts.
 struct Bound {
@@ -41,8 +42,9 @@ struct Bound {
     table: ShortcutTable,
     /// The keys each action is bound to in the keymap now.
     live: HashMap<&'static str, String>,
-    /// The keys each shortcut is named by now, by its default keys.
-    shown: HashMap<String, ShownKeys>,
+    /// The keys each shortcut is named by now, by its default keys, in
+    /// each language, so that drawing a control formats nothing.
+    shown: HashMap<String, [ShownKeys; Language::ALL.len()]>,
     /// The user's delay presets, as last saved.
     presets: Vec<UserDelayPreset>,
     /// The preset shortcuts in the keymap now: keys and seconds.
@@ -59,31 +61,39 @@ pub struct ShownKeys {
 }
 
 impl ShownKeys {
-    /// `keys`, in GPUI syntax, named for the user and for screen readers.
-    fn of(keys: &str) -> Self {
+    /// `keys`, in GPUI syntax, named for the user in `language` and for
+    /// screen readers.
+    fn of(keys: &str, language: Language) -> Self {
         Self {
-            label: shortcut_label(keys).into(),
+            label: shortcut_label_in(keys, language).into(),
             aria: aria_shortcut(keys).into(),
         }
     }
 
     /// The written-out default of `shortcut`.
-    fn default_of(shortcut: Shortcut) -> Self {
+    fn default_of(shortcut: Shortcut, language: Language) -> Self {
         Self {
-            label: SharedString::new_static(shortcut.label),
+            label: match language {
+                Language::English => SharedString::new_static(shortcut.label),
+                Language::French => shortcut_label_in(shortcut.keys, language).into(),
+            },
             aria: SharedString::new_static(shortcut.aria),
         }
     }
 }
 
 /// The keys `shortcut` works with now: the user's, once a change is bound,
-/// else its default.
+/// else its default; named in the language of the moment.
 #[must_use]
 pub fn shown(cx: &App, shortcut: Shortcut) -> ShownKeys {
+    let language = language(cx);
     cx.try_global::<Bound>()
         .and_then(|bound| bound.shown.get(shortcut.keys))
-        .cloned()
-        .unwrap_or_else(|| ShownKeys::default_of(shortcut))
+        .and_then(|named| {
+            let index = Language::ALL.iter().position(|each| *each == language)?;
+            named.get(index).cloned()
+        })
+        .unwrap_or_else(|| ShownKeys::default_of(shortcut, language))
 }
 
 /// The keys that apply the delay preset at `index`, while they work.
@@ -91,7 +101,7 @@ pub fn shown(cx: &App, shortcut: Shortcut) -> ShownKeys {
 pub fn shown_preset(cx: &App, index: usize) -> Option<ShownKeys> {
     cx.try_global::<Bound>()
         .and_then(|bound| bound.table.preset_keys(index))
-        .map(ShownKeys::of)
+        .map(|keys| ShownKeys::of(keys, language(cx)))
 }
 
 /// Redraw the view of `cx` whenever the tab's shortcuts are bound anew,
@@ -249,7 +259,8 @@ fn apply(
         .iter()
         .map(|row| {
             let keys = live.get(row.id).unwrap_or(&row.default);
-            (row.default.clone(), ShownKeys::of(keys))
+            let named = Language::ALL.map(|language| ShownKeys::of(keys, language));
+            (row.default.clone(), named)
         })
         .collect();
     cx.set_global(Bound {

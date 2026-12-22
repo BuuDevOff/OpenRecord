@@ -21,6 +21,7 @@ use crate::components::{
     button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, tooltip, ButtonKind,
     IconName, FIELD_HEIGHT, RING_ROOM,
 };
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::layout::{header_meta, panel_header};
@@ -39,13 +40,11 @@ pub(super) struct DraggedScene {
     epoch: u64,
 }
 
-/// `count` things, as a header reads it.
-pub(super) fn count_label(count: usize, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {many}")
-    }
+/// `count` things, as a header reads it: `one` for a single one, else
+/// `many`.
+pub(super) fn count_label(count: usize, one: Key, many: Key) -> String {
+    let key = if count == 1 { one } else { many };
+    say_with(key, &[("count", &count.to_string())])
 }
 
 /// `ApplicationError` text without its "adapter failure: " prefix.
@@ -69,10 +68,10 @@ impl ScenesRail {
             window,
             cx,
         );
-        let mut header = panel_header("Scenes", palette);
+        let mut header = panel_header(say(Key::RailScenes), palette);
         if !rows.is_empty() {
             header = header.child(header_meta(
-                count_label(rows.len(), "scene", "scenes"),
+                count_label(rows.len(), Key::RailOneScene, Key::RailManyScenes),
                 palette,
             ));
         }
@@ -95,10 +94,7 @@ impl ScenesRail {
         }
         if let SaveState::Failed(reason) = &self.save {
             panel = panel.child(error_line(
-                format!(
-                    "Scenes not saved: {}. Your next change retries.",
-                    plain_error(reason)
-                ),
+                say_with(Key::RailNotSaved, &[("reason", plain_error(reason))]),
                 palette,
             ));
         }
@@ -114,7 +110,7 @@ impl ScenesRail {
             .id("scene-list")
             .track_focus(&self.focus.scenes)
             .role(Role::ListBox)
-            .aria_label("Scenes")
+            .aria_label(say(Key::RailScenes))
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
@@ -143,16 +139,11 @@ impl ScenesRail {
     }
 
     fn no_scenes(palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        empty_state(
-            "No scenes yet",
-            "Your scenes will appear here. Add one, then put your sources in it.",
-            palette,
-        )
-        .child(
+        empty_state(say(Key::RailNoScenes), say(Key::RailNoScenesBody), palette).child(
             div().pt(px(spacing::S)).child(
                 button(
                     "scene-rail-first-scene",
-                    "Add a scene",
+                    say(Key::RailAddScene),
                     ButtonKind::Primary,
                     false,
                     palette,
@@ -168,9 +159,9 @@ impl ScenesRail {
             .relative()
             .track_focus(&self.focus.add_scene)
             .role(Role::Button)
-            .aria_label("Add a scene")
+            .aria_label(say(Key::RailAddScene))
             .on_click(cx.listener(|rail, _, window, cx| rail.add_scene(window, cx)))
-            .child("Add");
+            .child(say(Key::RailAdd));
         if self.visible_focus.as_ref() == Some(&self.focus.add_scene) {
             add = add.child(focus_ring(radius::SM, BUTTON_BORDER, palette));
         }
@@ -192,7 +183,7 @@ impl ScenesRail {
             .relative()
             .track_focus(&self.focus.more)
             .role(Role::Button)
-            .aria_label("More scene actions")
+            .aria_label(say(Key::RailMoreActions))
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 rail.toggle_header_menu(MenuKind::SceneMore, opener.clone(), event, cx);
@@ -208,7 +199,7 @@ impl ScenesRail {
         tooltip(
             more,
             "scene-rail-more-tooltip",
-            "More scene actions",
+            say(Key::RailMoreActions),
             &self.focus.more,
             palette,
             window,
@@ -255,7 +246,13 @@ impl ScenesRail {
             .text_size(px(font_size::BODY))
             // One weight for every state, so selecting never shifts the text.
             .font_weight(FontWeight::MEDIUM)
-            .child(div().flex_1().min_w(px(0.0)).truncate().child(row.name.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .child(row.name.clone()),
+            )
             .on_click(cx.listener(move |rail, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 && !event.is_keyboard() {
                     rail.start_rename(RenameTarget::Scene(id), window, cx);
@@ -346,7 +343,7 @@ impl ScenesRail {
     ) -> Stateful<Div> {
         let mut keep = button(
             "scene-rail-keep",
-            "Keep",
+            say(Key::RailKeep),
             ButtonKind::Secondary,
             false,
             palette,
@@ -360,7 +357,7 @@ impl ScenesRail {
         }
         let mut remove = button(
             "scene-rail-confirm-remove",
-            "Remove",
+            say(Key::RailRemove),
             ButtonKind::Danger,
             false,
             palette,
@@ -437,6 +434,6 @@ impl ScenesRail {
     /// The faint note on where scenes are kept, when they are not saved.
     pub(super) fn memory_note(&self, palette: &Palette) -> Option<Div> {
         (self.scenes.persistence == crate::services::ScenePersistence::Memory)
-            .then(|| caption("Scenes are lost when Open Record closes.", palette))
+            .then(|| caption(say(Key::RailMemoryNote), palette))
     }
 }

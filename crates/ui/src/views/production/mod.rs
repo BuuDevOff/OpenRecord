@@ -64,7 +64,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    Pixels, Point, Render, SharedString, Subscription, Task, Window,
+    Pixels, Point, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
@@ -100,6 +100,7 @@ use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::shell::Shell;
 use crate::exposure::Exposed;
+use crate::locale::{Key, Locale, Reason, Sentence};
 use crate::services::UiServices;
 use crate::theme::Appearance;
 
@@ -123,7 +124,7 @@ struct CameraState {
     /// A start, a stop or an install in flight.
     pending: Option<CameraAction>,
     /// The last failure, shown until the next camera action.
-    error: Option<SharedString>,
+    error: Option<Sentence>,
     /// Bumped when a start or stop is issued and when it completes. A
     /// status refresh remembers this count, so a status read before or
     /// during a start or stop never replaces the one it returned.
@@ -145,7 +146,7 @@ impl CameraState {
 
     /// The start or stop in flight completed with `error`; `status` was
     /// read after it.
-    fn finish(&mut self, status: VirtualCameraStatus, error: Option<SharedString>) {
+    fn finish(&mut self, status: VirtualCameraStatus, error: Option<Sentence>) {
         self.actions += 1;
         self.pending = None;
         self.status = Some(status);
@@ -273,6 +274,15 @@ impl ProductionView {
             view.scenes.update(cx, |_, cx| cx.notify());
             view.redraw_workspace(cx);
         });
+        // What the view keeps worded is said again at once in the new
+        // language, not at the next sample; the views it draws from their
+        // cache are drawn again.
+        let language = cx.observe_global::<Locale>(|view: &mut Self, cx| {
+            view.follow_language();
+            view.scenes.update(cx, |_, cx| cx.notify());
+            view.redraw_workspace(cx);
+            cx.notify();
+        });
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         let mixer = cx.new(MixerPanel::new);
@@ -333,7 +343,7 @@ impl ProductionView {
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance, exposure, picks],
+            subscriptions: vec![appearance, language, exposure, picks],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]
@@ -636,10 +646,9 @@ impl ProductionView {
                 .spawn(async move {
                     #[cfg(debug_assertions)]
                     if seed {
-                        demo::seed_channels(repository.as_ref())
-                            .map_err(|error| error.to_string())?;
+                        demo::seed_channels(repository.as_ref()).map_err(Reason::from)?;
                     }
-                    repository.list().map_err(|error| error.to_string())
+                    repository.list().map_err(Reason::from)
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -683,7 +692,7 @@ impl ProductionView {
                     let saved = match service.set_enabled(id, updated.enabled) {
                         // Removed meanwhile: the reload below drops it.
                         Ok(()) | Err(DestinationError::NotFound(_)) => Ok(()),
-                        Err(error) => Err(error.to_string()),
+                        Err(error) => Err(Reason::of(&error)),
                     };
                     if let (Ok(()), Some(live)) = (&saved, on_air) {
                         live::switch_alone(live.as_ref(), id, updated.enabled);
@@ -752,16 +761,16 @@ impl ProductionView {
                         CameraAction::Stop => service.stop(),
                         CameraAction::Start | CameraAction::Setup => service.start(),
                     };
-                    (result.map_err(|error| error.to_string()), service.status())
+                    (result.map_err(|error| Reason::of(&error)), service.status())
                 })
                 .await;
             this.update(cx, |view, cx| {
                 let error = result.err().map(|error| {
-                    let verb = match action {
-                        CameraAction::Stop => "stop",
-                        CameraAction::Start | CameraAction::Setup => "start",
-                    };
-                    SharedString::from(format!("Could not {verb} the virtual camera: {error}"))
+                    Sentence::new(match action {
+                        CameraAction::Stop => Key::PanelCameraNotStopped,
+                        CameraAction::Start | CameraAction::Setup => Key::PanelCameraNotStarted,
+                    })
+                    .with_reason("error", error)
                 });
                 view.camera.finish(status, error);
                 view.request_redraw(cx);
@@ -1000,8 +1009,11 @@ mod tests {
     fn a_failed_camera_action_keeps_its_error_until_the_next_one() {
         let mut camera = ready();
         camera.begin(CameraAction::Start);
-        camera.finish(VirtualCameraStatus::Ready, Some("Could not start.".into()));
-        assert_eq!(camera.error.as_deref(), Some("Could not start."));
+        camera.finish(
+            VirtualCameraStatus::Ready,
+            Some(Key::PanelCameraNotStarted.into()),
+        );
+        assert_eq!(camera.error, Some(Key::PanelCameraNotStarted.into()));
         camera.begin(CameraAction::Start);
         assert_eq!(camera.error, None);
     }

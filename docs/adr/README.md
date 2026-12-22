@@ -221,6 +221,7 @@ supersede an earlier one; we never edit history.
 | [0284](0284-mirrored-items-drawn-as-mirrored-layers.md) | Mirrored items drawn as mirrored layers | proposed |
 | [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
+| [0294](0294-reasons-of-the-services-in-the-interface-language.md) | The reasons of the services in the language of the interface | proposed |
 | [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | proposed |
 | [0296](0296-one-device-asked-for-in-two-formats.md) | One device asked for in two formats: one open, the running picture lent, and the words for it | proposed |
 | [0300](0300-delay-changed-while-the-stream-runs.md) | The delay taken on, changed and let go while the stream runs | proposed |

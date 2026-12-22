@@ -11,6 +11,7 @@ use openrecord_domain::source::{SourceKind, VideoFile};
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
+use crate::locale::{say, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 
 /// A change to one setting of a video file source.
@@ -24,7 +25,8 @@ pub(super) enum VideoFileEdit {
     Restart(bool),
 }
 
-/// The settings lines of the video file `source`.
+/// The settings lines of the video file `source`, in the language of the
+/// moment.
 pub(super) fn video_file_lines(source: SourceId, video: &VideoFile) -> Vec<MenuLine> {
     let command = |edit| Command::VideoFile(source, edit);
     let caption = video
@@ -32,38 +34,54 @@ pub(super) fn video_file_lines(source: SourceId, video: &VideoFile) -> Vec<MenuL
         .as_deref()
         .and_then(|file| Path::new(file).file_name())
         .map_or_else(
-            || "No video chosen.".to_owned(),
+            || say(Key::MediaNoVideo).to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
     vec![
         MenuLine::Caption(caption),
-        entry("Choose video…", &[], Command::ChooseVideoFile(source)),
+        entry(
+            say(Key::RailChooseVideo),
+            &[],
+            Command::ChooseVideoFile(source),
+        ),
         hinted(
             entry(
-                if video.paused { "Play" } else { "Pause" },
+                if video.paused {
+                    say(Key::MediaPlay)
+                } else {
+                    say(Key::MediaPause)
+                },
                 &[],
                 command(VideoFileEdit::Paused(!video.paused)),
             ),
-            Some(if video.paused { "Paused" } else { "Playing" }),
+            Some(if video.paused {
+                say(Key::MediaPaused)
+            } else {
+                say(Key::MediaPlaying)
+            }),
         ),
         hinted(
             entry(
-                "At the end",
+                say(Key::SlideshowAtTheEnd),
                 &[],
                 command(VideoFileEdit::Looping(!video.looping)),
             ),
-            Some(if video.looping { "Loop" } else { "Stop" }),
+            Some(if video.looping {
+                say(Key::SlideshowLoop)
+            } else {
+                say(Key::SlideshowStop)
+            }),
         ),
         hinted(
             entry(
-                "When shown",
+                say(Key::MediaWhenShown),
                 &[],
                 command(VideoFileEdit::Restart(!video.restart_on_activate)),
             ),
             Some(if video.restart_on_activate {
-                "Restart"
+                say(Key::MediaRestart)
             } else {
-                "Resume"
+                say(Key::MediaResume)
             }),
         ),
     ]
@@ -96,7 +114,7 @@ pub(super) fn with_video_file(
     let file = path
         .into_os_string()
         .into_string()
-        .map_err(|_| "This file's path cannot be used.".to_owned())?;
+        .map_err(|_| say(Key::SlideshowBadPath).to_owned())?;
     Ok(Some(SourceKind::VideoFile(VideoFile {
         file: Some(file),
         ..video.clone()
@@ -124,15 +142,14 @@ impl ScenesRail {
     /// Ask for the file of a video file source, and play it.
     pub(super) fn choose_video_file(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
-        let picked = pick_path(OpenRequest::file("Choose"), cx);
+        let picked = pick_path(OpenRequest::file(say(Key::SlideshowChoosePrompt)), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |rail, cx| {
-                        rail.notice =
-                            Some((Pane::Sources, "The system file dialog did not open.".into()));
+                        rail.notice = Some((Pane::Sources, say(Key::SlideshowNoDialog).into()));
                         cx.notify();
                     })
                     .ok();

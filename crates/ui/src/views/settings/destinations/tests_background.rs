@@ -24,6 +24,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 
 use super::form::FormModel;
 use super::Flow;
+use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -271,7 +272,7 @@ fn a_failed_save_keeps_the_form_open_and_never_quotes_the_key() {
 
     let (error, saving, cleared) = view.read_with(&cx, |view, _| match &view.destinations.flow {
         Flow::Form(form) => (
-            form.model.save_error.clone(),
+            form.model.save_error.as_ref().map(Sentence::said),
             form.saving,
             form.model.key_cleared,
         ),
@@ -307,7 +308,9 @@ fn a_save_that_fails_after_its_form_closed_is_said_above_the_list() {
     });
     frame(&mut cx);
 
-    let notice = view.read_with(&cx, |view, _| view.destinations.notice.clone());
+    let notice = view.read_with(&cx, |view, _| {
+        view.destinations.notice.as_ref().map(Sentence::said)
+    });
     let notice = notice.expect("the failure is said");
     assert!(
         notice.starts_with("Could not save this destination: "),
@@ -345,7 +348,7 @@ fn a_destination_whose_platform_left_the_catalog_cannot_be_saved_from_the_form()
     frame(&mut cx);
 
     let error = view.read_with(&cx, |view, _| match &view.destinations.flow {
-        Flow::Form(form) => form.model.save_error.clone(),
+        Flow::Form(form) => form.model.save_error.as_ref().map(Sentence::said),
         _ => panic!("the form stays open"),
     });
     assert_eq!(

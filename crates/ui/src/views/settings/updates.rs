@@ -343,7 +343,9 @@ mod tests {
         );
         assert_eq!(
             page.error_text(Language::French).as_deref(),
-            Some("Impossible d’enregistrer le réglage des mises à jour\u{a0}: disk full.")
+            Some(
+                "Impossible d’enregistrer le réglage des mises à jour\u{a0}: le disque est plein."
+            )
         );
         assert_eq!(UpdatesPage::default().error_text(Language::French), None);
     }

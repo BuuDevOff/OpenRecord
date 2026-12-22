@@ -15,14 +15,15 @@ use std::path::{Path, PathBuf};
 /// The folder of the catalog itself, whose tables are the text.
 const CATALOG: &str = "locale/";
 
-/// Files of `crates/ui/src` not covered yet, with the reason: the views
-/// still in English, and the files whose text is never drawn. A file
-/// listed here must still hold text that looks like words, so a file
-/// moved onto the catalog leaves the list, and the list only shrinks.
+/// Files of `crates/ui/src` that are not covered, with the reason: their
+/// text is never drawn, or is the English a port carries and the log
+/// keeps, which the catalog translates where it is shown (ADR-0294). A
+/// file listed here must still hold text that looks like words. No view is
+/// left in English, and none may be added to this list for that.
 const NOT_COVERED: &[(&str, &str)] = &[
     (
         "app.rs",
-        "still English: the window title and a startup notice",
+        "the window's title, the app's name, and a message the shell words again as it shows it",
     ),
     (
         "components/headless.rs",
@@ -34,13 +35,13 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ),
     (
         "services.rs",
-        "still English: the reasons a service is not in this build",
+        "the English of what a build lacks, which the ports carry and the log keeps; a page \
+         shows it through the service area of the catalog",
     ),
     (
         "test_keys.rs",
         "the headless tests' keystrokes and their panic text, never drawn",
     ),
-    ("theme.rs", "still English: the theme and backdrop names"),
     (
         "tokens/contrast.rs",
         "the contrast audit's report, read in tests, never drawn",
@@ -51,223 +52,33 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ),
     (
         "views/production/actions.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/camera_setup.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/capture.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/channels.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/controls.rs",
-        "still English: a part of Production",
+        "the names of keys in English, written out so that drawing formats nothing, and the \
+         ARIA names of the web standard; locale/key_names.rs names them in the other \
+         languages",
     ),
     (
         "views/production/demo.rs",
         "sample names of the demo layout, kept as written",
     ),
     (
-        "views/production/drawers.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/hotkeys.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/hotkeys/background.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/hotkeys/custom.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/inspector/draw.rs",
-        "still English: the source inspector",
-    ),
-    (
-        "views/production/inspector/mod.rs",
-        "still English: the source inspector",
-    ),
-    (
-        "views/production/inspector/model.rs",
-        "the chroma swatch names, drawn by inspector/draw.rs, still English",
-    ),
-    (
-        "views/production/inspector/status.rs",
-        "still English: the source inspector",
-    ),
-    (
         "views/production/media_fakes.rs",
         "test doubles of the media ports, never drawn",
-    ),
-    (
-        "views/production/mixer/draw_effects.rs",
-        "still English: the mixer's effect editors (audio lane)",
-    ),
-    (
-        "views/production/mixer/editor.rs",
-        "still English: the mixer's effect editors (audio lane)",
-    ),
-    (
-        "views/production/mixer/effects.rs",
-        "still English: the mixer's effect editors (audio lane)",
-    ),
-    (
-        "views/production/mixer/preset_files.rs",
-        "still English: the mixer's preset files (audio lane)",
-    ),
-    (
-        "views/production/mod.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/readout.rs",
-        "still English: a part of Production",
     ),
     (
         "views/production/scenes/demo.rs",
         "sample names of the demo scenes, kept as written",
     ),
     (
-        "views/production/scenes/display_picker/draw.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/display_picker/mod.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/display_picker/model.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/keys.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/menus.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/mod.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/scene_list.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/source_settings.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/source_status.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/source_tree.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/scenes/video_file_settings.rs",
-        "still English: the scenes rail and the source settings",
-    ),
-    (
-        "views/production/stage/mod.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/studio.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/studio/program_view.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/transport.rs",
-        "still English: a part of Production",
-    ),
-    (
-        "views/production/workspace/buttons.rs",
-        "still English: the workspace menu and its states",
-    ),
-    (
-        "views/production/workspace/menu.rs",
-        "still English: the workspace menu and its states",
-    ),
-    (
-        "views/production/workspace/mod.rs",
-        "still English: the workspace menu and its states",
-    ),
-    (
-        "views/production/workspace/state.rs",
-        "still English: the workspace menu and its states",
-    ),
-    (
-        "views/settings/backup.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/debug_start.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/catalog.rs",
-        "still English: a Settings page or its parts",
+        "the messages of the start hooks of a debug build, read by developers",
     ),
     (
         "views/settings/destinations/demo.rs",
         "sample names of the demo destinations, kept as written",
     ),
     (
-        "views/settings/destinations/form.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/form_view.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/list.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/mod.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/picker.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/stream_metadata.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/destinations/stream_profile.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/destinations/tests_background.rs",
         "test doubles of the destinations, never drawn",
-    ),
-    (
-        "views/settings/hotkeys.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
-        "views/settings/hotkeys/editor.rs",
-        "still English: a Settings page or its parts",
     ),
     (
         "views/settings/test_catalog.rs",
@@ -275,85 +86,22 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ),
 ];
 
-/// What Settings > General names as still in English (`LanguageScope`),
-/// in English and in French, with the files each stands for.
-const STILL_ENGLISH: &[(&str, &str, &str)] = &[
-    (
-        "views/settings/destinations/",
-        "Destinations",
-        "Destinations",
-    ),
-    ("views/settings/hotkeys", "Hotkeys", "Raccourcis"),
-    ("views/settings/backup.rs", "settings backup", "sauvegarde"),
-    (
-        "views/production/scenes/",
-        "scenes and sources",
-        "les scènes et les sources",
-    ),
-    (
-        "views/production/inspector/",
-        "source inspector",
-        "inspecteur de source",
-    ),
-    ("views/production/studio", "studio mode", "mode studio"),
-    ("views/production/channels.rs", "channels", "chaînes"),
-    (
-        "views/production/workspace/",
-        "workspace menu",
-        "menu de l’espace de travail",
-    ),
-    (
-        "views/production/mixer/",
-        "mixer's effects",
-        "effets de la table de mixage",
-    ),
-];
-
-/// The sentence on the General page follows [`NOT_COVERED`]: an area is
-/// named while one of its files is still English, and no longer.
+/// Settings > General no longer names a part left in English, and no file
+/// is left out for being so.
 #[test]
-fn the_general_page_names_what_is_still_in_english() {
+fn nothing_is_left_in_english() {
     use super::{text, Key, Language};
 
-    let english = text(Key::LanguageScope, Language::English);
-    let french = text(Key::LanguageScope, Language::French);
-    for (area, in_english, in_french) in STILL_ENGLISH {
-        let left = NOT_COVERED
-            .iter()
-            .any(|(file, reason)| file.starts_with(area) && reason.starts_with("still English"));
-        assert_eq!(english.contains(in_english), left, "{area}: {english}");
-        assert_eq!(french.contains(in_french), left, "{area}: {french}");
-    }
-    // A page of Settings is always named by itself, not by "some
-    // controls". The debug build's captures name no page.
     for (file, reason) in NOT_COVERED {
-        if file.starts_with("views/settings/")
-            && reason.starts_with("still English")
-            && *file != "views/settings/debug_start.rs"
-        {
-            assert!(
-                STILL_ENGLISH
-                    .iter()
-                    .any(|(area, ..)| file.starts_with(area)),
-                "{file} is still English: name its page in LanguageScope"
-            );
-        }
+        assert!(!reason.contains("still English"), "{file}: {reason}");
     }
+    assert!(!text(Key::LanguageScope, Language::English).contains("Still in English"));
+    assert!(!text(Key::LanguageScope, Language::French).contains("Encore en anglais"));
 }
 
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
-    (
-        "native/notifications.rs",
-        "Cmd+Shift+N",
-        "a shortcut, as every shortcut of the app shows it",
-    ),
-    (
-        "native/notifications.rs",
-        "Ctrl+Shift+N",
-        "a shortcut, as every shortcut of the app shows it",
-    ),
     (
         "native/notifications.rs",
         "background event told outside",
@@ -631,16 +379,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "views/production/mixer/patchbay/menu.rs",
-        "Cmd+",
-        "a modifier's name in a shortcut, as every shortcut of the app shows it",
-    ),
-    (
-        "views/production/mixer/patchbay/menu.rs",
-        "Ctrl+",
-        "a modifier's name in a shortcut, as every shortcut of the app shows it",
-    ),
-    (
-        "views/production/mixer/patchbay/menu.rs",
         "Shift+",
         "a modifier's name in a shortcut, as every shortcut of the app shows it",
     ),
@@ -718,6 +456,236 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "views/production/mixer/patchbay/paint.rs",
         "{db:+.1} dB",
         "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/production/channels.rs",
+        "RTMP",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/production/channels.rs",
+        "RTMPS",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/production/channels.rs",
+        "SRT",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/production/channels.rs",
+        "WHIP",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/production/drawers.rs",
+        "Open Record",
+        "the name of the app, the same in every language",
+    ),
+    (
+        "views/production/drawers.rs",
+        "CPU",
+        "an acronym French writes the same",
+    ),
+    (
+        "views/production/hotkeys/background.rs",
+        "Windows",
+        "the name of the key, as Windows names it in every language",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "0.0 dB",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "+{:.1} dB",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{:.1} dB",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{value:.1} ms",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{value:.0} ms",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{:.2} s",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{value:.0} Hz",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{:.2} kHz",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "{:.1} kHz",
+        "a level, a time or a frequency: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "Voice",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "Voice in a noisy room",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "Even levels",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "No clipping",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "SceneRail && !TextInput && !SceneMenu && !SceneConfirm",
+        "a key context predicate, never shown",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Control",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Meta",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Shift",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Alt",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Escape",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Enter",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Backspace",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "Delete",
+        "the name of a key, which `aria-keyshortcuts` writes in English in every language",
+    ),
+    (
+        "views/production/scenes/scene_list.rs",
+        "adapter failure: ",
+        "the prefix taken off a port's error before it is shown",
+    ),
+    (
+        "views/production/scenes/display_picker/mod.rs",
+        "None",
+        "a state's name in its Debug output, never shown",
+    ),
+    (
+        "views/production/scenes/display_picker/mod.rs",
+        "Loading",
+        "a state's name in its Debug output, never shown",
+    ),
+    (
+        "views/production/scenes/display_picker/mod.rs",
+        "Shown",
+        "a state's name in its Debug output, never shown",
+    ),
+    (
+        "views/production/scenes/display_picker/mod.rs",
+        "Failed",
+        "a state's name in its Debug output, never shown",
+    ),
+    (
+        "views/production/workspace/mod.rs",
+        "the workspace layout was not saved",
+        "a log message, never shown",
+    ),
+    (
+        "views/production/stage/mod.rs",
+        "drag shown",
+        "a log message, never shown",
+    ),
+    (
+        "views/settings/destinations/catalog.rs",
+        "Unknown platform",
+        "the stand-in's name, which `name_of` says in the language of the moment",
+    ),
+    (
+        "views/settings/destinations/form.rs",
+        "RTMP",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/settings/destinations/form.rs",
+        "RTMPS",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/settings/destinations/form.rs",
+        "SRT",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/settings/destinations/form.rs",
+        "WHIP",
+        "the name of a protocol, the same in every language",
+    ),
+    (
+        "views/settings/destinations/mod.rs",
+        "Listing",
+        "a type's name in its Debug output, never shown",
+    ),
+    (
+        "views/settings/destinations/picker.rs",
+        "RTMP, RTMPS, SRT, WHIP",
+        "the names of protocols, the same in every language",
+    ),
+    (
+        "views/settings/destinations/words.rs",
+        "Per account",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/settings/destinations/words.rs",
+        "Global",
+        "the English name of the domain, which the catalog translates",
+    ),
+    (
+        "views/settings/destinations/words.rs",
+        "Per stream",
+        "the English name of the domain, which the catalog translates",
     ),
 ];
 
@@ -1134,5 +1102,6 @@ fn every_file_is_covered_by_default() {
         is_covered("views/a_view_added_later.rs"),
         "a new file is covered without being listed"
     );
-    assert!(!is_covered("views/settings/backup.rs"));
+    assert!(is_covered("views/settings/backup.rs"));
+    assert!(!is_covered("services.rs"));
 }

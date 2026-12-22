@@ -9,7 +9,7 @@ use super::RecoveryView;
 use crate::components::{
     button, focus_ring, ghost_button, glass_panel, rim, section_header, status_dot, ButtonKind,
 };
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, service_words, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -245,7 +245,7 @@ impl RecoveryView {
                 div()
                     .text_size(px(font_size::CAPTION))
                     .text_color(detail_color)
-                    .child(detail.clone())
+                    .child(service_words(detail))
             }));
         let main = div()
             .flex()

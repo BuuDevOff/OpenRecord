@@ -26,7 +26,7 @@ use openrecord_domain::audio_routing::{InputKind, RoutingDocument};
 use super::page::{column, page_header};
 use super::{program_facts, service_status, SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
@@ -48,7 +48,7 @@ pub(super) struct StatusPage {
 /// and a reason are the recorder's own words.
 pub(super) fn setup_line(recorder: &RecorderStatus, language: Language) -> String {
     match recorder {
-        RecorderStatus::Unavailable { reason } => reason.clone(),
+        RecorderStatus::Unavailable { reason } => Reason::from(reason.clone()).said_in(language),
         RecorderStatus::Ready { setup, .. } => {
             fill(Key::StatusChosen, language, &[("setup", setup)])
         }
@@ -81,7 +81,7 @@ pub(super) fn output_page(
     match live {
         LiveStatus::Unavailable { reason } => {
             if !matches!(recorder, RecorderStatus::Unavailable { reason: r } if r == reason) {
-                now.push(reason.clone());
+                now.push(Reason::from(reason.clone()).said_in(language));
             }
         }
         LiveStatus::Ready { .. }
@@ -172,7 +172,9 @@ fn routing_facts(document: &RoutingDocument, language: Language) -> Vec<String> 
 /// The Audio page.
 pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> StatusPage {
     let now = match routing {
-        AudioRouting::Unavailable(reason) => vec![reason.clone()],
+        AudioRouting::Unavailable(reason) => {
+            vec![Reason::from(reason.clone()).said_in(language)]
+        }
         AudioRouting::Reading => vec![text(Key::StatusReadingRouting, language).to_owned()],
         AudioRouting::Read(document) => routing_facts(document, language),
     };
@@ -494,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_speak_french_around_the_ports_own_words() {
+    fn the_pages_and_the_ports_words_are_in_french() {
         let page = output_page(
             &ready(),
             &LiveStatus::Ready { problem: None },
@@ -504,7 +506,8 @@ mod tests {
         sentences(&page);
         assert_eq!(
             page.now[0],
-            format!("Choisi pour cet ordinateur\u{a0}: {SETUP}")
+            "Choisi pour cet ordinateur\u{a0}: Écran principal, 640×360 à 30\u{a0}images/s, AV1 \
+             (logiciel)."
         );
         let page = audio_page(&AudioRouting::Read(&default_document()), Language::French);
         sentences(&page);

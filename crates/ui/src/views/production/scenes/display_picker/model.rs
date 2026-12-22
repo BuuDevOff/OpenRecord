@@ -12,6 +12,8 @@ use openrecord_application::ports::capture::PlacedDisplay;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::SourceRegion;
 
+use crate::locale::{say, say_with, Key};
+
 /// A rectangle in logical pixels of the picker.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rect {
@@ -154,13 +156,20 @@ impl FieldProblem {
     /// What the picker says, in one sentence.
     pub(super) fn message(self) -> String {
         match self {
-            Self::NotANumber(field) => {
-                format!("Enter the {} as a whole number of pixels.", field.spoken())
-            }
-            Self::TooSmall => "The area needs at least 2 × 2 pixels.".to_owned(),
-            Self::Outside(size) => format!(
-                "The area must fit inside the display, {} × {} pixels.",
-                size.width, size.height
+            Self::NotANumber(field) => say(match field {
+                Field::X => Key::PickerNotANumberLeft,
+                Field::Y => Key::PickerNotANumberTop,
+                Field::Width => Key::PickerNotANumberWidth,
+                Field::Height => Key::PickerNotANumberHeight,
+            })
+            .to_owned(),
+            Self::TooSmall => say(Key::PickerTooSmall).to_owned(),
+            Self::Outside(size) => say_with(
+                Key::PickerOutside,
+                &[
+                    ("width", &size.width.to_string()),
+                    ("height", &size.height.to_string()),
+                ],
             ),
         }
     }
@@ -188,22 +197,12 @@ impl Field {
     pub(super) const ALL: [Self; 4] = [Self::X, Self::Y, Self::Width, Self::Height];
 
     /// The label beside the field.
-    pub(super) const fn label(self) -> &'static str {
+    pub(super) const fn label(self) -> Key {
         match self {
-            Self::X => "Left",
-            Self::Y => "Top",
-            Self::Width => "Width",
-            Self::Height => "Height",
-        }
-    }
-
-    /// How a sentence names the field.
-    const fn spoken(self) -> &'static str {
-        match self {
-            Self::X => "left edge",
-            Self::Y => "top edge",
-            Self::Width => "width",
-            Self::Height => "height",
+            Self::X => Key::PickerLeft,
+            Self::Y => Key::PickerTop,
+            Self::Width => Key::PickerWidth,
+            Self::Height => Key::PickerHeight,
         }
     }
 

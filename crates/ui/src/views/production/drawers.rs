@@ -11,7 +11,7 @@ use super::layout::panel_header;
 use super::surfaces::Drawer;
 use super::ProductionView;
 use crate::components::{ghost_button, glass_panel, icon_button, stat_row, IconName, GHOST_HEIGHT};
-use crate::locale::{language, text, Key};
+use crate::locale::{language, say, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 use crate::views::screen_reader;
@@ -109,12 +109,14 @@ pub(super) fn library(
         .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
-        .child(panel_header("Recordings", palette).child(close_button(
-            "library-close",
-            "Close the recordings",
-            palette,
-            cx,
-        )))
+        .child(
+            panel_header(say(Key::PanelRecordings), palette).child(close_button(
+                "library-close",
+                say(Key::PanelCloseRecordings),
+                palette,
+                cx,
+            )),
+        )
         .child(screen_reader::cached(
             view.library.clone(),
             StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
@@ -141,27 +143,31 @@ pub(super) fn performance(
             section("Open Record", palette)
                 .child(stat_row("CPU", readout.process_cpu.clone(), palette))
                 .child(stat_row(
-                    "GPU, busiest engine",
+                    say(Key::PanelGpu),
                     readout.process_gpu.clone(),
                     palette,
                 ))
-                .child(stat_row("Memory", readout.process_memory.clone(), palette))
                 .child(stat_row(
-                    "Video memory",
+                    say(Key::PanelMemory),
+                    readout.process_memory.clone(),
+                    palette,
+                ))
+                .child(stat_row(
+                    say(Key::PanelVideoMemory),
                     readout.process_vram.clone(),
                     palette,
                 )),
         )
         .child(
-            section("System", palette)
+            section(say(Key::PanelSystem), palette)
                 .child(stat_row("CPU", readout.system_cpu.clone(), palette))
                 .child(stat_row(
-                    "GPU, busiest engine",
+                    say(Key::PanelGpu),
                     readout.system_gpu.clone(),
                     palette,
                 ))
                 .child(stat_row(
-                    "Memory in use",
+                    say(Key::PanelMemoryInUse),
                     readout.system_memory.clone(),
                     palette,
                 )),
@@ -172,22 +178,21 @@ pub(super) fn performance(
             crate::locale::language(cx),
             palette,
         ))
-        .child(caption(
-            "Updated every second. A dash means not measured.",
-            palette,
-        ));
+        .child(caption(say(Key::PanelUpdated), palette));
 
     glass_panel(palette)
         .debug_selector(|| "performance-drawer".to_owned())
         .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
-        .child(panel_header("Performance", palette).child(close_button(
-            "performance-close",
-            "Close performance",
-            palette,
-            cx,
-        )))
+        .child(
+            panel_header(say(Key::PanelPerformance), palette).child(close_button(
+                "performance-close",
+                say(Key::PanelClosePerformance),
+                palette,
+                cx,
+            )),
+        )
         .child(body)
 }
 

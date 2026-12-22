@@ -133,7 +133,9 @@ fn save_and_turn_off_are_offered_only_when_they_change_something() {
     );
     assert_eq!(
         section.notice().map(|notice| notice.text(Language::French)),
-        Some("Impossible d’enregistrer le découpage en fichiers\u{a0}: the disk is full.".into())
+        Some(
+            "Impossible d’enregistrer le découpage en fichiers\u{a0}: le disque est plein.".into()
+        )
     );
 }
 

@@ -36,6 +36,7 @@ use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, Progra
 use super::super::layout::{header_meta, panel_header};
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
+use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
@@ -306,15 +307,15 @@ fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
 /// Why nothing or not everything is drawn, briefly.
 fn note(status: Option<&PreviewStatus>) -> Option<SharedString> {
     match status? {
-        PreviewStatus::Unavailable { reason } => Some(reason.clone().into()),
+        PreviewStatus::Unavailable { reason } => Some(service_words(reason).into()),
         PreviewStatus::Running {
             problem: Some(problem),
             ..
-        } => Some(problem.clone().into()),
+        } => Some(service_words(problem).into()),
         PreviewStatus::Running { not_drawn, .. } if !not_drawn.is_empty() => {
             Some(match not_drawn.len() {
-                1 => "1 source is not shown".into(),
-                count => format!("{count} sources are not shown").into(),
+                1 => say(Key::PanelNotDrawn).into(),
+                count => say_with(Key::PanelNotDrawnMany, &[("count", &count.to_string())]).into(),
             })
         }
         PreviewStatus::Running { .. } | PreviewStatus::Stopped => None,
@@ -333,7 +334,7 @@ impl Render for ProgramView {
             self.running = true;
             self.poller = Some(self.spawn_poller(window, cx));
         }
-        let mut header = panel_header("Program", &palette);
+        let mut header = panel_header(say(Key::PanelProgram), &palette);
         if let Some(note) = note(self.status.as_ref()) {
             header = header.child(
                 header_meta(note, &palette)
@@ -353,26 +354,30 @@ impl Render for ProgramView {
             .min_h(px(0.0))
             .child(header)
             .child(
-                div().flex_1().min_h(px(0.0)).relative().child(
-                    container_query(move |size, window, _| {
-                        let height = design(size.height)
-                            .min(design(size.width) / PC_ASPECT)
-                            .floor()
-                            .max(0.0);
-                        let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
-                        well.set(physical(
-                            (height * PC_ASPECT).floor() - 2.0,
-                            height - 2.0,
-                            scale,
-                        ));
-                        program_well(height, image.clone(), &palette)
-                    })
-                    .absolute()
-                    .top_0()
-                    .left_0(),
-                )
-                // Last, over the well's room: whether it can be seen.
-                .children(exposed.as_ref().map(Exposed::probe)),
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .relative()
+                    .child(
+                        container_query(move |size, window, _| {
+                            let height = design(size.height)
+                                .min(design(size.width) / PC_ASPECT)
+                                .floor()
+                                .max(0.0);
+                            let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
+                            well.set(physical(
+                                (height * PC_ASPECT).floor() - 2.0,
+                                height - 2.0,
+                                scale,
+                            ));
+                            program_well(height, image.clone(), &palette)
+                        })
+                        .absolute()
+                        .top_0()
+                        .left_0(),
+                    )
+                    // Last, over the well's room: whether it can be seen.
+                    .children(exposed.as_ref().map(Exposed::probe)),
             )
     }
 }
@@ -405,7 +410,7 @@ fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette)
             linear_color_stop(palette.canvas_deep, 1.0),
         ))
         .role(Role::Image)
-        .aria_label("Program, PC canvas")
+        .aria_label(say(Key::PanelProgramPc))
         .debug_selector(|| "program-well".to_owned());
     if let Some(image) = image {
         well = well.child(
@@ -429,7 +434,7 @@ fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette)
             .border_color(palette.border)
             .text_size(px(font_size::CAPTION))
             .text_color(palette.text_muted)
-            .child("PC · Program"),
+            .child(say(Key::PanelPcProgram)),
     );
     div()
         .size_full()

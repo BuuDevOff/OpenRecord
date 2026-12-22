@@ -110,7 +110,7 @@ fn scan_now_reports_in_words() {
     );
     assert_eq!(
         scan_line(&refused, &none, FR),
-        "Impossible de chercher maintenant\u{a0}: another recovery step is still running."
+        "Impossible de chercher maintenant\u{a0}: une autre étape de récupération est encore en cours."
     );
 }
 
@@ -322,7 +322,7 @@ fn a_refused_scan_is_said_in_french_and_changes_nothing() {
     assert_eq!(port.scans.load(Ordering::SeqCst), 0);
     assert_eq!(
         said(&view, &port, &mut cx),
-        "Impossible de chercher maintenant\u{a0}: another recovery step is still running."
+        "Impossible de chercher maintenant\u{a0}: une autre étape de récupération est encore en cours."
     );
     assert_eq!(port.status(), RecoveryStatus::NotScanned);
 }
@@ -366,7 +366,7 @@ fn a_switch_the_store_cannot_keep_says_why_in_the_language_of_the_frame() {
     );
     assert_eq!(
         page.error_text(FR).as_deref(),
-        Some("Impossible d’enregistrer le réglage de récupération\u{a0}: disk full.")
+        Some("Impossible d’enregistrer le réglage de récupération\u{a0}: le disque est plein.")
     );
 }
 

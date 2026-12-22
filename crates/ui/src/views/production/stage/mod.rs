@@ -78,6 +78,7 @@ use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisib
 use super::scenes::{ItemShortcut, ScenesRail};
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
+use crate::locale::{say, say_with, service_words, Key};
 use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -827,19 +828,32 @@ fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
 /// everything is drawn.
 fn note(status: Option<&PreviewStatus>, collection: &SceneCollection) -> Option<SharedString> {
     match status? {
-        PreviewStatus::Unavailable { reason } => Some(reason.clone().into()),
+        PreviewStatus::Unavailable { reason } => Some(service_words(reason).into()),
         PreviewStatus::Stopped => None,
         PreviewStatus::Running {
             problem: Some(problem),
             ..
-        } => Some(problem.clone().into()),
+        } => Some(service_words(problem).into()),
         PreviewStatus::Running { not_drawn, .. } => match not_drawn.as_slice() {
             [] => None,
             [one] => Some(match collection.source(one.source) {
-                Some(source) => format!("{}: {}", source.name, one.reason).into(),
-                None => one.reason.clone().into(),
+                Some(source) => say_with(
+                    Key::PanelNotDrawnOne,
+                    &[
+                        ("source", &source.name),
+                        ("reason", &service_words(&one.reason)),
+                    ],
+                )
+                .into(),
+                None => service_words(&one.reason).into(),
             }),
-            several => Some(format!("{} sources are not shown", several.len()).into()),
+            several => Some(
+                say_with(
+                    Key::PanelNotDrawnMany,
+                    &[("count", &several.len().to_string())],
+                )
+                .into(),
+            ),
         },
     }
 }
@@ -867,7 +881,7 @@ impl Render for PreviewStage {
         // The user's choice, or the adaptive policy's cap when coarser
         // (ADR-0220).
         let quality = PreviewQuality::drawn(cx);
-        let mut header = panel_header("Preview", &palette);
+        let mut header = panel_header(say(Key::PanelPreview), &palette);
         if let Some(note) = note {
             header = header.child(
                 header_meta(note, &palette)
@@ -1058,7 +1072,7 @@ fn canvases(
         .gap(px(GAP))
         .child(
             canvas(
-                "PC · 16:9",
+                say(Key::PanelPcCanvas),
                 PC_ASPECT,
                 height,
                 image,
@@ -1069,7 +1083,7 @@ fn canvases(
             .child(Exposed::probe(exposed)),
         )
         .child(canvas(
-            "Mobile · 9:16",
+            say(Key::PanelMobileCanvas),
             MOBILE_ASPECT,
             height,
             None,

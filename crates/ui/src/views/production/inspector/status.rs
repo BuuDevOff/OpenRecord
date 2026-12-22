@@ -10,6 +10,7 @@ use openrecord_domain::scene::ItemContent;
 
 use super::{SourceInspector, Stop};
 use crate::components::{ghost_button, icon};
+use crate::locale::{say, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, spacing};
 use crate::views::production::scenes::source_status::{status_icon, statuses_port, words};
@@ -91,12 +92,12 @@ impl SourceInspector {
                 .text_size(px(font_size::CAPTION))
                 .line_height(px(line_height::CAPTION))
                 .role(Role::Button)
-                .aria_label("Reconnect the source")
+                .aria_label(say(Key::InspectReconnectName))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                     inspector.reconnect(source, cx);
                 }))
-                .child("Reconnect");
+                .child(say(Key::RailReconnect));
             line = line.child(self.reach(button, Stop::Reconnect, order, palette, window, cx));
         }
         Some(line)

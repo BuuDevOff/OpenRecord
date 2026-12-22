@@ -29,7 +29,7 @@ use super::plugin_settings::plugin_reason;
 use super::widgets::{ICON, ROW_BUTTON};
 use super::ScenesRail;
 use crate::components::{icon, pointer_tooltip, IconName};
-use crate::locale::{current, fill, text, Key};
+use crate::locale::{current, fill, say, say_with, service_words, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius};
@@ -38,7 +38,7 @@ use crate::tokens::{px, radius};
 pub(in crate::views::production) const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Why Reconnect is greyed out when the build cannot reconnect.
-const NO_RECONNECT: &str = "Reconnecting is not available in this build";
+const NO_RECONNECT: Key = Key::RailNoReconnect;
 
 /// The statuses of the sources, read from the preview and the scenes of
 /// [`UiServices`] (ADR-0197), a window that hides itself from capture
@@ -88,32 +88,37 @@ pub(in crate::views::production) struct StatusWords {
 impl StatusWords {
     /// The label and the sentence, for a tooltip or a description.
     pub(in crate::views::production) fn line(&self) -> SharedString {
-        format!("{}: {}", self.label, self.sentence).into()
+        say_with(
+            Key::RailStatusLine,
+            &[("label", self.label), ("sentence", &self.sentence)],
+        )
+        .into()
     }
 }
 
 /// The words of `status`. Reasons come from the application, which keeps
 /// user content out of them.
 pub(in crate::views::production) fn words(status: &SourceStatus) -> StatusWords {
-    let (label, sentence): (&'static str, SharedString) = match status {
-        SourceStatus::Open => ("Open", "Its picture is drawn.".into()),
-        SourceStatus::Waiting => ("Waiting", "Waiting for its first picture.".into()),
+    let (label, sentence): (Key, SharedString) = match status {
+        SourceStatus::Open => (Key::RailStatusOpen, say(Key::RailStatusOpenBody).into()),
+        SourceStatus::Waiting => (
+            Key::RailStatusWaiting,
+            say(Key::RailStatusWaitingBody).into(),
+        ),
         SourceStatus::Protected => (
-            "Protected",
-            "The window protects its content: the system draws it black in captures.".into(),
+            Key::RailStatusProtected,
+            say(Key::RailStatusProtectedBody).into(),
         ),
         SourceStatus::Excluded => (
-            "Excluded",
-            "The window asks to be left out of captures: nothing of it shows.".into(),
+            Key::RailStatusExcluded,
+            say(Key::RailStatusExcludedBody).into(),
         ),
         SourceStatus::AwaitingDevice => (
-            "Unplugged",
-            "The device is unplugged or stopped. It comes back by itself once it is \
-             plugged in again."
-                .into(),
+            Key::RailStatusUnplugged,
+            say(Key::RailStatusUnpluggedBody).into(),
         ),
         SourceStatus::OtherFormat { running } => (
-            text(Key::DeviceOtherFormat, current()),
+            Key::DeviceOtherFormat,
             fill(
                 Key::DeviceOtherFormatSentence,
                 current(),
@@ -121,13 +126,16 @@ pub(in crate::views::production) fn words(status: &SourceStatus) -> StatusWords 
             )
             .into(),
         ),
-        SourceStatus::Lost { reason } => ("Lost", reason.clone().into()),
+        SourceStatus::Lost { reason } => (Key::RailStatusLost, service_words(reason).into()),
         SourceStatus::NotDrawn { reason } => (
-            "Not shown",
-            plugin_reason(reason).map_or_else(|| reason.clone().into(), Into::into),
+            Key::RailStatusNotShown,
+            plugin_reason(reason).map_or_else(|| service_words(reason).into(), Into::into),
         ),
     };
-    StatusWords { label, sentence }
+    StatusWords {
+        label: say(label),
+        sentence,
+    }
 }
 
 /// The icon of `status` and its colour.
@@ -253,9 +261,9 @@ impl ScenesRail {
         }
         let mut lines = vec![MenuLine::Caption(words(status).line().to_string())];
         if status.can_reconnect() {
-            let blocked = (!self.statuses.can_reconnect).then(|| NO_RECONNECT.to_owned());
+            let blocked = (!self.statuses.can_reconnect).then(|| say(NO_RECONNECT).to_owned());
             lines.push(entry_unless(
-                "Reconnect",
+                say(Key::RailReconnect),
                 &[],
                 Command::Reconnect(source),
                 blocked,

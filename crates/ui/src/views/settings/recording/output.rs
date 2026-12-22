@@ -491,7 +491,12 @@ impl SettingsView {
     ) -> Div {
         let labels: Vec<SharedString> = RecordingContainer::ALL
             .iter()
-            .map(|container| SharedString::new_static(container.choice_name()))
+            .map(|container| {
+                SharedString::new_static(match container {
+                    RecordingContainer::ClassicMp4 => text(Key::RemuxClassicMp4, language),
+                    other => other.choice_name(),
+                })
+            })
             .collect();
         let selected = RecordingContainer::ALL
             .iter()

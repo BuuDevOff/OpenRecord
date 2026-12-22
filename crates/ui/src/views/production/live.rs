@@ -485,10 +485,10 @@ impl ProductionView {
     }
 
     /// Say the stream's status, and the Go Live and Record controls, in
-    /// the language the interface speaks now ([`locale::current`]): every
-    /// sample comes through here, so a change of language shows at the
-    /// next one. Returns whether anything shown changed.
-    fn follow_language(&mut self) -> bool {
+    /// the language the interface speaks now ([`locale::current`]): a
+    /// change of language comes through here at once, and every sample
+    /// does. Returns whether anything shown changed.
+    pub(super) fn follow_language(&mut self) -> bool {
         let language = locale::current();
         let summary = self.live.set_language(language);
         let rows = self.channels.set_language(language);

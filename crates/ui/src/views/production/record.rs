@@ -26,7 +26,7 @@ use openrecord_application::ports::recorder::{RecorderError, RecorderStatus};
 
 use super::controls::{RecordAction, RecordControl, RecordFollowUp, RECORDING_MISSING};
 use super::{ProductionEvent, ProductionView};
-use crate::locale::{text, Language};
+use crate::locale::{text, Language, Reason};
 use crate::services::UiServices;
 
 /// The recorder as the view knows it.
@@ -44,7 +44,7 @@ pub(super) struct RecordState {
     /// next start or stop.
     pub folder_problem: bool,
     /// Why the last pause or resume failed; cleared by the next action.
-    pub toggle_problem: Option<SharedString>,
+    pub toggle_problem: Option<Reason>,
     /// The recording "Show in folder" last found gone.
     pub missing: Option<PathBuf>,
     /// The control for `status` and `pending`, kept up to date with them.
@@ -104,7 +104,7 @@ impl RecordState {
         // of a failed pause or resume: the view keeps that one.
         self.toggle_problem = match (action, error) {
             (Some(RecordAction::Pause | RecordAction::Resume), Some(error)) => {
-                Some(error.to_string().into())
+                Some(Reason::of(error))
             }
             _ => None,
         };
@@ -176,7 +176,8 @@ impl RecordState {
             })
             .or_else(|| {
                 self.toggle_problem
-                    .clone()
+                    .as_ref()
+                    .map(|problem| problem.said_in(language).into())
                     .filter(|_| matches!(self.status, Some(RecorderStatus::Recording { .. })))
             });
     }

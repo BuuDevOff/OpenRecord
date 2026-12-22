@@ -34,7 +34,9 @@ pub use self::keymap::{
     set_presets as set_preset_shortcuts, shown as shown_shortcut, shown_preset,
     table as shortcut_table,
 };
-pub use super::scenes::keys::shortcut_label;
+pub(crate) use crate::locale::shortcut_label;
+
+use crate::locale::{say, Key};
 
 use super::actions::{
     Shortcut, CANVAS, CHAT, CLOSE, DELAY_DECREASE, DELAY_EMERGENCY, DELAY_INCREASE, DELAY_OFF,
@@ -52,16 +54,16 @@ pub struct Hotkey {
     /// The keys as the user reads them (`Ctrl+Y`); any one of them works.
     pub keys: Vec<String>,
     /// What they do, without a full stop.
-    pub action: &'static str,
+    pub(crate) action: Key,
 }
 
 /// The shortcuts of one part of the tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyGroup {
     /// The part of the tab.
-    pub title: &'static str,
+    pub(crate) title: Key,
     /// When its keys work, without a full stop.
-    pub scope: &'static str,
+    pub(crate) scope: Key,
     /// Its shortcuts, in the order of its binding table.
     pub hotkeys: Vec<Hotkey>,
 }
@@ -71,15 +73,15 @@ fn labels(keys: &[&str]) -> Vec<String> {
     keys.iter().map(|keys| shortcut_label(keys)).collect()
 }
 
-fn written(shortcut: Shortcut, action: &'static str) -> Hotkey {
+fn written(shortcut: Shortcut, action: Key) -> Hotkey {
     Hotkey {
-        keys: vec![shortcut.label.to_owned()],
+        keys: labels(&[shortcut.keys]),
         action,
     }
 }
 
 /// A row for `keys`, which every system binds.
-fn listed(keys: &[&str], action: &'static str) -> Hotkey {
+fn listed(keys: &[&str], action: Key) -> Hotkey {
     Hotkey {
         keys: labels(keys),
         action,
@@ -87,7 +89,7 @@ fn listed(keys: &[&str], action: &'static str) -> Hotkey {
 }
 
 /// A row for `keys`, or none when the action has no key on this system.
-fn bound(keys: &[&str], action: &'static str) -> Option<Hotkey> {
+fn bound(keys: &[&str], action: Key) -> Option<Hotkey> {
     (!keys.is_empty()).then(|| Hotkey {
         keys: labels(keys),
         action,
@@ -97,121 +99,94 @@ fn bound(keys: &[&str], action: &'static str) -> Option<Hotkey> {
 /// The rows of the Instant Delay shortcuts (ADR-0236).
 fn delay_rows() -> [Hotkey; 7] {
     [
-        written(DELAY_ON, "Turn the last Instant Delay used on"),
-        written(DELAY_OFF, "Turn Instant Delay off"),
-        written(
-            DELAY_INCREASE,
-            "Raise the delay to the next built-in preset",
-        ),
-        written(
-            DELAY_DECREASE,
-            "Lower the delay to the next built-in preset",
-        ),
-        written(DELAY_PRESET, "Apply the next of your delay presets"),
-        written(
-            DELAY_EMERGENCY,
-            "Emergency protection: hold back what is captured from now on",
-        ),
-        written(DELAY_RETURN, "Return to live from Instant Delay"),
+        written(DELAY_ON, Key::HotkeysDelayOn),
+        written(DELAY_OFF, Key::HotkeysDelayOff),
+        written(DELAY_INCREASE, Key::HotkeysDelayIncrease),
+        written(DELAY_DECREASE, Key::HotkeysDelayDecrease),
+        written(DELAY_PRESET, Key::HotkeysDelayPreset),
+        written(DELAY_EMERGENCY, Key::HotkeysDelayEmergency),
+        written(DELAY_RETURN, Key::HotkeysDelayReturn),
     ]
 }
 
 /// Every shortcut of the Production tab, by part: the tab, the scenes
-/// rail, the preview.
+/// rail, the preview; its keys named in the language of the moment.
 pub fn groups() -> [HotkeyGroup; 3] {
     [
         HotkeyGroup {
-            title: "Production",
-            scope: "Anywhere in the Production tab",
+            title: Key::HotkeysProduction,
+            scope: Key::HotkeysProductionScope,
             hotkeys: [
-                written(CHAT, "Open or close the chat"),
-                written(PERFORMANCE, "Open or close the performance panel"),
-                written(MIXER, "Collapse or expand the mixer"),
-                written(CLOSE, "Close the open panel, or leave preview only"),
-                written(PREVIEW_ONLY, "Show the preview alone, or the whole tab"),
-                written(RECORD, "Start recording, or stop it"),
-                written(STUDIO_MODE, "Turn studio mode on or off"),
-                written(TRANSITION, "Send the Preview to the Program in studio mode"),
-                written(SWAP, "Swap the Preview and the Program in studio mode"),
-                written(
-                    CANVAS,
-                    "Choose the canvases a Transition acts on: both, PC or Mobile",
-                ),
-                written(LIBRARY, "Open or close the recordings library"),
+                written(CHAT, Key::HotkeysChat),
+                written(PERFORMANCE, Key::HotkeysPerformance),
+                written(MIXER, Key::HotkeysMixer),
+                written(CLOSE, Key::HotkeysClose),
+                written(PREVIEW_ONLY, Key::HotkeysPreviewOnly),
+                written(RECORD, Key::HotkeysRecord),
+                written(STUDIO_MODE, Key::HotkeysStudioMode),
+                written(TRANSITION, Key::HotkeysTransition),
+                written(SWAP, Key::HotkeysSwap),
+                written(CANVAS, Key::HotkeysCanvas),
+                written(LIBRARY, Key::HotkeysLibrary),
             ]
             .into_iter()
             .chain(delay_rows())
             .collect(),
         },
         HotkeyGroup {
-            title: "Scenes and sources",
-            scope: "While the scenes rail has the focus",
+            title: Key::HotkeysScenes,
+            scope: Key::HotkeysScenesScope,
             hotkeys: [
-                bound(UNDO_KEYS, "Undo the last scene edit"),
-                bound(REDO_KEYS, "Redo the edit undone last"),
-                bound(RENAME_KEYS, "Rename the focused scene or source"),
-                bound(
-                    REMOVE_KEYS,
-                    "Remove the focused scene or the selected sources, after a question",
-                ),
-                bound(DUPLICATE_KEYS, "Duplicate the focused scene or source"),
-                bound(MENU_KEYS, "Open the menu of the focused row"),
-                bound(MOVE_UP_KEYS, "Move the focused scene or source up a row"),
-                bound(
-                    MOVE_DOWN_KEYS,
-                    "Move the focused scene or source down a row",
-                ),
-                bound(
-                    CANCEL_KEYS,
-                    "Close the menu, the rename field or the removal question",
-                ),
-                bound(VISIBILITY_KEYS, "Show or hide the focused source"),
-                bound(LOCK_KEYS, "Lock or unlock the focused source"),
-                bound(FIT_KEYS, "Fit the focused source to the canvas"),
-                bound(
-                    RESET_TRANSFORM_KEYS,
-                    "Reset the focused source's position, size, rotation and crop",
-                ),
+                bound(UNDO_KEYS, Key::HotkeysUndo),
+                bound(REDO_KEYS, Key::HotkeysRedo),
+                bound(RENAME_KEYS, Key::HotkeysRename),
+                bound(REMOVE_KEYS, Key::HotkeysRemove),
+                bound(DUPLICATE_KEYS, Key::HotkeysDuplicate),
+                bound(MENU_KEYS, Key::HotkeysRowMenu),
+                bound(MOVE_UP_KEYS, Key::HotkeysMoveUp),
+                bound(MOVE_DOWN_KEYS, Key::HotkeysMoveDown),
+                bound(CANCEL_KEYS, Key::HotkeysCancel),
+                bound(VISIBILITY_KEYS, Key::HotkeysVisibility),
+                bound(LOCK_KEYS, Key::HotkeysLock),
+                bound(FIT_KEYS, Key::HotkeysFit),
+                bound(RESET_TRANSFORM_KEYS, Key::HotkeysResetTransform),
             ]
             .into_iter()
             .flatten()
             .collect(),
         },
         HotkeyGroup {
-            title: "Preview",
-            scope: "After a click on the preview canvas",
+            title: Key::HotkeysPreview,
+            scope: Key::HotkeysPreviewScope,
             hotkeys: vec![
                 Hotkey {
-                    keys: vec!["Arrow keys".to_owned()],
-                    action: "Move the selected item by one pixel",
+                    keys: vec![say(Key::HotkeysArrows).to_owned()],
+                    action: Key::HotkeysNudge,
                 },
                 Hotkey {
-                    keys: vec!["Shift+Arrow keys".to_owned()],
-                    action: "Move the selected item by ten pixels",
+                    keys: vec![say(Key::HotkeysShiftArrows).to_owned()],
+                    action: Key::HotkeysNudgeFar,
                 },
                 Hotkey {
                     keys: labels(UNDO_KEYS),
-                    action: "Undo the last scene edit",
+                    action: Key::HotkeysUndo,
                 },
                 Hotkey {
                     keys: labels(REDO_KEYS),
-                    action: "Redo the edit undone last",
+                    action: Key::HotkeysRedo,
                 },
                 Hotkey {
                     keys: vec![shortcut_label("escape")],
-                    action: "Stop a drag and undo it",
+                    action: Key::HotkeysStopDrag,
                 },
                 Hotkey {
                     keys: labels(MENU_KEYS),
-                    action: "Open the menu of the selected item, or of the canvas",
+                    action: Key::HotkeysItemMenu,
                 },
-                listed(VISIBILITY_KEYS, "Show or hide the selected item"),
-                listed(LOCK_KEYS, "Lock or unlock the selected item"),
-                listed(FIT_KEYS, "Fit the selected item to the canvas"),
-                listed(
-                    RESET_TRANSFORM_KEYS,
-                    "Reset the selected item's position, size, rotation and crop",
-                ),
+                listed(VISIBILITY_KEYS, Key::HotkeysItemVisibility),
+                listed(LOCK_KEYS, Key::HotkeysItemLock),
+                listed(FIT_KEYS, Key::HotkeysItemFit),
+                listed(RESET_TRANSFORM_KEYS, Key::HotkeysItemReset),
             ],
         },
     ]
@@ -271,14 +246,12 @@ mod tests {
     #[test]
     fn every_row_reads_as_a_short_phrase() {
         for group in groups() {
-            assert!(group.scope.starts_with(char::is_uppercase), "{group:?}");
-            assert!(!group.scope.ends_with('.'), "{group:?}");
+            assert!(!say(group.scope).ends_with('.'), "{group:?}");
             assert!(!group.hotkeys.is_empty(), "{group:?}");
             for row in group.hotkeys {
                 assert!(!row.keys.is_empty(), "{row:?}");
                 assert!(row.keys.iter().all(|keys| !keys.is_empty()), "{row:?}");
-                assert!(row.action.starts_with(char::is_uppercase), "{row:?}");
-                assert!(!row.action.ends_with('.'), "{row:?}");
+                assert!(!say(row.action).ends_with('.'), "{row:?}");
             }
         }
     }

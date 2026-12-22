@@ -52,6 +52,7 @@ mod widget_settings;
 #[cfg(test)]
 mod widget_settings_tests;
 mod widgets;
+pub(super) mod words;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -80,6 +81,7 @@ use self::source_settings::{escape_text, unescape_text, CaptureLists};
 pub(crate) use self::widget_settings::alert_phrases;
 use super::light::PanelLight;
 use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{say_with, Key};
 use crate::services::{SceneServices, UiServices};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
@@ -767,17 +769,17 @@ impl ScenesRail {
         self.menu = None;
         self.removal = None;
         let aria = match target {
-            RenameTarget::Scene(_) => "Scene name",
-            RenameTarget::Item(..) => "Source name",
-            RenameTarget::Collection => "Collection name",
-            RenameTarget::Text(..) => "Source text, \\n for a new line",
+            RenameTarget::Scene(_) => Key::RailSceneName,
+            RenameTarget::Item(..) => Key::RailSourceName,
+            RenameTarget::Collection => Key::RailCollectionName,
+            RenameTarget::Text(..) => Key::RailSourceText,
         };
         let (placeholder, limit) = match target {
-            RenameTarget::Text(..) => ("Text", TEXT_FIELD_BYTES),
-            _ => ("Name", NAME_FIELD_BYTES),
+            RenameTarget::Text(..) => (Key::RailText, TEXT_FIELD_BYTES),
+            _ => (Key::RailName, NAME_FIELD_BYTES),
         };
         let input = cx.new(|cx| {
-            TextInput::plain(placeholder, aria, limit, cx)
+            TextInput::named(placeholder, aria, limit, cx)
                 .with_text(&current)
                 .with_all_selected()
         });
@@ -878,14 +880,13 @@ impl ScenesRail {
                 self.rename = None;
                 self.notice = Some((
                     target.pane(),
-                    format!(
-                        "{} not changed. {}",
+                    say_with(
                         if matches!(target, RenameTarget::Text(..)) {
-                            "Text"
+                            Key::RailTextNotChanged
                         } else {
-                            "Name"
+                            Key::RailNameNotChanged
                         },
-                        describe(&error)
+                        &[("reason", &describe(&error))],
                     )
                     .into(),
                 ));

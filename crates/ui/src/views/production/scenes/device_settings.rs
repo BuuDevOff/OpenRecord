@@ -25,19 +25,16 @@ use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 use super::menus::{entry, first_available, hinted, Command, MenuLine};
 use super::source_settings::{target_lines, Targets, IN_USE, MOST_LISTED};
 use super::ScenesRail;
-use crate::locale::{current, fill, text, Key, Language};
+use crate::locale::{current, fill, say, service_words, text, Key};
 use crate::services::UiServices;
 
 /// What the device list says while listing, when it is empty, and when
-/// the chosen device is not in it, in `language`.
-fn captions(language: Language) -> [&'static str; 3] {
-    [
-        Key::DeviceLooking,
-        Key::DeviceNoneFound,
-        Key::DeviceChosenMissing,
-    ]
-    .map(|key| text(key, language))
-}
+/// the chosen device is not in it.
+const CAPTIONS: [Key; 3] = [
+    Key::DeviceLooking,
+    Key::DeviceNoneFound,
+    Key::DeviceChosenMissing,
+];
 
 /// The modes of the chosen device, as the rail knows them. Keys are the
 /// devices' capture keys.
@@ -98,7 +95,7 @@ pub(super) fn device_lines(
     devices: &Targets,
     modes: &DeviceModes,
 ) -> Vec<MenuLine> {
-    let mut lines = target_lines(source, device, devices, captions(current()));
+    let mut lines = target_lines(source, device, devices, CAPTIONS);
     let Some(device) = device else {
         return lines;
     };
@@ -136,7 +133,7 @@ fn format_lines(
     let chosen = mode.map(ModeChoice::from);
     let resolved = match resolve_mode(listed, chosen) {
         Ok(resolved) => resolved,
-        Err(refusal) => return vec![MenuLine::Caption(refusal.to_string())],
+        Err(refusal) => return vec![MenuLine::Caption(service_words(&refusal.to_string()))],
     };
     let choices = mode_choices(listed);
     let in_use = |choice: &ModeChoice| chosen.is_some_and(|wanted| wanted.same_as(*choice));
@@ -146,7 +143,7 @@ fn format_lines(
             &[],
             Command::VideoMode(source, None),
         ),
-        chosen.is_none().then_some(IN_USE),
+        chosen.is_none().then(|| say(IN_USE)),
     )];
     lines.extend(
         choices
@@ -160,7 +157,7 @@ fn format_lines(
                         &[],
                         Command::VideoMode(source, Some((*choice).into())),
                     ),
-                    in_use(choice).then_some(IN_USE),
+                    in_use(choice).then(|| say(IN_USE)),
                 )
             }),
     );

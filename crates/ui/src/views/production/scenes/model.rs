@@ -666,9 +666,7 @@ pub fn describe(error: &SceneError) -> String {
     describe_in(error, current())
 }
 
-/// A refused edit, as the rail says it in `language`. Scene errors never
-/// carry user content, so the fallback can repeat them, in the domain's
-/// words.
+/// A refused edit, as the rail says it in `language`.
 pub fn describe_in(error: &SceneError, language: Language) -> String {
     let say = |key| text(key, language).to_owned();
     match error {
@@ -691,13 +689,15 @@ pub fn describe_in(error: &SceneError, language: Language) -> String {
         SceneError::GroupInGroup => say(Key::ScenesGroupInGroup),
         SceneError::GroupNotUniform => say(Key::ScenesGroupNotUniform),
         SceneError::Locked => say(Key::ScenesLocked),
-        other => {
+        // English says the domain's own words, which name the limit.
+        other if language == Language::English => {
             let text = other.to_string();
             let mut chars = text.chars();
             chars.next().map_or_else(String::new, |first| {
                 format!("{}{}.", first.to_uppercase(), chars.as_str())
             })
         }
+        other => super::words::refusal_words(other, language).to_owned(),
     }
 }
 

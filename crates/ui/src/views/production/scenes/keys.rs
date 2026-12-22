@@ -39,6 +39,8 @@
 
 use gpui::{actions, Action, App, KeyBinding};
 
+pub(crate) use crate::locale::{shortcut_label, shortcut_label_in};
+
 actions!(
     scene_rail,
     [
@@ -218,51 +220,6 @@ pub fn aria(keys: &[&str]) -> Option<String> {
             .map(|keys| aria_shortcut(keys))
             .collect::<Vec<_>>()
             .join(" ")
-    })
-}
-
-/// `keys` (GPUI syntax, such as `"ctrl-shift-z"`) as the user reads it.
-pub fn shortcut_label(keys: &str) -> String {
-    join(keys, |part| {
-        match part {
-            "ctrl" => "Ctrl",
-            "cmd" => "Cmd",
-            "shift" => "Shift",
-            "alt" => {
-                if cfg!(target_os = "macos") {
-                    "Option"
-                } else {
-                    "Alt"
-                }
-            }
-            "escape" => "Esc",
-            "enter" => {
-                if cfg!(target_os = "macos") {
-                    "Return"
-                } else {
-                    "Enter"
-                }
-            }
-            "backspace" => {
-                if cfg!(target_os = "macos") {
-                    "Delete"
-                } else {
-                    "Backspace"
-                }
-            }
-            "delete" => {
-                if cfg!(target_os = "macos") {
-                    "Forward Delete"
-                } else {
-                    "Del"
-                }
-            }
-            "up" => "Up",
-            "down" => "Down",
-            "menu" => "Menu",
-            other => return other.to_uppercase(),
-        }
-        .to_owned()
     })
 }
 

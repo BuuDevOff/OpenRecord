@@ -533,7 +533,7 @@ mod tests {
         );
         assert_eq!(
             section.notice.as_ref().map(|n| n.text(Language::French)),
-            Some("Impossible d’enregistrer les seuils\u{a0}: the disk is full.".into())
+            Some("Impossible d’enregistrer les seuils\u{a0}: le disque est plein.".into())
         );
     }
 

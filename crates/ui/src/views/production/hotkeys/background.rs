@@ -31,6 +31,7 @@ use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesS
 use super::custom::parse;
 use super::keymap::{on_change, table};
 use super::shortcut_label;
+use crate::locale::{say, say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
@@ -199,31 +200,28 @@ impl Standing {
     /// syntax); `None` once it works in the background.
     #[must_use]
     pub fn sentence(&self, keys: &str) -> Option<String> {
-        let keys = shortcut_label(keys);
-        let front = "it works only while Open Record is in front";
-        Some(match self {
+        let key = match self {
             Self::Active => return None,
-            Self::Waiting => "Registering it with the system…".to_owned(),
-            Self::Unfit(Unfit::Keys) => format!(
-                "{keys} cannot work in the background, so {front}. A letter, a digit or F1 to F24 held with Ctrl or Alt can."
-            ),
-            Self::Unfit(Unfit::WindowsKey) => {
-                let key = if cfg!(target_os = "macos") {
-                    "Command"
-                } else {
-                    "Windows"
-                };
-                format!("{keys} holds the {key} key, which the system keeps, so {front}.")
-            }
-            Self::Unfit(Unfit::F12) => {
-                format!("Windows keeps F12 for its debugger, so {front}. Choose other keys.")
-            }
-            Self::Taken => format!(
-                "Another program uses {keys}, so Open Record does not get these keys, in front or behind, while that program runs. Choose other keys, or close that program."
-            ),
-            Self::Refused => format!("The system refused {keys}, so {front}."),
-            Self::Failed(error) => format!("{error} It works only while Open Record is in front."),
-        })
+            Self::Waiting => Key::HotkeysRegistering,
+            Self::Unfit(Unfit::Keys) => Key::HotkeysUnfit,
+            Self::Unfit(Unfit::WindowsKey) => Key::HotkeysWindowsKey,
+            Self::Unfit(Unfit::F12) => Key::HotkeysF12,
+            Self::Taken => Key::HotkeysHeldByOther,
+            Self::Refused => Key::HotkeysRefused,
+            Self::Failed(HotkeyError::Unavailable) => Key::HotkeysUnavailable,
+            Self::Failed(HotkeyError::NeedsPermission) => Key::HotkeysNeedsPermission,
+            Self::Failed(HotkeyError::Busy) => Key::HotkeysBusy,
+            Self::Failed(HotkeyError::Failed) => Key::HotkeysNotRegistered,
+        };
+        let system = if cfg!(target_os = "macos") {
+            say(Key::KeyNameCommand)
+        } else {
+            "Windows"
+        };
+        Some(say_with(
+            key,
+            &[("keys", &shortcut_label(keys)), ("key", system)],
+        ))
     }
 }
 
@@ -252,7 +250,7 @@ pub struct BackgroundShortcuts {
     /// A switch being saved.
     saving: bool,
     /// Why the last switch could not be saved.
-    save_error: Option<String>,
+    save_error: Option<Sentence>,
     /// The Hotkeys page is recording keys: nothing is registered, so that
     /// the keys pressed reach the window.
     held_back: bool,
@@ -353,8 +351,8 @@ impl BackgroundShortcuts {
 
     /// Why the last switch could not be saved, if it could not.
     #[must_use]
-    pub fn save_error(&self) -> Option<&str> {
-        self.save_error.as_deref()
+    pub(crate) fn save_error(&self) -> Option<&Sentence> {
+        self.save_error.as_ref()
     }
 
     /// Switch `id` on or off: saved first, off the UI thread, then
@@ -390,9 +388,9 @@ impl BackgroundShortcuts {
                         this.refresh(cx);
                     }
                     Err(error) => {
-                        this.save_error = Some(format!(
-                            "Could not save the switch: {error}. Nothing changed."
-                        ));
+                        this.save_error = Some(
+                            Sentence::new(Key::HotkeysSwitchNotSaved).with_reason("error", error),
+                        );
                     }
                 }
                 cx.notify();

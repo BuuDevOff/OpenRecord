@@ -18,7 +18,7 @@ use openrecord_application::ports::startup_recovery::{
 };
 
 use crate::components::StatusTone;
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, text, Key, Language, Reason};
 
 /// The recovery report as the view knows it.
 #[derive(Debug, Default)]
@@ -663,7 +663,7 @@ fn found(status: SessionStatus, language: Language) -> String {
             &[("reason", &reason.to_string())],
         ),
         SessionStatus::NewerVersion { .. } => text(Key::RecoveryFoundNewer, language).to_owned(),
-        other => sentence(&other.to_string()),
+        other => sentence(&Reason::from(other.to_string()).said_in(language)),
     }
 }
 
@@ -1475,7 +1475,7 @@ mod tests {
         ui.finish(Err(RecoveryActionError::InProgress), scanned());
         assert_eq!(
             ui.refusal(french).as_deref(),
-            Some("Rien n’a été fait\u{a0}: it is being recorded.")
+            Some("Rien n’a été fait\u{a0}: il est en cours d’enregistrement.")
         );
         assert_eq!(
             ui.refusal(Language::English).as_deref(),

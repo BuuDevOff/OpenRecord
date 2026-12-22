@@ -37,8 +37,7 @@ use std::sync::Arc;
 
 use gpui::{
     actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _,
-    Task, Window,
+    KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, Styled as _, Task, Window,
 };
 use openrecord_application::services::scene::{GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
@@ -48,7 +47,9 @@ use openrecord_domain::scene::{
 
 use self::model::{FilterKind, Knob, Shown};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use super::scenes::words::refusal_key;
 use super::scenes::ScenesRail;
+use crate::locale::{say, Key, Reason, Sentence};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::tokens::px;
@@ -217,7 +218,7 @@ pub struct SourceInspector {
     gesture: Option<(Control, GestureId)>,
     tracks: HashMap<Control, Track>,
     /// Why the last edit was refused.
-    notice: Option<SharedString>,
+    notice: Option<Sentence>,
     /// A stop to focus once it is drawn.
     pending_focus: Option<Stop>,
     /// The stops drawn in the last frame, in the order Tab visits them.
@@ -395,9 +396,10 @@ impl SourceInspector {
     /// item as it is now, so a key pressed again before the service's
     /// notice arrives starts from the new value.
     fn report(&mut self, result: Result<(), SceneError>, cx: &mut Context<'_, Self>) {
-        self.notice = result
-            .err()
-            .map(|error| format!("The change was not applied: {error}.").into());
+        self.notice = result.err().map(|error| {
+            let refused = refusal_key(&error);
+            Sentence::new(Key::InspectNotApplied).with_clause("error", Reason::new(error, refused))
+        });
         self.sync(cx);
         cx.notify();
     }
@@ -648,14 +650,14 @@ impl SourceInspector {
 
     /// Ask for a mask image for the filter at `slot`.
     fn choose_mask(slot: usize, cx: &mut Context<'_, Self>) {
-        let picked = pick_path(OpenRequest::file("Choose"), cx);
+        let picked = pick_path(OpenRequest::file(say(Key::SlideshowChoosePrompt)), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |inspector, cx| {
-                        inspector.notice = Some("The system file dialog did not open.".into());
+                        inspector.notice = Some(Key::SlideshowNoDialog.into());
                         cx.notify();
                     })
                     .ok();
@@ -664,7 +666,7 @@ impl SourceInspector {
             };
             this.update(cx, |inspector, cx| {
                 let Some(file) = path.to_str() else {
-                    inspector.notice = Some("This file's path cannot be used.".into());
+                    inspector.notice = Some(Key::SlideshowBadPath.into());
                     cx.notify();
                     return;
                 };

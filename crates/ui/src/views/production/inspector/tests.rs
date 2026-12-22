@@ -21,6 +21,7 @@ use openrecord_domain::source::SourceKindTag;
 
 use super::model::{FilterKind, Knob};
 use super::{Control, InspectorEvent, SourceInspector, Stop};
+use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::scenes::keys::{REDO_KEYS, UNDO_KEYS};
@@ -629,9 +630,9 @@ fn a_nested_scene_offers_no_effects_and_a_refused_edit_says_why() {
         inspector.update(cx, |inspector, cx| inspector.remove_filter(99, cx));
     });
     frames(&mut rig.cx, 1);
-    let notice = rig
-        .inspector
-        .read_with(&rig.cx, |inspector, _| inspector.notice.clone());
+    let notice = rig.inspector.read_with(&rig.cx, |inspector, _| {
+        inspector.notice.as_ref().map(Sentence::said)
+    });
     assert!(
         notice.is_some_and(|notice| notice.starts_with("The change was not applied")),
         "a refusal is reported"

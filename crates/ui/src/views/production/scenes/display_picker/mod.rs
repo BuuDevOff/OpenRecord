@@ -44,6 +44,7 @@ use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion};
 use self::model::{Field, FieldProblem};
 use super::model::describe;
 use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
 
 /// The longer side of the picture asked for, in pixels: twice the box it
@@ -184,7 +185,7 @@ impl DisplayPicker {
             }
         });
         let fields = Field::ALL.map(|field| {
-            cx.new(|cx| TextInput::plain(field.label(), field.label(), NUMBER_FIELD_BYTES, cx))
+            cx.new(|cx| TextInput::named(field.label(), field.label(), NUMBER_FIELD_BYTES, cx))
         });
         let events = fields
             .iter()
@@ -317,7 +318,7 @@ impl DisplayPicker {
                     Ok(Some(image)) => Still::Shown { key, image },
                     Ok(None) => Still::Failed {
                         key,
-                        reason: "The picture of the display could not be shown.".to_owned(),
+                        reason: text(Key::PickerNoPicture, Language::English).to_owned(),
                     },
                     Err(reason) => Still::Failed { key, reason },
                 };

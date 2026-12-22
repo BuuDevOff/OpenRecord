@@ -34,8 +34,8 @@ use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
 use super::capture;
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    Availability, Capture, Hint, HintKeys, LiveAction, RecordControl, RecordFollowUp, StatusLine,
-    VirtualCameraControl,
+    Availability, Capture, Hint, HintKeys, LiveAction, OutputControls, RecordControl,
+    RecordFollowUp, StatusLine, VirtualCameraControl,
 };
 use super::delay_control::QuickDelay;
 use super::hotkeys::shown_shortcut;
@@ -48,13 +48,14 @@ use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
 };
+use crate::locale::{say, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
 use crate::views::screen_reader;
 
 /// The accessible name of the summary's Retry.
-const RETRY_ALL: &str = "Retry the channels that failed";
+const RETRY_ALL: Key = Key::PanelRetryAll;
 
 /// Below this window width the transport bar is compact: the readout
 /// keeps CPU and RAM, and GPU and video memory stay in the Performance
@@ -160,9 +161,11 @@ pub(super) fn render(
         .capture
         .controls(capture::wired(cx.try_global::<UiServices>()));
     let keys = hint_keys(cx);
+    let camera_error: Option<SharedString> =
+        view.camera.error.as_ref().map(|error| error.said().into());
     let line = StatusLine {
         hovered: view.hint,
-        camera_error: view.camera.error.as_ref(),
+        camera_error: camera_error.as_ref(),
         go_live,
         record,
         record_note: view.record.note(),
@@ -189,22 +192,7 @@ pub(super) fn render(
         window,
         cx,
     );
-    let replay_button = output_button(
-        &REPLAY,
-        Pressed::capture(REPLAY.label, Capture::Replay, &outputs.replay),
-        &focus.replay,
-        palette,
-        window,
-        cx,
-    );
-    let screenshot_button = output_button(
-        &SCREENSHOT,
-        Pressed::capture(SCREENSHOT.label, Capture::Screenshot, &outputs.screenshot),
-        &focus.screenshot,
-        palette,
-        window,
-        cx,
-    );
+    let [replay_button, screenshot_button] = capture_buttons(&outputs, focus, palette, window, cx);
     glass_panel(palette)
         .children(view.light.overlay(palette))
         .flex_none()
@@ -314,7 +302,7 @@ struct Output {
     /// The box around the control that follows the pointer for the
     /// status line: the control's own hover listener is the tooltip's.
     area: &'static str,
-    label: &'static str,
+    label: Key,
     glyph: IconName,
     kind: ButtonKind,
     /// It shows its icon alone: a secondary action, named by its tooltip.
@@ -326,7 +314,7 @@ struct Output {
 const GO_LIVE: Output = Output {
     id: "go-live",
     area: "go-live-area",
-    label: "Go Live",
+    label: Key::GoLiveLabel,
     glyph: IconName::Live,
     kind: ButtonKind::Primary,
     icon_only: false,
@@ -337,7 +325,7 @@ const GO_LIVE: Output = Output {
 const REPLAY: Output = Output {
     id: "replay",
     area: "replay-area",
-    label: "Replay",
+    label: Key::PanelReplay,
     glyph: IconName::Replay,
     kind: ButtonKind::Secondary,
     icon_only: true,
@@ -348,13 +336,36 @@ const REPLAY: Output = Output {
 const SCREENSHOT: Output = Output {
     id: "screenshot",
     area: "screenshot-area",
-    label: "Screenshot",
+    label: Key::PanelScreenshot,
     glyph: IconName::Screenshot,
     kind: ButtonKind::Secondary,
     icon_only: true,
     hint: Hint::Screenshot,
     tooltip_key: "screenshot-tip",
 };
+
+/// Replay and Screenshot, as `outputs` says they stand.
+fn capture_buttons(
+    outputs: &OutputControls<'_>,
+    focus: &TransportFocus,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> [Stateful<Div>; 2] {
+    [
+        (&REPLAY, Capture::Replay, &outputs.replay, &focus.replay),
+        (
+            &SCREENSHOT,
+            Capture::Screenshot,
+            &outputs.screenshot,
+            &focus.screenshot,
+        ),
+    ]
+    .map(|(output, capture, availability, stop)| {
+        let pressed = Pressed::capture(say(output.label), capture, availability);
+        output_button(output, pressed, stop, palette, window, cx)
+    })
+}
 
 /// What a press on an output control does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -697,12 +708,12 @@ fn retry_all_button(
     let pending = view.channels.is_retrying();
     let element = ghost_button("live-retry", false, pending, palette)
         .role(Role::Button)
-        .aria_label(RETRY_ALL)
-        .child(RETRY)
+        .aria_label(say(RETRY_ALL))
+        .child(say(RETRY))
         .debug_selector(|| "live-retry".to_owned());
     let element = reachable(element, &view.transport.retry, radius::SM, palette, window);
     if pending {
-        element.aria_description(RETRYING)
+        element.aria_description(say(RETRYING))
     } else {
         element.on_click(cx.listener(|view, _, _, cx| {
             if let Some(failed) = view.live.retry_all().map(<[_]>::to_vec) {
@@ -763,7 +774,7 @@ fn camera_button(
         palette,
     )
     .role(Role::Button)
-    .aria_label("Virtual camera")
+    .aria_label(say(Key::PanelCamera))
     .aria_description(camera.hint())
     .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
         view.hover(Hint::VirtualCamera, *hovered, cx);
@@ -792,14 +803,14 @@ fn library_button(
     let open = view.surfaces.is_open(Drawer::Library);
     let element = ghost_button("library-toggle", open, false, palette)
         .role(Role::Button)
-        .aria_label("Recordings library")
+        .aria_label(say(Key::PanelLibraryName))
         .aria_expanded(open)
         .aria_keyshortcuts(shown_shortcut(cx, LIBRARY).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Library, cx)))
         .on_hover(
             cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Library, *hovered, cx)),
         )
-        .child("Library")
+        .child(say(Key::PanelLibrary))
         .debug_selector(|| "library-toggle".to_owned());
     reachable(
         element,
@@ -819,12 +830,12 @@ fn chat_button(
     let open = view.surfaces.is_open(Drawer::Chat);
     let element = ghost_button("chat-toggle", open, false, palette)
         .role(Role::Button)
-        .aria_label("Chat")
+        .aria_label(say(Key::PanelChat))
         .aria_expanded(open)
         .aria_keyshortcuts(shown_shortcut(cx, CHAT).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
         .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Chat, *hovered, cx)))
-        .child("Chat");
+        .child(say(Key::PanelChat));
     reachable(element, &view.transport.chat, radius::SM, palette, window)
 }
 
@@ -843,33 +854,33 @@ mod tests {
         let ready = Availability::ready();
         for output in [&REPLAY, &SCREENSHOT] {
             assert_eq!(
-                tooltip_text(output, output.label, &ready).as_deref(),
-                Some(output.label),
+                tooltip_text(output, say(output.label), &ready).as_deref(),
+                Some(say(output.label)),
                 "{}",
                 output.id
             );
         }
         // Go Live shows its label: no tooltip while it can be used.
-        assert_eq!(tooltip_text(&GO_LIVE, GO_LIVE.label, &ready), None);
+        assert_eq!(tooltip_text(&GO_LIVE, say(GO_LIVE.label), &ready), None);
     }
 
     #[test]
     fn a_capture_presses_only_while_it_can_be_used() {
         let ready = Availability::ready();
-        let pressed = Pressed::capture(REPLAY.label, Capture::Replay, &ready);
+        let pressed = Pressed::capture(say(REPLAY.label), Capture::Replay, &ready);
         assert_eq!(pressed.action, Some(Press::Capture(Capture::Replay)));
-        let blocked = Availability::blocked(REPLAY_UNWIRED);
-        let pressed = Pressed::capture(REPLAY.label, Capture::Replay, &blocked);
+        let blocked = Availability::blocked(say(REPLAY_UNWIRED));
+        let pressed = Pressed::capture(say(REPLAY.label), Capture::Replay, &blocked);
         assert_eq!(pressed.action, None);
     }
 
     #[test]
     fn a_disabled_output_says_why_in_its_tooltip() {
-        let blocked = Availability::blocked(REPLAY_UNWIRED);
+        let blocked = Availability::blocked(say(REPLAY_UNWIRED));
         for output in [&GO_LIVE, &REPLAY, &SCREENSHOT] {
             assert_eq!(
-                tooltip_text(output, output.label, &blocked).as_deref(),
-                Some(REPLAY_UNWIRED),
+                tooltip_text(output, say(output.label), &blocked).as_deref(),
+                Some(say(REPLAY_UNWIRED)),
                 "{}",
                 output.id
             );

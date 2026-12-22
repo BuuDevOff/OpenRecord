@@ -24,6 +24,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 
 use super::stream_metadata::MetadataChoices;
 use super::stream_profile::StreamChoices;
+use crate::locale::{say, say_with, Key, Sentence};
 
 /// Longest channel name, in characters.
 pub(in crate::views::settings) const CHANNEL_MAX_CHARS: usize = 100;
@@ -35,12 +36,11 @@ pub(in crate::views::settings) const KEY_MAX_LEN: usize = 1024;
 
 /// The message shown when a server address carries what looks like a
 /// secret: the address is stored and shown in clear.
-const SECRET_IN_URL: &str = "Put secrets in the key field, not here.";
+const SECRET_IN_URL: Key = Key::DestSecretInUrl;
 
 /// An SRT address that carries a passphrase or a stream ID: each has a
 /// field of its own (TASK.md 9.3d).
-const SRT_SECRET_IN_URL: &str =
-    "Put the passphrase in its field and the stream ID in the key field, not here.";
+const SRT_SECRET_IN_URL: Key = Key::DestSrtSecretInUrl;
 
 /// Every protocol, in the order the custom server offers them.
 pub(in crate::views::settings) const ALL_PROTOCOLS: [Protocol; 4] = [
@@ -80,10 +80,10 @@ fn protocol_for_scheme(scheme: &str) -> Option<Protocol> {
 /// What the key field of `protocol` is called.
 pub(in crate::views::settings) fn key_label(protocol: Protocol) -> &'static str {
     match protocol {
-        Protocol::Rtmp | Protocol::Rtmps => "Stream key",
-        Protocol::Srt => "Stream ID or key",
+        Protocol::Rtmp | Protocol::Rtmps => say(Key::DestKeyStream),
+        Protocol::Srt => say(Key::DestKeyStreamId),
         // RFC 9725 section 4.4: a bearer token.
-        Protocol::Whip => "Bearer token",
+        Protocol::Whip => say(Key::DestKeyToken),
     }
 }
 
@@ -326,7 +326,7 @@ pub(in crate::views::settings) struct FormModel {
     /// The messages of the last validation.
     pub errors: FieldErrors,
     /// Why the last save failed, if it did.
-    pub save_error: Option<String>,
+    pub save_error: Option<Sentence>,
     /// When editing: whether a key is saved for the destination.
     pub key_saved: bool,
     /// Whether a failed save cleared the key the user had entered, which
@@ -515,14 +515,14 @@ impl FormModel {
                 None
             },
             key: if self.key_cleared && key.is_empty() {
-                Some("The key was not saved and was cleared. Paste it again.".to_owned())
+                Some(say(Key::DestKeyCleared).to_owned())
             } else {
                 key_error(key, self.key_need(), self.protocol)
             },
             passphrase: if !shown || (self.passphrase.remove && passphrase.is_empty()) {
                 None
             } else if self.passphrase.cleared && passphrase.is_empty() {
-                Some("The passphrase was not saved and was cleared. Paste it again.".to_owned())
+                Some(say(Key::DestPassphraseCleared).to_owned())
             } else {
                 passphrase_error(passphrase)
             },
@@ -565,16 +565,19 @@ pub(in crate::views::settings) fn channel_error(
 ) -> Option<String> {
     let channel = channel.trim();
     if channel.is_empty() {
-        return Some("Enter a channel name.".to_owned());
+        return Some(say(Key::DestChannelEmpty).to_owned());
     }
     if channel.chars().count() > CHANNEL_MAX_CHARS {
-        return Some(format!("Use at most {CHANNEL_MAX_CHARS} characters."));
+        return Some(say_with(
+            Key::DestChannelTooLong,
+            &[("max", &CHANNEL_MAX_CHARS.to_string())],
+        ));
     }
     if channel
         .chars()
         .any(|ch| ch.is_control() || is_bidi_control(ch))
     {
-        return Some("Remove control characters.".to_owned());
+        return Some(say(Key::DestControlCharacters).to_owned());
     }
     let lower = channel.to_lowercase();
     let taken = existing.iter().any(|destination| {
@@ -582,7 +585,7 @@ pub(in crate::views::settings) fn channel_error(
             && destination.platform == *platform_id
             && destination.channel.trim().to_lowercase() == lower
     });
-    taken.then(|| format!("Already set up for {platform_name}."))
+    taken.then(|| say_with(Key::DestTaken, &[("platform", platform_name)]))
 }
 
 /// What is wrong with the server address `url` for `protocol`, if
@@ -591,22 +594,25 @@ pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Op
     let url = url.trim();
     let expected = scheme(protocol);
     if url.is_empty() {
-        return Some(format!(
-            "Enter a server address, like {}.",
-            example_url(protocol)
+        return Some(say_with(
+            Key::DestUrlEmpty,
+            &[("example", example_url(protocol))],
         ));
     }
     if url.len() > URL_MAX_LEN {
-        return Some(format!("Too long: use at most {URL_MAX_LEN} characters."));
+        return Some(say_with(
+            Key::DestTooLong,
+            &[("max", &URL_MAX_LEN.to_string())],
+        ));
     }
     if url.chars().any(char::is_whitespace) {
-        return Some("Remove the spaces.".to_owned());
+        return Some(say(Key::DestSpaces).to_owned());
     }
     if !url.chars().all(|ch| ch.is_ascii_graphic()) {
-        return Some("Use ASCII only. Write international names in punycode (xn--).".to_owned());
+        return Some(say(Key::DestAscii).to_owned());
     }
     let Some((written, rest)) = url.split_once("://") else {
-        return Some(format!("Start the address with {expected}://."));
+        return Some(say_with(Key::DestScheme, &[("scheme", expected)]));
     };
     let written = written.to_ascii_lowercase();
     if written != expected {
@@ -615,20 +621,18 @@ pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Op
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     if authority.contains('@') {
-        return Some(SECRET_IN_URL.to_owned());
+        return Some(say(SECRET_IN_URL).to_owned());
     }
     if let Some(message) = authority_error(authority, protocol) {
         return Some(message);
     }
     if query_has_secret(tail) {
-        return Some(
-            if protocol == Protocol::Srt {
-                SRT_SECRET_IN_URL
-            } else {
-                SECRET_IN_URL
-            }
-            .to_owned(),
-        );
+        let key = if protocol == Protocol::Srt {
+            SRT_SECRET_IN_URL
+        } else {
+            SECRET_IN_URL
+        };
+        return Some(say(key).to_owned());
     }
     None
 }
@@ -638,16 +642,20 @@ fn scheme_message(written: &str, protocol: Protocol) -> String {
     let expected = scheme(protocol);
     if protocol == Protocol::Whip && written == "http" {
         // RFC 9725 section 4.1: "HTTPS SHALL be used".
-        return "WHIP needs https://.".to_owned();
+        return say(Key::DestWhipHttps).to_owned();
     }
     match protocol_for_scheme(written) {
-        Some(other) => format!(
-            "Starts with {written}://. Choose {} or use {expected}://.",
-            protocol_label(other)
+        Some(other) => say_with(
+            Key::DestSchemeOther,
+            &[
+                ("written", written),
+                ("protocol", protocol_label(other)),
+                ("scheme", expected),
+            ],
         ),
-        None => format!(
-            "{} addresses start with {expected}://.",
-            protocol_label(protocol)
+        None => say_with(
+            Key::DestSchemeWrong,
+            &[("protocol", protocol_label(protocol)), ("scheme", expected)],
         ),
     }
 }
@@ -656,16 +664,16 @@ fn scheme_message(written: &str, protocol: Protocol) -> String {
 fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
     let port = if let Some(bracketed) = authority.strip_prefix('[') {
         let Some((inside, after)) = bracketed.split_once(']') else {
-            return Some("Close the IPv6 address with ], like [2001:db8::1].".to_owned());
+            return Some(say(Key::DestIpv6Open).to_owned());
         };
         let is_ipv6 = |ch: char| ch.is_ascii_hexdigit() || ch == ':' || ch == '.';
         if inside.is_empty() || !inside.chars().all(is_ipv6) {
-            return Some("Write the IPv6 address like [2001:db8::1].".to_owned());
+            return Some(say(Key::DestIpv6).to_owned());
         }
         match after.strip_prefix(':') {
             Some(port) => Some(port),
             None if after.is_empty() => None,
-            None => return Some("Use a port between 1 and 65535.".to_owned()),
+            None => return Some(say(Key::DestPort).to_owned()),
         }
     } else {
         let (host, port) = match authority.split_once(':') {
@@ -673,24 +681,22 @@ fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
             None => (authority, None),
         };
         if host.is_empty() {
-            return Some(format!(
-                "Add the server name after {}://.",
-                scheme(protocol)
+            return Some(say_with(
+                Key::DestHostMissing,
+                &[("scheme", scheme(protocol))],
             ));
         }
         let is_host = |ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.';
         if !host.chars().all(is_host) {
-            return Some(
-                "Use only letters, digits, dots and hyphens in the server name.".to_owned(),
-            );
+            return Some(say(Key::DestHost).to_owned());
         }
         port
     };
     match port {
-        Some(port) if !is_valid_port(port) => Some("Use a port between 1 and 65535.".to_owned()),
-        None if protocol == Protocol::Srt => Some(format!(
-            "SRT needs a port, like {}.",
-            example_url(Protocol::Srt)
+        Some(port) if !is_valid_port(port) => Some(say(Key::DestPort).to_owned()),
+        None if protocol == Protocol::Srt => Some(say_with(
+            Key::DestSrtPort,
+            &[("example", example_url(Protocol::Srt))],
         )),
         _ => None,
     }
@@ -727,11 +733,15 @@ pub(in crate::views::settings) fn passphrase_error(passphrase: &str) -> Option<S
     }
     let problem = validate_srt_passphrase(Secret::new(passphrase)).err()?;
     Some(match problem {
-        PassphraseProblem::Empty => "Enter a passphrase, or leave the field empty.".to_owned(),
-        PassphraseProblem::TooShort | PassphraseProblem::TooLong => {
-            format!("Use {MIN_SRT_PASSPHRASE_BYTES} to {MAX_SRT_PASSPHRASE_BYTES} characters.")
-        }
-        PassphraseProblem::ControlCharacter => "Remove control characters.".to_owned(),
+        PassphraseProblem::Empty => say(Key::DestPassphraseEmpty).to_owned(),
+        PassphraseProblem::TooShort | PassphraseProblem::TooLong => say_with(
+            Key::DestPassphraseLength,
+            &[
+                ("min", &MIN_SRT_PASSPHRASE_BYTES.to_string()),
+                ("max", &MAX_SRT_PASSPHRASE_BYTES.to_string()),
+            ],
+        ),
+        PassphraseProblem::ControlCharacter => say(Key::DestControlCharacters).to_owned(),
     })
 }
 
@@ -746,27 +756,30 @@ pub(in crate::views::settings) fn key_error(
     }
     if key.is_empty() {
         let message = match protocol {
-            Protocol::Rtmp | Protocol::Rtmps => "Paste your stream key.",
-            Protocol::Srt => "Paste your stream ID or key.",
-            Protocol::Whip => "Paste your bearer token.",
+            Protocol::Rtmp | Protocol::Rtmps => say(Key::DestKeyMissing),
+            Protocol::Srt => say(Key::DestStreamIdMissing),
+            Protocol::Whip => say(Key::DestTokenMissing),
         };
         return (need == KeyNeed::Required).then(|| message.to_owned());
     }
     if key.len() > KEY_MAX_LEN {
-        return Some(format!("Too long: use at most {KEY_MAX_LEN} characters."));
+        return Some(say_with(
+            Key::DestTooLong,
+            &[("max", &KEY_MAX_LEN.to_string())],
+        ));
     }
     if key.chars().any(char::is_whitespace) {
         return Some(
             match protocol {
-                Protocol::Rtmp | Protocol::Rtmps => "Remove the spaces. Paste only the key.",
-                Protocol::Srt => "Remove the spaces. Paste only the ID or key.",
-                Protocol::Whip => "Remove the spaces. Paste only the token.",
+                Protocol::Rtmp | Protocol::Rtmps => say(Key::DestKeySpaces),
+                Protocol::Srt => say(Key::DestStreamIdSpaces),
+                Protocol::Whip => say(Key::DestTokenSpaces),
             }
             .to_owned(),
         );
     }
     if key.chars().any(|ch| ch.is_control() || is_bidi_control(ch)) {
-        return Some("Remove control characters.".to_owned());
+        return Some(say(Key::DestControlCharacters).to_owned());
     }
     None
 }
@@ -1000,7 +1013,7 @@ mod tests {
             assert_eq!(url_error(url, protocol).as_deref(), expected, "{url}");
         }
         // SRT has a field for each of its two secrets.
-        let expected = Some(SRT_SECRET_IN_URL);
+        let expected = Some(say(SRT_SECRET_IN_URL));
         for (protocol, url) in [
             (
                 Protocol::Srt,

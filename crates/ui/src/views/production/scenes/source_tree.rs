@@ -22,6 +22,7 @@ use crate::components::{
     chevron, empty_state, focus_ring, ghost_button, glass_panel, pointer_tooltip, IconName,
     RING_ROOM,
 };
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::layout::{header_meta, panel_header};
@@ -65,10 +66,13 @@ impl ScenesRail {
             cx,
         );
         let scene_name = self.active_scene().map(|scene| scene.name.clone());
-        let mut header = panel_header("Sources", palette);
+        let mut header = panel_header(say(Key::RailSources), palette);
         if let Some(rows) = rows.as_ref().filter(|rows| !rows.is_empty()) {
             let items = self.active_scene().map_or(rows.len(), Scene::item_count);
-            header = header.child(header_meta(count_label(items, "item", "items"), palette));
+            header = header.child(header_meta(
+                count_label(items, Key::RailOneItem, Key::RailManyItems),
+                palette,
+            ));
         }
         header = header.child(self.add_source_button(palette, cx));
 
@@ -91,16 +95,16 @@ impl ScenesRail {
             (Some(_), _) => div()
                 .flex_1()
                 .child(empty_state(
-                    "No sources in this scene",
-                    "Add a source or another scene.",
+                    say(Key::RailNoSources),
+                    say(Key::RailNoSourcesBody),
                     palette,
                 ))
                 .into_any_element(),
             (None, _) => div()
                 .flex_1()
                 .child(empty_state(
-                    "No scene selected",
-                    "Add a scene first.",
+                    say(Key::RailNoSelection),
+                    say(Key::RailNoSelectionBody),
                     palette,
                 ))
                 .into_any_element(),
@@ -118,11 +122,11 @@ impl ScenesRail {
         let mut add = ghost_button("scene-rail-add-source", open, disabled, palette)
             .relative()
             .role(Role::Button)
-            .aria_label("Add to the scene")
+            .aria_label(say(Key::RailAddToScene))
             .aria_expanded(open)
-            .child("Add");
+            .child(say(Key::RailAdd));
         if disabled {
-            return add.aria_description("Add a scene first");
+            return add.aria_description(say(Key::RailAddSceneFirst));
         }
         let opener = self.focus.add_source.clone();
         add = add
@@ -150,7 +154,7 @@ impl ScenesRail {
             .id("source-tree")
             .track_focus(&self.focus.sources)
             .role(Role::Tree)
-            .aria_label(format!("Sources in {scene_name}"))
+            .aria_label(say_with(Key::RailSourcesIn, &[("scene", scene_name)]))
             .flex()
             .flex_col()
             .flex_1()
@@ -334,11 +338,12 @@ impl ScenesRail {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let group = row.item;
-        let label: SharedString = if expanded {
-            format!("Collapse {}", row.name).into()
+        let action = if expanded {
+            Key::RailCollapse
         } else {
-            format!("Expand {}", row.name).into()
+            Key::RailExpand
         };
+        let label: SharedString = say_with(action, &[("name", &row.name)]).into();
         let button = div()
             .id(("source-group-chevron", group.get()))
             .role(Role::Button)
@@ -377,7 +382,7 @@ impl ScenesRail {
         } else {
             (IconName::EyeOff, palette.text_faint)
         };
-        let label: SharedString = format!("Show {}", row.name).into();
+        let label: SharedString = say_with(Key::RailShowName, &[("name", &row.name)]).into();
         let button = flag_button(
             ("source-eye", id.get()),
             icon_name,
@@ -413,7 +418,7 @@ impl ScenesRail {
         } else {
             (IconName::LockOpen, palette.text_faint)
         };
-        let label: SharedString = format!("Lock {}", row.name).into();
+        let label: SharedString = say_with(Key::RailLockName, &[("name", &row.name)]).into();
         let button = flag_button(
             ("source-lock", id.get()),
             icon_name,

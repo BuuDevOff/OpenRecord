@@ -28,7 +28,7 @@ use super::panel::MixerPanel;
 use super::rows::StripRow;
 use super::trim;
 use crate::components::{empty_state, focus_ring, ghost_button};
-use crate::locale::{self, text, Key};
+use crate::locale::{self, service_words, text, Key};
 use crate::probe;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{control, font_size, line_height, px, radius, spacing};
@@ -987,6 +987,9 @@ impl Render for MixerPanel {
             // The language changed: say the strips again in it.
             self.said_in = language;
             self.reload(cx);
+            if let Some(editor) = self.effects.as_mut() {
+                editor.reword();
+            }
         }
         let keyboard = window.last_input_was_keyboard();
         let root = div()
@@ -1002,7 +1005,7 @@ impl Render for MixerPanel {
         if !self.available() {
             return root.child(empty_state(
                 text(Key::MixerUnavailable, language),
-                self.unavailable.clone(),
+                service_words(&self.unavailable),
                 &palette,
             ));
         }

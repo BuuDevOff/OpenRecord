@@ -16,35 +16,29 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, AnyElement, Context, KeyDownEvent, Role};
 use openrecord_application::ports::settings_archive::{
     ExportReport, ImportPreview, PendingSettings, Scheduled, SettingsArchive, SettingsArchiveError,
-    SettingsFile, NOT_INCLUDED,
+    SettingsFile, MAX_ARCHIVE_MIB,
 };
 
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::locale::{say, say_with, service_words, Key};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
 
 /// The section's title.
-pub(super) const TITLE: &str = "Settings backup";
+pub(super) const TITLE: Key = Key::BackupTitle;
 
 /// What the section says first.
-pub(super) const INTRO: &str = "Export saves your settings in one file that you can import \
-                                here or on another computer. Import and reset take effect the \
-                                next time Open Record starts, and each file they replace is \
-                                kept beside it as a copy.";
+pub(super) const INTRO: Key = Key::BackupIntro;
 
 /// The question before an import is scheduled.
-pub(super) const IMPORT_QUESTION: &str =
-    "Import these settings? They take effect the next time Open Record starts.";
+pub(super) const IMPORT_QUESTION: Key = Key::BackupImportQuestion;
 
 /// The question before a reset is scheduled.
-pub(super) const RESET_QUESTION: &str = "Reset every setting to its default the next time \
-                                         Open Record starts? Each settings file is kept beside \
-                                         it as a copy, and the stream keys of your destinations \
-                                         are deleted from the credential store.";
+pub(super) const RESET_QUESTION: Key = Key::BackupResetQuestion;
 
 /// Name offered for an export.
 const EXPORT_NAME: &str = "open-record-settings.json";
@@ -75,14 +69,15 @@ pub(super) enum Action {
 }
 
 impl Action {
-    /// The start of a message saying the action failed.
-    fn failed(self) -> &'static str {
-        match self {
-            Self::Export => "Could not export the settings.",
-            Self::Import => "Could not import the settings.",
-            Self::Reset => "Could not reset the settings.",
-            Self::Cancel => "Could not cancel the change waiting for the next start.",
-        }
+    /// The message saying the action failed, with why.
+    fn failed(self, why: &str) -> String {
+        let key = match self {
+            Self::Export => Key::BackupExportFailed,
+            Self::Import => Key::BackupImportFailed,
+            Self::Reset => Key::BackupResetFailed,
+            Self::Cancel => Key::BackupCancelFailed,
+        };
+        say_with(key, &[("why", why)])
     }
 }
 
@@ -146,40 +141,93 @@ impl From<Option<Scheduled>> for Waiting {
     }
 }
 
-/// `files` as words inside a sentence: "preferences, scenes and
-/// destinations".
-pub(super) fn listed(files: &[SettingsFile]) -> String {
-    let nouns: Vec<&str> = files.iter().map(|file| file.noun()).collect();
-    match nouns.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+/// The name of `file` inside a sentence.
+fn noun_key(file: SettingsFile) -> Key {
+    match file {
+        SettingsFile::Preferences => Key::BackupPreferences,
+        SettingsFile::Workspace => Key::BackupWorkspace,
+        SettingsFile::Scenes => Key::BackupScenes,
+        SettingsFile::SceneCollections => Key::BackupCollections,
+        SettingsFile::AudioRouting => Key::BackupAudio,
+        SettingsFile::Destinations => Key::BackupDestinations,
     }
 }
 
+/// `files` as words inside a sentence: "preferences, scenes and
+/// destinations".
+pub(super) fn listed(files: &[SettingsFile]) -> String {
+    let nouns: Vec<&str> = files.iter().map(|file| say(noun_key(*file))).collect();
+    match nouns.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => say_with(
+            Key::BackupListLast,
+            &[("first", &first.join(", ")), ("last", last)],
+        ),
+    }
+}
+
+/// Why an archive was refused, or a change could not be made, as a
+/// sentence: by the variant of the error, whose own words are English and
+/// for the log (ADR-0294).
+pub(super) fn why(error: &SettingsArchiveError) -> String {
+    let of = |key: Key, file: SettingsFile| say_with(key, &[("file", say(noun_key(file)))]);
+    let key = match error {
+        SettingsArchiveError::Unavailable => Key::BackupWhyUnavailable,
+        SettingsArchiveError::Unreadable => Key::BackupWhyUnreadable,
+        SettingsArchiveError::NotArchive => Key::BackupWhyNotArchive,
+        SettingsArchiveError::TooLarge => {
+            return say_with(
+                Key::BackupWhyTooLarge,
+                &[("max", &MAX_ARCHIVE_MIB.to_string())],
+            );
+        }
+        SettingsArchiveError::NewerArchive { found, supported } => {
+            return say_with(
+                Key::BackupWhyNewer,
+                &[
+                    ("found", &found.to_string()),
+                    ("supported", &supported.to_string()),
+                ],
+            );
+        }
+        SettingsArchiveError::Damaged => Key::BackupWhyDamaged,
+        SettingsArchiveError::Empty => Key::BackupWhyEmpty,
+        SettingsArchiveError::NewerFile(file) => return of(Key::BackupWhyNewerFile, *file),
+        SettingsArchiveError::UnsupportedFile(file) => {
+            return of(Key::BackupWhyUnsupportedFile, *file);
+        }
+        SettingsArchiveError::DamagedFile(file) => return of(Key::BackupWhyDamagedFile, *file),
+        SettingsArchiveError::NothingToExport => Key::BackupWhyNothing,
+        SettingsArchiveError::SettingsUnreadable => Key::BackupWhySettings,
+        SettingsArchiveError::InsideSettingsFolder => Key::BackupWhyInside,
+        SettingsArchiveError::Unwritable => Key::BackupWhyUnwritable,
+    };
+    say(key).to_owned()
+}
+
 /// What the section says under its intro: the secrets an archive never
-/// holds.
-pub(super) fn secrets_note() -> String {
-    let [first, second, third] = NOT_INCLUDED;
-    format!(
-        "{first}, {} and {third} are never included: they stay in this computer's credential \
-         store.",
-        second.to_lowercase()
-    )
+/// holds, those the port names (`NOT_INCLUDED`).
+pub(super) fn secrets_note() -> &'static str {
+    say(Key::BackupSecrets)
 }
 
 /// What the section says once an archive is written.
 pub(super) fn export_notice(report: &ExportReport) -> String {
-    let mut text = format!("Settings exported: {}.", listed(&report.files));
+    let mut parts = vec![say_with(
+        Key::BackupExported,
+        &[("files", &listed(&report.files))],
+    )];
     if report.destinations > 0 {
-        text.push_str(" The destinations are in it without their stream keys.");
+        parts.push(say(Key::BackupExportedNoKeys).to_owned());
     }
     if !report.left_out.is_empty() {
-        text.push_str(" Left out because this build cannot read them: ");
-        text.push_str(&listed(&report.left_out));
-        text.push('.');
+        parts.push(say_with(
+            Key::BackupLeftOut,
+            &[("files", &listed(&report.left_out))],
+        ));
     }
-    text
+    parts.join(" ")
 }
 
 /// What the dry run found, one line each, above the import question.
@@ -198,44 +246,34 @@ pub(super) fn preview_lines(preview: &ImportPreview) -> Vec<String> {
         .collect();
     let mut lines = Vec::new();
     if !replaced.is_empty() {
-        lines.push(format!(
-            "Replaces your {}; the current files are kept as copies.",
-            listed(&replaced)
+        lines.push(say_with(
+            Key::BackupReplaces,
+            &[("files", &listed(&replaced))],
         ));
     }
     if !added.is_empty() {
-        lines.push(format!("Adds {}.", listed(&added)));
+        lines.push(say_with(Key::BackupAdds, &[("files", &listed(&added))]));
     }
     if !preview.kept.is_empty() {
-        lines.push(format!(
-            "Leaves your {} as they are.",
-            listed(&preview.kept)
+        lines.push(say_with(
+            Key::BackupLeaves,
+            &[("files", &listed(&preview.kept))],
         ));
     }
     match preview.destinations {
         0 => {}
-        1 => lines.push(
-            "1 destination comes without its stream key: on the computer it was exported from \
-             the key is found again unless the destination changed since; elsewhere, add it \
-             again."
-                .to_owned(),
-        ),
-        count => lines.push(format!(
-            "{count} destinations come without their stream keys: on the computer they were \
-             exported from the keys of those that did not change since are found again; \
-             elsewhere, add each key again."
+        1 => lines.push(say(Key::BackupOneKeyless).to_owned()),
+        count => lines.push(say_with(
+            Key::BackupManyKeyless,
+            &[("count", &count.to_string())],
         )),
     }
     match preview.keys_deleted {
         0 => {}
-        1 => lines.push(
-            "1 of your destinations is different or missing in this file: its saved stream key \
-             and sign-in are deleted from this computer."
-                .to_owned(),
-        ),
-        count => lines.push(format!(
-            "{count} of your destinations are different or missing in this file: their saved \
-             stream keys and sign-ins are deleted from this computer."
+        1 => lines.push(say(Key::BackupOneKeyDeleted).to_owned()),
+        count => lines.push(say_with(
+            Key::BackupManyKeysDeleted,
+            &[("count", &count.to_string())],
         )),
     }
     lines
@@ -244,13 +282,10 @@ pub(super) fn preview_lines(preview: &ImportPreview) -> Vec<String> {
 /// What the section says about the change waiting for the next start.
 pub(super) fn scheduled_line(scheduled: &Scheduled) -> String {
     match scheduled {
-        Scheduled::Import(files) => format!(
-            "An import of your {} is waiting: it takes effect the next time Open Record starts.",
-            listed(files)
-        ),
-        Scheduled::Reset(_) => "A reset is waiting: the settings go back to their defaults the \
-                                next time Open Record starts."
-            .to_owned(),
+        Scheduled::Import(files) => {
+            say_with(Key::BackupImportWaiting, &[("files", &listed(files))])
+        }
+        Scheduled::Reset(_) => say(Key::BackupResetWaiting).to_owned(),
     }
 }
 
@@ -258,9 +293,9 @@ pub(super) fn scheduled_line(scheduled: &Scheduled) -> String {
 pub(super) fn notice_text(notice: &Notice) -> String {
     match notice {
         Notice::Exported(report) => export_notice(report),
-        Notice::Cancelled => "Cancelled: nothing changes at the next start.".to_owned(),
-        Notice::Failed(action, error) => format!("{} {error}", action.failed()),
-        Notice::NoDialog(action) => format!("{} The file dialog did not open.", action.failed()),
+        Notice::Cancelled => say(Key::BackupCancelled).to_owned(),
+        Notice::Failed(action, error) => action.failed(&why(error)),
+        Notice::NoDialog(action) => action.failed(say(Key::BackupNoDialog)),
     }
 }
 
@@ -358,7 +393,7 @@ impl SettingsView {
         self.backup.question = None;
         self.backup.notice = None;
         cx.notify();
-        let picked = pick_path(OpenRequest::file("Import"), cx);
+        let picked = pick_path(OpenRequest::file(say(Key::BackupImport)), cx);
         cx.spawn(async move |this, cx| {
             let from = match picked.await {
                 Picked::Chosen(from) => from,
@@ -511,14 +546,15 @@ impl SettingsView {
     ) -> AnyElement {
         self.read_scheduled(cx);
         let mut panel = glass_panel(palette)
-            .child(section_header(TITLE, None, palette))
-            .child(div().child(INTRO))
+            .child(section_header(say(TITLE), None, palette))
+            .child(div().child(say(INTRO)))
             .child(note(secrets_note(), palette));
         let unavailable = cx.try_global::<UiServices>().map_or(Some(""), |services| {
             services.settings_archive.unavailable_reason()
         });
+
         if let Some(reason) = unavailable.filter(|reason| !reason.is_empty()) {
-            panel = panel.child(note(reason, palette));
+            panel = panel.child(note(service_words(reason), palette));
         }
         let enabled = unavailable.is_none() && self.backup.busy.is_none();
         if let Waiting::Change(scheduled) = self.backup.waiting.clone() {
@@ -582,19 +618,19 @@ impl SettingsView {
     ) -> AnyElement {
         let busy = self.backup.busy;
         let export_label = if busy == Some(Action::Export) {
-            "Exporting…"
+            say(Key::BackupExporting)
         } else {
-            "Export settings…"
+            say(Key::BackupExport)
         };
         let import_label = if busy == Some(Action::Import) {
-            "Checking…"
+            say(Key::BackupChecking)
         } else {
-            "Import settings…"
+            say(Key::BackupImportSettings)
         };
         let reset_label = if busy == Some(Action::Reset) {
-            "Resetting…"
+            say(Key::BackupResetting)
         } else {
-            "Reset to defaults…"
+            say(Key::BackupResetAsk)
         };
         let export = self.backup_button(
             Spec(EXPORT_FOCUS, export_label, ButtonKind::Secondary),
@@ -635,8 +671,8 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let label = match scheduled {
-            Scheduled::Import(_) => "Cancel the import",
-            Scheduled::Reset(_) => "Cancel the reset",
+            Scheduled::Import(_) => say(Key::BackupCancelImport),
+            Scheduled::Reset(_) => say(Key::BackupCancelReset),
         };
         let cancel = self.backup_button(
             Spec(CANCEL_PENDING_FOCUS, label, ButtonKind::Secondary),
@@ -669,24 +705,29 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let enabled = self.backup.busy.is_none();
-        let (lines, asked, confirm_label, confirm_kind) = match question {
+        let (lines, asked, confirm, confirm_kind) = match question {
             Question::Import { preview, .. } => (
                 preview_lines(preview),
                 IMPORT_QUESTION,
-                "Import",
+                Key::BackupImport,
                 ButtonKind::Primary,
             ),
-            Question::Reset => (Vec::new(), RESET_QUESTION, "Reset", ButtonKind::Danger),
+            Question::Reset => (
+                Vec::new(),
+                RESET_QUESTION,
+                Key::BackupReset,
+                ButtonKind::Danger,
+            ),
         };
         let keep = self.backup_button(
-            Spec(KEEP_FOCUS, "Cancel", ButtonKind::Quiet),
+            Spec(KEEP_FOCUS, say(Key::BackupCancel), ButtonKind::Quiet),
             true,
             palette,
             cx,
             Self::keep_settings,
         );
         let confirm = self.backup_button(
-            Spec(CONFIRM_FOCUS, confirm_label, confirm_kind),
+            Spec(CONFIRM_FOCUS, say(confirm), confirm_kind),
             enabled,
             palette,
             cx,
@@ -720,7 +761,7 @@ impl SettingsView {
                             .role(Role::Alert)
                             .flex_1()
                             .min_w_0()
-                            .child(asked),
+                            .child(say(asked)),
                     )
                     .child(keep)
                     .child(confirm),

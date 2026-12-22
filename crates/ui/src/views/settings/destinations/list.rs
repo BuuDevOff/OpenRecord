@@ -9,12 +9,13 @@ use gpui::{
 use openrecord_domain::platform::PlatformInfo;
 use openrecord_domain::stream::Destination;
 
-use super::catalog::{find_in, UNKNOWN_PLATFORM};
+use super::catalog::{find_in, name_of, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
 use super::{current_persistence_note, services, Flow, NO_STORAGE};
 use crate::components::{
     button, glass_panel, platform_badge, section_header, toggle, ButtonKind, SWITCH_RADIUS,
 };
+use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{
@@ -32,8 +33,8 @@ fn server_text(platform: &PlatformInfo, destination: &Destination) -> String {
     match &destination.ingest_url {
         Some(url) => url.clone(),
         None => automatic_endpoint(platform, destination.protocol).map_or_else(
-            || "No server set".to_owned(),
-            |endpoint| format!("Automatic ({})", endpoint.url),
+            || say(Key::DestNoServer).to_owned(),
+            |endpoint| say_with(Key::DestAutomaticServer, &[("url", endpoint.url)]),
         ),
     }
 }
@@ -59,7 +60,7 @@ impl SettingsView {
         self.focusable(
             button(
                 "add-destination",
-                "Add a destination",
+                say(Key::DestAdd),
                 ButtonKind::Primary,
                 false,
                 palette,
@@ -73,12 +74,18 @@ impl SettingsView {
 
     fn render_list(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let category = SettingsCategory::Destinations;
-        let header = page_header(category.label(), category.summary(), palette);
+        let header = page_header(
+            category.label_in(current()),
+            category.summary_in(current()),
+            palette,
+        );
         let mut page = column();
         if services(cx).is_none() {
-            return page
-                .child(header)
-                .child(error_note("destinations-error", NO_STORAGE, palette));
+            return page.child(header).child(error_note(
+                "destinations-error",
+                say(NO_STORAGE),
+                palette,
+            ));
         }
         let destinations = match &self.destinations.listing.read {
             // The first read has not answered yet, for a frame or so.
@@ -90,7 +97,7 @@ impl SettingsView {
             Some(Err(error)) => {
                 return page.child(header).child(error_note(
                     "destinations-error",
-                    format!("Could not read your destinations: {error}."),
+                    say_with(Key::DestUnreadable, &[("error", &error.to_string())]),
                     palette,
                 ));
             }
@@ -104,23 +111,30 @@ impl SettingsView {
         };
         page = page.child(page_note(current_persistence_note(cx), palette));
         if let Some(notice) = &self.destinations.notice {
-            page = page.child(error_note("destinations-notice", notice.clone(), palette));
+            page = page.child(error_note("destinations-notice", notice.said(), palette));
         }
         let panel = if destinations.is_empty() {
             glass_panel(palette)
-                .child(section_header("Your destinations", None, palette))
-                .child(div().text_color(palette.text_muted).child(
-                    "No destinations yet. Add one for each platform or server you \
-                     stream to; it appears here and as a channel in Production.",
-                ))
+                .child(section_header(say(Key::DestYours), None, palette))
+                .child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child(say(Key::DestNone)),
+                )
                 .child(div().flex().child(self.add_button(palette, cx)))
         } else {
             let enabled = destinations.iter().filter(|d| d.enabled).count();
-            let meta = format!("{} configured · {enabled} enabled", destinations.len());
+            let meta = say_with(
+                Key::DestCount,
+                &[
+                    ("count", &destinations.len().to_string()),
+                    ("enabled", &enabled.to_string()),
+                ],
+            );
             let mut rows = div()
                 .id("destination-list")
                 .role(Role::List)
-                .aria_label("Your destinations")
+                .aria_label(say(Key::DestYours))
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
@@ -129,7 +143,7 @@ impl SettingsView {
             }
             glass_panel(palette)
                 .child(section_header(
-                    "Your destinations",
+                    say(Key::DestYours),
                     Some(meta.into()),
                     palette,
                 ))
@@ -152,7 +166,7 @@ impl SettingsView {
         let channel: SharedString = destination.channel.clone().into();
         let detail = format!(
             "{} · {} · {}",
-            platform.name,
+            name_of(&platform),
             protocol_label(destination.protocol),
             server_text(&platform, destination)
         );
@@ -164,7 +178,7 @@ impl SettingsView {
             .focusable(
                 button(
                     ("edit-destination", raw),
-                    "Edit",
+                    say(Key::DestEdit),
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -173,13 +187,13 @@ impl SettingsView {
                 radius::MD,
                 palette,
             )
-            .aria_label(format!("Edit {channel}"))
+            .aria_label(say_with(Key::DestEditName, &[("channel", &channel)]))
             .on_click(cx.listener(move |view, _, _, cx| view.open_edit(id, cx)));
         let remove = self
             .focusable(
                 button(
                     ("remove-destination", raw),
-                    "Remove",
+                    say(Key::DestRemove),
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -188,7 +202,7 @@ impl SettingsView {
                 radius::MD,
                 palette,
             )
-            .aria_label(format!("Remove {channel}"))
+            .aria_label(say_with(Key::DestRemoveName, &[("channel", &channel)]))
             .on_click(cx.listener(move |view, _, _, cx| view.ask_remove(id, cx)));
         let main = div()
             .flex()
@@ -257,7 +271,7 @@ impl SettingsView {
         self.focusable(
             toggle(("destination-switch", raw), destination.enabled, palette)
                 .role(Role::Switch)
-                .aria_label(format!("Stream to {channel}"))
+                .aria_label(say_with(Key::ChannelSwitchName, &[("channel", channel)]))
                 .aria_toggled(if destination.enabled {
                     Toggled::True
                 } else {
@@ -287,7 +301,7 @@ impl SettingsView {
             .focusable(
                 button(
                     ("keep-destination", raw),
-                    "Keep",
+                    say(Key::DestKeep),
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -301,7 +315,7 @@ impl SettingsView {
             .focusable(
                 button(
                     ("confirm-remove-destination", raw),
-                    "Remove",
+                    say(Key::DestRemove),
                     ButtonKind::Danger,
                     false,
                     palette,
@@ -330,9 +344,12 @@ impl SettingsView {
                     .role(Role::Alert)
                     .flex_1()
                     .min_w_0()
-                    .child(format!(
-                        "Remove {} from {}? Any saved key is deleted too.",
-                        destination.channel, platform.name
+                    .child(say_with(
+                        Key::DestRemoveQuestion,
+                        &[
+                            ("channel", &destination.channel),
+                            ("platform", name_of(platform)),
+                        ],
                     )),
             )
             .child(keep)

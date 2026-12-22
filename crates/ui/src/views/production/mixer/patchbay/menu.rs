@@ -43,7 +43,7 @@ use super::super::label::{NO_COLOR, SWATCHES};
 use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, say, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::px;
 
@@ -154,16 +154,26 @@ impl Keys {
     pub(super) fn label(self) -> String {
         let mut label = String::new();
         if self.secondary {
-            label.push_str(if cfg!(target_os = "macos") {
-                "Cmd+"
+            label.push_str(say(if cfg!(target_os = "macos") {
+                Key::KeyNameCmd
             } else {
-                "Ctrl+"
-            });
+                Key::KeyNameCtrl
+            }));
+            label.push('+');
         }
         if self.shift {
-            label.push_str("Shift+");
+            label.push_str(say(Key::KeyNameShift));
+            label.push('+');
         }
-        label.push_str(self.key);
+        label.push_str(if self == REMOVE_KEYS {
+            say(if cfg!(target_os = "macos") {
+                Key::KeyNameDelete
+            } else {
+                Key::KeyNameDel
+            })
+        } else {
+            self.key
+        });
         label
     }
 

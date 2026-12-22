@@ -104,7 +104,7 @@ impl SettingsView {
         &mut self,
         cx: &mut Context<'_, Self>,
     ) -> Result<usize, String> {
-        let services = services(cx).ok_or_else(|| NO_STORAGE.to_owned())?;
+        let services = services(cx).ok_or_else(|| crate::locale::say(NO_STORAGE).to_owned())?;
         let failed = |error: ApplicationError| format!("Sample destinations not written: {error}.");
         if !services.destinations.list().map_err(failed)?.is_empty() {
             return Ok(0);

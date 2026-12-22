@@ -27,20 +27,50 @@ use openrecord_domain::audio_routing::{
     GateSettings, NodeRef, Parameter, ParameterId, Scale, Unit, EQ_BANDS,
 };
 
-/// The title of `effect`: its kind, or "Expander" for a gate in expander
+use crate::locale::{say, say_with, Key};
+
+/// The title of `effect`: its kind, or Key::FxExpander for a gate in expander
 /// mode.
 pub(super) fn title(effect: &Effect) -> &'static str {
-    match effect {
-        Effect::Eq(_) => "EQ",
-        Effect::Compressor(_) => "Compressor",
-        Effect::Limiter(_) => "Limiter",
+    say(match effect {
+        Effect::Eq(_) => Key::FxEq,
+        Effect::Compressor(_) => Key::FxCompressor,
+        Effect::Limiter(_) => Key::FxLimiter,
         Effect::Gate(gate) => match gate.mode {
-            GateMode::Gate => "Gate",
-            GateMode::Expander { .. } => "Expander",
+            GateMode::Gate => Key::FxGate,
+            GateMode::Expander { .. } => Key::FxExpander,
         },
-        Effect::Delay(_) => "Delay",
-        Effect::Reverb(_) => "Reverb",
-        Effect::Denoise(_) => "Noise suppression",
+        Effect::Delay(_) => Key::FxDelay,
+        Effect::Reverb(_) => Key::FxReverb,
+        Effect::Denoise(_) => Key::FxDenoise,
+    })
+}
+
+/// The name of the parameter `id`, for the control that has room for it.
+fn parameter_key(id: ParameterId) -> Key {
+    match id {
+        ParameterId::EqFrequency(_) => Key::FxFrequency,
+        ParameterId::EqQ(_) => Key::FxQ,
+        ParameterId::EqGain(_) => Key::FxGain,
+        ParameterId::Threshold => Key::FxThreshold,
+        ParameterId::Ratio | ParameterId::ExpanderRatio => Key::FxRatio,
+        ParameterId::Knee => Key::FxKnee,
+        ParameterId::Attack => Key::FxAttack,
+        ParameterId::Release => Key::FxRelease,
+        ParameterId::Makeup => Key::FxMakeup,
+        ParameterId::Lookahead => Key::FxLookahead,
+        ParameterId::Ceiling => Key::FxCeiling,
+        ParameterId::Hysteresis => Key::FxHysteresis,
+        ParameterId::Range => Key::FxRange,
+        ParameterId::Hold => Key::FxHold,
+        ParameterId::MaxTime => Key::FxLongestTime,
+        ParameterId::Time => Key::FxTime,
+        ParameterId::Feedback => Key::FxFeedback,
+        ParameterId::Mix => Key::FxMix,
+        ParameterId::RoomSize => Key::FxRoomSize,
+        ParameterId::Damping => Key::FxDamping,
+        ParameterId::Reduction => Key::FxReduction,
+        ParameterId::Sensitivity => Key::FxSensitivity,
     }
 }
 
@@ -104,22 +134,28 @@ pub(super) struct ParameterRow {
 
 impl ParameterRow {
     fn new(title: &str, parameter: Parameter) -> Self {
+        let key = parameter_key(parameter.id);
         // "Q" stays a capital inside a phrase.
-        let lowered = if parameter.name == "Q" {
-            parameter.name.to_owned()
+        let lowered = if key == Key::FxQ {
+            say(key).to_owned()
         } else {
-            parameter.name.to_lowercase()
+            say(key).to_lowercase()
         };
         let (name, spoken): (SharedString, SharedString) = match parameter.id {
             ParameterId::EqFrequency(band) | ParameterId::EqQ(band) | ParameterId::EqGain(band) => {
+                let band = (band + 1).to_string();
                 (
-                    format!("Band {} {lowered}", band + 1).into(),
-                    format!("{title} band {} {lowered}", band + 1).into(),
+                    say_with(Key::FxBandName, &[("band", &band), ("name", &lowered)]).into(),
+                    say_with(
+                        Key::FxBandSpoken,
+                        &[("effect", title), ("band", &band), ("name", &lowered)],
+                    )
+                    .into(),
                 )
             }
             _ => (
-                SharedString::new_static(parameter.name),
-                format!("{title} {lowered}").into(),
+                SharedString::new_static(say(key)),
+                say_with(Key::FxSpoken, &[("effect", title), ("name", &lowered)]).into(),
             ),
         };
         Self {
@@ -137,7 +173,7 @@ impl ParameterRow {
 pub(super) struct EffectRow {
     /// The effect as the routing holds it.
     pub(super) effect: Effect,
-    /// Its title, such as "Compressor".
+    /// Its title, such as Key::FxCompressor.
     pub(super) title: SharedString,
     /// What a screen reader calls it: its title, numbered when the
     /// chain has more than one ("Compressor 2").
@@ -186,18 +222,19 @@ pub(super) fn rows(chain: &EffectChain) -> Vec<EffectRow> {
             } else {
                 base.to_owned()
             };
+            let of = |key| SharedString::from(say_with(key, &[("effect", &spoken)]));
             EffectRow {
                 effect: slot.effect,
                 title: SharedString::new_static(base),
                 name: spoken.clone().into(),
                 bypass: slot.bypass,
-                bypass_spoken: format!("Bypass {spoken}").into(),
+                bypass_spoken: of(Key::FxBypassName),
                 mix: slot.mix,
                 mix_readout: readout(Unit::Share, slot.mix),
-                mix_spoken: format!("Wet and dry mix of {spoken}").into(),
-                earlier_spoken: format!("Move {spoken} earlier in the chain").into(),
-                later_spoken: format!("Move {spoken} later in the chain").into(),
-                remove_spoken: format!("Remove {spoken}").into(),
+                mix_spoken: of(Key::FxMixName),
+                earlier_spoken: of(Key::FxEarlierName),
+                later_spoken: of(Key::FxLaterName),
+                remove_spoken: of(Key::FxRemoveName),
                 parameters: slot
                     .effect
                     .parameters()
@@ -226,12 +263,12 @@ pub(super) fn kind_title(kind: EffectKind) -> &'static str {
 }
 
 /// The responses an EQ band can have, with their labels.
-const FILTERS: [(FilterKind, &str); 5] = [
-    (FilterKind::LowPass, "Low pass"),
-    (FilterKind::HighPass, "High pass"),
-    (FilterKind::LowShelf, "Low shelf"),
-    (FilterKind::HighShelf, "High shelf"),
-    (FilterKind::Peaking, "Bell"),
+const FILTERS: [(FilterKind, Key); 5] = [
+    (FilterKind::LowPass, Key::FxLowPass),
+    (FilterKind::HighPass, Key::FxHighPass),
+    (FilterKind::LowShelf, Key::FxLowShelf),
+    (FilterKind::HighShelf, Key::FxHighShelf),
+    (FilterKind::Peaking, Key::FxBell),
 ];
 
 /// A band of `kind` turned on from off: its corner or centre where that
@@ -256,7 +293,7 @@ fn new_band(kind: FilterKind) -> EqBand {
 /// the effect once it is chosen.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ChoiceOption {
-    /// Its label, such as "Bell".
+    /// Its label, such as Key::FxBell.
     pub(super) label: &'static str,
     /// What a screen reader says of it, such as "EQ band 2 response:
     /// Bell".
@@ -279,10 +316,16 @@ pub(super) struct ChoiceRow {
     pub(super) options: Vec<ChoiceOption>,
 }
 
-/// The choices of `effect`, named after `spoken` ("EQ", "Compressor
+/// The choices of `effect`, named after `spoken` (Key::FxEq, "Compressor
 /// 2"). An EQ lists its bands in use and the first one that is not, so
 /// that a band can be turned on.
 pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
+    let option_of = |group: &str, option: &str| {
+        SharedString::from(say_with(
+            Key::FxOption,
+            &[("group", group), ("option", option)],
+        ))
+    };
     match effect {
         Effect::Eq(settings) => {
             let free = settings.bands.iter().position(Option::is_none);
@@ -295,23 +338,27 @@ pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
                         settings.bands[band] = next;
                         Effect::Eq(settings)
                     };
-                    let group = format!("{spoken} band {} response", band + 1);
+                    let number = (band + 1).to_string();
+                    let group = say_with(
+                        Key::FxBandResponse,
+                        &[("effect", spoken), ("band", &number)],
+                    );
                     let mut options = vec![ChoiceOption {
-                        label: "Off",
-                        spoken: format!("{group}: Off").into(),
+                        label: say(Key::FxOff),
+                        spoken: option_of(&group, say(Key::FxOff)),
                         selected: current.is_none(),
                         effect: with(None),
                     }];
                     options.extend(FILTERS.iter().map(|&(kind, label)| ChoiceOption {
-                        label,
-                        spoken: format!("{group}: {label}").into(),
+                        label: say(label),
+                        spoken: option_of(&group, say(label)),
                         selected: current.is_some_and(|b| b.kind == kind),
                         effect: with(Some(
                             current.map_or_else(|| new_band(kind), |b| EqBand { kind, ..b }),
                         )),
                     }));
                     ChoiceRow {
-                        name: format!("Band {}", band + 1).into(),
+                        name: say_with(Key::FxBand, &[("band", &number)]).into(),
                         spoken: group.into(),
                         options,
                     }
@@ -319,9 +366,10 @@ pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
                 .collect()
         }
         Effect::Compressor(settings) => {
+            let group = say_with(Key::FxDetectorOf, &[("effect", spoken)]);
             let option = |label: &'static str, detector| ChoiceOption {
                 label,
-                spoken: format!("{spoken} detector: {label}").into(),
+                spoken: option_of(&group, label),
                 selected: settings.detector == detector,
                 effect: Effect::Compressor(CompressorSettings {
                     detector,
@@ -329,9 +377,12 @@ pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
                 }),
             };
             vec![ChoiceRow {
-                name: SharedString::new_static("Detector"),
-                spoken: format!("{spoken} detector").into(),
-                options: vec![option("Peak", Detector::Peak), option("RMS", Detector::Rms)],
+                name: SharedString::new_static(say(Key::FxDetector)),
+                spoken: group.clone().into(),
+                options: vec![
+                    option(say(Key::FxPeak), Detector::Peak),
+                    option(say(Key::FxRms), Detector::Rms),
+                ],
             }]
         }
         Effect::Gate(settings) => {
@@ -339,18 +390,19 @@ pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
                 GateMode::Expander { ratio } => ratio,
                 GateMode::Gate => 2.0,
             };
+            let group = say_with(Key::FxModeOf, &[("effect", spoken)]);
             let option = |label: &'static str, mode| ChoiceOption {
                 label,
-                spoken: format!("{spoken} mode: {label}").into(),
+                spoken: option_of(&group, label),
                 selected: settings.mode == mode,
                 effect: Effect::Gate(GateSettings { mode, ..*settings }),
             };
             vec![ChoiceRow {
-                name: SharedString::new_static("Mode"),
-                spoken: format!("{spoken} mode").into(),
+                name: SharedString::new_static(say(Key::FxMode)),
+                spoken: group.clone().into(),
                 options: vec![
-                    option("Gate", GateMode::Gate),
-                    option("Expander", GateMode::Expander { ratio }),
+                    option(say(Key::FxGate), GateMode::Gate),
+                    option(say(Key::FxExpander), GateMode::Expander { ratio }),
                 ],
             }]
         }
@@ -507,17 +559,37 @@ pub(super) struct PresetRow {
 pub(super) fn preset_rows(presets: &[EffectPreset]) -> Vec<PresetRow> {
     presets
         .iter()
-        .map(|preset| PresetRow {
-            id: preset.id,
-            name: preset.name.clone().into(),
-            chain: preset.chain.clone(),
-            apply_spoken: format!("Apply the preset {}", preset.name).into(),
-            rename_spoken: format!("Rename the preset {}", preset.name).into(),
-            export_spoken: format!("Export the preset {} to a file", preset.name).into(),
-            delete_spoken: format!("Delete the preset {}", preset.name).into(),
-            confirm_spoken: format!("Press again to delete the preset {}", preset.name).into(),
-        })
+        .map(|preset| PresetRow::new(preset.id, preset.name.clone().into(), preset.chain.clone()))
         .collect()
+}
+
+impl PresetRow {
+    /// The row of the preset `id`, in the language of the moment.
+    fn new(id: EffectPresetId, name: SharedString, chain: EffectChain) -> Self {
+        let named = |key| SharedString::from(say_with(key, &[("name", &name)]));
+        Self {
+            apply_spoken: named(Key::FxApplyPreset),
+            rename_spoken: named(Key::FxRenamePreset),
+            export_spoken: named(Key::FxExportPreset),
+            delete_spoken: named(Key::FxDeletePreset),
+            confirm_spoken: named(Key::FxDeletePresetAgain),
+            id,
+            name,
+            chain,
+        }
+    }
+}
+
+/// The name of the preset Open Record ships as `name`, in the language of
+/// the moment.
+fn factory_name(name: &'static str) -> &'static str {
+    match name {
+        "Voice" => say(Key::FxVoice),
+        "Voice in a noisy room" => say(Key::FxVoiceNoisy),
+        "Even levels" => say(Key::FxEvenLevels),
+        "No clipping" => say(Key::FxNoClipping),
+        other => other,
+    }
 }
 
 /// A preset Open Record ships with, as listed.
@@ -535,10 +607,13 @@ pub(super) struct FactoryRow {
 pub(super) fn factory_rows() -> Vec<FactoryRow> {
     factory_effect_presets()
         .into_iter()
-        .map(|preset| FactoryRow {
-            name: preset.name.into(),
-            chain: preset.chain,
-            apply_spoken: format!("Apply the built-in preset {}", preset.name).into(),
+        .map(|preset| {
+            let name = factory_name(preset.name);
+            FactoryRow {
+                name: name.into(),
+                chain: preset.chain,
+                apply_spoken: say_with(Key::FxApplyFactory, &[("name", name)]).into(),
+            }
         })
         .collect()
 }
@@ -550,7 +625,7 @@ pub(super) struct PresetField {
     /// The preset being renamed; `None` for a new one.
     pub(super) renaming: Option<EffectPresetId>,
     /// Why the name typed was refused, until it changes.
-    pub(super) error: Option<SharedString>,
+    pub(super) error: Option<Key>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -563,18 +638,17 @@ impl std::fmt::Debug for PresetField {
 }
 
 /// What the presets say when there are none.
-pub(super) const NO_PRESETS: &str =
-    "No saved presets. Save the effects of a strip to apply them to another.";
+pub(super) const NO_PRESETS: Key = Key::FxNoPresets;
 
 /// Why a name is refused.
-pub(super) const BAD_NAME: &str = "Name the preset with 1 to 64 characters.";
+pub(super) const BAD_NAME: Key = Key::FxBadName;
 
 /// The value control `control` stands for, as a parameter: a slot's mix
 /// is a share from 0 to 1.
 fn mix_parameter(mix: f32) -> Parameter {
     Parameter {
         id: ParameterId::Mix,
-        name: "Mix",
+        name: say(Key::FxMix),
         unit: Unit::Share,
         range: 0.0..=1.0,
         scale: Scale::Linear,
@@ -636,6 +710,8 @@ pub(super) type Track = Rc<Cell<Option<Bounds<Pixels>>>>;
 pub(super) struct EffectsEditor {
     /// The node whose chain it edits.
     pub(super) node: NodeRef,
+    /// Its name, such as "Mic".
+    name: String,
     /// "Effects of Mic".
     pub(super) heading: SharedString,
     /// "Mic has no effects. Add one to process its sound."
@@ -676,6 +752,7 @@ impl EffectsEditor {
     pub(super) fn new(node: NodeRef, name: &str, chain: EffectChain) -> Self {
         let mut editor = Self {
             node,
+            name: String::new(),
             heading: SharedString::default(),
             empty: SharedString::default(),
             chain: EffectChain::default(),
@@ -700,9 +777,23 @@ impl EffectsEditor {
 
     /// Name the node `name` in the texts.
     pub(super) fn rename(&mut self, name: &str) {
-        self.heading = format!("Effects of {name}").into();
-        self.empty = format!("{name} has no effects. Add one to process its sound.").into();
-        self.preset_name = format!("{name} effects").into();
+        let named = |key| SharedString::from(say_with(key, &[("name", name)]));
+        self.heading = named(Key::FxHeading);
+        self.empty = named(Key::FxNone);
+        self.preset_name = named(Key::FxPresetName);
+        name.clone_into(&mut self.name);
+    }
+
+    /// Say every text again in the language of the moment.
+    pub(super) fn reword(&mut self) {
+        let name = std::mem::take(&mut self.name);
+        self.rename(&name);
+        self.rows.clear();
+        self.show(self.chain.clone());
+        self.factory = factory_rows();
+        for row in self.presets.iter_mut().flatten() {
+            *row = PresetRow::new(row.id, row.name.clone(), row.chain.clone());
+        }
     }
 
     /// Show `chain`, and rebuild what depends on it.

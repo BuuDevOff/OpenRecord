@@ -38,7 +38,7 @@ use super::ProductionView;
 use crate::components::{
     splitter_drag_value, Grows, OnChange, SplitterAxis, SplitterInput, SplitterValue,
 };
-use crate::locale::{self, fill, Key};
+use crate::locale::{self, fill, say, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 
@@ -95,9 +95,9 @@ impl Handle {
     /// Accessible name.
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Left => "Resize the scenes and sources panel",
-            Self::Right => "Resize the channels panel",
-            Self::Mixer => "Resize the audio mixer",
+            Self::Left => say(Key::PanelResizeLeft),
+            Self::Right => say(Key::PanelResizeRight),
+            Self::Mixer => say(Key::PanelResizeMixer),
         }
     }
 }

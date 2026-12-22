@@ -34,7 +34,7 @@ fn open() -> VisualTestContext {
 
 /// In-memory services with two channels and an audio routing that has
 /// a microphone: Destinations lists them, Audio and the mixer show them.
-fn populated() -> UiServices {
+pub(super) fn populated() -> UiServices {
     let mut services = UiServices::in_memory();
     let mut document = default_document();
     let add = document.add_input_command("Microphone", InputKind::DefaultCapture);
@@ -83,7 +83,7 @@ fn open_over(services: UiServices) -> VisualTestContext {
 }
 
 /// Press Tab until the focus is on the element whose id is `element`.
-fn tab_to(cx: &mut VisualTestContext, element: &str) {
+pub(super) fn tab_to(cx: &mut VisualTestContext, element: &str) {
     if cx.update(|window, cx| window.focused(cx)).is_none() {
         cx.update(gpui::Window::focus_next);
         frame(cx);
@@ -101,9 +101,9 @@ fn tab_to(cx: &mut VisualTestContext, element: &str) {
 }
 
 /// The tab bar's element id.
-const TAB_BAR: &str = "\"tab-bar\"";
+pub(super) const TAB_BAR: &str = "\"tab-bar\"";
 /// The Settings category rail's element id.
-const RAIL: &str = "\"settings-rail\"";
+pub(super) const RAIL: &str = "\"settings-rail\"";
 
 /// The tab bar's tabs, by name, and the one selected.
 fn tabs(cx: &mut VisualTestContext) -> Vec<String> {

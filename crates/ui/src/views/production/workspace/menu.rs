@@ -32,6 +32,7 @@ use crate::components::{
     ghost_button, menu_item, menu_panel, menu_section, menu_separator, FieldState, MenuItemLook,
     TextInput, TextInputEvent,
 };
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
@@ -171,7 +172,7 @@ impl MenuData {
         let on_key = production.clone();
         let on_out = production.clone();
         let button = Rc::clone(button);
-        let mut panel = menu_panel("layout-menu", "Layout", palette)
+        let mut panel = menu_panel("layout-menu", say(Key::PanelLayout), palette)
             .track_focus(&self.focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let _ = on_key.update(cx, |view, cx| view.on_layout_menu_key(event, window, cx));
@@ -190,7 +191,7 @@ impl MenuData {
         for (index, command) in commands(self.names.len()).enumerate() {
             match command {
                 MenuCommand::Apply(0) => {
-                    panel = panel.child(menu_section("Saved layouts", palette));
+                    panel = panel.child(menu_section(say(Key::PanelLayoutsSaved), palette));
                 }
                 MenuCommand::LeftRail => panel = panel.child(menu_separator(palette)),
                 _ => {}
@@ -283,21 +284,25 @@ impl MenuData {
     ) -> (SharedString, Option<SharedString>) {
         match command {
             MenuCommand::Apply(at) if confirming => {
-                (format!("Delete \"{}\"?", self.names[at]).into(), None)
+                let question = say_with(Key::PanelLayoutDeleteAsk, &[("name", &self.names[at])]);
+                (question.into(), None)
             }
-            MenuCommand::Reset => ("Reset layout".into(), None),
+            MenuCommand::Reset => (say(Key::PanelLayoutReset).into(), None),
             MenuCommand::Save => (
-                "Save layout".into(),
-                (self.names.len() >= MAX_SAVED_LAYOUTS).then_some("Replaces the oldest".into()),
+                say(Key::PanelLayoutSave).into(),
+                (self.names.len() >= MAX_SAVED_LAYOUTS)
+                    .then_some(say(Key::PanelLayoutReplaces).into()),
             ),
             MenuCommand::Apply(at) => (self.names[at].clone(), None),
-            MenuCommand::LeftRail if self.left_shown => ("Hide the scenes panel".into(), None),
-            MenuCommand::LeftRail => ("Show the scenes panel".into(), None),
-            MenuCommand::RightRail if self.right_shown => ("Hide the channels panel".into(), None),
-            MenuCommand::RightRail => ("Show the channels panel".into(), None),
+            MenuCommand::LeftRail if self.left_shown => (say(Key::PanelHideScenes).into(), None),
+            MenuCommand::LeftRail => (say(Key::PanelShowScenes).into(), None),
+            MenuCommand::RightRail if self.right_shown => {
+                (say(Key::PanelHideChannels).into(), None)
+            }
+            MenuCommand::RightRail => (say(Key::PanelShowChannels).into(), None),
             MenuCommand::Dock => match self.dock {
-                MixerDock::Bottom => ("Dock the mixer on the right".into(), None),
-                MixerDock::Right => ("Dock the mixer under the preview".into(), None),
+                MixerDock::Bottom => (say(Key::PanelDockRight).into(), None),
+                MixerDock::Right => (say(Key::PanelDockBottom).into(), None),
             },
         }
     }
@@ -312,20 +317,21 @@ impl MenuData {
         palette: &Palette,
     ) -> [Stateful<Div>; 2] {
         let name = &self.names[at];
+        let named = |key| SharedString::from(say_with(key, &[("name", name)]));
         if confirming {
             return [
                 row_button(
                     "layout-delete-confirm".into(),
-                    "Delete",
-                    format!("Delete {name}").into(),
+                    say(Key::PanelDelete),
+                    named(Key::PanelDeleteName),
                     move |view, window, cx| view.delete_saved_layout(at, window, cx),
                     production,
                     palette,
                 ),
                 row_button(
                     "layout-delete-keep".into(),
-                    "Keep",
-                    format!("Keep {name}").into(),
+                    say(Key::PanelKeep),
+                    named(Key::PanelKeepName),
                     |view, _, cx| view.keep_saved_layout(cx),
                     production,
                     palette,
@@ -335,16 +341,16 @@ impl MenuData {
         [
             row_button(
                 format!("layout-rename-{at}").into(),
-                "Rename",
-                format!("Rename {name}").into(),
+                say(Key::PanelRename),
+                named(Key::PanelRenameName),
                 move |view, window, cx| view.start_layout_rename(at, window, cx),
                 production,
                 palette,
             ),
             row_button(
                 format!("layout-delete-{at}").into(),
-                "Delete",
-                format!("Delete {name}").into(),
+                say(Key::PanelDelete),
+                named(Key::PanelDeleteName),
                 move |view, _, cx| view.ask_delete_saved_layout(at, cx),
                 production,
                 palette,
@@ -494,7 +500,7 @@ impl ProductionView {
         menu.highlighted = Some(entry_of_saved(index));
         let name = saved.name.clone();
         let input = cx.new(|cx| {
-            TextInput::plain("Name", "Layout name", NAME_FIELD_BYTES, cx)
+            TextInput::named(Key::PanelName, Key::PanelLayoutName, NAME_FIELD_BYTES, cx)
                 .with_text(&name)
                 .with_all_selected()
         });

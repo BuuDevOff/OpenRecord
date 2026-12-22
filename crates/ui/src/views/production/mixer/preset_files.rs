@@ -14,6 +14,7 @@ use openrecord_domain::audio_routing::EffectPreset;
 
 use super::effects::Job;
 use super::panel::MixerPanel;
+use crate::locale::{say, say_with, service_words, Key, Reason};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 
 /// Characters a file name may not hold on the systems Open Record runs
@@ -34,7 +35,7 @@ pub(super) fn file_name(name: &str) -> String {
         .collect();
     let safe = safe.trim().trim_end_matches('.');
     if safe.is_empty() {
-        "Effect preset.json".to_owned()
+        say(Key::FxFileName).to_owned()
     } else {
         format!("{safe}.json")
     }
@@ -44,19 +45,19 @@ impl MixerPanel {
     /// Ask for a preset file and add the preset it holds.
     pub(super) fn import_preset(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(reason) = self.preset_files.unavailable_reason() {
-            self.error = Some(reason.into());
+            self.error = Some(service_words(&reason).into());
             cx.notify();
             return;
         }
         let files = Arc::clone(&self.preset_files);
-        let picked = pick_path(OpenRequest::file("Import"), cx);
+        let picked = pick_path(OpenRequest::file(say(Key::FxImportPrompt)), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |panel, cx| {
-                        panel.error = Some("The file dialog could not be opened.".into());
+                        panel.error = Some(say(Key::FxNoDialog).into());
                         cx.notify();
                     })
                     .ok();
@@ -70,7 +71,9 @@ impl MixerPanel {
             this.update(cx, |panel, cx| match read {
                 Ok(preset) => panel.queue_effect_job(Job::Import(Box::new(preset)), None, cx),
                 Err(error) => {
-                    panel.error = Some(format!("The preset was not imported: {error}.").into());
+                    let error = Reason::from(error).to_string();
+                    panel.error =
+                        Some(say_with(Key::FxFileNotImported, &[("error", &error)]).into());
                     cx.notify();
                 }
             })
@@ -92,7 +95,7 @@ impl MixerPanel {
             return;
         };
         if let Some(reason) = self.preset_files.unavailable_reason() {
-            self.error = Some(reason.into());
+            self.error = Some(service_words(&reason).into());
             cx.notify();
             return;
         }
@@ -111,7 +114,7 @@ impl MixerPanel {
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |panel, cx| {
-                        panel.error = Some("The file dialog could not be opened.".into());
+                        panel.error = Some(say(Key::FxNoDialog).into());
                         cx.notify();
                     })
                     .ok();
@@ -125,7 +128,8 @@ impl MixerPanel {
             this.update(cx, |panel, cx| {
                 panel.error = written
                     .err()
-                    .map(|error| format!("The preset was not exported: {error}.").into());
+                    .map(|error| Reason::from(error).to_string())
+                    .map(|error| say_with(Key::FxFileNotExported, &[("error", &error)]).into());
                 cx.notify();
             })
             .ok();

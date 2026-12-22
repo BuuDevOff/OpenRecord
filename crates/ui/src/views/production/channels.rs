@@ -32,7 +32,7 @@ use crate::components::{
     button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, toggle, ButtonKind,
     StatusTone,
 };
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, say, text, Key, Language, Reason, Sentence};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -44,9 +44,9 @@ const BADGE: f32 = 28.0;
 const SHARE_WITH_DRAWER: f32 = 0.45;
 
 /// The label of a failed channel's Retry.
-pub const RETRY: &str = "Retry";
+pub const RETRY: Key = Key::PanelRetry;
 /// What a Retry in flight says.
-pub const RETRYING: &str = "Connecting again…";
+pub const RETRYING: Key = Key::PanelRetrying;
 
 /// Shown for a channel the user left unnamed.
 const UNNAMED: Key = Key::ChannelUnnamed;
@@ -229,8 +229,8 @@ pub struct ChannelList {
     destinations: Vec<Destination>,
     loaded: bool,
     pending: Vec<DestinationId>,
-    load_error: Option<SharedString>,
-    save_error: Option<SharedString>,
+    load_error: Option<Sentence>,
+    save_error: Option<Sentence>,
     issued: u64,
     applied: u64,
     /// The stream's last statuses, one per destination it was started for.
@@ -286,8 +286,11 @@ impl ChannelList {
     }
 
     /// Errors to show, most recent action first.
-    pub fn errors(&self) -> impl Iterator<Item = &SharedString> {
-        self.save_error.iter().chain(self.load_error.iter())
+    pub fn errors(&self) -> impl Iterator<Item = SharedString> + '_ {
+        self.save_error
+            .iter()
+            .chain(self.load_error.iter())
+            .map(|error| error.said_in(self.language).into())
     }
 
     /// Whether any row offers its Retry: a failed channel that is switched
@@ -312,7 +315,7 @@ impl ChannelList {
     pub fn apply_reload(
         &mut self,
         sequence: u64,
-        result: Result<Vec<Destination>, String>,
+        result: Result<Vec<Destination>, Reason>,
     ) -> bool {
         if sequence <= self.applied {
             return false;
@@ -337,7 +340,7 @@ impl ChannelList {
                 changed
             }
             Err(error) => {
-                let message: SharedString = format!("Could not load channels: {error}").into();
+                let message = Sentence::new(Key::PanelChannelsUnread).with_reason("error", error);
                 let changed = self.load_error.as_ref() != Some(&message);
                 self.load_error = Some(message);
                 changed
@@ -371,17 +374,15 @@ impl ChannelList {
     /// reports the truth. A failed save puts the switch back as it was, so
     /// it never shows a value that was not saved, even if that reload
     /// fails too.
-    pub fn finish_toggle(&mut self, id: DestinationId, result: Result<(), String>) {
+    pub fn finish_toggle(&mut self, id: DestinationId, result: Result<(), Reason>) {
         self.pending.retain(|pending| *pending != id);
         self.applied = self.issued;
         if let Err(error) = result {
             if let Some(destination) = self.destinations.iter_mut().find(|d| d.id == id) {
                 destination.enabled = !destination.enabled;
             }
-            self.save_error = Some(
-                format!("The channel's switch was not saved: {error}. It is back as it was.")
-                    .into(),
-            );
+            self.save_error =
+                Some(Sentence::new(Key::PanelSwitchNotSaved).with_clause("error", error));
         }
         self.reshow();
     }
@@ -493,7 +494,15 @@ impl ChannelList {
                 )
             })
             .collect();
-        self.meta = format!("{} of {} on", self.enabled_count(), self.destinations.len()).into();
+        self.meta = fill(
+            Key::PanelChannelsOn,
+            self.language,
+            &[
+                ("on", &self.enabled_count().to_string()),
+                ("count", &self.destinations.len().to_string()),
+            ],
+        )
+        .into();
     }
 }
 
@@ -508,16 +517,16 @@ pub(super) fn render(
 ) -> Div {
     let list = &view.channels;
     let rows = list.rows();
-    let mut header = panel_header("Channels", palette);
+    let mut header = panel_header(say(Key::PanelChannels), palette);
     if !rows.is_empty() {
         header = header.child(header_meta(list.meta().clone(), palette));
     }
     header = header.child(
         ghost_button("channels-manage", false, false, palette)
             .role(Role::Button)
-            .aria_label("Manage channels in Settings")
+            .aria_label(say(Key::PanelManageName))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)))
-            .child("Manage"),
+            .child(say(Key::PanelManage)),
     );
 
     let mut panel = glass_panel(palette)
@@ -536,12 +545,12 @@ pub(super) fn render(
         panel.flex_1()
     };
     for error in list.errors() {
-        panel = panel.child(error_line(error.clone(), palette));
+        panel = panel.child(error_line(error, palette));
     }
 
     if !list.is_loaded() {
         if list.errors().next().is_none() {
-            panel = panel.child(caption("Loading channels…", palette));
+            panel = panel.child(caption(say(Key::PanelLoadingChannels), palette));
         }
         return panel;
     }
@@ -563,31 +572,28 @@ pub(super) fn render(
         scroller = scroller.child(channel_row(row, focus, palette, window, cx));
     }
     panel
-        .child(caption(
-            "Channels switched on go live with the stream.",
-            palette,
-        ))
+        .child(caption(say(Key::PanelChannelsNote), palette))
         .child(scroller)
 }
 
 /// The panel without any channel: an invitation to add one.
 fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     empty_state(
-        "No channels yet",
-        "Each destination you add in Settings is listed here as a channel.",
+        say(Key::PanelNoChannels),
+        say(Key::PanelNoChannelsBody),
         palette,
     )
     .child(
         div().pt(px(spacing::S)).child(
             button(
                 "channels-add",
-                "Add a destination",
+                say(Key::DestAdd),
                 ButtonKind::Primary,
                 false,
                 palette,
             )
             .role(Role::Button)
-            .aria_label("Add a destination in Settings")
+            .aria_label(say(Key::PanelAddDestination))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings))),
         ),
     )
@@ -685,7 +691,7 @@ fn switch(
         .aria_toggled(Toggled::from(row.enabled));
     if row.pending {
         // Saving: no handler, so a second press cannot overtake the first.
-        switch.aria_description("Saving…")
+        switch.aria_description(say(Key::PanelSaving))
     } else {
         let id = row.id;
         switch.on_click(cx.listener(move |view, _, _, cx| view.toggle_channel(id, cx)))
@@ -724,13 +730,13 @@ fn retry_button(
     let element = ghost_button(("channel-retry", id.get()), false, retry.pending, palette)
         .role(Role::Button)
         .aria_label(retry.label.clone())
-        .child(RETRY);
+        .child(say(RETRY));
     #[cfg(test)]
     let element = element.debug_selector(move || format!("channel-retry-{}", id.get()));
     let element = reachable(element, focus, radius::SM, palette, window);
     if retry.pending {
         // In flight: no handler, so a second press cannot start another.
-        element.aria_description(RETRYING)
+        element.aria_description(say(RETRYING))
     } else {
         element.on_click(cx.listener(move |view, _, _, cx| view.run_retry(&[id], cx)))
     }
@@ -937,7 +943,7 @@ mod tests {
         let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
         list.begin_toggle(id);
         list.finish_toggle(id, Err("disk full".into()));
-        let errors: Vec<_> = list.errors().cloned().collect();
+        let errors: Vec<_> = list.errors().collect();
         assert_eq!(
             errors,
             ["The channel's switch was not saved: disk full. It is back as it was."]
@@ -998,7 +1004,7 @@ mod tests {
         let sequence = list.begin_reload();
         assert!(list.apply_reload(sequence, Err("locked".into())));
         assert!(!list.is_loaded());
-        let errors: Vec<_> = list.errors().cloned().collect();
+        let errors: Vec<_> = list.errors().collect();
         assert_eq!(errors, ["Could not load channels: locked"]);
         let sequence = list.begin_reload();
         assert!(list.apply_reload(sequence, Ok(Vec::new())));

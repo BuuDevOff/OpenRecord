@@ -21,6 +21,7 @@ use super::super::hotkeys::{observe_shortcuts, shown_shortcut};
 use super::super::{transport, ProductionView};
 use super::menu::MenuData;
 use crate::components::{focus_ring, icon_button, tooltip, IconName, GHOST_HEIGHT};
+use crate::locale::{say, Key};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{px, radius, spacing};
 
@@ -161,7 +162,7 @@ impl Render for LayoutBar {
                 icon: IconName::SidebarLeft,
                 selected: shown && !layout.collapsed.left_rail,
                 toggle: false,
-                label: "Scenes and sources panel",
+                label: say(Key::PanelLayoutLeft),
                 tooltip_key: "layout-left-rail-tip",
                 act: |view, _, cx| view.toggle_left_rail(cx),
             },
@@ -170,7 +171,7 @@ impl Render for LayoutBar {
                 icon: IconName::SidebarRight,
                 selected: shown && !layout.collapsed.right_rail,
                 toggle: false,
-                label: "Channels panel",
+                label: say(Key::PanelLayoutRight),
                 tooltip_key: "layout-right-rail-tip",
                 act: |view, _, cx| view.toggle_right_rail(cx),
             },
@@ -183,7 +184,7 @@ impl Render for LayoutBar {
                 },
                 selected: layout.preview_only,
                 toggle: true,
-                label: "Preview only",
+                label: say(Key::PanelPreviewOnly),
                 tooltip_key: "layout-preview-only-tip",
                 act: |view, _, cx| view.toggle_preview_only(cx),
             },
@@ -192,7 +193,7 @@ impl Render for LayoutBar {
                 icon: IconName::Layout,
                 selected: menu.is_some(),
                 toggle: false,
-                label: "Layout",
+                label: say(Key::PanelLayout),
                 tooltip_key: "layout-menu-tip",
                 act: ProductionView::toggle_layout_menu,
             },

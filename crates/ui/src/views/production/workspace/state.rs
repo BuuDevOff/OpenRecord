@@ -13,6 +13,7 @@ use openrecord_application::ports::workspace::{
 };
 
 use super::Handle;
+use crate::locale::{say, say_with, Key};
 
 /// Why a name was refused for a saved layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,11 +34,11 @@ impl NameRefusal {
     /// The reason, as the field shows it.
     pub(in crate::views::production) fn message(self) -> &'static str {
         match self {
-            Self::Blank => "Type a name.",
-            Self::TooLong => "Use 64 characters at most.",
-            Self::ControlCharacter => "Remove the tab or line break.",
-            Self::Taken => "Another saved layout has this name.",
-            Self::Gone => "This layout is no longer saved.",
+            Self::Blank => say(Key::PanelNameBlank),
+            Self::TooLong => say(Key::PanelNameTooLong),
+            Self::ControlCharacter => say(Key::PanelNameControl),
+            Self::Taken => say(Key::PanelNameTaken),
+            Self::Gone => say(Key::PanelNameGone),
         }
     }
 }
@@ -180,14 +181,14 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// "Layout N" with the smallest N no saved layout uses, whatever the case
+/// "Layout N", in the language of the moment, with the smallest N no saved layout uses, whatever the case
 /// of its letters. One of the first `saved.len() + 1` numbers is always
 /// free.
 pub(super) fn next_layout_name(saved: &[SavedLayout]) -> String {
     (1..=saved.len() + 1)
-        .map(|n| format!("Layout {n}"))
+        .map(|n| say_with(Key::PanelLayoutNumber, &[("number", &n.to_string())]))
         .find(|name| saved.iter().all(|saved| !same_name(&saved.name, name)))
-        .unwrap_or_else(|| "Layout".to_owned())
+        .unwrap_or_else(|| say(Key::PanelLayout).to_owned())
 }
 
 #[cfg(test)]

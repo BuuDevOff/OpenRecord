@@ -23,10 +23,12 @@ use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
 use super::video_file_settings::VideoFileEdit;
 use super::widget_settings::{AlertWidgetEdit, ChatWidgetEdit};
+use super::words::edit_words;
 use super::{Pane, ScenesRail};
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
 };
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::px;
 
@@ -235,26 +237,34 @@ pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<Me
     let up = model::scene_step_index(index, len, true);
     let down = model::scene_step_index(index, len, false);
     vec![
-        entry("Rename", keys::RENAME_KEYS, Command::RenameScene(scene)),
         entry(
-            "Duplicate",
+            say(Key::RailRename),
+            keys::RENAME_KEYS,
+            Command::RenameScene(scene),
+        ),
+        entry(
+            say(Key::RailDuplicate),
             keys::DUPLICATE_KEYS,
             Command::DuplicateScene(scene),
         ),
         entry_unless(
-            "Move up",
+            say(Key::RailMoveUp),
             keys::MOVE_UP_KEYS,
             Command::MoveScene(scene, true),
-            up.is_none().then(|| "Already first".to_owned()),
+            up.is_none().then(|| say(Key::RailAlreadyFirst).to_owned()),
         ),
         entry_unless(
-            "Move down",
+            say(Key::RailMoveDown),
             keys::MOVE_DOWN_KEYS,
             Command::MoveScene(scene, false),
-            down.is_none().then(|| "Already last".to_owned()),
+            down.is_none().then(|| say(Key::RailAlreadyLast).to_owned()),
         ),
         MenuLine::Separator,
-        entry("Remove…", keys::REMOVE_KEYS, Command::RemoveScene(scene)),
+        entry(
+            say(Key::RailRemoveAsk),
+            keys::REMOVE_KEYS,
+            Command::RemoveScene(scene),
+        ),
     ]
 }
 
@@ -272,19 +282,31 @@ pub(super) fn item_menu(
     };
     let mut lines = settings_lines(collection, found, lists);
     lines.extend([
-        entry("Rename", keys::RENAME_KEYS, Command::RenameItem(item)),
         entry(
-            "Duplicate",
+            say(Key::RailRename),
+            keys::RENAME_KEYS,
+            Command::RenameItem(item),
+        ),
+        entry(
+            say(Key::RailDuplicate),
             keys::DUPLICATE_KEYS,
             Command::DuplicateItem(item),
         ),
         entry(
-            if found.visible { "Hide" } else { "Show" },
+            if found.visible {
+                say(Key::RailHide)
+            } else {
+                say(Key::RailShow)
+            },
             keys::VISIBILITY_KEYS,
             Command::SetVisible(item, !found.visible),
         ),
         entry(
-            if found.locked { "Unlock" } else { "Lock" },
+            if found.locked {
+                say(Key::RailUnlock)
+            } else {
+                say(Key::RailLock)
+            },
             keys::LOCK_KEYS,
             Command::SetLocked(item, !found.locked),
         ),
@@ -293,43 +315,49 @@ pub(super) fn item_menu(
     lines.extend(transform_section(item, found));
     lines.push(MenuLine::Separator);
     if let Some(group) = group_to_ungroup(scene, &[item]) {
-        lines.push(entry("Ungroup", &[], Command::Ungroup(group)));
+        lines.push(entry(say(Key::RailUngroup), &[], Command::Ungroup(group)));
     } else {
         let blocked = if can_group(scene, selection) {
             None
         } else {
-            Some("Select items outside groups".to_owned())
+            Some(say(Key::RailSelectOutsideGroups).to_owned())
         };
         let label = if selection.len() > 1 {
-            format!("Group {} items", selection.len())
+            say_with(
+                Key::RailGroupItems,
+                &[("count", &selection.len().to_string())],
+            )
         } else {
-            "Group".to_owned()
+            say(Key::RailGroup).to_owned()
         };
         lines.push(entry_unless(label, &[], Command::Group, blocked));
     }
     lines.extend([
         entry_unless(
-            "Move up",
+            say(Key::RailMoveUp),
             keys::MOVE_UP_KEYS,
             Command::MoveItem(item, true),
             item_step(scene, item, true)
                 .is_none()
-                .then(|| "Already in front".to_owned()),
+                .then(|| say(Key::RailAlreadyInFront).to_owned()),
         ),
         entry_unless(
-            "Move down",
+            say(Key::RailMoveDown),
             keys::MOVE_DOWN_KEYS,
             Command::MoveItem(item, false),
             item_step(scene, item, false)
                 .is_none()
-                .then(|| "Already at the back".to_owned()),
+                .then(|| say(Key::RailAlreadyAtTheBack).to_owned()),
         ),
         MenuLine::Separator,
         entry(
             if selection.len() > 1 {
-                format!("Remove {} items…", selection.len())
+                say_with(
+                    Key::RailRemoveItems,
+                    &[("count", &selection.len().to_string())],
+                )
             } else {
-                "Remove…".to_owned()
+                say(Key::RailRemoveAsk).to_owned()
             },
             keys::REMOVE_KEYS,
             Command::RemoveItems,
@@ -343,25 +371,25 @@ pub(super) fn item_menu(
 /// ADR-0272).
 fn transform_section(item: SceneItemId, found: &SceneItem) -> Vec<MenuLine> {
     let mut lines = vec![
-        MenuLine::Section("Transform"),
+        MenuLine::Section(say(Key::RailTransform)),
         entry(
-            "Edit transform…",
+            say(Key::RailEditTransform),
             super::super::transform::EDIT_KEYS,
             Command::EditTransform,
         ),
     ];
-    let locked = || found.locked.then(|| "Unlock it first".to_owned());
+    let locked = || found.locked.then(|| say(Key::RailUnlockFirst).to_owned());
     // Groups cannot have bounds.
     if !matches!(found.content, ItemContent::Group(_)) {
         lines.extend([
             entry_unless(
-                "Fit to canvas",
+                say(Key::RailFit),
                 keys::FIT_KEYS,
                 Command::Arrange(item, Arrangement::Fit),
                 locked(),
             ),
             entry_unless(
-                "Stretch to canvas",
+                say(Key::RailStretch),
                 &[],
                 Command::Arrange(item, Arrangement::Stretch),
                 locked(),
@@ -370,13 +398,13 @@ fn transform_section(item: SceneItemId, found: &SceneItem) -> Vec<MenuLine> {
     }
     lines.extend([
         entry_unless(
-            "Center",
+            say(Key::RailCenter),
             &[],
             Command::Arrange(item, Arrangement::Center),
             locked(),
         ),
         entry_unless(
-            "Reset transform",
+            say(Key::RailResetTransform),
             keys::RESET_TRANSFORM_KEYS,
             Command::Arrange(item, Arrangement::Reset),
             locked(),
@@ -388,15 +416,15 @@ fn transform_section(item: SceneItemId, found: &SceneItem) -> Vec<MenuLine> {
 /// What can be added to `host`: the six kinds of source, then the other
 /// scenes, then a note on what a source does today.
 pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Vec<MenuLine> {
-    let mut lines = vec![MenuLine::Section("Source")];
+    let mut lines = vec![MenuLine::Section(say(Key::RailSource))];
     lines.extend(
         SourceKindTag::ALL
             .iter()
-            .map(|tag| entry(tag.label(), &[], Command::AddSource(*tag))),
+            .map(|tag| entry(model::kind_label(*tag), &[], Command::AddSource(*tag))),
     );
     let choices = nest_choices(collection, host);
     if !choices.is_empty() {
-        lines.push(MenuLine::Section("Scene"));
+        lines.push(MenuLine::Section(say(Key::RailScene)));
         lines.extend(choices.into_iter().map(|choice| {
             entry_unless(
                 choice.name,
@@ -407,9 +435,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
         }));
     }
     lines.push(MenuLine::Separator);
-    lines.push(MenuLine::Caption(
-        "Display, Window, Video device, Image, Color, Text, Slideshow and Video file show in the preview.".into(),
-    ));
+    lines.push(MenuLine::Caption(say(Key::RailShowInPreview).into()));
     lines
 }
 
@@ -422,8 +448,8 @@ pub(super) fn more_menu(
     export: Option<String>,
 ) -> Vec<MenuLine> {
     let mut lines = vec![
-        entry_unless("Import scenes…", &[], Command::Import, import),
-        entry_unless("Export scenes…", &[], Command::Export, export),
+        entry_unless(say(Key::RailImport), &[], Command::Import, import),
+        entry_unless(say(Key::RailExport), &[], Command::Export, export),
         MenuLine::Separator,
     ];
     lines.extend(history(undo, redo));
@@ -438,9 +464,17 @@ pub(super) fn canvas_menu(
     redo: Option<EditLabel>,
 ) -> Vec<MenuLine> {
     let safe = if safe_areas {
-        entry("Hide safe areas", &[], Command::ShowSafeAreas(false))
+        entry(
+            say(Key::RailHideSafeAreas),
+            &[],
+            Command::ShowSafeAreas(false),
+        )
     } else {
-        entry("Show safe areas", &[], Command::ShowSafeAreas(true))
+        entry(
+            say(Key::RailShowSafeAreas),
+            &[],
+            Command::ShowSafeAreas(true),
+        )
     };
     let mut lines = vec![safe, MenuLine::Separator];
     lines.extend(history(undo, redo));
@@ -449,34 +483,28 @@ pub(super) fn canvas_menu(
 
 /// Undo and redo, named after what they would undo and redo.
 fn history(undo: Option<EditLabel>, redo: Option<EditLabel>) -> [MenuLine; 2] {
-    let named = |verb: &str, label: Option<EditLabel>| {
+    let named = |alone: Key, with: Key, label: Option<EditLabel>| {
         label.map_or_else(
-            || verb.to_owned(),
-            |label| format!("{verb} {}", lower_first(label.text())),
+            || say(alone).to_owned(),
+            |label| say_with(with, &[("edit", edit_words(label))]),
         )
     };
     [
         entry_unless(
-            named("Undo", undo),
+            named(Key::RailUndo, Key::RailUndoEdit, undo),
             keys::UNDO_KEYS,
             Command::Undo,
-            undo.is_none().then(|| "Nothing to undo".to_owned()),
+            undo.is_none()
+                .then(|| say(Key::RailNothingToUndo).to_owned()),
         ),
         entry_unless(
-            named("Redo", redo),
+            named(Key::RailRedo, Key::RailRedoEdit, redo),
             keys::REDO_KEYS,
             Command::Redo,
-            redo.is_none().then(|| "Nothing to redo".to_owned()),
+            redo.is_none()
+                .then(|| say(Key::RailNothingToRedo).to_owned()),
         ),
     ]
-}
-
-/// `text` with its first letter in lower case, to follow a verb.
-pub(super) fn lower_first(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(chars).collect()
-    })
 }
 
 /// The available entries of `lines`, by entry index.
@@ -548,7 +576,7 @@ impl ScenesRail {
                     self.snapshot
                         .scenes()
                         .is_empty()
-                        .then(|| "No scenes to export".to_owned())
+                        .then(|| say(Key::CollectionNoScenes).to_owned())
                 });
                 more_menu(self.undo, self.redo, unavailable, export)
             }
@@ -662,12 +690,12 @@ impl ScenesRail {
     ) -> impl IntoElement {
         let kind = open.kind;
         let label: SharedString = match kind {
-            MenuKind::Scene(_) => "Scene actions".into(),
-            MenuKind::Item(_) => "Source actions".into(),
-            MenuKind::AddSource => "Add to the scene".into(),
-            MenuKind::SceneMore => "More scene actions".into(),
-            MenuKind::Collections => "Scene collections".into(),
-            MenuKind::Canvas => "Canvas actions".into(),
+            MenuKind::Scene(_) => say(Key::RailSceneActions).into(),
+            MenuKind::Item(_) => say(Key::RailSourceActions).into(),
+            MenuKind::AddSource => say(Key::RailAddToScene).into(),
+            MenuKind::SceneMore => say(Key::RailMoreActions).into(),
+            MenuKind::Collections => say(Key::RailCollections).into(),
+            MenuKind::Canvas => say(Key::RailCanvasActions).into(),
         };
         let lines = self.menu_lines(kind);
         let mut panel = menu_panel("scene-rail-menu", label, palette)

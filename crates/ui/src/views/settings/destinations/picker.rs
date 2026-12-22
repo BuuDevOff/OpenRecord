@@ -12,6 +12,7 @@ use super::catalog::{
 };
 use super::Flow;
 use crate::components::{button, glass_panel, platform_badge, segmented, ButtonKind, OnChange};
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{column, header_with_action, note, page_header, MAX_WIDTH};
@@ -44,7 +45,13 @@ impl SettingsView {
         let cancel_focus = self.focus.get("cancel-picker", 0, cx);
         let cancel = self
             .focusable(
-                button("cancel-picker", "Cancel", ButtonKind::Quiet, false, palette),
+                button(
+                    "cancel-picker",
+                    say(Key::DestCancel),
+                    ButtonKind::Quiet,
+                    false,
+                    palette,
+                ),
                 &cancel_focus,
                 radius::MD,
                 palette,
@@ -72,15 +79,12 @@ impl SettingsView {
             panel = panel.child(note(caption, palette));
         }
         if shown.iter().any(|platform| !is_selectable(platform)) {
-            panel = panel.child(note(
-                "Dimmed platforms take a sign-in, not a stream key, so they cannot be added yet.",
-                palette,
-            ));
+            panel = panel.child(note(say(Key::DestDimmed), palette));
         }
         let mut grid = div()
             .id("platform-grid")
             .role(Role::List)
-            .aria_label("Platforms")
+            .aria_label(say(Key::DestPlatforms))
             .flex()
             .flex_wrap()
             .gap(px(TILE_GAP));
@@ -93,7 +97,7 @@ impl SettingsView {
         }
         column()
             .child(header_with_action(
-                page_header("Add a destination", "Pick your platform.", palette),
+                page_header(say(Key::DestAdd), say(Key::DestPick), palette),
                 cancel,
             ))
             .child(panel.child(grid))
@@ -150,7 +154,7 @@ impl SettingsView {
             );
         if !selectable {
             return tile
-                .aria_description("Takes a sign-in, not a stream key, so it cannot be added yet.")
+                .aria_description(say(Key::DestSignInOnly))
                 .opacity(DISABLED_OPACITY);
         }
         let focus = self.focus.get(
@@ -190,8 +194,11 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let language = crate::locale::language(cx);
-        let mut labels: Vec<SharedString> =
-            vec![format!("All {}", platform_count(self.catalog)).into()];
+        let mut labels: Vec<SharedString> = vec![say_with(
+            Key::DestAllCategories,
+            &[("count", &platform_count(self.catalog).to_string())],
+        )
+        .into()];
         labels.extend(counts.iter().map(|(category, count)| {
             format!("{} {count}", category_label(*category, language)).into()
         }));
@@ -219,7 +226,7 @@ impl SettingsView {
             palette,
             &on_select,
         )
-        .aria_label("Platform category")
+        .aria_label(say(Key::DestCategories))
         .flex_wrap()
         .max_w_full()
     }
@@ -239,7 +246,7 @@ fn result_caption(
         .filter(|platform| category.is_none_or(|category| platform.category == category))
         .count();
     if platform_count(catalog) == 0 {
-        return Some("No platforms listed yet. Use a custom server.".to_owned());
+        return Some(say(Key::DestNoPlatforms).to_owned());
     }
     if query.is_empty() {
         return None;
@@ -247,9 +254,16 @@ fn result_caption(
     // The custom server is always shown and never counted.
     let matched = shown.iter().filter(|platform| !is_custom(platform)).count();
     Some(if matched == 0 {
-        format!("No platform matches “{query}”. Try a custom server.")
+        say_with(Key::DestNoMatch, &[("query", query)])
     } else {
-        format!("{matched} of {in_scope} platforms match “{query}”.")
+        say_with(
+            Key::DestMatches,
+            &[
+                ("matched", &matched.to_string()),
+                ("total", &in_scope.to_string()),
+                ("query", query),
+            ],
+        )
     })
 }
 

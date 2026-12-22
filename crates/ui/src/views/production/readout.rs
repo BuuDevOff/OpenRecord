@@ -11,6 +11,8 @@
 use gpui::SharedString;
 use openrecord_application::ports::resources::ResourceSnapshot;
 
+use crate::locale::{say, say_with, Key};
+
 /// What a figure shows when it was not measured.
 pub const DASH: &str = "—";
 
@@ -27,7 +29,7 @@ pub fn percent(value: Option<f32>) -> String {
     }
 }
 
-/// `value` bytes in binary units: `"< 1 MiB"`, whole MiB below 1 GiB, GiB
+/// `value` bytes in binary units: `say(Key::PanelUnderMib)`, whole MiB below 1 GiB, GiB
 /// with one decimal below 100 GiB, whole GiB above. A dash when it was not
 /// measured. Integer arithmetic only, rounding half up.
 pub fn bytes(value: Option<u64>) -> String {
@@ -35,17 +37,24 @@ pub fn bytes(value: Option<u64>) -> String {
         return DASH.to_owned();
     };
     if value < MIB {
-        return "< 1 MiB".to_owned();
+        return say(Key::PanelUnderMib).to_owned();
     }
     let mib = rounded_div(u128::from(value), u128::from(MIB));
     if mib < 1024 {
-        return format!("{mib} MiB");
+        return say_with(Key::PanelMib, &[("count", &mib.to_string())]);
     }
     let tenths = rounded_div(u128::from(value) * 10, u128::from(GIB));
     if tenths < 1000 {
-        return format!("{}.{} GiB", tenths / 10, tenths % 10);
+        return say_with(
+            Key::PanelGibTenths,
+            &[
+                ("whole", &(tenths / 10).to_string()),
+                ("tenth", &(tenths % 10).to_string()),
+            ],
+        );
     }
-    format!("{} GiB", rounded_div(u128::from(value), u128::from(GIB)))
+    let gib = rounded_div(u128::from(value), u128::from(GIB));
+    say_with(Key::PanelGib, &[("count", &gib.to_string())])
 }
 
 /// `numerator / denominator`, rounded half up.
@@ -59,7 +68,10 @@ pub fn memory_of(used: Option<u64>, total: Option<u64>) -> String {
     match (used, total) {
         (None, _) => DASH.to_owned(),
         (Some(used), None) => bytes(Some(used)),
-        (Some(used), Some(total)) => format!("{} of {}", bytes(Some(used)), bytes(Some(total))),
+        (Some(used), Some(total)) => say_with(
+            Key::PanelMemoryOf,
+            &[("used", &bytes(Some(used))), ("total", &bytes(Some(total)))],
+        ),
     }
 }
 
@@ -87,8 +99,14 @@ pub struct ResourceReadout {
 
 /// The compact readout's accessible name for these process figures.
 fn readout_label(cpu: &str, gpu: &str, memory: &str, vram: &str) -> SharedString {
-    format!(
-        "Open Record uses CPU {cpu}, GPU {gpu}, memory {memory}, video memory {vram}. Shows details."
+    say_with(
+        Key::PanelReadoutName,
+        &[
+            ("cpu", cpu),
+            ("gpu", gpu),
+            ("memory", memory),
+            ("vram", vram),
+        ],
     )
     .into()
 }

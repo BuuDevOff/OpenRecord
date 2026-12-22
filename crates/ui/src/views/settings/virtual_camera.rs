@@ -21,7 +21,7 @@ use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
     TextInputEvent,
 };
-use crate::locale::{self, text, Key, Language};
+use crate::locale::{self, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -51,14 +51,14 @@ const REMOVED: Key = Key::CameraRemoved;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Said {
     Key(Key),
-    Reason(SharedString),
+    Reason(Reason),
 }
 
 impl Said {
     fn text(&self, language: Language) -> SharedString {
         match self {
             Self::Key(key) => text(*key, language).into(),
-            Self::Reason(reason) => reason.clone(),
+            Self::Reason(reason) => reason.said_in(language).into(),
         }
     }
 }
@@ -102,7 +102,7 @@ pub(super) struct CameraPage {
     field: Option<NameField>,
     /// The language the field was last named in.
     field_language: Language,
-    name_error: Option<SharedString>,
+    name_error: Option<Reason>,
     name_notice: Option<Notice>,
     component_notice: Option<Notice>,
     busy: Option<Busy>,
@@ -169,9 +169,9 @@ fn removal_notice(result: &Result<(), CameraServiceError>) -> Notice {
     match result {
         Ok(()) => Notice::Calm(Said::Key(REMOVED)),
         Err(error @ CameraServiceError::Setup(SetupError::Declined)) => {
-            Notice::Calm(Said::Reason(error.to_string().into()))
+            Notice::Calm(Said::Reason(Reason::of(error)))
         }
-        Err(error) => Notice::Problem(Said::Reason(error.to_string().into())),
+        Err(error) => Notice::Problem(Said::Reason(Reason::of(error))),
     }
 }
 
@@ -271,7 +271,7 @@ impl SettingsView {
         let name = match CameraName::parse(&text) {
             Ok(name) => name,
             Err(error) => {
-                self.camera.name_error = Some(error.to_string().into());
+                self.camera.name_error = Some(Reason::of(&error));
                 if let Some(field) = &self.camera.field {
                     field
                         .input
@@ -302,7 +302,7 @@ impl SettingsView {
                         }
                         renamed_notice(renamed)
                     }
-                    Err(error) => Notice::Problem(Said::Reason(error.to_string().into())),
+                    Err(error) => Notice::Problem(Said::Reason(Reason::of(&error))),
                 });
                 if let Some(facts) = view.camera.facts.as_mut() {
                     facts.status = status;
@@ -435,7 +435,7 @@ impl SettingsView {
                 text(Key::CameraNameField, language),
                 input,
                 FieldMessage::error_or_help(
-                    self.camera.name_error.clone(),
+                    self.camera.name_error.as_ref().map(ToString::to_string),
                     text(NAME_HELP, language),
                 ),
                 palette,

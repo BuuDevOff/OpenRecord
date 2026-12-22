@@ -21,7 +21,7 @@ use super::grid::{
 };
 use super::RoutingMatrixView;
 use crate::components::{empty_state, ghost_button};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, service_words, text, Key, Language};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -44,7 +44,7 @@ impl Render for RoutingMatrixView {
         if self.routing.is_none() {
             return root.child(empty_state(
                 text(Key::MatrixUnavailable, language),
-                self.unavailable.clone(),
+                service_words(&self.unavailable),
                 &palette,
             ));
         }

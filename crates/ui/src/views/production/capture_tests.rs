@@ -18,6 +18,7 @@ use super::media_fakes::{
     file, frames, open, press, FakeOpener, FakeRecorder, FakeReplay, FakeScreenshot, Opened,
 };
 use super::ProductionView;
+use crate::locale::say;
 use crate::media::MediaServices;
 
 /// The controls as the view shows them now.
@@ -62,8 +63,11 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 fn without_their_services_replay_and_screenshot_keep_their_reasons() {
     let Opened { mut cx, view } = open(MediaServices::none(), None);
     let shown = controls(&view, &mut cx);
-    assert_eq!(shown.replay.reason.as_deref(), Some(REPLAY_UNWIRED));
-    assert_eq!(shown.screenshot.reason.as_deref(), Some(SCREENSHOT_UNWIRED));
+    assert_eq!(shown.replay.reason.as_deref(), Some(say(REPLAY_UNWIRED)));
+    assert_eq!(
+        shown.screenshot.reason.as_deref(),
+        Some(say(SCREENSHOT_UNWIRED))
+    );
     assert_eq!(shown.idle, IDLE_STATUS);
     // A press from the keyboard or the mouse does nothing.
     focus_replay(&view, &mut cx);
@@ -87,7 +91,7 @@ fn enter_on_replay_saves_once_and_says_where_it_went() {
     assert_eq!(shown.replay.reason, None, "Replay can be pressed");
     assert_eq!(
         shown.screenshot.reason.as_deref(),
-        Some(SCREENSHOT_UNWIRED),
+        Some(say(SCREENSHOT_UNWIRED)),
         "Screenshot keeps its reason"
     );
 
@@ -110,7 +114,7 @@ fn enter_on_replay_saves_once_and_says_where_it_went() {
     assert_eq!(opener.files(), Vec::<std::path::PathBuf>::new());
     assert_eq!(
         controls(&view, &mut cx).note.as_deref(),
-        Some(SAVED_MISSING)
+        Some(say(SAVED_MISSING))
     );
 }
 

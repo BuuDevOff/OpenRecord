@@ -36,6 +36,16 @@ pub(in crate::views::settings) const UNKNOWN_PLATFORM: PlatformInfo = PlatformIn
     docs_url: "",
 };
 
+/// The name of `platform` as the page shows it: its own, or that of the
+/// stand-in in the language of the moment.
+pub(in crate::views::settings) fn name_of(platform: &PlatformInfo) -> &'static str {
+    if platform.id.is_empty() {
+        crate::locale::say(crate::locale::Key::DestUnknownPlatform)
+    } else {
+        platform.name
+    }
+}
+
 /// User-facing name of `category`.
 pub(in crate::views::settings) fn category_label(
     category: PlatformCategory,

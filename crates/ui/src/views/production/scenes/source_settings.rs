@@ -29,15 +29,17 @@ use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
+use super::model::kind_label;
 use super::plugin_settings::plugin_lines;
+use super::words::align_words;
 use super::{Pane, ScenesRail};
-use crate::locale::{current, text, Key};
+use crate::locale::{current, say, say_with, service_words, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::views::production::arrange;
 
 /// The hint of the display, window, device or color a source uses now.
-pub(super) const IN_USE: &str = "In use";
+pub(super) const IN_USE: Key = Key::RailInUse;
 
 /// The most displays or windows a menu lists, front first, so that it
 /// fits the window: the one in use is listed past them, and a caption
@@ -45,39 +47,39 @@ pub(super) const IN_USE: &str = "In use";
 pub(super) const MOST_LISTED: usize = 12;
 
 /// Colors offered for color sources, as `0xRRGGBBAA`.
-pub(super) const COLORS: [(&str, u32); 6] = [
-    ("Violet", DEFAULT_COLOR_RGBA),
-    ("Black", 0x00_00_00_FF),
-    ("White", 0xFF_FF_FF_FF),
-    ("Grey", 0x80_80_80_FF),
-    ("Chroma green", 0x00_B1_40_FF),
-    ("Chroma blue", 0x00_47_BB_FF),
+pub(super) const COLORS: [(Key, u32); 6] = [
+    (Key::ColourViolet, DEFAULT_COLOR_RGBA),
+    (Key::RailBlack, 0x00_00_00_FF),
+    (Key::RailWhite, 0xFF_FF_FF_FF),
+    (Key::RailGrey, 0x80_80_80_FF),
+    (Key::RailChromaGreen, 0x00_B1_40_FF),
+    (Key::RailChromaBlue, 0x00_47_BB_FF),
 ];
 
 /// Font sizes Larger and Smaller step through, in pixels.
 pub(super) const TEXT_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 96, 128, 192];
 
 /// Colors offered for text, as `0xRRGGBBAA`: white first, the default.
-const TEXT_COLORS: [(&str, u32); 5] = [
-    ("White", 0xFF_FF_FF_FF),
-    ("Black", 0x00_00_00_FF),
-    ("Violet", DEFAULT_COLOR_RGBA),
-    ("Yellow", 0xFA_CC_15_FF),
-    ("Grey", 0x80_80_80_FF),
+const TEXT_COLORS: [(Key, u32); 5] = [
+    (Key::RailWhite, 0xFF_FF_FF_FF),
+    (Key::RailBlack, 0x00_00_00_FF),
+    (Key::ColourViolet, DEFAULT_COLOR_RGBA),
+    (Key::RailYellow, 0xFA_CC_15_FF),
+    (Key::RailGrey, 0x80_80_80_FF),
 ];
 
 /// Outlines offered for text sources: none, thin and thick, in black.
-const TEXT_OUTLINES: [(&str, Option<TextOutline>); 3] = [
-    ("None", None),
+const TEXT_OUTLINES: [(Key, Option<TextOutline>); 3] = [
+    (Key::RailNone, None),
     (
-        "Thin",
+        Key::RailThin,
         Some(TextOutline {
             width_px: 2,
             rgba: 0x00_00_00_FF,
         }),
     ),
     (
-        "Thick",
+        Key::RailThick,
         Some(TextOutline {
             width_px: 6,
             rgba: 0x00_00_00_FF,
@@ -141,17 +143,17 @@ impl TargetKind {
 
     /// What the menu says while listing, when the list is empty, and when
     /// the chosen target is not in it.
-    fn captions(self) -> [&'static str; 3] {
+    fn captions(self) -> [Key; 3] {
         match self {
             Self::Display => [
-                "Looking for displays…",
-                "No display found.",
-                "The chosen display is not connected.",
+                Key::RailLookingForDisplays,
+                Key::RailNoDisplay,
+                Key::RailDisplayMissing,
             ],
             Self::Window => [
-                "Looking for windows…",
-                "No window found.",
-                "The chosen window is not open.",
+                Key::RailLookingForWindows,
+                Key::RailNoWindow,
+                Key::RailWindowMissing,
             ],
         }
     }
@@ -170,7 +172,7 @@ pub(super) fn settings_lines(
     let Some(source) = collection.source(id) else {
         return Vec::new();
     };
-    let mut lines = vec![MenuLine::Section(source.kind.tag().label())];
+    let mut lines = vec![MenuLine::Section(kind_label(source.kind.tag()))];
     match &source.kind {
         SourceKind::Display { target, cursor } | SourceKind::Window { target, cursor } => {
             let (kind, list) = match &source.kind {
@@ -182,9 +184,9 @@ pub(super) fn settings_lines(
                 lines.extend(area_lines(id, source.region));
             }
             let label = if *cursor {
-                "Hide cursor"
+                say(Key::RailHideCursor)
             } else {
-                "Show cursor"
+                say(Key::RailShowCursor)
             };
             lines.push(entry(label, &[], Command::SetCursor(id, !cursor)));
         }
@@ -192,13 +194,17 @@ pub(super) fn settings_lines(
             if let Some(name) = file.as_deref().and_then(file_name) {
                 lines.push(MenuLine::Caption(name));
             }
-            lines.push(entry("Choose image…", &[], Command::ChooseImage(id)));
+            lines.push(entry(
+                say(Key::RailChooseImage),
+                &[],
+                Command::ChooseImage(id),
+            ));
         }
         SourceKind::Color { rgba, .. } => {
             lines.extend(COLORS.iter().map(|(name, value)| {
                 hinted(
-                    entry(*name, &[], Command::SetColor(id, *value)),
-                    (value == rgba).then_some(IN_USE),
+                    entry(say(*name), &[], Command::SetColor(id, *value)),
+                    (value == rgba).then(|| say(IN_USE)),
                 )
             }));
         }
@@ -209,7 +215,11 @@ pub(super) fn settings_lines(
             outline,
             ..
         } => {
-            lines.push(entry("Edit text…", &[], Command::EditText(item.id)));
+            lines.push(entry(
+                say(Key::RailEditText),
+                &[],
+                Command::EditText(item.id),
+            ));
             lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
         }
         SourceKind::Slideshow(show) => {
@@ -251,17 +261,26 @@ pub(super) fn settings_lines(
 /// (ADR-0196).
 fn area_lines(source: SourceId, region: Option<SourceRegion>) -> Vec<MenuLine> {
     let area = region.map_or_else(
-        || "Area: whole display".to_owned(),
+        || say(Key::RailAreaWhole).to_owned(),
         |region| {
-            format!(
-                "Area: {} × {} at {}, {}",
-                region.width, region.height, region.x, region.y
+            say_with(
+                Key::RailArea,
+                &[
+                    ("width", &region.width.to_string()),
+                    ("height", &region.height.to_string()),
+                    ("x", &region.x.to_string()),
+                    ("y", &region.y.to_string()),
+                ],
             )
         },
     );
     vec![
         MenuLine::Caption(area),
-        entry("Display and area…", &[], Command::ChooseArea(source)),
+        entry(
+            say(Key::RailDisplayAndArea),
+            &[],
+            Command::ChooseArea(source),
+        ),
     ]
 }
 
@@ -294,33 +313,52 @@ fn text_lines(
         .find(|&each| each < size_px);
     vec![
         hinted(
-            entry("Alignment", &[], command(TextEdit::Align(next_align))),
-            Some(align.label()),
+            entry(
+                say(Key::RailAlignment),
+                &[],
+                command(TextEdit::Align(next_align)),
+            ),
+            Some(align_words(align)),
         ),
-        MenuLine::Caption(format!("Size: {size_px} px")),
+        MenuLine::Caption(say_with(
+            Key::RailTextSize,
+            &[("size", &size_px.to_string())],
+        )),
         entry_unless(
-            "Larger text",
+            say(Key::RailLargerText),
             &[],
             command(TextEdit::Size(larger.unwrap_or(size_px))),
             larger
                 .is_none()
-                .then(|| "It is the largest size offered.".to_owned()),
+                .then(|| say(Key::RailLargestSize).to_owned()),
         ),
         entry_unless(
-            "Smaller text",
+            say(Key::RailSmallerText),
             &[],
             command(TextEdit::Size(smaller.unwrap_or(size_px))),
             smaller
                 .is_none()
-                .then(|| "It is the smallest size offered.".to_owned()),
+                .then(|| say(Key::RailSmallestSize).to_owned()),
         ),
         hinted(
-            entry("Text color", &[], command(TextEdit::Color(next_color))),
-            Some(color.map_or("Other", |at| TEXT_COLORS[at].0)),
+            entry(
+                say(Key::RailTextColor),
+                &[],
+                command(TextEdit::Color(next_color)),
+            ),
+            Some(say(
+                color.map_or(Key::SlideshowOther, |at| TEXT_COLORS[at].0)
+            )),
         ),
         hinted(
-            entry("Outline", &[], command(TextEdit::Outline(next_outline))),
-            Some(line.map_or("Other", |at| TEXT_OUTLINES[at].0)),
+            entry(
+                say(Key::RailOutline),
+                &[],
+                command(TextEdit::Outline(next_outline)),
+            ),
+            Some(say(
+                line.map_or(Key::SlideshowOther, |at| TEXT_OUTLINES[at].0)
+            )),
         ),
     ]
 }
@@ -331,12 +369,14 @@ pub(super) fn target_lines(
     source: SourceId,
     current: Option<&CaptureTarget>,
     targets: &Targets,
-    captions: [&'static str; 3],
+    captions: [Key; 3],
 ) -> Vec<MenuLine> {
-    let [loading, none, missing] = captions;
+    let [loading, none, missing] = captions.map(say);
     let list = match targets {
         Targets::Loading => return vec![MenuLine::Caption(loading.into())],
-        Targets::Failed(reason) => return vec![MenuLine::Caption(reason.clone())],
+        Targets::Failed(reason) => {
+            return vec![MenuLine::Caption(service_words(reason))];
+        }
         Targets::Listed(list) if list.is_empty() => return vec![MenuLine::Caption(none.into())],
         Targets::Listed(list) => list,
     };
@@ -352,7 +392,7 @@ pub(super) fn target_lines(
                     &[],
                     Command::ChooseTarget(source, index),
                 ),
-                in_use(target).then_some(IN_USE),
+                in_use(target).then(|| say(IN_USE)),
             )
         })
         .collect();
@@ -362,7 +402,10 @@ pub(super) fn target_lines(
         .filter(|target| !in_use(target))
         .count();
     if hidden > 0 {
-        lines.push(MenuLine::Caption(format!("{hidden} more not listed.")));
+        lines.push(MenuLine::Caption(say_with(
+            Key::DeviceMoreNotListed,
+            &[("count", &hidden.to_string())],
+        )));
     }
     if current.is_some() && !list.iter().any(in_use) {
         lines.push(MenuLine::Caption(missing.into()));
@@ -707,15 +750,14 @@ impl ScenesRail {
     /// Ask for an image file and show it in an image source.
     pub(super) fn choose_image(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
-        let picked = pick_path(OpenRequest::file("Choose"), cx);
+        let picked = pick_path(OpenRequest::file(say(Key::SlideshowChoosePrompt)), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |rail, cx| {
-                        rail.notice =
-                            Some((Pane::Sources, "The system file dialog did not open.".into()));
+                        rail.notice = Some((Pane::Sources, say(Key::SlideshowNoDialog).into()));
                         cx.notify();
                     })
                     .ok();
@@ -724,7 +766,7 @@ impl ScenesRail {
             };
             this.update(cx, |rail, cx| {
                 let Some(file) = path.to_str() else {
-                    rail.notice = Some((Pane::Sources, "This file's path cannot be used.".into()));
+                    rail.notice = Some((Pane::Sources, say(Key::SlideshowBadPath).into()));
                     cx.notify();
                     return;
                 };
@@ -779,10 +821,7 @@ impl ScenesRail {
                     sizes.get(&source).copied()
                 });
                 let Some(placed) = layout.item(item) else {
-                    self.notice = Some((
-                        Pane::Sources,
-                        "Its size is not known: show it in the preview first.".into(),
-                    ));
+                    self.notice = Some((Pane::Sources, say(Key::RailSizeUnknown).into()));
                     cx.notify();
                     return;
                 };

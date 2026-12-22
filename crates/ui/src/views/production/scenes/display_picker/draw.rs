@@ -13,6 +13,7 @@ use openrecord_domain::source::SourceRegion;
 use super::model::{self, Field, Rect};
 use super::{DisplayPicker, Placed, Still};
 use crate::components::{button, ghost_button, menu_fill, rim, toggle, ButtonKind};
+use crate::locale::{say, say_with, service_words, Key};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -48,8 +49,8 @@ impl DisplayPicker {
     fn header(palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let close = ghost_button("display-picker-close", false, false, palette)
             .role(Role::Button)
-            .aria_label("Close the display picker")
-            .child("Close")
+            .aria_label(say(Key::PickerCloseName))
+            .child(say(Key::PickerClose))
             .on_click(cx.listener(|picker, _: &ClickEvent, _, cx| picker.close(cx)));
         div()
             .flex()
@@ -61,7 +62,7 @@ impl DisplayPicker {
                     .line_height(px(line_height::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text)
-                    .child("Display and area"),
+                    .child(say(Key::PickerTitle)),
             )
             .child(close)
     }
@@ -76,8 +77,8 @@ impl DisplayPicker {
             .bg(palette.well);
         let Placed::Listed(displays) = &self.placed else {
             let text = match &self.placed {
-                Placed::Failed(reason) => reason.clone(),
-                _ => "Looking for displays…".to_owned(),
+                Placed::Failed(reason) => service_words(reason),
+                _ => say(Key::RailLookingForDisplays).to_owned(),
             };
             return div()
                 .flex()
@@ -88,7 +89,9 @@ impl DisplayPicker {
         };
         let chosen = self.chosen().map(|display| display.target.key.clone());
         let tiles = model::arrange(displays, INNER_WIDTH, ARRANGEMENT_HEIGHT);
-        let mut well = well.role(Role::RadioGroup).aria_label("Displays");
+        let mut well = well
+            .role(Role::RadioGroup)
+            .aria_label(say(Key::PickerDisplays));
         for (index, (display, rect)) in displays.iter().zip(tiles).enumerate() {
             let selected = chosen.as_deref() == Some(display.target.key.as_str());
             well = well.child(self.tile(index, display, rect, selected, palette, window, cx));
@@ -102,9 +105,9 @@ impl DisplayPicker {
                 )
             }
             (None, Some(current)) if current.target.is_some() => {
-                "The chosen display is not connected.".to_owned()
+                say(Key::RailDisplayMissing).to_owned()
             }
-            _ => "Choose a display.".to_owned(),
+            _ => say(Key::PickerChoose).to_owned(),
         };
         div()
             .flex()
@@ -127,16 +130,17 @@ impl DisplayPicker {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let size = display.pixel_size;
-        let spoken = format!(
-            "Display {}, {} × {}{}",
-            index + 1,
-            size.width,
-            size.height,
+        let spoken = say_with(
             if display.primary {
-                ", main display"
+                Key::PickerMainDisplay
             } else {
-                ""
-            }
+                Key::PickerDisplay
+            },
+            &[
+                ("number", &(index + 1).to_string()),
+                ("width", &size.width.to_string()),
+                ("height", &size.height.to_string()),
+            ],
         );
         let focused = self
             .tiles
@@ -201,7 +205,7 @@ impl DisplayPicker {
             .bg(palette.canvas_deep)
             .cursor_crosshair()
             .role(Role::Image)
-            .aria_label("Picture of the display: drag on it to choose the area to keep")
+            .aria_label(say(Key::PickerPicture))
             .child(
                 canvas(
                     move |bounds, _, _| laid_out.set(Some(bounds)),
@@ -255,10 +259,7 @@ impl DisplayPicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(caption(
-                        "Taking a picture of the display…",
-                        palette.text_faint,
-                    )),
+                    .child(caption(say(Key::PickerTakingPicture), palette.text_faint)),
             ),
             Still::Failed { reason, .. } => picture.child(
                 div()
@@ -268,7 +269,7 @@ impl DisplayPicker {
                     .items_center()
                     .justify_center()
                     .p(px(spacing::S))
-                    .child(caption(reason.clone(), palette.text_faint)),
+                    .child(caption(service_words(reason), palette.text_faint)),
             ),
             Still::None => picture,
         };
@@ -298,7 +299,7 @@ impl DisplayPicker {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .child(caption(field.label(), palette.text_muted))
+                    .child(caption(say(field.label()), palette.text_muted))
                     .child(input.clone()),
             );
         }
@@ -309,14 +310,14 @@ impl DisplayPicker {
         let available = self.chosen().is_some();
         let mut apply = button(
             "display-picker-apply",
-            "Keep this area",
+            say(Key::PickerKeepArea),
             ButtonKind::Primary,
             !available,
             palette,
         );
         let mut whole = button(
             "display-picker-whole",
-            "Whole display",
+            say(Key::PickerWhole),
             ButtonKind::Secondary,
             !available,
             palette,
@@ -332,11 +333,15 @@ impl DisplayPicker {
         div()
             .flex()
             .gap(px(spacing::S))
-            .child(apply.role(Role::Button).aria_label("Keep this area"))
+            .child(
+                apply
+                    .role(Role::Button)
+                    .aria_label(say(Key::PickerKeepArea)),
+            )
             .child(
                 whole
                     .role(Role::Button)
-                    .aria_label("Keep the whole display"),
+                    .aria_label(say(Key::PickerKeepWhole)),
             )
     }
 
@@ -350,12 +355,12 @@ impl DisplayPicker {
                 div()
                     .text_size(px(font_size::BODY))
                     .text_color(palette.text)
-                    .child("Show the cursor"),
+                    .child(say(Key::PickerCursor)),
             )
             .child(
                 toggle("display-picker-cursor", on, palette)
                     .role(Role::Switch)
-                    .aria_label("Show the cursor")
+                    .aria_label(say(Key::PickerCursor))
                     .aria_toggled(Toggled::from(on))
                     .on_click(cx.listener(|picker, _: &ClickEvent, _, cx| {
                         picker.toggle_cursor(cx);
@@ -434,7 +439,7 @@ impl Render for DisplayPicker {
             .occlude()
             .track_focus(&self.focus)
             .role(Role::Dialog)
-            .aria_label("Display and area")
+            .aria_label(say(Key::PickerTitle))
             .w(px(PANEL_WIDTH))
             .flex()
             .flex_col()
@@ -464,10 +469,6 @@ impl Render for DisplayPicker {
                     .clone()
                     .map(|notice| caption(notice, palette.error_text)),
             )
-            .child(caption(
-                "The area is saved with the source. The preview and recordings capture the \
-                 whole display until region capture is wired to them.",
-                palette.text_faint,
-            ))
+            .child(caption(say(Key::PickerNote), palette.text_faint))
     }
 }

@@ -240,7 +240,7 @@ impl SettingsView {
             .and_then(|shell| shell.read(cx).preferences_error(language));
         column()
             .child(page_header(
-                category.label(),
+                category.label_in(language),
                 saving_note(preferences_persistence(cx), language),
                 palette,
             ))

@@ -32,6 +32,7 @@ mod stream_profile;
 #[cfg(test)]
 mod tests_background;
 mod upload;
+mod words;
 
 use std::fmt;
 
@@ -50,17 +51,15 @@ use self::catalog::{find_in, is_selectable, visible, UNKNOWN_PLATFORM};
 use self::form::{key_label, FormMode, FormModel, Valid, URL_MAX_LEN};
 use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{say, Key, Locale, Reason, Sentence};
 use crate::services::{Persistence, UiServices};
 
 /// Where destinations are kept, said on the page and on the Privacy page:
 /// what the composition root wired ([`UiServices::persistence`]).
 pub(super) fn persistence_note(persistence: Persistence) -> &'static str {
     match persistence {
-        Persistence::Memory => "Destinations and stream keys are lost when Open Record closes.",
-        Persistence::Saved => {
-            "Destinations are saved in your settings folder, stream keys in the system \
-             credential store."
-        }
+        Persistence::Memory => say(Key::DestMemoryNote),
+        Persistence::Saved => say(Key::DestSavedNote),
     }
 }
 
@@ -94,7 +93,7 @@ pub(super) struct DestinationsPage {
     /// The destination whose removal waits for confirmation.
     confirm_remove: Option<DestinationId>,
     /// Why the last change made from the list failed.
-    notice: Option<String>,
+    notice: Option<Sentence>,
     /// The destinations as read last.
     listing: Listing,
     /// Destinations whose switch or removal is being written. Each takes
@@ -114,7 +113,7 @@ pub(super) struct DestinationsPage {
 #[derive(Default)]
 struct Listing {
     /// The last answer; `None` until the first one.
-    read: Option<Result<Vec<Destination>, String>>,
+    read: Option<Result<Vec<Destination>, Reason>>,
     /// Reads started.
     issued: u64,
     /// The newest read whose answer was taken: an older answer arriving
@@ -247,12 +246,10 @@ impl DestinationsPage {
 
 /// What a failed save says. A destination removed while its form was
 /// open is not called by its number.
-fn save_failure(error: &DestinationError) -> String {
+fn save_failure(error: &DestinationError) -> Sentence {
     match error {
-        DestinationError::NotFound(_) => {
-            "Could not save this destination: it was removed meanwhile.".to_owned()
-        }
-        other => format!("Could not save this destination: {other}."),
+        DestinationError::NotFound(_) => Sentence::new(Key::DestSaveGone),
+        other => Sentence::new(Key::DestNotSaved).with_reason("error", words::refusal(other)),
     }
 }
 
@@ -275,14 +272,14 @@ fn services(cx: &App) -> Option<UiServices> {
 }
 
 /// The message shown when the services are missing.
-const NO_STORAGE: &str = "Destination storage is not available.";
+const NO_STORAGE: Key = Key::DestNoStorage;
 
 /// The placeholder of the key field for `protocol`.
 fn key_placeholder(protocol: Protocol) -> &'static str {
     match protocol {
-        Protocol::Rtmp | Protocol::Rtmps => "Paste the stream key",
-        Protocol::Srt => "Paste the stream ID or key",
-        Protocol::Whip => "Paste the bearer token",
+        Protocol::Rtmp | Protocol::Rtmps => say(Key::DestPasteKey),
+        Protocol::Srt => say(Key::DestPasteStreamId),
+        Protocol::Whip => say(Key::DestPasteToken),
     }
 }
 
@@ -316,7 +313,7 @@ impl SettingsView {
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { service.list().map_err(|error| error.to_string()) })
+                .spawn(async move { service.list().map_err(|error| words::refusal(&error)) })
                 .await;
             view.update(cx, |view, cx| view.apply_listing(sequence, result, cx))
                 .ok();
@@ -330,7 +327,7 @@ impl SettingsView {
     fn apply_listing(
         &mut self,
         sequence: u64,
-        result: Result<Vec<Destination>, String>,
+        result: Result<Vec<Destination>, Reason>,
         cx: &mut Context<'_, Self>,
     ) {
         let page = &mut self.destinations;
@@ -347,9 +344,8 @@ impl SettingsView {
     /// Open the platform picker.
     pub(super) fn open_picker(&mut self, cx: &mut Context<'_, Self>) {
         self.destinations.close(cx);
-        let search = cx.new(|cx| {
-            TextInput::plain("Search platforms", "Search platforms", SEARCH_MAX_BYTES, cx)
-        });
+        let search =
+            cx.new(|cx| TextInput::named(Key::DestSearch, Key::DestSearch, SEARCH_MAX_BYTES, cx));
         let events = cx.subscribe(&search, |view, _, event: &TextInputEvent, cx| {
             view.on_search_event(*event, cx);
         });
@@ -412,7 +408,7 @@ impl SettingsView {
     /// the user first.
     pub(super) fn open_edit(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
         let Some(services) = services(cx) else {
-            self.destinations.notice = Some(NO_STORAGE.to_owned());
+            self.destinations.notice = Some(NO_STORAGE.into());
             cx.notify();
             return;
         };
@@ -498,9 +494,9 @@ impl SettingsView {
     ) {
         let protocol = model.protocol;
         let channel = cx.new(|cx| {
-            TextInput::plain(
-                "Name shown in Production",
-                "Channel",
+            TextInput::named(
+                Key::DestChannelPlaceholder,
+                Key::DestChannel,
                 CHANNEL_FIELD_BYTES,
                 cx,
             )
@@ -509,7 +505,7 @@ impl SettingsView {
         let url = cx.new(|cx| {
             TextInput::plain(
                 url_placeholder(protocol),
-                "Server address",
+                say(Key::DestAddress),
                 URL_FIELD_BYTES,
                 cx,
             )
@@ -525,8 +521,8 @@ impl SettingsView {
         });
         let passphrase = cx.new(|cx| {
             TextInput::secret(
-                "Paste the passphrase",
-                "SRT passphrase",
+                say(Key::DestPastePassphrase),
+                say(Key::DestSrtPassphrase),
                 PASSPHRASE_FIELD_BYTES,
                 cx,
             )
@@ -537,9 +533,9 @@ impl SettingsView {
             .video_kbps
             .map_or_else(String::new, |kbps| kbps.to_string());
         let video_kbps = cx.new(|cx| {
-            TextInput::plain(
-                "Automatic",
-                "Video bitrate",
+            TextInput::named(
+                Key::DestAutomatic,
+                Key::DestVideoBitrate,
                 stream_profile::VIDEO_KBPS_FIELD_BYTES,
                 cx,
             )
@@ -566,6 +562,10 @@ impl SettingsView {
         .collect();
         self.pending_focus = Some(channel.read(cx).focus_handle(cx));
         self.destinations.forms += 1;
+        // The fields whose words follow the protocol, and the messages of
+        // the last check, are worded again when the language changes.
+        let events: Vec<Subscription> = events;
+        let language = cx.observe_global::<Locale>(Self::reword_form);
         self.destinations.flow = Flow::Form(Box::new(Form {
             number: self.destinations.forms,
             saving: false,
@@ -578,7 +578,7 @@ impl SettingsView {
             video_kbps,
             title,
             category,
-            _events: events,
+            _events: events.into_iter().chain([language]).collect(),
         }));
         self.destinations.notice = None;
         self.load_canvases(cx);
@@ -664,11 +664,28 @@ impl SettingsView {
         if !form.model.set_protocol(protocol) {
             return;
         }
+        self.reword_form(cx);
+    }
+
+    /// Word the open form's key and address fields for its protocol, and
+    /// the messages of the last check, in the language of the moment.
+    fn reword_form(&mut self, cx: &mut Context<'_, Self>) {
+        let Flow::Form(form) = &mut self.destinations.flow else {
+            return;
+        };
+        let protocol = form.model.protocol;
         form.key.update(cx, |key, cx| {
             key.set_labels(key_placeholder(protocol), key_label(protocol), cx);
         });
         form.url.update(cx, |url, cx| {
-            url.set_labels(url_placeholder(protocol), "Server address", cx);
+            url.set_labels(url_placeholder(protocol), say(Key::DestAddress), cx);
+        });
+        form.passphrase.update(cx, |passphrase, cx| {
+            passphrase.set_labels(
+                say(Key::DestPastePassphrase),
+                say(Key::DestSrtPassphrase),
+                cx,
+            );
         });
         if form.model.attempted {
             self.validate_form(cx);
@@ -767,7 +784,7 @@ impl SettingsView {
             return;
         };
         let Some(services) = services(cx) else {
-            self.form_failed(NO_STORAGE.to_owned(), (false, false), cx);
+            self.form_failed(NO_STORAGE.into(), (false, false), cx);
             return;
         };
         let Flow::Form(form) = &mut self.destinations.flow else {
@@ -857,7 +874,7 @@ impl SettingsView {
     fn finish_save(
         &mut self,
         number: u64,
-        result: Result<(), String>,
+        result: Result<(), Sentence>,
         taken: (bool, bool),
         cx: &mut Context<'_, Self>,
     ) {
@@ -886,7 +903,7 @@ impl SettingsView {
     /// old one.
     fn form_failed(
         &mut self,
-        message: String,
+        message: Sentence,
         (key_taken, passphrase_taken): (bool, bool),
         cx: &mut Context<'_, Self>,
     ) {
@@ -909,7 +926,7 @@ impl SettingsView {
     /// that follows shows what was saved.
     pub(super) fn toggle_destination(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
         let Some(services) = services(cx) else {
-            self.destinations.notice = Some(NO_STORAGE.to_owned());
+            self.destinations.notice = Some(NO_STORAGE.into());
             cx.notify();
             return;
         };
@@ -929,7 +946,7 @@ impl SettingsView {
         self.write_from_list(
             id,
             move || service.set_enabled(id, enabled),
-            "Could not change this destination",
+            Key::DestNotChanged,
             cx,
         );
     }
@@ -941,7 +958,7 @@ impl SettingsView {
         &mut self,
         id: DestinationId,
         write: impl FnOnce() -> Result<(), DestinationError> + Send + 'static,
-        failed: &'static str,
+        failed: Key,
         cx: &mut Context<'_, Self>,
     ) {
         self.destinations.pending.push(id);
@@ -955,7 +972,9 @@ impl SettingsView {
                 page.wrote();
                 page.notice = match result {
                     Ok(()) | Err(DestinationError::NotFound(_)) => None,
-                    Err(error) => Some(format!("{failed}: {error}.")),
+                    Err(error) => {
+                        Some(Sentence::new(failed).with_reason("error", words::refusal(&error)))
+                    }
                 };
                 cx.notify();
             })
@@ -986,7 +1005,7 @@ impl SettingsView {
         self.destinations.confirm_remove = None;
         self.pending_focus = Some(self.focus.get("add-destination", 0, cx));
         let Some(services) = services(cx) else {
-            self.destinations.notice = Some(NO_STORAGE.to_owned());
+            self.destinations.notice = Some(NO_STORAGE.into());
             cx.notify();
             return;
         };
@@ -1020,7 +1039,7 @@ impl SettingsView {
                 }
                 service.remove(id)
             },
-            "Could not remove this destination",
+            Key::DestNotRemoved,
             cx,
         );
     }

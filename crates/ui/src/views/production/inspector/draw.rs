@@ -21,6 +21,7 @@ use super::{
     CloseInspector, Control, RedoSceneEdit, SourceInspector, Stop, UndoSceneEdit, KEY_CONTEXT,
 };
 use crate::components::{focus_ring, ghost_button, menu_fill, toggle};
+use crate::locale::{say, say_with, Key, Sentence};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -296,9 +297,9 @@ impl SourceInspector {
         let close = text_button("inspector-close", false, false, palette)
             .debug_selector(|| "inspector-close".to_owned())
             .role(Role::Button)
-            .aria_label("Close the inspector")
+            .aria_label(say(Key::InspectCloseName))
             .on_click(cx.listener(|inspector, _: &ClickEvent, _, cx| inspector.close(cx)))
-            .child("Close");
+            .child(say(Key::InspectClose));
         let close = self.reach(keep_press(close), Stop::Close, order, palette, window, cx);
         div()
             .flex()
@@ -332,13 +333,16 @@ impl SourceInspector {
             .flex_none()
             .gap(px(2.0))
             .role(Role::RadioGroup)
-            .aria_label("Blend mode");
+            .aria_label(say(Key::InspectBlend));
         for (number, mode) in BlendMode::ALL.into_iter().enumerate() {
             let chosen = mode == current;
             let element = text_button(("inspector-blend", number), chosen, false, palette)
                 .debug_selector(move || format!("inspector-blend-{number}"))
                 .role(Role::RadioButton)
-                .aria_label(format!("Blend mode {}", blend_label(mode)))
+                .aria_label(say_with(
+                    Key::InspectBlendName,
+                    &[("mode", blend_label(mode))],
+                ))
                 .aria_toggled(Toggled::from(chosen))
                 .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                     inspector.set_blend(mode, cx);
@@ -358,7 +362,7 @@ impl SourceInspector {
             .flex_col()
             .flex_none()
             .gap(px(spacing::XS))
-            .child(caption("Blend mode", palette.text_muted))
+            .child(caption(say(Key::InspectBlend), palette.text_muted))
             .child(choices)
     }
 
@@ -409,10 +413,12 @@ impl SourceInspector {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let title = row.kind.title();
+        let number = (slot + 1).to_string();
+        let named = |key| say_with(key, &[("filter", title), ("number", &number)]);
         let switch = toggle(("inspector-switch", slot), row.enabled, palette)
             .debug_selector(move || format!("inspector-switch-{slot}"))
             .role(Role::Switch)
-            .aria_label(format!("{title} {} on", slot + 1))
+            .aria_label(named(Key::InspectFilterOn))
             .aria_toggled(Toggled::from(row.enabled))
             .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                 inspector.switch_filter(slot, cx);
@@ -447,9 +453,14 @@ impl SourceInspector {
                     .child(title),
             );
         let buttons: [(&str, &str, Stop, bool); 3] = [
-            ("up", "Up", Stop::Up(slot), slot == 0),
-            ("down", "Down", Stop::Down(slot), slot + 1 >= count),
-            ("remove", "Remove", Stop::Remove(slot), false),
+            ("up", say(Key::InspectUp), Stop::Up(slot), slot == 0),
+            (
+                "down",
+                say(Key::InspectDown),
+                Stop::Down(slot),
+                slot + 1 >= count,
+            ),
+            ("remove", say(Key::InspectRemove), Stop::Remove(slot), false),
         ];
         for (name, label, stop, disabled) in buttons {
             let element = text_button(
@@ -461,9 +472,9 @@ impl SourceInspector {
             .debug_selector(move || format!("inspector-{name}-{slot}"))
             .role(Role::Button)
             .aria_label(match stop {
-                Stop::Up(_) => format!("Move {title} {} up", slot + 1),
-                Stop::Down(_) => format!("Move {title} {} down", slot + 1),
-                _ => format!("Remove {title} {}", slot + 1),
+                Stop::Up(_) => named(Key::InspectUpName),
+                Stop::Down(_) => named(Key::InspectDownName),
+                _ => named(Key::InspectRemoveName),
             })
             .child(label);
             header = header.child(if disabled {
@@ -604,7 +615,7 @@ impl SourceInspector {
                 div()
                     .flex_none()
                     .w(px(LABEL))
-                    .child(caption("Key color", palette.text_muted)),
+                    .child(caption(say(Key::InspectKeyColor), palette.text_muted)),
             );
         for (number, (name, colour)) in SWATCHES.into_iter().enumerate() {
             let chosen = colour == key;
@@ -618,7 +629,7 @@ impl SourceInspector {
             )
             .debug_selector(move || format!("inspector-swatch-{slot}-{number}"))
             .role(Role::RadioButton)
-            .aria_label(format!("Key color {name}"))
+            .aria_label(say_with(Key::InspectKeyColorName, &[("name", say(name))]))
             .aria_toggled(Toggled::from(chosen))
             .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                 inspector.set_key_colour(slot, colour, cx);
@@ -632,7 +643,7 @@ impl SourceInspector {
                     .border_color(palette.control_border)
                     .bg(fill),
             )
-            .child(name);
+            .child(say(name));
             row = row.child(self.reach(
                 keep_press(element),
                 Stop::Swatch(slot, number),
@@ -659,11 +670,11 @@ impl SourceInspector {
         let choose = text_button(("inspector-choose", slot), false, false, palette)
             .debug_selector(move || format!("inspector-choose-{slot}"))
             .role(Role::Button)
-            .aria_label("Choose the mask image")
+            .aria_label(say(Key::InspectChooseName))
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 SourceInspector::choose_mask(slot, cx);
             }))
-            .child("Choose…");
+            .child(say(Key::InspectChoose));
         let choose = self.reach(
             keep_press(choose),
             Stop::Choose(slot),
@@ -689,18 +700,18 @@ impl SourceInspector {
                     } else {
                         palette.text_muted
                     })
-                    .child(file_name.unwrap_or_else(|| "No image: nothing is masked.".into())),
+                    .child(file_name.unwrap_or_else(|| say(Key::InspectNoImage).into())),
             )
             .child(choose);
         if has_file {
             let clear = text_button(("inspector-clear", slot), false, false, palette)
                 .debug_selector(move || format!("inspector-clear-{slot}"))
                 .role(Role::Button)
-                .aria_label("Clear the mask image")
+                .aria_label(say(Key::InspectClearName))
                 .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                     inspector.set_mask_file(slot, None, cx);
                 }))
-                .child("Clear");
+                .child(say(Key::InspectClear));
             file_row = file_row.child(self.reach(
                 keep_press(clear),
                 Stop::Clear(slot),
@@ -732,16 +743,19 @@ impl SourceInspector {
             .items_center()
             .gap(px(2.0))
             .role(Role::RadioGroup)
-            .aria_label("Mask channel")
+            .aria_label(say(Key::InspectMaskChannel))
             .child(
                 div()
                     .flex_none()
                     .w(px(LABEL))
-                    .child(caption("Channel", palette.text_muted)),
+                    .child(caption(say(Key::InspectChannel), palette.text_muted)),
             );
-        for (number, (value, label)) in [(MaskChannel::Alpha, "Alpha"), (MaskChannel::Luma, "Luma")]
-            .into_iter()
-            .enumerate()
+        for (number, (value, label)) in [
+            (MaskChannel::Alpha, Key::InspectAlpha),
+            (MaskChannel::Luma, Key::InspectLuma),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let chosen = value == channel;
             let element = text_button(
@@ -752,12 +766,15 @@ impl SourceInspector {
             )
             .debug_selector(move || format!("inspector-channel-{slot}-{number}"))
             .role(Role::RadioButton)
-            .aria_label(format!("Mask channel {label}"))
+            .aria_label(say_with(
+                Key::InspectMaskChannelName,
+                &[("name", say(label))],
+            ))
             .aria_toggled(Toggled::from(chosen))
             .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                 inspector.change_mask(slot, |mask| mask.channel = value, cx);
             }))
-            .child(label);
+            .child(say(label));
             channels = channels.child(self.reach(
                 keep_press(element),
                 Stop::Channel(slot, value),
@@ -770,7 +787,7 @@ impl SourceInspector {
         let flip = toggle(("inspector-invert", slot), invert, palette)
             .debug_selector(move || format!("inspector-invert-{slot}"))
             .role(Role::Switch)
-            .aria_label("Invert the mask")
+            .aria_label(say(Key::InspectInvertName))
             .aria_toggled(Toggled::from(invert))
             .on_click(cx.listener(move |inspector, _: &ClickEvent, _, cx| {
                 inspector.change_mask(slot, |mask| mask.invert = !invert, cx);
@@ -800,7 +817,7 @@ impl SourceInspector {
                         div()
                             .flex_none()
                             .w(px(LABEL))
-                            .child(caption("Invert", palette.text_muted)),
+                            .child(caption(say(Key::InspectInvert), palette.text_muted)),
                     )
                     .child(flip),
             )
@@ -868,7 +885,7 @@ impl Render for SourceInspector {
             .id("inspector")
             .debug_selector(|| "inspector".to_owned())
             .role(Role::Dialog)
-            .aria_label(format!("Effects of {}", shown.name))
+            .aria_label(say_with(Key::InspectTitle, &[("name", &shown.name)]))
             .track_focus(&self.focus)
             .occlude()
             .flex()
@@ -905,28 +922,22 @@ impl Render for SourceInspector {
             let full = shown.filters.len() >= openrecord_domain::scene::limits::MAX_FILTERS;
             panel = panel
                 .child(self.blend_row(shown.blend, &mut order, &palette, window, cx))
-                .child(caption(
-                    "Filters, in the order they apply",
-                    palette.text_muted,
-                ))
+                .child(caption(say(Key::InspectFilters), palette.text_muted))
                 .child(self.add_row(full, &mut order, &palette, window, cx));
             // Heading, status, blend mode, caption and Add buttons come
             // first.
             self.first_card = 4 + status_rows;
             if shown.filters.is_empty() {
-                panel = panel.child(caption("No filter yet.", palette.text_muted));
+                panel = panel.child(caption(say(Key::InspectNoFilter), palette.text_muted));
             }
             let count = shown.filters.len();
             for (slot, row) in shown.filters.iter().enumerate() {
                 panel = panel.child(self.card(slot, count, row, &mut order, &palette, window, cx));
             }
         } else {
-            panel = panel.child(caption(
-                "Only an item showing a source takes a blend mode or filters.",
-                palette.text_muted,
-            ));
+            panel = panel.child(caption(say(Key::InspectNoSource), palette.text_muted));
         }
-        if let Some(notice) = self.notice.clone() {
+        if let Some(notice) = self.notice.as_ref().map(Sentence::said) {
             panel = panel.child(
                 caption(notice, palette.error_text)
                     .id("inspector-notice")

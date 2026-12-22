@@ -385,10 +385,10 @@ fn code(value: f32) -> u8 {
 }
 
 /// Swatches offered for a chroma key's colour.
-pub(super) const SWATCHES: [(&str, [u8; 3]); 3] = [
-    ("Green", [0, 255, 0]),
-    ("Blue", [0, 0, 255]),
-    ("Magenta", [255, 0, 255]),
+pub(super) const SWATCHES: [(Key, [u8; 3]); 3] = [
+    (Key::ColourGreen, [0, 255, 0]),
+    (Key::ColourBlue, [0, 0, 255]),
+    (Key::InspectMagenta, [255, 0, 255]),
 ];
 
 /// One slider of a filter, as shown.

@@ -27,7 +27,7 @@ use super::{key_cap, ROW_HEIGHT};
 use crate::components::{
     button, glass_panel, mark, section_header, toggle, ButtonKind, SWITCH_RADIUS,
 };
-use crate::locale::language;
+use crate::locale::{say, say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -38,7 +38,7 @@ use crate::views::production::hotkeys::{
 
 /// The label beside each switch that lets a shortcut work in the
 /// background; Settings search finds the first one.
-pub(in crate::views::settings) const IN_BACKGROUND: &str = "In background";
+pub(in crate::views::settings) const IN_BACKGROUND: Key = Key::HotkeysInBackground;
 
 /// The row of the Production table that has the first of those switches
 /// (Record), whose focus slot Settings search moves to.
@@ -48,9 +48,9 @@ pub(in crate::views::settings) const FIRST_BACKGROUND_ROW: u64 = 5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::views::settings) enum Said {
     /// A shortcut was saved; the sentence names it.
-    Saved(String),
+    Saved(Sentence),
     /// Keys were refused, or the save failed; the sentence says why.
-    Refused(String),
+    Refused(Sentence),
 }
 
 /// What the shortcut editor holds between frames.
@@ -92,17 +92,17 @@ impl SettingsView {
         let mut rows = div()
             .id("hotkey-group-production")
             .role(Role::List)
-            .aria_label(group.title)
+            .aria_label(say(group.title))
             .flex()
             .flex_col();
         for (index, row) in table.rows().iter().enumerate() {
             rows = rows.child(self.editable_row(index, row, &table, palette, cx));
         }
         let header = section_header(
-            group.title,
-            Some(SharedString::from(format!(
-                "{}. Change a shortcut, then press the new keys.",
-                group.scope
+            say(group.title),
+            Some(SharedString::from(say_with(
+                Key::HotkeysPageHint,
+                &[("scope", say(group.scope))],
             ))),
             palette,
         );
@@ -113,13 +113,13 @@ impl SettingsView {
                 .focusable(
                     button(
                         "hotkeys-reset-all",
-                        "Reset all",
+                        say(Key::HotkeysResetAll),
                         ButtonKind::Quiet,
                         saving,
                         palette,
                     )
                     .role(Role::Button)
-                    .aria_label("Give every shortcut of the Production tab its default keys back"),
+                    .aria_label(say(Key::HotkeysResetAllName)),
                     &focus,
                     radius::MD,
                     palette,
@@ -134,13 +134,13 @@ impl SettingsView {
         let background_error = BackgroundShortcuts::get(cx)
             .read(cx)
             .save_error()
-            .map(|sentence| error_note("hotkeys-background-error", sentence.to_owned(), palette));
+            .map(|sentence| error_note("hotkeys-background-error", sentence.said(), palette));
         let said = self.hotkeys.said.as_ref().map(|said| match said {
             Said::Saved(sentence) => div()
                 .id("hotkeys-said")
                 .role(Role::Status)
-                .child(note(sentence.clone(), palette)),
-            Said::Refused(sentence) => error_note("hotkeys-said", sentence.clone(), palette),
+                .child(note(sentence.said(), palette)),
+            Said::Refused(sentence) => error_note("hotkeys-said", sentence.said(), palette),
         });
         glass_panel(palette)
             .child(header)
@@ -173,22 +173,24 @@ impl SettingsView {
             key_cap(&label, palette).into_any_element()
         };
 
+        let named = |key, keys: &str| say_with(key, &[("action", say(row.action)), ("keys", keys)]);
+        let (change_label, change_name) = if recording {
+            (Key::HotkeysCancelRecording, Key::HotkeysStopRecording)
+        } else {
+            (Key::HotkeysChange, Key::HotkeysChangeName)
+        };
         let change_focus = self.focus.get("hotkey-change", slot, cx);
         let change = self
             .focusable(
                 button(
                     ("hotkey-change", index),
-                    if recording { "Cancel" } else { "Change" },
+                    say(change_label),
                     ButtonKind::Secondary,
                     saving,
                     palette,
                 )
                 .role(Role::Button)
-                .aria_label(if recording {
-                    format!("Stop recording keys for {}", row.action)
-                } else {
-                    format!("Change the shortcut of {}, now {label}", row.action)
-                }),
+                .aria_label(named(change_name, &label)),
                 &change_focus,
                 radius::MD,
                 palette,
@@ -209,16 +211,13 @@ impl SettingsView {
             self.focusable(
                 button(
                     ("hotkey-reset", index),
-                    "Reset",
+                    say(Key::HotkeysReset),
                     ButtonKind::Quiet,
                     saving,
                     palette,
                 )
                 .role(Role::Button)
-                .aria_label(format!(
-                    "Give {} its default keys back, {default}",
-                    row.action
-                )),
+                .aria_label(named(Key::HotkeysResetName, &default)),
                 &focus,
                 radius::MD,
                 palette,
@@ -238,7 +237,7 @@ impl SettingsView {
         div()
             .id(("hotkey-edit", index))
             .role(Role::ListItem)
-            .aria_label(format!("{label}: {}", row.action))
+            .aria_label(named(Key::HotkeysSpoken, &label))
             .flex()
             .flex_col()
             .child(
@@ -252,7 +251,7 @@ impl SettingsView {
                             .flex_1()
                             .min_w_0()
                             .text_size(px(font_size::BODY))
-                            .child(row.action),
+                            .child(say(row.action)),
                     )
                     .children(background)
                     .child(div().flex_none().child(keys_view))
@@ -293,9 +292,9 @@ impl SettingsView {
             .focusable(
                 toggle(("hotkey-background", index), on, palette)
                     .role(Role::Switch)
-                    .aria_label(format!(
-                        "{} works when Open Record is in the background",
-                        row.action
+                    .aria_label(say_with(
+                        Key::HotkeysBackgroundName,
+                        &[("action", say(row.action))],
                     ))
                     .aria_toggled(if on { Toggled::True } else { Toggled::False }),
                 &focus,
@@ -314,11 +313,11 @@ impl SettingsView {
             .gap(px(spacing::XS))
             .child(switch)
             .child(mark(
-                IN_BACKGROUND,
+                say(IN_BACKGROUND),
                 div()
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text_muted)
-                    .child(IN_BACKGROUND),
+                    .child(say(IN_BACKGROUND)),
             ));
         let said = standing.and_then(|standing| {
             let sentence = standing.sentence(keys)?;
@@ -362,9 +361,9 @@ impl SettingsView {
                 .id(("hotkey-capture", index))
                 .debug_selector(|| "hotkey-capture".to_owned())
                 .role(Role::TextInput)
-                .aria_label(format!(
-                    "Press the new keys for {}. Escape cancels.",
-                    row.action
+                .aria_label(say_with(
+                    Key::HotkeysPressName,
+                    &[("action", say(row.action))],
                 ))
                 .px(px(spacing::S))
                 .py(px(2.0))
@@ -373,7 +372,7 @@ impl SettingsView {
                 .border_color(palette.lit_edge)
                 .text_size(px(font_size::LABEL))
                 .text_color(palette.text_muted)
-                .child("Press the new keys")
+                .child(say(Key::HotkeysPress))
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                     view.record_key(id, slot, event, window, cx);
                 })),
@@ -474,18 +473,21 @@ impl SettingsView {
                 let table = shortcut_table(cx);
                 match table.with(id, &keys) {
                     Ok(overrides) => {
-                        let action = table
+                        let Some(action) = table
                             .rows()
                             .iter()
                             .find(|row| row.id == id)
-                            .map_or(id, |row| row.action);
-                        let saved = format!("\"{action}\" is now {}.", shortcut_label(&keys));
+                            .map(|row| row.action)
+                        else {
+                            return;
+                        };
+                        let saved = Sentence::new(Key::HotkeysSaved)
+                            .with_said("action", action)
+                            .with_shortcut("keys", &keys);
                         self.save_hotkeys(overrides, saved, Some(slot), cx);
                     }
                     Err(refusal) => {
-                        self.hotkeys.said = Some(Said::Refused(
-                            refusal.sentence(&shortcut_label(&keys), language(cx)),
-                        ));
+                        self.hotkeys.said = Some(Said::Refused(refusal.sentence(&keys)));
                         cx.notify();
                     }
                 }
@@ -501,17 +503,13 @@ impl SettingsView {
         };
         match table.without(id) {
             Ok(overrides) => {
-                let saved = format!(
-                    "\"{}\" is back on {}.",
-                    row.action,
-                    shortcut_label(&row.default)
-                );
+                let saved = Sentence::new(Key::HotkeysSavedDefault)
+                    .with_said("action", row.action)
+                    .with_shortcut("keys", &row.default);
                 self.save_hotkeys(overrides, saved, None, cx);
             }
             Err(refusal) => {
-                self.hotkeys.said = Some(Said::Refused(
-                    refusal.sentence(&shortcut_label(&row.default), language(cx)),
-                ));
+                self.hotkeys.said = Some(Said::Refused(refusal.sentence(&row.default)));
                 cx.notify();
             }
         }
@@ -521,7 +519,7 @@ impl SettingsView {
     fn reset_all_hotkeys(&mut self, cx: &mut Context<'_, Self>) {
         self.save_hotkeys(
             HotkeyOverrides::new(),
-            "Every shortcut is back on its default keys.".to_owned(),
+            Sentence::new(Key::HotkeysAllDefault),
             None,
             cx,
         );
@@ -532,7 +530,7 @@ impl SettingsView {
     fn save_hotkeys(
         &mut self,
         overrides: HotkeyOverrides,
-        saved: String,
+        saved: Sentence,
         focus_after: Option<u64>,
         cx: &mut Context<'_, Self>,
     ) {
@@ -562,9 +560,9 @@ impl SettingsView {
                         }
                     }
                     Err(error) => {
-                        view.hotkeys.said = Some(Said::Refused(format!(
-                            "Could not save the shortcuts: {error}. Nothing changed."
-                        )));
+                        view.hotkeys.said = Some(Said::Refused(
+                            Sentence::new(Key::HotkeysNotSaved).with_reason("error", error),
+                        ));
                     }
                 }
                 cx.notify();

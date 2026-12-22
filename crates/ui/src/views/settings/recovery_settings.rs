@@ -27,7 +27,7 @@ use super::page::{column, error_note, page_header};
 use super::status_pages::facts_panel;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -88,7 +88,7 @@ impl RecoveryPage {
 /// `language`. A reason is the port's own words.
 pub(super) fn found_line(status: &RecoveryStatus, language: Language) -> String {
     match status {
-        RecoveryStatus::Unavailable { reason } => reason.clone(),
+        RecoveryStatus::Unavailable { reason } => Reason::from(reason.clone()).said_in(language),
         RecoveryStatus::NotScanned => text(Key::StatusNotScanned, language).to_owned(),
         RecoveryStatus::Scanning => text(Key::StatusScanning, language).to_owned(),
         RecoveryStatus::ScanFailed { reason } => {

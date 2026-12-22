@@ -20,6 +20,7 @@ use openrecord_application::stand_ins::InMemoryGlobalHotkeys;
 use openrecord_domain::naming::FileNameTemplate;
 
 use super::editor::Said;
+use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::a11y_audit;
@@ -90,8 +91,20 @@ fn recording(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<&'st
     view.read_with(cx, |view, _| view.hotkeys.recording)
 }
 
-fn said(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<Said> {
-    view.read_with(cx, |view, _| view.hotkeys.said.clone())
+/// What the page said last, as it is drawn.
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    Saved(String),
+    Refused(String),
+}
+
+fn said(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<Shown> {
+    view.read_with(cx, |view, _| {
+        view.hotkeys.said.as_ref().map(|said| match said {
+            Said::Saved(sentence) => Shown::Saved(sentence.said()),
+            Said::Refused(sentence) => Shown::Refused(sentence.said()),
+        })
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -133,7 +146,7 @@ fn change_records_the_next_keys_saves_them_and_binds_them() {
     assert_eq!(table.keys(RECORD), Some("ctrl-alt-r"), "bound");
     assert_eq!(
         said(&view, &cx),
-        Some(Said::Saved(
+        Some(Shown::Saved(
             "\"Start recording, or stop it\" is now Ctrl+Alt+R.".to_owned()
         ))
     );
@@ -156,7 +169,7 @@ fn taken_keys_are_refused_with_the_name_of_the_action_that_holds_them() {
     press(&view, &mut cx, "hotkey-change", record);
 
     keys(&mut cx, "ctrl-shift-c");
-    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+    let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
         panic!("{:?}", said(&view, &cx));
     };
     assert_eq!(
@@ -166,13 +179,13 @@ fn taken_keys_are_refused_with_the_name_of_the_action_that_holds_them() {
     assert_eq!(recording(&view, &cx), Some(RECORD), "still recording");
 
     keys(&mut cx, "ctrl-z");
-    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+    let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
         panic!("{:?}", said(&view, &cx));
     };
     assert!(sentence.contains("Undo the last scene edit"), "{sentence}");
 
     keys(&mut cx, "r");
-    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+    let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
         panic!("{:?}", said(&view, &cx));
     };
     assert!(sentence.starts_with("R would catch typing."), "{sentence}");
@@ -224,7 +237,7 @@ fn reset_gives_one_default_back_and_reset_all_every_one() {
     assert_eq!(kept.get(CHAT), Some("ctrl-alt-c"));
     assert_eq!(
         said(&view, &cx),
-        Some(Said::Saved(
+        Some(Shown::Saved(
             "\"Start recording, or stop it\" is back on Ctrl+Shift+R.".to_owned()
         ))
     );
@@ -247,7 +260,7 @@ fn a_reset_whose_default_was_taken_is_refused() {
     let chat = slot(&mut cx, CHAT);
 
     press(&view, &mut cx, "hotkey-reset", chat);
-    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+    let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
         panic!("{:?}", said(&view, &cx));
     };
     assert!(
@@ -310,7 +323,7 @@ fn a_save_that_fails_changes_no_shortcut_and_says_so() {
     let record = slot(&mut cx, RECORD);
     press(&view, &mut cx, "hotkey-change", record);
     keys(&mut cx, "f9");
-    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+    let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
         panic!("{:?}", said(&view, &cx));
     };
     assert!(
@@ -468,7 +481,7 @@ fn a_background_switch_that_cannot_be_saved_changes_nothing_and_says_why() {
     let (on, error) = shortcuts.read_with(&cx, |shortcuts, _| {
         (
             shortcuts.is_on(RECORD),
-            shortcuts.save_error().map(str::to_owned),
+            shortcuts.save_error().map(Sentence::said),
         )
     });
     assert!(!on);
@@ -508,7 +521,7 @@ fn recording_keys_holds_the_background_shortcuts_back_until_it_ends() {
     assert!(!hotkeys.is_registered(), "the keys go to the window");
     keys(&mut cx, "ctrl-shift-r");
     assert!(
-        matches!(said(&view, &cx), Some(Said::Refused(_))),
+        matches!(said(&view, &cx), Some(Shown::Refused(_))),
         "{:?}",
         said(&view, &cx)
     );

@@ -35,14 +35,6 @@ impl ThemeKind {
             Self::LightGlass => 1,
         }
     }
-
-    /// User-facing name.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::DarkGlass => "Dark Glass",
-            Self::LightGlass => "Light Glass",
-        }
-    }
 }
 
 /// The material the OS blurs the backdrop with. The OS draws the blur at a
@@ -59,14 +51,6 @@ pub enum BlurMaterial {
 impl BlurMaterial {
     /// Every material, in display order.
     pub const ALL: [Self; 2] = [Self::Acrylic, Self::Mica];
-
-    /// User-facing name.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Acrylic => "Acrylic",
-            Self::Mica => "Mica",
-        }
-    }
 }
 
 /// How strongly the palette sets text and controls apart from their

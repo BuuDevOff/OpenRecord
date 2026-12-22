@@ -15,7 +15,9 @@
 //! presets.
 
 use gpui::{AppContext as _, Context, Focusable as _, Window};
-use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
+use openrecord_application::services::audio_routing::{
+    AudioRoutingError, AudioRoutingService, EditGesture,
+};
 use openrecord_domain::audio_routing::limits::is_valid_name;
 use openrecord_domain::audio_routing::{
     Effect, EffectKind, EffectPreset, EffectPresetId, EffectSlot, NodeRef, RoutingDocument,
@@ -24,6 +26,7 @@ use openrecord_domain::audio_routing::{
 use super::effects::{Control, EffectEdit, EffectsEditor, Job, PresetField, Stop, BAD_NAME};
 use super::panel::MixerPanel;
 use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{Key, Reason, Sentence};
 
 /// Room for a preset name in its field: more than the 64 characters a
 /// name may have, so a longer paste is reported rather than cut.
@@ -36,35 +39,38 @@ fn send(
     node: NodeRef,
     job: Job,
     gesture: Option<EditGesture>,
-) -> Result<Option<Vec<EffectPreset>>, String> {
+) -> Result<Option<Vec<EffectPreset>>, Sentence> {
+    let failed = |key| {
+        move |error: AudioRoutingError| Sentence::new(key).with_reason("error", Reason::of(&error))
+    };
     match job {
         Job::Edit(edit) => send_edit(routing, node, edit, gesture)
             .map(|()| None)
-            .map_err(|error| format!("The effect change was not applied: {error}")),
+            .map_err(failed(Key::FxNotApplied)),
         Job::Apply(id) => routing
             .apply_effect_preset(id, node)
             .map(|_| None)
-            .map_err(|error| format!("The preset was not applied: {error}")),
+            .map_err(failed(Key::FxPresetNotApplied)),
         Job::Save(name) => routing
             .save_effect_preset(node, &name)
             .map(|_| Some(routing.effect_presets()))
-            .map_err(|error| format!("The preset was not saved: {error}")),
+            .map_err(failed(Key::FxPresetNotSaved)),
         Job::Delete(id) => routing
             .delete_effect_preset(id)
             .map(|()| Some(routing.effect_presets()))
-            .map_err(|error| format!("The preset was not deleted: {error}")),
+            .map_err(failed(Key::FxPresetNotDeleted)),
         Job::Rename(id, name) => routing
             .rename_effect_preset(id, &name)
             .map(|()| Some(routing.effect_presets()))
-            .map_err(|error| format!("The preset was not renamed: {error}")),
+            .map_err(failed(Key::FxPresetNotRenamed)),
         Job::Import(preset) => routing
             .import_effect_preset(*preset)
             .map(|_| Some(routing.effect_presets()))
-            .map_err(|error| format!("The preset was not imported: {error}")),
+            .map_err(failed(Key::FxPresetNotImported)),
         Job::ApplyFactory(index) => routing
             .apply_factory_effect_preset(index, node)
             .map(|_| None)
-            .map_err(|error| format!("The preset was not applied: {error}")),
+            .map_err(failed(Key::FxPresetNotApplied)),
     }
 }
 
@@ -74,7 +80,7 @@ fn send_edit(
     node: NodeRef,
     edit: EffectEdit,
     gesture: Option<EditGesture>,
-) -> Result<(), String> {
+) -> Result<(), AudioRoutingError> {
     let result = match edit {
         EffectEdit::Set { index, effect } => routing.set_effect_in(node, index, effect, gesture),
         EffectEdit::Mix { index, mix } => routing.set_effect_mix_in(node, index, mix, gesture),
@@ -85,7 +91,7 @@ fn send_edit(
         EffectEdit::Remove(index) => routing.remove_effect(node, index),
         EffectEdit::Move { from, to } => routing.move_effect(node, from, to),
     };
-    result.map(|_| ()).map_err(|error| error.to_string())
+    result.map(|_| ())
 }
 
 impl MixerPanel {
@@ -163,7 +169,8 @@ impl MixerPanel {
         };
         let mut chain = editor.chain.clone();
         if let Err(error) = edit.apply(&mut chain) {
-            self.error = Some(format!("The effect change was not applied: {error}").into());
+            let said = Sentence::new(Key::FxNotApplied).with_reason("error", Reason::of(&error));
+            self.error = Some(said.said().into());
             cx.notify();
             return;
         }
@@ -214,12 +221,12 @@ impl MixerPanel {
 
     fn effect_edit_done(
         &mut self,
-        result: Result<Option<Vec<EffectPreset>>, String>,
+        result: Result<Option<Vec<EffectPreset>>, Sentence>,
         cx: &mut Context<'_, Self>,
     ) {
         match result {
             Err(error) => {
-                self.error = Some(error.into());
+                self.error = Some(error.said().into());
                 self.effect_edits.clear();
                 // Show what the routing holds.
                 self.reload(cx);
@@ -319,7 +326,7 @@ impl MixerPanel {
         cx: &mut Context<'_, Self>,
     ) {
         let input = cx.new(|cx| {
-            TextInput::plain("Preset name", "Preset name", NAME_FIELD_BYTES, cx)
+            TextInput::named(Key::FxPresetField, Key::FxPresetField, NAME_FIELD_BYTES, cx)
                 .with_text(offered)
                 .with_all_selected()
         });
@@ -388,7 +395,7 @@ impl MixerPanel {
         let name = field.input.read(cx).text().trim().to_owned();
         let renaming = field.renaming;
         if !is_valid_name(&name) {
-            field.error = Some(BAD_NAME.into());
+            field.error = Some(BAD_NAME);
             let input = field.input.clone();
             input.update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
             cx.notify();

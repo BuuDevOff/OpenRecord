@@ -142,7 +142,7 @@ fn a_save_shows_the_choice_at_once_and_keeps_it_only_when_it_was_saved() {
     );
     assert_eq!(
         section.notice().map(|notice| notice.text(Language::French)),
-        Some("Impossible d’enregistrer le choix\u{a0}: the disk is full.".into())
+        Some("Impossible d’enregistrer le choix\u{a0}: le disque est plein.".into())
     );
 
     assert!(section.begin_save(mkv));

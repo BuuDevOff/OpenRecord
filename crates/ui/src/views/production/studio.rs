@@ -48,6 +48,7 @@ use super::actions::{CANVAS, STUDIO_MODE, SWAP, TRANSITION};
 use super::hotkeys::{observe_shortcuts, shown_shortcut};
 use super::transport::reachable;
 use crate::components::{button, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
+use crate::locale::{say, say_with, Key, Reason};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -61,13 +62,17 @@ pub(super) const TARGETS: [CanvasTarget; 3] = [
 ];
 
 /// What the canvas choices read.
-const TARGET_LABELS: [&str; 3] = ["Both canvases", "PC", "Mobile"];
+const TARGET_LABELS: [Key; 3] = [
+    Key::PanelBothCanvases,
+    Key::SelectionPc,
+    Key::SelectionMobile,
+];
 
 /// The name of a canvas as the bar writes it.
-const fn canvas_name(canvas: StudioCanvas) -> &'static str {
+const fn canvas_name(canvas: StudioCanvas) -> Key {
     match canvas {
-        StudioCanvas::Pc => "PC",
-        StudioCanvas::Mobile => "Mobile",
+        StudioCanvas::Pc => Key::SelectionPc,
+        StudioCanvas::Mobile => Key::SelectionMobile,
     }
 }
 
@@ -109,7 +114,7 @@ pub(super) struct StudioBar {
     /// The active scene the bar followed last.
     followed: Option<SceneId>,
     /// Why the last command was refused, until the next one.
-    error: Option<SharedString>,
+    error: Option<Reason>,
     pub(super) focus: StudioFocus,
     /// The Program view, with the shared studio only.
     pub(super) program: Option<Entity<ProgramView>>,
@@ -216,13 +221,13 @@ impl StudioBar {
         if let Some(scene) = scene.filter(|scene| Some(*scene) != self.scenes.active()) {
             self.followed = Some(scene);
             if let Err(error) = self.scenes.set_active(scene) {
-                self.error = Some(error.to_string().into());
+                self.error = Some(Reason::of(&error));
             }
         }
     }
 
     fn show(&mut self, result: Result<(), StudioError>) {
-        self.error = result.err().map(|error| error.to_string().into());
+        self.error = result.err().map(|error| Reason::of(&error));
     }
 
     /// Turn studio mode on, or off keeping every Program on air. The
@@ -298,16 +303,18 @@ impl StudioBar {
                     .scene(scene)
                     .map(|scene| scene.name.clone())
             })
-            .unwrap_or_else(|| "none".to_owned())
+            .unwrap_or_else(|| say(Key::PanelNoScene).to_owned())
     }
 
     /// What a canvas shows, as one line: "PC: Preview Next, Program Live".
     pub(super) fn canvas_line(&self, canvas: StudioCanvas) -> String {
-        format!(
-            "{}: Preview {}, Program {}",
-            canvas_name(canvas),
-            self.scene_name(self.service.preview(canvas)),
-            self.scene_name(self.service.program(canvas)),
+        say_with(
+            Key::PanelCanvasLine,
+            &[
+                ("canvas", say(canvas_name(canvas))),
+                ("preview", &self.scene_name(self.service.preview(canvas))),
+                ("program", &self.scene_name(self.service.program(canvas))),
+            ],
         )
     }
 }
@@ -348,7 +355,7 @@ impl Render for StudioBar {
         row = row
             .child(self.command_button(Command::Swap, &palette, window, cx))
             .child(self.command_button(Command::Transition, &palette, window, cx));
-        if let Some(error) = self.error.clone() {
+        if let Some(error) = self.error.as_ref().map(ToString::to_string) {
             row = row.child(
                 div()
                     .id("studio-error")
@@ -379,7 +386,7 @@ impl StudioBar {
     ) -> Div {
         let switch = toggle("studio-mode", enabled, palette)
             .role(Role::Switch)
-            .aria_label("Studio mode")
+            .aria_label(say(Key::PanelStudioMode))
             .aria_toggled(Toggled::from(enabled))
             .aria_keyshortcuts(shown_shortcut(cx, STUDIO_MODE).aria)
             .debug_selector(|| "studio-mode".to_owned());
@@ -395,7 +402,7 @@ impl StudioBar {
                     .text_size(px(font_size::LABEL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text)
-                    .child("Studio mode"),
+                    .child(say(Key::PanelStudioMode)),
             )
     }
 
@@ -407,7 +414,7 @@ impl StudioBar {
     ) -> Stateful<Div> {
         let labels: Vec<SharedString> = TARGET_LABELS
             .iter()
-            .map(|label| SharedString::new_static(label))
+            .map(|label| SharedString::new_static(say(*label)))
             .collect();
         let selected = TARGETS
             .iter()
@@ -430,7 +437,7 @@ impl StudioBar {
             palette,
             &on_select,
         )
-        .aria_label("Canvases a Transition acts on")
+        .aria_label(say(Key::PanelStudioCanvases))
         .aria_keyshortcuts(shown_shortcut(cx, CANVAS).aria)
     }
 
@@ -444,14 +451,14 @@ impl StudioBar {
         let (id, label, kind, focus, shortcut) = match command {
             Command::Swap => (
                 "studio-swap",
-                "Swap",
+                say(Key::PanelSwap),
                 ButtonKind::Secondary,
                 &self.focus.swap,
                 SWAP,
             ),
             Command::Transition => (
                 "studio-transition",
-                "Transition",
+                say(Key::PanelTransition),
                 ButtonKind::Primary,
                 &self.focus.transition,
                 TRANSITION,

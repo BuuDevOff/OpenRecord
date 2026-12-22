@@ -13,17 +13,17 @@ use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus};
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
 use crate::components::ButtonKind;
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, say, say_with, service_words, text, Key, Language, Reason, Sentence};
 
 /// What the status line shows when nothing is hovered and the recorder
 /// has nothing to say, while neither Replay nor Screenshot can be used.
-pub const IDLE_STATUS: &str = "Replay and screenshots are not available yet.";
+pub const IDLE_STATUS: Key = Key::PanelIdleNone;
 /// The same, when both can be used.
-pub const IDLE_OUTPUTS: &str = "Replays and screenshots go to the recordings folder.";
+pub const IDLE_OUTPUTS: Key = Key::PanelIdleBoth;
 /// The same, when only Replay can be used.
-const IDLE_REPLAY: &str = "Replays go to the recordings folder.";
+const IDLE_REPLAY: Key = Key::PanelIdleReplay;
 /// The same, when only Screenshot can be used.
-const IDLE_SCREENSHOT: &str = "Screenshots go to the recordings folder.";
+const IDLE_SCREENSHOT: Key = Key::PanelIdleScreenshot;
 
 /// The keys the hints name: the shortcuts as the user bound them on the
 /// Hotkeys page (ADR-0160), as the user reads them, such as
@@ -56,36 +56,36 @@ impl HintKeys {
 
 /// What the readout says under the pointer, with the panel's `shortcut`.
 fn readout_hint(shortcut: &str) -> SharedString {
-    format!("Resource use. Click for details ({shortcut}).").into()
+    say_with(Key::PanelReadoutHint, &[("shortcut", shortcut)]).into()
 }
 
 /// What the chat button says under the pointer, with its `shortcut`.
 fn chat_hint(shortcut: &str) -> SharedString {
-    format!("Show or hide chat ({shortcut}).").into()
+    say_with(Key::PanelChatHint, &[("shortcut", shortcut)]).into()
 }
 
 /// What the library button says under the pointer, with its `shortcut`.
 fn library_hint(shortcut: &str) -> SharedString {
-    format!("Show or hide the recordings ({shortcut}).").into()
+    say_with(Key::PanelLibraryHint, &[("shortcut", shortcut)]).into()
 }
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
-pub const REPLAY_UNWIRED: &str = "Replay needs the replay buffer, which is not built yet.";
+pub const REPLAY_UNWIRED: Key = Key::PanelReplayUnwired;
 /// Why Screenshot is unavailable: nothing saves a frame of the program
 /// yet (TASK.md section 8).
-pub const SCREENSHOT_UNWIRED: &str = "Saving a screenshot of the program is not built yet.";
+pub const SCREENSHOT_UNWIRED: Key = Key::PanelScreenshotUnwired;
 /// What Replay does when pressed (ADR-0121).
-pub const REPLAY_READY: &str = "Save the replay buffer to the recordings folder.";
+pub const REPLAY_READY: Key = Key::PanelReplayReady;
 /// What Screenshot does when pressed (ADR-0122).
-pub const SCREENSHOT_READY: &str = "Save the program picture to the recordings folder.";
+pub const SCREENSHOT_READY: Key = Key::PanelScreenshotReady;
 /// While the replay is written.
-pub const REPLAY_SAVING: &str = "Saving the replay…";
+pub const REPLAY_SAVING: Key = Key::PanelReplaySaving;
 /// While the screenshot is written.
-pub const SCREENSHOT_SAVING: &str = "Saving the screenshot…";
+pub const SCREENSHOT_SAVING: Key = Key::PanelScreenshotSaving;
 /// What starting the virtual camera does.
-const CAMERA_START: &str = "Start a webcam other apps can use.";
+const CAMERA_START: Key = Key::PanelCameraStart;
 /// While the camera component installs (ADR-0033).
-const CAMERA_INSTALLING: &str = "Installing the virtual camera…";
+const CAMERA_INSTALLING: Key = Key::PanelCameraInstalling;
 
 /// Whether a control can be used, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,7 +148,7 @@ impl GoLiveControl {
     }
 
     /// [`Self::from_status`], in `language`. The stream's own reasons
-    /// and problems stay in the words the port gave.
+    /// and problems, which the port gives in English, are said in it too.
     pub fn from_status_in(
         status: Option<&LiveStatus>,
         pending: Option<LiveAction>,
@@ -156,6 +156,8 @@ impl GoLiveControl {
         language: Language,
     ) -> Self {
         let said = |key| text(key, language);
+        let heard =
+            |words: &str| SharedString::from(Reason::from(words.to_owned()).said_in(language));
         let control = |label, action: Option<LiveAction>, availability| Self {
             label: said(label),
             language,
@@ -181,23 +183,21 @@ impl GoLiveControl {
             (status, None) if channels_on == 0 => {
                 let mut off = control(Key::GoLiveLabel, None, blocked(Key::GoLiveNoChannel));
                 if let Some(LiveStatus::Ready { problem }) = status {
-                    off.problem = problem.clone().map(SharedString::from);
+                    off.problem = problem.as_deref().map(heard);
                 }
                 off
             }
             (None, None) => control(Key::GoLiveLabel, None, blocked(Key::GoLiveChecking)),
-            (Some(LiveStatus::Unavailable { reason }), None) => control(
-                Key::GoLiveLabel,
-                None,
-                Availability::blocked(reason.clone()),
-            ),
+            (Some(LiveStatus::Unavailable { reason }), None) => {
+                control(Key::GoLiveLabel, None, Availability::blocked(heard(reason)))
+            }
             (Some(LiveStatus::Ready { problem }), None) => {
                 let mut ready = control(
                     Key::GoLiveLabel,
                     Some(LiveAction::Start),
                     Availability::ready(),
                 );
-                ready.problem = problem.clone().map(SharedString::from);
+                ready.problem = problem.as_deref().map(heard);
                 ready
             }
         }
@@ -317,13 +317,15 @@ impl RecordControl {
 
     /// [`Self::from_status`], in `language`. The recorder's own
     /// sentences (what a recording captures, why it cannot start, a
-    /// note) stay in the words the port gave.
+    /// note), which the port gives in English, are said in it too.
     pub fn from_status_in(
         status: Option<&RecorderStatus>,
         pending: Option<RecordAction>,
         language: Language,
     ) -> Self {
         let said = |key| text(key, language);
+        let heard =
+            |words: &str| SharedString::from(Reason::from(words.to_owned()).said_in(language));
         let file = |key, path: &Path| fill(key, language, &[("file", &file_name(path))]);
         let record = said(Key::RecordLabel);
         let busy = |label, reason| Self {
@@ -360,7 +362,7 @@ impl RecordControl {
                 Self::from_status_in(status, None, language)
             }
             (None, None) => disabled(said(Key::RecordChecking).into()),
-            (None, Some(RecorderStatus::Unavailable { reason })) => disabled(reason.clone().into()),
+            (None, Some(RecorderStatus::Unavailable { reason })) => disabled(heard(reason)),
             (
                 None,
                 Some(RecorderStatus::Ready {
@@ -376,9 +378,9 @@ impl RecordControl {
                 pause: None,
                 reason: None,
                 idle: Some(match (problem, last) {
-                    (Some(problem), _) => problem.clone().into(),
+                    (Some(problem), _) => heard(problem),
                     (None, Some(last)) => saved_line(last, language).into(),
-                    (None, None) => setup.clone().into(),
+                    (None, None) => heard(setup),
                 }),
                 language,
             },
@@ -400,7 +402,7 @@ impl RecordControl {
                 // A note, such as why there is no sound, matters more
                 // than the file's name (ADR-0074).
                 idle: Some(match (note, paused) {
-                    (Some(note), _) => note.clone().into(),
+                    (Some(note), _) => heard(note),
                     (None, true) => file(Key::RecordPaused, path).into(),
                     (None, false) => file(Key::RecordRecordingTo, path).into(),
                 }),
@@ -471,25 +473,25 @@ impl RecordFollowUp {
     /// The control's label.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::ShowInFolder(_) | Self::ShowSaved(_) => "Show in folder",
-            Self::OpenSettings => "Settings",
+            Self::ShowInFolder(_) | Self::ShowSaved(_) => say(Key::PanelShowInFolder),
+            Self::OpenSettings => say(Key::PanelSettings),
         }
     }
 
     /// What the control does, for assistive technologies.
     pub fn description(&self) -> &'static str {
         match self {
-            Self::ShowInFolder(_) => "Opens the recording's folder with the file selected.",
-            Self::ShowSaved(_) => "Opens the saved file's folder with the file selected.",
-            Self::OpenSettings => "Opens the Recording settings to choose another folder.",
+            Self::ShowInFolder(_) => say(Key::PanelShowRecording),
+            Self::ShowSaved(_) => say(Key::PanelShowSaved),
+            Self::OpenSettings => say(Key::PanelOpenSettings),
         }
     }
 }
 
-/// What the status line says when "Show in folder" finds the file gone.
+/// What the status line says when say(Key::PanelShowInFolder) finds the file gone.
 pub const RECORDING_MISSING: Key = Key::RecordMissing;
 /// The same, for the last replay or screenshot.
-pub const SAVED_MISSING: &str = "The saved file was moved or deleted.";
+pub const SAVED_MISSING: Key = Key::PanelSavedMissing;
 
 /// A control of the bar that saves a file beside the recording
 /// (`TASK.md` 8.7).
@@ -503,7 +505,7 @@ pub enum Capture {
 
 impl Capture {
     /// Why the control is disabled while nothing stands behind it.
-    pub fn unwired(self) -> &'static str {
+    pub(crate) fn unwired(self) -> Key {
         match self {
             Self::Replay => REPLAY_UNWIRED,
             Self::Screenshot => SCREENSHOT_UNWIRED,
@@ -511,7 +513,7 @@ impl Capture {
     }
 
     /// What a press does.
-    pub fn ready(self) -> &'static str {
+    pub(crate) fn ready(self) -> Key {
         match self {
             Self::Replay => REPLAY_READY,
             Self::Screenshot => SCREENSHOT_READY,
@@ -519,7 +521,7 @@ impl Capture {
     }
 
     /// While its file is written.
-    pub fn saving(self) -> &'static str {
+    pub(crate) fn saving(self) -> Key {
         match self {
             Self::Replay => REPLAY_SAVING,
             Self::Screenshot => SCREENSHOT_SAVING,
@@ -528,28 +530,27 @@ impl Capture {
 
     /// What the status line says once the file is saved: its name, and
     /// that it is in the recordings folder, never the folder's path.
-    pub fn saved(self, path: &Path) -> String {
-        let what = match self {
-            Self::Replay => "Replay",
-            Self::Screenshot => "Screenshot",
-        };
-        format!("{what} saved as {}.", file_name(path))
+    pub(crate) fn saved(self, path: &Path) -> Sentence {
+        Sentence::new(match self {
+            Self::Replay => Key::PanelReplaySaved,
+            Self::Screenshot => Key::PanelScreenshotSaved,
+        })
+        .with("file", file_name(path))
     }
 
     /// What the status line says when the save failed, with the port's
     /// sentence.
-    pub fn failed(self, reason: &str) -> String {
-        let what = match self {
-            Self::Replay => "the replay",
-            Self::Screenshot => "the screenshot",
-        };
-        let reason = reason.trim_end_matches('.');
-        format!("Could not save {what}: {reason}.")
+    pub(crate) fn failed(self, reason: &str) -> Sentence {
+        Sentence::new(match self {
+            Self::Replay => Key::PanelReplayFailed,
+            Self::Screenshot => Key::PanelScreenshotFailed,
+        })
+        .with_clause("reason", reason.to_owned())
     }
 }
 
 /// Replay and Screenshot as they stand: whether each can be pressed, and
-/// what the last save said, with its "Show in folder".
+/// what the last save said, with its say(Key::PanelShowInFolder).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputControls<'a> {
     /// Replay: why it is disabled, if it is.
@@ -559,11 +560,11 @@ pub struct OutputControls<'a> {
     /// What the last save said, until the next one or the next Record or
     /// Go Live.
     pub note: Option<SharedString>,
-    /// "Show in folder" for the file the last save wrote, as the view
+    /// say(Key::PanelShowInFolder) for the file the last save wrote, as the view
     /// keeps it: drawing copies no path.
     pub follow_up: Option<&'a RecordFollowUp>,
     /// The status line's sentence when nothing else has one.
-    pub idle: &'static str,
+    pub(crate) idle: Key,
     /// A save runs.
     pub saving: bool,
 }
@@ -586,9 +587,9 @@ impl<'a> OutputControls<'a> {
     ) -> Self {
         let availability = |capture: Capture, wired: bool, pending: bool| {
             if !wired {
-                Availability::blocked(capture.unwired())
+                Availability::blocked(say(capture.unwired()))
             } else if pending {
-                Availability::blocked(capture.saving())
+                Availability::blocked(say(capture.saving()))
             } else {
                 Availability::ready()
             }
@@ -623,7 +624,7 @@ impl<'a> OutputControls<'a> {
         self.availability(capture)
             .reason
             .clone()
-            .unwrap_or_else(|| capture.ready().into())
+            .unwrap_or_else(|| say(capture.ready()).into())
     }
 }
 
@@ -699,43 +700,46 @@ impl VirtualCameraControl {
         pending: Option<CameraAction>,
         setup_offered: bool,
     ) -> Self {
+        let heard = |reason: &str| SharedString::from(service_words(reason));
         let disabled = |label, reason: SharedString| Self {
-            label,
+            label: say(label),
             kind: ButtonKind::Secondary,
             action: None,
             reason: Some(reason),
         };
         match (pending, status) {
             (Some(CameraAction::Start), _) => {
-                disabled("Starting…", "Starting the virtual camera…".into())
+                disabled(Key::PanelStarting, say(Key::PanelCameraStarting).into())
             }
             (Some(CameraAction::Stop), _) => {
-                disabled("Stopping…", "Stopping the virtual camera…".into())
+                disabled(Key::PanelStopping, say(Key::PanelCameraStopping).into())
             }
-            (Some(CameraAction::Setup), _) => disabled("Installing…", CAMERA_INSTALLING.into()),
-            (None, None) => disabled("Virtual camera", "Checking the virtual camera…".into()),
+            (Some(CameraAction::Setup), _) => {
+                disabled(Key::PanelInstalling, say(CAMERA_INSTALLING).into())
+            }
+            (None, None) => disabled(Key::PanelCamera, say(Key::PanelCameraChecking).into()),
             (None, Some(VirtualCameraStatus::Unsupported { reason })) => {
-                disabled("Virtual camera", reason.clone().into())
+                disabled(Key::PanelCamera, heard(reason))
             }
             (None, Some(VirtualCameraStatus::NotInstalled { reason })) if !setup_offered => {
-                disabled("Virtual camera", reason.clone().into())
+                disabled(Key::PanelCamera, heard(reason))
             }
             // The component is missing or this account is not allowed:
             // a press opens the setup dialog.
             (None, Some(VirtualCameraStatus::NotInstalled { reason })) => Self {
-                label: "Virtual camera",
+                label: say(Key::PanelCamera),
                 kind: ButtonKind::Secondary,
                 action: Some(CameraAction::Setup),
-                reason: Some(reason.clone().into()),
+                reason: Some(heard(reason)),
             },
             (None, Some(VirtualCameraStatus::Ready)) => Self {
-                label: "Virtual camera",
+                label: say(Key::PanelCamera),
                 kind: ButtonKind::Secondary,
                 action: Some(CameraAction::Start),
                 reason: None,
             },
             (None, Some(VirtualCameraStatus::Running)) => Self {
-                label: "Virtual camera on",
+                label: say(Key::PanelCameraOn),
                 kind: ButtonKind::Primary,
                 action: Some(CameraAction::Stop),
                 reason: None,
@@ -749,8 +753,8 @@ impl VirtualCameraControl {
             return reason.clone();
         }
         match self.action {
-            Some(CameraAction::Stop) => "Stop the virtual camera.".into(),
-            _ => CAMERA_START.into(),
+            Some(CameraAction::Stop) => say(Key::PanelCameraStop).into(),
+            _ => say(CAMERA_START).into(),
         }
     }
 }
@@ -820,7 +824,7 @@ impl StatusLine<'_> {
                 .or(self.go_live.problem.as_ref())
                 .or(self.record.idle.as_ref())
                 .cloned()
-                .unwrap_or_else(|| self.outputs.idle.into());
+                .unwrap_or_else(|| say(self.outputs.idle).into());
         };
         match hovered {
             Hint::GoLive => self.go_live.hint(),
@@ -1315,7 +1319,7 @@ mod tests {
             VirtualCameraControl::from_status(Some(&missing), Some(CameraAction::Setup), true);
         assert_eq!(installing.action, None);
         assert_eq!(installing.label, "Installing…");
-        assert_eq!(installing.hint(), CAMERA_INSTALLING);
+        assert_eq!(installing.hint(), say(CAMERA_INSTALLING));
 
         // Nothing the app can install (v4l2loopback on Linux): disabled,
         // with the port's reason.
@@ -1430,7 +1434,7 @@ mod tests {
             outputs: &unwired,
             keys: default_keys(),
         };
-        assert_eq!(line(None, None).text(), IDLE_STATUS);
+        assert_eq!(line(None, None).text(), say(IDLE_STATUS));
         assert_eq!(
             line(Some(Hint::GoLive), None).text(),
             en(Key::GoLiveChecking)
@@ -1439,10 +1443,10 @@ mod tests {
             line(Some(Hint::Record), None).text(),
             en(Key::RecordChecking)
         );
-        assert_eq!(line(Some(Hint::Replay), None).text(), REPLAY_UNWIRED);
+        assert_eq!(line(Some(Hint::Replay), None).text(), say(REPLAY_UNWIRED));
         assert_eq!(
             line(Some(Hint::Screenshot), None).text(),
-            SCREENSHOT_UNWIRED
+            say(SCREENSHOT_UNWIRED)
         );
         assert_eq!(
             line(Some(Hint::VirtualCamera), None).text(),
@@ -1494,7 +1498,7 @@ mod tests {
             }),
             None,
         );
-        assert_eq!(text(&unavailable, None), IDLE_STATUS);
+        assert_eq!(text(&unavailable, None), say(IDLE_STATUS));
     }
 
     fn clip() -> PathBuf {
@@ -1597,7 +1601,7 @@ mod tests {
         // Another control explains itself.
         assert_eq!(line(Some(Hint::Record), &outputs).shown_follow_up(), None);
         // While a save runs, the line says so.
-        assert_eq!(line(Some(Hint::Replay), &saving).text(), REPLAY_SAVING);
+        assert_eq!(line(Some(Hint::Replay), &saving).text(), say(REPLAY_SAVING));
         assert_eq!(line(Some(Hint::Replay), &saving).shown_follow_up(), None);
     }
 

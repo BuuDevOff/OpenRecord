@@ -23,6 +23,7 @@ use super::effects::{
 };
 use super::panel::MixerPanel;
 use crate::components::{ghost_button, menu_fill};
+use crate::locale::{say, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -316,21 +317,21 @@ fn slot_header(
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.toggle_bypass(slot, cx);
         }))
-        .child("Bypass");
+        .child(say(Key::FxBypass));
     let earlier = text_button(("effect-earlier", slot), false, slot == 0, palette)
         .role(Role::Button)
         .aria_label(row.earlier_spoken.clone())
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.move_slot(slot, false, cx);
         }))
-        .child("Up");
+        .child(say(Key::FxUp));
     let later = text_button(("effect-later", slot), false, slot == last, palette)
         .role(Role::Button)
         .aria_label(row.later_spoken.clone())
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.move_slot(slot, true, cx);
         }))
-        .child("Down");
+        .child(say(Key::FxDown));
     let remove = text_button(("effect-remove", slot), false, false, palette)
         .debug_selector(move || format!("effect-remove-{slot}"))
         .role(Role::Button)
@@ -338,7 +339,7 @@ fn slot_header(
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.remove_slot(slot, cx);
         }))
-        .child("Remove");
+        .child(say(Key::FxRemove));
     let button = |element: Stateful<Div>, stop: Stop| {
         stop_of(keep_focus(element), editor, stop, keyboard, palette, window)
     };
@@ -445,7 +446,7 @@ fn slot_card(
         Control::Mix(slot),
         base,
         SliderTexts {
-            name: "Wet/dry".into(),
+            name: say(Key::FxWetDry).into(),
             readout: row.mix_readout.clone(),
             spoken: row.mix_spoken.clone(),
             position: row.mix,
@@ -513,9 +514,9 @@ fn editor_header(
         .debug_selector(|| "effect-add".to_owned())
         .role(Role::Button)
         .aria_label(if full {
-            "Add an effect: the chain is full"
+            say(Key::FxAddFull)
         } else {
-            "Add an effect"
+            say(Key::FxAddName)
         })
         .aria_expanded(editor.adding)
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
@@ -523,20 +524,20 @@ fn editor_header(
                 panel.toggle_adding(cx);
             }
         }))
-        .child("Add effect");
+        .child(say(Key::FxAdd));
     let presets = text_button("effect-presets", editor.presets_open, false, palette)
         .debug_selector(|| "effect-presets".to_owned())
         .role(Role::Button)
-        .aria_label("Effect presets")
+        .aria_label(say(Key::FxPresetsName))
         .aria_expanded(editor.presets_open)
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.toggle_presets(cx)))
-        .child("Presets");
+        .child(say(Key::FxPresets));
     let close = text_button("effect-close", false, false, palette)
         .debug_selector(|| "effect-close".to_owned())
         .role(Role::Button)
-        .aria_label("Close the effects")
+        .aria_label(say(Key::FxCloseName))
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.close_effects(cx)))
-        .child("Close");
+        .child(say(Key::FxClose));
     div()
         .flex()
         .flex_none()
@@ -605,22 +606,22 @@ fn save_row(
             .debug_selector(|| "effect-preset-save-start".to_owned())
             .role(Role::Button)
             .aria_label(if empty {
-                "Save as a preset: add an effect first"
+                say(Key::FxSaveFirst)
             } else {
-                "Save these effects as a preset"
+                say(Key::FxSaveName)
             })
             .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
                 if !empty {
                     panel.start_naming(window, cx);
                 }
             }))
-            .child("Save as preset");
+            .child(say(Key::FxSaveAs));
         let import = text_button("effect-preset-import", false, false, palette)
             .debug_selector(|| "effect-preset-import".to_owned())
             .role(Role::Button)
-            .aria_label("Import an effect preset from a file")
+            .aria_label(say(Key::FxImportName))
             .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.import_preset(cx)))
-            .child("Import…");
+            .child(say(Key::FxImport));
         return row
             .child(stop_of(
                 keep_focus(start),
@@ -644,22 +645,26 @@ fn save_row(
         .debug_selector(|| "effect-preset-save".to_owned())
         .role(Role::Button)
         .aria_label(if renaming {
-            "Rename the preset"
+            say(Key::FxRenameField)
         } else {
-            "Save the preset"
+            say(Key::FxSaveField)
         })
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.save_preset(cx)))
-        .child(if renaming { "Rename" } else { "Save" });
+        .child(if renaming {
+            say(Key::FxRename)
+        } else {
+            say(Key::FxSave)
+        });
     let cancel = text_button("effect-preset-cancel", false, false, palette)
         .debug_selector(|| "effect-preset-cancel".to_owned())
         .role(Role::Button)
         .aria_label(if renaming {
-            "Keep the preset's name"
+            say(Key::FxKeepName)
         } else {
-            "Cancel the new preset"
+            say(Key::FxCancelNew)
         })
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.stop_naming(cx)))
-        .child("Cancel");
+        .child(say(Key::FxCancel));
     row.child(
         div()
             .id("effect-preset-name")
@@ -689,8 +694,7 @@ fn save_row(
     .children(
         field
             .error
-            .clone()
-            .map(|error| caption(error, palette.error_text)),
+            .map(|error| caption(say(error).into(), palette.error_text)),
     )
 }
 
@@ -711,7 +715,7 @@ fn preset_row(
         .role(Role::Button)
         .aria_label(row.apply_spoken.clone())
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.apply_preset(index, cx)))
-        .child("Apply");
+        .child(say(Key::FxApply));
     let rename = text_button(("effect-preset-rename", index), false, false, palette)
         .debug_selector(move || format!("effect-preset-rename-{index}"))
         .role(Role::Button)
@@ -719,7 +723,7 @@ fn preset_row(
         .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
             panel.start_renaming(index, window, cx);
         }))
-        .child("Rename");
+        .child(say(Key::FxRename));
     let export = text_button(("effect-preset-export", index), false, false, palette)
         .debug_selector(move || format!("effect-preset-export-{index}"))
         .role(Role::Button)
@@ -727,7 +731,7 @@ fn preset_row(
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.export_preset(index, cx);
         }))
-        .child("Export…");
+        .child(say(Key::FxExport));
     let delete = text_button(("effect-preset-delete", index), asking, false, palette)
         .debug_selector(move || format!("effect-preset-delete-{index}"))
         .role(Role::Button)
@@ -739,7 +743,11 @@ fn preset_row(
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.delete_preset(index, cx);
         }))
-        .child(if asking { "Confirm delete" } else { "Delete" });
+        .child(if asking {
+            say(Key::FxConfirmDelete)
+        } else {
+            say(Key::FxDelete)
+        });
     div()
         .flex()
         .flex_none()
@@ -799,8 +807,8 @@ fn presets_section(
 ) -> Stateful<Div> {
     let save = save_row(editor, keyboard, palette, window, cx);
     let list: Vec<Div> = match editor.presets.as_ref() {
-        None => vec![caption("Reading the presets…".into(), palette.text_muted)],
-        Some(rows) if rows.is_empty() => vec![caption(NO_PRESETS.into(), palette.text_muted)],
+        None => vec![caption(say(Key::FxReading).into(), palette.text_muted)],
+        Some(rows) if rows.is_empty() => vec![caption(say(NO_PRESETS).into(), palette.text_muted)],
         Some(rows) => rows
             .iter()
             .enumerate()
@@ -811,7 +819,7 @@ fn presets_section(
         .id("effect-preset-list")
         .debug_selector(|| "effect-preset-list".to_owned())
         .role(Role::Group)
-        .aria_label("Effect presets")
+        .aria_label(say(Key::FxPresetsName))
         .flex()
         .flex_col()
         .flex_none()
@@ -823,7 +831,7 @@ fn presets_section(
         .border_color(palette.border)
         .child(save)
         .children(list)
-        .child(caption("Built in".into(), palette.text_muted))
+        .child(caption(say(Key::FxBuiltIn).into(), palette.text_muted))
         .children(
             editor
                 .factory
@@ -851,7 +859,7 @@ fn factory_row(
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.apply_factory_preset(index, cx);
         }))
-        .child("Apply");
+        .child(say(Key::FxApply));
     div()
         .flex()
         .flex_none()

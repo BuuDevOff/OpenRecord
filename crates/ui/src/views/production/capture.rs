@@ -14,10 +14,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{Context, SharedString};
+use gpui::Context;
 
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
 use super::ProductionView;
+use crate::locale::{say, Key, Sentence};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::native::BackgroundEvent;
 use crate::services::UiServices;
@@ -33,7 +34,7 @@ pub(super) struct CaptureState {
     /// A screenshot save runs.
     screenshot_pending: bool,
     /// What the last save said.
-    note: Option<SharedString>,
+    note: Option<Sentence>,
     /// "Show in folder" for the file the last save wrote.
     follow_up: Option<RecordFollowUp>,
     /// Counts the notes, so that an expiry meant for an older one leaves
@@ -66,11 +67,11 @@ impl CaptureState {
         self.notes += 1;
         match result {
             Ok(path) => {
-                self.note = Some(capture.saved(&path).into());
+                self.note = Some(capture.saved(&path));
                 self.follow_up = Some(RecordFollowUp::ShowSaved(path));
             }
             Err(reason) => {
-                self.note = Some(capture.failed(&reason).into());
+                self.note = Some(capture.failed(&reason));
                 self.follow_up = None;
             }
         }
@@ -108,7 +109,7 @@ impl CaptureState {
         OutputControls::new(
             wired,
             [self.replay_pending, self.screenshot_pending],
-            self.note.clone(),
+            self.note.as_ref().map(|note| note.said().into()),
             self.follow_up.as_ref(),
         )
     }
@@ -131,10 +132,10 @@ pub(super) fn notification_of(
         return None;
     }
     Some(match result {
-        Ok(path) => Notification::new(NotificationTone::Done, capture.saved(path))
-            .with_body("It is in the recordings folder.")
+        Ok(path) => Notification::new(NotificationTone::Done, capture.saved(path).said())
+            .with_body(say(Key::PanelReplayBody))
             .told_outside(BackgroundEvent::ReplaySaved),
-        Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason))
+        Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason).said())
             .with_details(reason.clone()),
     })
 }
@@ -247,16 +248,16 @@ mod tests {
     fn a_control_without_a_service_keeps_its_reason() {
         let state = CaptureState::default();
         let controls = state.controls([false, false]);
-        assert_eq!(controls.replay.reason.as_deref(), Some(REPLAY_UNWIRED));
+        assert_eq!(controls.replay.reason.as_deref(), Some(say(REPLAY_UNWIRED)));
         assert_eq!(
             controls.screenshot.reason.as_deref(),
-            Some(SCREENSHOT_UNWIRED)
+            Some(say(SCREENSHOT_UNWIRED))
         );
         assert_eq!(controls.idle, IDLE_STATUS);
         let controls = state.controls([true, true]);
         assert_eq!(controls.replay.reason, None);
-        assert_eq!(controls.hint(Capture::Replay), REPLAY_READY);
-        assert_eq!(controls.hint(Capture::Screenshot), SCREENSHOT_READY);
+        assert_eq!(controls.hint(Capture::Replay), say(REPLAY_READY));
+        assert_eq!(controls.hint(Capture::Screenshot), say(SCREENSHOT_READY));
         assert_eq!(controls.idle, IDLE_OUTPUTS);
     }
 
@@ -267,7 +268,7 @@ mod tests {
         assert!(!state.begin(Capture::Replay));
         assert!(state.begin(Capture::Screenshot));
         let controls = state.controls([true, true]);
-        assert_eq!(controls.replay.reason.as_deref(), Some(REPLAY_SAVING));
+        assert_eq!(controls.replay.reason.as_deref(), Some(say(REPLAY_SAVING)));
         state.finish(Capture::Replay, Ok(clip("Replay 1.mkv")));
         assert!(state.begin(Capture::Replay));
     }
@@ -327,7 +328,7 @@ mod tests {
         assert_eq!(state.missing(&clip("Other.mkv")), None);
         assert!(state.missing(&path).is_some());
         let controls = state.controls([true, false]);
-        assert_eq!(controls.note.as_deref(), Some(SAVED_MISSING));
+        assert_eq!(controls.note.as_deref(), Some(say(SAVED_MISSING)));
         assert_eq!(controls.follow_up, None);
         assert!(state.clear());
         assert!(!state.clear());

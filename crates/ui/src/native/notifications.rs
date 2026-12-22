@@ -34,7 +34,7 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 use super::clipboard::copy_text;
 use super::system_notices::{BackgroundEvent, Outside, Told};
 use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
-use crate::locale::{self, fill, text, Key};
+use crate::locale::{self, fill, shortcut_label_in, text, Key};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -58,12 +58,6 @@ pub(crate) const SHORTCUT: &str = if cfg!(target_os = "macos") {
     "cmd-shift-n"
 } else {
     "ctrl-shift-n"
-};
-/// [`SHORTCUT`] as the user reads it.
-pub(crate) const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") {
-    "Cmd+Shift+N"
-} else {
-    "Ctrl+Shift+N"
 };
 /// The longest details kept for Copy details, in bytes.
 const MAX_DETAILS: usize = 4_096;
@@ -700,7 +694,7 @@ pub(crate) fn centre_button(
     let description: SharedString = fill(
         Key::NoticeCentreOpens,
         language,
-        &[("keys", SHORTCUT_LABEL)],
+        &[("keys", &shortcut_label_in(SHORTCUT, language))],
     )
     .into();
     let entity = notifications.clone();
@@ -964,9 +958,11 @@ impl Notifications {
                                         palette,
                                         window,
                                     )
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.clear(window, cx);
-                                    })),
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.clear(window, cx);
+                                        },
+                                    )),
                                 )
                             })
                             .child(
@@ -983,9 +979,11 @@ impl Notifications {
                                     palette,
                                     window,
                                 )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close(window, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.close(window, cx);
+                                    },
+                                )),
                             ),
                     ),
             )

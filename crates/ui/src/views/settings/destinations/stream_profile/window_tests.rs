@@ -20,6 +20,7 @@ use openrecord_domain::stream::Protocol;
 use super::super::form::FormModel;
 use super::super::Flow;
 use crate::components::TextInput;
+use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -240,7 +241,7 @@ fn a_canvas_turned_off_after_the_form_opened_is_refused_at_save() {
     let said = rig
         .view
         .read_with(&rig.cx, |view, _| match &view.destinations.flow {
-            Flow::Form(form) => form.model.save_error.clone(),
+            Flow::Form(form) => form.model.save_error.as_ref().map(Sentence::said),
             _ => None,
         });
     assert_eq!(

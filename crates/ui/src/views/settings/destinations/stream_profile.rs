@@ -25,12 +25,13 @@ use openrecord_domain::stream::profile::{
 };
 
 use crate::components::{field, segmented, FieldMessage, OnChange, TextInput};
+use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
 
-use super::Flow;
+use super::{words, Flow};
 
 /// Whole frame rates offered, before the platform's maximum cuts them.
 pub(in crate::views::settings) const FRAME_RATES: [u32; 6] = [24, 25, 30, 48, 50, 60];
@@ -87,21 +88,23 @@ impl StreamChoices {
     pub fn canvas_label(&self, choice: CanvasChoice, platform: &PlatformInfo) -> String {
         let Some(canvases) = &self.canvases else {
             return match choice {
-                CanvasChoice::Automatic => "Automatic".to_owned(),
-                CanvasChoice::Canvas(id) => format!("Canvas {}", id.get()),
+                CanvasChoice::Automatic => say(Key::DestAutomatic).to_owned(),
+                CanvasChoice::Canvas(id) => {
+                    say_with(Key::DestCanvasNumber, &[("number", &id.get().to_string())])
+                }
             };
         };
         match choice {
             CanvasChoice::Automatic => canvases
                 .get(automatic_canvas(platform, canvases))
                 .map_or_else(
-                    || "Automatic".to_owned(),
-                    |canvas| format!("Automatic: {}", canvas.name()),
+                    || say(Key::DestAutomatic).to_owned(),
+                    |canvas| say_with(Key::DestAutomaticCanvas, &[("canvas", canvas.name())]),
                 ),
             CanvasChoice::Canvas(id) => match canvases.get(id) {
                 Some(canvas) if canvas.enabled() => canvas.name().to_owned(),
-                Some(canvas) => format!("{} (off)", canvas.name()),
-                None => "Removed canvas".to_owned(),
+                Some(canvas) => say_with(Key::DestCanvasOff, &[("canvas", canvas.name())]),
+                None => say(Key::DestCanvasGone).to_owned(),
             },
         }
     }
@@ -149,17 +152,16 @@ impl StreamChoices {
 
     /// The help under the bitrate field on `platform`.
     pub fn video_kbps_help(platform: &PlatformInfo) -> String {
-        let empty = match platform.limits {
-            Some(limits) => format!(
-                "Empty uses {}'s documented maximum, {} kbit/s, or less",
-                platform.name, limits.max_video_kbps
+        match platform.limits {
+            Some(limits) => say_with(
+                Key::DestBitrateHelpLimit,
+                &[
+                    ("platform", platform.name),
+                    ("max", &limits.max_video_kbps.to_string()),
+                ],
             ),
-            None => "Empty lets Open Record choose".to_owned(),
-        };
-        format!(
-            "kbit/s. {empty}: destinations on one canvas share its encoder, at the lowest \
-             bitrate they all take. A choice made here can cost this computer one more encoder."
-        )
+            None => say(Key::DestBitrateHelp).to_owned(),
+        }
     }
 
     /// Check the section with `video_kbps` as typed, against `platform`
@@ -180,7 +182,7 @@ impl StreamChoices {
                 None => profile.check_for_platform(platform).err().map(Err),
             }
             .transpose()
-            .map_err(|error| sentence(&error.to_string()))?;
+            .map_err(|error| sentence(&words::profile_error(&error).said()))?;
             Ok((profile, resolved))
         });
         self.error = result.as_ref().err().cloned();
@@ -200,11 +202,11 @@ pub(in crate::views::settings) fn parse_video_kbps(text: &str) -> Result<Option<
         return Ok(None);
     }
     if !text.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Type the bitrate in whole kbit/s, or leave it empty.".to_owned());
+        return Err(say(Key::DestBitrateWhole).to_owned());
     }
     text.parse::<u32>()
         .map(Some)
-        .map_err(|_| "The bitrate is too large.".to_owned())
+        .map_err(|_| say(Key::DestBitrateTooLarge).to_owned())
 }
 
 /// `text` as a sentence: a capital first letter and a final period.
@@ -228,32 +230,42 @@ pub(in crate::views::settings) fn summary(
     facts: Option<ProgramFacts>,
 ) -> String {
     let video = resolved.video_kbps.map_or_else(
-        || "the program's bitrate".to_owned(),
-        |kbps| format!("at most {kbps} kbit/s"),
+        || say(Key::DestProgramBitrate).to_owned(),
+        |kbps| say_with(Key::DestAtMost, &[("kbps", &kbps.to_string())]),
     );
     let codec = resolved
         .codec
-        .map_or("the program's codec", StreamCodec::name);
+        .map_or(say(Key::DestProgramCodec), StreamCodec::name);
     if facts.is_some_and(|facts| !facts.draws_canvases) {
-        return format!(
-            "Streams the primary display, {video} in {codec}: the software encoder of this \
-             computer does not draw the canvases."
+        return say_with(
+            Key::DestStreamsDisplay,
+            &[("video", &video), ("codec", codec)],
         );
     }
     // The default is the sound as the routing encodes it.
     let audio = if resolved.audio == AudioProfile::default() {
-        "the routed sound".to_owned()
+        say(Key::DestRoutedSound).to_owned()
     } else {
-        format!(
-            "sound at {} kbit/s in {}",
-            resolved.audio.bitrate_kbps,
-            resolved.audio.channels.name().to_lowercase()
+        say_with(
+            Key::DestSoundAt,
+            &[
+                ("kbps", &resolved.audio.bitrate_kbps.to_string()),
+                (
+                    "channels",
+                    &words::channels(resolved.audio.channels).to_lowercase(),
+                ),
+            ],
         )
     };
     if facts.is_some_and(|facts| facts.encodes_small) {
-        return format!(
-            "Streams {canvas} made smaller by the software encoder of this computer (640x360 for \
-             a 1920x1080 canvas, 30 fps at most), {video} in {codec}, {audio}."
+        return say_with(
+            Key::DestStreamsSmaller,
+            &[
+                ("canvas", canvas),
+                ("video", &video),
+                ("codec", codec),
+                ("audio", &audio),
+            ],
         );
     }
     let size = resolved.canvas_settings.size;
@@ -263,13 +275,21 @@ pub(in crate::views::settings) fn summary(
     } else {
         format!("{:.2}", f64::from(rate.num) / f64::from(rate.den))
     };
-    let mut line = format!(
-        "Streams {canvas} at {}x{}, {fps} fps, {video} in {codec}, {audio}.",
-        size.width, size.height,
+    let mut line = say_with(
+        Key::DestStreamsCanvas,
+        &[
+            ("canvas", canvas),
+            ("width", &size.width.to_string()),
+            ("height", &size.height.to_string()),
+            ("fps", &fps),
+            ("video", &video),
+            ("codec", codec),
+            ("audio", &audio),
+        ],
     );
     for note in &resolved.notes {
         line.push(' ');
-        line.push_str(&sentence(&note.to_string()));
+        line.push_str(&words::profile_note(note));
     }
     line
 }
@@ -300,7 +320,7 @@ impl SettingsView {
             .map(|choice| stream.canvas_label(*choice, &platform))
             .collect();
         let canvas = self.choice_field(
-            ("stream-canvas", "Canvas"),
+            ("stream-canvas", say(Key::DestCanvas)),
             canvases,
             labels,
             profile.canvas,
@@ -311,10 +331,14 @@ impl SettingsView {
         let codecs = stream.codec_options(&platform);
         let labels = codecs
             .iter()
-            .map(|codec| codec.map_or("Automatic", StreamCodec::name).to_owned())
+            .map(|codec| {
+                codec
+                    .map_or(say(Key::DestAutomatic), StreamCodec::name)
+                    .to_owned()
+            })
             .collect();
         let codec = self.choice_field(
-            ("stream-codec", "Video codec"),
+            ("stream-codec", say(Key::DestVideoCodec)),
             codecs,
             labels,
             profile.codec,
@@ -325,10 +349,12 @@ impl SettingsView {
         let rates = stream.frame_rate_options(&platform);
         let labels = rates
             .iter()
-            .map(|fps| fps.map_or_else(|| "Automatic".to_owned(), |fps| fps.to_string()))
+            .map(|fps| {
+                fps.map_or_else(|| say(Key::DestAutomatic).to_owned(), |fps| fps.to_string())
+            })
             .collect();
         let rate = self.choice_field(
-            ("stream-frame-rate", "Frame rate"),
+            ("stream-frame-rate", say(Key::DestFrameRate)),
             rates,
             labels,
             profile.frame_rate,
@@ -339,7 +365,7 @@ impl SettingsView {
         let bitrates = stream.audio_bitrate_options();
         let labels = bitrates.iter().map(ToString::to_string).collect();
         let audio = self.choice_field(
-            ("stream-audio-bitrate", "Audio bitrate (kbit/s)"),
+            ("stream-audio-bitrate", say(Key::DestAudioBitrate)),
             bitrates,
             labels,
             profile.audio.bitrate_kbps,
@@ -348,11 +374,11 @@ impl SettingsView {
             cx,
         );
         let channels = self.choice_field(
-            ("stream-audio-channels", "Audio channels"),
+            ("stream-audio-channels", say(Key::DestAudioChannels)),
             AudioChannels::ALL.to_vec(),
             AudioChannels::ALL
                 .iter()
-                .map(|channels| channels.name().to_owned())
+                .map(|channels| words::channels(*channels).to_owned())
                 .collect(),
             profile.audio.channels,
             |profile, channels| profile.audio.channels = channels,
@@ -368,12 +394,12 @@ impl SettingsView {
                 div()
                     .text_size(px(font_size::BODY))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Stream"),
+                    .child(say(Key::DestStream)),
             )
             .child(canvas)
             .child(codec)
             .child(field(
-                "Video bitrate",
+                say(Key::DestVideoBitrate),
                 video_kbps,
                 FieldMessage::Help(StreamChoices::video_kbps_help(&platform).into()),
                 palette,

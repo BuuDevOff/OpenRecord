@@ -14,32 +14,13 @@ pub(super) use self::editor::{HotkeysPage, FIRST_BACKGROUND_ROW, IN_BACKGROUND};
 use super::page::{column, fact_list, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
+use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::hotkeys::{groups, Hotkey, HotkeyGroup};
 
-/// The editing keys of text fields, as `components/text_input/keys.rs`
-/// maps them on Windows and Linux.
-const TEXT_KEYS: &str = "Text fields: Ctrl+arrows move by word; Ctrl+A, C, X and V select, copy, \
-     cut and paste; Enter confirms, Escape cancels.";
-/// The same on macOS.
-const TEXT_KEYS_MAC: &str = "Text fields: Option+arrows move by word; Command+A, C, X and V \
-     select, copy, cut and paste; Return confirms, Escape cancels.";
-/// The slider keys, as `components/slider.rs` maps them.
-const SLIDER_KEYS: &str =
-    "Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and End to the ends.";
-/// The keys of the Settings tab, as `mod.rs`, `rail.rs` and
-/// `search_bar.rs` map them on Windows and Linux.
-const SETTINGS_KEYS: &str = "Settings: Ctrl+F searches the settings, Up and Down pick a result \
-     and Enter opens it; Up and Down change page in the list; Tab and Shift+Tab move between \
-     controls.";
-/// The same on macOS.
-const SETTINGS_KEYS_MAC: &str = "Settings: Command+F searches the settings, Up and Down pick a \
-     result and Return opens it; Up and Down change page in the list; Tab and Shift+Tab move \
-     between controls.";
-
 /// What the page promises.
-const LATER: [&str; 1] = ["Other keys for the scenes rail, the preview and the controls."];
+const LATER: [Key; 1] = [Key::HotkeysLater];
 
 /// Test tags of the panels, one per group of `groups()`.
 const PANEL_TAGS: [&str; 3] = ["hotkeys-production", "hotkeys-scenes", "hotkeys-preview"];
@@ -47,20 +28,24 @@ const PANEL_TAGS: [&str; 3] = ["hotkeys-production", "hotkeys-scenes", "hotkeys-
 /// Height of a shortcut row.
 const ROW_HEIGHT: f32 = 30.0;
 
-/// The keys the controls handle themselves, on this system.
-fn control_keys() -> [&'static str; 4] {
+/// The keys the controls handle themselves, on this system: those of text
+/// fields as `components/text_input/keys.rs` maps them, of sliders as
+/// `components/slider.rs` does, and of the Settings tab as `mod.rs`,
+/// `rail.rs` and `search_bar.rs` do.
+fn control_keys() -> [Key; 4] {
+    let mac = cfg!(target_os = "macos");
     [
-        if cfg!(target_os = "macos") {
-            TEXT_KEYS_MAC
+        if mac {
+            Key::HotkeysTextKeysMac
         } else {
-            TEXT_KEYS
+            Key::HotkeysTextKeys
         },
-        "Stream keys are never copied or cut.",
-        SLIDER_KEYS,
-        if cfg!(target_os = "macos") {
-            SETTINGS_KEYS_MAC
+        Key::HotkeysStreamKeys,
+        Key::HotkeysSliderKeys,
+        if mac {
+            Key::HotkeysSettingsKeysMac
         } else {
-            SETTINGS_KEYS
+            Key::HotkeysSettingsKeys
         },
     ]
 }
@@ -74,7 +59,11 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::Hotkeys;
-        let mut page = column().child(page_header(category.label(), category.summary(), palette));
+        let mut page = column().child(page_header(
+            category.label_in(current()),
+            category.summary_in(current()),
+            palette,
+        ));
         for (index, (group, tag)) in groups().iter().zip(PANEL_TAGS).enumerate() {
             let panel = if index == 0 {
                 self.production_panel(group, palette, cx)
@@ -84,11 +73,15 @@ impl SettingsView {
             page = page.child(panel.debug_selector(|| tag.to_owned()));
         }
         page.child(fact_list(
-            "Text fields, sliders and Settings",
-            &control_keys(),
+            say(Key::HotkeysControls),
+            &control_keys().map(say),
             palette,
         ))
-        .child(fact_list("Coming later", &LATER, palette))
+        .child(fact_list(
+            say(Key::PageComingLater),
+            &LATER.map(say),
+            palette,
+        ))
         .into_any_element()
     }
 }
@@ -99,7 +92,7 @@ fn group_panel(index: usize, group: &HotkeyGroup, palette: &Palette) -> Div {
     let mut rows = div()
         .id(("hotkey-group", index))
         .role(Role::List)
-        .aria_label(group.title)
+        .aria_label(say(group.title))
         .flex()
         .flex_col();
     for (row, hotkey) in group.hotkeys.iter().enumerate() {
@@ -107,8 +100,8 @@ fn group_panel(index: usize, group: &HotkeyGroup, palette: &Palette) -> Div {
     }
     glass_panel(palette)
         .child(section_header(
-            group.title,
-            Some(SharedString::from(format!("{}.", group.scope))),
+            say(group.title),
+            Some(SharedString::from(format!("{}.", say(group.scope)))),
             palette,
         ))
         .child(rows)
@@ -117,7 +110,14 @@ fn group_panel(index: usize, group: &HotkeyGroup, palette: &Palette) -> Div {
 /// What a screen reader says for `hotkey`: "Ctrl+Y or Ctrl+Shift+Z: Redo
 /// the edit undone last".
 fn spoken(hotkey: &Hotkey) -> String {
-    format!("{}: {}", hotkey.keys.join(" or "), hotkey.action)
+    let or = format!(" {} ", say(Key::HotkeysOr));
+    say_with(
+        Key::HotkeysSpoken,
+        &[
+            ("keys", &hotkey.keys.join(&or)),
+            ("action", say(hotkey.action)),
+        ],
+    )
 }
 
 fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
@@ -128,7 +128,7 @@ fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
                 div()
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text_faint)
-                    .child("or"),
+                    .child(say(Key::HotkeysOr)),
             );
         }
         keys = keys.child(key_cap(alternative, palette));
@@ -147,7 +147,7 @@ fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
                 .flex_1()
                 .min_w_0()
                 .text_size(px(font_size::BODY))
-                .child(hotkey.action),
+                .child(say(hotkey.action)),
         )
         .child(keys)
 }
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_control_keys_read_as_sentences() {
-        for line in control_keys().iter().chain(&LATER) {
+        for line in control_keys().iter().chain(&LATER).map(|key| say(*key)) {
             assert!(line.starts_with(char::is_uppercase), "{line}");
             assert!(line.ends_with('.'), "{line}");
         }
@@ -219,7 +219,7 @@ mod tests {
     fn a_row_is_read_out_with_every_key_that_works() {
         let row = Hotkey {
             keys: vec!["Ctrl+Y".to_owned(), "Ctrl+Shift+Z".to_owned()],
-            action: "Redo the edit undone last",
+            action: Key::HotkeysRedo,
         };
         assert_eq!(
             spoken(&row),
@@ -233,7 +233,11 @@ mod tests {
         // named four of the tab's six shortcuts, and none of the rail's
         // or the preview's.
         let [production, _, _] = groups();
-        let actions: Vec<&str> = production.hotkeys.iter().map(|row| row.action).collect();
+        let actions: Vec<&str> = production
+            .hotkeys
+            .iter()
+            .map(|row| say(row.action))
+            .collect();
         assert!(actions.contains(&"Show the preview alone, or the whole tab"));
         assert!(actions.contains(&"Start recording, or stop it"));
         assert!(actions.contains(&"Turn studio mode on or off"));

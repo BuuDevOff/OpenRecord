@@ -32,8 +32,6 @@ pub(super) enum Text {
     Page(SettingsCategory),
     /// A catalog key.
     Key(Key),
-    /// Text a page draws in English only, in every language.
-    Fixed(&'static str),
 }
 
 impl Text {
@@ -42,7 +40,6 @@ impl Text {
         match self {
             Self::Page(category) => category.label_in(language),
             Self::Key(key) => text(key, language),
-            Self::Fixed(fixed) => fixed,
         }
     }
 }
@@ -328,7 +325,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     setting(
         C::Hotkeys,
         Text::Key(Key::ShellTabProduction),
-        Text::Fixed(super::hotkeys::IN_BACKGROUND),
+        Text::Key(super::hotkeys::IN_BACKGROUND),
         Key::SearchWordsBackground,
         ("hotkey-background", super::hotkeys::FIRST_BACKGROUND_ROW),
     ),
@@ -605,7 +602,7 @@ mod tests {
     #[test]
     fn the_system_notifications_and_background_switches_are_found() {
         let notices = Text::Key(Key::GeneralSystemNotices);
-        let background = Text::Fixed(super::super::hotkeys::IN_BACKGROUND);
+        let background = Text::Key(super::super::hotkeys::IN_BACKGROUND);
         for (query, language, label) in [
             ("system notif", Language::English, notices),
             ("toasts", Language::English, notices),
@@ -622,8 +619,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{query}: {:?}", names(query, language)));
             assert_eq!(entry.kind(), Kind::Setting, "{query}");
         }
-        // The Hotkeys page draws its switch in English in every language.
-        assert_eq!(background.said(Language::French), "In background");
+        assert_eq!(background.said(Language::French), "En arrière-plan");
     }
 
     #[test]

@@ -1345,10 +1345,10 @@ fn a_preset_needs_a_name_and_effects_to_save() {
                 .effects
                 .as_ref()
                 .and_then(|e| e.naming.as_ref())
-                .and_then(|field| field.error.clone())
+                .and_then(|field| field.error)
         })
     };
-    assert_eq!(error(&rig).as_deref(), Some(BAD_NAME));
+    assert_eq!(error(&rig), Some(BAD_NAME));
     rig.cx.simulate_input("Voice");
     frames(&mut rig.cx, 1);
     assert_eq!(error(&rig), None);

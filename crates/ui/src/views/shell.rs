@@ -18,7 +18,7 @@ use super::update::{UpdateHandle, UpdateView};
 use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings, Transparency};
@@ -288,7 +288,7 @@ impl Shell {
     /// could not, in `language`.
     pub(super) fn preferences_error(&self, language: Language) -> Option<String> {
         self.preferences_error.as_ref().map(|error| match error {
-            PreferencesError::Reported(message) => message.clone(),
+            PreferencesError::Reported(message) => Reason::from(message.clone()).said_in(language),
             PreferencesError::NotSaved(cause) => {
                 fill(Key::ShellAppearanceNotSaved, language, &[("error", cause)])
             }

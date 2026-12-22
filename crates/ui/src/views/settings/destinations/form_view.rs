@@ -12,18 +12,17 @@ use openrecord_application::services::destinations::{
 use openrecord_domain::platform::{IngestEndpoint, PlatformInfo};
 use openrecord_domain::stream::Protocol;
 
-use super::catalog::{auth_label, category_label, is_custom};
+use super::catalog::{auth_label, category_label, is_custom, name_of};
 use super::form::{
     endpoint_of, key_label, protocol_label, EndpointChoice, FormMode, FormModel, KeyNeed,
 };
 use super::list::transparent;
-use super::srt_latency;
-use super::Flow;
+use super::{srt_latency, words, Flow};
 use crate::components::{
     button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
     TextInput,
 };
-use crate::locale::{text, Key, Language};
+use crate::locale::{current, say, say_with, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
@@ -47,13 +46,10 @@ fn key_help(model: &FormModel) -> String {
     let editing = matches!(model.mode, FormMode::Edit(_));
     let custom = is_custom(&model.platform);
     match (editing, model.key_saved, custom) {
-        (true, true, _) => "Leave empty to keep the saved key.".to_owned(),
-        (true, false, true) => "No key saved. Optional.".to_owned(),
-        (false, _, true) => "Optional.".to_owned(),
-        _ => format!(
-            "From your {} dashboard. Never copied to the clipboard.",
-            model.platform.name
-        ),
+        (true, true, _) => say(Key::DestKeyKept).to_owned(),
+        (true, false, true) => say(Key::DestNoKeySaved).to_owned(),
+        (false, _, true) => say(Key::DestOptional).to_owned(),
+        _ => say_with(Key::DestKeyHelp, &[("platform", name_of(&model.platform))]),
     }
 }
 
@@ -61,12 +57,16 @@ fn key_help(model: &FormModel) -> String {
 fn passphrase_help(model: &FormModel) -> String {
     let editing = matches!(model.mode, FormMode::Edit(_));
     if model.passphrase_removable() && model.passphrase.remove {
-        "The saved passphrase is deleted when you save. Type one to replace it instead.".to_owned()
+        say(Key::DestPassphraseRemoved).to_owned()
     } else if editing && model.passphrase.saved {
-        "Leave empty to keep the saved passphrase.".to_owned()
+        say(Key::DestPassphraseKept).to_owned()
     } else {
-        format!(
-            "Only if the server encrypts. {MIN_SRT_PASSPHRASE_BYTES} to {MAX_SRT_PASSPHRASE_BYTES} characters."
+        say_with(
+            Key::DestPassphraseHelp,
+            &[
+                ("min", &MIN_SRT_PASSPHRASE_BYTES.to_string()),
+                ("max", &MAX_SRT_PASSPHRASE_BYTES.to_string()),
+            ],
         )
     }
 }
@@ -83,9 +83,9 @@ fn secret_fields(
     let errors = &model.errors;
     panel = match model.key_need() {
         KeyNeed::NotUsed => panel.child(note(
-            format!(
-                "{} takes a sign-in, not a stream key, so it cannot be added here yet.",
-                model.platform.name
+            say_with(
+                Key::DestSignInNote,
+                &[("platform", name_of(&model.platform))],
             ),
             palette,
         )),
@@ -98,7 +98,7 @@ fn secret_fields(
     };
     if model.passphrase_shown() {
         panel = panel.child(field(
-            "Passphrase",
+            say(Key::DestPassphrase),
             passphrase,
             FieldMessage::error_or_help(errors.passphrase.clone(), passphrase_help(model)),
             palette,
@@ -124,12 +124,9 @@ fn url_help(model: &FormModel) -> String {
         .iter()
         .any(|endpoint| endpoint.protocol == model.protocol && endpoint.url.is_empty());
     if per_account && !is_custom(&model.platform) {
-        format!(
-            "From your {} dashboard, without the stream key.",
-            model.platform.name
-        )
+        say_with(Key::DestUrlHelp, &[("platform", name_of(&model.platform))])
     } else {
-        "Without the stream key.".to_owned()
+        say(Key::DestUrlHelpCustom).to_owned()
     }
 }
 
@@ -142,10 +139,17 @@ fn server_label(
     let endpoint: Option<&IngestEndpoint> = endpoint_of(platform, model.protocol, choice);
     match (choice, endpoint) {
         (EndpointChoice::Automatic, Some(endpoint)) => {
-            (format!("Automatic: {}", endpoint.region), endpoint.url)
+            let region = words::region(endpoint.region);
+            let label = say_with(Key::DestAutomaticRegion, &[("region", region)]);
+            (label, endpoint.url)
         }
-        (EndpointChoice::Listed(_), Some(endpoint)) => (endpoint.region.to_owned(), endpoint.url),
-        _ => ("Custom address".to_owned(), "Typed below"),
+        (EndpointChoice::Listed(_), Some(endpoint)) => {
+            (words::region(endpoint.region).to_owned(), endpoint.url)
+        }
+        _ => (
+            say(Key::DestCustomAddress).to_owned(),
+            say(Key::DestTypedBelow),
+        ),
     }
 }
 
@@ -166,14 +170,14 @@ impl SettingsView {
 
         let header = page_header(
             if adding {
-                "Add a destination"
+                say(Key::DestAdd)
             } else {
-                "Edit destination"
+                say(Key::DestEditTitle)
             },
             if adding {
-                "Set the channel, server and key."
+                say(Key::DestAddSummary)
             } else {
-                "Change the channel, server or key."
+                say(Key::DestEditSummary)
             },
             palette,
         );
@@ -183,7 +187,7 @@ impl SettingsView {
                 .focusable(
                     button(
                         "back-to-platforms",
-                        "Back to platforms",
+                        say(Key::DestBack),
                         ButtonKind::Secondary,
                         false,
                         palette,
@@ -203,9 +207,9 @@ impl SettingsView {
             .id("destination-form")
             .role(Role::Form)
             .aria_label(if adding {
-                "New destination"
+                say(Key::DestNew)
             } else {
-                "Destination"
+                say(Key::DestForm)
             })
             .w_full()
             .max_w(px(FORM_WIDTH))
@@ -218,16 +222,13 @@ impl SettingsView {
             }))
             .child(identity(&model, palette))
             .child(field(
-                "Channel",
+                say(Key::DestChannel),
                 channel,
-                FieldMessage::error_or_help(
-                    errors.channel.clone(),
-                    "The name shown in Production.",
-                ),
+                FieldMessage::error_or_help(errors.channel.clone(), say(Key::DestChannelHelp)),
                 palette,
             ))
             .child(field(
-                "Protocol",
+                say(Key::DestProtocol),
                 self.protocol_control(&model, palette, cx),
                 protocol_message(model.protocol, crate::locale::language(cx)),
                 palette,
@@ -250,7 +251,7 @@ impl SettingsView {
             panel = panel.child(notes);
         }
         if let Some(error) = &model.save_error {
-            panel = panel.child(error_note("destination-save-error", error.clone(), palette));
+            panel = panel.child(error_note("destination-save-error", error.said(), palette));
         }
         panel = panel.child(self.form_buttons(adding, form_saving, palette, cx));
         // As wide as the form, so the header's action lines up with it.
@@ -265,7 +266,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let address = |message| field("Server address", url, message, palette);
+        let address = |message| field(say(Key::DestAddress), url, message, palette);
         let message = FieldMessage::error_or_help(model.errors.url.clone(), url_help(model));
         let options = model.endpoint_options();
         if options.len() == 1 {
@@ -275,7 +276,7 @@ impl SettingsView {
         let mut list = div()
             .id("server-list")
             .role(Role::RadioGroup)
-            .aria_label("Server")
+            .aria_label(say(Key::DestServer))
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -285,7 +286,7 @@ impl SettingsView {
             list = list.child(self.server_row(position, choice, model, palette, cx));
         }
         let mut column = div().flex().flex_col().gap(px(spacing::S)).child(field(
-            "Server",
+            say(Key::DestServer),
             list,
             FieldMessage::None,
             palette,
@@ -393,7 +394,7 @@ impl SettingsView {
         }
         let mut notes = div().flex().flex_col().gap(px(spacing::S));
         if !platform.restrictions.is_empty() {
-            notes = notes.child(note(platform.restrictions, palette));
+            notes = notes.child(note(words::restrictions(platform), palette));
         }
         if !platform.docs_url.is_empty() {
             let url = platform.docs_url;
@@ -403,7 +404,7 @@ impl SettingsView {
                     self.focusable(
                         button(
                             "platform-guide",
-                            "Open the platform guide",
+                            say(Key::DestGuide),
                             ButtonKind::Secondary,
                             false,
                             palette,
@@ -412,7 +413,7 @@ impl SettingsView {
                         radius::MD,
                         palette,
                     )
-                    .aria_description(format!("Opens {url} in your browser"))
+                    .aria_description(say_with(Key::DestGuideOpens, &[("url", url)]))
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url))),
                 ),
             );
@@ -430,9 +431,9 @@ impl SettingsView {
         let id = "remove-srt-passphrase";
         let focus = self.focus.get(id, 0, cx);
         let label = if removing {
-            "Keep passphrase"
+            say(Key::DestKeepPassphrase)
         } else {
-            "Remove passphrase"
+            say(Key::DestRemovePassphrase)
         };
         let toggle = self
             .focusable(
@@ -464,7 +465,7 @@ impl SettingsView {
             .focusable(
                 button(
                     "cancel-destination-form",
-                    "Cancel",
+                    say(Key::DestCancel),
                     ButtonKind::Quiet,
                     false,
                     palette,
@@ -479,9 +480,9 @@ impl SettingsView {
                 button(
                     "save-destination-form",
                     match (saving, adding) {
-                        (true, _) => "Saving…",
-                        (false, true) => "Add a destination",
-                        (false, false) => "Save changes",
+                        (true, _) => say(Key::DestSaving),
+                        (false, true) => say(Key::DestAdd),
+                        (false, false) => say(Key::DestSave),
                     },
                     ButtonKind::Primary,
                     saving,
@@ -506,12 +507,12 @@ impl SettingsView {
 fn identity(model: &FormModel, palette: &Palette) -> Div {
     let platform = &model.platform;
     let detail = if is_custom(platform) {
-        "Any RTMP, RTMPS, SRT or WHIP server".to_owned()
+        say(Key::DestAnyServer).to_owned()
     } else {
         format!(
             "{} · {}",
-            category_label(platform.category, crate::locale::Language::English),
-            auth_label(platform.auth, crate::locale::Language::English)
+            category_label(platform.category, current()),
+            auth_label(platform.auth, current())
         )
     };
     div()
@@ -529,7 +530,7 @@ fn identity(model: &FormModel, palette: &Palette) -> Div {
                         .text_size(px(font_size::TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
-                        .child(platform.name),
+                        .child(name_of(platform)),
                 )
                 .child(
                     div()
@@ -575,7 +576,7 @@ impl SettingsView {
             palette,
             &on_select,
         )
-        .aria_label("Protocol")
+        .aria_label(say(Key::DestProtocol))
     }
 }
 

@@ -23,7 +23,7 @@ use openrecord_application::ports::preferences::{
 use openrecord_domain::stream::delay::StreamDelay;
 
 use super::groups;
-use crate::locale::{fill, Key, Language};
+use crate::locale::{Key, Sentence};
 use crate::native::notifications;
 use crate::views::production::actions;
 use crate::views::production::scenes::keys::shortcut_label;
@@ -35,7 +35,7 @@ pub struct Changeable {
     /// such as `production::ToggleRecord`.
     pub id: &'static str,
     /// What it does, as the Hotkeys page names it.
-    pub action: &'static str,
+    pub(crate) action: Key,
     /// Its keys in this build, in GPUI syntax.
     pub default: String,
 }
@@ -88,7 +88,7 @@ pub fn changeable() -> Vec<Changeable> {
     let [production, _, _] = groups();
     actions::bindings()
         .iter()
-        .map(|binding| {
+        .filter_map(|binding| {
             let default = binding
                 .keystrokes()
                 .iter()
@@ -100,13 +100,13 @@ pub fn changeable() -> Vec<Changeable> {
             let action = production
                 .hotkeys
                 .iter()
-                .find(|row| row.keys == [label.as_str()])
-                .map_or(id, |row| row.action);
-            Changeable {
+                .find(|row| row.keys == [label.as_str()])?
+                .action;
+            Some(Changeable {
                 id,
                 action,
                 default,
-            }
+            })
         })
         .collect()
 }
@@ -156,7 +156,7 @@ pub enum Refusal {
     /// with A, C, X or V, without Shift or Alt (`text_input/keys.rs`).
     TextEditing,
     /// Another shortcut, named here, has these keys.
-    Taken(&'static str),
+    Taken(Key),
     /// They open the notifications anywhere in the window, and cannot be
     /// changed (ADR-0314).
     Notifications,
@@ -165,33 +165,25 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// What the page says when `keys` (as the user reads them) are
-    /// refused.
+    /// What the page says when `keys` (GPUI syntax) are refused.
     #[must_use]
-    pub fn sentence(&self, keys: &str, language: Language) -> String {
+    pub(crate) fn sentence(&self, keys: &str) -> Sentence {
+        let key = match self {
+            Self::Unreadable => Key::HotkeysUnreadable,
+            Self::ControlKey => Key::HotkeysControlKey,
+            Self::NeedsModifier if cfg!(target_os = "macos") => Key::HotkeysNeedsModifierMac,
+            Self::NeedsModifier => Key::HotkeysNeedsModifier,
+            Self::SystemKey => Key::HotkeysSystemKey,
+            Self::TextEditing => Key::HotkeysTextEditing,
+            Self::Taken(_) => Key::HotkeysTaken,
+            Self::Notifications => Key::HotkeyOpensNotifications,
+            Self::TakenByPreset(_) => Key::HotkeysTakenByPreset,
+        };
+        let said = Sentence::new(key).with_shortcut("keys", keys);
         match self {
-            Self::Unreadable => format!("{keys} cannot be kept as a shortcut. Try other keys."),
-            Self::ControlKey => format!(
-                "{keys} stays with the controls: Tab, Enter, Space, Escape, the arrows and the editing keys are not given to shortcuts."
-            ),
-            Self::NeedsModifier => {
-                if cfg!(target_os = "macos") {
-                    format!("{keys} would catch typing. Hold Cmd or Control with it, or use a function key.")
-                } else {
-                    format!("{keys} would catch typing. Hold Ctrl or Alt with it, or use a function key.")
-                }
-            }
-            Self::SystemKey => format!("{keys} belongs to the system. Use Ctrl or Alt instead."),
-            Self::TextEditing => {
-                format!("{keys} selects, copies, cuts or pastes in text fields. Try other keys.")
-            }
-            Self::Taken(action) => format!(
-                "{keys} is taken by \"{action}\". Choose other keys, or change that shortcut first."
-            ),
-            Self::Notifications => fill(Key::HotkeyOpensNotifications, language, &[("keys", keys)]),
-            Self::TakenByPreset(name) => format!(
-                "{keys} applies your delay preset \"{name}\". Choose other keys, or change it on the Instant Delay page first."
-            ),
+            Self::Taken(action) => said.with_said("action", *action),
+            Self::TakenByPreset(name) => said.with("name", name),
+            _ => said,
         }
     }
 }

@@ -12,7 +12,7 @@ use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{arrange, LibraryFilter, LibraryOrder};
 use openrecord_application::services::remux::stems::StemFailure;
 
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, service_words, text, Key, Language};
 
 /// Why the list is empty while the library has no lister.
 pub const UNAVAILABLE: Key = Key::LibraryUnavailable;
@@ -423,7 +423,7 @@ impl LibraryModel {
             Listing::NotRead => said(READING),
             Listing::Reading if self.rows.is_empty() => said(READING),
             Listing::Problem(Problem::Said(key)) => said(*key),
-            Listing::Problem(Problem::Port(reason)) => Some(reason.clone()),
+            Listing::Problem(Problem::Port(reason)) => Some(service_words(reason).into()),
             Listing::Read if self.entries.is_empty() => said(EMPTY),
             Listing::Read if self.rows.is_empty() => said(NO_MATCH),
             Listing::Reading | Listing::Read => None,
@@ -1124,8 +1124,8 @@ mod tests {
         assert!(!full.contains("Videos"));
         assert_eq!(
             french,
-            "2\u{a0}pistes exportées dans Show stems. Old ignorée\u{a0}: Open Record cannot \
-             decode FLAC tracks yet."
+            "2\u{a0}pistes exportées dans Show stems. Old ignorée\u{a0}: Open Record ne \
+             sait pas encore décoder les pistes FLAC."
         );
     }
 
