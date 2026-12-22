@@ -19,31 +19,316 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-**Pre-alpha.** One captured source can be recorded headless into a
-fragmented MP4 file at a constant frame rate, with software AV1 or,
-on Windows with an NVIDIA GPU, H.264 or HEVC through NVENC. Each
-fragment can be synced to stable storage and recorded in a checksummed
-recovery journal, and a recovery scanner finds, repairs and validates
-recordings left by a crash. A real-time audio engine (WASAPI on
-Windows) mixes routed tracks that are encoded to AAC and written next
-to an AV1 video track. An RTMP/RTMPS client publishes to several
-destinations with per-destination congestion control. The desktop app
-shows the Glass UI shell (Windows verified) with the Production
-workspace, the scenes rail and the settings pages, and draws the active
-scene's display, image and color sources in the PC preview, with
-Direct3D 11 on Windows (display capture on Windows only), where they
-can be selected, moved, resized and cropped. Its Record button records
-the primary display on Windows (not the scene) with the tracks of the
-audio routing in AAC, Desktop Audio by default; Go Live streams the
-primary display, video only, to every enabled destination. With an
-NVIDIA GPU both run on one capture and one encoder. The
-Production mixer shows a strip per input, bus and track, with meters,
-and edits each node's effect chain.
-At startup the app scans its recordings folder, reports recordings left
-by a crash, repairs them to a checked copy on request, and removes an
-original only after a confirmation that says when the copy is partial.
+**Pre-alpha.** The desktop app shows the Glass UI shell (Windows
+verified; Linux and macOS build and test on CI) with the Production
+workspace and the Settings pages. With an NVIDIA GPU, Record and Go Live
+compose the active scene, or the studio's PC Program, on the GPU and
+encode it with NVENC: displays, windows and their regions, images,
+colours, text, slideshows, video files, playlists and cameras, with
+filters, masks and transitions; without one, Record captures the primary
+display in software AV1. Recordings go to fragmented MP4, MKV, WebM, or
+MP4 and MOV finished at the stop, with the audio routing's tracks in AAC
+(FLAC or PCM in MKV), split by size or time, watched for free space and
+journalled for recovery. Go Live streams over RTMP and RTMPS with the
+routed sound to every enabled destination, each from its canvas with
+NVENC, sharing the recording's encoder when it can, and behind an
+Instant Delay of up to 20 minutes when one is set before going live. A
+real-time audio engine (WASAPI) mixes the routed tracks, with a mixer, a
+routing matrix, a patchbay, effects and monitoring. At startup the app
+scans its recordings folder and repairs recordings a crash left; it
+writes redacted crash logs and starts in safe mode after failed starts.
+Plugins the user allowed run as processes confined in a job object on
+Windows, and the chat drawer reads Twitch chat. Much of this is tested
+headless, with fakes, on WARP or on one machine, not with real devices,
+platforms or on screen: each entry says what, and `docs/owner-checks.md`
+lists the owner's checks.
 
 ## Entries
+
+### 2026-12-22 — Cross-section rounds 2 to 7, design round 4 and UI round 5
+
+These rounds ran on `v1/waves` (the same line as `main`) after the
+first cross-section round: round 4 of the design system, round 5 of the
+interface, and rounds 2 to 7 of the cross sections, six lanes or more
+each. Most of round 7 wired finished work into the app. This entry is
+pinned to `e2ac8ff9`; round 11 lanes were committing while it was
+written, and later commits are not described. Each bullet says what is
+built, whether the shipped app uses it, what is not verified and what
+waits for the owner. Test names and counts are as the lanes reported
+them, checked to exist in the tree but not re-run for this entry. No
+lane opened an app window or used a real camera, microphone, speaker,
+platform or NVENC session unless said; Direct3D 11 tests ran on WARP.
+Every claim of wiring below was checked against `apps/desktop/src` at
+the pin.
+
+#### Instant Delay (section 17)
+
+- **Go Live with a delay, in the app.** A delay saved on the Instant
+  Delay page delays every channel from the next Go Live: the program's
+  fan-out wakes a dormant store hook, the stream is kept in a ring file
+  in the chosen folder, every destination is fed from a cursor through
+  the delayed output timeline on a scheduler thread, Go Live checks the
+  free space before any connection and refuses in words that name no
+  path, the file is deleted at the end, and rings a crash left are
+  removed at start. Commits `566fd8ad`, `28c48348`, `b63faae0`,
+  `4d6617f9`, `1d6e4f33` (ADR-0236, ADR-0258). Tests: application
+  `live::delay`, `live::delay_tests`, `live/delay/pumps`; desktop
+  `instant_delay_tests` (nothing runs at start-up); streaming
+  `instant_delay_go_live` over loopback RTMP.
+  - Not verified: a real platform's ingest, NVENC, the ring's I/O under
+    a live stream on a loaded machine, the app on screen.
+  - Not wired: changing the delay while live, filler, the leak guard on
+    the app's lanes, per-destination delays, the stop choices.
+- **The ring file.** 1 MiB blocks with checksums and sequence numbers, a
+  RAM window, activation with a size estimate and free-space check
+  (`134d18a8`, `96560a14`; ADR-0223); written unbuffered by default on
+  Windows after the `delay_ring_io` benchmark (`b16b4e2d`, `841f774b`;
+  ADR-0242); the folder a preference (format 19) with a section on the
+  page (`8a23685c`, `4e16e779`). The lead ticked 17.3a and 17.3d
+  (`a09cfdaf`).
+- **Controller, protection, flashback, multistream and audio, not in the
+  app.** The controller and its state machine with a one-slot mailbox,
+  activation with filler, Instant Skip and catch-up, return to live and
+  the stop choices (`402ec5b8`; ADR-0230; 17.5a ticked by the lead,
+  `fc74e9ec`); the leak guard, the fallback order and the emergency
+  slate with silent AAC (`5fbe1ca3`, `cfb1f7e9`, `e6a2fa4e`; ADR-0224);
+  lanes fed by a cursor (`d1064925`, `1c46b236`; ADR-0231; 17.4c ticked,
+  `fc74e9ec`); Smart Flashback and Smart Skip chosen from the keyframe
+  index (`72cacfbd`; ADR-0244); a delay per destination and Competitive
+  Protection (`9afe7bb8`; ADR-0235); sources kept live past the delay
+  (`2f18387b`, `73d3c990`; ADR-0243); the replay buffer as a cursor of a
+  store of its own (`37b42938`).
+- **Faults and long sessions.** Application `delay_fault_injection` and
+  storage `delay_ring::tests::faults` cover every fault 17.6d lists
+  (`8b205958`, `e523e6e8`, `3320ca0f`, `9c28cd02`); storage
+  `delay_long_session` runs 2, 8 and 24 h at 20 minutes on a simulated
+  clock (`215491f1`); its real-time variant was not run.
+- **Interface.** The Settings page (`cb67d044`, `38c46c7d`,
+  `8dfc8e3e`; ADR-0225), the quick control and seven shortcuts
+  (`85d16cac`, `107bebb3`; ADR-0236), in the app; the guide
+  `docs/guide/instant-delay.md` (17.11d, ticked by the lead,
+  `bffc7ee6`).
+  - Owner: ADR-0089's open questions (17.1a).
+
+#### Plugins (section 12)
+
+- **In the app.** The host opens on the config folder at launch with no
+  process started; plugins the user turned on start on a thread of their
+  own, never on a safe start; Settings > Plugins lists them and turns
+  one on after the permission prompt and tells when one stops
+  (`5336d4f8`, `9efed92e`, `1d109d61`, `c8257aa1`, `a6114929`;
+  ADR-0256). Desktop `plugins_tests`.
+- **Packages, examples and confinement.** Signed package folders, a
+  trust store, a signed registry index, install, update, rollback and
+  uninstall in the host (`ec53054b`; ADR-0233); a Rust SDK session,
+  four example plugins and `docs/guide/plugin-sdk.md` (`8fdf6fc2`,
+  `45d58706`); plugin processes through a launcher port, on Windows in a
+  job object with the manifest's memory limit and processor share,
+  ended with Open Record and inheriting only their pipes (`782b6625`,
+  `1ab0f8ea`, `431a8b45`, `987e9bcc`; ADR-0269). Tests: platform
+  `plugin_launcher`, `plugin_launcher_handles`; plugins
+  `process_limits`.
+  - Not verified: a real installed plugin in the app; Linux and macOS
+    use an unconfined launcher. The page installs nothing.
+  - Owner: wasmtime, the registry's operator and keys, a single-file
+    package format.
+
+#### Reliability, security and performance (section 13)
+
+- **Crash logs, safe mode, consent and the exit, in the app.** Redacted
+  crash logs (the newest ten kept), safe mode after two unfinished
+  starts or with `--safe-mode` (no saved scenes, layout, routing or
+  plugins, said in a strip above every tab), an off-by-default telemetry
+  switch in Settings > Privacy that sends nothing, and an exit in four
+  phases within a budget (`951ad8c4`, `6a2e320e`, `d196e74c`,
+  `91f35763`, `3174faa3`, `1d90b372`; ADR-0219, ADR-0265). Desktop
+  `lifecycle` tests.
+  - Not verified: a real crash; the exit on real devices. A debug build
+    still prints a panic unredacted to standard error.
+- **Adaptive resource policy, in the app.** Off by default; turned on in
+  Settings > Advanced it lowers the preview, then the stream's bitrate
+  to a floor, never a shared recording without leave, and announces
+  each step (`0c8c4b1f`, `6b45d6f1`, `236390a6`, `1d391d19`, `d8b3ffe4`;
+  ADR-0220, ADR-0266). Desktop `adaptive_tests`.
+  - Not verified: a real load relieved by the steps.
+- **The Stats panel, in the app.** Render latency producers in the
+  program canvas and the preview, frames lost by stage, the running
+  encoder's latency, stream-only sessions and the audio engine's
+  underruns (`94b7f1c4`, `6e7c4e72`, `e2705d91`, `46d79928`,
+  `4e9521a7`, `dd07a8e2`; ADR-0240, ADR-0267). Desktop `stats_tests`.
+  - Not verified: on screen; canvases other than the program's are not
+    read.
+- **Security documents and checks.** `docs/security/threat-model.md`
+  and `privacy.md` (`5df6f391`, `769e69ce`, `8b000dfb`; the privacy box
+  was ticked earlier); malformed-input tests across the readers, each
+  limited in time (`docs/security/fuzzing.md`; fixed `610fec53`); a
+  secret scan, `cargo run -p xtask -- check-secrets` (`a5408373`).
+  - Not covered: coverage-guided fuzzing, SRT, the chat providers, the
+    Media Foundation readers.
+
+#### Accounts, multistream and chat (sections 9 and 10)
+
+- **Platform sign-in, in the app.** Settings > Accounts connects,
+  refreshes and disconnects an account per saved destination of a
+  platform set up in `oauth-providers.json` (`c0336fbb`, `6f6e5645`,
+  `9f463fc3`, `7f3c2e5c`; ADR-0253). Desktop `accounts_tests`, over
+  fakes and the real loopback listener. No platform is set up by
+  default.
+  - Owner: the platforms' registrations and a real sign-in.
+- **A pipeline per canvas.** Every enabled canvas gets a program
+  pipeline of its own, one capture shared, and each destination streams
+  its profile's canvas (`197b9ffd`, `05188568`; ADR-0276), in the app
+  with NVENC. Application `live::canvases` tests.
+  - Not verified: no test launches a canvas beside the program; two
+    hardware encoder sessions.
+- **Record while live.** The sharing check places a recording on the
+  stream's encoder or its own and the user is told which; a stalled
+  recording is cut off and the stream goes on; one channel stops and
+  starts alone (`716df301`, `131d469d`, `2e1eae54`, `1d137c09`,
+  `3255ddc9`, `6da915e0`; ADR-0234, ADR-0246, ADR-0262). Streaming
+  tests of `21745127` (Record and Go Live on one encoder over loopback
+  RTMP) and `46ebd916` (a stalled recording costs the stream no frame).
+- **Chat, in the app.** The chat drawer shows Chat Global and joins the
+  enabled Twitch destinations' chats, read only, when the user opens it;
+  title, filters, the destination selector and pinning (`ea8e87ab`,
+  `898118d6`, `501a183c`, `c13297b1`; ADR-0232, ADR-0255). Streaming
+  test `f6c7554b` over a loopback IRC server.
+  - Not verified: Twitch itself.
+- **Chat and alert widgets.** Both sources are saved with the scene,
+  drawn with the system fonts by the compositor and edited from the
+  item's menu; test alerts reach the views' alert service (`99f8c0e9`,
+  `b4cd7c61`, `4caefc2c`, `e27cd849`, `5f9ec28b`, `1cdcf54f`,
+  `77a7cb22`; ADR-0239). The program canvas can draw the chat widget
+  (`7c4a5ac5`).
+  - Not in the app: no canvas or preview of the app draws either widget,
+    and no provider produces alerts.
+
+#### Encoding, output and recording (sections 7 and 8)
+
+- **Encoder settings, in the app.** Each backend's controls, rav1e at a
+  constant bitrate, the settings in preferences format 23 and on
+  Settings > Output, and Record and Go Live opening NVENC or rav1e with
+  them (`a4b29333`, `8f1b8353`, `93e9ecd8`, `3d9073a9`, `3af35610`,
+  `c3dc3724`, `35717090`; ADR-0245, ADR-0263).
+  - Not verified: an NVENC encode with saved settings.
+- **Media Foundation H.264 and HEVC.** Hardware MFT first, then the
+  software encoders (`a0616daa`, `5baef68e`; ADR-0237). Not offered by
+  the app; no hardware MFT was opened.
+- **Recordings.** Classic MP4 and MOV written as fragmented MP4 and
+  finished in place at the stop, recovered when cut (`b2c23ec0`,
+  `058f2ee6`, `d30bd0e7`, `8c73174c`; ADR-0264), desktop test
+  `baf99422`; files stamped with their start time (`ffc9b824`,
+  `fa27f8fb`; ADR-0227); FLAC with LPC and a FLAC decoder in Rust, and
+  FLAC or PCM tracks in MKV recordings (`5ce09067`, `bea20b50`;
+  ADR-0226), recording test `b436af6f`; picture-exact playback checks
+  (`4844a866`).
+  - Not verified: a recording finished through the running app; the
+    Linux CI runner's ffmpeg.
+- **Free space beside a recording.** The replay save, remuxes, stem
+  exports and later split parts are watched, and a low-space stop is
+  told (`ba4c7d2c`, `5bb4db0c`, `23df7d98`, `53eaf992`; ADR-0261), in
+  the app.
+- **The library.** Listed through the `RecordingLibrary` port with
+  sorting and filters, and Delete to the Windows Recycle Bin, refused
+  when Windows would delete for good (`ec5b9fcc`, `8166e676`,
+  `eabbcff6`, `09211470`, `f96c0353`, `9f14b428`; ADR-0228, ADR-0241),
+  in the app. The lead ticked 2.6c.2b (`a09cfdaf`).
+  - Owner: a delete and restore through the Recycle Bin, and a volume
+    without one.
+- **The virtual camera** draws cameras and follows the studio Program
+  (`05db4612`, `7380e553`).
+
+#### Capture, scenes and audio (sections 4 to 6)
+
+- **Cameras and capture cards.** A Media Foundation capture session per
+  device and mode, shared by every view, in the previews, Record, Go Live
+  and the virtual camera (`49f0a7d3`, `27fa975f`, `8434852f`,
+  `bf8a6d0e`, `05db4612`; ADR-0271). Fakes only:
+  `mf_video_device_capture_live` is ignored and was not run.
+  - Owner: a webcam and a capture card.
+- **Sources in the app.** Video files and folder slideshows in the
+  preview, display regions and Reconnect in the preview and the program
+  canvases (`40fd8952`, `4e230153`, `1788cc9e`; desktop test of
+  `50c09ed9`),
+  image masks on the program canvas (`51dd9104`), scene captures opened
+  with consent and the display-affinity probe (`3d3eaf71`, `750580ba`),
+  Record and Go Live on duplication (`778b0960`), media playlists and
+  audio files (`8080fd56`, `9c499909`, `da73339a`, `8c5cdf1d`;
+  ADR-0274; audio test `bb94b932`).
+  - Not verified: nothing heard on a device or seen on screen; videos
+    play without their sound.
+- **Studio mode, in the app.** Preview edits kept off the Program until
+  a transition, studio mode kept in `studio.json`, `{scene}`, the
+  program's canvas and the virtual camera following the Program, and
+  fades and wipes in Record and Go Live with NVENC (`01523cc1`,
+  `54f819b8`, `38eaf448`, `8326cef0`, `42de89e3`, `d13beaed`,
+  `786ab73a`; ADR-0260, ADR-0273). Desktop `studio_wiring_tests`.
+  - Left: a Mobile Program view; the virtual camera and rav1e still cut.
+- **The transform editor** by number and several items arranged
+  together (`c41b3f51`, `db822ade`, `7374fdff`; ADR-0272); the source
+  inspector mounted (`af5815cd`).
+- **HDR.** Static metadata as data, a MaxCLL and MaxFALL meter and
+  full-range NV12 canvases bit-exact on WARP (`f7328f65`, `292d6638`,
+  `9d53d9a5`; ADR-0238). Not used by the app.
+- **Monitoring heard, in the app.** The Monitor bus plays on the
+  monitoring device chosen on Settings > Audio while an input is
+  monitored, behind a feedback guard on every plan (`a2524254`,
+  `20559193`, `78dec464`, `48e7c3e9`, `a4a65e0f`; ADR-0254). Application
+  `monitor_output`, `plan_guard`; desktop `sound_monitor_tests`. Never
+  run on a device.
+
+#### Platform and interface (sections 2, 3 and 11)
+
+- **In the app.** Windows toasts for background events with a switch
+  (preferences format 22), and shortcuts that work in the background
+  through global hotkeys (format 21) with hints that name the user's
+  keys (`fb082bda`, `c54cb486`, `99ab0487`, `09b3a218`, `a9d7b703`;
+  ADR-0247, ADR-0248); the settings backup on Settings > Advanced,
+  applied before any store opens (`bf546046`, `90a10b9a`; ADR-0159);
+  the language kept (format 20) and more views in French, every file
+  covered by the catalog check by default (`a263080c`, `e37dc896`,
+  `dd5a4cf8`; ADR-0207, ADR-0249); Settings search and missing-service
+  lines (`d114e742`, `3589f060`; ADR-0208); accessible names and roles
+  with headless screen-reader walks (`644bb2b3`, `17e10894`,
+  `5dbc6526`; ADR-0209); the preview canvases placed at the interface
+  scale (`b13a3090`).
+- **Built, not read by the app.** The window's placement across
+  restarts (`Shell::restored_window`, ADR-0206): the window opening does
+  not call it. The startup scan switch of the Recovery page (ADR-0249):
+  `apps/desktop/src/recovery.rs` always scans.
+  - Not verified: a toast, a global hotkey or a real screen reader.
+
+#### Documentation and benchmarks (sections 15 and 16)
+
+- A user guide, a developer guide (now moving to `docs/dev/`) and the
+  README checked against the app at the time (`328e50b9`, `1bff43b6`,
+  `3b3b897c`, `3d0133bc`); `docs/progress/release-review.md` sorts every
+  unchecked box (`92f4deac`, `b4427cc4`); audits of sections 4, 5 and 7
+  to 9 in `docs/progress/` (`7bfebdad`, `822cb699`, `dbd0a6e7`).
+- A benchmark harness with repeated trials and JSON results, PSNR and
+  SSIM checked against FFmpeg, and one run of the CPU scenarios on a
+  busy machine, not a baseline (`ef948d48`, `9ab68a07`, `c184509b`;
+  ADR-0221).
+- The ADR index lists every ADR file (`06f8421f`).
+
+#### Not done in these rounds
+
+- Ticked by the lead during these rounds: 2.6c.2b, 17.3a, 17.3d
+  (`a09cfdaf`), 17.4c, 17.5a (`fc74e9ec`) and 17.11d (`bffc7ee6`).
+  Every other lane left its box open.
+- Not used by the app at the pin: the Media Foundation encoders, the
+  Instant Delay controller and protection, per-destination delays,
+  Smart Flashback and Skip, kept-live audio, chat and alert widgets on
+  the canvases, alerts from providers, HDR, the restored window
+  placement, the startup scan switch, the projector, keep-awake and
+  system permission adapters.
+- Proposed ADRs that wait for the owner, besides the earlier ones:
+  0206 to 0209, 0219 to 0221, 0223 to 0228, 0230 to 0249, 0253 to 0256,
+  0258, 0260 to 0267, 0269, 0271 to 0274 and 0276. Numbers from 0202
+  with no ADR file: 0202, 0203, 0205, 0210, 0211, 0217, 0218, 0222,
+  0229, 0250 to 0252, 0257, 0259, 0268, 0270, 0275 and 0277.
+- No full gate was run for this entry; the CI state is in
+  `docs/progress/release-review.md`.
 
 ### 2026-12-22 — Rounds 5 and 6 of the workflows and the first cross-section round
 
