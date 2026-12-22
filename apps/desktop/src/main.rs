@@ -213,7 +213,8 @@ fn main() {
     recording::hand_encoders(Arc::clone(&services.destination_service));
     let services = with_persistent_preferences(services);
     let services = lifecycle::with_saved_state(services, run.mode());
-    let (services, _studio) = studio_wiring::with_kept_studio(with_program_preview(services));
+    let (services, studio) = studio_wiring::with_kept_studio(with_program_preview(services));
+    run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
     // One clock for the audio engine and the recordings: the engine's
     // blocks and the captured frames share one timeline (ADR-0007,
@@ -301,7 +302,8 @@ fn main() {
     );
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
-    let (mut services, _plugins) = plugins::at_launch(with_system_ports(services), run.mode());
+    let (mut services, plugins) = plugins::at_launch(with_system_ports(services), run.mode());
+    run.stop_at_exit("plugins", plugins);
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();

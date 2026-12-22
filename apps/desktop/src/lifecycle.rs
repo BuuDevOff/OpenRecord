@@ -18,7 +18,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use openrecord_application::ports::live::GoLive;
@@ -104,6 +104,7 @@ pub struct Run {
     guard: Arc<StartGuard>,
     consent: Arc<dyn TelemetryConsentStore>,
     crash_logs: bool,
+    held: Mutex<Vec<Held>>,
 }
 
 impl std::fmt::Debug for Run {
@@ -141,6 +142,7 @@ impl Run {
             guard,
             consent,
             crash_logs,
+            held: Mutex::new(Vec::new()),
         }
     }
 
@@ -272,6 +274,26 @@ impl ReleasedAtExit for AppAudio {
     }
 }
 
+/// Something held until the exit, then dropped as a step of its own:
+/// what its `Drop` does (stop plugins, write a file) is then within the
+/// exit's budget and in its report.
+pub struct Held {
+    phase: ShutdownPhase,
+    name: &'static str,
+    release: Box<dyn FnOnce() + Send>,
+}
+
+impl Held {
+    /// `guard`, dropped in `phase` as the step `name`.
+    pub fn new(phase: ShutdownPhase, name: &'static str, guard: impl Send + 'static) -> Self {
+        Self {
+            phase,
+            name,
+            release: Box::new(move || drop(guard)),
+        }
+    }
+}
+
 /// What the exit stops, finishes, flushes and releases.
 pub struct ExitParts {
     /// The Go Live control.
@@ -286,6 +308,9 @@ pub struct ExitParts {
     pub scenes: Option<Arc<SceneService>>,
     /// The audio engine.
     pub audio: Arc<dyn ReleasedAtExit>,
+    /// What else is dropped at exit, each after the steps above of its
+    /// phase, in the order it was given.
+    pub held: Vec<Held>,
 }
 
 /// The exit of `parts` within `budget`, each step waited for `limit` at
@@ -298,8 +323,9 @@ pub struct ExitParts {
 /// 4. release the devices: the audio engine stops, after the recording
 ///    that reads it.
 ///
-/// A step that hangs is left behind once its limit is up; the next steps
-/// still run.
+/// The [`Held`] guards are dropped in their phases, after the steps
+/// above. A step that hangs is left behind once its limit is up; the
+/// next steps still run.
 #[must_use]
 pub fn graceful_exit(parts: ExitParts, budget: Duration, limit: Duration) -> GracefulShutdown {
     let ExitParts {
@@ -309,6 +335,7 @@ pub fn graceful_exit(parts: ExitParts, budget: Duration, limit: Duration) -> Gra
         recorder,
         scenes,
         audio,
+        held,
     } = parts;
     let mut exit = GracefulShutdown::new(budget)
         .step(ShutdownPhase::StopOutputs, "live", limit, move |wait| {
@@ -337,7 +364,7 @@ pub fn graceful_exit(parts: ExitParts, budget: Duration, limit: Duration) -> Gra
             Ok(())
         });
     }
-    exit.step(
+    exit = exit.step(
         ShutdownPhase::ReleaseDevices,
         "audio engine",
         limit,
@@ -345,10 +372,42 @@ pub fn graceful_exit(parts: ExitParts, budget: Duration, limit: Duration) -> Gra
             audio.release_at_exit();
             Ok(())
         },
-    )
+    );
+    // Sorted into their phases by the shutdown, after the steps above.
+    for Held {
+        phase,
+        name,
+        release,
+    } in held
+    {
+        exit = exit.step(phase, name, limit, move |_| {
+            release();
+            Ok(())
+        });
+    }
+    exit
 }
 
 impl Run {
+    /// Hold `guard`, such as the running plugins, until the exit, and
+    /// drop it there with the outputs.
+    pub fn stop_at_exit(&self, name: &'static str, guard: impl Send + 'static) {
+        self.hold(Held::new(ShutdownPhase::StopOutputs, name, guard));
+    }
+
+    /// Hold `guard`, such as a state written once more when dropped, until
+    /// the exit, and drop it there with the journals.
+    pub fn flush_at_exit(&self, name: &'static str, guard: impl Send + 'static) {
+        self.hold(Held::new(ShutdownPhase::FlushJournals, name, guard));
+    }
+
+    fn hold(&self, held: Held) {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(held);
+    }
+
     /// The run ends: settle it, then run [`graceful_exit`] of the parts
     /// within [`EXIT_BUDGET`], each step waited for [`crate::EXIT_WAIT`]
     /// at most.
@@ -369,6 +428,7 @@ impl Run {
             recorder,
             scenes,
             audio,
+            held: std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner)),
         };
         let report = graceful_exit(parts, EXIT_BUDGET, crate::EXIT_WAIT).run();
         if !report.is_clean() {

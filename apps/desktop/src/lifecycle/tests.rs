@@ -313,6 +313,15 @@ impl Recorder for Recording {
 
 struct Audio(Log);
 
+/// A guard that says when it is dropped.
+struct Dropped(Log, &'static str);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push(self.1);
+    }
+}
+
 impl ReleasedAtExit for Audio {
     fn release_at_exit(&self) {
         self.0.lock().unwrap().push("audio");
@@ -335,9 +344,22 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
         recorder: Arc::new(Recording(Arc::clone(&log))),
         scenes: Some(scenes),
         audio: Arc::new(Audio(Arc::clone(&log))),
+        held: vec![
+            Held::new(
+                ShutdownPhase::FlushJournals,
+                "studio mode",
+                Dropped(Arc::clone(&log), "studio"),
+            ),
+            Held::new(
+                ShutdownPhase::StopOutputs,
+                "plugins",
+                Dropped(Arc::clone(&log), "plugins"),
+            ),
+        ],
     };
-    // Each step gets a second; the stream never answers.
-    let report = graceful_exit(parts, Duration::from_secs(120), Duration::from_secs(1)).run();
+    // Each step gets five seconds, room for a loaded machine to start its
+    // thread; the stream never answers, so the test lasts that long.
+    let report = graceful_exit(parts, Duration::from_secs(120), Duration::from_secs(5)).run();
     let steps: Vec<(&str, ShutdownPhase)> = report
         .steps
         .iter()
@@ -349,8 +371,10 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
             ("live", ShutdownPhase::StopOutputs),
             ("remux", ShutdownPhase::StopOutputs),
             ("virtual camera", ShutdownPhase::StopOutputs),
+            ("plugins", ShutdownPhase::StopOutputs),
             ("recording", ShutdownPhase::FinishFiles),
             ("scenes", ShutdownPhase::FlushJournals),
+            ("studio mode", ShutdownPhase::FlushJournals),
             ("audio engine", ShutdownPhase::ReleaseDevices),
         ]
     );
@@ -358,8 +382,10 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
     for name in [
         "remux",
         "virtual camera",
+        "plugins",
         "recording",
         "scenes",
+        "studio mode",
         "audio engine",
     ] {
         assert_eq!(report.outcome(name), Some(&StepOutcome::Done), "{name}");
@@ -368,7 +394,15 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
     // The recording stops before the engine it reads is released.
     assert_eq!(
         *log.lock().unwrap(),
-        ["live", "remux", "camera", "recording", "audio"]
+        [
+            "live",
+            "remux",
+            "camera",
+            "plugins",
+            "recording",
+            "studio",
+            "audio"
+        ]
     );
     drop(release);
 }
@@ -391,6 +425,7 @@ fn a_remux_that_does_not_end_in_time_is_reported() {
         recorder: Arc::new(Recording(Arc::clone(&log))),
         scenes: None,
         audio: Arc::new(Audio(Arc::clone(&log))),
+        held: Vec::new(),
     };
     let report = graceful_exit(parts, Duration::from_secs(120), Duration::from_secs(30)).run();
     assert!(matches!(
