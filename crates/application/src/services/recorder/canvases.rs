@@ -87,7 +87,8 @@ impl LaunchedRecording for Several {
 
     /// Stop every file at once, so that none goes on recording while
     /// another drains and closes: each beside the first's on a thread of
-    /// its own. The first canvas's file is the one reported, with
+    /// its own. The first canvas's file is the one reported, or the next
+    /// that holds something when it holds nothing, with
     /// the bytes and dropped frames of all of them; it is complete when
     /// every file is. A file that did not stop cleanly is kept and
     /// counted incomplete; only the first's failure fails the stop.
@@ -123,12 +124,16 @@ impl LaunchedRecording for Several {
         let mut bytes = 0;
         let mut dropped = 0;
         let mut complete = true;
+        let mut written = None;
         for stopped in others {
             match stopped {
                 Ok(file) => {
                     bytes += file.bytes;
                     dropped += file.dropped;
                     complete &= file.complete;
+                    if file.bytes > 0 && written.is_none() {
+                        written = Some((file.path, file.recorded, file.frames));
+                    }
                 }
                 Err(reason) => {
                     warn!(%reason, "a canvas's file did not stop cleanly");
@@ -137,6 +142,12 @@ impl LaunchedRecording for Several {
             }
         }
         let mut file = first?;
+        if file.bytes == 0 && file.frames == 0 {
+            // The first canvas stopped before its first picture.
+            if let Some(written) = written {
+                (file.path, file.recorded, file.frames) = written;
+            }
+        }
         file.bytes += bytes;
         file.dropped += dropped;
         file.complete &= complete;

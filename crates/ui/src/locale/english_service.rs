@@ -386,6 +386,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The recording ended with an error; the file was kept.",
     ),
     (
+        Key::ServiceNothingWasRecordedStopped,
+        "Nothing was recorded: stopped before the first picture.",
+    ),
+    (
         Key::ServiceEveryNameIsTakenTryAgain,
         "Every name is taken; try again.",
     ),

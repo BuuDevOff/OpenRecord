@@ -99,7 +99,8 @@ pub trait VideoSide: Send + Sync {
     fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError>;
 }
 
-/// Files a launch created, removed again unless the launch succeeds.
+/// Files a launch created, removed again unless the launch succeeds and
+/// its recording holds something.
 #[derive(Debug, Default)]
 pub(super) struct Created(Vec<PathBuf>);
 
@@ -114,10 +115,27 @@ impl Drop for Created {
     fn drop(&mut self) {
         for path in &self.0 {
             if let Err(error) = fs::remove_file(path) {
-                warn!(%error, "a file of a failed launch could not be removed");
+                warn!(%error, "a file with nothing recorded could not be removed");
             }
         }
     }
+}
+
+/// `file` as its recording left it, `on_disk` bytes long. One stopped
+/// before its first picture holds nothing, not even a header: the empty
+/// file and its journal are removed, and it is not a complete recording.
+pub(super) fn without_an_empty_file(mut file: RecordedFile, on_disk: Option<u64>) -> RecordedFile {
+    if on_disk != Some(0) || file.bytes > 0 || file.frames > 0 {
+        return file;
+    }
+    info!("nothing was recorded: the empty file is removed");
+    // Removed as those of a failed launch are.
+    drop(Created(vec![
+        file.path.clone(),
+        journal_path_for(&file.path),
+    ]));
+    file.complete = false;
+    file
 }
 
 /// Create a fragmented MP4 recording and its journal next to it, as
@@ -594,7 +612,10 @@ impl LaunchedRecording for LiveRecording {
             let _ = reports.send(audio.clone());
         }
         let on_disk = fs::metadata(&path).ok().map(|metadata| metadata.len());
-        Ok(recorded_file(path, &report, on_disk))
+        Ok(without_an_empty_file(
+            recorded_file(path, &report, on_disk),
+            on_disk,
+        ))
     }
 }
 

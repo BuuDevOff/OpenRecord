@@ -84,6 +84,7 @@ struct Run {
     /// Whether pausing it fails.
     refuses_pause: bool,
     ended: Arc<Mutex<Option<String>>>,
+    /// Zero for one stopped before its first picture.
     bytes: u64,
 }
 
@@ -129,9 +130,9 @@ impl LaunchedRecording for Run {
             path: self.path,
             recorded: Duration::from_secs(2),
             bytes: self.bytes,
-            frames: 60,
+            frames: if self.bytes == 0 { 0 } else { 60 },
             dropped: 1,
-            complete: true,
+            complete: self.bytes > 0,
         })
     }
 }
@@ -146,6 +147,8 @@ struct Launcher {
     taken: Vec<PathBuf>,
     /// The file whose pause fails.
     refuses_pause: Option<&'static str>,
+    /// Whether the PC file stops before its first picture.
+    pc_empty: bool,
     /// Why the Mobile file's recording ended on its own, once set.
     mobile_ended: Arc<Mutex<Option<String>>>,
 }
@@ -158,6 +161,7 @@ impl Launcher {
             selects,
             taken: Vec::new(),
             refuses_pause: None,
+            pc_empty: false,
             mobile_ended: Arc::default(),
         };
         (launcher, log)
@@ -179,7 +183,11 @@ impl Launcher {
             } else {
                 Arc::default()
             },
-            bytes: if mobile { 400 } else { 1000 },
+            bytes: match (mobile, self.pc_empty) {
+                (true, _) => 400,
+                (false, true) => 0,
+                (false, false) => 1000,
+            },
         })
     }
 }
@@ -291,6 +299,20 @@ fn both_canvases_make_two_files_named_by_canvas_from_one_start() {
     assert_eq!(file.dropped, 2);
     assert!(file.complete);
     assert_eq!(log.lock().unwrap().stopped.len(), 2);
+}
+
+/// The PC canvas may still wait for a source when the Mobile one has
+/// recorded: the file reported is the one that holds something.
+#[test]
+fn a_canvas_stopped_before_its_first_picture_leaves_the_other_file_to_show() {
+    let (mut launcher, _) = Launcher::new(true);
+    launcher.pc_empty = true;
+    let recorder = service(launcher, Folder::of(RecordedCanvases::Both));
+    recorder.start().unwrap();
+    let file = recorder.stop().unwrap();
+    let mobile = named("Open Record 2026-12-13 14-05-09 Mobile.mp4");
+    assert_eq!((file.path, file.bytes, file.frames), (mobile, 400, 60));
+    assert!(!file.complete);
 }
 
 #[test]

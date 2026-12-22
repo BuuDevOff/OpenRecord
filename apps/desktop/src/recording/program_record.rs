@@ -52,7 +52,7 @@ use openrecord_application::services::recording::{PartFiles, RecordingOutput};
 use openrecord_domain::recording::RecordingState;
 use tracing::{info, warn};
 
-use super::launch::{create_output, create_output_in, name_taken, Created};
+use super::launch::{create_output, create_output_in, name_taken, without_an_empty_file, Created};
 use super::plan::{
     check_codecs, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
@@ -511,7 +511,10 @@ impl LaunchedRecording for ProgramRecording {
             "recording on the program counts"
         );
         let on_disk = fs::metadata(&self.path).ok().map(|metadata| metadata.len());
-        Ok(recorded_file(self.path, &report, on_disk))
+        Ok(without_an_empty_file(
+            recorded_file(self.path, &report, on_disk),
+            on_disk,
+        ))
     }
 }
 

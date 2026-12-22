@@ -57,6 +57,10 @@ const EXTENSION: &str = RecordingContainer::FragmentedMp4.extension();
 /// What the status says after a recording that did not finish cleanly.
 pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
 
+/// What the status says after a recording stopped before its first picture:
+/// there is no file.
+pub const NOTHING_RECORDED: &str = "Nothing was recorded: stopped before the first picture.";
+
 /// Name of the thread that stops a recording that ended on its own.
 pub const END_THREAD: &str = "openrecord-recording-end";
 
@@ -425,8 +429,9 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 /// Move `state` from `Stopping` to `Ready` after `stopped`: the file is
-/// the last one, and the problem is why it ended on its own (`ended`),
-/// or that it is incomplete, or why it did not stop.
+/// the last one unless nothing was written, and the problem is why it
+/// ended on its own (`ended`), or that nothing was recorded or that it is
+/// incomplete, or why it did not stop.
 fn settle(
     state: &Mutex<State>,
     stopped: Result<RecordedFile, String>,
@@ -444,9 +449,15 @@ fn settle(
                 ended_on_its_own = ended.is_some(),
                 "recording stopped"
             );
+            let empty = file.bytes == 0 && file.frames == 0;
+            let problem = match (empty, file.complete) {
+                (true, _) => Some(NOTHING_RECORDED),
+                (false, false) => Some(INCOMPLETE),
+                (false, true) => None,
+            };
             *state = State::Idle {
-                problem: ended.or_else(|| (!file.complete).then(|| INCOMPLETE.to_owned())),
-                last: Some(file.clone()),
+                problem: ended.or_else(|| problem.map(str::to_owned)),
+                last: (!empty).then(|| file.clone()),
             };
             Ok(file)
         }
@@ -932,6 +943,55 @@ mod tests {
                 setup: "Primary display".into(),
                 last: Some(file),
                 problem: Some(INCOMPLETE.into()),
+            }
+        );
+    }
+
+    /// A launcher that says what it is given, and whose recordings stop
+    /// before their first picture.
+    struct Changing(Mutex<&'static str>);
+
+    impl RecordingLauncher for Changing {
+        fn setup(&self) -> Result<String, String> {
+            Ok((*self.0.lock().unwrap()).to_owned())
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            Ok(Box::new(Empty(path.to_owned())))
+        }
+    }
+
+    struct Empty(PathBuf);
+
+    impl LaunchedRecording for Empty {
+        fn recorded(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            Ok(RecordedFile {
+                path: self.0,
+                recorded: Duration::ZERO,
+                bytes: 0,
+                frames: 0,
+                dropped: 0,
+                complete: false,
+            })
+        }
+    }
+
+    #[test]
+    fn a_recording_stopped_before_its_first_picture_is_not_a_saved_file() {
+        let recorder =
+            RecorderService::new(Arc::new(Changing(Mutex::new("Primary display"))), folder());
+        recorder.start().unwrap();
+        assert!(!recorder.stop().unwrap().complete);
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: None,
+                problem: Some(NOTHING_RECORDED.into()),
             }
         );
     }

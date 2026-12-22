@@ -798,6 +798,7 @@ mod tests {
         NameTaken,
         StopFails,
         Incomplete,
+        Empty,
     }
 
     struct FakeLauncher(Outcome);
@@ -830,7 +831,7 @@ mod tests {
             Ok(RecordedFile {
                 path: PathBuf::from("clip.mp4"),
                 recorded: Duration::ZERO,
-                bytes: 0,
+                bytes: u64::from(matches!(self.0, Outcome::Incomplete)),
                 frames: 0,
                 dropped: 0,
                 complete: false,
@@ -900,9 +901,10 @@ mod tests {
         shown.push(problem(Outcome::NameTaken, folder()));
         shown.push(problem(Outcome::StopFails, folder()));
         shown.push(problem(Outcome::Incomplete, folder()));
+        shown.push(problem(Outcome::Empty, folder()));
         assert_eq!(
             shown.len(),
-            LAUNCH_FAILURES.len() + folder_problems.len() + 3
+            LAUNCH_FAILURES.len() + folder_problems.len() + 4
         );
         for text in &shown {
             assert!(

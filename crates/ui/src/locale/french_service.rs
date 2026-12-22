@@ -283,6 +283,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’enregistrement s’est terminé sur une panne\u{a0}; le fichier a été gardé.",
     ),
     (
+        Key::ServiceNothingWasRecordedStopped,
+        "Rien n’a été enregistré\u{a0}: arrêté avant la première image.",
+    ),
+    (
         Key::ServiceEveryNameIsTakenTryAgain,
         "Tous les noms sont pris\u{a0}; réessayez.",
     ),

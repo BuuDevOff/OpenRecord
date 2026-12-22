@@ -116,17 +116,19 @@ fn descriptor() -> VideoCaptureSourceDescriptor {
 /// Delivers a frame each time the clock reaches its slot at 30 fps, and
 /// ends after `frames` frames when set, as a capture whose source went
 /// away. Like a display capture, it drops a frame the pipeline has no
-/// room for.
+/// room for. One still `opening` delivers nothing until it is stopped.
 #[derive(Debug)]
 struct PacedSource {
     clock: Arc<dyn MediaClock>,
     frames: Option<i64>,
+    opening: bool,
 }
 
 #[derive(Debug)]
 struct PacedSession {
     clock: Arc<dyn MediaClock>,
     frames: Option<i64>,
+    opening: bool,
     descriptor: VideoCaptureSourceDescriptor,
     sender: Option<Sender<CapturedVideoFrame>>,
     stop: Arc<AtomicBool>,
@@ -142,7 +144,11 @@ impl VideoCaptureSession for PacedSession {
         let clock = Arc::clone(&self.clock);
         let stop = Arc::clone(&self.stop);
         let last = self.frames.unwrap_or(i64::MAX);
+        let opening = self.opening;
         self.producer = Some(std::thread::spawn(move || {
+            while opening && !stop.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let start = clock.now().as_nanos().unwrap();
             let (mut sent, mut dropped) = (0, 0);
             for index in 0..last {
@@ -228,6 +234,7 @@ impl VideoCapturePort for PacedSource {
             session: Box::new(PacedSession {
                 clock: Arc::clone(&self.clock),
                 frames: self.frames,
+                opening: self.opening,
                 descriptor: source.clone(),
                 sender: Some(frames_tx),
                 stop: Arc::new(AtomicBool::new(false)),
@@ -258,6 +265,8 @@ struct TestProgram {
     app: Option<super::windows::WindowsProgram>,
     /// Frames before the capture ends; `None`: it never does.
     frames: Option<i64>,
+    /// Whether its source is still opening: no frame comes.
+    opening: bool,
     launches: AtomicUsize,
 }
 
@@ -270,6 +279,7 @@ impl TestProgram {
             audio: Vec::new(),
             app: None,
             frames: None,
+            opening: false,
             launches: AtomicUsize::new(0),
         }
     }
@@ -321,6 +331,7 @@ impl ProgramLauncher for TestProgram {
         let capture = PacedSource {
             clock: Arc::clone(&self.clock),
             frames: self.frames,
+            opening: self.opening,
         };
         futures::executor::block_on(ProgramPipeline::start(
             plan,
@@ -801,6 +812,29 @@ fn without_a_program_that_records_the_own_launcher_gets_the_container() {
         RecordingContainer::ALL.to_vec()
     );
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+}
+
+/// A source may still be opening when the user stops.
+#[test]
+fn a_recording_stopped_before_its_first_picture_leaves_no_file() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        opening: true,
+        ..TestProgram::new(&clock)
+    });
+    for container in RecordingContainer::ALL {
+        let scratch = Scratch::new(&format!("empty-{container:?}"));
+        let path = scratch.0.join(format!("clip.{}", container.extension()));
+        let run = rig
+            .recorder
+            .launch_in(&path, container)
+            .expect("the recording starts on the program");
+        assert!(path.is_file(), "{container}");
+        let file = run.stop().expect("the recording stops");
+        assert_eq!((file.bytes, file.frames), (0, 0), "{container}");
+        assert!(!file.complete, "{container}: {file:?}");
+        assert_eq!(scratch.files(), Vec::<String>::new(), "{container}");
+    }
 }
 
 #[test]

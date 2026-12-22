@@ -509,6 +509,7 @@ keys! {
     ServiceTheFileAlreadyExists = "service.the_file_already_exists",
     ServiceThisRecordingCannotBePaused = "service.this_recording_cannot_be_paused",
     ServiceTheRecordingEndedWithAnError = "service.the_recording_ended_with_an_error",
+    ServiceNothingWasRecordedStopped = "service.nothing_was_recorded_stopped",
     ServiceEveryNameIsTakenTryAgain = "service.every_name_is_taken_try_again",
     ServiceTheCanvasIsNotRecorded = "service.the_canvas_is_not_recorded",
     ServiceCouldNotStartRecording = "service.could_not_start_recording",
