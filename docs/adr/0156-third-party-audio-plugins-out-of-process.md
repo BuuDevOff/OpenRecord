@@ -21,6 +21,8 @@
   (`plan_latency_compensation`, `LatencyPlan::align`), tests in
   `crates/application/src/services/audio_plan/latency/tests.rs`.
 - **Supersedes / superseded by:** none.
+- **Amended by:** ADR-0200 (the engine runs the planned delays as delay
+  lines; the tap timestamps are not moved back yet).
 
 ## Context
 
@@ -219,7 +221,7 @@ needs no binding crate.
 - Not verified: any licence statement (to be checked by the owner);
   anything with a real plugin, the bridge, the shared memory path or the
   scanner, none of which exists; the engine does not run the planned
-  delays yet.
+  delays yet (it does since ADR-0200).
 
 ## Compliance and licence notes
 

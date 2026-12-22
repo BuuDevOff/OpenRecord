@@ -54,9 +54,9 @@ Every item ends in one of four verdicts:
 | 6.1s six-track MP4 with ffprobe | Done in code | the CI run id was not checked again here |
 | 6.1t DaVinci Resolve, Premiere Pro, VLC | Owner or hardware | the owner opens the files in those applications |
 | 6.1u robustness tests | Owner or hardware | real devices |
-| 6.1v benchmarks 1 to 16 tracks | Owner or hardware | real devices, an idle machine; the planned latency compensation is computed, not run |
+| 6.1v benchmarks 1 to 16 tracks | Owner or hardware | real devices, an idle machine; the tables re-run now that the engine runs the latency compensation (ADR-0200) |
 | 6.1w documentation | Done in code | |
-| 6.1x real-time routing graph engine | Lacks code | the node kinds of the specification not modelled yet; latency compensation delays computed but not run by the engine |
+| 6.1x real-time routing graph engine | Lacks code (small), then hardware | since ADR-0200 the engine runs splitter, merger, sidechain and conditional nodes and the latency compensation delays; left: those kinds in the routing document, its storage and the editor, `set_condition` called when a recording or a stream starts, tap timestamps moved back by the common latency; then a listening check |
 | 6.1y node editor | Lacks code (small), then an owner look | a look on screen; link tap (pre/post) and alignment controls; colour names in English only |
 | 6.1z Simple and Advanced modes | Owner decision | the rest of the specification (section 6 onwards) |
 | 6.2a WASAPI enumeration and loopback | Done in code | |
@@ -302,9 +302,10 @@ Every item ends in one of four verdicts:
   path, CPU, memory and encoding, 44d3799), `bench_track_paths`,
   `bench_track_encoding` (ignored benchmarks, not re-run here).
 - Left (hardware): real devices and an idle machine (the document says
-  the machine was loaded). The latency compensation columns are
-  computed by the planner, not measured: the engine does not run those
-  delays yet (see 6.1x).
+  the machine was loaded). The latency compensation columns were
+  computed by the planner when the tables were made; the engine runs
+  those delays since ADR-0200 (see 6.1x), and the tables were not run
+  again since.
 
 ### 6.1w Documentation
 
@@ -318,15 +319,31 @@ Every item ends in one of four verdicts:
   `graph_fade_no_alloc`; `graph_validation` (7 tests, among them
   `a_refused_graph_leaves_the_running_one_playing_sample_for_sample`);
   `graph_crossfade`.
-- Gaps (code):
-  - Node kinds of the specification's section 3 not modelled: the
-    processors are `Gain`, `Balance` and `ChannelMap`
-    (`ProcessorKind`), with effects as chains on any node; there are no
-    splitter, merger, sidechain or conditional routing nodes, no network
-    or capture-card input kind, and no physical, headphone or virtual
-    output node.
-  - The latency compensation planner (`audio_plan/latency.rs`, 6b5ab40,
-    11 tests) computes the delays; the engine does not run them yet.
+- Closed in round 6 (ADR-0200): the engine port's `NodeKind` has
+  `Splitter` and `Merger` (channel splitter and merger, explicit maps
+  on disjoint channels), `Sidechain { target }` (keys the compressors
+  of the target's chain), `Conditional { condition, pass_when }` (a gate
+  that follows `Recording` or `Live` through
+  `AudioEnginePort::set_condition`, without a new graph), and
+  `NetworkInput`, `PhysicalOutput`, `VirtualOutput`, refused by
+  validation as "not available yet". The engine plans the latency
+  compensation before every graph it compiles and runs it as delay
+  lines on connections and on the outputs (tracks and destination
+  mixes that feed nothing, padded to the slowest), kept across graph
+  swaps without a copy. Tests: `node_kinds_latency` (8: a bus summing a
+  limited and a dry copy lands 240 samples late and one sample off
+  already shows; a padded track bit for bit; a ring kept across a new
+  graph; merger and splitter bit for bit; a sidechain ducking by about
+  5.7 dB; a conditional gate ramped over one block with no swap; the
+  refused kinds), `node_kinds_no_alloc` (1), `node_kinds` unit tests in
+  the port (10), two compiled-graph check tests;
+  `bench_track_paths::every_path_lands_where_its_chains_put_it` now
+  checks the compensated landing places.
+- Gaps (code): the new kinds are not in the routing document
+  (`ProcessorKind`), its storage or the editor, so a user cannot place
+  one; nothing in the app calls `set_condition`; the tap timestamps are
+  not moved back by the outputs' common latency (ADR-0200,
+  Consequences); a gate keyed by a sidechain; no capture-card input kind.
 - Left (hardware): a listening check on real devices.
 
 ### 6.1y Native GPUI node editor
@@ -483,8 +500,10 @@ Items that also wait for a look are listed here only.
 - 6.1i, 6.5, 6.6, 6.10b: a playback stream for the Monitor bus.
 - 6.1i, 6.6': a transport that sends a second audio track (VOD).
 - 6.1i: an editor showing a Monitor bus that feeds an output.
-- 6.1x: the other node kinds of the specification; the engine running
-  the planned latency compensation delays. Then a listening check.
+- 6.1x: the new node kinds in the routing document, its storage and
+  the editor; `set_condition` called by the recording and Go Live
+  paths; tap timestamps moved back by the common latency. Then a
+  listening check.
 - 6.1y: link tap and alignment controls; localized colour names. Then a
   look in the app's window.
 - 6.2c: process loopback activated, the build check called,

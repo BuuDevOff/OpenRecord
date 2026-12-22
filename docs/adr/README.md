@@ -151,6 +151,7 @@ supersede an earlier one; we never edit history.
 | [0195](0195-fades-and-wipes-in-the-program-preview.md) | Fades and wipes in the program preview | proposed |
 | [0196](0196-display-regions-and-the-display-picker.md) | Display regions and the display picker | proposed |
 | [0198](0198-cheaper-cpu-source-filters-and-kept-filtered-copies.md) | Cheaper CPU source filters, and filtered copies kept between preview frames | proposed |
+| [0200](0200-routing-node-kinds-and-latency-compensation-in-the-engine.md) | Routing node kinds, and latency compensation run by the engine | proposed |
 | [0201](0201-wasapi-device-periods-and-process-loopback.md) | WASAPI device periods and process loopback streams | proposed |
 
 ## Writing a new ADR
