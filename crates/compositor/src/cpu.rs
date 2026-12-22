@@ -1,42 +1,68 @@
 //! CPU frame converter: the compositor's bounded fallback (ADR-0011).
 //!
 //! Scales a BGRA or RGBA frame to fit the canvas with an area-average
-//! (box) filter, centers it on black, and converts it to limited-range
-//! Y'CbCr 4:2:0 (I420 or NV12) with BT.709 or BT.601 coefficients. Source
-//! values are treated as gamma-encoded R'G'B', as video pipelines do.
+//! (box) filter, centers it on black, and converts it to limited- or
+//! full-range Y'CbCr 4:2:0 (I420 or NV12) with BT.709 or BT.601
+//! coefficients (full range: ADR-0238). Source values are treated as
+//! gamma-encoded R'G'B', as video pipelines do.
 
 use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use openrecord_media_core::{ColorRange, MatrixCoefficients, PixelFormat, VideoFrame};
 
-/// Integer R'G'B' to limited-range Y'CbCr coefficients, scaled by 65536.
-/// Each chroma row sums to zero so that grays stay neutral. The GPU
-/// compositor runs the same arithmetic with these values.
+/// Integer R'G'B' to Y'CbCr coefficients, scaled by 65536, and the code
+/// of black luma: 16 in limited range, 0 in full range (chroma is centred
+/// on 128 in both). Each chroma row sums to zero so that grays stay
+/// neutral; in full range each luma row sums to 65536 so that white is
+/// 255. The GPU compositor runs the same arithmetic with these values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Coefficients {
     pub(crate) y: [i32; 3],
     pub(crate) cb: [i32; 3],
     pub(crate) cr: [i32; 3],
+    pub(crate) luma_offset: i32,
 }
 
-/// BT.709: Kr = 0.2126, Kb = 0.0722.
+/// BT.709 limited range: Kr = 0.2126, Kb = 0.0722, luma scaled by
+/// 219/255 and chroma by 224/255.
 const BT709: Coefficients = Coefficients {
     y: [11_966, 40_254, 4_064],
     cb: [-6_596, -22_189, 28_785],
     cr: [28_785, -26_145, -2_640],
+    luma_offset: 16,
 };
 
-/// BT.601: Kr = 0.299, Kb = 0.114.
+/// BT.601 limited range: Kr = 0.299, Kb = 0.114.
 const BT601: Coefficients = Coefficients {
     y: [16_829, 33_038, 6_416],
     cb: [-9_714, -19_071, 28_785],
     cr: [28_785, -24_103, -4_682],
+    luma_offset: 16,
+};
+
+/// BT.709 full range: the same equations without the 219/255 and 224/255
+/// scales (ITU-R BT.2100 full-range quantization at 8 bits).
+const BT709_FULL: Coefficients = Coefficients {
+    y: [13_933, 46_871, 4_732],
+    cb: [-7_509, -25_259, 32_768],
+    cr: [32_768, -29_763, -3_005],
+    luma_offset: 0,
+};
+
+/// BT.601 full range.
+const BT601_FULL: Coefficients = Coefficients {
+    y: [19_595, 38_470, 7_471],
+    cb: [-11_058, -21_710, 32_768],
+    cr: [32_768, -27_439, -5_329],
+    luma_offset: 0,
 };
 
 impl Coefficients {
     pub(crate) fn luma(&self, [r, g, b]: [i32; 3]) -> u8 {
-        clamp_u8(((self.y[0] * r + self.y[1] * g + self.y[2] * b + 32_768) >> 16) + 16)
+        clamp_u8(
+            ((self.y[0] * r + self.y[1] * g + self.y[2] * b + 32_768) >> 16) + self.luma_offset,
+        )
     }
 
     pub(crate) fn chroma(&self, [r, g, b]: [i32; 3]) -> (u8, u8) {
@@ -100,7 +126,8 @@ fn source_span(index: usize, out_len: usize, src_len: usize) -> (usize, usize) {
 }
 
 /// The coefficients for `canvas`: an I420 or NV12 canvas of even size,
-/// limited range, BT.709 or BT.601. `who` names the compositor in errors.
+/// limited or full range, BT.709 or BT.601. `who` names the compositor in
+/// errors.
 pub(crate) fn canvas_coefficients(
     canvas: &CanvasFormat,
     who: &str,
@@ -120,23 +147,21 @@ pub(crate) fn canvas_coefficients(
             "a 4:2:0 canvas needs an even width and height of at least 2".into(),
         ));
     }
-    if canvas.color_space.range != ColorRange::Limited {
-        return Err(CompositorError::Unsupported(format!(
-            "{who} renders limited-range video only"
-        )));
-    }
-    match canvas.color_space.matrix {
-        MatrixCoefficients::Bt709 => Ok(BT709),
-        MatrixCoefficients::Bt601 => Ok(BT601),
-        other => Err(CompositorError::Unsupported(format!(
+    let full = canvas.color_space.range == ColorRange::Full;
+    match (canvas.color_space.matrix, full) {
+        (MatrixCoefficients::Bt709, false) => Ok(BT709),
+        (MatrixCoefficients::Bt709, true) => Ok(BT709_FULL),
+        (MatrixCoefficients::Bt601, false) => Ok(BT601),
+        (MatrixCoefficients::Bt601, true) => Ok(BT601_FULL),
+        (other, _) => Err(CompositorError::Unsupported(format!(
             "{who} has no {other:?} matrix"
         ))),
     }
 }
 
 /// Convert `rgb`, a `placement.width` × `placement.height` R'G'B' image
-/// placed at `placement` on an otherwise black canvas, to limited-range
-/// 4:2:0 in the canvas's pixel format (I420 or NV12): luma per pixel,
+/// placed at `placement` on an otherwise black canvas, to limited- or
+/// full-range 4:2:0 in the canvas's pixel format (I420 or NV12): luma per pixel,
 /// chroma from the rounded average of each 2x2 block.
 pub(crate) fn rgb_to_yuv420(
     rgb: &[[u8; 3]],
@@ -145,9 +170,10 @@ pub(crate) fn rgb_to_yuv420(
     coefficients: &Coefficients,
 ) -> Vec<u8> {
     let (canvas_width, canvas_height) = (canvas.width as usize, canvas.height as usize);
-    // Canvas starts black: Y = 16, Cb = Cr = 128.
+    // Canvas starts black: Y = 16 in limited range, 0 in full range;
+    // Cb = Cr = 128.
     let luma_len = canvas_width * canvas_height;
-    let mut out = vec![16_u8; luma_len + luma_len / 2];
+    let mut out = vec![coefficients.luma([0, 0, 0]); luma_len + luma_len / 2];
     out[luma_len..].fill(128);
     let (luma, chroma) = out.split_at_mut(luma_len);
 
@@ -382,6 +408,65 @@ mod tests {
                 "Cr for {r},{g},{b}: {cr:?}"
             );
         }
+    }
+
+    #[test]
+    fn full_range_uses_every_code_for_both_matrices() {
+        // Expected values from the BT.709 and BT.601 equations at full
+        // range: Y = 255 · Y', C = 128 + 255 · C', rounded and clamped
+        // (blue's Cb, 255.5, clamps to 255).
+        for (matrix, cases) in [
+            (
+                MatrixCoefficients::Bt709,
+                [
+                    ([255, 255, 255], (255, 128, 128)),
+                    ([0, 0, 0], (0, 128, 128)),
+                    ([0, 0, 255], (54, 99, 255)),
+                    ([0, 255, 0], (182, 30, 12)),
+                    ([255, 0, 0], (18, 255, 116)),
+                    ([128, 128, 128], (128, 128, 128)),
+                ],
+            ),
+            (
+                MatrixCoefficients::Bt601,
+                [
+                    ([255, 255, 255], (255, 128, 128)),
+                    ([0, 0, 0], (0, 128, 128)),
+                    ([0, 0, 255], (76, 85, 255)),
+                    ([0, 255, 0], (150, 44, 21)),
+                    ([255, 0, 0], (29, 255, 107)),
+                    ([128, 128, 128], (128, 128, 128)),
+                ],
+            ),
+        ] {
+            let mut format = canvas(2, 2, PixelFormat::Nv12);
+            format.color_space.matrix = matrix;
+            format.color_space.range = ColorRange::Full;
+            let mut converter = CpuConverter::new(format).unwrap();
+            for ([b, g, r], expected) in cases {
+                let out = converter.convert(&bgra(2, 2, |_, _| [b, g, r])).unwrap();
+                let VideoFrame::Cpu { color_space, .. } = &out else {
+                    panic!("CPU frame expected");
+                };
+                assert_eq!(color_space.range, ColorRange::Full);
+                let (luma, cb, cr) = planes(&out);
+                assert_eq!((luma[0], cb[0], cr[0]), expected, "{matrix:?} {r},{g},{b}");
+            }
+        }
+    }
+
+    #[test]
+    fn full_range_bars_are_black_at_code_zero() {
+        let mut format = canvas(32, 18, PixelFormat::I420);
+        format.color_space.range = ColorRange::Full;
+        let out = CpuConverter::new(format)
+            .unwrap()
+            .convert(&bgra(24, 18, |_, _| [255, 255, 255]))
+            .unwrap();
+        let (luma, cb, _) = planes(&out);
+        assert_eq!(&luma[..4], &[0; 4]);
+        assert!(luma[4..28].iter().all(|&value| value == 255));
+        assert_eq!(cb[0], 128);
     }
 
     #[test]

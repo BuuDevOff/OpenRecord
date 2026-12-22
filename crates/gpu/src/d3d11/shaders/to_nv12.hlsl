@@ -1,6 +1,6 @@
-// Canvas R'G'B' to limited-range NV12, with the integer arithmetic of the
-// CPU converter (crates/compositor/src/cpu.rs, `Coefficients`): luma per
-// pixel, chroma from the rounded average of each 2x2 block. The planes of
+// Canvas R'G'B' to limited- or full-range NV12, with the integer arithmetic
+// of the CPU converter (crates/compositor/src/cpu.rs, `Coefficients`): luma
+// per pixel, chroma from the rounded average of each 2x2 block. The planes of
 // the NV12 texture are written through R8_UINT (luma) and R8G8_UINT
 // (chroma) render-target views, so every output is an exact integer.
 //
@@ -10,7 +10,7 @@
 
 cbuffer YuvConstants : register(b0)
 {
-    int4 g_luma; // xyz: R, G, B coefficients scaled by 65536
+    int4 g_luma; // xyz: R, G, B coefficients scaled by 65536; w: black luma code
     int4 g_cb;
     int4 g_cr;
 };
@@ -42,7 +42,7 @@ int apply(int4 coefficients, int3 c, int offset)
 uint luma_main(float4 position : SV_Position) : SV_Target
 {
     int3 c = canvas_rgb(int2(position.xy));
-    return uint(clamp(apply(g_luma, c, 16), 0, 255));
+    return uint(clamp(apply(g_luma, c, g_luma.w), 0, 255));
 }
 
 uint2 chroma_main(float4 position : SV_Position) : SV_Target

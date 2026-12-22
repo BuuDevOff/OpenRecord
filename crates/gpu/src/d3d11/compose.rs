@@ -15,7 +15,7 @@
 //!
 //! The conversion writes the NV12 planes through `R8_UINT` and `R8G8_UINT`
 //! render-target views with the CPU converter's integer BT.709/BT.601
-//! limited-range arithmetic. The caller supplies the geometry and the
+//! limited- or full-range arithmetic. The caller supplies the geometry and the
 //! coefficients, so the safe compositor crate keeps one source of truth for
 //! both and its CPU reference computes the same thing.
 //!
@@ -195,9 +195,11 @@ pub fn compile_compositor_shaders() -> Result<Duration, GpuError> {
 /// `0x3B808081` so that both sides use the same constant.
 pub const ALPHA_SCALE: f32 = 1.0 / 255.0;
 
-/// Integer R'G'B' to limited-range Y'CbCr coefficients scaled by 65536, as
-/// the CPU converter uses them: `Y = ((luma · rgb + 32768) >> 16) + 16`,
-/// `Cb = ((cb · rgb + 32768) >> 16) + 128`, likewise Cr.
+/// Integer R'G'B' to Y'CbCr coefficients scaled by 65536, as the CPU
+/// converter uses them: `Y = ((luma · rgb + 32768) >> 16) + luma_offset`,
+/// `Cb = ((cb · rgb + 32768) >> 16) + 128`, likewise Cr. Limited range has
+/// a luma offset of 16 and scaled coefficients, full range an offset of 0
+/// (ADR-0238).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct YuvMatrix {
     /// Luma coefficients for R', G', B'.
@@ -206,6 +208,8 @@ pub struct YuvMatrix {
     pub cb: [i32; 3],
     /// Cr coefficients.
     pub cr: [i32; 3],
+    /// Code of black luma: 16 in limited range, 0 in full range.
+    pub luma_offset: i32,
 }
 
 /// Where the fit pipeline puts the scaled source on the canvas, in pixels.
@@ -740,7 +744,14 @@ impl ComposeEngine {
         let widen = |c: [i32; 3]| [c[0], c[1], c[2], 0];
         Ok(Self {
             yuv: YuvConstants {
-                luma: widen(matrix.luma),
+                // The shader reads the luma offset from the unused fourth
+                // lane.
+                luma: [
+                    matrix.luma[0],
+                    matrix.luma[1],
+                    matrix.luma[2],
+                    matrix.luma_offset,
+                ],
                 cb: widen(matrix.cb),
                 cr: widen(matrix.cr),
             },

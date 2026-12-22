@@ -117,8 +117,8 @@ impl SceneComposer for CpuSceneCompositor {
 }
 
 impl CpuSceneCompositor {
-    /// A compositor for `canvas` (I420 or NV12, even size, limited range,
-    /// BT.709 or BT.601), or the reason it cannot render it.
+    /// A compositor for `canvas` (I420 or NV12, even size, limited or full
+    /// range, BT.709 or BT.601), or the reason it cannot render it.
     pub fn new(canvas: CanvasFormat) -> Result<Self, CompositorError> {
         let coefficients = canvas_coefficients(&canvas, "the CPU scene compositor")?;
         Ok(Self {

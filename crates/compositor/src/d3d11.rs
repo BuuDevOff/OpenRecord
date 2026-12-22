@@ -49,7 +49,8 @@ const _: () = assert!(ALPHA_SCALE.to_bits() == openrecord_gpu::d3d11::ALPHA_SCAL
 /// - Input: `"d3d11"` GPU frames of the same device (BGRA8 or RGBA8, as
 ///   capture delivers them), or CPU BGRA8/RGBA8 frames, which are uploaded.
 /// - Output: `VideoFrame::Gpu` NV12 textures of the canvas size, from a
-///   pool, in the canvas color space (limited range, BT.709 or BT.601).
+///   pool, in the canvas color space (limited or full range, BT.709 or
+///   BT.601).
 /// - [`convert`](FrameConverter::convert) is bit-exact with
 ///   [`CpuConverter`](crate::CpuConverter);
 ///   [`compose`](Self::compose) matches
@@ -68,7 +69,7 @@ pub struct D3d11Compositor {
 }
 
 impl D3d11Compositor {
-    /// A compositor rendering `canvas` (NV12, even size, limited range,
+    /// A compositor rendering `canvas` (NV12, even size, limited or full range,
     /// BT.709 or BT.601) on `device`, with the default output pool.
     pub fn new(device: Arc<D3d11Device>, canvas: CanvasFormat) -> Result<Self, CompositorError> {
         Self::with_output_textures(device, canvas, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES)
@@ -93,6 +94,7 @@ impl D3d11Compositor {
             luma: coefficients.y,
             cb: coefficients.cb,
             cr: coefficients.cr,
+            luma_offset: coefficients.luma_offset,
         };
         let output = TexturePool::new(
             Arc::clone(&device),

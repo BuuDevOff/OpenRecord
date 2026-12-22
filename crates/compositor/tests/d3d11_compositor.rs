@@ -13,7 +13,8 @@ use openrecord_gpu::d3d11::{
     read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture, BACKEND,
 };
 use openrecord_media_core::{
-    ColorRange, ColorSpace, FrameStorage, GpuTextureHandle, PixelFormat, Timestamp, VideoFrame,
+    ColorSpace, FrameStorage, GpuTextureHandle, MatrixCoefficients, PixelFormat, Timestamp,
+    VideoFrame,
 };
 
 fn devices() -> Vec<Arc<D3d11Device>> {
@@ -124,9 +125,11 @@ fn output_is_gpu_nv12_and_refused_canvases_say_why() {
             ..canvas(64, 36)
         });
         refuse(canvas(63, 36));
-        let mut full_range = canvas(64, 36);
-        full_range.color_space.range = ColorRange::Full;
-        refuse(full_range);
+        // Full range is drawn (ADR-0238); a matrix the compositor has no
+        // coefficients for is not.
+        let mut bt2020 = canvas(64, 36);
+        bt2020.color_space.matrix = MatrixCoefficients::Bt2020Ncl;
+        refuse(bt2020);
     }
 }
 
