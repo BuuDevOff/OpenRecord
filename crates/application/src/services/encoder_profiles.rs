@@ -66,9 +66,13 @@ use crate::services::encode_loop::{
     spawn_encode_loop, EncodeLoopExit, EncodeLoopReport, EncodeSession,
 };
 
+mod placement;
 mod sharing;
+pub use placement::{mismatch_words, place_recording, RecordingPlacement, ON_STREAM_ENCODER};
 pub use sharing::{recording_encode, RecordingEncode, RecordingVideo, SharingMismatch};
 
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod sharing_tests;
 #[cfg(test)]
