@@ -37,6 +37,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::destinations::DestinationRepository;
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 use openrecord_domain::DomainError;
@@ -198,16 +199,16 @@ fn adapter(error: &DestinationFileError) -> ApplicationError {
 
 impl DestinationRepository for JsonDestinationRepository {
     fn list(&self) -> Result<Vec<Destination>, ApplicationError> {
-        Ok(self.lock().iter().map(|(d, _)| d.clone()).collect())
+        Ok(self.lock().iter().map(|(d, _, _)| d.clone()).collect())
     }
 
     fn upsert(&self, destination: Destination) -> Result<(), ApplicationError> {
         let mut current = self.lock();
         let mut next = current.clone();
-        match next.iter_mut().find(|(d, _)| d.id == destination.id) {
-            // The profile saved with it stays.
-            Some((existing, _)) => *existing = destination,
-            None => next.push((destination, None)),
+        match next.iter_mut().find(|(d, _, _)| d.id == destination.id) {
+            // The profile and metadata saved with it stay.
+            Some((existing, _, _)) => *existing = destination,
+            None => next.push((destination, None, None)),
         }
         self.persist(&next).map_err(|error| adapter(&error))?;
         *current = next;
@@ -216,12 +217,12 @@ impl DestinationRepository for JsonDestinationRepository {
 
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError> {
         let mut current = self.lock();
-        if !current.iter().any(|(d, _)| d.id == id) {
+        if !current.iter().any(|(d, _, _)| d.id == id) {
             return Ok(());
         }
         let next: Vec<Record> = current
             .iter()
-            .filter(|(d, _)| d.id != id)
+            .filter(|(d, _, _)| d.id != id)
             .cloned()
             .collect();
         self.persist(&next).map_err(|error| adapter(&error))?;
@@ -233,8 +234,8 @@ impl DestinationRepository for JsonDestinationRepository {
         Ok(self
             .lock()
             .iter()
-            .find(|(d, _)| d.id == id)
-            .and_then(|(_, profile)| *profile))
+            .find(|(d, _, _)| d.id == id)
+            .and_then(|(_, profile, _)| *profile))
     }
 
     fn set_profile(
@@ -244,11 +245,8 @@ impl DestinationRepository for JsonDestinationRepository {
     ) -> Result<(), ApplicationError> {
         let mut current = self.lock();
         let mut next = current.clone();
-        let Some((_, saved)) = next.iter_mut().find(|(d, _)| d.id == id) else {
-            return Err(ApplicationError::Domain(DomainError::NotFound(format!(
-                "destination {}",
-                id.get()
-            ))));
+        let Some((_, saved, _)) = next.iter_mut().find(|(d, _, _)| d.id == id) else {
+            return Err(not_found(id));
         };
         if *saved == profile {
             return Ok(());
@@ -258,6 +256,37 @@ impl DestinationRepository for JsonDestinationRepository {
         *current = next;
         Ok(())
     }
+
+    fn metadata(&self, id: DestinationId) -> Result<Option<StreamMetadata>, ApplicationError> {
+        Ok(self
+            .lock()
+            .iter()
+            .find(|(d, _, _)| d.id == id)
+            .and_then(|(_, _, metadata)| metadata.clone()))
+    }
+
+    fn set_metadata(
+        &self,
+        id: DestinationId,
+        metadata: Option<StreamMetadata>,
+    ) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let mut next = current.clone();
+        let Some((_, _, saved)) = next.iter_mut().find(|(d, _, _)| d.id == id) else {
+            return Err(not_found(id));
+        };
+        if *saved == metadata {
+            return Ok(());
+        }
+        *saved = metadata;
+        self.persist(&next).map_err(|error| adapter(&error))?;
+        *current = next;
+        Ok(())
+    }
+}
+
+fn not_found(id: DestinationId) -> ApplicationError {
+    ApplicationError::Domain(DomainError::NotFound(format!("destination {}", id.get())))
 }
 
 /// An empty list under a new profile.
@@ -475,15 +504,15 @@ mod tests {
     fn a_newer_format_is_refused_and_left_untouched() {
         let dir = TempDir::new("repo-newer");
         let path = dir.path().join(DESTINATIONS_FILE);
-        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":3,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
+        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":4,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
         fs::write(&path, newer).unwrap();
         let error = JsonDestinationRepository::open(&path).unwrap_err();
         assert!(
             matches!(
                 error,
                 DestinationFileError::NewerSchema {
-                    found: 3,
-                    supported: 2,
+                    found: 4,
+                    supported: 3,
                     ..
                 }
             ),
@@ -721,5 +750,68 @@ mod tests {
         repository.set_profile(id, None).unwrap();
         assert_eq!(repository.profile(id).unwrap(), None);
         assert_eq!(version_on_disk(&path), 1);
+    }
+
+    #[test]
+    fn metadata_is_saved_with_its_destination_and_survives_a_reopen() {
+        let dir = TempDir::new("repo-metadata");
+        let path = dir.path().join(DESTINATIONS_FILE);
+        let metadata = StreamMetadata::new("Speedrun night", "509658").unwrap();
+        let id = DestinationId::from_raw(1);
+        {
+            let repository = open(&path);
+            assert!(repository.set_metadata(id, Some(metadata.clone())).is_err());
+            assert!(!path.exists(), "nothing written for an unknown destination");
+            repository.upsert(destination(1, "a")).unwrap();
+            repository.upsert(destination(2, "b")).unwrap();
+            repository
+                .set_profile(id, Some(DestinationProfile::default()))
+                .unwrap();
+            assert_eq!(version_on_disk(&path), 2);
+            repository.set_metadata(id, Some(metadata.clone())).unwrap();
+            assert_eq!(version_on_disk(&path), 3);
+            // A rename keeps the metadata and the profile.
+            repository.upsert(destination(1, "renamed")).unwrap();
+            assert_eq!(repository.metadata(id).unwrap(), Some(metadata.clone()));
+        }
+        let reopened = open(&path);
+        assert_eq!(reopened.metadata(id).unwrap(), Some(metadata));
+        assert_eq!(
+            reopened.profile(id).unwrap(),
+            Some(DestinationProfile::default())
+        );
+        assert_eq!(reopened.metadata(DestinationId::from_raw(2)).unwrap(), None);
+        // Forgetting it goes back to the version the profiles need.
+        reopened.set_metadata(id, None).unwrap();
+        assert_eq!(version_on_disk(&path), 2);
+        reopened
+            .set_metadata(id, Some(StreamMetadata::new("Again", "").unwrap()))
+            .unwrap();
+        // Removing the destination forgets its metadata.
+        reopened.remove(id).unwrap();
+        assert_eq!(version_on_disk(&path), 1);
+        reopened.upsert(destination(1, "again")).unwrap();
+        assert_eq!(reopened.metadata(id).unwrap(), None);
+        drop(reopened);
+        assert_eq!(open(&path).metadata(id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_version_2_file_still_opens_with_its_profiles() {
+        let dir = TempDir::new("repo-version-2");
+        let path = dir.path().join(DESTINATIONS_FILE);
+        fs::write(
+            &path,
+            "{\"format\":\"openrecord.destinations\",\"version\":2,\"profile\":\"0123456789abcdef\",\"destinations\":[{\"id\":3,\"platform\":\"twitch\",\"channel\":\"c\",\"protocol\":\"rtmps\",\"ingest_url\":null,\"enabled\":true,\"stream\":{\"canvas\":null,\"codec\":null,\"video_kbps\":null,\"frame_rate\":null,\"audio_kbps\":160,\"audio_channels\":2}}]}\n",
+        )
+        .unwrap();
+        let repository = open(&path);
+        let id = DestinationId::from_raw(3);
+        assert_eq!(repository.profile_id(), "0123456789abcdef");
+        assert_eq!(
+            repository.profile(id).unwrap(),
+            Some(DestinationProfile::default())
+        );
+        assert_eq!(repository.metadata(id).unwrap(), None);
     }
 }

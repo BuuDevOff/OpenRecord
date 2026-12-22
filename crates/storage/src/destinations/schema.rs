@@ -1,10 +1,10 @@
-//! On-disk format of the destination list, versions 1 and 2 (ADR-0014,
-//! ADR-0178).
+//! On-disk format of the destination list, versions 1, 2 and 3 (ADR-0014,
+//! ADR-0178, ADR-0190).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.destinations",
-//!   "version": 2,
+//!   "version": 3,
 //!   "profile": "3f9c0a7d12b4e8a1",
 //!   "destinations": [
 //!     {
@@ -21,6 +21,10 @@
 //!         "frame_rate": 30,
 //!         "audio_kbps": 160,
 //!         "audio_channels": 2
+//!       },
+//!       "metadata": {
+//!         "title": "Speedrun night",
+//!         "category": "509658"
 //!       }
 //!     }
 //!   ]
@@ -37,6 +41,14 @@
 //! (an unknown codec, a missing field) leaves its destination automatic
 //! instead of setting the whole list aside.
 //!
+//! Version 3 adds `metadata`, the destination's stream title and category
+//! (ADR-0190). The file is written in the lowest version that holds what
+//! it carries: 1 without profiles or metadata, 2 with profiles only, 3
+//! once a destination has metadata, so that a build reading up to version
+//! 2 refuses the file rather than dropping the titles. A `metadata` this
+//! build cannot read (a title too long, a missing field) leaves its
+//! destination without one.
+//!
 //! The file never holds a secret. Unknown fields are ignored when reading,
 //! and are lost when the file is written again: any change that adds a
 //! field must therefore raise `version`, so that an older build refuses the
@@ -45,6 +57,7 @@
 
 use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::{
     AudioChannels, AudioProfile, CanvasChoice, DestinationProfile, StreamCodec,
 };
@@ -55,13 +68,22 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.destinations";
 
 /// The newest version this build reads and writes.
-pub(super) const VERSION: u64 = 2;
+pub(super) const VERSION: u64 = 3;
 
-/// The version written while no destination has a stream profile.
+/// The version written while no destination has a stream profile or
+/// metadata.
 const VERSION_WITHOUT_PROFILES: u64 = 1;
 
-/// A destination and the stream profile saved with it.
-pub(super) type Record = (Destination, Option<DestinationProfile>);
+/// The version written while destinations have profiles but none has
+/// metadata; the first that reads `stream`.
+const VERSION_WITH_PROFILES: u64 = 2;
+
+/// A destination, with the stream profile and the metadata saved with it.
+pub(super) type Record = (
+    Destination,
+    Option<DestinationProfile>,
+    Option<StreamMetadata>,
+);
 
 /// The contents of a valid file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +129,15 @@ struct DestinationV2 {
     /// Read loosely: see [`parse_stream`]. Never written in version 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stream: Option<serde_json::Value>,
+    /// Read loosely: see [`parse_metadata`]. Written in version 3 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metadata: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MetadataV3 {
+    title: String,
+    category: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -127,7 +158,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     }
     let version = envelope.version;
     match version {
-        VERSION_WITHOUT_PROFILES | VERSION => {}
+        VERSION_WITHOUT_PROFILES | VERSION_WITH_PROFILES | VERSION => {}
         newer if newer > VERSION => return Err(DecodeError::Newer(newer)),
         _ => return Err(DecodeError::Corrupt),
     }
@@ -137,7 +168,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     }
     let mut destinations: Vec<Record> = Vec::with_capacity(file.destinations.len());
     for entry in file.destinations {
-        if destinations.iter().any(|(d, _)| d.id.get() == entry.id)
+        if destinations.iter().any(|(d, _, _)| d.id.get() == entry.id)
             || !is_platform_id(&entry.platform)
         {
             return Err(DecodeError::Corrupt);
@@ -146,8 +177,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
         // Version 1 has no profiles: a `stream` there is an unknown field.
         let profile = entry
             .stream
-            .filter(|_| version >= VERSION)
+            .filter(|_| version >= VERSION_WITH_PROFILES)
             .and_then(parse_stream);
+        // Before version 3, `metadata` is an unknown field.
+        let metadata = entry
+            .metadata
+            .filter(|_| version >= VERSION)
+            .and_then(parse_metadata);
         destinations.push((
             Destination {
                 id: DestinationId::from_raw(entry.id),
@@ -158,6 +194,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
                 enabled: entry.enabled,
             },
             profile,
+            metadata,
         ));
     }
     Ok(Contents {
@@ -167,20 +204,25 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
 }
 
 /// Serialise a destination list: pretty-printed, with a final newline,
-/// in version 1 while no destination has a profile.
+/// in the lowest version that holds what it carries.
 pub(super) fn encode(profile: &str, destinations: &[Record]) -> serde_json::Result<Vec<u8>> {
-    let profiles = destinations.iter().any(|(_, profile)| profile.is_some());
+    let profiles = destinations.iter().any(|(_, profile, _)| profile.is_some());
+    let metadata = destinations
+        .iter()
+        .any(|(_, _, metadata)| metadata.is_some());
     let file = FileV2 {
         format: FORMAT.to_owned(),
-        version: if profiles {
+        version: if metadata {
             VERSION
+        } else if profiles {
+            VERSION_WITH_PROFILES
         } else {
             VERSION_WITHOUT_PROFILES
         },
         profile: profile.to_owned(),
         destinations: destinations
             .iter()
-            .map(|(d, profile)| {
+            .map(|(d, profile, metadata)| {
                 Ok(DestinationV2 {
                     id: d.id.get(),
                     platform: d.platform.as_str().to_owned(),
@@ -191,6 +233,15 @@ pub(super) fn encode(profile: &str, destinations: &[Record]) -> serde_json::Resu
                     stream: profile
                         .as_ref()
                         .map(|profile| serde_json::to_value(stream_of(profile)))
+                        .transpose()?,
+                    metadata: metadata
+                        .as_ref()
+                        .map(|metadata| {
+                            serde_json::to_value(MetadataV3 {
+                                title: metadata.title().to_owned(),
+                                category: metadata.category().to_owned(),
+                            })
+                        })
                         .transpose()?,
                 })
             })
@@ -241,6 +292,13 @@ fn parse_stream(value: serde_json::Value) -> Option<DestinationProfile> {
             channels,
         },
     })
+}
+
+/// The metadata in `value`, or `None` when it is not metadata this build
+/// reads or its values are out of bounds.
+fn parse_metadata(value: serde_json::Value) -> Option<StreamMetadata> {
+    let metadata: MetadataV3 = serde_json::from_value(value).ok()?;
+    StreamMetadata::new(&metadata.title, &metadata.category).ok()
 }
 
 fn codec_tag(codec: StreamCodec) -> &'static str {
@@ -313,7 +371,7 @@ mod tests {
     }
 
     fn records(destinations: Vec<Destination>) -> Vec<Record> {
-        destinations.into_iter().map(|d| (d, None)).collect()
+        destinations.into_iter().map(|d| (d, None, None)).collect()
     }
 
     #[test]
@@ -413,6 +471,67 @@ mod tests {
     }
 
     #[test]
+    fn metadata_round_trips_in_version_3_with_or_without_profiles() {
+        let mut list = records(sample());
+        list[1].2 = Some(StreamMetadata::new("\"Night\" run \\ 配信", "509658").unwrap());
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 3);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value["destinations"][1]["metadata"],
+            serde_json::json!({ "title": "\"Night\" run \\ 配信", "category": "509658" })
+        );
+        assert!(value["destinations"][0].get("metadata").is_none());
+        assert!(value["destinations"][1].get("stream").is_none());
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+
+        list[0].1 = Some(DestinationProfile::default());
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 3);
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+
+        // Without metadata, profiles alone stay in version 2.
+        list[1].2 = None;
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 2);
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+    }
+
+    #[test]
+    fn metadata_this_build_cannot_read_is_dropped_alone() {
+        let metadata = "\"metadata\":{\"title\":\"Hello\",\"category\":\"33\"}";
+        let good = ENTRY.replace("\"enabled\"", &format!("{metadata},\"enabled\""));
+        let in_version = |body: &str, version: u64| {
+            String::from_utf8(file(body))
+                .unwrap()
+                .replace("\"version\":1", &format!("\"version\":{version}"))
+                .into_bytes()
+        };
+        let read = decode(&in_version(&good, 3)).unwrap();
+        assert_eq!(
+            read.destinations[0].2,
+            Some(StreamMetadata::new("Hello", "33").unwrap())
+        );
+        let long = "x".repeat(openrecord_domain::stream::metadata::TITLE_MAX_CHARS + 1);
+        for broken in [
+            good.replace("Hello", &long),
+            good.replace("Hello", "two\\nlines"),
+            good.replace("\"33\"", "33"),
+            good.replace(",\"category\":\"33\"", ""),
+            good.replace(metadata, "\"metadata\":[]"),
+        ] {
+            let read = decode(&in_version(&broken, 3)).unwrap();
+            assert_eq!(read.destinations.len(), 1, "{broken}");
+            assert_eq!(read.destinations[0].2, None, "{broken}");
+        }
+        // In versions 1 and 2, `metadata` is an unknown field.
+        for version in [1, 2] {
+            let read = decode(&in_version(&good, version)).unwrap();
+            assert_eq!(read.destinations[0].2, None, "version {version}");
+        }
+    }
+
+    #[test]
     fn every_protocol_has_a_distinct_tag() {
         for protocol in Protocol::ALL {
             assert_eq!(parse_protocol(protocol_tag(protocol)), Some(protocol));
@@ -487,8 +606,8 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":3,\"profile\":7}";
-        assert_eq!(decode(bytes), Err(DecodeError::Newer(3)));
+        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":4,\"profile\":7}";
+        assert_eq!(decode(bytes), Err(DecodeError::Newer(4)));
     }
 
     #[test]
