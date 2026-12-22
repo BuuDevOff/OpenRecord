@@ -1151,6 +1151,7 @@ mod tests {
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "",
+        rtmp_audio_tracks: 1,
         docs_url: "https://example.com/docs",
     };
 

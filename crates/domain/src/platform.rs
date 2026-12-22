@@ -36,6 +36,12 @@
 //!   only when vertical ingest is documented; otherwise
 //!   [`Orientation::Landscape`], and `restrictions` says vertical video is
 //!   not documented unless a page requires a landscape frame.
+//! - **Audio tracks.** [`PlatformInfo::rtmp_audio_tracks`] is 1 for
+//!   every entry but Twitch, whose second track is the VOD track (a mix
+//!   kept out of the past broadcasts) that OBS sends as its "Twitch VOD
+//!   Track". This value does not come from a page listed below: it was
+//!   set from what OBS and FFmpeg send, and the owner checks it against
+//!   Twitch's own documentation (ADR-0181).
 //! - **Order.** Platforms named by TASK.md section 9 first, then the other
 //!   social and video platforms, regional platforms, professional services,
 //!   self-hosted servers, and the custom endpoint last.
@@ -295,6 +301,11 @@ pub struct PlatformInfo {
     /// Eligibility rules and restrictions, in one sentence (for example
     /// "Requires 1,000 followers"). Empty if none are documented.
     pub restrictions: &'static str,
+    /// Audio tracks the platform's RTMP and RTMPS ingest takes: the
+    /// first in a legacy FLV tag, each later one through Enhanced RTMP
+    /// multitrack audio (ADR-0181). 1 unless a second track is known to
+    /// be taken; never 0.
+    pub rtmp_audio_tracks: u8,
     /// Official page the ingest data and limits come from.
     pub docs_url: &'static str,
 }
@@ -349,6 +360,7 @@ pub const CUSTOM: PlatformInfo = PlatformInfo {
     limits: None,
     orientation: Orientation::Both,
     restrictions: "",
+    rtmp_audio_tracks: 1,
     docs_url: "",
 };
 
@@ -400,6 +412,8 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Landscape,
         restrictions: "Regional servers come from the Get Ingest Server API, and vertical video needs Dual Format streaming with Enhanced Broadcasting.",
+        // The stream's mix, then the VOD track (ADR-0181, owner to check).
+        rtmp_audio_tracks: 2,
         docs_url: "https://dev.twitch.tv/docs/video-broadcast/",
     },
     PlatformInfo {
@@ -420,6 +434,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Landscape,
         restrictions: "The server URL is shown per stream in Live Control Room, first enablement can take up to 24 hours, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://support.google.com/youtube/answer/2853702",
     },
     PlatformInfo {
@@ -432,6 +447,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Requires age 18 or the local age of majority and a region-dependent follower count; TikTok provides the server URL and stream key, and neither the protocol nor vertical video is documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://www.tiktok.com/live/creator-networks/en/blog/how-to-go-live-on-tiktok",
     },
     PlatformInfo {
@@ -449,6 +465,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Both,
         restrictions: "Live Producer has limited access on instagram.com, the stream key changes for every broadcast, and the page does not say whether the RTMP URL is plain or TLS.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://about.instagram.com/blog/tips-and-tricks/instagram-live-producer",
     },
     PlatformInfo {
@@ -466,6 +483,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Landscape,
         restrictions: "The server URL and stream key are issued per channel, only H.264 with CBR is accepted, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://help.kick.com/en/articles/7066931-how-to-stream-on-kick-com",
     },
     PlatformInfo {
@@ -481,6 +499,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The stream URL is issued per live video, a broadcast lasts at most 8 hours, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://developers.facebook.com/documentation/live-video-api/guides/streaming",
     },
     PlatformInfo {
@@ -493,6 +512,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The RTMPS server URL and stream key belong to a stream source created in X, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://docs.x.com/livestream-api/sources/overview",
     },
     PlatformInfo {
@@ -513,6 +533,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Landscape,
         restrictions: "Requires LinkedIn Live access, the stream URL and key are generated per event, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://www.linkedin.com/help/linkedin/answer/a564446",
     },
     PlatformInfo {
@@ -525,6 +546,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Requires a non-limited account that owns the game and the Broadcast Live permission or Store Broadcast Beta membership, gives an RTMP upload server with each token without saying plain or TLS, and accepts 16:9 H.264 at 30 or 60 fps up to 7000 kbps CBR.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://partner.steamgames.com/doc/store/broadcast/setting_up",
     },
     PlatformInfo {
@@ -541,6 +563,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Requires a Professional, Studio or Enterprise plan with Events, the stream URL is issued per event, SRT is limited to 1080p30, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://help.vimeo.com/hc/en-us/articles/35052933757073-About-streaming-protocols-supported-by-Vimeo",
     },
     PlatformInfo {
@@ -556,6 +579,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Dailymotion must enable live streaming on the account, ingest URLs are issued per livestream, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://developers.dailymotion.com/docs/create-and-schedule-a-live-event",
     },
     PlatformInfo {
@@ -572,6 +596,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Requires a Mixcloud Pro subscription, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://www.mixcloud.com/blog/2020/05/28/how-to-get-set-up-on-mixcloud-live/",
     },
     PlatformInfo {
@@ -584,6 +609,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The RTMP server URL and stream key are issued per chat, and neither plain versus TLS RTMP nor vertical video is documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://core.telegram.org/api/group-calls",
     },
     PlatformInfo {
@@ -596,6 +622,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Remote streaming must first be enabled in the streamer settings, the push address is obtained when going live, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://help.huya.com/355",
     },
     PlatformInfo {
@@ -608,6 +635,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Accepts any RTMP tool with a stream code fixed per streamer, but neither the server URL nor vertical video is documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://www.douyu.com/cms/detail/10020.shtml",
     },
     PlatformInfo {
@@ -625,6 +653,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Landscape,
         restrictions: "Open to verified media and government Blue V accounts, with both push addresses created per live stream and no protocol documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://open.weibo.com/wiki/Live/PC",
     },
     PlatformInfo {
@@ -637,6 +666,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The broadcast URL and stream key come from the broadcast settings of niconico's broadcasting tool, and neither the protocol nor vertical video is documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://blog.nicovideo.jp/niconews/235926.html",
     },
     PlatformInfo {
@@ -649,6 +679,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The stream URL and key come from the group's video encoder settings, and neither the protocol nor vertical video is documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://insideok.ru/blog/kak-provodit-transljacii-v-ok-s-pomoshhju-obs-studio/",
     },
     PlatformInfo {
@@ -664,6 +695,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Regional servers come from Restream's public ingest server list, SRT needs a select paid plan and the passphrase Restream generates, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://developers.restream.io/public-api/servers",
     },
     PlatformInfo {
@@ -685,6 +717,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         }),
         orientation: Orientation::Both,
         restrictions: "The ingest server and stream key are assigned per channel, and SRT needs a passphrase unless the channel allows insecure ingest.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://docs.aws.amazon.com/ivs/latest/LowLatencyUserGuide/streaming-config.html",
     },
     PlatformInfo {
@@ -701,6 +734,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Publishes to a stage with a participant token as the bearer token, accepts H.264 up to 720p and 8.5 Mbps, and does not document vertical video.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://docs.aws.amazon.com/ivs/latest/RealTimeUserGuide/obs-whip-support.html",
     },
     PlatformInfo {
@@ -716,6 +750,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "The stream key is issued per live input, input must stay between 2 and 14 Mbps of H.264 with closed GOPs of 2 to 10 seconds, and vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://developers.cloudflare.com/stream/stream-live/start-stream-live/",
     },
     PlatformInfo {
@@ -728,6 +763,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         limits: None,
         orientation: Orientation::Landscape,
         restrictions: "Self-hosted: the server URL is the user's own Owncast server and the stream key is defined in its admin; vertical video is not documented.",
+        rtmp_audio_tracks: 1,
         docs_url: "https://owncast.online/docs/broadcasting/obs/",
     },
     CUSTOM,
@@ -798,6 +834,7 @@ mod tests {
             limits: None,
             orientation: Orientation::Landscape,
             restrictions: "",
+            rtmp_audio_tracks: 1,
             docs_url: "https://example.test/docs",
         };
         assert!(SAMPLE.supports(Protocol::Rtmps));
@@ -951,5 +988,14 @@ mod tests {
         );
         let tiktok = find(&PlatformId::new("tiktok")).unwrap();
         assert!(Protocol::ALL.iter().all(|&p| !tiktok.supports(p)));
+    }
+
+    #[test]
+    fn only_twitch_takes_a_second_rtmp_audio_track() {
+        for platform in PLATFORMS {
+            let expected = if platform.id == "twitch" { 2 } else { 1 };
+            assert_eq!(platform.rtmp_audio_tracks, expected, "{}", platform.id);
+        }
+        assert_eq!(CUSTOM.rtmp_audio_tracks, 1);
     }
 }
