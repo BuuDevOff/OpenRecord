@@ -33,6 +33,7 @@ use openrecord_domain::studio::{
 
 use crate::services::scene::SceneService;
 
+pub mod shared_capture;
 mod track;
 
 pub use self::track::{ProgramFrame, ProgramTrack};
@@ -111,6 +112,11 @@ impl StudioService {
             revision: Arc::new(AtomicU64::new(0)),
             subscribers: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The scene service whose scenes this studio puts on air.
+    pub fn scenes(&self) -> &Arc<SceneService> {
+        &self.scenes
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
