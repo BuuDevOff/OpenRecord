@@ -114,17 +114,12 @@ capture stop when the last output leaves.
   load; without leave no stream step is taken while a recording runs and
   a recording that joins a lowered stream starts after the switch back;
   steps go back up when the load falls.
-- Not wired yet: the desktop has to sample the load about once a second
-  on a background thread of its own (with its own `ResourceMonitor`,
-  since percentages cover the time since that monitor's previous
-  sample; `AdaptiveRunner::sample` takes one reading), implement
-  `PreviewLoadControl` by calling `PreviewQuality::cap` with
-  `PreviewQuality::for_level` on the UI thread (the cap is kept apart
-  from the user's saved choice), show each announcement, and add the
-  switch to Settings. The studio's program view draws at
-  `PreviewQuality::drawn`; the preview stage still reads the user's
-  choice alone, so its cap has no effect until it does too. Until then
-  the policy does nothing in the app.
+- Wired in the app by ADR-0266: the desktop samples the load once a
+  second on a thread of its own, with a monitor of its own made only
+  once the policy is on; the window caps the preview at the policy's
+  level and announces each step; Settings > Advanced holds the switch,
+  the leave and the floor; the preview stage and the studio's Program
+  view both draw at `PreviewQuality::drawn`.
 - The preview step lowers the preview's size, not its frame rate: the
   program preview's frame rate is fixed when it is built
   (`PreviewConfig::frame_rate`), and the `ProgramPreview` port has no way
