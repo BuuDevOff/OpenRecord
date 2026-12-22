@@ -5,8 +5,10 @@
 //! FLAC codec configuration record followed by every packet is a
 //! `.flac` file; PCM packets laid end to end are a raw PCM file), decodes
 //! it with `ffmpeg` with CRC checks on and compares the samples bit
-//! exactly. Skipped (with a printed note) when `ffmpeg` is not on PATH,
-//! unless `OPENRECORD_REQUIRE_FFMPEG=1`.
+//! exactly. The FLAC streams hold linear-predictor (LPC) subframes as
+//! well as fixed ones, counted by the crate's own decoder, which must
+//! read the same samples. Skipped (with a printed note) when `ffmpeg` is
+//! not on PATH, unless `OPENRECORD_REQUIRE_FFMPEG=1`.
 
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ use std::sync::Arc;
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncodingPort,
 };
+use openrecord_audio_codecs::flac::decode::{decode_file, decode_frame, read_stream_info};
 use openrecord_audio_codecs::flac::{FlacDepth, FLAC_BLOCK_SAMPLES};
 use openrecord_audio_codecs::lpcm::{PcmFormat, PCM_PACKET_SAMPLES};
 use openrecord_audio_codecs::pcm::{PcmSample, I24};
@@ -194,7 +197,9 @@ fn expected_ints(samples: &[f32], bits: u32) -> Vec<i32> {
         .collect()
 }
 
-fn check_flac(depth: FlacDepth, rate: u32, channels: u8, header_before: bool) {
+/// Encode tones, have FFmpeg and the crate's decoder decode them and
+/// compare both with the input; the number of LPC subframes written.
+fn check_flac(depth: FlacDepth, rate: u32, channels: u8, header_before: bool) -> usize {
     let scratch = Scratch::new(&format!("flac-{}-{rate}-{channels}", depth.bits()));
     let mut encoder = open(depth.backend_id(), AudioCodec::Flac, rate, channels);
     let early = encoder.codec_config().unwrap();
@@ -233,6 +238,22 @@ fn check_flac(depth: FlacDepth, rate: u32, channels: u8, header_before: bool) {
     assert_eq!(decoded.len(), expected.len(), "sample count");
     assert!(decoded == expected, "FFmpeg decodes other samples");
 
+    let (info, ours) = decode_file(&file).unwrap();
+    assert_eq!(info.bits_per_sample, u8::try_from(depth.bits()).unwrap());
+    assert!(ours == expected, "the crate's decoder reads other samples");
+    let (info, _) = read_stream_info(&early).unwrap();
+    let lpc = packets
+        .iter()
+        .map(|packet| {
+            let frame = decode_frame(&packet.data, &info).unwrap();
+            frame
+                .subframe_types
+                .iter()
+                .filter(|kind| **kind >= 32)
+                .count()
+        })
+        .sum();
+
     if let Some(lines) = ffprobe(&path) {
         for line in [
             "codec_name=flac".to_owned(),
@@ -243,6 +264,7 @@ fn check_flac(depth: FlacDepth, rate: u32, channels: u8, header_before: bool) {
             assert!(lines.contains(&line), "ffprobe: {lines:?}, wanted {line}");
         }
     }
+    lpc
 }
 
 #[test]
@@ -250,11 +272,15 @@ fn ffmpeg_decodes_flac_bit_exactly() {
     if !ffmpeg_available() {
         return;
     }
-    check_flac(FlacDepth::S16, 44_100, 2, true);
-    check_flac(FlacDepth::S16, 48_000, 1, false);
-    check_flac(FlacDepth::S24, 48_000, 2, false);
-    check_flac(FlacDepth::S24, 48_000, 6, true);
-    check_flac(FlacDepth::S24, 96_000, 8, false);
+    let lpc = [
+        check_flac(FlacDepth::S16, 44_100, 2, true),
+        check_flac(FlacDepth::S16, 48_000, 1, false),
+        check_flac(FlacDepth::S24, 48_000, 2, false),
+        check_flac(FlacDepth::S24, 48_000, 6, true),
+        check_flac(FlacDepth::S24, 96_000, 8, false),
+    ];
+    println!("LPC subframes per stream: {lpc:?}");
+    assert!(lpc.iter().all(|count| *count > 0), "{lpc:?}");
 }
 
 fn check_pcm(format: PcmFormat, rate: u32, channels: u8) {

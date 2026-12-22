@@ -3,12 +3,24 @@
 //! [`FlacEncoder`] writes a fixed-blocksize stream of 16-bit or 24-bit
 //! samples ([`FlacDepth`]; the port's config carries no bit depth, so the
 //! registry offers one backend per depth). Each channel of a frame is a
-//! constant, verbatim or fixed-predictor subframe (orders 0 to 4), the
-//! cheapest by an estimate of its size; residuals are Rice coded with
-//! partitions; common low zero bits are stripped ("wasted bits"); a
-//! stereo frame picks the cheapest of left/right, left/side, right/side
-//! and mid/side. LPC subframes are not written: they compress better but
-//! are not needed for a correct stream.
+//! constant, verbatim, fixed-predictor (orders 0 to 4) or linear
+//! predictor (LPC) subframe, the cheapest by an estimate of its size;
+//! residuals are Rice coded with partitions; common low zero bits are
+//! stripped ("wasted bits"); a stereo frame picks the cheapest of
+//! left/right, left/side, right/side and mid/side.
+//!
+//! LPC subframes follow the reference encoder's method: the block under
+//! a Tukey (0.5) window, its autocorrelation, the Levinson-Durbin
+//! recursion up to order [`MAX_LPC_ORDER`], the order whose prediction
+//! error promises the fewest bits (and the highest order) tried for real,
+//! coefficients quantized to a precision that grows with the block size
+//! with the rounding error carried from one coefficient to the next. The
+//! stream stays within the format's streamable subset at 48 kHz: order
+//! 12 at most, precision 15 bits at most, a non-negative shift, Rice
+//! partition order 8 at most, residuals within 32 bits.
+//!
+//! [`decode`] reads the frames back: the unit tests decode everything
+//! the encoder writes with it, and FFmpeg checks both (`tests/`).
 //!
 //! One packet is one frame: header with CRC-8, subframes, CRC-16. The
 //! codec configuration record ([`AudioEncoder::codec_config`]) is the
@@ -31,6 +43,8 @@ use openrecord_media_core::{AudioFrame, Timestamp};
 
 use crate::pcm::{PcmError, PcmTimeline, I24};
 
+pub mod decode;
+
 /// Samples per channel in each frame but the last.
 pub const FLAC_BLOCK_SAMPLES: u32 = 4096;
 
@@ -45,6 +59,14 @@ pub const FLAC_S24_BACKEND: &str = "software.flac.s24";
 
 /// Highest fixed-predictor order.
 const MAX_FIXED_ORDER: usize = 4;
+/// Highest LPC order: the streamable subset's limit up to 48 kHz.
+pub const MAX_LPC_ORDER: usize = 12;
+/// Highest LPC coefficient precision, in bits (a 4-bit field stores the
+/// precision minus one; 16 is reserved).
+const MAX_LPC_PRECISION: u32 = 15;
+/// Highest LPC shift: the 5-bit field is signed and a negative shift is
+/// not allowed.
+const MAX_LPC_SHIFT: i32 = 15;
 /// Highest Rice partition order tried.
 const MAX_PARTITION_ORDER: u32 = 8;
 /// Highest Rice parameter with 4-bit parameters (15 is the escape code).
@@ -477,6 +499,16 @@ struct Work {
     shifted: Vec<i32>,
     residual: Vec<i64>,
     sums: Vec<u64>,
+    lpc: LpcWork,
+}
+
+/// Buffers of the LPC analysis.
+#[derive(Debug, Default)]
+struct LpcWork {
+    /// The Tukey window of the last block size, and that size.
+    window: Vec<f64>,
+    window_len: usize,
+    windowed: Vec<f64>,
 }
 
 /// The 4-bit block size code of a frame header and the bits that follow
@@ -577,22 +609,29 @@ fn encode_frame(
     let mut assignment = (channels - 1) as u64;
     let mut side = Vec::new();
     let mut mid = Vec::new();
+    let mut stereo_plans = None;
     if channels == 2 && n > 0 {
         side.extend(data[0].iter().zip(&data[1]).map(|(l, r)| l - r));
         mid.extend(data[0].iter().zip(&data[1]).map(|(l, r)| (l + r) >> 1));
-        let left = plan_subframe(&data[0], bits, work).cost;
-        let right = plan_subframe(&data[1], bits, work).cost;
-        let side_cost = plan_subframe(&side, bits + 1, work).cost;
-        let mid_cost = plan_subframe(&mid, bits, work).cost;
+        let left = plan_subframe(&data[0], bits, work);
+        let right = plan_subframe(&data[1], bits, work);
+        let side_plan = plan_subframe(&side, bits + 1, work);
+        let mid_plan = plan_subframe(&mid, bits, work);
         assignment = [
-            (left + right, 1),
-            (left + side_cost, 8),
-            (side_cost + right, 9),
-            (mid_cost + side_cost, 10),
+            (left.cost + right.cost, 1),
+            (left.cost + side_plan.cost, 8),
+            (side_plan.cost + right.cost, 9),
+            (mid_plan.cost + side_plan.cost, 10),
         ]
         .into_iter()
         .min_by_key(|&(cost, _)| cost)
         .map_or(1, |(_, code)| code);
+        stereo_plans = Some(match assignment {
+            8 => [left, side_plan],
+            9 => [side_plan, right],
+            10 => [mid_plan, side_plan],
+            _ => [left, right],
+        });
     }
 
     let mut w = BitWriter::default();
@@ -619,8 +658,18 @@ fn encode_frame(
         10 => vec![(&mid, bits), (&side, bits + 1)],
         _ => data.iter().map(|channel| (&channel[..], bits)).collect(),
     };
-    for (channel, channel_bits) in subframes {
-        write_subframe(&mut w, channel, channel_bits, work);
+    match stereo_plans {
+        Some(plans) => {
+            for ((channel, channel_bits), plan) in subframes.into_iter().zip(plans) {
+                write_subframe(&mut w, channel, channel_bits, plan, work);
+            }
+        }
+        None => {
+            for (channel, channel_bits) in subframes {
+                let plan = plan_subframe(channel, channel_bits, work);
+                write_subframe(&mut w, channel, channel_bits, plan, work);
+            }
+        }
     }
     work.channels = data;
     w.align();
@@ -639,6 +688,14 @@ enum Kind {
     Verbatim,
     Fixed {
         order: usize,
+        partition_order: u32,
+        params: Vec<u32>,
+        wide: bool,
+    },
+    Lpc {
+        precision: u32,
+        shift: i32,
+        coefficients: Vec<i32>,
         partition_order: u32,
         params: Vec<u32>,
         wide: bool,
@@ -782,12 +839,220 @@ fn plan_subframe(samples: &[i32], bits: u32, work: &mut Work) -> Subframe {
             };
         }
     }
+    for (precision, shift, coefficients) in lpc_candidates(samples, bits, &mut work.lpc) {
+        let order = coefficients.len();
+        if !lpc_residual(samples, &coefficients, shift, &mut work.residual) {
+            continue;
+        }
+        let (cost, partition_order, params, wide) =
+            plan_residual(&work.residual, n, order, &mut work.sums);
+        let cost = header + order as u64 * u64::from(bits + precision) + 4 + 5 + cost;
+        if cost < best.cost {
+            best = Subframe {
+                cost,
+                shift: best.shift,
+                kind: Kind::Lpc {
+                    precision,
+                    shift,
+                    coefficients,
+                    partition_order,
+                    params,
+                    wide,
+                },
+            };
+        }
+    }
     best
 }
 
-/// Plan and write the subframe of `samples` at `bits` bits.
-fn write_subframe(w: &mut BitWriter, samples: &[i32], bits: u32, work: &mut Work) {
-    let plan = plan_subframe(samples, bits, work);
+/// Coefficient precision for a block of `n` samples, as the reference
+/// encoder chooses it: more bits for longer blocks.
+fn lpc_precision(n: usize) -> u32 {
+    match n {
+        0..=192 => 7,
+        193..=384 => 8,
+        385..=576 => 9,
+        577..=1152 => 10,
+        1153..=2304 => 11,
+        2305..=4608 => 12,
+        _ => 13,
+    }
+    .min(MAX_LPC_PRECISION)
+}
+
+/// The Tukey window with half of the block tapered (a cosine over a
+/// quarter at each end), as the reference encoder's default.
+fn tukey_window(n: usize, out: &mut Vec<f64>) {
+    out.clear();
+    out.resize(n, 1.0);
+    let taper = n / 4;
+    if taper < 2 {
+        return;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let span = (taper - 1) as f64;
+    for i in 0..taper {
+        #[allow(clippy::cast_precision_loss)]
+        let w = 0.5 - 0.5 * (std::f64::consts::PI * i as f64 / span).cos();
+        out[i] = w;
+        out[n - 1 - i] = w;
+    }
+}
+
+/// LPC coefficients worth trying on `samples` (`bits` bits each): for
+/// the order whose Levinson-Durbin prediction error promises the fewest
+/// bits, and for the highest order, each as (precision, shift, quantized
+/// coefficients). Empty for blocks too short or signals that predict
+/// nothing.
+fn lpc_candidates(samples: &[i32], bits: u32, work: &mut LpcWork) -> Vec<(u32, i32, Vec<i32>)> {
+    let n = samples.len();
+    let max_order = MAX_LPC_ORDER.min(n / 2);
+    if max_order == 0 {
+        return Vec::new();
+    }
+    if work.window_len != n {
+        tukey_window(n, &mut work.window);
+        work.window_len = n;
+    }
+    work.windowed.clear();
+    work.windowed.extend(
+        samples
+            .iter()
+            .zip(&work.window)
+            .map(|(&s, &w)| f64::from(s) * w),
+    );
+    let x = &work.windowed;
+    let mut autoc = [0.0_f64; MAX_LPC_ORDER + 1];
+    for (lag, value) in autoc.iter_mut().enumerate().take(max_order + 1) {
+        *value = x[lag..].iter().zip(x).map(|(a, b)| a * b).sum();
+    }
+    if autoc[0] <= 0.0 {
+        return Vec::new();
+    }
+
+    // Levinson-Durbin: predictor of each order, x[i] ~ sum a[j] x[i-1-j].
+    let mut predictors: Vec<Vec<f64>> = Vec::with_capacity(max_order);
+    let mut errors = Vec::with_capacity(max_order);
+    let mut a: Vec<f64> = Vec::with_capacity(max_order);
+    let mut error = autoc[0];
+    for i in 0..max_order {
+        let mut acc = autoc[i + 1];
+        for (j, &coefficient) in a.iter().enumerate() {
+            acc -= coefficient * autoc[i - j];
+        }
+        let k = acc / error;
+        let previous = a.clone();
+        for (j, coefficient) in a.iter_mut().enumerate() {
+            *coefficient -= k * previous[i - 1 - j];
+        }
+        a.push(k);
+        error *= 1.0 - k * k;
+        if !error.is_finite() || error <= 0.0 {
+            // The signal is predicted exactly from here on: keep the
+            // orders found so far and this one.
+            predictors.push(a.clone());
+            errors.push(0.0);
+            break;
+        }
+        predictors.push(a.clone());
+        errors.push(error);
+    }
+
+    // Expected bits of each order: residual bits from its error, plus
+    // the warm-up samples and coefficients.
+    let precision = lpc_precision(n);
+    #[allow(clippy::cast_precision_loss)]
+    let scale = 0.5 / n as f64;
+    let estimate = |order: usize, error: f64| -> f64 {
+        let per_sample = if error > 0.0 {
+            (0.5 * (error * scale).log2()).max(0.0)
+        } else {
+            0.0
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let total = per_sample * (n - order) as f64 + order as f64 * f64::from(bits + precision);
+        total
+    };
+    let best = errors
+        .iter()
+        .enumerate()
+        .map(|(index, &error)| (index, estimate(index + 1, error)))
+        .min_by(|x, y| x.1.total_cmp(&y.1))
+        .map_or(0, |(index, _)| index);
+    let mut orders = vec![best];
+    if predictors.len() - 1 != best {
+        orders.push(predictors.len() - 1);
+    }
+    orders
+        .into_iter()
+        .filter_map(|index| {
+            let (shift, coefficients) = quantize_lpc(&predictors[index], precision)?;
+            Some((precision, shift, coefficients))
+        })
+        .collect()
+}
+
+/// Quantize `coefficients` to `precision`-bit integers and a shift, as
+/// the reference encoder does: the largest coefficient sets the shift,
+/// each rounding error is carried into the next coefficient. `None` when
+/// the coefficients are too large for a non-negative shift, or all
+/// round to zero.
+fn quantize_lpc(coefficients: &[f64], precision: u32) -> Option<(i32, Vec<i32>)> {
+    let cmax = coefficients.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+    if !cmax.is_finite() || cmax <= 0.0 {
+        return None;
+    }
+    // Exponent e with cmax = m * 2^e, m in [0.5, 1).
+    // A finite f64's binary exponent fits in an i32.
+    #[allow(clippy::cast_possible_truncation)]
+    let exponent = cmax.log2().floor() as i32 + 1;
+    // Precision is at most 15.
+    #[allow(clippy::cast_possible_wrap)]
+    let shift = (precision as i32 - 1 - exponent).min(MAX_LPC_SHIFT);
+    if shift < 0 {
+        return None;
+    }
+    let qmax = (1_i32 << (precision - 1)) - 1;
+    let qmin = -(1_i32 << (precision - 1));
+    let scale = f64::from(1_i32 << shift);
+    let mut carried = 0.0;
+    let mut out = Vec::with_capacity(coefficients.len());
+    for &coefficient in coefficients {
+        carried += coefficient * scale;
+        // Within qmin..=qmax once clamped.
+        #[allow(clippy::cast_possible_truncation)]
+        let q = (carried.round() as i64).clamp(i64::from(qmin), i64::from(qmax)) as i32;
+        carried -= f64::from(q);
+        out.push(q);
+    }
+    if out.iter().all(|&q| q == 0) {
+        return None;
+    }
+    Some((shift, out))
+}
+
+/// Residual of the quantized linear predictor `coefficients` with
+/// `shift` over `samples`, into `out`. False when a residual does not
+/// fit in 32 bits, which the format does not allow.
+fn lpc_residual(samples: &[i32], coefficients: &[i32], shift: i32, out: &mut Vec<i64>) -> bool {
+    let order = coefficients.len();
+    out.clear();
+    for i in order..samples.len() {
+        let mut sum = 0_i64;
+        for (j, &c) in coefficients.iter().enumerate() {
+            sum += i64::from(c) * i64::from(samples[i - 1 - j]);
+        }
+        let residual = i64::from(samples[i]) - (sum >> shift);
+        if residual.unsigned_abs() > i32::MAX as u64 {
+            return false;
+        }
+        out.push(residual);
+    }
+    true
+}
+
+/// Write the subframe of `samples` at `bits` bits as `plan` says.
+fn write_subframe(w: &mut BitWriter, samples: &[i32], bits: u32, plan: Subframe, work: &mut Work) {
     let shifted;
     let samples = if plan.shift > 0 {
         shifted = samples.iter().map(|&s| s >> plan.shift).collect::<Vec<_>>();
@@ -800,6 +1065,7 @@ fn write_subframe(w: &mut BitWriter, samples: &[i32], bits: u32, work: &mut Work
         Kind::Constant => 0,
         Kind::Verbatim => 1,
         Kind::Fixed { order, .. } => 8 + *order as u64,
+        Kind::Lpc { coefficients, .. } => 31 + coefficients.len() as u64,
     };
     w.put(0, 1);
     w.put(type_code, 6);
@@ -826,19 +1092,70 @@ fn write_subframe(w: &mut BitWriter, samples: &[i32], bits: u32, work: &mut Work
                 w.put_signed(i64::from(sample), bits);
             }
             fixed_residual(samples, order, &mut work.residual);
-            w.put(u64::from(wide), 2);
-            w.put(u64::from(partition_order), 4);
-            let size = samples.len() >> partition_order;
-            let mut residual = work.residual.iter();
-            for (index, &k) in params.iter().enumerate() {
-                w.put(u64::from(k), if wide { 5 } else { 4 });
-                let count = size - if index == 0 { order } else { 0 };
-                for &value in residual.by_ref().take(count) {
-                    let folded = zigzag(value);
-                    w.put_unary(folded >> k);
-                    w.put(folded, k);
-                }
+            write_residual(
+                w,
+                &work.residual,
+                samples.len(),
+                order,
+                partition_order,
+                &params,
+                wide,
+            );
+        }
+        Kind::Lpc {
+            precision,
+            shift,
+            coefficients,
+            partition_order,
+            params,
+            wide,
+        } => {
+            let order = coefficients.len();
+            for &sample in &samples[..order] {
+                w.put_signed(i64::from(sample), bits);
             }
+            w.put(u64::from(precision - 1), 4);
+            w.put_signed(i64::from(shift), 5);
+            for &c in &coefficients {
+                w.put_signed(i64::from(c), precision);
+            }
+            let fits = lpc_residual(samples, &coefficients, shift, &mut work.residual);
+            debug_assert!(fits, "the plan checked the residual");
+            write_residual(
+                w,
+                &work.residual,
+                samples.len(),
+                order,
+                partition_order,
+                &params,
+                wide,
+            );
+        }
+    }
+}
+
+/// Write the Rice-coded residual of a block of `n` samples after
+/// `order` warm-up samples.
+fn write_residual(
+    w: &mut BitWriter,
+    residual: &[i64],
+    n: usize,
+    order: usize,
+    partition_order: u32,
+    params: &[u32],
+    wide: bool,
+) {
+    w.put(u64::from(wide), 2);
+    w.put(u64::from(partition_order), 4);
+    let size = n >> partition_order;
+    let mut residual = residual.iter();
+    for (index, &k) in params.iter().enumerate() {
+        w.put(u64::from(k), if wide { 5 } else { 4 });
+        let count = size - if index == 0 { order } else { 0 };
+        for &value in residual.by_ref().take(count) {
+            let folded = zigzag(value);
+            w.put_unary(folded >> k);
+            w.put(folded, k);
         }
     }
 }

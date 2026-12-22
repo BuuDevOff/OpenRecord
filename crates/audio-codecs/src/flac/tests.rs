@@ -1,230 +1,37 @@
-//! FLAC unit tests, with a small decoder (RFC 9639) that checks both
-//! CRCs and every field the encoder writes.
+//! FLAC unit tests: every frame the encoder writes is read back by the
+//! crate's decoder ([`decode`]), which checks both CRCs.
 
 use std::sync::Arc;
 
 use openrecord_media_core::{ChannelLayout, SampleFormat};
 
+use super::decode::DecodedFrame;
 use super::*;
 use crate::pcm::PcmSample;
 
-/// Reads bits most significant first.
-struct BitReader<'a> {
-    data: &'a [u8],
-    bit: usize,
-}
-
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self { data, bit: 0 }
-    }
-
-    fn read(&mut self, bits: u32) -> u64 {
-        let mut value = 0;
-        for _ in 0..bits {
-            let byte = self.data[self.bit / 8];
-            let set = (byte >> (7 - self.bit % 8)) & 1;
-            value = (value << 1) | u64::from(set);
-            self.bit += 1;
-        }
-        value
-    }
-
-    fn read_signed(&mut self, bits: u32) -> i64 {
-        let raw = self.read(bits);
-        let shift = 64 - bits;
-        #[allow(clippy::cast_possible_wrap)]
-        let value = ((raw << shift) as i64) >> shift;
-        value
-    }
-
-    fn unary(&mut self) -> u64 {
-        let mut zeros = 0;
-        while self.read(1) == 0 {
-            zeros += 1;
-        }
-        zeros
-    }
-
-    fn align(&mut self) {
-        self.bit = self.bit.div_ceil(8) * 8;
-    }
-
-    fn byte(&self) -> usize {
-        self.bit / 8
+/// The STREAMINFO of a stream of `channels` channels of `bits` bits at
+/// `rate` hertz, as the decoder needs it.
+fn info(channels: usize, bits: u32, rate: u32) -> StreamInfo {
+    StreamInfo {
+        min_block_size: 16,
+        max_block_size: 65_535,
+        min_frame_size: 0,
+        max_frame_size: 0,
+        sample_rate: rate,
+        channels: u8::try_from(channels).unwrap(),
+        bits_per_sample: u8::try_from(bits).unwrap(),
+        total_samples: 0,
+        md5: [0; 16],
     }
 }
 
-/// What a decoded frame holds.
-#[derive(Debug)]
-struct Decoded {
-    frame_number: u64,
-    assignment: u64,
-    sample_rate_code: u64,
-    /// Interleaved.
-    samples: Vec<i32>,
-    subframe_types: Vec<u64>,
-}
-
-fn decode_subframe(r: &mut BitReader<'_>, n: usize, bits: u32) -> (Vec<i64>, u64) {
-    assert_eq!(r.read(1), 0, "subframe padding bit");
-    let kind = r.read(6);
-    let shift = if r.read(1) == 1 {
-        u32::try_from(r.unary()).unwrap() + 1
-    } else {
-        0
-    };
-    let bits = bits - shift;
-    let mut out: Vec<i64> = Vec::with_capacity(n);
-    match kind {
-        0 => out.resize(n, r.read_signed(bits)),
-        1 => out.extend((0..n).map(|_| r.read_signed(bits))),
-        8..=12 => {
-            let order = usize::try_from(kind - 8).unwrap();
-            out.extend((0..order).map(|_| r.read_signed(bits)));
-            let method = r.read(2);
-            assert!(method <= 1, "Rice coding method");
-            let width = if method == 0 { 4 } else { 5 };
-            let escape = (1 << width) - 1;
-            let partition_order = r.read(4);
-            let size = n >> partition_order;
-            assert_eq!(size << partition_order, n, "partitions split the block");
-            let mut residual = Vec::with_capacity(n);
-            for index in 0..1_usize << partition_order {
-                let count = size - if index == 0 { order } else { 0 };
-                let k = r.read(width);
-                if k == escape {
-                    let raw = u32::try_from(r.read(5)).unwrap();
-                    residual.extend((0..count).map(|_| r.read_signed(raw)));
-                } else {
-                    for _ in 0..count {
-                        let folded = (r.unary() << k) | r.read(u32::try_from(k).unwrap());
-                        #[allow(clippy::cast_possible_wrap)]
-                        let value = (folded >> 1) as i64 ^ -((folded & 1) as i64);
-                        residual.push(value);
-                    }
-                }
-            }
-            for value in residual {
-                let i = out.len();
-                let x = |back: usize| out[i - back];
-                let predicted = match order {
-                    0 => 0,
-                    1 => x(1),
-                    2 => 2 * x(1) - x(2),
-                    3 => 3 * x(1) - 3 * x(2) + x(3),
-                    _ => 4 * x(1) - 6 * x(2) + 4 * x(3) - x(4),
-                };
-                out.push(predicted + value);
-            }
-        }
-        other => panic!("unexpected subframe type {other}"),
-    }
-    for value in &mut out {
-        *value <<= shift;
-    }
-    (out, kind)
-}
-
-/// Decode one frame of a stream of `channels` channels of `bits` bits.
-fn decode_frame(frame: &[u8], channels: usize, bits: u32) -> Decoded {
-    let mut r = BitReader::new(frame);
-    assert_eq!(r.read(16), 0xFFF8, "sync code, fixed blocksize");
-    let block_code = r.read(4);
-    let sample_rate_code = r.read(4);
-    let assignment = r.read(4);
-    let size_code = r.read(3);
-    assert_eq!(size_code, sample_size_code(bits));
-    assert_eq!(r.read(1), 0);
-    let first = r.read(8);
-    let frame_number = if first < 0x80 {
-        first
-    } else {
-        let extra = u8::try_from(first).unwrap().leading_ones() - 1;
-        let mut value = first & (0x7F >> (extra + 1));
-        for _ in 0..extra {
-            let next = r.read(8);
-            assert_eq!(next & 0xC0, 0x80, "continuation byte");
-            value = (value << 6) | (next & 0x3F);
-        }
-        value
-    };
-    let n = match block_code {
-        1 => 192,
-        2..=5 => 576 << (block_code - 2),
-        6 => r.read(8) + 1,
-        7 => r.read(16) + 1,
-        8..=15 => 256 << (block_code - 8),
-        other => panic!("block size code {other}"),
-    };
-    let n = usize::try_from(n).unwrap();
-    match sample_rate_code {
-        12 => {
-            r.read(8);
-        }
-        13 | 14 => {
-            r.read(16);
-        }
-        _ => {}
-    }
-    let header_crc = crc8(&frame[..r.byte()]);
-    assert_eq!(r.read(8), u64::from(header_crc), "header CRC-8");
-    let widths: Vec<u32> = match assignment {
-        // Left/side and mid/side: the side channel second.
-        8 | 10 => vec![bits, bits + 1],
-        9 => vec![bits + 1, bits],
-        independent => {
-            assert_eq!(usize::try_from(independent).unwrap() + 1, channels);
-            vec![bits; channels]
-        }
-    };
-    let mut decoded = Vec::new();
-    let mut subframe_types = Vec::new();
-    for width in widths {
-        let (samples, kind) = decode_subframe(&mut r, n, width);
-        decoded.push(samples);
-        subframe_types.push(kind);
-    }
-    match assignment {
-        8 => {
-            let right = decoded[0].iter().zip(&decoded[1]).map(|(l, s)| l - s);
-            decoded[1] = right.collect();
-        }
-        9 => {
-            let left = decoded[0].iter().zip(&decoded[1]).map(|(s, r)| s + r);
-            decoded[0] = left.collect();
-        }
-        10 => {
-            let pairs: Vec<(i64, i64)> = decoded[0]
-                .iter()
-                .zip(&decoded[1])
-                .map(|(&m, &s)| {
-                    let mid = (m << 1) | (s & 1);
-                    ((mid + s) >> 1, (mid - s) >> 1)
-                })
-                .collect();
-            decoded[0] = pairs.iter().map(|p| p.0).collect();
-            decoded[1] = pairs.iter().map(|p| p.1).collect();
-        }
-        _ => {}
-    }
-    r.align();
-    let frame_crc = crc16(&frame[..r.byte()]);
-    assert_eq!(r.read(16), u64::from(frame_crc), "frame CRC-16");
-    assert_eq!(r.byte(), frame.len(), "nothing after the frame");
-    let mut samples = Vec::with_capacity(n * channels);
-    for index in 0..n {
-        for channel in &decoded {
-            samples.push(i32::try_from(channel[index]).unwrap());
-        }
-    }
-    Decoded {
-        frame_number,
-        assignment,
-        sample_rate_code,
-        samples,
-        subframe_types,
-    }
+/// Decode one whole frame of a stream of `channels` channels of `bits`
+/// bits with the crate's decoder, which checks both CRCs.
+fn decode_frame(frame: &[u8], channels: usize, bits: u32) -> DecodedFrame {
+    let decoded = decode::decode_frame(frame, &info(channels, bits, 48_000)).unwrap();
+    assert_eq!(decoded.len, frame.len(), "nothing after the frame");
+    assert!(!decoded.variable_block_size);
+    decoded
 }
 
 /// A repeatable pseudo-random sequence (xorshift).
@@ -259,12 +66,13 @@ fn tone(n: usize, channels: usize, bits: u32, amplitude: f64) -> Vec<i32> {
     out
 }
 
-fn round_trip(samples: &[i32], channels: usize, bits: u32, rate: u32) -> Decoded {
+fn round_trip(samples: &[i32], channels: usize, bits: u32, rate: u32) -> DecodedFrame {
     let mut work = Work::default();
     let frame = encode_frame(samples, channels, bits, rate, 7, &mut work);
-    let decoded = decode_frame(&frame, channels, bits);
+    let decoded = decode::decode_frame(&frame, &info(channels, bits, rate)).unwrap();
+    assert_eq!(decoded.len, frame.len(), "nothing after the frame");
     assert_eq!(decoded.samples, samples, "{channels} ch, {bits} bits");
-    assert_eq!(decoded.frame_number, 7);
+    assert_eq!(decoded.number, 7);
     decoded
 }
 
@@ -367,7 +175,7 @@ fn subframe_kinds_fit_the_signal() {
     assert_eq!(decoded.subframe_types, vec![0]);
     // A smooth tone is predicted.
     let decoded = round_trip(&tone(4096, 1, 16, 0.5), 1, 16, 48_000);
-    assert!((8..=12).contains(&decoded.subframe_types[0]));
+    assert!(matches!(decoded.subframe_types[0], 8..=12 | 32..=63));
     // White noise at full scale does not compress: verbatim.
     let mut noise = Noise(7);
     let random: Vec<i32> = (0..4096).map(|_| noise.sample(32_767)).collect();
@@ -388,12 +196,12 @@ fn stereo_frames_decorrelate() {
     let mono = tone(4096, 1, 16, 0.5);
     let same: Vec<i32> = mono.iter().flat_map(|&s| [s, s]).collect();
     let decoded = round_trip(&same, 2, 16, 48_000);
-    assert_ne!(decoded.assignment, 1, "a side channel is used");
+    assert_ne!(decoded.channel_assignment, 1, "a side channel is used");
     assert!(decoded.subframe_types.contains(&0), "the side is constant");
     // Unrelated noise on each side stays independent.
     let mut noise = Noise(11);
     let random: Vec<i32> = (0..8192).map(|_| noise.sample(32_767)).collect();
-    assert_eq!(round_trip(&random, 2, 16, 48_000).assignment, 1);
+    assert_eq!(round_trip(&random, 2, 16, 48_000).channel_assignment, 1);
     // The extremes of the side channel fit in its extra bit.
     let extremes: Vec<i32> = (0..512)
         .flat_map(|i| {
@@ -500,7 +308,7 @@ fn the_encoder_frames_stamps_and_describes_the_stream() {
         let mut decoded = Vec::new();
         for (index, packet) in out.iter().enumerate() {
             let frame = decode_frame(&packet.data, 2, depth.bits());
-            assert_eq!(frame.frame_number, index as u64);
+            assert_eq!(frame.number, index as u64);
             decoded.extend(frame.samples);
         }
         let expected: Vec<i32> = fed
@@ -526,5 +334,158 @@ fn the_encoder_frames_stamps_and_describes_the_stream() {
         assert!(encoder
             .feed(&frame(5000, &[0.0, 0.0], ChannelLayout::Stereo))
             .is_err());
+    }
+}
+
+/// A high tone with a little noise: fixed predictors, made for slow
+/// signals, leave most of it; a linear predictor of the block does not.
+fn high_tone(n: usize, bits: u32, seed: u64) -> Vec<i32> {
+    let full = f64::from((1_i32 << (bits - 1)) - 1);
+    let mut noise = Noise(seed);
+    (0..n)
+        .map(|index| {
+            #[allow(clippy::cast_precision_loss)]
+            let t = index as f64;
+            let value = 0.4 * full * (t * 2.1).sin() + 0.2 * full * (t * 0.7).sin();
+            #[allow(clippy::cast_possible_truncation)]
+            let value = value.round() as i32;
+            value + noise.sample(1 << (bits - 12))
+        })
+        .collect()
+}
+
+#[test]
+fn linear_prediction_beats_the_fixed_predictors_where_they_fail() {
+    for bits in [16, 24] {
+        let samples = high_tone(4096, bits, 3);
+        let decoded = round_trip(&samples, 1, bits, 48_000);
+        let kind = decoded.subframe_types[0];
+        assert!(
+            (32..=63).contains(&kind),
+            "{bits} bits: subframe type {kind}"
+        );
+        let order = usize::from(kind - 31);
+        assert!(order <= MAX_LPC_ORDER, "within the streamable subset");
+
+        // The frame is smaller than the best fixed predictor's.
+        let mut work = Work::default();
+        let lpc = plan_subframe(&samples, bits, &mut work);
+        let mut fixed_best = u64::MAX;
+        for order in 0..=MAX_FIXED_ORDER {
+            fixed_residual(&samples, order, &mut work.residual);
+            let (cost, ..) = plan_residual(&work.residual, samples.len(), order, &mut work.sums);
+            fixed_best = fixed_best.min(cost + order as u64 * u64::from(bits));
+        }
+        assert!(
+            lpc.cost * 10 < fixed_best * 9,
+            "{bits} bits: LPC {} bits, fixed {fixed_best}",
+            lpc.cost
+        );
+        let frame = encode_frame(&samples, 1, bits, 48_000, 0, &mut work);
+        assert!(
+            frame.len() as u64 * 8 <= lpc.cost + 128,
+            "the estimate bounds the size"
+        );
+    }
+    // Stereo, every channel assignment's subframes, LPC included.
+    for bits in [16, 24] {
+        let left = high_tone(4096, bits, 5);
+        let right = high_tone(4096, bits, 9);
+        let stereo: Vec<i32> = left
+            .iter()
+            .zip(&right)
+            .flat_map(|(&l, &r)| [l, r])
+            .collect();
+        let decoded = round_trip(&stereo, 2, bits, 48_000);
+        assert!(decoded.subframe_types.iter().any(|kind| *kind >= 32));
+    }
+}
+
+#[test]
+fn quantized_coefficients_stay_in_their_precision() {
+    assert_eq!(quantize_lpc(&[0.0, 0.0], 12), None);
+    // 1.5 needs one integer bit: 12 bits, sign included, leave a shift
+    // of 10.
+    let (shift, q) = quantize_lpc(&[1.5, -0.75], 12).unwrap();
+    assert_eq!(shift, 10);
+    assert_eq!(q, vec![1536, -768]);
+    // Tiny coefficients: the shift stops at 15.
+    let (shift, q) = quantize_lpc(&[0.001], 12).unwrap();
+    assert_eq!(shift, MAX_LPC_SHIFT);
+    assert_eq!(q, vec![33]);
+    // Too large for a non-negative shift.
+    assert_eq!(quantize_lpc(&[5000.0], 12), None);
+    for precision in [7, 12, 15] {
+        let limit = 1_i32 << (precision - 1);
+        let (_, q) = quantize_lpc(&[1.99, -1.99, 0.5], precision).unwrap();
+        assert!(q.iter().all(|c| (-limit..limit).contains(c)), "{q:?}");
+    }
+}
+
+#[test]
+fn the_decoder_refuses_damaged_frames_without_panicking() {
+    let samples = high_tone(1024, 16, 13);
+    let stereo: Vec<i32> = samples.iter().flat_map(|&s| [s, s / 2]).collect();
+    let mut work = Work::default();
+    let frame = encode_frame(&stereo, 2, 16, 48_000, 3, &mut work);
+    let stream = info(2, 16, 48_000);
+    assert!(decode::decode_frame(&frame, &stream).is_ok());
+    for len in 0..frame.len() {
+        assert!(
+            decode::decode_frame(&frame[..len], &stream).is_err(),
+            "cut at {len}"
+        );
+    }
+    for index in 0..frame.len() {
+        let mut damaged = frame.clone();
+        damaged[index] ^= 0x10;
+        assert!(
+            decode::decode_frame(&damaged, &stream).is_err(),
+            "byte {index}"
+        );
+    }
+    assert!(decode::decode_frame(&frame, &info(1, 16, 48_000)).is_err());
+}
+
+#[test]
+fn a_whole_stream_decodes_from_its_record_and_packets() {
+    for depth in FlacDepth::ALL {
+        let mut encoder = FlacEncoder::open(config(2), depth).unwrap();
+        let mut fed = Vec::new();
+        let mut out = Vec::new();
+        for k in 0..12_i64 {
+            let block: Vec<f32> = (0..1000 * 2)
+                .map(|i| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let t = (k * 1000 + i / 2) as f32;
+                    0.4 * (t * 1.9).sin() + 0.1 * (t * 0.05).sin()
+                })
+                .collect();
+            fed.extend_from_slice(&block);
+            encoder
+                .feed(&frame(k * 1000, &block, ChannelLayout::Stereo))
+                .unwrap();
+        }
+        encoder.flush(&mut out).unwrap();
+        let mut file = encoder.codec_config().unwrap().to_vec();
+        for packet in &out {
+            file.extend_from_slice(&packet.data);
+        }
+        let (info, decoded) = decode::decode_file(&file).unwrap();
+        assert_eq!(info, encoder.stream_info());
+        let expected: Vec<i32> = fed
+            .iter()
+            .map(|&s| match depth {
+                FlacDepth::S16 => i32::from(i16::from_f32(s).0),
+                FlacDepth::S24 => I24::from_f32(s).0 .0,
+            })
+            .collect();
+        assert_eq!(decoded, expected, "{depth:?}");
+        // A sample count STREAMINFO does not agree with is refused.
+        let mut wrong = file.clone();
+        wrong[25] ^= 1;
+        assert!(decode::decode_file(&wrong).is_err());
+        assert!(decode::read_stream_info(b"fLaC").is_err());
+        assert!(decode::read_stream_info(b"OggS").is_err());
     }
 }
