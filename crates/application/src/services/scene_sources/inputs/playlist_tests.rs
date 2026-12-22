@@ -507,3 +507,72 @@ fn a_shuffled_list_plays_the_order_of_its_seed() {
         rig.expect_at(position * 100, *shade);
     }
 }
+
+#[test]
+fn an_edited_list_goes_on_with_the_file_playing() {
+    let mut rig = Rig::new(
+        playlist(&["10x5.mp4", "20x5.mp4"]),
+        Some(FakeReader::default()),
+    );
+    rig.expect_at(720, 22);
+    // The helper reads ahead into the first file of the next pass.
+    rig.poll_until("the read ahead", |rig| rig.opened().len() == 3);
+    // Nothing of what plays depends on this switch.
+    rig.edit(|playlist| playlist.restart_on_activate = false);
+    rig.expect_at(730, 22);
+    assert_eq!(rig.opened().len(), 3);
+
+    rig.edit(|playlist| playlist.files.insert(0, "40x5.mp4".into()));
+    assert_eq!(rig.shade(), Some(22));
+    // Next and Previous count from its new place at once.
+    let place = NowPlaying {
+        position: 2,
+        item: 2,
+    };
+    assert_eq!(rig.playing(), Some(place));
+    rig.expect_at(810, 23);
+    assert_eq!(rig.playing(), Some(place));
+    // Edited twice in a row, before the new list is read.
+    rig.edit(|playlist| playlist.files.push("60x5.mp4".into()));
+    rig.edit(|playlist| playlist.files.swap(0, 1));
+    assert_eq!(rig.shade(), Some(23));
+    rig.expect_at(910, 24);
+    rig.expect_at(1_000, 60);
+    rig.expect_at(1_500, 10);
+}
+
+#[test]
+fn a_list_that_ended_goes_on_with_what_is_added_or_loops() {
+    let once = MediaPlaylist {
+        looping: false,
+        ..playlist(&["10x2.mp4"])
+    };
+    let ended = |rig: &Rig| {
+        rig.inputs.entries.values().all(|input| match &input.state {
+            super::State::Playlist(player) => player.ended(),
+            _ => false,
+        })
+    };
+    let mut rig = Rig::new(once, Some(FakeReader::default()));
+    rig.expect_at(9_000, 11);
+    rig.poll_until("the end", ended);
+    rig.edit(|playlist| playlist.files.insert(0, "50x2.mp4".into()));
+    assert_eq!(rig.shade(), Some(11), "nothing comes after it");
+    rig.edit(|playlist| playlist.files.push("30x2.mp4".into()));
+    rig.poll_until("the added file", |rig| rig.shade() == Some(30));
+    rig.expect_at(9_100, 31);
+    rig.at_ms(20_000);
+    rig.poll_until("the end again", ended);
+    rig.edit(|playlist| playlist.looping = true);
+    assert_eq!(rig.shade(), Some(31));
+    rig.poll_until("the first file", |rig| rig.shade() == Some(50));
+}
+
+#[test]
+fn a_list_without_a_video_left_shows_nothing_and_says_why() {
+    let mut rig = Rig::new(playlist(&["10x5.mp4"]), Some(FakeReader::default()));
+    rig.expect_at(100, 11);
+    rig.edit(|playlist| playlist.files = vec!["a.avi".into()]);
+    rig.poll_until("the problem", |rig| rig.problem().is_some());
+    assert_eq!(rig.shade(), None);
+}

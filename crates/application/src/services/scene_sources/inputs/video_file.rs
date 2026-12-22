@@ -20,6 +20,11 @@
 //! A video starts from its beginning when its input opens, which is when
 //! its scene becomes active; one that does not restart goes on from the
 //! playing time it had when its input closed ([`Resume`]).
+//!
+//! Its switches are followed while it plays ([`VideoPlayer::follow`],
+//! ADR-0295): only another file starts it again. Looping switched off lets
+//! the pass under way end, or the next one when its first pictures were
+//! read already; switched on after the end, the video starts again.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,6 +36,7 @@ use openrecord_domain::source::VideoFile;
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
+use super::ending::Ending;
 use crate::ports::program::{VideoFilePicture, VideoFileReader, VideoFileStream};
 
 /// Pictures decoded ahead of the one shown.
@@ -89,7 +95,12 @@ pub(super) struct Resume {
 /// What the helper thread hands back.
 enum Delivery {
     /// A picture and its playing time.
-    Picture { played_ns: u64, frame: VideoFrame },
+    Picture {
+        played_ns: u64,
+        /// The playing time at which its pass of the file started.
+        started_ns: u64,
+        frame: VideoFrame,
+    },
     /// The file cannot be played, and why.
     Failed(String),
 }
@@ -102,11 +113,15 @@ pub(super) struct VideoPlayer {
     /// The playing time while paused.
     frozen_ns: Option<u64>,
     deliveries: Receiver<Delivery>,
-    /// A picture received before its time.
-    pending: Option<(u64, VideoFrame)>,
+    /// A picture received before its time: its playing time, and that of
+    /// the start of its pass.
+    pending: Option<(u64, u64, VideoFrame)>,
     frame: Option<VideoFrame>,
+    /// The playing time at which the pass of the picture shown started.
+    started_ns: u64,
     problem: Option<String>,
     behind: Behind,
+    ending: Ending,
     stop: Arc<AtomicBool>,
 }
 
@@ -122,6 +137,7 @@ impl VideoPlayer {
         let (sender, deliveries) = crossbeam_channel::bounded(QUEUED);
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Behind::default();
+        let ending = Ending::new(video.looping);
         let problem = match (&video.file, reader) {
             (None, _) => Some("Choose a video file.".to_owned()),
             (Some(_), None) => Some("Video files are not played in this build.".to_owned()),
@@ -131,7 +147,7 @@ impl VideoPlayer {
                 video.clone(),
                 from_ns,
                 sender,
-                (behind.clone(), Arc::clone(&stop)),
+                (behind.clone(), ending.clone(), Arc::clone(&stop)),
             )
             .err(),
         };
@@ -142,8 +158,10 @@ impl VideoPlayer {
             deliveries,
             pending: None,
             frame: None,
+            started_ns: 0,
             problem,
             behind,
+            ending,
             stop,
         };
         if video.paused {
@@ -177,13 +195,55 @@ impl VideoPlayer {
         }
         Some(Resume {
             file: self.settings.file.clone()?,
-            played_ns: self.played_ns(now),
+            played_ns: self.into_ns(now),
         })
     }
 
-    /// Follow new settings that differ from these by the pause switch
-    /// alone, at clock time `now`.
-    pub(super) fn set_paused(&mut self, paused: bool, now: Timestamp) {
+    /// Whether the helper read to the end and left.
+    #[cfg(test)]
+    pub(super) fn ended(&self) -> bool {
+        self.ending.ended_ns().is_some()
+    }
+
+    /// How far into its file the video is at clock time `now`, at most to
+    /// its end. The loops before this pass do not count: a video that
+    /// stopped looping would otherwise be past its end.
+    fn into_ns(&self, now: Timestamp) -> u64 {
+        let played = self.played_ns(now);
+        let end = self.ending.ended_ns().unwrap_or(u64::MAX);
+        played.min(end).saturating_sub(self.started_ns)
+    }
+
+    /// Follow `new` settings in place, at clock time `now`: the video goes
+    /// on from the picture it shows, but one that had ended and now loops
+    /// starts again. `false` when they name another file, or when this one
+    /// could not be played: the input must open again.
+    pub(super) fn follow(
+        &mut self,
+        new: &VideoFile,
+        now: Timestamp,
+        reader: Option<&Arc<dyn VideoFileReader>>,
+    ) -> bool {
+        if new.file != self.settings.file || self.problem.is_some() {
+            return false;
+        }
+        self.set_paused(new.paused, now);
+        self.settings = new.clone();
+        let left = self.ending.set_looping(new.looping);
+        if let Some(end) = left.filter(|_| new.looping) {
+            // Its last pictures may still be to come.
+            let from_ns = if self.played_ns(now) < end {
+                self.into_ns(now)
+            } else {
+                0
+            };
+            *self = Self::open(new, now, from_ns, reader);
+        }
+        true
+    }
+
+    /// Pause in place, or play on from there, at clock time `now`.
+    fn set_paused(&mut self, paused: bool, now: Timestamp) {
         match (paused, self.frozen_ns) {
             (true, None) => self.frozen_ns = Some(self.played_ns(now)),
             (false, Some(frozen)) => {
@@ -192,7 +252,6 @@ impl VideoPlayer {
             }
             _ => {}
         }
-        self.settings.paused = paused;
     }
 
     /// Move to `now`; `true` when the frame or the problem changed.
@@ -203,8 +262,12 @@ impl VideoPlayer {
         loop {
             if self.pending.is_none() {
                 match self.deliveries.try_recv() {
-                    Ok(Delivery::Picture { played_ns, frame }) => {
-                        self.pending = Some((played_ns, frame));
+                    Ok(Delivery::Picture {
+                        played_ns,
+                        started_ns,
+                        frame,
+                    }) => {
+                        self.pending = Some((played_ns, started_ns, frame));
                     }
                     Ok(Delivery::Failed(reason)) => {
                         changed |= self.problem.as_deref() != Some(reason.as_str());
@@ -215,9 +278,10 @@ impl VideoPlayer {
                 }
             }
             match &self.pending {
-                Some((due, _)) if *due <= played => {
-                    if let Some((_, frame)) = self.pending.take() {
+                Some((due, ..)) if *due <= played => {
+                    if let Some((_, started_ns, frame)) = self.pending.take() {
                         self.frame = Some(frame);
+                        self.started_ns = started_ns;
                         changed = true;
                     }
                 }
@@ -245,7 +309,7 @@ fn spawn(
     video: VideoFile,
     from_ns: u64,
     sender: Sender<Delivery>,
-    (behind, stop): (Behind, Arc<AtomicBool>),
+    (behind, ending, stop): (Behind, Ending, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-video-file".to_owned())
@@ -256,7 +320,7 @@ fn spawn(
                 &video,
                 from_ns,
                 &sender,
-                (&behind, &stop),
+                (&behind, &ending, &stop),
             ) {
                 Ok(()) => return,
                 Err(reason) => reason,
@@ -292,7 +356,7 @@ fn play(
     video: &VideoFile,
     from_ns: u64,
     sender: &Sender<Delivery>,
-    (behind, stop): (&Behind, &AtomicBool),
+    (behind, ending, stop): (&Behind, &Ending, &AtomicBool),
 ) -> Result<(), String> {
     let mut stream = reader.open(file)?;
     let info = stream.info();
@@ -320,6 +384,7 @@ fn play(
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
             let delivery = Delivery::Picture {
                 played_ns: loop_base + picture.at_ns,
+                started_ns: loop_base,
                 frame: picture.frame,
             };
             if !deliver(sender, stop, delivery) {
@@ -329,16 +394,13 @@ fn play(
         if pictures == 0 && from_start {
             return Err("This video has no picture.".to_owned());
         }
-        if !video.looping {
-            return Ok(());
-        }
         // The next loop starts where the longer of the container's length
         // and the last picture's end puts it.
         let length = info.duration_ns.unwrap_or(0).max(end_ns);
-        if length == 0 {
+        loop_base += length;
+        if !ending.reached(loop_base) || length == 0 {
             return Ok(());
         }
-        loop_base += length;
         from_start = true;
         stream.seek(0)?;
         if stop.load(Ordering::Relaxed) {

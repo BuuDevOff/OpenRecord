@@ -12,6 +12,9 @@
 //! transparent bars, so a fade mixes two frames of one size and an item
 //! keeps its size from one image to the next. An image that cannot be
 //! decoded is skipped: the previous one stays on screen.
+//! Its settings are followed while it plays ([`Player::follow`]).
+
+mod edit;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

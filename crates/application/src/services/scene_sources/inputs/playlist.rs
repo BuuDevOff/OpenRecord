@@ -16,7 +16,10 @@
 //! can be, the playlist says why. A playlist that does not loop keeps its
 //! last picture. Next and Previous open the playlist again at the cued
 //! position; pausing keeps the picture in place; one that does not restart
-//! when shown goes on from where it was ([`PlaylistResume`]).
+//! when shown goes on from where it was ([`PlaylistResume`]). An edited
+//! list goes on with the file playing ([`edit`]).
+
+mod edit;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,10 +27,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TryRecvError};
-use openrecord_domain::source::{MediaPlaylist, PlaylistChange};
+use openrecord_domain::source::MediaPlaylist;
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
+use self::edit::Relay;
+use super::ending::Ending;
 use super::video_file::{Behind, LARGEST, QUEUED};
 use super::Opening;
 use crate::ports::program::VideoFileReader;
@@ -88,9 +93,16 @@ pub(super) struct PlaylistPlayer {
     /// What the frame shown belongs to, and the playing time its file
     /// started at.
     playing: Option<(NowPlaying, u64)>,
+    /// The position it was opened at.
+    opened_at: u64,
+    /// What it goes on with after an edit, until it shows it.
+    expected: Option<NowPlaying>,
+    /// The player before an edit, while this one catches up.
+    relay: Option<Relay>,
     problem: Option<String>,
     /// Told the playing time, so the helper skips what it is late for.
     behind: Behind,
+    ending: Ending,
     stop: Arc<AtomicBool>,
 }
 
@@ -108,6 +120,7 @@ impl PlaylistPlayer {
         let (sender, deliveries) = crossbeam_channel::bounded(QUEUED);
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Behind::default();
+        let ending = Ending::new(false);
         let problem = match reader {
             _ if playlist.is_empty() => Some("Add videos to the playlist.".to_owned()),
             None => Some("Video files are not played in this build.".to_owned()),
@@ -117,7 +130,7 @@ impl PlaylistPlayer {
                 position,
                 into_ns,
                 sender,
-                (behind.clone(), Arc::clone(&stop)),
+                (behind.clone(), ending.clone(), Arc::clone(&stop)),
             )
             .err(),
         };
@@ -129,8 +142,12 @@ impl PlaylistPlayer {
             pending: None,
             frame: None,
             playing: None,
+            opened_at: position,
+            expected: None,
+            relay: None,
             problem,
             behind,
+            ending,
             stop,
         }
     }
@@ -148,7 +165,7 @@ impl PlaylistPlayer {
 
     /// The frame to draw, once a picture has come.
     pub(super) fn frame(&self) -> Option<&VideoFrame> {
-        self.frame.as_ref()
+        self.relayed().or(self.frame.as_ref())
     }
 
     /// Why nothing is drawn.
@@ -158,7 +175,7 @@ impl PlaylistPlayer {
 
     /// What the frame shown belongs to.
     pub(super) fn now_playing(&self) -> Option<NowPlaying> {
-        self.playing.map(|(playing, _)| playing)
+        self.playing.map(|(playing, _)| playing).or(self.expected)
     }
 
     /// The playing time at clock time `now`, in nanoseconds.
@@ -174,16 +191,17 @@ impl PlaylistPlayer {
         if self.settings.restart_on_activate {
             return None;
         }
-        let (playing, started_ns) = self.playing?;
+        self.now_playing()?;
+        let (position, into_ns) = self.position_and_time(now);
         Some(PlaylistResume {
             files: self.settings.files.clone(),
-            position: playing.position,
-            into_ns: self.played_ns(now).saturating_sub(started_ns),
+            position,
+            into_ns,
         })
     }
 
     /// Pause in place, or play on from there, at clock time `now`.
-    fn set_paused(&mut self, paused: bool, now: Timestamp) {
+    fn switch_paused(&mut self, paused: bool, now: Timestamp) {
         match (paused, self.frozen_ns) {
             (true, None) => self.frozen_ns = Some(self.played_ns(now)),
             (false, Some(frozen)) => {
@@ -192,34 +210,17 @@ impl PlaylistPlayer {
             }
             _ => {}
         }
-        self.settings.paused = paused;
-    }
-
-    /// Follow `new` settings in place when they differ from these by the
-    /// pause switch or the cue alone, at clock time `now`: a pause keeps
-    /// the picture, a cue opens the playlist again at the cued position.
-    /// `false` when they differ otherwise, and the input must start again.
-    pub(super) fn follow(
-        &mut self,
-        new: &MediaPlaylist,
-        now: Timestamp,
-        reader: Option<&Arc<dyn VideoFileReader>>,
-    ) -> bool {
-        match self.settings.change_to(new) {
-            PlaylistChange::Other => false,
-            PlaylistChange::Pause(paused) => {
-                self.set_paused(paused, now);
-                true
-            }
-            PlaylistChange::Cue(cue) => {
-                *self = Self::open(new, now, cue.position, 0, reader);
-                true
-            }
-        }
     }
 
     /// Move to `now`; `true` when the frame or the problem changed.
     pub(super) fn poll(&mut self, now: Timestamp) -> bool {
+        let changed = self.advance(now);
+        self.poll_relay(now, changed)
+    }
+
+    /// Show the last picture whose time has come; `true` when the frame
+    /// or the problem changed.
+    fn advance(&mut self, now: Timestamp) -> bool {
         let played = self.played_ns(now);
         self.behind.tell(played);
         let mut changed = false;
@@ -279,7 +280,7 @@ fn spawn(
     position: u64,
     into_ns: u64,
     sender: Sender<Delivery>,
-    (behind, stop): (Behind, Arc<AtomicBool>),
+    (behind, ending, stop): (Behind, Ending, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-media-playlist".to_owned())
@@ -289,6 +290,7 @@ fn spawn(
                 playlist: &playlist,
                 sender: &sender,
                 behind: &behind,
+                ending: &ending,
                 stop: &stop,
             };
             if let Err(reason) = walk.run(position, into_ns) {
@@ -331,6 +333,7 @@ struct Walk<'a> {
     playlist: &'a MediaPlaylist,
     sender: &'a Sender<Delivery>,
     behind: &'a Behind,
+    ending: &'a Ending,
     stop: &'a AtomicBool,
 }
 
@@ -349,6 +352,7 @@ impl Walk<'_> {
             }
             let Some(item) = self.playlist.item_at(position) else {
                 // A playlist that does not loop keeps its last picture.
+                self.ending.reached(started_ns);
                 return Ok(());
             };
             let playing = NowPlaying { position, item };

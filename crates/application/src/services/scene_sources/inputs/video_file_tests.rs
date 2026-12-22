@@ -541,3 +541,89 @@ fn the_helper_reads_only_a_few_pictures_ahead() {
     );
     inputs.close_all();
 }
+
+#[test]
+fn switches_are_followed_without_opening_the_file_again() {
+    let mut rig = Rig::new(clip(), Some(FakeReader::new(10)));
+    rig.at_ms(950);
+    rig.shows(9);
+    // The third picture of the second pass.
+    rig.at_ms(1_250);
+    rig.shows(2);
+    let calls = rig.calls();
+    rig.edit(|video| {
+        video.restart_on_activate = false;
+        video.looping = false;
+    });
+    rig.keeps(2);
+    // This pass is the last one.
+    rig.at_ms(1_900);
+    rig.shows(9);
+    rig.at_ms(9_000);
+    rig.keeps(9);
+    assert_eq!(rig.calls(), calls);
+    // Shown again, it is still at its end, not past it.
+    rig.hide();
+    rig.show();
+    rig.shows(9);
+}
+
+#[test]
+fn a_video_that_ended_starts_again_once_it_loops() {
+    let video = VideoFile {
+        looping: false,
+        ..clip()
+    };
+    let mut rig = Rig::new(video, Some(FakeReader::new(3)));
+    rig.at_ms(5_000);
+    rig.shows(2);
+    rig.poll_until("the end", |rig| {
+        rig.inputs.entries.values().all(|input| match &input.state {
+            super::State::Video(player) => player.ended(),
+            _ => false,
+        })
+    });
+    rig.edit(|video| video.looping = true);
+    assert_eq!(rig.frame().map(|frame| shade_of(&frame)), Some(2));
+    rig.shows(0);
+    rig.at_ms(5_100);
+    rig.shows(1);
+    rig.at_ms(5_300);
+    rig.shows(0);
+}
+
+#[test]
+fn another_file_shows_the_last_picture_until_it_plays_or_fails() {
+    let mut rig = Rig::new(clip(), Some(FakeReader::new(5)));
+    rig.at_ms(300);
+    rig.shows(3);
+    rig.edit(|video| video.file = Some("other.mp4".into()));
+    assert_eq!(rig.frame().map(|frame| shade_of(&frame)), Some(3));
+    rig.shows(0);
+    rig.edit(|video| video.file = None);
+    assert_eq!(rig.frame().map(|frame| shade_of(&frame)), None);
+    assert_eq!(rig.problem().as_deref(), Some("Choose a video file."));
+}
+
+/// Source identifiers are per collection (ADR-0129): the video of another
+/// collection that has the same number and file starts from its beginning,
+/// on air or shown later.
+#[test]
+fn a_video_never_goes_on_from_the_place_of_another_collection() {
+    let video = VideoFile {
+        restart_on_activate: false,
+        ..clip()
+    };
+    let mut rig = Rig::new(video, Some(FakeReader::new(10)));
+    rig.at_ms(420);
+    rig.shows(4);
+    rig.inputs.follow_collection(1);
+    rig.show();
+    rig.shows(0);
+    rig.at_ms(720);
+    rig.shows(3);
+    rig.hide();
+    rig.inputs.follow_collection(2);
+    rig.show();
+    rig.shows(0);
+}

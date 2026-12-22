@@ -69,6 +69,14 @@ impl ChatFeed {
         }
     }
 
+    /// Draw `widget`, the same source with other settings, from the next
+    /// poll on; the last drawing is shown until then, and one in flight
+    /// still arrives, so a setting dragged along is followed.
+    pub(super) fn follow(&mut self, widget: &ChatWidget) {
+        self.widget = widget.clone();
+        self.drawn = None;
+    }
+
     /// Why the widget is not drawn, if it is not.
     pub(super) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()

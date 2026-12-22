@@ -47,6 +47,8 @@
 
 #[cfg(test)]
 mod device_tests;
+#[cfg(test)]
+mod edit_tests;
 mod effects;
 #[cfg(test)]
 mod mask_tests;

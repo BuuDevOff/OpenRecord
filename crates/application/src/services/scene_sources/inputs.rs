@@ -28,7 +28,8 @@
 //! the other through the video file reader, and says what plays on the
 //! playlist board when the inputs were given one (ADR-0274); an audio
 //! file is heard through the audio engine, never drawn. The other kinds
-//! are reported as not drawn.
+//! are reported as not drawn. A source edited while it is shown stays on
+//! air, and what plays goes on ([`edits`], ADR-0295).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,7 +39,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion, VideoFile};
+use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
@@ -47,6 +48,7 @@ use tracing::warn;
 use self::alert_widget::{AlertFeed, AlertPorts};
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
+use self::edits::{Held, HeldRule};
 use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
 use self::slideshow::Player;
@@ -143,6 +145,8 @@ struct Input {
     region: Option<SourceRegion>,
     state: State,
     frame: Option<VideoFrame>,
+    /// Set while `frame` is still the last picture before an edit.
+    held: Option<HeldRule>,
     /// Whether every pixel of `frame` has the same colour.
     uniform: bool,
     /// When `frame` was captured, while no one took it with
@@ -321,53 +325,55 @@ impl Inputs {
 
     /// Say which collection the next [`reconcile`](Self::reconcile) is
     /// given, by the scene service's `opened()`. Source identifiers are
-    /// per collection (ADR-0129): a text or an image of another one keeps
-    /// no picture of the source that had its identifier.
+    /// per collection (ADR-0129): a source of another one keeps no picture
+    /// of the source that had its identifier, nor goes on from its place.
     pub(crate) fn follow_collection(&mut self, opened: u64) {
         self.opened = opened;
     }
 
     /// Keep exactly the inputs of `needed`, built from their settings in
-    /// `collection`. A text or an image changed shows its last picture
-    /// until the new one is ready, so an edit never takes it off the air.
+    /// `collection`. A source edited since the last call stays on air: it
+    /// follows the edit in place, or shows its last picture until the new
+    /// one is ready ([`edits`]).
     pub(crate) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
         let before = self.entries.len();
         let now = self.clock.now();
         let mut changed = false;
+        // The last pictures of the sources opened again below.
+        let mut held: HashMap<SourceId, Held> = HashMap::new();
+        let same_collection = self.reconciled == self.opened;
+        self.reconciled = self.opened;
+        if !same_collection {
+            self.resume.clear();
+            self.playlist_resume.clear();
+        }
         let resume = &mut self.resume;
         let playlist_resume = &mut self.playlist_resume;
         let (playlists, videos) = (self.playlists.as_ref(), self.videos.as_ref());
-        // The pictures of the texts and images drawn again.
-        let mut former: HashMap<SourceId, VideoFrame> = HashMap::new();
-        let same_collection = self.reconciled == self.opened;
-        self.reconciled = self.opened;
         self.entries.retain(|id, input| {
-            let source = collection
-                .source(*id)
-                .filter(|source| needed.contains(id) && source.region == input.region);
-            if let Some(kind) = source.map(|source| &source.kind) {
-                if *kind == input.kind {
-                    return true;
-                }
-                // A video paused or played again goes on as it is.
-                if let Some(paused) = input.pause_switch(kind) {
-                    input.kind = kind.clone();
-                    if let State::Video(player) = &mut input.state {
-                        player.set_paused(paused, now);
+            let source = collection.source(*id).filter(|_| needed.contains(id));
+            if let Some(source) = source {
+                if source.kind == input.kind && source.region == input.region {
+                    // Another collection's source does not go on with what
+                    // this one's played, even the same file.
+                    if same_collection || !input.plays() {
+                        return true;
                     }
-                    changed = true;
-                    return true;
-                }
-                if input.goes_on(kind, now, videos, same_collection) {
-                    changed = true;
-                    return true;
-                }
-                if same_collection && input.redraws(kind) {
-                    former.extend(input.frame.take().map(|frame| (*id, frame)));
+                } else if same_collection {
+                    if input.follow(source, now, videos) {
+                        if let (State::Playlist(player), Some(board)) = (&input.state, playlists) {
+                            if let Some(playing) = player.now_playing() {
+                                board.set(*id, Some(playing));
+                            }
+                        }
+                        changed = true;
+                        return true;
+                    }
+                    held.extend(input.hand_over(source, now).map(|held| (*id, held)));
                 }
             }
             if let State::Playlist(player) = &input.state {
-                match player.resume(now) {
+                match player.resume(now).filter(|_| same_collection) {
                     Some(place) => playlist_resume.insert(*id, place),
                     None => playlist_resume.remove(id),
                 };
@@ -376,7 +382,7 @@ impl Inputs {
                 }
             }
             if let State::Video(player) = &input.state {
-                match player.resume(now) {
+                match player.resume(now).filter(|_| same_collection) {
                     Some(place) => resume.insert(*id, place),
                     None => resume.remove(id),
                 };
@@ -417,8 +423,8 @@ impl Inputs {
                 now: self.clock.now(),
             };
             let mut input = Input::open(&source.kind, &self.ports, &opening);
-            if matches!(input.state, State::Waiting(_)) {
-                input.frame = former.remove(id);
+            if let Some(held) = held.remove(id) {
+                input.keep_showing(held, now);
             }
             self.entries.insert(*id, input);
             changed = true;
@@ -474,16 +480,7 @@ impl Inputs {
     pub(crate) fn problems(&self) -> impl Iterator<Item = (SourceId, &str)> {
         self.entries
             .iter()
-            .filter_map(|(id, input)| match &input.state {
-                State::Problem(reason) => Some((*id, reason.as_str())),
-                State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
-                State::Chat(feed) => feed.problem().map(|reason| (*id, reason)),
-                State::Alert(feed) => feed.problem().map(|reason| (*id, reason)),
-                State::Video(player) => player.problem().map(|reason| (*id, reason)),
-                State::Playlist(player) => player.problem().map(|reason| (*id, reason)),
-                State::Device(device) => device.problem().map(|reason| (*id, reason)),
-                _ => None,
-            })
+            .filter_map(|(id, input)| Some((*id, input.reason()?)))
     }
 
     /// Close every capture.
@@ -531,6 +528,7 @@ impl Input {
             region: opening.region,
             state: State::Ready,
             frame: None,
+            held: None,
             uniform: false,
             captured: None,
         };
@@ -573,7 +571,12 @@ impl Input {
                 device: Some(target),
                 mode,
             } => match opening.devices {
-                Some(devices) => State::Device(Box::new(DeviceInput::open(devices, target, *mode))),
+                Some(devices) => {
+                    let device = DeviceInput::open(devices, target, *mode);
+                    // A session already running has a picture at once.
+                    input.frame = drawable(&device);
+                    State::Device(Box::new(device))
+                }
                 None => State::Problem(NO_DEVICES.into()),
             },
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
@@ -632,54 +635,9 @@ impl Input {
         input
     }
 
-    /// Take the settings `kind` in place, if this input can: a playlist
-    /// paused, played or cued goes on, and an alert widget edited keeps
-    /// the alert it shows.
-    fn goes_on(
-        &mut self,
-        kind: &SourceKind,
-        now: Timestamp,
-        videos: Option<&Arc<dyn VideoFileReader>>,
-        same_collection: bool,
-    ) -> bool {
-        let followed = match (&mut self.state, kind) {
-            (State::Playlist(player), SourceKind::MediaPlaylist(new)) => {
-                player.follow(new, now, videos)
-            }
-            (State::Alert(feed), SourceKind::AlertWidget(new)) => {
-                same_collection && feed.follow(new)
-            }
-            _ => false,
-        };
-        if followed {
-            self.kind = kind.clone();
-        }
-        followed
-    }
-
-    /// Whether `kind` is this input's text or image with other settings,
-    /// drawn or decoded again on a helper thread.
-    fn redraws(&self, kind: &SourceKind) -> bool {
-        matches!(
-            (&self.kind, kind),
-            (SourceKind::Text { .. }, SourceKind::Text { .. })
-                | (SourceKind::Image { .. }, SourceKind::Image { .. })
-        )
-    }
-
-    /// The pause switch of `kind`, when it differs from this input's
-    /// video by that switch alone.
-    fn pause_switch(&self, kind: &SourceKind) -> Option<bool> {
-        let (SourceKind::VideoFile(now), SourceKind::VideoFile(new)) = (&self.kind, kind) else {
-            return None;
-        };
-        let VideoFile { paused, .. } = new;
-        now.differs_only_by_pause(new).then_some(*paused)
-    }
-
     /// Take what arrived by `now`, captured frames on the GPU included
     /// with `gpu_frames`; `true` when something changed.
-    fn poll(&mut self, now: Timestamp, gpu_frames: bool) -> bool {
+    fn take(&mut self, now: Timestamp, gpu_frames: bool) -> bool {
         match &mut self.state {
             State::Ready | State::Problem(_) => false,
             State::Chat(feed) => {
@@ -707,7 +665,7 @@ impl Input {
             }
             State::Playlist(player) => {
                 let changed = player.poll(now);
-                if changed && player.frame().is_some() {
+                if changed && (player.frame().is_some() || player.problem().is_some()) {
                     self.frame = player.frame().cloned();
                 }
                 changed
@@ -715,8 +673,7 @@ impl Input {
             State::Device(device) => {
                 let changed = device.poll();
                 if changed {
-                    // Only pictures the compositor takes are drawn.
-                    self.frame = device.frame().filter(|frame| is_cpu_rgba(frame)).cloned();
+                    self.frame = drawable(device);
                 }
                 changed
             }
@@ -782,6 +739,7 @@ impl Input {
     fn close(&mut self) {
         self.state = State::Ready;
         self.frame = None;
+        self.held = None;
         self.captured = None;
     }
 }
@@ -963,6 +921,11 @@ fn solid_frame(rgba: u32) -> VideoFrame {
     }
 }
 
+/// The picture of `device`, when it is one the compositor takes.
+fn drawable(device: &DeviceInput) -> Option<VideoFrame> {
+    device.frame().filter(|frame| is_cpu_rgba(frame)).cloned()
+}
+
 fn is_cpu_rgba(frame: &VideoFrame) -> bool {
     matches!(
         frame,
@@ -992,6 +955,8 @@ pub(crate) mod alert_widget;
 pub(crate) mod chat_widget;
 mod device;
 mod drawer;
+mod edits;
+mod ending;
 mod newest;
 mod playlist;
 mod slideshow;
@@ -1009,6 +974,9 @@ mod consent_tests;
 #[cfg(test)]
 #[path = "inputs/device_tests.rs"]
 mod device_tests;
+#[cfg(test)]
+#[path = "inputs/edits_tests.rs"]
+mod edits_tests;
 #[cfg(test)]
 #[path = "inputs/newest_tests.rs"]
 mod newest_tests;

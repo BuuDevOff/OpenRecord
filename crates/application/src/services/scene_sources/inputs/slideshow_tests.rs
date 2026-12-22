@@ -371,13 +371,12 @@ fn a_folder_shows_the_images_it_lists() {
 }
 
 #[test]
-fn new_settings_start_the_slideshow_again() {
-    let show = cut(files(&["red.png", "green.png"]), SlideshowEnd::Loop);
+fn a_list_of_other_images_starts_the_slideshow_again() {
+    let show = cut(files(&["red.png", "red.png"]), SlideshowEnd::Loop);
     let mut rig = Rig::new(show, rgb_images(), None);
     rig.shows(0, 0, RED);
-    rig.at_ms(1_000);
-    rig.shows(0, 0, GREEN);
-    let changed = cut(files(&["blue.png", "red.png"]), SlideshowEnd::Loop);
+    rig.at_ms(1_500);
+    let changed = cut(files(&["blue.png", "green.png"]), SlideshowEnd::Loop);
     rig.service
         .set_source_kind(rig.source, SourceKind::Slideshow(changed), None)
         .unwrap();
@@ -385,8 +384,10 @@ fn new_settings_start_the_slideshow_again() {
     rig.inputs.reconcile(&rig.service.snapshot(), &needed);
     // Its first image shows from the moment it was opened again.
     rig.shows(0, 0, BLUE);
-    rig.at_ms(2_000);
-    rig.shows(0, 0, RED);
+    rig.at_ms(2_499);
+    rig.shows(0, 0, BLUE);
+    rig.at_ms(2_500);
+    rig.shows(0, 0, GREEN);
 }
 
 #[test]
@@ -456,4 +457,33 @@ fn time_before_the_start_counts_as_the_start() {
         elapsed_ms(start, Timestamp::from_nanos(6_500_000_000)),
         1_500
     );
+}
+
+#[test]
+fn an_edited_slideshow_decodes_nothing_again() {
+    let images = FakeImages::with(&[
+        ("a.png", uniform(4, 4, RED)),
+        ("b.png", uniform(4, 4, GREEN)),
+    ]);
+    let show = cut(files(&["a.png", "b.png"]), SlideshowEnd::Loop);
+    let mut rig = Rig::new(show.clone(), Arc::clone(&images), None);
+    rig.at_ms(1_200);
+    rig.shows(0, 0, GREEN);
+    rig.poll_until("both images", |_| images.loaded().len() == 2);
+    let edited = Slideshow {
+        slide_ms: 5_000,
+        slides: files(&["b.png", "a.png"]),
+        ..show
+    };
+    rig.service
+        .set_source_kind(rig.source, SourceKind::Slideshow(edited), None)
+        .unwrap();
+    let needed = HashSet::from([rig.source]);
+    rig.inputs.reconcile(&rig.service.snapshot(), &needed);
+    rig.shows(0, 0, GREEN);
+    rig.at_ms(5_900);
+    rig.shows(0, 0, GREEN);
+    rig.at_ms(6_000);
+    rig.shows(0, 0, RED);
+    assert_eq!(images.loaded().len(), 2);
 }

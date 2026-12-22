@@ -79,18 +79,6 @@ impl Default for MediaPlaylist {
     }
 }
 
-/// How a playlist's settings differ from those an input plays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaylistChange {
-    /// Only the pause switch: the input pauses or plays on in place.
-    Pause(bool),
-    /// Only the cue (and perhaps the pause switch): the input jumps to the
-    /// cued position.
-    Cue(PlaylistCue),
-    /// Anything else: the input starts again.
-    Other,
-}
-
 impl MediaPlaylist {
     /// How many files the playlist lists.
     #[must_use]
@@ -183,22 +171,6 @@ impl MediaPlaylist {
         PlaylistCue {
             position,
             serial: self.cue.serial.wrapping_add(1),
-        }
-    }
-
-    /// How `new` differs from these settings, for an input playing them.
-    #[must_use]
-    pub fn change_to(&self, new: &Self) -> PlaylistChange {
-        let same_list = self.files == new.files
-            && self.looping == new.looping
-            && self.order == new.order
-            && self.restart_on_activate == new.restart_on_activate;
-        if !same_list {
-            PlaylistChange::Other
-        } else if self.cue != new.cue {
-            PlaylistChange::Cue(new.cue)
-        } else {
-            PlaylistChange::Pause(new.paused)
         }
     }
 
@@ -366,39 +338,6 @@ mod tests {
             assert_eq!(shuffled.item_at(cue.position), Some(item));
         }
         assert_eq!(MediaPlaylist::default().cue_item(0, 0), None);
-    }
-
-    #[test]
-    fn a_change_is_a_pause_a_cue_or_anything_else() {
-        let playlist = list(3);
-        let paused = MediaPlaylist {
-            paused: true,
-            ..playlist.clone()
-        };
-        assert_eq!(playlist.change_to(&paused), PlaylistChange::Pause(true));
-        let cue = playlist.next_cue(0).unwrap();
-        let cued = MediaPlaylist {
-            cue,
-            ..paused.clone()
-        };
-        assert_eq!(playlist.change_to(&cued), PlaylistChange::Cue(cue));
-        for other in [
-            MediaPlaylist {
-                looping: false,
-                ..playlist.clone()
-            },
-            MediaPlaylist {
-                order: PlaylistOrder::Shuffled { seed: 9 },
-                ..playlist.clone()
-            },
-            MediaPlaylist {
-                restart_on_activate: false,
-                ..playlist.clone()
-            },
-            list(2),
-        ] {
-            assert_eq!(playlist.change_to(&other), PlaylistChange::Other);
-        }
     }
 
     #[test]

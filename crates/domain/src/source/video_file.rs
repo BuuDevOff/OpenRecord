@@ -50,15 +50,6 @@ pub struct Playhead {
 }
 
 impl VideoFile {
-    /// Whether `other` differs from these settings by the pause switch
-    /// alone, which a running video follows without starting again.
-    #[must_use]
-    pub fn differs_only_by_pause(&self, other: &Self) -> bool {
-        self.file == other.file
-            && self.looping == other.looping
-            && self.restart_on_activate == other.restart_on_activate
-    }
-
     /// The moment of the file shown after `played_ns` nanoseconds of
     /// playing time, for a file `duration_ns` long (`None` while the
     /// length is not known yet). A looping video wraps around its length;
@@ -183,33 +174,5 @@ mod tests {
             check(Some("a\u{7}b.mp4".into())),
             refused(SourceProblem::PathControlCharacter)
         );
-    }
-
-    #[test]
-    fn only_the_pause_switch_is_followed_in_place() {
-        let video = VideoFile {
-            file: Some("clip.mp4".into()),
-            ..VideoFile::default()
-        };
-        let paused = VideoFile {
-            paused: true,
-            ..video.clone()
-        };
-        assert!(video.differs_only_by_pause(&paused));
-        let other_file = VideoFile {
-            file: Some("other.mp4".into()),
-            ..paused.clone()
-        };
-        assert!(!video.differs_only_by_pause(&other_file));
-        let once = VideoFile {
-            looping: false,
-            ..video.clone()
-        };
-        assert!(!video.differs_only_by_pause(&once));
-        let resume = VideoFile {
-            restart_on_activate: false,
-            ..video.clone()
-        };
-        assert!(!video.differs_only_by_pause(&resume));
     }
 }
