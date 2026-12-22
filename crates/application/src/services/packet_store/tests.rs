@@ -5,6 +5,7 @@
 //! is refused.
 
 mod concurrent;
+mod fuzz;
 mod hand_off;
 mod random;
 mod retention;
