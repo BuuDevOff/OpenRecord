@@ -15,7 +15,9 @@
 //!   samples) of its flash, in the middle of the file and not only at its
 //!   start, for AAC from Media Foundation (Windows) and from ffmpeg, and
 //!   within a millisecond (Matroska's tick) for FLAC and PCM, which have no codec delay;
-//! - **metadata**: the name, language and default flag of every track.
+//! - **metadata**: the creation time of the file (and of every track in
+//!   the MP4 family), and the name, language and default flag of every
+//!   track.
 //!
 //! Files: fragmented MP4 with the video alone (the single-track writer)
 //! and with two AAC tracks; classic MP4, QuickTime and Matroska with the
@@ -31,6 +33,7 @@ use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures::executor::block_on;
@@ -86,6 +89,13 @@ const BLOCK_H: usize = 24;
 const FLASH_TOP: usize = 48;
 const BLACK: u8 = 16;
 const WHITE: u8 = 235;
+
+/// When every file says it was made: 2026-12-22 12:00:00 UTC.
+fn created() -> SystemTime {
+    UNIX_EPOCH + Duration::from_hours(499_428)
+}
+/// [`created`] as ffprobe writes a `creation_time` tag.
+const CREATED: &str = "2026-12-22T12:00:00.000000Z";
 
 /// A click: 20 ms of 1 kHz at half of full scale, from silence.
 const CLICK_LEVEL: f64 = 0.5;
@@ -538,6 +548,7 @@ fn write(container: Container, name: &str, audio: &[Audio]) -> PathBuf {
     packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
     let file = std::fs::File::create(&path).unwrap();
     let mut writer = Muxer::default()
+        .with_creation_time(created())
         .open(container, tracks, Box::new(file))
         .unwrap_or_else(|error| panic!("{container:?}: {error}"));
     for (track, packet) in &packets {
@@ -840,7 +851,7 @@ fn each_click_is_heard_within_one_audio_frame_of_its_flash() {
 }
 
 #[test]
-fn every_track_reads_back_its_name_language_and_default_flag() {
+fn every_file_reads_back_its_creation_time_and_every_track_its_name_language_and_default() {
     if !tools_present("metadata") {
         return;
     }
@@ -850,11 +861,25 @@ fn every_track_reads_back_its_name_language_and_default_flag() {
             &case.path,
             &[
                 "-show_entries",
-                "stream=codec_type,codec_name:stream_tags=language,title,handler_name:\
-                 stream_disposition=default",
+                "stream=codec_type,codec_name:stream_tags=language,title,handler_name,\
+                 creation_time:stream_disposition=default:format_tags=creation_time",
             ],
         );
+        // The time the muxer was given, from the movie header or the
+        // segment's DateUTC; the MP4 family also gives it per track.
+        assert_eq!(
+            report["format"]["tags"]["creation_time"], CREATED,
+            "{label}: {report}"
+        );
         let streams = report["streams"].as_array().unwrap();
+        if !case.is_matroska() {
+            for stream in streams {
+                assert_eq!(
+                    stream["tags"]["creation_time"], CREATED,
+                    "{label}: {stream}"
+                );
+            }
+        }
         assert_eq!(streams.len(), 1 + case.audio.len(), "{label}: {report}");
         assert_eq!(streams[0]["codec_name"], "av1", "{label}");
         assert_eq!(streams[0]["disposition"]["default"], 1, "{label}");
