@@ -76,7 +76,11 @@ solo is applied:
   monitoring (`separation_issues`): the send would carry monitored audio
   into a recording or a stream. An input monitored only is then heard
   nowhere until the routing is fixed.
-- Solo still replaces whatever a Monitor bus hears, sends included.
+- Solo still replaces whatever a Monitor bus hears, sends included. A
+  Monitor bus that feeds an output other than monitoring does not hear a
+  soloed input monitored only, nor a soloed node that a Monitor bus
+  feeds: solo must not carry into a recording or a stream what the mode
+  keeps out of it.
 
 The engine is unchanged: the modes are connections of the plan it
 already runs, so the real-time path, its allocation-free blocks and its

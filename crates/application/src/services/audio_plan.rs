@@ -349,6 +349,18 @@ fn already_reaches(
     false
 }
 
+/// Monitor buses that feed a recorded or streamed output: monitored
+/// audio must not go through them.
+fn leaking_monitors(document: &RoutingDocument) -> BTreeSet<NodeKey> {
+    separation_issues(document)
+        .iter()
+        .filter_map(|issue| match issue {
+            RoutingIssue::MonitorFeedsOutput { bus, .. } => Some(NodeKey::Bus(*bus)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The per-input monitoring of ADR-0154: sends into the monitoring bus,
 /// and the routes of inputs monitored only left out.
 fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<ConnectionPlan>) {
@@ -360,15 +372,7 @@ fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<Connection
     if monitored.is_empty() {
         return;
     }
-    // Monitor buses that feed a recorded or streamed output: monitored
-    // audio must not go through them.
-    let leaking: BTreeSet<NodeKey> = separation_issues(document)
-        .iter()
-        .filter_map(|issue| match issue {
-            RoutingIssue::MonitorFeedsOutput { bus, .. } => Some(NodeKey::Bus(*bus)),
-            _ => None,
-        })
-        .collect();
+    let leaking = leaking_monitors(document);
     for input in &monitored {
         if input.monitor == MonitorMode::MonitorOnly {
             let key = node_key(NodeRef::Input(input.id));
@@ -399,6 +403,10 @@ fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<Connection
 /// except one that the bus feeds itself, which would be a loop. A loop
 /// can go through what solo gives another Monitor bus, so each bus is
 /// checked against the connections as they are by then.
+///
+/// A Monitor bus that feeds a recorded or streamed output does not hear a
+/// soloed node that may carry an input monitored only (ADR-0154): the
+/// input itself, a Monitor bus, or what a Monitor bus feeds.
 fn apply_solo(document: &RoutingDocument, connections: &mut Vec<ConnectionPlan>) {
     let soloed: Vec<NodeKey> = document
         .nodes()
@@ -419,12 +427,26 @@ fn apply_solo(document: &RoutingDocument, connections: &mut Vec<ConnectionPlan>)
     let route = document.monitoring_bus().map(|b| NodeKey::Bus(b.id));
     monitors.sort_by_key(|monitor| Some(*monitor) != route);
     connections.retain(|c| !monitors.contains(&c.to));
+    let leaking = leaking_monitors(document);
+    let mut monitored_only: BTreeSet<NodeKey> = document
+        .inputs
+        .iter()
+        .filter(|input| input.monitor == MonitorMode::MonitorOnly)
+        .map(|input| node_key(NodeRef::Input(input.id)))
+        .collect();
+    if !monitored_only.is_empty() {
+        for monitor in &monitors {
+            monitored_only.extend(fed_by(connections, *monitor));
+        }
+    }
     for monitor in monitors {
         let fed = fed_by(connections, monitor);
+        let leaks = leaking.contains(&monitor);
         connections.extend(
             soloed
                 .iter()
                 .filter(|node| !fed.contains(node))
+                .filter(|node| !(leaks && monitored_only.contains(node)))
                 .map(|node| post(*node, monitor)),
         );
     }
@@ -978,5 +1000,39 @@ mod tests {
             [node_key(desktop), NodeKey::Bus(speakers)]
         );
         assert_eq!(into(&graph, speakers), [node_key(desktop)]);
+    }
+
+    #[test]
+    fn solo_never_carries_an_input_monitored_only_into_an_output() {
+        // The Monitor bus feeds recorded track 3.
+        let (mut document, mic, monitor) = monitored_document();
+        let third = NodeRef::Track(document.tracks[2].id);
+        let leak = document.connect_command(monitor, third, TapPoint::PostFader);
+        leak.apply(&mut document).unwrap();
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        document.inputs[1].strip.solo = true;
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(sends_from(&graph, NodeRef::Input(mic)), []);
+
+        // Another Monitor bus, which feeds nothing, plays it; soloed too,
+        // that bus does not carry it into the first one.
+        let add = document.add_bus_command("Phones", BusKind::Monitor, ChannelLayout::Stereo);
+        add.apply(&mut document).unwrap();
+        let bus = document.buses.last().unwrap().id;
+        let phones = NodeRef::Bus(bus);
+        document.routes.monitoring.bus = Some(bus);
+        document.buses.last_mut().unwrap().strip.solo = true;
+        let graph = plan_of(&document).graph.unwrap();
+        assert_eq!(
+            sends_from(&graph, NodeRef::Input(mic)),
+            [(node_key(phones), TapPoint::PostFader)]
+        );
+        assert_eq!(sends_from(&graph, phones), []);
+
+        // An input that may reach outputs is soloed as ever.
+        document.inputs[1].monitor = MonitorMode::Off;
+        let graph = plan_of(&document).graph.unwrap();
+        assert!(sends_from(&graph, NodeRef::Input(mic))
+            .contains(&(node_key(monitor), TapPoint::PostFader)));
     }
 }
