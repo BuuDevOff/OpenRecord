@@ -39,6 +39,7 @@ use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 
 use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
+use super::label::LabelState;
 use super::monitor::MonitorMenu;
 use super::pan;
 use super::routes;
@@ -86,6 +87,9 @@ pub struct MixerPanel {
     pub(super) monitor_menu: Option<MonitorMenu>,
     /// The focus of the monitoring menu while it is open.
     pub(super) monitor_focus: FocusHandle,
+    /// The strips' names and colours: their menu, the rename field and
+    /// the changes on their way (ADR-0182).
+    pub(super) label: LabelState,
     /// What takes the focus once the next frame is drawn: a field shown
     /// by this event is not drawn yet, and Production claims the focus
     /// on a press before the panel's own claim.
@@ -127,6 +131,7 @@ impl MixerPanel {
             effect_edits: EffectQueue::default(),
             monitor_menu: None,
             monitor_focus: cx.focus_handle(),
+            label: LabelState::new(cx),
             pending_focus: None,
         };
         panel.follow(cx);
@@ -342,6 +347,7 @@ impl MixerPanel {
     /// Whether any strip or the effects editor has an edit on its way.
     fn editing(&self) -> bool {
         self.effect_edits.busy()
+            || self.label.busy()
             || self
                 .effects
                 .as_ref()

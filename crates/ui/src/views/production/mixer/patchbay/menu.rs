@@ -29,7 +29,6 @@ use gpui::{
     anchored, deferred, div, prelude::*, AnyElement, App, Context, KeyBinding, KeyDownEvent,
     MouseDownEvent, Pixels, Window,
 };
-use openrecord_domain::audio_routing::defaults::{MASTER_COLOR, TRACK_COLORS};
 use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Hit, Item, Scene, Selection,
 };
@@ -37,6 +36,7 @@ use openrecord_domain::audio_routing::{
     ConnectionId, GroupId, NodeRef, Point, Rgb, RoutingCommand, RoutingDocument,
 };
 
+use super::super::label::{NO_COLOR, SWATCHES};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 use crate::theme::Palette;
@@ -61,22 +61,6 @@ gpui::actions!(
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseMenu, Some(MENU_CONTEXT))]);
 }
-
-/// The colours a node or a group can take, by name: the default track
-/// colours and the Master bus's.
-pub(super) const SWATCHES: [(&str, Rgb); 7] = [
-    ("Blue", TRACK_COLORS[0]),
-    ("Green", TRACK_COLORS[1]),
-    ("Amber", TRACK_COLORS[2]),
-    ("Red", TRACK_COLORS[3]),
-    ("Violet", TRACK_COLORS[4]),
-    ("Cyan", TRACK_COLORS[5]),
-    ("Silver", MASTER_COLOR),
-];
-
-/// The entry that leaves an input or a processor without a colour of its
-/// own (ADR-0182).
-pub(super) const NO_COLOR: &str = "No colour";
 
 /// What a menu is about.
 #[derive(Debug, Clone, Copy, PartialEq)]

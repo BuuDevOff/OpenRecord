@@ -26,6 +26,9 @@ use super::routes::RouteBadge;
 /// The Tab stops of one strip, in Tab order.
 #[derive(Debug, Clone)]
 pub(super) struct StripFocus {
+    /// The name, which opens the menu to rename the strip or recolour it
+    /// (ADR-0182).
+    pub(super) label: FocusHandle,
     /// The fader.
     pub(super) fader: FocusHandle,
     /// The mute button.
@@ -49,6 +52,7 @@ impl StripFocus {
     fn new(cx: &mut App) -> Self {
         let stop = || cx.focus_handle().tab_stop(true);
         Self {
+            label: stop(),
             fader: stop(),
             mute: stop(),
             solo: stop(),
@@ -64,6 +68,8 @@ impl StripFocus {
 /// The texts of a strip, built once per change.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct StripTexts {
+    /// What a screen reader says of the name, which opens its menu.
+    pub(super) label: SharedString,
     /// The fader's readout, such as "-6.0 dB".
     pub(super) gain: SharedString,
     /// What a screen reader says of the fader.
@@ -95,6 +101,7 @@ pub(super) struct StripTexts {
 impl StripTexts {
     fn new(name: &str, strip: Strip, trim: Option<f32>, monitor: Option<MonitorMode>) -> Self {
         Self {
+            label: format!("{name}: rename or change the colour").into(),
             gain: fader::label(strip.gain),
             fader: format!("Fader of {name}").into(),
             mute: format!("Mute {name}").into(),
@@ -148,7 +155,7 @@ pub(super) struct StripRow {
     pub(super) name: SharedString,
     /// What it is: "Input", "Master", "Monitor", "Track"...
     pub(super) role: &'static str,
-    /// Its colour; inputs have none.
+    /// Its colour; an input has none until the user picks one.
     pub(super) color: Option<Hsla>,
     /// Whether it is stereo, and so has a pan control.
     pub(super) stereo: bool,
@@ -242,7 +249,7 @@ struct Spec {
 }
 
 /// A routing colour as the views draw it.
-fn swatch(color: Rgb) -> Hsla {
+pub(super) fn swatch(color: Rgb) -> Hsla {
     gpui::rgb(u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b)).into()
 }
 
@@ -262,7 +269,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         target: MeterTarget::Source(SourceKey(input.id.get())),
         name: input.name.clone(),
         role: "Input",
-        color: None,
+        color: input.color,
         strip: input.strip,
         trim: Some(input.trim),
         monitor: Some(input.monitor),

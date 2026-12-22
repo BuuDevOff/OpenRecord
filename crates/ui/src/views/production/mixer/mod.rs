@@ -17,6 +17,9 @@ mod draw_effects;
 mod editor;
 mod effects;
 mod fader;
+mod label;
+#[cfg(test)]
+mod label_tests;
 mod meter;
 mod monitor;
 mod pan;

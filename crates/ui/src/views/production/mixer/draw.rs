@@ -14,8 +14,8 @@
 
 use gpui::{
     actions, anchored, canvas, deferred, div, point, prelude::*, relative, Anchor, ClickEvent,
-    Context, Div, DragMoveEvent, FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton,
-    MouseDownEvent, Render, Role, SharedString, Stateful, Toggled, Window,
+    Context, Div, DragMoveEvent, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    Render, Role, SharedString, Stateful, Toggled, Window,
 };
 
 use super::fader;
@@ -819,6 +819,7 @@ fn strip(
     row: &StripRow,
     open: bool,
     menu: Option<&MenuView>,
+    label: super::label::LabelView,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
@@ -844,18 +845,9 @@ fn strip(
                 .flex_none()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(div().flex_none().size(px(6.0)).rounded_full().bg(swatch))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(font_size::CAPTION))
-                        .line_height(px(line_height::CAPTION))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text)
-                        .child(row.name.clone()),
-                )
+                .child(super::label::name(
+                    index, row, swatch, label, keyboard, palette, window, cx,
+                ))
                 .child(effects_button(
                     index, row, open, keyboard, palette, window, cx,
                 ))
@@ -918,11 +910,13 @@ impl Render for MixerPanel {
             .map(|(index, row)| {
                 let edited = open == Some(row.node);
                 let menu = self.menu_view(row);
+                let label = self.label_view(row);
                 strip(
                     index,
                     row,
                     edited,
                     menu.as_ref(),
+                    label,
                     keyboard,
                     &palette,
                     window,
