@@ -22,8 +22,16 @@
 //! [`ProgramCanvas::with_filterer`] before the scene is composed. Without
 //! one, or when it fails, the layers are drawn unfiltered, in their blend
 //! modes. Image masks are left out: the layer is drawn unmasked.
+//!
+//! Given a [`FollowedProgram`] ([`ProgramCanvas::with_program`]), the
+//! canvas composes that studio canvas's Program instead of the active
+//! scene, a stinger played over its stinger transitions; see
+//! [`program`].
 
 mod effects;
+mod program;
+#[cfg(test)]
+mod program_tests;
 #[cfg(test)]
 mod reconnect_tests;
 #[cfg(test)]
@@ -50,7 +58,8 @@ use crate::ports::capture::{
     VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{
-    CanvasFormat, CompositorError, FrameConverter, LayerFilter, Scene, SceneComposer, SceneFilterer,
+    CanvasFormat, CompositorError, FrameConverter, Layer, LayerFilter, Rect, Scene, SceneComposer,
+    SceneFilterer,
 };
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::text::TextRasterizer;
@@ -58,6 +67,9 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
+
+pub use self::program::FollowedProgram;
+use self::program::Shot;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
 
 /// Longest the first frame waits for the sources of the scene to deliver
@@ -137,6 +149,8 @@ pub struct ProgramCanvas {
     /// Reconnect asked from the views (ADR-0197); without it a lost
     /// source stays lost until the scene stops and starts showing it.
     reconnects: Option<Arc<SourceReconnects>>,
+    /// The Program composed instead of the active scene.
+    program: Option<FollowedProgram>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -171,6 +185,7 @@ impl ProgramCanvas {
             folders: None,
             videos: None,
             filterer: None,
+            program: None,
             reconnects: None,
             shown: Arc::default(),
         }
@@ -214,6 +229,15 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_reconnects(mut self, reconnects: Arc<SourceReconnects>) -> Self {
         self.reconnects = Some(reconnects);
+        self
+    }
+
+    /// The same canvas, composing the Program of `program` instead of the
+    /// active scene, with its stinger played over its stinger transitions
+    /// (TASK.md 5.7b, ADR-0141).
+    #[must_use]
+    pub fn with_program(mut self, program: FollowedProgram) -> Self {
+        self.program = Some(program);
         self
     }
 
@@ -290,6 +314,7 @@ impl VideoCapturePort for ProgramCanvas {
             folders: self.folders.clone(),
             videos: self.videos.clone(),
             filterer: self.filterer.clone(),
+            program: self.program.clone(),
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             composer,
             frames: frames_tx,
@@ -330,6 +355,7 @@ struct Runner {
     filterer: Option<Arc<dyn SceneFilterer>>,
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
+    program: Option<FollowedProgram>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -417,12 +443,18 @@ impl Runner {
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
         let mut filter_failed = false;
+        let mut track = self.program.as_ref().map(FollowedProgram::track);
         let mut slot = Instant::now();
         let mut holding = Some(slot + FIRST_FRAME_WAIT);
         info!("the program canvas started");
         loop {
             inputs.poll();
-            let (mut laid, waiting) = self.lay_out(&mut inputs, holding.is_some());
+            let pts = self.clock.now();
+            let showing = match (&self.program, track.as_mut()) {
+                (Some(program), Some(track)) => program.shot(track, pts),
+                _ => Shot::of(self.scenes.active()),
+            };
+            let (mut laid, waiting) = self.lay_out(&mut inputs, holding.is_some(), &showing);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -437,12 +469,14 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, false);
+                    (laid, _) = self.lay_out(&mut inputs, false, &showing);
                 }
                 slot = Instant::now();
             }
             let (scene, sources) = self.filtered(laid, &mut filter_failed);
-            let pts = self.clock.now();
+            // The stinger frame goes over the filtered scene, so the
+            // filtered layers keep their source indices.
+            let (scene, sources) = self.overlaid(scene, sources, showing.overlay);
             match self.composer.compose(&scene, &sources, pts) {
                 Ok(frame) => {
                     failed = false;
@@ -518,11 +552,34 @@ impl Runner {
         }
     }
 
-    /// The active scene laid out on the canvas with its sources' frames
+    /// `scene` with `overlay`, a stinger frame, as one more layer over the
+    /// whole canvas, stretched to it.
+    fn overlaid(
+        &self,
+        mut scene: Scene,
+        mut sources: Vec<VideoFrame>,
+        overlay: Option<VideoFrame>,
+    ) -> (Scene, Vec<VideoFrame>) {
+        if let Some(frame) = overlay {
+            sources.push(frame);
+            #[allow(clippy::cast_precision_loss)]
+            let rect = Rect::new(
+                0.0,
+                0.0,
+                self.config.canvas.width as f32,
+                self.config.canvas.height as f32,
+            );
+            scene.layers.push(Layer::new(sources.len() - 1, rect));
+        }
+        (scene, sources)
+    }
+
+    /// The scene of `shot` laid out on the canvas with its sources' frames
     /// and its layers' filters, and how many of its sources are still
     /// opening. While `holding`, such sources are said to be waiting;
-    /// after, not drawn.
-    fn lay_out(&self, inputs: &mut Inputs, holding: bool) -> (Laid, usize) {
+    /// after, not drawn. The sources of the other scene of a stinger
+    /// playing stay open.
+    fn lay_out(&self, inputs: &mut Inputs, holding: bool, shot: &Shot) -> (Laid, usize) {
         let background = Laid {
             scene: Scene {
                 background: self.config.background,
@@ -532,7 +589,7 @@ impl Runner {
             sources: Vec::new(),
         };
         let collection = self.scenes.snapshot();
-        let Some(active) = self.scenes.active() else {
+        let Some(active) = shot.scene else {
             inputs.reconcile(&collection, &HashSet::new());
             *lock(&self.shown) = CanvasShown::default();
             return (background, 0);
@@ -552,12 +609,26 @@ impl Runner {
                 return (background, 0);
             }
         };
-        let needed: HashSet<SourceId> = list
+        let mut needed: HashSet<SourceId> = list
             .layers
             .iter()
             .map(|layer| layer.source)
             .chain(list.unsized_sources.iter().copied())
             .collect();
+        if let Some(other) = shot.other {
+            let size_of = |source| inputs.size_of(source);
+            if let Ok(other) =
+                openrecord_domain::scene::render_list(&collection, other, canvas, &size_of)
+            {
+                needed.extend(
+                    other
+                        .layers
+                        .iter()
+                        .map(|layer| layer.source)
+                        .chain(other.unsized_sources.iter().copied()),
+                );
+            }
+        }
         if let Some(reconnects) = &self.reconnects {
             // Closed here, opened again just below.
             lock(reconnects).close_asked(inputs, &collection, &needed);
