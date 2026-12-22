@@ -51,6 +51,9 @@ openrecord-nvenc.workspace = true
 futures.workspace = true
 
 [dev-dependencies]
+# The pipeline tests start capture ports on every system; the app itself
+# only needs it on Windows (above).
+futures.workspace = true
 # The application-level recording tests (ADR-0074): a synthetic capture
 # source, and the fragmented MP4 reader that checks their files.
 openrecord-tests = { path = "../../tests" }
