@@ -36,30 +36,28 @@ use openrecord_application::ports::preferences::{AudioRoutingMode, PreferencesSt
 
 pub use self::simple::SimpleRoutingView;
 use crate::components::{segmented, OnChange};
+use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Appearance;
 use crate::tokens::{font_size, line_height, px, spacing};
 use crate::views::RoutingMatrixView;
 
 /// Under the switch in Simple mode.
-pub(crate) const SIMPLE_CAPTION: &str = "Each source with its volume, its mute and the tracks \
-                                         it reaches. A greyed box is a track the source \
-                                         reaches through a bus; Advanced mode changes it. \
-                                         Changes apply at once.";
+pub(crate) const SIMPLE_CAPTION: Key = Key::RoutingModeSimpleCaption;
 /// Under the switch in Advanced mode.
-pub(crate) const ADVANCED_CAPTION: &str = "Which sources feed which tracks directly, and at \
-                                           what gain. A ring marks a source that reaches a \
-                                           track through a bus. Changes apply at once.";
+pub(crate) const ADVANCED_CAPTION: Key = Key::RoutingModeAdvancedCaption;
 /// Said when the mode cannot be kept for the next launch.
-pub(crate) const NOT_SAVED: &str = "The mode is used until Open Record closes: it could not \
-                                    be saved.";
+pub(crate) const NOT_SAVED: Key = Key::RoutingModeNotSaved;
 
-/// The name of `mode` on the switch.
-pub(crate) fn mode_name(mode: AudioRoutingMode) -> &'static str {
-    match mode {
-        AudioRoutingMode::Simple => "Simple",
-        AudioRoutingMode::Advanced => "Advanced",
-    }
+/// The name of `mode` on the switch, in `language`.
+pub(crate) fn mode_name(mode: AudioRoutingMode, language: Language) -> &'static str {
+    text(
+        match mode {
+            AudioRoutingMode::Simple => Key::RoutingModeSimple,
+            AudioRoutingMode::Advanced => Key::RoutingModeAdvanced,
+        },
+        language,
+    )
 }
 
 /// The routing mode of this session: the one the switch shows, set as it
@@ -192,7 +190,10 @@ impl RoutingModesView {
                 .await;
             this.update(cx, |view, cx| {
                 if save == view.saves {
-                    view.problem = saved.err().map(|_| SharedString::from(NOT_SAVED));
+                    let language = locale::language(cx);
+                    view.problem = saved
+                        .err()
+                        .map(|_| SharedString::from(text(NOT_SAVED, language)));
                     cx.notify();
                 }
             })
@@ -211,9 +212,10 @@ impl RoutingModesView {
 impl Render for RoutingModesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.global::<Appearance>().settings.palette();
+        let language = locale::language(cx);
         let labels: Vec<SharedString> = AudioRoutingMode::ALL
             .iter()
-            .map(|mode| SharedString::from(mode_name(*mode)))
+            .map(|mode| SharedString::from(mode_name(*mode, language)))
             .collect();
         let selected = AudioRoutingMode::ALL
             .iter()
@@ -235,11 +237,14 @@ impl Render for RoutingModesView {
             &palette,
             &on_select,
         )
-        .aria_label("Routing mode");
-        let caption = match self.mode {
-            AudioRoutingMode::Simple => SIMPLE_CAPTION,
-            AudioRoutingMode::Advanced => ADVANCED_CAPTION,
-        };
+        .aria_label(text(Key::RoutingModeName, language));
+        let caption = text(
+            match self.mode {
+                AudioRoutingMode::Simple => SIMPLE_CAPTION,
+                AudioRoutingMode::Advanced => ADVANCED_CAPTION,
+            },
+            language,
+        );
         let mut root = div()
             .flex()
             .flex_col()

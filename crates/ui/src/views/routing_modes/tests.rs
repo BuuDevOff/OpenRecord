@@ -543,7 +543,13 @@ fn a_store_that_cannot_keep_the_mode_still_switches_and_says_so() {
     let problem = rig
         .view
         .read_with(&rig.cx, |view, _| view.problem().cloned());
-    assert_eq!(problem.as_deref(), Some(super::NOT_SAVED));
+    assert_eq!(
+        problem.as_deref(),
+        Some(crate::locale::text(
+            super::NOT_SAVED,
+            crate::locale::Language::English
+        ))
+    );
 }
 
 #[test]
@@ -684,4 +690,43 @@ fn a_change_on_its_way_when_the_mode_switches_is_still_made() {
         NodeRef::Input(mic),
         NodeRef::Track(fifth)
     ));
+}
+
+#[test]
+fn in_french_the_switch_the_groups_and_a_failed_save_are_said_in_french() {
+    use crate::locale::{text, Language, LanguageChoice, Locale};
+
+    assert_eq!(
+        super::mode_name(AudioRoutingMode::Advanced, Language::French),
+        "Avancé"
+    );
+    assert_eq!(
+        super::mode_name(AudioRoutingMode::Advanced, Language::English),
+        "Advanced"
+    );
+    assert_eq!(
+        SourceGroup::DesktopAudio.title(Language::French),
+        "Audio du bureau"
+    );
+    assert_eq!(
+        SourceGroup::DesktopAudio.title(Language::English),
+        "Desktop audio"
+    );
+
+    let routing = routing_over(rich());
+    let mut rig = open_with(&routing, Arc::new(NoRoutingMode::default()));
+    rig.cx.update(|_, cx| {
+        cx.set_global(Locale::default().with_choice(LanguageChoice::Fixed(Language::French)));
+    });
+    set_mode(&mut rig, AudioRoutingMode::Simple);
+    frames(&mut rig.cx, 2);
+    assert!(rig.cx.debug_bounds("simple-source-0").is_some());
+    let problem = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.problem().cloned());
+    assert_eq!(
+        problem.as_deref(),
+        Some(text(super::NOT_SAVED, Language::French))
+    );
+    assert!(problem.is_some_and(|problem| problem.starts_with("Le mode reste en usage")));
 }

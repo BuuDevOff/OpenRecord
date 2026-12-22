@@ -32,8 +32,10 @@ use openrecord_application::services::audio_routing::{
 use openrecord_domain::audio_routing::{InputId, InputKind, NodeRef, RoutingDocument, Strip};
 use openrecord_domain::ids::AudioTrackId;
 
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Percent;
+use crate::views::routing_matrix::pending_sentence;
 
 /// Lowest level of the volume above silence, in decibels: 1 % of the
 /// slider. The slider is linear in decibels from here to 0 dB at 100 %.
@@ -51,13 +53,16 @@ pub(super) enum SourceGroup {
 }
 
 impl SourceGroup {
-    /// The heading of the group.
-    pub(super) fn title(self) -> &'static str {
-        match self {
-            Self::Microphones => "Microphones",
-            Self::DesktopAudio => "Desktop audio",
-            Self::Applications => "Applications",
-        }
+    /// The heading of the group, in `language`.
+    pub(super) fn title(self, language: Language) -> &'static str {
+        text(
+            match self {
+                Self::Microphones => Key::SimpleMicrophones,
+                Self::DesktopAudio => Key::SimpleDesktopAudio,
+                Self::Applications => Key::SimpleApplications,
+            },
+            language,
+        )
     }
 }
 
@@ -470,10 +475,11 @@ impl SimpleRoutingView {
             return;
         };
         self.in_flight = true;
+        let language = locale::language(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { apply(&routing, edit) })
+                .spawn(async move { apply(&routing, edit, language) })
                 .await;
             this.update(cx, |view, cx| view.sent(result, cx)).ok();
         })
@@ -492,14 +498,19 @@ impl SimpleRoutingView {
     }
 }
 
-/// Send `edit` to the routing; an error is said in a sentence.
-fn apply(routing: &AudioRoutingService, edit: SimpleEdit) -> Result<(), String> {
+/// Send `edit` to the routing; an error is said in a sentence of
+/// `language`.
+fn apply(
+    routing: &AudioRoutingService,
+    edit: SimpleEdit,
+    language: Language,
+) -> Result<(), String> {
     let strip = |input: InputId| -> Result<Strip, String> {
         routing
             .draft()
             .input(input)
             .map(|input| input.strip)
-            .ok_or_else(|| "The source is no longer in the routing.".to_owned())
+            .ok_or_else(|| text(Key::SimpleSourceGone, language).to_owned())
     };
     let outcome = match edit {
         SimpleEdit::Volume {
@@ -526,11 +537,11 @@ fn apply(routing: &AudioRoutingService, edit: SimpleEdit) -> Result<(), String> 
     };
     match outcome {
         Ok(EditOutcome::Applied | EditOutcome::Unchanged) => Ok(()),
-        Ok(EditOutcome::Pending(issues)) => Err(format!(
-            "The routing has {} problem{} to fix; the engine keeps the last valid routing.",
-            issues.len(),
-            if issues.len() == 1 { "" } else { "s" }
+        Ok(EditOutcome::Pending(issues)) => Err(pending_sentence(issues.len(), language)),
+        Err(error) => Err(fill(
+            Key::RoutingNotApplied,
+            language,
+            &[("error", &error.to_string())],
         )),
-        Err(error) => Err(format!("The routing change was not applied: {error}")),
     }
 }

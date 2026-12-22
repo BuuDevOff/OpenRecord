@@ -15,6 +15,7 @@ use super::simple::{volume_of, Control, Reach, SimpleRoutingView, SourceGroup, S
 use crate::components::{
     empty_state, focus_ring, icon, slider, toggle, IconName, OnChange, SWITCH_RADIUS,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::{Appearance, Palette, Percent};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
@@ -30,25 +31,26 @@ const BOX_BORDER: f32 = 1.0;
 impl Render for SimpleRoutingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.global::<Appearance>().settings.palette();
+        let language = locale::language(cx);
         let mut root = div().flex().flex_col().gap(px(spacing::M)).w_full();
         if self.routing.is_none() {
             return root.child(empty_state(
-                "The routing is not available",
+                text(Key::SimpleUnavailable, language),
                 self.unavailable.clone(),
                 &palette,
             ));
         }
         if !self.loaded {
             return root.child(empty_state(
-                "Reading the audio routing",
-                "The sources show once it is read.",
+                text(Key::MatrixReading, language),
+                text(Key::SimpleReadingDetail, language),
                 &palette,
             ));
         }
         if self.list.rows.is_empty() {
             root = root.child(empty_state(
-                "No microphone, desktop audio or application",
-                "Add a source in the mixer, or use Advanced mode.",
+                text(Key::SimpleEmpty, language),
+                text(Key::SimpleEmptyDetail, language),
                 &palette,
             ));
         }
@@ -57,7 +59,7 @@ impl Render for SimpleRoutingView {
         for (index, row) in rows.iter().enumerate() {
             if group != Some(row.group) {
                 group = Some(row.group);
-                root = root.child(group_heading(row.group, &palette));
+                root = root.child(group_heading(row.group, language, &palette));
             }
             root = root.child(self.source(index, row, &palette, window, cx));
         }
@@ -68,10 +70,14 @@ impl Render for SimpleRoutingView {
                     .text_size(px(font_size::LABEL))
                     .line_height(px(line_height::LABEL))
                     .text_color(palette.text_muted)
-                    .child(format!(
-                        "{count} other source{} of the routing {} shown in Advanced mode.",
-                        if count == 1 { "" } else { "s" },
-                        if count == 1 { "is" } else { "are" },
+                    .child(fill(
+                        if count == 1 {
+                            Key::SimpleHiddenOne
+                        } else {
+                            Key::SimpleHiddenMany
+                        },
+                        language,
+                        &[("count", &count.to_string())],
                     )),
             );
         }
@@ -90,7 +96,7 @@ impl Render for SimpleRoutingView {
 }
 
 /// The heading of `group`.
-fn group_heading(group: SourceGroup, palette: &Palette) -> Stateful<Div> {
+fn group_heading(group: SourceGroup, language: Language, palette: &Palette) -> Stateful<Div> {
     div()
         .id(("simple-group", group as usize))
         .role(Role::Heading)
@@ -98,7 +104,7 @@ fn group_heading(group: SourceGroup, palette: &Palette) -> Stateful<Div> {
         .line_height(px(line_height::LABEL))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text_muted)
-        .child(group.title())
+        .child(group.title(language))
 }
 
 impl SimpleRoutingView {
@@ -195,7 +201,11 @@ impl SimpleRoutingView {
             .w(px(VOLUME_WIDTH))
             .flex_none()
             .role(Role::Group)
-            .aria_label(SharedString::from(format!("Volume of {}", row.name)))
+            .aria_label(SharedString::from(fill(
+                Key::SimpleVolumeName,
+                locale::language(cx),
+                &[("name", row.name.as_ref())],
+            )))
             .child(slider(
                 SharedString::from(format!("simple-volume-{index}")),
                 volume_of(row.gain),
@@ -219,10 +229,15 @@ impl SimpleRoutingView {
         let input = row.input;
         let focus = self.focus_of(input, Control::Mute, cx);
         let muted = row.muted;
+        let language = locale::language(cx);
         let mut switch = toggle(("simple-mute", index), muted, palette)
             .debug_selector(move || format!("simple-mute-{index}"))
             .role(Role::Switch)
-            .aria_label(SharedString::from(format!("Mute {}", row.name)))
+            .aria_label(SharedString::from(fill(
+                Key::SimpleMuteName,
+                language,
+                &[("name", row.name.as_ref())],
+            )))
             .aria_toggled(if muted { Toggled::True } else { Toggled::False })
             .track_focus(&focus)
             .cursor_pointer()
@@ -244,7 +259,14 @@ impl SimpleRoutingView {
                     .text_size(px(font_size::LABEL))
                     .line_height(px(line_height::LABEL))
                     .text_color(palette.text_muted)
-                    .child(if muted { "Muted" } else { "Mute" }),
+                    .child(text(
+                        if muted {
+                            Key::SimpleMuted
+                        } else {
+                            Key::SimpleMute
+                        },
+                        language,
+                    )),
             )
     }
 
@@ -267,11 +289,22 @@ impl SimpleRoutingView {
         let ticked = reach.ticked();
         let editable = reach.editable();
         let mark = check_mark(ticked, editable, palette);
+        let language = locale::language(cx);
         let label = match &reach.via {
-            Some(bus) => {
-                format!("{source} to {track_name}, through {bus}: change it in Advanced mode")
-            }
-            None => format!("{source} to {track_name}"),
+            Some(bus) => fill(
+                Key::SimpleThroughName,
+                language,
+                &[
+                    ("source", source.as_ref()),
+                    ("track", track_name.as_ref()),
+                    ("bus", bus.as_ref()),
+                ],
+            ),
+            None => fill(
+                Key::MatrixCellName,
+                language,
+                &[("source", source.as_ref()), ("track", track_name.as_ref())],
+            ),
         };
         let mut text = div()
             .text_size(px(font_size::LABEL))
@@ -283,11 +316,11 @@ impl SimpleRoutingView {
             })
             .child(track_name);
         if let Some(bus) = &reach.via {
-            text = text.child(
-                div()
-                    .text_color(palette.text_muted)
-                    .child(format!("via {bus}")),
-            );
+            text = text.child(div().text_color(palette.text_muted).child(fill(
+                Key::SimpleVia,
+                language,
+                &[("bus", bus.as_ref())],
+            )));
         }
         let mut element = div()
             .id(("simple-track", row * 1024 + column))

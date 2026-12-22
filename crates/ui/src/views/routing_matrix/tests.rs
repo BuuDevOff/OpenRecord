@@ -608,3 +608,51 @@ fn the_audio_settings_page_shows_the_matrix_and_its_clicks_reach_the_routing() {
         .any(|c| c.from == source && c.to == track);
     assert!(connected, "the click connected the source to the track");
 }
+
+#[test]
+fn a_crosspoint_and_a_pending_change_are_said_in_english_and_in_french() {
+    use super::draw::cell_state;
+    use super::pending_sentence;
+    use crate::locale::Language::{English, French};
+
+    let on = grid::Crosspoint {
+        on: true,
+        gain: 1.0,
+        muted: false,
+        via: "".into(),
+    };
+    assert_eq!(cell_state(&on, English), "connected at 0.0 dB");
+    assert_eq!(cell_state(&on, French), "connecté à 0.0 dB");
+    let muted = grid::Crosspoint {
+        muted: true,
+        ..on.clone()
+    };
+    assert_eq!(cell_state(&muted, English), "connected at 0.0 dB, muted");
+    assert_eq!(cell_state(&muted, French), "connecté à 0.0 dB, coupé");
+    let off = grid::Crosspoint {
+        on: false,
+        ..on.clone()
+    };
+    assert_eq!(cell_state(&off, French), "non connecté");
+    let through = grid::Crosspoint {
+        via: "Master".into(),
+        ..off
+    };
+    assert_eq!(
+        cell_state(&through, English),
+        "not connected; reaches it through Master"
+    );
+    assert_eq!(
+        cell_state(&through, French),
+        "non connecté\u{a0}; l’atteint par Master"
+    );
+    assert_eq!(
+        pending_sentence(1, English),
+        "The routing has 1 problem to fix; the engine keeps the last valid routing."
+    );
+    assert_eq!(
+        pending_sentence(3, French),
+        "Le routage a 3\u{a0}problèmes à corriger\u{a0}; le moteur garde le dernier routage \
+         valide."
+    );
+}

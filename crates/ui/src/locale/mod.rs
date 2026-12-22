@@ -16,9 +16,11 @@ mod catalog;
 #[cfg(test)]
 mod coverage_tests;
 mod english;
+mod english_audio;
 mod english_production;
 mod english_settings;
 mod french;
+mod french_audio;
 mod french_production;
 mod french_settings;
 

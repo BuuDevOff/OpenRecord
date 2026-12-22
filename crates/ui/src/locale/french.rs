@@ -11,6 +11,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     TABLE,
     super::french_settings::TABLE,
     super::french_production::TABLE,
+    super::french_audio::TABLE,
 ];
 
 /// The keys whose French text is the English one: names and words French

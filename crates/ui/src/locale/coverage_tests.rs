@@ -34,6 +34,8 @@ const COVERED: &[&str] = &[
     "views/settings/video",
     "views/settings/virtual_camera.rs",
     "views/update.rs",
+    "views/routing_matrix",
+    "views/routing_modes",
 ];
 
 /// Files under a covered folder that are not covered, with the reason.
@@ -56,6 +58,41 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "views/settings/video.rs",
         "FPS",
         "a suffix a typed frame rate may end with, read and never shown",
+    ),
+    (
+        "views/routing_matrix/draw.rs",
+        "F2",
+        "the name of a key, the same in every language",
+    ),
+    (
+        "views/routing_matrix/draw.rs",
+        "\\u{2212}1 dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/routing_matrix/draw.rs",
+        "+1 dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/routing_matrix/draw.rs",
+        "0 dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/routing_matrix/grid.rs",
+        "0.0 dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/routing_matrix/grid.rs",
+        "{db:+.1} dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/routing_matrix/grid.rs",
+        "-inf dB",
+        "a level in decibels: a number and the unit's symbol",
     ),
 ];
 

@@ -21,12 +21,12 @@ use super::grid::{
 };
 use super::RoutingMatrixView;
 use crate::components::{empty_state, ghost_button};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
 /// What the hint under the grid says.
-pub(super) const HINT: &str = "Arrow keys move, Space connects or disconnects, + and - change \
-                               the gain, 0 resets it, F2 renames the track, Ctrl+Z undoes.";
+pub(super) const HINT: Key = Key::MatrixHint;
 
 /// The width of the coloured bar over a track's name.
 const SWATCH: f32 = 3.0;
@@ -39,33 +39,34 @@ const RING: f32 = 8.0;
 impl Render for RoutingMatrixView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.global::<Appearance>().settings.palette();
+        let language = locale::language(cx);
         let root = div().flex().flex_col().gap(px(spacing::S)).w_full();
         if self.routing.is_none() {
             return root.child(empty_state(
-                "The routing matrix is not available",
+                text(Key::MatrixUnavailable, language),
                 self.unavailable.clone(),
                 &palette,
             ));
         }
         if !self.loaded {
             return root.child(empty_state(
-                "Reading the audio routing",
-                "The matrix shows once it is read.",
+                text(Key::MatrixReading, language),
+                text(Key::MatrixReadingDetail, language),
                 &palette,
             ));
         }
         if self.grid.is_empty() {
             return root.child(empty_state(
-                "Nothing to route yet",
-                "Add an audio source and a track to connect them here.",
+                text(Key::MatrixEmpty, language),
+                text(Key::MatrixEmptyDetail, language),
                 &palette,
             ));
         }
         self.clamp_offset();
         let focused = self.focus.is_focused(window);
-        root.child(self.grid_frame(focused, &palette, window, cx))
-            .children(self.rename_row(&palette))
-            .child(self.footer(&palette, cx))
+        root.child(self.grid_frame(focused, language, &palette, window, cx))
+            .children(self.rename_row(language, &palette))
+            .child(self.footer(language, &palette, cx))
     }
 }
 
@@ -74,6 +75,7 @@ impl RoutingMatrixView {
     fn grid_frame(
         &self,
         focused: bool,
+        language: Language,
         palette: &Palette,
         window: &Window,
         cx: &mut Context<'_, Self>,
@@ -110,12 +112,14 @@ impl RoutingMatrixView {
             for column in shown_columns.clone() {
                 let at = Cell { row, column };
                 if let Some(cell) = self.grid.cell(at) {
-                    body = body.child(self.crosspoint(at, cell, cursor == Some(at), palette, cx));
+                    let current = cursor == Some(at);
+                    body = body.child(self.crosspoint(at, cell, current, language, palette, cx));
                 }
             }
         }
 
-        let [top, left, corner] = self.headers(shown_rows, shown_columns, cursor, palette, cx);
+        let [top, left, corner] =
+            self.headers(shown_rows, shown_columns, cursor, language, palette, cx);
 
         div()
             .id("routing-matrix")
@@ -123,7 +127,7 @@ impl RoutingMatrixView {
             .track_focus(&self.focus)
             .key_context("RoutingMatrix")
             .role(Role::Grid)
-            .aria_label("Routing matrix: audio sources by output tracks")
+            .aria_label(text(Key::MatrixName, language))
             .aria_row_count(rows + 1)
             .aria_column_count(columns + 1)
             .relative()
@@ -190,6 +194,7 @@ impl RoutingMatrixView {
         shown_rows: Range<usize>,
         shown_columns: Range<usize>,
         cursor: Option<Cell>,
+        language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> [Div; 3] {
@@ -236,7 +241,7 @@ impl RoutingMatrixView {
             .text_size(px(font_size::CAPTION))
             .line_height(px(line_height::CAPTION))
             .text_color(palette.text_faint)
-            .child("Sources \u{2192} Tracks");
+            .child(text(Key::MatrixCorner, language));
 
         [top, left, corner]
     }
@@ -247,6 +252,7 @@ impl RoutingMatrixView {
         at: Cell,
         cell: &Crosspoint,
         cursor: bool,
+        language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
@@ -291,8 +297,12 @@ impl RoutingMatrixView {
             .id(("matrix-cell", row * columns + column))
             .debug_selector(move || format!("matrix-cell-{row}-{column}"))
             .role(Role::GridCell)
-            .aria_label(SharedString::from(format!("{source} to {track}")))
-            .aria_value(SharedString::from(cell_state(cell)))
+            .aria_label(SharedString::from(fill(
+                Key::MatrixCellName,
+                language,
+                &[("source", source.as_ref()), ("track", track.as_ref())],
+            )))
+            .aria_value(SharedString::from(cell_state(cell, language)))
             .aria_toggled(if cell.on {
                 Toggled::True
             } else {
@@ -425,7 +435,7 @@ impl RoutingMatrixView {
 
     /// What the cursor's crosspoint does, its gain buttons, the hint and
     /// the last error.
-    fn footer(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    fn footer(&self, language: Language, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let at = self.cursor;
         let cell = self.grid.cell(at);
         let on = cell.is_some_and(|c| c.on);
@@ -434,20 +444,29 @@ impl RoutingMatrixView {
             self.grid.columns.get(at.column),
             cell,
         ) {
-            (Some(row), Some(column), Some(cell)) => {
-                format!("{} to {}: {}", row.name, column.name, cell_state(cell))
-            }
+            (Some(row), Some(column), Some(cell)) => fill(
+                Key::MatrixSaid,
+                language,
+                &[
+                    ("source", row.name.as_ref()),
+                    ("track", column.name.as_ref()),
+                    ("state", cell_state(cell, language).as_str()),
+                ],
+            ),
             _ => String::new(),
         };
         let gain_button = |id: &'static str, label: &'static str, change: GainKey| {
             let button = ghost_button(id, false, !on, palette)
                 .debug_selector(move || id.to_owned())
                 .role(Role::Button)
-                .aria_label(match change {
-                    GainKey::Unity => "Reset the crosspoint's gain to 0 dB",
-                    GainKey::Step(step) if step > 0.0 => "Raise the crosspoint's gain by 1 dB",
-                    GainKey::Step(_) => "Lower the crosspoint's gain by 1 dB",
-                })
+                .aria_label(text(
+                    match change {
+                        GainKey::Unity => Key::MatrixGainReset,
+                        GainKey::Step(step) if step > 0.0 => Key::MatrixGainRaise,
+                        GainKey::Step(_) => Key::MatrixGainLower,
+                    },
+                    language,
+                ))
                 .child(label);
             if on {
                 button.on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
@@ -498,7 +517,7 @@ impl RoutingMatrixView {
                     ))
                     .child(gain_button("matrix-gain-unity", "0 dB", GainKey::Unity)),
             )
-            .child(caption(HINT.into(), palette.text_faint))
+            .child(caption(text(HINT, language).into(), palette.text_faint))
             .children(
                 self.error
                     .clone()
@@ -507,12 +526,17 @@ impl RoutingMatrixView {
     }
 }
 
-/// What a crosspoint does, in words.
-fn cell_state(cell: &Crosspoint) -> String {
+/// What a crosspoint does, in words of `language`.
+pub(super) fn cell_state(cell: &Crosspoint, language: Language) -> String {
+    let gain = grid::gain_text(cell.gain);
     match (cell.on, cell.muted, cell.via.is_empty()) {
-        (true, false, _) => format!("connected at {}", grid::gain_text(cell.gain)),
-        (true, true, _) => format!("connected at {}, muted", grid::gain_text(cell.gain)),
-        (false, _, true) => "not connected".to_owned(),
-        (false, _, false) => format!("not connected; reaches it through {}", cell.via),
+        (true, false, _) => fill(Key::MatrixConnected, language, &[("gain", gain.as_str())]),
+        (true, true, _) => fill(
+            Key::MatrixConnectedMuted,
+            language,
+            &[("gain", gain.as_str())],
+        ),
+        (false, _, true) => text(Key::MatrixNotConnected, language).to_owned(),
+        (false, _, false) => fill(Key::MatrixThrough, language, &[("bus", cell.via.as_ref())]),
     }
 }

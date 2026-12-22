@@ -9,6 +9,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     TABLE,
     super::english_settings::TABLE,
     super::english_production::TABLE,
+    super::english_audio::TABLE,
 ];
 
 /// The keys of the first areas with their English text: the Language section

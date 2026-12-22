@@ -617,6 +617,57 @@ keys! {
     RecordRecordingTo = "production.record.recording_to",
     RecordSaving = "production.record.saving",
     RecordMissing = "production.record.missing",
+    // Audio: what the routing views say about a change.
+    RoutingPendingOne = "audio.routing.pending_one",
+    RoutingPendingMany = "audio.routing.pending_many",
+    RoutingNotApplied = "audio.routing.not_applied",
+    // Audio: the routing matrix.
+    MatrixHint = "audio.matrix.hint",
+    MatrixUnavailable = "audio.matrix.unavailable",
+    MatrixReading = "audio.matrix.reading",
+    MatrixReadingDetail = "audio.matrix.reading_detail",
+    MatrixEmpty = "audio.matrix.empty",
+    MatrixEmptyDetail = "audio.matrix.empty_detail",
+    MatrixName = "audio.matrix.name",
+    MatrixCorner = "audio.matrix.corner",
+    MatrixCellName = "audio.matrix.cell_name",
+    MatrixSaid = "audio.matrix.said",
+    MatrixGainReset = "audio.matrix.gain_reset",
+    MatrixGainRaise = "audio.matrix.gain_raise",
+    MatrixGainLower = "audio.matrix.gain_lower",
+    MatrixConnected = "audio.matrix.connected",
+    MatrixConnectedMuted = "audio.matrix.connected_muted",
+    MatrixNotConnected = "audio.matrix.not_connected",
+    MatrixThrough = "audio.matrix.through",
+    MatrixBadName = "audio.matrix.bad_name",
+    MatrixTrackName = "audio.matrix.track_name",
+    MatrixRenameField = "audio.matrix.rename_field",
+    MatrixRenameTitle = "audio.matrix.rename_title",
+    MatrixNotRenamed = "audio.matrix.not_renamed",
+    MatrixHistoryFailed = "audio.matrix.history_failed",
+    // Audio: the Simple and Advanced modes on the Audio page.
+    RoutingModeName = "audio.mode.name",
+    RoutingModeSimple = "audio.mode.simple",
+    RoutingModeAdvanced = "audio.mode.advanced",
+    RoutingModeSimpleCaption = "audio.mode.simple_caption",
+    RoutingModeAdvancedCaption = "audio.mode.advanced_caption",
+    RoutingModeNotSaved = "audio.mode.not_saved",
+    SimpleMicrophones = "audio.simple.microphones",
+    SimpleDesktopAudio = "audio.simple.desktop_audio",
+    SimpleApplications = "audio.simple.applications",
+    SimpleSourceGone = "audio.simple.source_gone",
+    SimpleUnavailable = "audio.simple.unavailable",
+    SimpleReadingDetail = "audio.simple.reading_detail",
+    SimpleEmpty = "audio.simple.empty",
+    SimpleEmptyDetail = "audio.simple.empty_detail",
+    SimpleHiddenOne = "audio.simple.hidden_one",
+    SimpleHiddenMany = "audio.simple.hidden_many",
+    SimpleVolumeName = "audio.simple.volume_name",
+    SimpleMuteName = "audio.simple.mute_name",
+    SimpleMuted = "audio.simple.muted",
+    SimpleMute = "audio.simple.mute",
+    SimpleThroughName = "audio.simple.through_name",
+    SimpleVia = "audio.simple.via",
 }
 
 impl Key {
@@ -783,7 +834,8 @@ mod tests {
             }
             // Sentence case: a capital first letter in both, or a slot;
             // a clause joined into a sentence starts small in both.
-            let fragment = FRAGMENTS.contains(key);
+            let fragment =
+                FRAGMENTS.contains(key) || super::super::english_audio::FRAGMENTS.contains(key);
             for text in [english, french] {
                 let first_ok = if fragment {
                     text.starts_with(char::is_lowercase)
@@ -804,7 +856,8 @@ mod tests {
             // a forgotten translation still fails.
             assert_eq!(
                 english == french,
-                french::SAME_AS_ENGLISH.contains(key),
+                french::SAME_AS_ENGLISH.contains(key)
+                    || super::super::french_audio::SAME_AS_ENGLISH.contains(key),
                 "{key:?} is not translated, or is listed as the same: {french}"
             );
             // A no-break space before the high punctuation, never a plain

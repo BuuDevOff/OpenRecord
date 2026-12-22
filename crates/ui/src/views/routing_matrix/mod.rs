@@ -52,6 +52,7 @@ use openrecord_domain::audio_routing::{InputId, NodeRef, RoutingDocument};
 use openrecord_domain::ids::AudioTrackId;
 
 use self::grid::{Cell, GainKey, Grid};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 
 /// One change on its way to the routing.
@@ -444,10 +445,11 @@ impl RoutingMatrixView {
             return;
         };
         self.in_flight = true;
+        let language = locale::language(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { apply(&routing, edit) })
+                .spawn(async move { apply(&routing, edit, language) })
                 .await;
             this.update(cx, |view, cx| view.sent(result, cx)).ok();
         })
@@ -492,9 +494,10 @@ impl RoutingMatrixView {
                 .await;
             this.update(cx, |view, cx| {
                 view.history_busy = false;
-                view.error = result
-                    .err()
-                    .map(|error| format!("The routing could not undo or redo: {error}").into());
+                let language = locale::language(cx);
+                view.error = result.err().map(|error| {
+                    fill(Key::MatrixHistoryFailed, language, &[("error", &error)]).into()
+                });
                 view.reload(cx);
                 cx.notify();
             })
@@ -504,8 +507,13 @@ impl RoutingMatrixView {
     }
 }
 
-/// Send `edit` to the routing; an error is said in a sentence.
-fn apply(routing: &AudioRoutingService, edit: MatrixEdit) -> Result<(), String> {
+/// Send `edit` to the routing; an error is said in a sentence of
+/// `language`.
+fn apply(
+    routing: &AudioRoutingService,
+    edit: MatrixEdit,
+    language: Language,
+) -> Result<(), String> {
     let outcome = match edit {
         MatrixEdit::Connect { input, track, on } => {
             routing.edit_with(|draft| draft.matrix_cell_command(input, track, on))
@@ -521,11 +529,25 @@ fn apply(routing: &AudioRoutingService, edit: MatrixEdit) -> Result<(), String> 
     };
     match outcome {
         Ok(EditOutcome::Applied | EditOutcome::Unchanged) => Ok(()),
-        Ok(EditOutcome::Pending(issues)) => Err(format!(
-            "The routing has {} problem{} to fix; the engine keeps the last valid routing.",
-            issues.len(),
-            if issues.len() == 1 { "" } else { "s" }
+        Ok(EditOutcome::Pending(issues)) => Err(pending_sentence(issues.len(), language)),
+        Err(error) => Err(fill(
+            Key::RoutingNotApplied,
+            language,
+            &[("error", &error.to_string())],
         )),
-        Err(error) => Err(format!("The routing change was not applied: {error}")),
+    }
+}
+
+/// What a change the routing keeps pending says: how many problems are
+/// left to fix, in `language`.
+pub(crate) fn pending_sentence(problems: usize, language: Language) -> String {
+    if problems == 1 {
+        text(Key::RoutingPendingOne, language).to_owned()
+    } else {
+        fill(
+            Key::RoutingPendingMany,
+            language,
+            &[("count", &problems.to_string())],
+        )
     }
 }

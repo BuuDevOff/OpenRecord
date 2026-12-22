@@ -15,12 +15,12 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::RoutingMatrixView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, spacing};
 
 /// What a refused name says.
-pub(super) const BAD_NAME: &str =
-    "Name the track with 1 to 64 characters and no control character.";
+pub(super) const BAD_NAME: Key = Key::MatrixBadName;
 
 /// Bytes the field keeps: more than a valid name, so a paste that is too
 /// long is refused with the reason rather than cut to a valid one.
@@ -34,7 +34,7 @@ pub(super) struct Field {
     /// The track it renames.
     pub(super) track: AudioTrackId,
     /// What it says before the field, such as "Rename Track 2".
-    title: SharedString,
+    pub(super) title: SharedString,
     pub(super) input: Entity<TextInput>,
     /// The name was refused.
     pub(super) refused: bool,
@@ -68,8 +68,10 @@ impl RoutingMatrixView {
             return;
         };
         let (id, name) = (track.track, track.name.clone());
+        let language = locale::language(cx);
         let input = cx.new(|cx| {
-            TextInput::plain("Track name", format!("Name of {name}"), FIELD_BYTES, cx)
+            let label = fill(Key::MatrixRenameField, language, &[("name", name.as_ref())]);
+            TextInput::plain(text(Key::MatrixTrackName, language), label, FIELD_BYTES, cx)
                 .with_text(&name)
                 .with_all_selected()
         });
@@ -85,7 +87,7 @@ impl RoutingMatrixView {
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.rename.field = Some(Field {
             track: id,
-            title: format!("Rename {name}").into(),
+            title: fill(Key::MatrixRenameTitle, language, &[("name", name.as_ref())]).into(),
             input,
             refused: false,
             _events: events,
@@ -155,7 +157,9 @@ impl RoutingMatrixView {
             this.update(cx, |view, cx| {
                 view.rename.in_flight -= 1;
                 if let Err(error) = result {
-                    view.error = Some(format!("The track was not renamed: {error}").into());
+                    let language = locale::language(cx);
+                    let said = fill(Key::MatrixNotRenamed, language, &[("error", &error)]);
+                    view.error = Some(said.into());
                 }
                 view.reload(cx);
                 cx.notify();
@@ -166,7 +170,7 @@ impl RoutingMatrixView {
     }
 
     /// The field under the grid, while open.
-    pub(super) fn rename_row(&self, palette: &Palette) -> Option<Div> {
+    pub(super) fn rename_row(&self, language: Language, palette: &Palette) -> Option<Div> {
         let field = self.rename.field.as_ref()?;
         let caption = |text: SharedString, color| {
             div()
@@ -193,7 +197,7 @@ impl RoutingMatrixView {
                 .children(
                     field
                         .refused
-                        .then(|| caption(BAD_NAME.into(), palette.error_text)),
+                        .then(|| caption(text(BAD_NAME, language).into(), palette.error_text)),
                 ),
         )
     }

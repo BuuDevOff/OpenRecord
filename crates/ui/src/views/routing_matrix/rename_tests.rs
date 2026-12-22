@@ -14,6 +14,7 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{default_document, AudioRoutingState};
 
 use super::RoutingMatrixView;
+use crate::locale::{Language, LanguageChoice, Locale};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -28,6 +29,10 @@ struct Rig {
 }
 
 fn open_with(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
+    open_in(repository, Language::English)
+}
+
+fn open_in(repository: Arc<InMemoryAudioRoutingRepository>, language: Language) -> Rig {
     let routing = Arc::new(
         AudioRoutingService::open(repository.clone(), Arc::new(UnavailablePresetCodec))
             .expect("the routing opens"),
@@ -43,6 +48,7 @@ fn open_with(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
+    app.set_global(Locale::default().with_choice(LanguageChoice::Fixed(language)));
     let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| {
         RoutingMatrixView::new(cx)
     });
@@ -59,14 +65,16 @@ fn open_with(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
     }
 }
 
+fn repository() -> Arc<InMemoryAudioRoutingRepository> {
+    Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document: default_document(),
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }))
+}
+
 fn open() -> Rig {
-    open_with(Arc::new(InMemoryAudioRoutingRepository::with(
-        AudioRoutingState {
-            document: default_document(),
-            presets: Vec::new(),
-            effect_presets: Vec::new(),
-        },
-    )))
+    open_with(repository())
 }
 
 fn frames(cx: &mut VisualTestContext, count: u32) {
@@ -211,4 +219,28 @@ fn a_double_click_on_a_header_opens_the_field_and_a_blank_name_is_refused() {
     assert!(!renaming(&rig));
     assert_eq!(rig.routing.draft().tracks[0].name, "Track 1");
     assert!(!rig.routing.can_undo(), "nothing was changed");
+}
+
+#[gpui::test]
+fn in_french_the_field_and_a_refused_name_are_said_in_french() {
+    let mut rig = open_in(repository(), Language::French);
+    focus_grid(&mut rig);
+    press(&mut rig, "f2");
+    let title = rig.view.read_with(&rig.cx, |view, _| {
+        view.rename
+            .field
+            .as_ref()
+            .map(|field| field.title.to_string())
+    });
+    assert_eq!(title.as_deref(), Some("Renommer Track 1"));
+    type_text(&mut rig, "  ");
+    press(&mut rig, "enter");
+    assert!(renaming(&rig), "a blank name keeps the field open");
+    assert!(rig.cx.debug_bounds("matrix-rename").is_some());
+    assert_eq!(
+        crate::locale::text(super::rename::BAD_NAME, Language::French),
+        "Nommez la piste avec 1 à 64\u{a0}caractères, sans caractère de contrôle."
+    );
+    press(&mut rig, "escape");
+    assert!(!renaming(&rig));
 }
