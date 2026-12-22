@@ -4,6 +4,8 @@
 name = "example-gain"
 version = "1.0.0"
 edition = "2021"
+# What the SDK needs, the version Open Record itself is built with.
+rust-version = "1.100"
 publish = false
 
 [dependencies]

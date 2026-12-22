@@ -16,7 +16,8 @@ Open Record's own tests build these four, package them with the tool
 below, install them and run them, so they work with the version of
 Open Record they are next to.
 
-To build one, then make a key once, then package it:
+To build one, then make a key once, then package it, with Rust 1.100 or
+later (`rustup toolchain install 1.100.1`):
 
 ```sh
 cargo build --release
