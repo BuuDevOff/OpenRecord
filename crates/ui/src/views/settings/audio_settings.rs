@@ -624,6 +624,7 @@ impl SettingsView {
                 .child(self.tracks_panel(document, locked, palette, cx))
                 .child(self.stream_panel(document, locked, palette, cx))
                 .child(self.channels_panel(document, locked, palette, cx))
+                .child(self.inputs_panel(document, palette, cx))
                 .child(self.routing_panel(palette, cx))
                 .child(self.devices_panel(palette, cx));
             if locked {

@@ -494,7 +494,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusReadingSetup,
         "Lecture de ce avec quoi cet ordinateur peut enregistrer.",
     ),
-    (Key::StatusAudioLater, "L’ajout d’un micro ou d’une autre entrée."),
     (
         Key::StatusNotScanned,
         "Open Record n’a pas encore cherché d’enregistrements inachevés.",

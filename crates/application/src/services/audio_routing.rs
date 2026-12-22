@@ -66,12 +66,14 @@ mod audio_files;
 mod changes;
 mod effect_presets;
 mod heard;
+mod inputs;
 mod monitoring;
 mod plan_guard;
 mod scene_files;
 mod sync_offset;
 
 pub use changes::{Changed, RoutingWatch};
+pub use inputs::same_capture;
 pub use plan_guard::PlanGuard;
 
 /// Undo steps kept.
@@ -145,6 +147,9 @@ pub enum AudioRoutingError {
     /// of range.
     #[error("the effect preset has no effect, too many, or a value out of range")]
     InvalidEffectPreset,
+    /// The routing cannot hold another input; nothing changed.
+    #[error("the routing has no room for another input")]
+    NoRoom(Vec<RoutingIssue>),
     /// No factory effect preset has this index.
     #[error("factory effect preset {0} does not exist")]
     UnknownFactoryPreset(usize),

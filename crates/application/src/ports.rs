@@ -5,6 +5,7 @@ pub mod alert;
 pub mod audio;
 pub mod audio_device_settings;
 pub mod audio_engine;
+pub mod audio_inputs;
 pub mod audio_meters;
 pub mod audio_routing;
 pub mod capture;

@@ -337,6 +337,73 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Rien à ajouter sous ce nom"),
     (Key::PatchPreGain, "Pré {gain}"),
     (Key::PatchSilent, "Silence"),
+    // The sources of the Audio page.
+    (Key::AudioSourcesTitle, "Sources sonores"),
+    (
+        Key::AudioSourcesCaption,
+        "Ce qu’entend la console, et de combien chaque source est mixée plus tard, pour caler \
+         son son sur une image qui arrive en retard. Une application fait aussi partie du son \
+         du bureau\u{a0}: coupez l’un des deux pour ne l’entendre qu’une fois.",
+    ),
+    (Key::AudioSourcesAdd, "Ajouter une source"),
+    (Key::AudioSourcesLookAgain, "Chercher à nouveau"),
+    (Key::AudioSourcesClose, "Fermer"),
+    (
+        Key::AudioSourcesReading,
+        "Recherche des périphériques audio.",
+    ),
+    (
+        Key::AudioSourcesNotRead,
+        "Les périphériques audio n’ont pas pu être listés\u{a0}: {reason}",
+    ),
+    (Key::AudioSourcesDevices, "Périphériques"),
+    (Key::AudioSourcesApplications, "Applications audio"),
+    (
+        Key::AudioSourcesNoDevice,
+        "Aucun autre périphérique à ajouter.",
+    ),
+    (
+        Key::AudioSourcesNoApplication,
+        "Aucune autre application ne joue de son. Lancez le sien, puis cherchez à nouveau.",
+    ),
+    (
+        Key::AudioSourcesRefused,
+        "Les applications ne peuvent pas être captées sur cet ordinateur\u{a0}: {reason}",
+    ),
+    (Key::AudioSourceAdd, "Ajouter"),
+    (Key::AudioSourceAddName, "Ajouter {source}"),
+    (Key::AudioSourceRemove, "Retirer"),
+    (Key::AudioSourceRemoveName, "Retirer {source}"),
+    (Key::AudioSourceMicrophone, "Micro"),
+    (Key::AudioSourceDesktop, "Son du bureau"),
+    (
+        Key::AudioSourceDefaultMic,
+        "Le micro par défaut, quel qu’il soit",
+    ),
+    (
+        Key::AudioSourceDefaultPlayback,
+        "Ce que joue le périphérique de lecture par défaut",
+    ),
+    (Key::AudioSourcePlayedBy, "Ce que joue {device}"),
+    (
+        Key::AudioSourceApplication,
+        "L’application {name}, tant qu’elle joue",
+    ),
+    (Key::AudioSourceFile, "Un fichier audio"),
+    (
+        Key::AudioSourceSilent,
+        "Muette\u{a0}: ce type de source n’est pas encore capté",
+    ),
+    (Key::AudioSourceUnnamed, "Un périphérique sans nom"),
+    (Key::AudioDelayShown, "{ms}\u{a0}ms plus tard"),
+    (
+        Key::AudioDelayLess,
+        "Mixer {source} 10\u{a0}ms plus tôt",
+    ),
+    (
+        Key::AudioDelayMore,
+        "Mixer {source} 10\u{a0}ms plus tard",
+    ),
     // The VOD track and each channel's mix on the Audio page.
     (Key::AudioChannelsTitle, "Chaînes et VOD"),
     (

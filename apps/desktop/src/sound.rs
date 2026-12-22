@@ -41,9 +41,11 @@ use openrecord_application::ports::audio_device_settings::{
 use openrecord_application::ports::audio_engine::{
     AudioEnginePort, AudioMeterSource, MeterReading, MeterTarget,
 };
+use openrecord_application::ports::audio_inputs::{AudioInputOffers, NoAudioInputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::encoding::{BackendId, EncodingPort};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
+use openrecord_application::services::audio_inputs::BackendInputOffers;
 use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
 use openrecord_application::services::audio_routing::AudioRoutingService;
@@ -223,6 +225,9 @@ pub struct AppAudio {
     /// The playback devices of the engine's backend, for the choice of
     /// the monitoring device (ADR-0254).
     playback: Arc<dyn PlaybackDevices>,
+    /// What the engine's backend can capture, for the sources of
+    /// Settings > Audio (ADR-0323).
+    inputs: Arc<dyn AudioInputOffers>,
     /// What Settings > Audio reads and sets about the devices
     /// (ADR-0285).
     devices: Arc<dyn AudioDeviceSettings>,
@@ -291,6 +296,7 @@ impl AppAudio {
         let max_taps = parts.config.max_taps;
         parts.config.max_taps = engine_taps(max_taps);
         let playback = Arc::new(BackendPlaybackDevices::new(Arc::clone(&parts.devices)));
+        let inputs = Arc::new(BackendInputOffers::new(Arc::clone(&parts.devices)));
         // Reads nothing until the engine runs and the page asks.
         let settings = routing.as_ref().map(|routing| {
             Arc::new(EngineDeviceSettings::new(
@@ -336,6 +342,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps,
             playback,
+            inputs,
             devices,
         }
     }
@@ -353,6 +360,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
+            inputs: Arc::new(NoAudioInputOffers),
             devices: Arc::new(NoAudioDeviceSettings),
         }
     }
@@ -371,6 +379,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
+            inputs: Arc::new(NoAudioInputOffers),
             devices: Arc::new(NoAudioDeviceSettings),
         }
     }
@@ -390,11 +399,13 @@ impl AppAudio {
     }
 
     /// Give Settings > Audio the playback devices the Monitor bus may
-    /// play on (ADR-0254) and what it reads and sets about the inputs'
-    /// devices (ADR-0285). Reads no device.
+    /// play on (ADR-0254), what it reads and sets about the inputs'
+    /// devices (ADR-0285) and what can become an input (ADR-0323). Reads
+    /// no device.
     pub fn hand_devices(&self, services: &mut UiServices) {
         services.playback_devices = self.playback_devices();
         services.audio_devices = self.device_settings();
+        services.audio_inputs = Arc::clone(&self.inputs);
     }
 
     /// Let a recording's gate hold up to `blocks` engine blocks per track

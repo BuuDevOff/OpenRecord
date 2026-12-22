@@ -80,6 +80,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Appareils, micro, entrée, tampon, latence",
     ),
     (
+        Key::SearchWordsSources,
+        "Ajouter un micro, application, jeu, décalage, synchro",
+    ),
+    (
         Key::SearchWordsSystem,
         "Système, ordinateur, carte graphique, pilotes",
     ),

@@ -51,6 +51,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Microphone, input, buffer, latency",
     ),
     (
+        Key::SearchWordsSources,
+        "Microphone, application, game, add, delay, sync",
+    ),
+    (
         Key::SearchWordsSystem,
         "Computer, GPU, capabilities, drivers",
     ),

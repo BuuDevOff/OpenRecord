@@ -4,6 +4,7 @@
 pub mod adaptive_policy;
 pub mod alerts;
 pub mod audio_encode_hub;
+pub mod audio_inputs;
 pub(crate) mod audio_lead;
 pub mod audio_plan;
 pub mod audio_routing;

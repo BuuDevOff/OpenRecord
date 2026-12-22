@@ -621,7 +621,6 @@ keys! {
     StatusReadingRouting = "settings.status.reading_routing",
     /// The recorder has not said yet what it captures and encodes with.
     StatusReadingSetup = "settings.status.reading_setup",
-    StatusAudioLater = "settings.status.audio_later",
     StatusNotScanned = "settings.status.not_scanned",
     StatusScanning = "settings.status.scanning",
     StatusScanFailed = "settings.status.scan_failed",
@@ -689,6 +688,62 @@ keys! {
     AudioMonitorFeedsVod = "settings.audio.monitor_feeds_vod",
     AudioMonitorFeedsChannel = "settings.audio.monitor_feeds_channel",
     AudioMonitorFeedsNamedTrack = "settings.audio.monitor_feeds_named_track",
+    /// The panel of the routing's inputs.
+    AudioSourcesTitle = "settings.audio.sources",
+    /// Under its title.
+    AudioSourcesCaption = "settings.audio.sources.caption",
+    /// The button that lists what can be added.
+    AudioSourcesAdd = "settings.audio.sources.add",
+    /// The button that lists it again.
+    AudioSourcesLookAgain = "settings.audio.sources.look_again",
+    /// The button that closes the list.
+    AudioSourcesClose = "settings.audio.sources.close",
+    /// The devices are being listed.
+    AudioSourcesReading = "settings.audio.sources.reading",
+    /// They could not be listed, for `{reason}`.
+    AudioSourcesNotRead = "settings.audio.sources.not_read",
+    /// The heading of the devices that can be added.
+    AudioSourcesDevices = "settings.audio.sources.devices",
+    /// The heading of the applications that can be added.
+    AudioSourcesApplications = "settings.audio.sources.applications",
+    /// Every device is an input already, or there is none.
+    AudioSourcesNoDevice = "settings.audio.sources.no_device",
+    /// No other application plays.
+    AudioSourcesNoApplication = "settings.audio.sources.no_application",
+    /// No application can be captured here, for `{reason}`.
+    AudioSourcesRefused = "settings.audio.sources.refused",
+    /// The button that adds a source.
+    AudioSourceAdd = "settings.audio.source.add",
+    /// The same for a screen reader, with `{source}`.
+    AudioSourceAddName = "settings.audio.source.add_name",
+    /// The button that removes a source.
+    AudioSourceRemove = "settings.audio.source.remove",
+    /// The same for a screen reader, with `{source}`.
+    AudioSourceRemoveName = "settings.audio.source.remove_name",
+    /// The name of a new input on the default microphone.
+    AudioSourceMicrophone = "settings.audio.source.microphone",
+    /// The name of a new input on the default playback device.
+    AudioSourceDesktop = "settings.audio.source.desktop",
+    /// What an input captures: the default microphone.
+    AudioSourceDefaultMic = "settings.audio.source.default_mic",
+    /// What an input captures: the default playback device.
+    AudioSourceDefaultPlayback = "settings.audio.source.default_playback",
+    /// What an input captures: what `{device}` plays.
+    AudioSourcePlayedBy = "settings.audio.source.played_by",
+    /// What an input captures: the application `{name}`.
+    AudioSourceApplication = "settings.audio.source.application",
+    /// What an input captures: an audio file.
+    AudioSourceFile = "settings.audio.source.file",
+    /// What an input captures: a kind that is not heard yet.
+    AudioSourceSilent = "settings.audio.source.silent",
+    /// A device whose name is not known.
+    AudioSourceUnnamed = "settings.audio.source.unnamed",
+    /// How much later a source is mixed, `{ms}`.
+    AudioDelayShown = "settings.audio.source.delay",
+    /// The button that mixes `{source}` sooner.
+    AudioDelayLess = "settings.audio.source.delay_less",
+    /// The button that mixes `{source}` later.
+    AudioDelayMore = "settings.audio.source.delay_more",
     /// The panel of the VOD track and the mix of each channel.
     AudioChannelsTitle = "settings.audio.channels",
     /// Under its title.
@@ -1189,6 +1244,8 @@ keys! {
     SearchWordsSelection = "settings.search.words.selection",
     /// Keywords of the Audio page's Devices section.
     SearchWordsDevices = "settings.search.words.devices",
+    /// Words that find the audio sources.
+    SearchWordsSources = "settings.search.words.sources",
     /// Keywords of the Advanced page's System section.
     SearchWordsSystem = "settings.search.words.system",
     /// Keywords of the General page's Notifications section.

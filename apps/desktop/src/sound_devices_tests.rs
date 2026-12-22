@@ -19,6 +19,7 @@ use openrecord_audio_codecs::AudioCodecRegistry;
 use openrecord_domain::audio_routing::{default_document, AudioRoutingState, InputKind};
 use openrecord_media_core::SystemMediaClock;
 use openrecord_storage::JsonAudioPresetCodec;
+use openrecord_ui::UiServices;
 
 use super::{AppAudio, AudioEncoders, EngineParts, NoSound};
 
@@ -107,6 +108,39 @@ fn microphone_periods(backend: &FakeDeviceBackend) -> Vec<Duration> {
         assert!(Instant::now() < deadline, "the microphone never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Settings > Audio, from what the engine's backend lists to the stream:
+/// a game that plays becomes an input and is captured, and nothing is
+/// opened before it is added.
+#[test]
+fn an_application_listed_in_settings_is_captured_once_added() {
+    let backend = devices();
+    let (routing, _) = routing();
+    let audio = AppAudio::start(parts(&backend), Some(Arc::clone(&routing)), encoders());
+    audio.engine(Duration::from_secs(10)).unwrap();
+    backend.add_application("game.exe", "game:20", default_format(48_000, 2));
+    let mut services = UiServices::in_memory();
+    audio.hand_devices(&mut services);
+    let offers = services.audio_inputs.offers().unwrap();
+    assert_eq!(offers.applications.len(), 1);
+    let capturing = || {
+        backend
+            .running_streams()
+            .iter()
+            .any(|stream| stream.endpoint().as_str() == "game:20")
+    };
+    assert!(!capturing());
+    let game = offers.applications[0].clone();
+    routing
+        .add_input(game.name.as_deref().unwrap(), game.kind)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !capturing() {
+        assert!(Instant::now() < deadline, "the game was never captured");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(audio.stop());
 }
 
 #[test]

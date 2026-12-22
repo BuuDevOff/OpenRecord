@@ -290,6 +290,61 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Nothing to add by that name"),
     (Key::PatchPreGain, "Pre {gain}"),
     (Key::PatchSilent, "Silent"),
+    // The sources of the Audio page.
+    (Key::AudioSourcesTitle, "Sources"),
+    (
+        Key::AudioSourcesCaption,
+        "What the mixer hears, and how much later each source is mixed, to line its sound up \
+         with a picture that arrives late. An application is part of the desktop audio too: \
+         mute one of the two to hear it once.",
+    ),
+    (Key::AudioSourcesAdd, "Add a source"),
+    (Key::AudioSourcesLookAgain, "Look again"),
+    (Key::AudioSourcesClose, "Close"),
+    (Key::AudioSourcesReading, "Looking for the audio devices."),
+    (
+        Key::AudioSourcesNotRead,
+        "The audio devices could not be listed: {reason}",
+    ),
+    (Key::AudioSourcesDevices, "Devices"),
+    (Key::AudioSourcesApplications, "Applications"),
+    (Key::AudioSourcesNoDevice, "No other device to add."),
+    (
+        Key::AudioSourcesNoApplication,
+        "No other application plays sound now. Start its sound, then look again.",
+    ),
+    (
+        Key::AudioSourcesRefused,
+        "Applications cannot be captured on this computer: {reason}",
+    ),
+    (Key::AudioSourceAdd, "Add"),
+    (Key::AudioSourceAddName, "Add {source}"),
+    (Key::AudioSourceRemove, "Remove"),
+    (Key::AudioSourceRemoveName, "Remove {source}"),
+    (Key::AudioSourceMicrophone, "Microphone"),
+    (Key::AudioSourceDesktop, "Desktop Audio"),
+    (
+        Key::AudioSourceDefaultMic,
+        "The default microphone, whichever it is",
+    ),
+    (
+        Key::AudioSourceDefaultPlayback,
+        "What the default playback device plays",
+    ),
+    (Key::AudioSourcePlayedBy, "What {device} plays"),
+    (
+        Key::AudioSourceApplication,
+        "The application {name}, while it plays",
+    ),
+    (Key::AudioSourceFile, "An audio file"),
+    (
+        Key::AudioSourceSilent,
+        "Silent: this kind of source is not captured yet",
+    ),
+    (Key::AudioSourceUnnamed, "A device without a name"),
+    (Key::AudioDelayShown, "{ms} ms later"),
+    (Key::AudioDelayLess, "Mix {source} 10 ms sooner"),
+    (Key::AudioDelayMore, "Mix {source} 10 ms later"),
     // The VOD track and each channel's mix on the Audio page.
     (Key::AudioChannelsTitle, "Channels and VOD"),
     (

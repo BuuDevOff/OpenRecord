@@ -444,7 +444,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusReadingSetup,
         "Reading what this computer can record with.",
     ),
-    (Key::StatusAudioLater, "Adding a microphone or another input."),
     (
         Key::StatusNotScanned,
         "Open Record has not looked for unfinished recordings yet.",

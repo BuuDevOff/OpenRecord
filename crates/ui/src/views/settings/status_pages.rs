@@ -178,7 +178,7 @@ pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> Stat
     };
     StatusPage {
         now,
-        later: vec![text(Key::StatusAudioLater, language)],
+        later: Vec::new(),
     }
 }
 

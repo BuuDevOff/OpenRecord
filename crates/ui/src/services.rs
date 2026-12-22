@@ -18,6 +18,7 @@ use openrecord_application::ports::audio_device_settings::{
     AudioDeviceSettings, NoAudioDeviceSettings, NoPlaybackDevices, PlaybackDevices,
 };
 use openrecord_application::ports::audio_engine::AudioMeterSource;
+use openrecord_application::ports::audio_inputs::{AudioInputOffers, NoAudioInputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
@@ -445,6 +446,10 @@ pub struct UiServices {
     /// The playback devices Settings > Audio offers the Monitor bus
     /// (ADR-0254). Listed on the background executor; nothing is opened.
     pub playback_devices: Arc<dyn PlaybackDevices>,
+    /// The microphones, playback devices and applications Settings >
+    /// Audio offers to add (ADR-0323). Listed on the background executor
+    /// when the user asks; nothing is opened.
+    pub audio_inputs: Arc<dyn AudioInputOffers>,
     /// The replay save, the screenshot and the recordings library
     /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
     /// controls disabled with the reason.
@@ -582,6 +587,7 @@ impl UiServices {
             audio: AudioServices::unavailable("Audio is not available in this build."),
             audio_devices: Arc::new(NoAudioDeviceSettings),
             playback_devices: Arc::new(NoPlaybackDevices),
+            audio_inputs: Arc::new(NoAudioInputOffers),
             media: MediaServices::none(),
             notifications: None,
             instant_delay: None,
