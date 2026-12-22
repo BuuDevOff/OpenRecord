@@ -96,6 +96,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_application::ports::audio_engine::AudioEnginePort;
 use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -274,10 +275,12 @@ fn main() {
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
     let live = go_live(&mut services, program.outputs);
+    let conditions = routing_conditions(&recorder, &live, &audio);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
     drop(replay_settings);
+    drop(conditions);
     // Skipped when the operating system ends the process instead. The
     // stream ends first: it takes at most its drain time.
     recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);
@@ -360,6 +363,28 @@ fn record_control(
         remux_jobs,
         meters,
     }
+}
+
+/// Tell the engine of `audio` whether `recorder` records and whether
+/// `live` streams (ADR-0200), so a route of the routing that holds only
+/// while recording or live opens and closes with them, whatever stopped
+/// them. Until the returned watch is dropped.
+fn routing_conditions(
+    recorder: &Arc<dyn Recorder>,
+    live: &Arc<LiveService>,
+    audio: &Arc<sound::AppAudio>,
+) -> recording::ConditionWatch {
+    let audio = Arc::clone(audio);
+    recording::follow_conditions(
+        Arc::clone(recorder),
+        Arc::clone(live) as _,
+        Box::new(move || {
+            // Never waits: an engine still starting is told once it runs.
+            let engine = audio.engine(Duration::ZERO).ok()?;
+            Some(engine as Arc<dyn AudioEnginePort>)
+        }),
+        recording::CONDITIONS_POLL,
+    )
 }
 
 /// The Go Live control (ADR-0072) over `outputs`: the enabled

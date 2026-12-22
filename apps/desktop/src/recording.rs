@@ -37,6 +37,7 @@
 //! logs a path: the folder holds the account name.
 
 mod auto_remux;
+mod conditions;
 #[cfg(windows)]
 mod launch;
 #[cfg(all(test, windows))]
@@ -92,6 +93,7 @@ use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 use replay::ReplaySaver;
 
 pub use auto_remux::RemuxJobs;
+pub use conditions::{follow_conditions, ConditionWatch, CONDITIONS_POLL};
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
