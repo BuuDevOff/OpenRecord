@@ -378,7 +378,10 @@ impl ChannelList {
             if let Some(destination) = self.destinations.iter_mut().find(|d| d.id == id) {
                 destination.enabled = !destination.enabled;
             }
-            self.save_error = Some(format!("Not saved: {error}").into());
+            self.save_error = Some(
+                format!("The channel's switch was not saved: {error}. It is back as it was.")
+                    .into(),
+            );
         }
         self.reshow();
     }
@@ -919,7 +922,10 @@ mod tests {
         list.begin_toggle(id);
         list.finish_toggle(id, Err("disk full".into()));
         let errors: Vec<_> = list.errors().cloned().collect();
-        assert_eq!(errors, ["Not saved: disk full"]);
+        assert_eq!(
+            errors,
+            ["The channel's switch was not saved: disk full. It is back as it was."]
+        );
         assert!(!list.rows()[0].enabled);
         assert_eq!(list.enabled_count(), 0);
         // The reload agrees, so nothing shown changes.

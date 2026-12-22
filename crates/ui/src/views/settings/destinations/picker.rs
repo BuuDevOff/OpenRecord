@@ -73,7 +73,7 @@ impl SettingsView {
         }
         if shown.iter().any(|platform| !is_selectable(platform)) {
             panel = panel.child(note(
-                "Dimmed platforms are sign-in only. Not available yet.",
+                "Dimmed platforms take a sign-in, not a stream key, so they cannot be added yet.",
                 palette,
             ));
         }
@@ -150,7 +150,7 @@ impl SettingsView {
             );
         if !selectable {
             return tile
-                .aria_description("Sign-in only. Not available yet.")
+                .aria_description("Takes a sign-in, not a stream key, so it cannot be added yet.")
                 .opacity(DISABLED_OPACITY);
         }
         let focus = self.focus.get(

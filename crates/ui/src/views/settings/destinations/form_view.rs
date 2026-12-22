@@ -81,7 +81,7 @@ fn secret_fields(
     panel = match model.key_need() {
         KeyNeed::NotUsed => panel.child(note(
             format!(
-                "{} is sign-in only. Not available yet.",
+                "{} takes a sign-in, not a stream key, so it cannot be added here yet.",
                 model.platform.name
             ),
             palette,

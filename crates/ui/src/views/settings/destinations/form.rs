@@ -510,14 +510,14 @@ impl FormModel {
                 None
             },
             key: if self.key_cleared && key.is_empty() {
-                Some("Saving failed. Paste the key again.".to_owned())
+                Some("The key was not saved and was cleared. Paste it again.".to_owned())
             } else {
                 key_error(key, self.key_need(), self.protocol)
             },
             passphrase: if !shown || (self.passphrase.remove && passphrase.is_empty()) {
                 None
             } else if self.passphrase.cleared && passphrase.is_empty() {
-                Some("Saving failed. Paste the passphrase again.".to_owned())
+                Some("The passphrase was not saved and was cleared. Paste it again.".to_owned())
             } else {
                 passphrase_error(passphrase)
             },
@@ -1120,7 +1120,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             errors.key.as_deref(),
-            Some("Saving failed. Paste the key again.")
+            Some("The key was not saved and was cleared. Paste it again.")
         );
     }
 
@@ -1372,7 +1372,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             form.errors.passphrase.as_deref(),
-            Some("Saving failed. Paste the passphrase again.")
+            Some("The passphrase was not saved and was cleared. Paste it again.")
         );
         assert!(
             form.validate_with_passphrase("mine", url, "", PASSPHRASE, &[])
