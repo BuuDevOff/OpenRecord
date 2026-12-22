@@ -42,6 +42,9 @@ pub(super) struct Wiring {
     pub preferences: Persistence,
     /// Where the scene collection is kept.
     pub scenes: ScenePersistence,
+    /// Where the layout is kept: saved beside saved preferences, in
+    /// memory on a safe start (ADR-0265).
+    pub layout: Persistence,
     /// Where the audio routing is kept: saved only when the composition
     /// root opened its file, which it does beside a saved destination
     /// list.
@@ -88,6 +91,7 @@ impl Wiring {
                 destinations: Persistence::Memory,
                 preferences: Persistence::Memory,
                 scenes: ScenePersistence::Memory,
+                layout: Persistence::Memory,
                 audio_routing: Persistence::Memory,
                 records: false,
                 updates: UpdateChecks::Never,
@@ -107,6 +111,11 @@ impl Wiring {
             destinations: services.persistence,
             preferences: services.preferences_persistence,
             scenes: services.scenes.persistence,
+            layout: if services.startup.mode.uses_saved_layout() {
+                services.preferences_persistence
+            } else {
+                Persistence::Memory
+            },
             audio_routing: if services.audio.routing.is_some() {
                 services.persistence
             } else {
@@ -173,9 +182,10 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
         ScenePersistence::Saved => Key::PrivacyScenesSaved,
         ScenePersistence::Memory => Key::PrivacyScenesMemory,
     });
-    if wiring.preferences == Persistence::Saved {
+    if wiring.layout == Persistence::Saved {
         // The layout's file is opened beside the preferences, and only
-        // then; it can still fail to open on its own.
+        // then, never on a safe start; it can still fail to open on its
+        // own.
         facts.push(Key::PrivacyLayoutSaved);
     }
     if wiring.audio_routing == Persistence::Saved {

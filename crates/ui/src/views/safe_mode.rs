@@ -85,9 +85,27 @@ fn notice(palette: &Palette, cx: &App) -> Option<Div> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
     use openrecord_application::ports::start_history::StartRecord;
 
     use super::*;
+    use crate::theme::ThemeSettings;
+
+    #[test]
+    fn the_strip_is_drawn_on_a_safe_start_only() {
+        let app = TestAppContext::single();
+        app.update(|cx| {
+            let palette = ThemeSettings::default().palette();
+            // Without services, and with the in-memory ones: normal.
+            assert!(notice(&palette, cx).is_none());
+            cx.set_global(UiServices::in_memory());
+            assert!(notice(&palette, cx).is_none());
+            let mut services = UiServices::in_memory();
+            services.startup.mode = StartupMode::decide(true, StartRecord::default());
+            cx.set_global(services);
+            assert!(notice(&palette, cx).is_some());
+        });
+    }
 
     #[test]
     fn a_normal_start_says_nothing() {

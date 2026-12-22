@@ -136,9 +136,15 @@ impl SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
+    use openrecord_application::errors::ApplicationError;
+    use openrecord_application::ports::telemetry_consent::{
+        InMemoryTelemetryConsent, TelemetryConsentStore,
+    };
 
+    use super::super::SettingsCategory;
     use super::*;
+    use crate::theme::{Appearance, ThemeSettings};
 
     #[test]
     fn the_switch_shows_the_kept_consent_then_the_last_answer() {
@@ -152,5 +158,68 @@ mod tests {
             cx.set_global(Answered(TelemetryConsent::Off));
             assert_eq!(shown(cx), TelemetryConsent::Off);
         });
+    }
+
+    /// A consent store that refuses every save.
+    struct Refusing;
+
+    impl TelemetryConsentStore for Refusing {
+        fn consent(&self) -> Result<TelemetryConsent, ApplicationError> {
+            Ok(TelemetryConsent::Off)
+        }
+
+        fn save_consent(&self, _consent: TelemetryConsent) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter("the disk is full".into()))
+        }
+    }
+
+    /// The Privacy page in a headless window over `store`, with the
+    /// switch pressed once from the keyboard.
+    fn press_the_switch(store: Arc<dyn TelemetryConsentStore>) -> VisualTestContext {
+        let mut services = UiServices::in_memory();
+        services.startup.consent_store = store;
+        let mut app = TestAppContext::single();
+        app.set_global(services);
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        let window = app.open_window(size(px(960.0), px(600.0)), |_, cx| {
+            let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+            view.select(SettingsCategory::Privacy, cx);
+            view
+        });
+        let view: Entity<SettingsView> = window.root(&mut app).expect("the root is the view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        let switch = view.update(&mut cx, |view, cx| {
+            view.focus.get("telemetry-consent-switch", 0, cx)
+        });
+        cx.update(|window, cx| window.focus(&switch, cx));
+        cx.run_until_parked();
+        // A key down and up on a focused element is a click.
+        let keystroke = gpui::Keystroke::parse("space").expect("a key name");
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+        cx
+    }
+
+    #[test]
+    fn the_privacy_page_switch_saves_the_consent() {
+        let store = Arc::new(InMemoryTelemetryConsent::default());
+        let mut cx = press_the_switch(Arc::clone(&store) as _);
+        assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
+        assert_eq!(cx.update(|_, cx| shown(cx)), TelemetryConsent::On);
+    }
+
+    #[test]
+    fn a_consent_that_cannot_be_saved_goes_back_to_off() {
+        let mut cx = press_the_switch(Arc::new(Refusing));
+        assert_eq!(cx.update(|_, cx| shown(cx)), TelemetryConsent::Off);
     }
 }

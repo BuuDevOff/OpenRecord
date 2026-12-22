@@ -30,6 +30,7 @@ fn wirings() -> Vec<Wiring> {
                                     destinations,
                                     preferences,
                                     scenes,
+                                    layout: preferences,
                                     audio_routing,
                                     records,
                                     updates,
@@ -148,7 +149,7 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
         );
         assert_eq!(
             storage.contains("workspace.json"),
-            wiring.preferences == Persistence::Saved
+            wiring.layout == Persistence::Saved
         );
         assert_eq!(
             storage.contains("audio-routing.json"),
@@ -201,6 +202,7 @@ fn the_in_memory_services_are_described_as_such() {
             destinations: Persistence::Memory,
             preferences: Persistence::Memory,
             scenes: ScenePersistence::Memory,
+            layout: Persistence::Memory,
             audio_routing: Persistence::Memory,
             records: false,
             updates: UpdateChecks::Never,
@@ -211,6 +213,30 @@ fn the_in_memory_services_are_described_as_such() {
     );
     let without = TestAppContext::single().update(|cx| Wiring::of(cx));
     assert_eq!(without, wiring);
+}
+
+#[test]
+fn a_safe_start_does_not_say_the_layout_is_saved() {
+    use openrecord_application::ports::start_history::StartRecord;
+    use openrecord_application::services::safe_mode::StartupMode;
+
+    let mut services = UiServices {
+        preferences_persistence: Persistence::Saved,
+        ..UiServices::in_memory()
+    };
+    let app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(services.clone());
+        assert_eq!(Wiring::of(cx).layout, Persistence::Saved);
+    });
+    services.startup.mode = StartupMode::decide(true, StartRecord::default());
+    let wiring = app.update(|cx| {
+        cx.set_global(services);
+        Wiring::of(cx)
+    });
+    assert_eq!(wiring.layout, Persistence::Memory);
+    let storage = said(&storage_facts(wiring), Language::English).join(" ");
+    assert!(!storage.contains("workspace.json"), "{storage}");
 }
 
 /// A Settings view on `category` in a headless window, with `services`.
