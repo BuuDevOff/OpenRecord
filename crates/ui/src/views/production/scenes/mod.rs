@@ -27,6 +27,9 @@ mod item_keys;
 #[cfg(all(test, debug_assertions))]
 mod keyboard_tests;
 pub(super) mod keys;
+mod media_settings;
+#[cfg(all(test, debug_assertions))]
+mod media_settings_tests;
 mod menus;
 mod model;
 mod scene_list;
@@ -1069,6 +1072,10 @@ impl ScenesRail {
             Command::Slideshow(source, edit) => self.edit_slideshow(source, edit, cx),
             Command::ChooseVideoFile(source) => self.choose_video_file(source, cx),
             Command::VideoFile(source, edit) => self.edit_video_file(source, edit, cx),
+            Command::AddPlaylistVideos(source) => self.add_playlist_videos(source, cx),
+            Command::Playlist(source, edit) => self.edit_playlist(source, edit, cx),
+            Command::ChooseAudioFile(source) => self.choose_audio_file(source, cx),
+            Command::AudioFile(source, edit) => self.edit_audio_file(source, edit, cx),
             Command::ChatWidget(source, edit) => self.edit_chat_widget(source, edit, cx),
             Command::AlertWidget(source, edit) => self.edit_alert_widget(source, edit, cx),
             Command::TestAlert(source, tag) => self.test_alert(source, tag, cx),

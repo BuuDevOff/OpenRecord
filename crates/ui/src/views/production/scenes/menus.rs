@@ -17,6 +17,7 @@ use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
 use super::keys;
+use super::media_settings::{AudioFileEdit, PlaylistEdit};
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
 use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
@@ -122,6 +123,14 @@ pub(super) enum Command {
     ChooseVideoFile(SourceId),
     /// Change a setting of a video file source (ADR-0193).
     VideoFile(SourceId, VideoFileEdit),
+    /// Ask for videos to add to a media playlist (ADR-0274).
+    AddPlaylistVideos(SourceId),
+    /// Change a media playlist, or cue what it plays (ADR-0274).
+    Playlist(SourceId, PlaylistEdit),
+    /// Ask for the file of an audio file source (ADR-0274).
+    ChooseAudioFile(SourceId),
+    /// Change a setting of an audio file source (ADR-0274).
+    AudioFile(SourceId, AudioFileEdit),
     /// Change a setting of a chat widget source (ADR-0232).
     ChatWidget(SourceId, ChatWidgetEdit),
     /// Change a setting of an alert widget source (ADR-0239).
@@ -512,6 +521,7 @@ impl ScenesRail {
             MenuKind::Scene(scene) => scene_menu(&self.snapshot, scene),
             MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
                 let mut lines = self.status_lines(item);
+                lines.extend(self.playing_lines(item));
                 lines.extend(item_menu(
                     &self.snapshot,
                     scene,

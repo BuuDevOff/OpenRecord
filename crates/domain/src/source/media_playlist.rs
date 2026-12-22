@@ -164,6 +164,20 @@ impl MediaPlaylist {
         }
     }
 
+    /// The cue that plays the file at `item` of the list, at its place in
+    /// the pass `playing` belongs to; `None` when there is no such file.
+    #[must_use]
+    pub fn cue_item(&self, playing: u64, item: usize) -> Option<PlaylistCue> {
+        let count = self.files.len() as u64;
+        if item >= self.files.len() {
+            return None;
+        }
+        let pass_start = playing - playing % count;
+        (pass_start..pass_start + count)
+            .find(|&position| self.item_at(position) == Some(item))
+            .map(|position| self.cue_at(position))
+    }
+
     /// A cue of `position` with the next serial.
     fn cue_at(&self, position: u64) -> PlaylistCue {
         PlaylistCue {
@@ -334,6 +348,24 @@ mod tests {
             ..list(3)
         };
         assert_eq!(wrapped.next_cue(0).unwrap().serial, 0);
+    }
+
+    #[test]
+    fn a_file_is_cued_at_its_place_in_the_pass_playing() {
+        let playlist = list(4);
+        assert_eq!(playlist.cue_item(5, 2).map(|cue| cue.position), Some(6));
+        assert_eq!(playlist.cue_item(5, 0).map(|cue| cue.position), Some(4));
+        assert_eq!(playlist.cue_item(5, 4), None);
+        let shuffled = MediaPlaylist {
+            order: PlaylistOrder::Shuffled { seed: 3 },
+            ..list(4)
+        };
+        for item in 0..4 {
+            let cue = shuffled.cue_item(9, item).unwrap();
+            assert!((8..12).contains(&cue.position));
+            assert_eq!(shuffled.item_at(cue.position), Some(item));
+        }
+        assert_eq!(MediaPlaylist::default().cue_item(0, 0), None);
     }
 
     #[test]
