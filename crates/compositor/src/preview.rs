@@ -7,11 +7,19 @@
 //! 1440p display drawn into a preview well to four texel reads a pixel,
 //! where the reference area filter reads a dozen. The output is opaque
 //! BGRA rows, ready for the UI.
+//!
+//! Layers are mixed in their own blend mode (ADR-0103) with the formulas
+//! of the scene compositors, on this 8-bit canvas: a sum past white is
+//! clamped after each layer rather than once at the end, so a Multiply or
+//! Screen layer over an Additive overflow reads white where the scene
+//! compositors read more. Source filters are not drawn here: the preview
+//! renderer port takes a scene without them (ADR-0127).
 
 use openrecord_application::ports::compositor::{CompositorError, Scene};
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_media_core::VideoFrame;
 
+use crate::blend::{blend, LayerBlend};
 use crate::cpu_scene::RgbaImage;
 use crate::scene::{layer_geometry, LayerGeometry};
 
@@ -92,11 +100,24 @@ fn draw(canvas: &mut [u8], width: usize, g: &LayerGeometry, image: &RgbaImage<'_
             if alpha <= 0.0 {
                 continue;
             }
-            let keep = 1.0 - alpha;
             let pixel = &mut canvas[(row + px as usize) * 4..][..4];
-            // `colour` is premultiplied R, G, B; the canvas is B, G, R.
-            for (channel, value) in [(0, colour[2]), (1, colour[1]), (2, colour[0])] {
-                pixel[channel] = byte(value * g.opacity + f32::from(pixel[channel]) * keep);
+            if g.blend == LayerBlend::Normal {
+                let keep = 1.0 - alpha;
+                // `colour` is premultiplied R, G, B; the canvas is B, G, R.
+                for (channel, value) in [(0, colour[2]), (1, colour[1]), (2, colour[0])] {
+                    pixel[channel] = byte(value * g.opacity + f32::from(pixel[channel]) * keep);
+                }
+            } else {
+                let mut below = [
+                    f32::from(pixel[2]),
+                    f32::from(pixel[1]),
+                    f32::from(pixel[0]),
+                    1.0,
+                ];
+                blend(g.blend, colour.map(|value| value * g.opacity), &mut below);
+                for (channel, value) in [(0, below[2]), (1, below[1]), (2, below[0])] {
+                    pixel[channel] = byte(value);
+                }
             }
         }
     }
@@ -319,6 +340,71 @@ mod tests {
             [0, 128, 0, 255],
             "half green over black"
         );
+    }
+
+    #[test]
+    fn layers_are_mixed_in_their_blend_mode_as_the_scene_compositor_mixes_them() {
+        use openrecord_application::ports::compositor::{BlendMode, CanvasFormat};
+
+        use crate::CpuSceneCompositor;
+
+        // A ramp under a hash pattern with partial alpha, in each mode; the
+        // sums stay below white, so the 8-bit canvas loses only rounding.
+        let code = |value: u32| u8::try_from(value).unwrap();
+        let base = frame(16, 8, |x, y| [code(x * 8), code(y * 12), 90, 255]);
+        let top = frame(16, 8, |x, y| {
+            let v = (x * 37 + y * 101) % 120;
+            [code(v), code(v * 2 % 120), 60, code(255 - x * 9)]
+        });
+        let compositor = CpuSceneCompositor::new(CanvasFormat {
+            width: 16,
+            height: 8,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        })
+        .unwrap();
+        for mode in [
+            BlendMode::Normal,
+            BlendMode::Additive,
+            BlendMode::Multiply,
+            BlendMode::Screen,
+        ] {
+            let mut layer = Layer::new(1, Rect::new(0.0, 0.0, 16.0, 8.0));
+            layer.blend = mode;
+            layer.opacity = 0.75;
+            let scene = Scene {
+                background: [0, 0, 0],
+                layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 16.0, 8.0)), layer],
+            };
+            let sources = [base.clone(), top.clone()];
+            let canvas = render(&scene, &sources, 16, 8);
+            let reference = compositor.compose_rgb(&scene, &sources).unwrap();
+            let plain = render(
+                &Scene {
+                    layers: vec![scene.layers[0], Layer::new(1, layer.rect)],
+                    ..scene.clone()
+                },
+                &sources,
+                16,
+                8,
+            );
+            for y in 0..8 {
+                for x in 0..16 {
+                    let [r, g, b, a] = at(&canvas, 16, x, y);
+                    assert_eq!(a, 255);
+                    let expected = reference[(y * 16 + x) as usize];
+                    for (got, want) in [r, g, b].into_iter().zip(expected) {
+                        assert!(
+                            got.abs_diff(want) <= 1,
+                            "{mode:?} ({x}, {y}): {got} vs {want}"
+                        );
+                    }
+                }
+            }
+            if mode != BlendMode::Normal {
+                assert_ne!(canvas, plain, "{mode:?} changes the picture");
+            }
+        }
     }
 
     #[test]
