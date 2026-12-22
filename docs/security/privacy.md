@@ -1,0 +1,153 @@
+# Privacy model and data retention
+
+Status: `TASK.md` section 13, "Document privacy model, data retention and
+vulnerability reporting". Written on 2026-12-22 against `main`; it
+describes the code on that date. Settings > Privacy in the app says the
+same things in short; if the two ever differ, the code decides and both
+are corrected.
+
+Related: [`threat-model.md`](threat-model.md),
+[`../../SECURITY.md`](../../SECURITY.md).
+
+## Principles
+
+1. **Local first.** Open Record has no server and no account of its own.
+   Everything it keeps stays on the computer, in the places listed below.
+2. **No telemetry.** It sends no usage data, crash report or log
+   anywhere. There is no opt-in either: nothing to send is built. If
+   opt-in crash reports are added later (`TASK.md` section 13), they will
+   be off by default, ask first, and be listed here before they ship.
+3. **Nothing leaves without an action of the user or a setting they can
+   turn off.** Each connection is in the next section.
+4. **Secrets live in the operating system's credential store**, never in
+   a settings file, a log, an export or on screen unless the user presses
+   Show.
+
+## What is sent, to whom, and when
+
+| What | To | When | Carries |
+|---|---|---|---|
+| Update check | GitHub's API for the Open Record repository | At start, unless turned off on the General or Updates page; or when Check now is pressed. A development build and the `0.0.0` version never check. | A fixed user agent; no account, token, cookie, version or identifier (`crates/updates/src/lib.rs`). GitHub sees the IP address and the time. |
+| Installer download | The asset URLs of the release GitHub lists | Only when Update is pressed | The same: no identifier. |
+| Live streams | Each destination turned on, and the relay if one is set and on | Only after Go Live | The program's video and audio; each stream key only to its own server. |
+| Release and help pages | The system's browser | When the user clicks the link | Whatever the browser sends. |
+
+Built but not used by the app on the date above, so nothing is sent
+through them yet:
+
+- **Platform sign-in (OAuth).** Would send the user's authorization code
+  and tokens to the platform's own endpoints only, as listed in the
+  owner's `oauth-providers.json` (ADR-0189, `docs/accounts/oauth.md`).
+- **Stream titles and categories** through a platform's API (ADR-0190):
+  there is no HTTPS exchange behind them yet.
+- **Chat** (ADR-0087, ADR-0214): the first adapter reads Twitch chat
+  anonymously; nothing is sent unless the user writes a message.
+- **Upload measurement** (ADR-0179): no adapter is written.
+
+## What is kept on this computer
+
+### The settings folder
+
+Where it is (Settings > Advanced says the same):
+
+- Windows: `%LOCALAPPDATA%\OpenRecord`
+- macOS: `~/Library/Application Support/OpenRecord`
+- Linux: `$XDG_CONFIG_HOME/openrecord`, or `~/.config/openrecord`
+- the `OPENRECORD_CONFIG_DIR` variable replaces it.
+
+On Windows the folder is private to the user by the default permissions
+of `%LOCALAPPDATA%`; on Unix Open Record creates it `0700` and writes its
+files `0600` (`crates/storage/src/atomic.rs`). Files are replaced
+atomically, so a crash leaves the old or the new contents.
+
+| File | Holds | Personal data in it | Kept until | In a settings archive |
+|---|---|---|---|---|
+| `preferences.json` | Appearance, update check on or off, recordings folder, file name pattern, file splitting, canvases, shortcuts, disk space thresholds, virtual camera name, main window placement | The recordings folder's path | Changed or reset | Yes |
+| `workspace.json` | Layout of the Production tab | None | Changed or reset | Yes |
+| `scene-collections/` (one file per collection, and `current`) | Scenes, sources, their filters and transitions | Source labels, which for a window source is the window's title; executable names and window classes; paths of image, video, slideshow and stinger files; the text of text sources | Deleted in the app, or reset | Yes |
+| `scenes.json` | The single scene file of older versions | As above | Left as it was after it is copied into `scene-collections/` once; Open Record does not delete it | Yes, while it exists |
+| `audio-routing.json` | Inputs, buses, tracks, effects, monitoring | Names the user gave to inputs; audio device identifiers and device name hints; executable names of captured applications; paths of audio files | Changed or reset | Yes |
+| `destinations.json` | Destinations: platform, channel name, protocol, server URL, on or off; a profile identifier | Channel names; a server URL, and any key the user pasted into it | Changed or reset | Yes |
+| `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed or reset | Yes |
+| `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
+| `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
+| `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
+| `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
+
+The settings archive (Settings > Advanced, ADR-0159) copies the files
+marked "Yes" byte for byte, so whoever receives an archive can read the
+window titles, paths, device names and channel names in it. It never
+holds a secret.
+
+### The operating system's credential store
+
+| Secret | Name in the store | Kept until |
+|---|---|---|
+| Stream key of a destination | service `OpenRecord`, user `<profile>/destination-<id>/stream-key` | The destination is deleted, its key is cleared, or destinations are reset |
+| SRT passphrase | `.../srt-passphrase` | As above |
+| OAuth refresh token | `.../oauth-refresh-token` | As above, or the account is unlinked |
+| The relay's stream key | the reserved destination 0 (`crates/application/src/services/live/relay.rs`) | The relay is forgotten |
+
+On Windows the entries are generic credentials named `OpenRecord/<user>`
+with local persistence, so they do not roam to other computers
+(`crates/storage/src/credentials.rs`). OAuth access tokens are kept in
+memory only.
+
+### The recordings folder
+
+The folder chosen on the Recording page; by default `Open Record` in the
+user's Videos folder.
+
+| File | Holds | Kept until |
+|---|---|---|
+| Recordings (`.mp4`, `.mkv`, `.mov`, `.webm`, split parts) | What was recorded | The user deletes them |
+| `<recording>.orjournal` | The recovery journal: the recording's file name, a session number, byte and sample counts, checksums of the written fragments. No title, path or content. | Stays beside the recording after a clean stop; removed when the user discards the recording or it is repaired in place |
+| `<recording>.ordismissed` | That the user dismissed an unrecoverable recording: its file name, sizes, times and a checksum | The user deletes it |
+| Repaired copies (`.recovered.mp4`) and remuxed copies (`.remuxed.mp4`) | Media | The user deletes them |
+| Screenshots (PNG), stems (WAV), saved replays | Media | The user deletes them |
+| `.openrecord-reserve-<pid>-<n>.tmp` | Free space held for a recording (no content) | Removed when released; a crash's leftover is removed at the next check |
+
+### Elsewhere
+
+| What | Where | Kept until |
+|---|---|---|
+| A downloaded installer | `%TEMP%\OpenRecord-update` | Not deleted by Open Record; Windows' temporary file clean-up or the user removes it |
+| The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
+| The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
+| Replay buffer; chat history and the Instant Delay packet store, which the app does not use yet | Memory only | Open Record closes, or the buffer is emptied |
+| Logs | Standard output only; no log file. A Windows release build has no console, so they are not shown | The terminal that shows them is closed |
+
+Logs never hold a secret. They can hold names the user typed (an audio
+input's name), hardware names (the graphics adapter) and the names of
+settings files, never the settings folder's path (2026-12-22, see the
+threat model, section 5.11).
+
+## What never leaves the computer
+
+- recordings, screenshots, replays and stems, unless the user sends them;
+- the settings and the settings folder's contents, unless the user
+  exports an archive and shares it;
+- the secrets in the credential store, except each stream key to its own
+  server and OAuth tokens to their own platform;
+- the camera, microphone, screen and application audio, except inside a
+  stream the user started;
+- logs and crash information.
+
+## Removing everything
+
+Uninstalling Open Record removes the program only. To remove the data
+too:
+
+1. In Settings > Advanced, reset every setting. At the next start the
+   secrets of the destinations (stream keys, passphrases, tokens) are
+   deleted from the credential store and each settings file is moved
+   aside as a copy (ADR-0159). Deleting each destination also deletes
+   its secrets; forgetting the relay deletes the relay's key.
+2. Delete the settings folder, copies included.
+3. Delete the recordings you no longer want, with their `.orjournal`
+   files.
+4. Remove the virtual camera from its page before uninstalling, if it
+   was installed: this removes its registry keys and its DLL.
+
+The uninstaller doing steps 1, 2 and 4 itself is a gap listed in the
+threat model (section 7).
