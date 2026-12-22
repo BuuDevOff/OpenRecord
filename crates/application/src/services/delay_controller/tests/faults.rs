@@ -191,6 +191,38 @@ fn a_failed_medium_marks_the_storage_failed_and_plays_the_slate() {
 }
 
 #[test]
+fn a_store_that_stops_receiving_falls_back_once_what_it_holds_is_played() {
+    let mut rig = delayed(30, true, ControllerSettings::default());
+    // The store's writer stops: its thread crashed, or its disk hangs.
+    rig.feeding = false;
+    let newest = rig.store.borrow().recs.last().unwrap().capture_ns;
+    // What the store holds plays out at its delay.
+    rig.run(29 * S);
+    assert_eq!(rig.output(), OutputState::Delayed);
+    assert_eq!(rig.faults(), []);
+    // Once the next content is 2 s overdue, the output falls back: a
+    // Replay Loop of what was broadcast, which the settings allow.
+    assert!(rig.run_until(10 * S, |rig| !rig.faults().is_empty()));
+    assert!(matches!(rig.faults()[..], [SourceFault::Stalled(_)]));
+    let played = rig.lane().delayed();
+    assert_eq!(played.last().unwrap().1.capture_ns, newest);
+    let (lag, fell) = (played.last().unwrap().0 - newest, rig.now);
+    assert!(fell >= newest + lag + 2 * S && fell <= newest + lag + 2 * S + 2 * rig.step);
+    assert_eq!(rig.output(), OutputState::ProtectedFallback);
+    assert_eq!(rig.ctl.state().storage, StorageHealth::Degraded);
+    rig.run(S);
+    assert_eq!(rig.status().filler, Filler::Replay);
+    // The writer comes back with what it held: the delayed content
+    // resumes at a keyframe, at least the delay behind.
+    rig.feeding = true;
+    rig.run(5 * S);
+    assert_eq!(rig.output(), OutputState::Delayed);
+    assert_eq!(rig.ctl.state().storage, StorageHealth::Healthy);
+    assert!(rig.status().effective.unwrap() >= Duration::from_secs(30));
+    assert_protected(&rig.lane().delayed(), rig.boundary(), 30 * S);
+}
+
+#[test]
 fn an_encoder_session_change_behind_the_cursor_is_never_spliced() {
     let mut rig = delayed(30, true, ControllerSettings::default());
     rig.feed.epoch = 2;

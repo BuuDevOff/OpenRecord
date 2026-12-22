@@ -47,7 +47,10 @@
 //!   One controller per destination, so each destination stops on its
 //!   own.
 //! - **Faults.** A gap, an overrun, a corrupt record, a failed medium, an
-//!   epoch change or a refusal of the leak guard put the output in
+//!   epoch change, a store that stopped receiving (its writer crashed or
+//!   hangs: nothing new for [`ControllerSettings::stall`] past the time
+//!   the next content was due) or a refusal of the leak guard put the
+//!   output in
 //!   [`OutputState::ProtectedFallback`]: filler (Replay Loop, then the
 //!   slate) until a later keyframe is due at the lag kept, or
 //!   [`OutputState::Failed`] with the lane suspended when there is no
@@ -100,17 +103,23 @@ pub struct ControllerSettings {
     pub slate_step: Duration,
     /// When to offer a packet again after the lane said it was full.
     pub retry: Duration,
+    /// How long, while protected, the cursor may find nothing new past
+    /// the time the next content was due before the output falls back:
+    /// the store's writer stopped (it crashed, or its disk hangs).
+    pub stall: Duration,
 }
 
 impl ControllerSettings {
     /// 10 % trims, a 30 s Replay Loop of at least 1 s, the slate in steps
-    /// of 100 ms, a full lane tried again after 10 ms.
+    /// of 100 ms, a full lane tried again after 10 ms, a stalled store
+    /// noticed after 2 s.
     pub const DEFAULT: Self = Self {
         trim: TrimPercent::DEFAULT,
         replay_window: Duration::from_secs(30),
         min_replay: Duration::from_secs(1),
         slate_step: Duration::from_millis(100),
         retry: Duration::from_millis(10),
+        stall: Duration::from_secs(2),
     };
 }
 
@@ -224,6 +233,9 @@ pub enum SourceFault {
     Failed,
     /// The content at the position is of another encoder session.
     Epoch(u64),
+    /// Nothing was stored at the position long after it was due: the
+    /// store's writer stopped.
+    Stalled(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -962,8 +974,28 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                     Step::Wake(Some(done_at))
                 }
             }
-            None => Step::Wake(None),
+            None => match self.stall_at() {
+                Some(at) if now_ns >= at => {
+                    self.fault(SourceFault::Stalled(self.playhead.position()));
+                    Step::Again
+                }
+                wake => Step::Wake(wake),
+            },
         }
+    }
+
+    /// When the store counts as stalled, while protected: content
+    /// captured after the last packet played was due at `capture + lag`
+    /// and is still not stored [`ControllerSettings::stall`] later. A
+    /// writer that runs stores content within a frame of its capture, so
+    /// a cursor at least a second behind never waits that long.
+    fn stall_at(&self) -> Option<i64> {
+        self.protection?;
+        let last = self.last_sent_ns?;
+        Some(
+            last.saturating_add(self.lag_ns)
+                .saturating_add(duration_ns(self.settings.stall)),
+        )
     }
 
     /// Plan the GOP-tail cut of the GOP starting at `key` while a gradual
@@ -1233,7 +1265,9 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             SourceFault::Gap(position) | SourceFault::Corrupt(position) => {
                 position.saturating_add(1)
             }
-            SourceFault::Overrun(position) | SourceFault::Epoch(position) => position,
+            SourceFault::Overrun(position)
+            | SourceFault::Epoch(position)
+            | SourceFault::Stalled(position) => position,
             SourceFault::Failed => self.playhead.position(),
         };
         self.state.storage = worse(
