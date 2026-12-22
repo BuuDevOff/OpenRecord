@@ -96,7 +96,24 @@ fn a_recording_and_a_stream_of_the_same_track_share_one_audio_encode() {
         })
         .expect("the recording starts");
     feed(40);
-    wait_until("the recording's audio", || !muxing.audio(0).is_empty());
+    // The recording starts at its own keyframe, which the stream got too.
+    let streamed_video = transport.received(DESTINATION);
+    let keyframe = streamed_video
+        .iter()
+        .position(|&(dts, key)| key && dts >= 20)
+        .map(|at| streamed_video[at].0)
+        .expect("the recording's keyframe reached the stream");
+    let shift = keyframe * SAMPLES_PER_FRAME;
+    // The sound goes through threads of its own, behind the video on a
+    // busy machine, and the recording is cut off where it is when it
+    // stops: wait until its file holds the sound of every frame fed.
+    let end = launcher.capture.next_index() * SAMPLES_PER_FRAME;
+    wait_until("the recording's audio up to the last frame", || {
+        muxing
+            .audio(0)
+            .last()
+            .is_some_and(|seen| seen.pts + seen.samples + shift == end)
+    });
     let report = outputs.stop_recording().expect("the recording stops");
     assert_eq!(report.state, RecordingState::Stopped);
     outputs.stop_stream().expect("the stream stops");
@@ -107,18 +124,11 @@ fn a_recording_and_a_stream_of_the_same_track_share_one_audio_encode() {
         1,
         "the track is encoded once"
     );
-    // The recording starts at its own keyframe, from zero: shifted back
-    // to the pipeline's time, every packet of its file is one the stream
-    // received, block for block.
+    // The recording starts from zero: shifted back to the pipeline's
+    // time, every packet of its file is one the stream received, block
+    // for block.
     let origin = muxing.file(0).first().map(|&(dts, _)| dts);
     assert_eq!(origin, Some(0), "the file is rebased to its keyframe");
-    let streamed_video = transport.received(DESTINATION);
-    let keyframe = streamed_video
-        .iter()
-        .position(|&(dts, key)| key && dts >= 20)
-        .map(|at| streamed_video[at].0)
-        .expect("the recording's keyframe reached the stream");
-    let shift = keyframe * SAMPLES_PER_FRAME;
     let streamed: Vec<(i64, i64)> = transport
         .received_audio(DESTINATION)
         .iter()
