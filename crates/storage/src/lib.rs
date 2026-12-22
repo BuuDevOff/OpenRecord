@@ -30,7 +30,10 @@
 //! - [`settings_archive`]: export, import and reset of the settings, with
 //!   import and reset applied at the next start (ADR-0063, ADR-0159);
 //! - [`upload_settings`]: the upload the user entered and the optional
-//!   stream relay in a versioned JSON file, written atomically (ADR-0179).
+//!   stream relay in a versioned JSON file, written atomically (ADR-0179);
+//! - [`delay_ring`]: the ring file of Instant Delay, the packet store's
+//!   medium on disk, with its RAM window, sizing, free-space check and
+//!   removal at stop and after a crash (ADR-0223).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -39,6 +42,7 @@ mod atomic;
 pub mod audio_routing;
 mod claim;
 pub mod credentials;
+pub mod delay_ring;
 pub mod destinations;
 pub mod emergency_reserve;
 pub mod folder_check;

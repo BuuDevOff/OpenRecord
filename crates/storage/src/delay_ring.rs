@@ -1,0 +1,523 @@
+//! The ring file of Instant Delay (`TASK.md` 17.3a, 17.3d and 17.3e,
+//! ADR-0089, ADR-0212, ADR-0223): the packet store's medium on disk.
+//!
+//! - [`RingFile`] implements the store's
+//!   [`PacketMedium`] port over a preallocated file of sector-aligned
+//!   blocks (1 MiB by default), each with an inline header: a sequence
+//!   number that tells an overwritten block from the current one, and
+//!   CRC-32 checks of header and payload. A corrupt block is never read as
+//!   data: the read fails, the block is counted in its [`RingHealth`] and
+//!   the store skips it.
+//! - [`HybridMedium`] keeps the newest bytes in a short RAM window in
+//!   front of the file (17.3d).
+//! - [`estimate`] sizes the file from the stream's rates and the delay;
+//!   [`FsDelayRing::activate`] makes the folder, removes a ring a crash
+//!   left, checks free space with the thresholds of the disk space monitor
+//!   (8.4b), creates and preallocates the file, and gives the medium.
+//!   Dropping the medium deletes the file (stop);
+//!   [`FsDelayRing::clear_stale`] removes one left by a crash (next start).
+//!
+//! The file is `.openrecord-delay-<pid>-<number>.tmp`, in a folder the
+//! user chooses or [`default_folder`] (the per-user cache folder, never
+//! the recordings folder): its leading dot and `.tmp` end keep it out of
+//! the recordings library and the recovery scan, which take media
+//! extensions only. It is created with `create_new` (owner-only on Unix),
+//! locked while open, and its path is never logged, shown or put in an
+//! error: logs carry error kinds and block numbers only.
+//!
+//! I/O is the standard library's positioned reads and writes through the
+//! system cache. The sector size is not queried (that needs a system call
+//! this crate's `forbid(unsafe_code)` rules out): blocks are multiples of
+//! 4096 bytes, which covers 512-byte and 4K sectors. Unbuffered I/O and a
+//! low I/O priority are 17.3b and 17.3c, chosen by benchmark.
+
+mod block;
+mod hybrid;
+mod io;
+mod ring_file;
+mod sizing;
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io as stdio;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use fs4::FileExt as _;
+use openrecord_application::ports::packet_store::PacketMedium;
+use openrecord_application::ports::recordings_folder::{FolderCheck, FolderProblem};
+use openrecord_application::ports::volume_space::{
+    SpaceLevel, SpaceThresholds, VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
+};
+use openrecord_application::services::disk_space_guard::StartDecision;
+use thiserror::Error;
+use tracing::warn;
+
+pub use block::BLOCK_HEADER;
+pub use hybrid::{HybridMedium, HybridReport};
+pub use ring_file::{RingFile, RingHealth, RingReport};
+pub use sizing::{estimate, RingEstimate, StreamRates};
+
+use crate::folder_check::FsFolderCheck;
+use crate::volume_space::root_exists;
+
+/// Blocks are multiples of this many bytes, and start at multiples of it
+/// in the file.
+pub const SECTOR: u32 = 4096;
+/// The default block: 1 MiB.
+pub const DEFAULT_BLOCK: u32 = 1 << 20;
+/// The fewest blocks of a ring: one being filled, one written.
+pub const MIN_BLOCKS: u32 = 2;
+/// The default read cache: 4 blocks (two cursors with 2 MiB each, spec
+/// § 4.3).
+pub const DEFAULT_READ_BLOCKS: u32 = 4;
+
+/// Start of a ring file's name.
+const RING_PREFIX: &str = ".openrecord-delay-";
+/// End of a ring file's name.
+const RING_SUFFIX: &str = ".tmp";
+/// Names tried before giving up when each one is taken.
+const RING_ATTEMPTS: u32 = 8;
+
+/// Numbers the ring files of this process.
+static RINGS: AtomicU64 = AtomicU64::new(0);
+
+/// Why a ring file could not be laid out, created or checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum RingError {
+    /// The block size or count is out of range.
+    #[error("invalid delay ring layout: {0}")]
+    Layout(&'static str),
+    /// The folder or its drive is gone.
+    #[error("The folder for the delay is not available.")]
+    Unavailable,
+    /// The folder cannot take the file.
+    #[error("The delay cannot be written in this folder.")]
+    NotWritable,
+    /// Free space could not be read.
+    #[error("Free space could not be read.")]
+    Unreadable,
+    /// Free space is too low for the file and the stop level of the disk
+    /// space monitor.
+    #[error("The delay needs {needed} bytes on disk and only {available} are free.")]
+    Space {
+        /// Bytes of the ring file.
+        needed: u64,
+        /// Bytes free on the volume.
+        available: u64,
+    },
+    /// The volume filled up while the file was allocated.
+    #[error("The disk filled up while the delay was prepared.")]
+    Full,
+}
+
+/// How many blocks of what size a ring file has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RingLayout {
+    block_size: u32,
+    blocks: u32,
+}
+
+impl RingLayout {
+    /// `blocks` blocks of `block_size` bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`RingError::Layout`] when the block size is not a positive
+    /// multiple of [`SECTOR`] or there are fewer than [`MIN_BLOCKS`].
+    pub fn new(block_size: u32, blocks: u32) -> Result<Self, RingError> {
+        if block_size == 0 || !block_size.is_multiple_of(SECTOR) {
+            return Err(RingError::Layout(
+                "the block size must be a multiple of 4096 bytes",
+            ));
+        }
+        if blocks < MIN_BLOCKS {
+            return Err(RingError::Layout("a delay ring needs at least two blocks"));
+        }
+        Ok(Self { block_size, blocks })
+    }
+
+    /// The fewest blocks of `block_size` bytes that hold `capacity` bytes
+    /// of the store.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`], or when more blocks than a `u32` would be needed.
+    pub fn for_capacity(capacity: u64, block_size: u32) -> Result<Self, RingError> {
+        Self::new(block_size, MIN_BLOCKS)?;
+        let payload = u64::from(block_size) - BLOCK_HEADER as u64;
+        let blocks = u32::try_from(capacity.div_ceil(payload))
+            .map_err(|_| RingError::Layout("the delay ring would be too large"))?;
+        Self::new(block_size, blocks.max(MIN_BLOCKS))
+    }
+
+    /// Bytes of a block, its header included.
+    #[must_use]
+    pub fn block_size(self) -> u32 {
+        self.block_size
+    }
+
+    /// Blocks of the file.
+    #[must_use]
+    pub fn blocks(self) -> u32 {
+        self.blocks
+    }
+
+    /// Bytes of the store a block holds.
+    #[must_use]
+    pub fn payload(self) -> u64 {
+        u64::from(self.block_size) - BLOCK_HEADER as u64
+    }
+
+    /// Bytes of the store the file holds.
+    #[must_use]
+    pub fn capacity(self) -> u64 {
+        u64::from(self.blocks) * self.payload()
+    }
+
+    /// Bytes of the file.
+    #[must_use]
+    pub fn file_bytes(self) -> u64 {
+        u64::from(self.blocks) * u64::from(self.block_size)
+    }
+
+    /// Where slot `slot` starts in the file.
+    fn offset(self, slot: usize) -> u64 {
+        slot as u64 * u64::from(self.block_size)
+    }
+}
+
+/// Deletes a ring file when the ring is dropped.
+pub(crate) struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        match fs::remove_file(&self.0) {
+            Ok(()) => {}
+            Err(error) if error.kind() == stdio::ErrorKind::NotFound => {}
+            // Left for the next start's sweep.
+            Err(error) => warn!(kind = ?error.kind(), "the delay ring could not be deleted"),
+        }
+    }
+}
+
+/// The folder a ring file goes to when the user chose none: `delay` in
+/// Open Record's folder of the per-user cache (`%LOCALAPPDATA%` on
+/// Windows, `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
+/// on Linux). `None` when the system reports no such folder.
+#[must_use]
+pub fn default_folder() -> Option<PathBuf> {
+    #[cfg(any(windows, target_os = "macos"))]
+    const APP_DIR: &str = "OpenRecord";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const APP_DIR: &str = "openrecord";
+    dirs::cache_dir().map(|cache| cache.join(APP_DIR).join("delay"))
+}
+
+/// Whether a ring of `needed` bytes may be created where `space` is free,
+/// while other outputs on the volume write `other_bytes_per_second`: the
+/// file is preallocated, so what is left after it must stay above the
+/// disk space monitor's critical level (8.4b), and a warning comes below
+/// its low level.
+#[must_use]
+pub fn space_decision(
+    space: VolumeSpace,
+    needed: u64,
+    other_bytes_per_second: u64,
+    thresholds: SpaceThresholds,
+) -> StartDecision {
+    let Some(left) = space.available.checked_sub(needed) else {
+        return StartDecision::Refuse;
+    };
+    match thresholds.level(left, other_bytes_per_second) {
+        SpaceLevel::Ample => StartDecision::Start,
+        SpaceLevel::Low => StartDecision::StartAndWarn,
+        SpaceLevel::Critical => StartDecision::Refuse,
+    }
+}
+
+/// A ring file ready for the packet store.
+#[derive(Debug)]
+pub struct ActiveRing {
+    /// The medium: the ring file, behind its RAM window when the estimate
+    /// has one. Dropping it deletes the file.
+    pub medium: Box<dyn PacketMedium>,
+    /// The ring file's counters.
+    pub health: RingHealth,
+    /// Free space before the file was created.
+    pub space: VolumeSpace,
+    /// Free space is low: tell the user.
+    pub low_space: bool,
+    /// Ring files a crash left in the folder, removed first.
+    pub removed_stale: u32,
+}
+
+/// Gives the file a size on disk; [`allocate`] outside tests.
+type Allocate = fn(&File, u64) -> stdio::Result<()>;
+
+/// Creates, finds and removes ring files on the local file system.
+#[derive(Debug, Clone, Copy)]
+pub struct FsDelayRing {
+    allocate: Allocate,
+}
+
+impl Default for FsDelayRing {
+    fn default() -> Self {
+        Self { allocate }
+    }
+}
+
+/// Take the file's blocks on disk (`fs4`'s `allocate`: a file allocation
+/// on Windows, `fallocate` on Linux, `F_PREALLOCATE` on macOS). Where the
+/// file system cannot, the file only gets its length: a full disk then
+/// shows as a failed block write, which the ring reports.
+fn allocate(file: &File, bytes: u64) -> stdio::Result<()> {
+    match file.allocate(bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if is_full(&error) => Err(error),
+        Err(_) => file.set_len(bytes),
+    }
+}
+
+fn is_full(error: &stdio::Error) -> bool {
+    matches!(
+        error.kind(),
+        stdio::ErrorKind::StorageFull
+            | stdio::ErrorKind::QuotaExceeded
+            | stdio::ErrorKind::FileTooLarge
+    )
+}
+
+impl FsDelayRing {
+    /// Ring files that give the file its size with `allocate`; tests
+    /// simulate a full disk with it.
+    #[cfg(test)]
+    pub(crate) fn with_allocate(allocate: Allocate) -> Self {
+        Self { allocate }
+    }
+
+    /// Prepare the ring of `estimate` in `folder`: make the folder, remove
+    /// rings a crash left there, check free space against `thresholds`
+    /// with other outputs writing `other_bytes_per_second` on the volume,
+    /// then create the file.
+    ///
+    /// # Errors
+    ///
+    /// [`RingError::Space`] when the check refuses; the folder's, the
+    /// probe's or the file's failure otherwise. Nothing is left in the
+    /// folder on failure.
+    pub fn activate(
+        &self,
+        folder: &Path,
+        estimate: &RingEstimate,
+        probe: &dyn VolumeSpaceProbe,
+        thresholds: SpaceThresholds,
+        other_bytes_per_second: u64,
+    ) -> Result<ActiveRing, RingError> {
+        FsFolderCheck
+            .prepare(folder)
+            .map_err(|problem| match problem {
+                FolderProblem::Full => RingError::Full,
+                FolderProblem::Unavailable => RingError::Unavailable,
+                _ => RingError::NotWritable,
+            })?;
+        let removed_stale = self.clear_stale(folder)?;
+        let space = probe.space(folder).map_err(|error| match error {
+            VolumeSpaceError::Unavailable => RingError::Unavailable,
+            VolumeSpaceError::Unreadable => RingError::Unreadable,
+        })?;
+        let needed = estimate.file_bytes();
+        let decision = space_decision(space, needed, other_bytes_per_second, thresholds);
+        if decision == StartDecision::Refuse {
+            return Err(RingError::Space {
+                needed,
+                available: space.available,
+            });
+        }
+        let ring = self.create(folder, estimate.layout, estimate.read_blocks)?;
+        let health = ring.health();
+        let medium: Box<dyn PacketMedium> = if estimate.window > 0 {
+            Box::new(HybridMedium::new(Box::new(ring), estimate.window))
+        } else {
+            Box::new(ring)
+        };
+        Ok(ActiveRing {
+            medium,
+            health,
+            space,
+            low_space: decision == StartDecision::StartAndWarn,
+            removed_stale,
+        })
+    }
+
+    /// Create a ring file of `layout` in `folder`, with `read_blocks`
+    /// blocks of read cache.
+    ///
+    /// # Errors
+    ///
+    /// [`RingError::Full`] when the disk cannot hold the file; the folder's
+    /// failure otherwise. A file that could not be allocated is removed.
+    pub fn create(
+        &self,
+        folder: &Path,
+        layout: RingLayout,
+        read_blocks: u32,
+    ) -> Result<RingFile, RingError> {
+        for _ in 0..RING_ATTEMPTS {
+            let path = folder.join(ring_name());
+            let file = match new_file(&path) {
+                Ok(file) => file,
+                // Never touched: another name is tried.
+                Err(error) if error.kind() == stdio::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    warn!(kind = ?error.kind(), "the delay ring could not be created");
+                    return Err(ring_error(folder, &error));
+                }
+            };
+            let remove = RemoveOnDrop(path);
+            let prepared = match file.try_lock() {
+                Ok(()) => (self.allocate)(&file, layout.file_bytes()),
+                Err(TryLockError::WouldBlock) => Err(stdio::ErrorKind::WouldBlock.into()),
+                Err(TryLockError::Error(error)) => Err(error),
+            };
+            if let Err(error) = prepared {
+                warn!(kind = ?error.kind(), "the delay ring could not be allocated");
+                // Closed before `remove` deletes it.
+                drop(file);
+                drop(remove);
+                return Err(ring_error(folder, &error));
+            }
+            return Ok(RingFile::with_io(
+                Box::new(file),
+                layout,
+                read_blocks as usize,
+                session(),
+                Some(remove),
+            ));
+        }
+        warn!("every delay ring name was taken");
+        Err(RingError::NotWritable)
+    }
+
+    /// Remove the ring files a stopped or crashed process left in
+    /// `folder`: only names of exactly the ring's form, only regular files,
+    /// and only those no running process holds locked. Returns how many
+    /// were removed.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read; a folder not made yet holds none.
+    pub fn clear_stale(&self, folder: &Path) -> Result<u32, RingError> {
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == stdio::ErrorKind::NotFound && root_exists(folder) => {
+                return Ok(0);
+            }
+            Err(error) => {
+                warn!(kind = ?error.kind(), "the folder could not be read for stale delay rings");
+                return Err(ring_error(folder, &error));
+            }
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            if !entry.file_name().to_str().is_some_and(is_ring_name) {
+                continue;
+            }
+            // Links and folders are never followed or removed.
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            match remove_if_unheld(&entry.path()) {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(error) => {
+                    warn!(kind = ?error.kind(), "a stale delay ring could not be removed");
+                }
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// Create the file at `path`, never opening one that exists; readable by
+/// its owner only on Unix.
+fn new_file(path: &Path) -> stdio::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Remove the ring file at `path` if no process holds it. Opens it
+/// without truncating or creating anything.
+fn remove_if_unheld(path: &Path) -> stdio::Result<bool> {
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(false),
+        Err(TryLockError::Error(error)) => return Err(error),
+    }
+    drop(file);
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == stdio::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// A name no other ring file of any process uses: the process, the time
+/// and a counter.
+fn ring_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let count = RINGS.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{RING_PREFIX}{}-{nanos}{count:04}{RING_SUFFIX}",
+        std::process::id()
+    )
+}
+
+/// A number for the blocks of one file, so a block of another session
+/// is never taken for one of this file.
+fn session() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    // The low bits of the time change fastest.
+    u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or_default()
+        ^ (u64::from(std::process::id()) << 32)
+        ^ RINGS.fetch_add(1, Ordering::Relaxed).rotate_left(48)
+}
+
+/// Whether `name` is `.openrecord-delay-<digits>-<digits>.tmp`.
+fn is_ring_name(name: &str) -> bool {
+    let Some(middle) = name
+        .strip_prefix(RING_PREFIX)
+        .and_then(|rest| rest.strip_suffix(RING_SUFFIX))
+    else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    middle
+        .split_once('-')
+        .is_some_and(|(pid, number)| digits(pid) && digits(number))
+}
+
+/// What `error`, met while writing in `folder`, means for the ring.
+fn ring_error(folder: &Path, error: &stdio::Error) -> RingError {
+    if !root_exists(folder) {
+        return RingError::Unavailable;
+    }
+    if is_full(error) {
+        return RingError::Full;
+    }
+    match error.kind() {
+        stdio::ErrorKind::NotFound | stdio::ErrorKind::NotADirectory => RingError::Unavailable,
+        _ => RingError::NotWritable,
+    }
+}
+
+#[cfg(test)]
+mod tests;
