@@ -26,6 +26,7 @@ pub mod encode_loop;
 pub mod encoder_profiles;
 pub mod encoder_settings;
 pub mod live;
+pub mod monitor_output;
 pub mod multi_canvas;
 pub mod multitrack_mux;
 pub mod mux_loop;
