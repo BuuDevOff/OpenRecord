@@ -88,8 +88,9 @@ with the standard library and the crate's existing dependencies.
    line per capability, elevated first, each with a stable catalog
    identifier `plugins.consent.<capability>` (with `_` for `-`, as the
    catalog writes identifiers); a check box for any elevated capability
-   and any process plugin, whose prompt also says it runs as a program with the user's rights. The English texts are in the
-   design document; the catalog entries come with the plugin screen.
+   and any process plugin, whose prompt also says it runs as a program
+   with the user's rights. The English texts are in the design document;
+   the catalog entries come with the plugin screen.
 9. **The example plugin** is a binary of `openrecord-plugins`
    (`openrecord-plugin-example`), not shipped (the release builds
    `openrecord-desktop` only), with one working mode and one mode per
