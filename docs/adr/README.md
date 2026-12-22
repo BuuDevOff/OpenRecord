@@ -216,6 +216,7 @@ supersede an earlier one; we never edit history.
 | [0274](0274-media-playlists-and-audio-file-sources.md) | Media playlists and audio file sources | proposed |
 | [0276](0276-a-pipeline-per-running-canvas.md) | A program pipeline per running canvas | proposed |
 | [0281](0281-benchmark-scenario-matrix-and-streaming-harness.md) | The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol | proposed |
+| [0282](0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md) | The leak guard, the fallback order and a delay per destination in Go Live | proposed |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | proposed |
 
 ## Writing a new ADR
