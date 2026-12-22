@@ -50,51 +50,33 @@ fn system_fonts() -> Arc<fontdb::Database> {
 }
 
 /// Draws text sources with the system fonts.
-#[derive(Clone)]
-pub struct SystemFontText {
-    fonts: Arc<fontdb::Database>,
-}
-
-impl std::fmt::Debug for SystemFontText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SystemFontText")
-            .field("faces", &self.fonts.len())
-            .finish()
-    }
-}
-
-impl Default for SystemFontText {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+///
+/// Building one costs nothing: the font folders are scanned once per
+/// process, on the first text drawn or [`SystemFontText::has_fonts`], so
+/// on the thread that draws, never on the one that builds the app.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemFontText;
 
 impl SystemFontText {
-    /// A rasterizer with the fonts installed on this system. The first one
-    /// in the process scans the font folders, which can take a moment:
-    /// build it off the UI thread.
+    /// A rasterizer with the fonts installed on this system.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            fonts: system_fonts(),
-        }
+        Self
     }
 
-    /// Whether any font was found.
+    /// Whether any font was found. The first call in the process scans
+    /// the font folders.
     #[must_use]
     pub fn has_fonts(&self) -> bool {
-        !self.fonts.is_empty()
+        !system_fonts().is_empty()
     }
 
-    fn options(&self) -> Options<'static> {
-        Options {
-            fontdb: Arc::clone(&self.fonts),
+    fn parse(svg: &str, fonts: &Arc<fontdb::Database>) -> Result<Tree, String> {
+        let options = Options {
+            fontdb: Arc::clone(fonts),
             ..Options::default()
-        }
-    }
-
-    fn parse(&self, svg: &str) -> Result<Tree, String> {
-        Tree::from_str(svg, &self.options()).map_err(|_| CANNOT_DRAW.to_owned())
+        };
+        Tree::from_str(svg, &options).map_err(|_| CANNOT_DRAW.to_owned())
     }
 }
 
@@ -112,7 +94,8 @@ struct Measured {
 
 impl TextRasterizer for SystemFontText {
     fn rasterize(&self, layout: &TextLayout) -> Result<VideoFrame, String> {
-        if !self.has_fonts() {
+        let fonts = system_fonts();
+        if fonts.is_empty() {
             return Err("No font is installed to draw text with.".into());
         }
         let size = float(layout.size_px.max(1));
@@ -122,7 +105,10 @@ impl TextRasterizer for SystemFontText {
 
         // First pass: every line at the left edge.
         let origins: Vec<f32> = vec![0.0; lines.len()];
-        let tree = self.parse(&svg(&lines, &origins, 0.0, pitch, layout, outline, 1, 1))?;
+        let tree = Self::parse(
+            &svg(&lines, &origins, 0.0, pitch, layout, outline, 1, 1),
+            &fonts,
+        )?;
         let measured: Vec<Option<Measured>> = (0..lines.len())
             .map(|index| measure(&tree, index))
             .collect();
@@ -176,9 +162,12 @@ impl TextRasterizer for SystemFontText {
 
         // Second pass: each line at its place in the frame.
         let origins: Vec<f32> = shifts.iter().map(|shift| shift - left).collect();
-        let tree = self.parse(&svg(
-            &lines, &origins, -top, pitch, layout, outline, width, height,
-        ))?;
+        let tree = Self::parse(
+            &svg(
+                &lines, &origins, -top, pitch, layout, outline, width, height,
+            ),
+            &fonts,
+        )?;
         let mut pixmap = Pixmap::new(width, height).ok_or_else(too_large)?;
         resvg::render(&tree, Transform::identity(), &mut pixmap.as_mut());
         Ok(frame(&pixmap))

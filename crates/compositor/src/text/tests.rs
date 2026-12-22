@@ -124,14 +124,14 @@ impl Pixels {
     }
 }
 
-fn draw(text: &SystemFontText, layout: &TextLayout) -> Pixels {
+fn draw(text: SystemFontText, layout: &TextLayout) -> Pixels {
     Pixels::of(&text.rasterize(layout).expect("text drawn"))
 }
 
 #[test]
 fn ink_has_the_fill_colour_and_the_margin_is_transparent() {
     let Some(text) = rasterizer() else { return };
-    let red = draw(&text, &layout("Hello", 64, 0xFF_00_00_FF));
+    let red = draw(text, &layout("Hello", 64, 0xFF_00_00_FF));
     let mut opaque = 0;
     for [r, g, b, a] in red.pixels() {
         if a > 0 {
@@ -154,7 +154,7 @@ fn ink_has_the_fill_colour_and_the_margin_is_transparent() {
         assert_eq!(red.at(red.width - 1, y)[3], 0);
     }
     // A translucent fill keeps its colour and lowers its alpha.
-    let faint = draw(&text, &layout("Hello", 64, 0x00_80_FF_80));
+    let faint = draw(text, &layout("Hello", 64, 0x00_80_FF_80));
     let darkest = faint.pixels().map(|p| p[3]).max().unwrap();
     assert!(
         (126..=130).contains(&darkest),
@@ -173,8 +173,8 @@ fn ink_has_the_fill_colour_and_the_margin_is_transparent() {
 #[test]
 fn coverage_grows_with_the_square_of_the_size() {
     let Some(text) = rasterizer() else { return };
-    let small = draw(&text, &layout("Open Record", 32, 0xFFFF_FFFF));
-    let large = draw(&text, &layout("Open Record", 64, 0xFFFF_FFFF));
+    let small = draw(text, &layout("Open Record", 32, 0xFFFF_FFFF));
+    let large = draw(text, &layout("Open Record", 64, 0xFFFF_FFFF));
     let ratio = large.coverage() / small.coverage();
     assert!((3.4..=4.6).contains(&ratio), "coverage ratio {ratio}");
     let width_ratio = large.width as f64 / small.width as f64;
@@ -187,8 +187,8 @@ fn coverage_grows_with_the_square_of_the_size() {
 #[test]
 fn every_line_adds_one_line_pitch() {
     let Some(text) = rasterizer() else { return };
-    let one = draw(&text, &layout("Ag", 50, 0xFFFF_FFFF));
-    let three = draw(&text, &layout("Ag\nAg\nAg", 50, 0xFFFF_FFFF));
+    let one = draw(text, &layout("Ag", 50, 0xFFFF_FFFF));
+    let three = draw(text, &layout("Ag\nAg\nAg", 50, 0xFFFF_FFFF));
     let pitch = 50.0 * LINE_PITCH;
     let grown = three.height as f32 - one.height as f32;
     assert!((grown - 2.0 * pitch).abs() <= 2.0, "grew by {grown}");
@@ -204,7 +204,7 @@ fn alignment_moves_the_short_line_inside_the_long_one() {
     for align in TextAlign::ALL {
         let mut aligned = layout("I\nWWWWWWWW", 60, 0xFFFF_FFFF);
         aligned.align = align;
-        frames.push(draw(&text, &aligned));
+        frames.push(draw(text, &aligned));
     }
     let [left, center, right] = [&frames[0], &frames[1], &frames[2]];
     assert_eq!(left.width, center.width);
@@ -228,13 +228,13 @@ fn alignment_moves_the_short_line_inside_the_long_one() {
 #[test]
 fn an_outline_rings_the_glyphs_in_its_own_colour() {
     let Some(text) = rasterizer() else { return };
-    let plain = draw(&text, &layout("OK", 80, 0xFFFF_FFFF));
+    let plain = draw(text, &layout("OK", 80, 0xFFFF_FFFF));
     let mut ringed = layout("OK", 80, 0xFFFF_FFFF);
     ringed.outline = Some(TextOutline {
         width_px: 6,
         rgba: 0x00_00_00_FF,
     });
-    let outlined = draw(&text, &ringed);
+    let outlined = draw(text, &ringed);
     assert!(outlined.coverage() > plain.coverage() * 1.3);
     let [l0, t0, r0, b0] = plain.ink_box().unwrap();
     let [l1, t1, r1, b1] = outlined.ink_box().unwrap();
@@ -266,7 +266,7 @@ fn an_outline_rings_the_glyphs_in_its_own_colour() {
 #[test]
 fn text_without_glyphs_is_a_transparent_frame() {
     let Some(text) = rasterizer() else { return };
-    let empty = draw(&text, &layout("", 40, 0xFFFF_FFFF));
+    let empty = draw(text, &layout("", 40, 0xFFFF_FFFF));
     assert!(empty.pixels().all(|p| p[3] == 0));
     assert!(empty.width >= 1);
     assert!(
@@ -274,9 +274,9 @@ fn text_without_glyphs_is_a_transparent_frame() {
         "one line tall: {}",
         empty.height
     );
-    let spaces = draw(&text, &layout("     ", 40, 0xFFFF_FFFF));
+    let spaces = draw(text, &layout("     ", 40, 0xFFFF_FFFF));
     assert!(spaces.pixels().all(|p| p[3] == 0));
-    let blank_lines = draw(&text, &layout("\n\n", 40, 0xFFFF_FFFF));
+    let blank_lines = draw(text, &layout("\n\n", 40, 0xFFFF_FFFF));
     assert!(blank_lines.pixels().all(|p| p[3] == 0));
     assert!(blank_lines.height > empty.height + 80);
 }
@@ -284,12 +284,12 @@ fn text_without_glyphs_is_a_transparent_frame() {
 #[test]
 fn markup_characters_are_drawn_as_text() {
     let Some(text) = rasterizer() else { return };
-    let marked = draw(&text, &layout("<b>&\"'</b>", 40, 0xFFFF_FFFF));
-    let plain = draw(&text, &layout("b", 40, 0xFFFF_FFFF));
+    let marked = draw(text, &layout("<b>&\"'</b>", 40, 0xFFFF_FFFF));
+    let plain = draw(text, &layout("b", 40, 0xFFFF_FFFF));
     assert!(marked.width > plain.width * 4);
     assert!(marked.coverage() > plain.coverage() * 3.0);
     // Control characters other than the line break are dropped.
-    let control = draw(&text, &layout("b\r\u{7}", 40, 0xFFFF_FFFF));
+    let control = draw(text, &layout("b\r\u{7}", 40, 0xFFFF_FFFF));
     assert_eq!(control.width, plain.width);
 }
 
