@@ -14,6 +14,8 @@ use std::time::Duration;
 use openrecord_domain::naming::FileNameTemplate;
 use thiserror::Error;
 
+use crate::services::recording::SplitLimits;
+
 mod container;
 
 pub use container::{NotCrashSafe, RecordingContainer};
@@ -245,6 +247,31 @@ pub trait RecordingLauncher: Send + Sync {
             }
         }
     }
+
+    /// Whether [`Self::launch_split`] splits a recording into several
+    /// files (ADR-0176). A launcher that does not records one file.
+    fn splits(&self) -> bool {
+        false
+    }
+
+    /// [`Self::launch_in`] into consecutive files: `path` is the first,
+    /// and once a file reaches one of `limits` the recording goes on at
+    /// the next video keyframe in a new file next to it, named after it
+    /// with a part number, never over an existing file. By default, for a
+    /// launcher that does not [split](Self::splits), one file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::launch_in`].
+    fn launch_split(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        limits: SplitLimits,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let _ = limits;
+        self.launch_in(path, container)
+    }
 }
 
 /// Why a launcher that writes fragmented MP4 only refused another
@@ -292,5 +319,12 @@ pub trait RecordingFolder: Send + Sync {
     /// were.
     fn recording_container(&self) -> RecordingContainer {
         RecordingContainer::default()
+    }
+
+    /// When the next recording moves on to a new file (ADR-0176), or
+    /// `None` when it is not split. Asked once per start; the default
+    /// does not split, as recordings always were.
+    fn split_limits(&self) -> Option<SplitLimits> {
+        None
     }
 }

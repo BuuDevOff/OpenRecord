@@ -29,6 +29,10 @@
 //! [`RecordingsFolderService::choose_recording_container`] comes before
 //! it. A choice that cannot be read writes fragmented MP4.
 //!
+//! Whether recordings are split into several files (ADR-0176) is read
+//! from the preferences at every start too; a setting that cannot be read
+//! records one file.
+//!
 //! Logs say which rule named the folder ("custom folder", "default
 //! folder") and what happened, never the path: it holds the account name.
 //! Nor do they carry the pattern, which the user typed.
@@ -46,6 +50,7 @@ use crate::ports::recordings_folder::{
     FolderCheck, FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
     RecordingsFolderState,
 };
+use crate::services::recording::SplitLimits;
 
 /// The folder the rule names, and which rule named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,6 +275,15 @@ impl RecordingFolder for RecordingsFolderService {
             RecordingContainer::default()
         }
     }
+
+    fn split_limits(&self) -> Option<SplitLimits> {
+        if let Ok(saved) = self.preferences.file_splitting() {
+            saved.and_then(|splitting| splitting.limits())
+        } else {
+            warn!("the file splitting setting could not be read; one file is written");
+            None
+        }
+    }
 }
 
 impl RecordingsFolderSettings for RecordingsFolderService {
@@ -443,6 +457,12 @@ mod tests {
 
         fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
             Ok(())
+        }
+
+        fn file_splitting(
+            &self,
+        ) -> Result<Option<crate::ports::preferences::FileSplitting>, ApplicationError> {
+            Err(ApplicationError::Adapter("unreadable".into()))
         }
     }
 
@@ -679,6 +699,37 @@ mod tests {
         assert_eq!(settings.save_file_name_template(&default), Ok(default));
         assert_eq!(preferences.file_name_template().unwrap(), None);
         assert!(recorder.file_name_template().is_default());
+    }
+
+    #[test]
+    fn the_saved_splitting_is_read_at_every_start() {
+        let Setup {
+            preferences,
+            service,
+            ..
+        } = setup(Check::default(), Some(absolute("Videos")));
+        let recorder: &dyn RecordingFolder = &service;
+        assert_eq!(recorder.split_limits(), None, "not split by default");
+        let splitting = crate::ports::preferences::FileSplitting {
+            minutes: Some(60),
+            max_mib: None,
+        };
+        preferences.save_file_splitting(Some(splitting)).unwrap();
+        assert_eq!(recorder.split_limits(), splitting.limits());
+        assert_eq!(
+            recorder.split_limits().unwrap().max_duration,
+            Some(std::time::Duration::from_hours(1))
+        );
+        preferences.save_file_splitting(None).unwrap();
+        assert_eq!(recorder.split_limits(), None);
+        // A setting that cannot be read records one file.
+        let unreadable = RecordingsFolderService::new(
+            Arc::new(Unreadable),
+            Arc::new(Check::default()),
+            None,
+            clock,
+        );
+        assert_eq!(RecordingFolder::split_limits(&unreadable), None);
     }
 
     #[test]

@@ -201,10 +201,23 @@ impl RecorderService {
         let template = self.folder.file_name_template();
         let container = self.folder.recording_container();
         info!(container = container.short_name(), "recording container");
+        let split = self.folder.split_limits();
+        if let Some(limits) = split {
+            if self.launcher.splits() {
+                info!(?limits, "the recording is split into files");
+            } else {
+                warn!("this launcher does not split recordings: one file is written");
+            }
+        }
+        let split = split.filter(|_| self.launcher.splits());
         for attempt in 1..=template.max_attempts() {
             let name = template.file_name(&fields, attempt, container.extension());
             let path = directory.join(name);
-            match self.launcher.launch_in(&path, container) {
+            let launched = match split {
+                Some(limits) => self.launcher.launch_split(&path, container, limits),
+                None => self.launcher.launch_in(&path, container),
+            };
+            match launched {
                 Ok(run) => return Ok((path, run)),
                 Err(LaunchError::FileExists) => {}
                 Err(LaunchError::Failed(reason)) => return Err(RecorderError::Failed(reason)),
@@ -1112,5 +1125,115 @@ mod tests {
         );
         assert!(recorder.start().is_ok());
         assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+    }
+
+    /// A folder whose recordings are split by `limits`.
+    struct Splitting(Option<crate::services::recording::SplitLimits>);
+
+    impl RecordingFolder for Splitting {
+        fn directory(&self) -> Result<PathBuf, String> {
+            Ok(PathBuf::from("videos"))
+        }
+
+        fn local_time(&self) -> LocalTime {
+            TIME
+        }
+
+        fn split_limits(&self) -> Option<crate::services::recording::SplitLimits> {
+            self.0
+        }
+    }
+
+    /// A launcher that splits, or not, and keeps how each launch was
+    /// asked: with limits, or without.
+    struct MaySplit {
+        inner: Launcher,
+        splits: bool,
+        asked: Mutex<Vec<(PathBuf, Option<crate::services::recording::SplitLimits>)>>,
+    }
+
+    impl RecordingLauncher for MaySplit {
+        fn setup(&self) -> Result<String, String> {
+            self.inner.setup()
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.asked.lock().unwrap().push((path.to_owned(), None));
+            self.inner.launch(path)
+        }
+
+        fn splits(&self) -> bool {
+            self.splits
+        }
+
+        fn launch_split(
+            &self,
+            path: &Path,
+            _container: RecordingContainer,
+            limits: crate::services::recording::SplitLimits,
+        ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((path.to_owned(), Some(limits)));
+            self.inner.launch(path)
+        }
+    }
+
+    #[test]
+    fn a_split_recording_is_launched_with_the_folders_limits() {
+        let limits = crate::services::recording::SplitLimits {
+            max_bytes: Some(4 << 30),
+            max_duration: None,
+        };
+        let mut inner = Launcher::ready();
+        inner
+            .taken
+            .insert(named("Open Record 2026-03-07 09-05-01.mp4"));
+        let launcher = Arc::new(MaySplit {
+            inner,
+            splits: true,
+            asked: Mutex::new(Vec::new()),
+        });
+        let recorder = RecorderService::new(launcher.clone(), Arc::new(Splitting(Some(limits))));
+        let path = recorder.start().unwrap();
+        // A taken first name moves on to the next, still split.
+        assert_eq!(path, named("Open Record 2026-03-07 09-05-01 (2).mp4"));
+        assert_eq!(
+            *launcher.asked.lock().unwrap(),
+            [
+                (named("Open Record 2026-03-07 09-05-01.mp4"), Some(limits)),
+                (
+                    named("Open Record 2026-03-07 09-05-01 (2).mp4"),
+                    Some(limits)
+                ),
+            ]
+        );
+        recorder.stop().unwrap();
+    }
+
+    #[test]
+    fn a_launcher_that_cannot_split_records_one_file() {
+        let limits = crate::services::recording::SplitLimits {
+            max_bytes: None,
+            max_duration: Some(Duration::from_mins(10)),
+        };
+        for (splits, folder_limits) in [(false, Some(limits)), (true, None)] {
+            let launcher = Arc::new(MaySplit {
+                inner: Launcher::ready(),
+                splits,
+                asked: Mutex::new(Vec::new()),
+            });
+            let recorder =
+                RecorderService::new(launcher.clone(), Arc::new(Splitting(folder_limits)));
+            recorder.start().unwrap();
+            assert_eq!(
+                *launcher.asked.lock().unwrap(),
+                [(named("Open Record 2026-03-07 09-05-01.mp4"), None)]
+            );
+            recorder.stop().unwrap();
+        }
+        // A folder that says nothing does not split.
+        assert_eq!(folder().split_limits(), None);
     }
 }

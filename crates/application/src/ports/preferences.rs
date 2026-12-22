@@ -25,6 +25,7 @@ use crate::errors::ApplicationError;
 use crate::ports::muxing::Container;
 use crate::ports::recorder::RecordingContainer;
 use crate::ports::virtual_camera::CameraName;
+use crate::services::recording::SplitLimits;
 use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
 
@@ -180,6 +181,54 @@ impl Default for ReplayPreferences {
 }
 
 const MIB: u64 = 1024 * 1024;
+
+/// When recordings move on to a new file (TASK.md 8.1f, ADR-0176): after
+/// so many minutes recorded, after so many MiB written, or whichever comes
+/// first. Splitting is off when no value is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileSplitting {
+    /// Minutes recorded into a file, pauses excluded, before the next one
+    /// starts.
+    pub minutes: Option<u32>,
+    /// Encoded audio and video, in MiB, a file holds before the next one
+    /// starts.
+    pub max_mib: Option<u32>,
+}
+
+impl FileSplitting {
+    /// The longest file, in minutes: a day.
+    pub const MAX_MINUTES: u32 = 24 * 60;
+    /// The smallest file, in MiB, so that a slip of the keyboard cannot
+    /// cut a recording into a file per second.
+    pub const MIN_MIB: u32 = 100;
+    /// The largest file, in MiB: 1 TiB.
+    pub const MAX_MIB: u32 = 1024 * 1024;
+
+    /// Whether at least one limit is set and each one set is within its
+    /// bounds.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (self.minutes.is_some() || self.max_mib.is_some())
+            && self
+                .minutes
+                .is_none_or(|minutes| (1..=Self::MAX_MINUTES).contains(&minutes))
+            && self
+                .max_mib
+                .is_none_or(|mib| (Self::MIN_MIB..=Self::MAX_MIB).contains(&mib))
+    }
+
+    /// The limits a split recording follows, or `None` when these are not
+    /// [valid](Self::is_valid).
+    #[must_use]
+    pub fn limits(&self) -> Option<SplitLimits> {
+        self.is_valid().then(|| SplitLimits {
+            max_bytes: self.max_mib.map(|mib| u64::from(mib) * MIB),
+            max_duration: self
+                .minutes
+                .map(|minutes| std::time::Duration::from_mins(u64::from(minutes))),
+        })
+    }
+}
 
 /// The containers an automatic remux may target: classic MP4 alone, the
 /// only target of the remuxer (ADR-0122).
@@ -563,6 +612,25 @@ pub trait PreferencesStore: Send + Sync {
         ))
     }
 
+    /// When recordings move on to a new file (ADR-0176), or `None` when
+    /// they are not split, the default. Never an invalid value: an adapter
+    /// refuses to store or return one. A store that does not keep it reads
+    /// as `None`.
+    fn file_splitting(&self) -> Result<Option<FileSplitting>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `splitting`, or stop splitting with `None`. Fails without
+    /// changing anything when it is not [valid](FileSplitting::is_valid),
+    /// or when the store does not keep it.
+    fn save_file_splitting(
+        &self,
+        splitting: Option<FileSplitting>,
+    ) -> Result<(), ApplicationError> {
+        let _ = splitting;
+        Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
+
     /// The display settings (ADR-0161), or `None` when the user has not
     /// changed them. Never an invalid value: an adapter refuses to store
     /// or return one. A store that does not keep them reads as `None`.
@@ -624,6 +692,39 @@ mod tests {
         assert_eq!(thresholds.low_floor, 20 * 1024 * 1024 * 1024);
         assert_eq!(thresholds.critical_floor, 5 * 1024 * 1024 * 1024);
         assert!(thresholds.is_valid());
+    }
+
+    #[test]
+    fn file_splitting_needs_a_limit_within_its_bounds() {
+        let splitting = |minutes, max_mib| FileSplitting { minutes, max_mib };
+        for valid in [
+            splitting(Some(1), None),
+            splitting(Some(FileSplitting::MAX_MINUTES), None),
+            splitting(None, Some(FileSplitting::MIN_MIB)),
+            splitting(None, Some(FileSplitting::MAX_MIB)),
+            splitting(Some(60), Some(4_000)),
+        ] {
+            assert!(valid.is_valid(), "{valid:?}");
+        }
+        for invalid in [
+            splitting(None, None),
+            splitting(Some(0), None),
+            splitting(Some(FileSplitting::MAX_MINUTES + 1), None),
+            splitting(None, Some(FileSplitting::MIN_MIB - 1)),
+            splitting(None, Some(FileSplitting::MAX_MIB + 1)),
+            splitting(Some(0), Some(4_000)),
+        ] {
+            assert!(!invalid.is_valid(), "{invalid:?}");
+            assert_eq!(invalid.limits(), None);
+        }
+        let limits = splitting(Some(30), Some(2_048)).limits().unwrap();
+        assert_eq!(limits.max_bytes, Some(2_048 * MIB));
+        assert_eq!(
+            limits.max_duration,
+            Some(std::time::Duration::from_mins(30))
+        );
+        let by_size = splitting(None, Some(100)).limits().unwrap();
+        assert_eq!(by_size.max_duration, None);
     }
 
     #[test]

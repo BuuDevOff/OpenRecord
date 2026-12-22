@@ -28,7 +28,8 @@ use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepo
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
-    DiskSpaceLimits, DisplaySettings, HotkeyOverrides, PreferencesStore, ReplayPreferences,
+    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
+    ReplayPreferences,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -175,6 +176,7 @@ pub struct InMemoryPreferencesStore {
     canvas_set: Mutex<Option<CanvasSet>>,
     recording_container: Mutex<Option<RecordingContainer>>,
     replay: Mutex<Option<ReplayPreferences>>,
+    file_splitting: Mutex<Option<FileSplitting>>,
     auto_remux: Mutex<AutoRemux>,
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
     display: Mutex<Option<DisplaySettings>>,
@@ -245,6 +247,23 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.replay.lock().map_err(|_| poisoned())? = replay;
+        Ok(())
+    }
+
+    fn file_splitting(&self) -> Result<Option<FileSplitting>, ApplicationError> {
+        Ok(*self.file_splitting.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_file_splitting(
+        &self,
+        splitting: Option<FileSplitting>,
+    ) -> Result<(), ApplicationError> {
+        if splitting.is_some_and(|splitting| !splitting.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the file splitting settings are not valid".into(),
+            ));
+        }
+        *self.file_splitting.lock().map_err(|_| poisoned())? = splitting;
         Ok(())
     }
 
