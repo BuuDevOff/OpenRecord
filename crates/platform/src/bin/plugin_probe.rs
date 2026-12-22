@@ -1,0 +1,196 @@
+//! A stand-in plugin process for the plugin launcher's tests (ADR-0269).
+//! Not shipped: the release builds `openrecord-desktop` only.
+//!
+//! Its first argument picks what it does; it writes one line on its
+//! standard output, then waits as the mode says.
+//!
+//! | Mode | What it does |
+//! |---|---|
+//! | `job` | writes the limits of the job it runs in, the number of its environment variables and its folder's name, then reads until its input closes |
+//! | `hog` | allocates and touches memory 1 MiB at a time, without aborting when refused; writes `refused <bytes held>` (or `unrefused` past 1 GiB), then reads until its input closes |
+//! | `hog-abort` | allocates and touches memory 1 MiB at a time, up to 1 GiB; a refusal aborts it, as Rust's allocator does |
+//! | `linger` | writes `pid <its id>`, then sleeps two minutes without reading |
+//! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, then reads until its input closes |
+
+#![allow(unsafe_code)]
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    run(&mode)
+}
+
+#[cfg(windows)]
+fn run(mode: &str) -> ExitCode {
+    use std::io::{self, BufRead, BufReader};
+    use std::time::Duration;
+
+    let wait_for_input = || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        ExitCode::SUCCESS
+    };
+    match mode {
+        "job" => {
+            println!("{}", windows::job_report());
+            wait_for_input()
+        }
+        "hog" => {
+            println!("{}", hog());
+            wait_for_input()
+        }
+        "hog-abort" => {
+            hog_abort();
+            ExitCode::FAILURE
+        }
+        "linger" => {
+            println!("pid {}", std::process::id());
+            std::thread::sleep(Duration::from_secs(120));
+            ExitCode::SUCCESS
+        }
+        "host" => {
+            use openrecord_application::ports::plugin_process::{
+                PluginLaunch, PluginLauncher, ProcessLimits,
+            };
+            use openrecord_platform::SystemPluginLauncher;
+
+            let Ok(program) = std::env::current_exe() else {
+                return ExitCode::FAILURE;
+            };
+            let folder = std::env::temp_dir();
+            let args = ["linger".into()];
+            let Ok(mut pipes) = SystemPluginLauncher.launch(&PluginLaunch {
+                program: &program,
+                args: &args,
+                working_dir: &folder,
+                limits: ProcessLimits {
+                    memory_bytes: 64 * MIB as u64,
+                    processor_percent: 50,
+                },
+            }) else {
+                return ExitCode::FAILURE;
+            };
+            let mut line = String::new();
+            let _ = BufReader::new(&mut pipes.output).read_line(&mut line);
+            print!("{line}");
+            // Holds the child until killed: its drop would end it, and
+            // the test checks the system ends it without one.
+            let code = wait_for_input();
+            drop(pipes);
+            code
+        }
+        _ => ExitCode::from(2),
+    }
+}
+
+#[cfg(not(windows))]
+fn run(_mode: &str) -> ExitCode {
+    ExitCode::from(2)
+}
+
+const MIB: usize = 1024 * 1024;
+
+/// Stop asking past this, so a probe run without a limit stays small.
+const CAP: usize = 1024 * MIB;
+
+/// Allocate and touch 1 MiB blocks until one is refused.
+#[cfg(windows)]
+fn hog() -> String {
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0usize;
+    while total < CAP {
+        let mut block = Vec::new();
+        if block.try_reserve_exact(MIB).is_err() || held.try_reserve(1).is_err() {
+            // Free a block, so the line can be written.
+            drop(held.pop());
+            return format!("refused {total}");
+        }
+        block.resize(MIB, 1);
+        total += MIB;
+        held.push(block);
+    }
+    String::from("unrefused")
+}
+
+/// Allocate and touch 1 MiB blocks; a refusal aborts the process.
+#[cfg(windows)]
+fn hog_abort() {
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0usize;
+    while total < CAP {
+        held.push(vec![1u8; MIB]);
+        total += MIB;
+    }
+    std::hint::black_box(&held);
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+
+    /// The size of a `T`, as the call takes it: these structures are
+    /// small.
+    fn byte_size<T>() -> u32 {
+        u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
+    }
+
+    use ::windows::Win32::System::JobObjects::{
+        JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    };
+
+    /// `memory <process limit> job <job limit> flags <limit flags> cpu
+    /// <control flags> <rate> env <variables> folder <name>`, or `nojob`.
+    pub(super) fn job_report() -> String {
+        let mut extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: no job handle names the job of this process; the buffer
+        // is the structure the class names, written for its whole size.
+        let limits = unsafe {
+            QueryInformationJobObject(
+                None,
+                JobObjectExtendedLimitInformation,
+                (&raw mut extended).cast::<c_void>(),
+                byte_size::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
+                None,
+            )
+        };
+        let mut rate = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION::default();
+        // SAFETY: as above, for the processor rate's structure.
+        let cpu = unsafe {
+            QueryInformationJobObject(
+                None,
+                JobObjectCpuRateControlInformation,
+                (&raw mut rate).cast::<c_void>(),
+                byte_size::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>(),
+                None,
+            )
+        };
+        if limits.is_err() || cpu.is_err() {
+            return String::from("nojob");
+        }
+        // SAFETY: every member of the union is a `u32`; `CpuRate` is the
+        // one a hard cap uses.
+        let cpu_rate = unsafe { rate.Anonymous.CpuRate };
+        let folder = std::env::current_dir()
+            .ok()
+            .and_then(|folder| {
+                folder
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
+        format!(
+            "memory {} job {} flags {} cpu {} {} env {} folder {}",
+            extended.ProcessMemoryLimit,
+            extended.JobMemoryLimit,
+            extended.BasicLimitInformation.LimitFlags.0,
+            rate.ControlFlags.0,
+            cpu_rate,
+            std::env::vars_os().count(),
+            folder,
+        )
+    }
+}
