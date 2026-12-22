@@ -24,6 +24,7 @@ use openrecord_domain::source::{
     CaptureTarget, SourceKind, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
 };
 
+use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
@@ -31,13 +32,13 @@ use super::{Pane, ScenesRail};
 use crate::services::UiServices;
 use crate::views::production::arrange;
 
-/// The hint of the display, window or color a source uses now.
-const IN_USE: &str = "In use";
+/// The hint of the display, window, device or color a source uses now.
+pub(super) const IN_USE: &str = "In use";
 
 /// The most displays or windows a menu lists, front first, so that it
 /// fits the window: the one in use is listed past them, and a caption
 /// says how many more there are.
-const MOST_LISTED: usize = 12;
+pub(super) const MOST_LISTED: usize = 12;
 
 /// Colors offered for color sources, as `0xRRGGBBAA`.
 pub(super) const COLORS: [(&str, u32); 6] = [
@@ -108,6 +109,10 @@ pub(super) struct CaptureLists {
     pub displays: Targets,
     /// The open windows, front to back.
     pub windows: Targets,
+    /// The cameras and capture cards (ADR-0164).
+    pub devices: Targets,
+    /// The modes of the chosen camera or capture card.
+    pub modes: DeviceModes,
 }
 
 /// Which list a capture source chooses from.
@@ -166,7 +171,7 @@ pub(super) fn settings_lines(
                 SourceKind::Display { .. } => (TargetKind::Display, &lists.displays),
                 _ => (TargetKind::Window, &lists.windows),
             };
-            lines.extend(target_lines(id, target.as_ref(), list, kind));
+            lines.extend(target_lines(id, target.as_ref(), list, kind.captions()));
             let label = if *cursor {
                 "Hide cursor"
             } else {
@@ -198,7 +203,16 @@ pub(super) fn settings_lines(
             lines.push(entry("Edit text…", &[], Command::EditText(item.id)));
             lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
         }
-        SourceKind::VideoDevice { .. } | SourceKind::Slideshow(_) => {
+        SourceKind::VideoDevice { device, mode } => {
+            lines.extend(device_lines(
+                id,
+                device.as_ref(),
+                *mode,
+                &lists.devices,
+                &lists.modes,
+            ));
+        }
+        SourceKind::Slideshow(_) => {
             lines.push(MenuLine::Caption("Not available yet.".into()));
         }
     }
@@ -268,13 +282,13 @@ fn text_lines(
 
 /// One entry per display or window, the one in use marked; a note when
 /// there is none or when the chosen one is gone.
-fn target_lines(
+pub(super) fn target_lines(
     source: SourceId,
     current: Option<&CaptureTarget>,
     targets: &Targets,
-    kind: TargetKind,
+    captions: [&'static str; 3],
 ) -> Vec<MenuLine> {
-    let [loading, none, missing] = kind.captions();
+    let [loading, none, missing] = captions;
     let list = match targets {
         Targets::Loading => return vec![MenuLine::Caption(loading.into())],
         Targets::Failed(reason) => return vec![MenuLine::Caption(reason.clone())],
@@ -410,6 +424,10 @@ impl ScenesRail {
         let MenuKind::Item(item) = kind else {
             return;
         };
+        if let Some((_, chosen)) = self.video_device_of(item) {
+            self.refresh_devices(chosen, cx);
+            return;
+        }
         let Some(target) = self
             .active_scene()
             .and_then(|scene| scene.item(item))
@@ -475,11 +493,16 @@ impl ScenesRail {
     }
 
     /// The kind of `source` now, if it still exists.
-    fn source_kind(&self, source: SourceId) -> Option<SourceKind> {
+    pub(super) fn source_kind(&self, source: SourceId) -> Option<SourceKind> {
         self.snapshot.source(source).map(|found| found.kind.clone())
     }
 
-    fn set_kind(&mut self, source: SourceId, kind: SourceKind, cx: &mut Context<'_, Self>) {
+    pub(super) fn set_kind(
+        &mut self,
+        source: SourceId,
+        kind: SourceKind,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.pane = Pane::Sources;
         let result = self.service().set_source_kind(source, kind, None);
         self.apply(result, cx);
@@ -495,6 +518,10 @@ impl ScenesRail {
         let Some(kind) = self.source_kind(source) else {
             return;
         };
+        if matches!(kind, SourceKind::VideoDevice { .. }) {
+            self.choose_device(source, index, cx);
+            return;
+        }
         let Some(target) = TargetKind::of(&kind) else {
             return;
         };
@@ -755,6 +782,7 @@ mod tests {
         let listed = CaptureLists {
             displays: Targets::Listed(vec![target("a", "Display 1"), target("b", "Display 2")]),
             windows: Targets::Loading,
+            ..CaptureLists::default()
         };
         let choose_b = |service: &SceneService, source| {
             let kind = SourceKind::Display {
@@ -788,6 +816,7 @@ mod tests {
         let failed = CaptureLists {
             displays: Targets::Failed("Not on this system.".into()),
             windows: Targets::Loading,
+            ..CaptureLists::default()
         };
         let lines = settings(SourceKindTag::Display, |_, _| {}, &failed);
         assert_eq!(lines[1], "(Not on this system.)");
@@ -798,6 +827,7 @@ mod tests {
         let listed = CaptureLists {
             displays: Targets::Listed(vec![target("d", "Display 1")]),
             windows: Targets::Listed(vec![target("w1", "Editor"), target("w2", "Browser")]),
+            ..CaptureLists::default()
         };
         let choose = |key: &'static str, cursor: bool| {
             move |service: &SceneService, source| {
@@ -827,6 +857,7 @@ mod tests {
         let empty = CaptureLists {
             displays: Targets::Loading,
             windows: Targets::Listed(Vec::new()),
+            ..CaptureLists::default()
         };
         let lines = settings(SourceKindTag::Window, |_, _| {}, &empty);
         assert_eq!(lines[1], "(No window found.)");
@@ -840,6 +871,7 @@ mod tests {
         let lists = CaptureLists {
             displays: Targets::Loading,
             windows: Targets::Listed(windows),
+            ..CaptureLists::default()
         };
         let choose_last = |service: &SceneService, source| {
             let kind = SourceKind::Window {
@@ -876,7 +908,7 @@ mod tests {
         assert_eq!(lines.len(), COLORS.len() + 2);
 
         let lines = settings(SourceKindTag::VideoDevice, |_, _| {}, &none);
-        assert_eq!(lines[1], "(Not available yet.)");
+        assert_eq!(lines[1], "(Looking for cameras and capture cards…)");
     }
 
     #[test]

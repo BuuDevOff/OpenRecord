@@ -20,6 +20,7 @@ mod collections;
 mod collections_tests;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
+mod device_settings;
 mod files;
 #[cfg(all(test, debug_assertions))]
 mod keyboard_tests;
@@ -169,6 +170,10 @@ pub struct ScenesRail {
     displays_task: Option<Task<()>>,
     /// The listing of the windows in flight.
     windows_task: Option<Task<()>>,
+    /// The listing of the cameras and capture cards in flight.
+    devices_task: Option<Task<()>>,
+    /// The reading of the chosen device's modes in flight.
+    modes_task: Option<Task<()>>,
     /// The last refused edit or failed file operation.
     notice: Option<(Pane, SharedString)>,
     focus: RailFocus,
@@ -239,6 +244,8 @@ impl ScenesRail {
             captures: CaptureLists::default(),
             displays_task: None,
             windows_task: None,
+            devices_task: None,
+            modes_task: None,
             notice: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
@@ -1026,6 +1033,7 @@ impl ScenesRail {
             Command::MoveItem(item, up) => self.move_item(item, up, cx),
             Command::RemoveItems => self.ask_remove_items(cx),
             Command::ChooseTarget(source, index) => self.choose_target(source, index, cx),
+            Command::VideoMode(source, mode) => self.set_video_mode(source, mode, cx),
             Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),

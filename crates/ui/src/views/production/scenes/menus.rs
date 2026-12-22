@@ -13,7 +13,7 @@ use gpui::{
 use openrecord_application::services::scene::EditLabel;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection};
-use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
@@ -89,8 +89,12 @@ pub(super) enum Command {
     Ungroup(SceneItemId),
     MoveItem(SceneItemId, bool),
     RemoveItems,
-    /// Capture display number `usize` of the list shown.
+    /// Capture display, window or device number `usize` of the list
+    /// shown.
     ChooseTarget(SourceId, usize),
+    /// Run a video device source in this size and frame rate, or in
+    /// Automatic for `None` (ADR-0164).
+    VideoMode(SourceId, Option<VideoModeChoice>),
     SetCursor(SourceId, bool),
     ChooseImage(SourceId),
     SetColor(SourceId, u32),

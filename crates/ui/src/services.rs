@@ -31,6 +31,7 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::ports::system_contrast::{FixedContrast, SystemContrast};
 use openrecord_application::ports::system_languages::{FixedLanguages, SystemLanguages};
 use openrecord_application::ports::updates::UpdateInstaller;
+use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::ports::workspace::WorkspaceStore;
@@ -248,6 +249,10 @@ pub struct UiServices {
     pub preview: Arc<dyn ProgramPreview>,
     /// What capture sources can point at, for the source menu.
     pub capture_targets: Arc<dyn CaptureTargets>,
+    /// The cameras and capture cards a video device source can use, and
+    /// their modes (ADR-0164). Its calls block, so the source menu makes
+    /// them on the background executor.
+    pub video_devices: Arc<dyn VideoDeviceCatalog>,
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
@@ -324,6 +329,7 @@ impl UiServices {
             scenes: SceneServices::in_memory(),
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
             capture_targets: preview,
+            video_devices: Arc::new(NoVideoDevices),
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),
