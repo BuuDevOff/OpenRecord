@@ -804,3 +804,48 @@ fn positions_and_the_viewport_survive_a_restart() {
     assert_eq!(drawn, Some(point(96.0, 32.0)));
     frames(&mut again.cx, 1);
 }
+
+#[gpui::test]
+fn the_selected_links_gain_steps_in_decibels() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    let link = draft
+        .connections
+        .iter()
+        .find(|c| c.from == master)
+        .unwrap()
+        .id;
+    let db = |rig: &Rig| 20.0 * rig.routing.draft().connection(link).unwrap().gain.log10();
+    rig.click(point(568.0, 40.0));
+    assert_eq!(rig.stats().gains, 0, "nothing written at 0 dB");
+    for _ in 0..6 {
+        rig.key("[");
+    }
+    assert!((db(&rig) + 6.0).abs() < 1e-3, "{}", db(&rig));
+    assert_eq!(rig.stats().gains, 1, "the gain is written on the link");
+    // Each press is one undo step.
+    rig.key("ctrl-z");
+    assert!((db(&rig) + 5.0).abs() < 1e-3, "{}", db(&rig));
+    rig.key("0");
+    assert!(db(&rig).abs() < 1e-6);
+    assert_eq!(rig.stats().gains, 0);
+}
+
+#[test]
+fn gains_step_between_silence_and_the_largest_gain() {
+    use super::{paint::gain_label, stepped_gain};
+    use openrecord_domain::audio_routing::limits::MAX_GAIN;
+
+    let db = |gain: f32| 20.0 * gain.log10();
+    assert!((db(stepped_gain(1.0, -1.0)) + 1.0).abs() < 1e-4);
+    // Under -60 dB is silence; silence raised starts at -60 dB.
+    assert_eq!(stepped_gain(10_f32.powf(-3.0), -1.0), 0.0);
+    assert!((db(stepped_gain(0.0, 1.0)) + 60.0).abs() < 1e-3);
+    assert_eq!(stepped_gain(0.0, -1.0), 0.0);
+    // Never above +24 dB.
+    assert_eq!(stepped_gain(MAX_GAIN, 1.0), MAX_GAIN);
+    assert_eq!(gain_label(0.0), "Silent");
+    assert_eq!(gain_label(0.5), "-6.0 dB");
+    assert_eq!(gain_label(2.0), "+6.0 dB");
+}

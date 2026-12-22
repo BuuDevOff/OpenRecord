@@ -20,7 +20,8 @@
 //! - middle button, or Alt with the left one on the background: pan;
 //! - keys: Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Ctrl+Z,
 //!   Ctrl+Y (or Ctrl+Shift+Z), Ctrl+G (group), M (mute the selected
-//!   links), F (fit to view), period (focus on the selection), L
+//!   links), `[` and `]` (their gain down or up by 1 dB, from silence
+//!   to +24 dB), 0 (their gain back to 0 dB), F (fit to view), period (focus on the selection), L
 //!   (automatic layout), plus and minus (zoom), arrows (pan), N
 //!   (minimap);
 //! - groups: Ctrl+Shift+G ungroups the selection's groups, C collapses
@@ -60,6 +61,7 @@ use gpui::{
 };
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::limits::MAX_GAIN;
 use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{
@@ -85,6 +87,10 @@ const FIT_MARGIN: f32 = 48.0;
 const ARROW_PAN: f32 = 64.0;
 /// Screen pixels of trackpad scroll that zoom by one step with Ctrl.
 const PIXELS_PER_ZOOM_STEP: f32 = 48.0;
+/// dB one press of `[` or `]` changes a link's gain by.
+const GAIN_STEP_DB: f32 = 1.0;
+/// Under this, a link's gain is silence.
+const MIN_GAIN_DB: f32 = -60.0;
 /// Quiet time after a pan or a zoom before the viewport is kept.
 pub(crate) const VIEWPORT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -118,6 +124,8 @@ pub(crate) struct PaintStats {
     pub frames: usize,
     /// Links drawn lit by a signal.
     pub active: usize,
+    /// Gains written on links (those not at 0 dB).
+    pub gains: usize,
     /// Frames painted since the view opened.
     pub paints: u64,
 }
@@ -571,6 +579,34 @@ impl PatchbayView {
         );
     }
 
+    /// Change the gain of the selected links by `step_db` (`None`: back
+    /// to unity), as one undo step.
+    fn step_link_gain(&mut self, step_db: Option<f32>, cx: &mut Context<'_, Self>) {
+        let links: Vec<_> = self.selection.links().iter().copied().collect();
+        if links.is_empty() {
+            return;
+        }
+        self.request_edit(
+            move |draft| {
+                let mut commands = Vec::new();
+                for id in links {
+                    let Some(gain) = draft.connection(id).map(|c| c.gain) else {
+                        continue;
+                    };
+                    let next = step_db.map_or(1.0, |step| stepped_gain(gain, step));
+                    if next.to_bits() != gain.to_bits() {
+                        commands.push(
+                            edit::link_gain_command(draft, id, next).map_err(|e| e.to_string())?,
+                        );
+                    }
+                }
+                Ok((!commands.is_empty()).then_some(RoutingCommand::Batch(commands)))
+            },
+            false,
+            cx,
+        );
+    }
+
     fn toggle_link_mute(&mut self, cx: &mut Context<'_, Self>) {
         let links: Vec<_> = self.selection.links().iter().copied().collect();
         self.request_edit(
@@ -878,6 +914,9 @@ impl PatchbayView {
             }
             (false, "f2") => self.open_rename(window, cx),
             (false, "m") => self.toggle_link_mute(cx),
+            (false, "[") => self.step_link_gain(Some(-GAIN_STEP_DB), cx),
+            (false, "]") => self.step_link_gain(Some(GAIN_STEP_DB), cx),
+            (false, "0") => self.step_link_gain(None, cx),
             (false, "f") => self.fit(cx),
             (false, ".") => self.focus_selection(cx),
             (false, "l") => self.request_edit(|draft| Ok(edit::layout_command(draft)), false, cx),
@@ -1015,4 +1054,21 @@ fn added(
         .map(|c| c.id)
         .collect();
     (nodes, links)
+}
+
+/// `gain` (linear) moved by `step_db`: under [`MIN_GAIN_DB`] it is
+/// silence, and silence raised starts at [`MIN_GAIN_DB`]; never above
+/// the routing's largest gain (+24 dB).
+fn stepped_gain(gain: f32, step_db: f32) -> f32 {
+    let db = if gain > 0.0 {
+        20.0 * gain.log10()
+    } else {
+        MIN_GAIN_DB - GAIN_STEP_DB
+    };
+    let next = ((db + step_db) * 10.0).round() / 10.0;
+    if next < MIN_GAIN_DB {
+        0.0
+    } else {
+        10_f32.powf(next / 20.0).min(MAX_GAIN)
+    }
 }

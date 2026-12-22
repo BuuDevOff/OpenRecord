@@ -100,6 +100,7 @@ pub(super) fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, 
         grid(&screen, visible, bounds, &frame.palette, window);
         stats.frames = paint_frames(&screen, visible, frame, window, cx);
         (stats.links, stats.active) = paint_links(&screen, visible, frame, window);
+        stats.gains = paint_gains(&screen, visible, frame, window, cx);
         stats.nodes = paint_nodes(&screen, visible, frame, window, cx);
         paint_preview(&screen, frame, window);
         if frame.minimap {
@@ -188,6 +189,49 @@ fn paint_links(
         }
     }
     (count, active)
+}
+
+/// The gain of each link in view that is not at 0 dB, written at the
+/// middle of its curve. Returns how many were written.
+fn paint_gains(
+    screen: &Screen,
+    visible: Rect,
+    frame: &Frame,
+    window: &mut Window,
+    cx: &mut App,
+) -> usize {
+    if screen.zoom() < MIN_TITLE_ZOOM {
+        return 0;
+    }
+    let mut count = 0;
+    for link in frame.scene.visible_links(visible) {
+        if (link.gain - 1.0).abs() < 1e-6 {
+            continue;
+        }
+        let label = gain_label(link.gain);
+        let middle = link.curve.at(0.5);
+        let band = Rect::new(
+            Point {
+                x: middle.x - 4.0,
+                y: middle.y - HEADER_HEIGHT,
+            },
+            64.0,
+            HEADER_HEIGHT,
+        );
+        title(screen, band, &label, frame.palette.text_muted, window, cx);
+        count += 1;
+    }
+    count
+}
+
+/// A link's gain as the patchbay writes it: "-6.0 dB", "+3.5 dB", or
+/// "Silent".
+pub(super) fn gain_label(gain: f32) -> String {
+    if gain <= 0.0 {
+        return "Silent".to_owned();
+    }
+    let db = 20.0 * gain.log10();
+    format!("{db:+.1} dB")
 }
 
 /// Whether a box's node carries a signal: its output port is filled.
