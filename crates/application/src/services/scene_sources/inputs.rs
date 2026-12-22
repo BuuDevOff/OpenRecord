@@ -21,8 +21,9 @@
 //! video file reader when the inputs were given one (ADR-0193). A camera
 //! or capture card shows the latest frame of its shared session, opened
 //! by the video device feeds when the inputs were given them, and says
-//! in words why it has none (ADR-0271). The other kinds are reported as
-//! not drawn.
+//! in words why it has none (ADR-0271). A chat widget draws the messages
+//! of Chat Global, again as they change, when the inputs were given the
+//! chat (ADR-0255). The other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,6 +39,7 @@ use openrecord_media_core::{
 };
 use tracing::warn;
 
+use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
@@ -111,6 +113,8 @@ enum State {
     Live(Box<Live>),
     /// A slideshow showing its images in turn.
     Slideshow(Box<Player>),
+    /// A chat widget drawn from the chat.
+    Chat(Box<ChatFeed>),
     /// A video file playing.
     Video(Box<VideoPlayer>),
     /// A camera or capture card, through its shared session.
@@ -140,6 +144,9 @@ pub(crate) struct Inputs {
     ports: InputPorts,
     /// Draws text sources; without it they are reported as not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
+    /// Draws chat widgets from the chat; without it they are reported as
+    /// not drawn.
+    chat: Option<ChatPorts>,
     /// Lists slideshow folders; without it they are reported as not
     /// drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
@@ -166,6 +173,7 @@ impl Inputs {
         Self {
             ports,
             text: None,
+            chat: None,
             folders: None,
             videos: None,
             regions: None,
@@ -221,6 +229,13 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_text(mut self, text: Option<Arc<dyn TextRasterizer>>) -> Self {
         self.text = text;
+        self
+    }
+
+    /// The same inputs, drawing chat widgets from `chat` (ADR-0255).
+    #[must_use]
+    pub(crate) fn with_chat(mut self, chat: Option<ChatPorts>) -> Self {
+        self.chat = chat;
         self
     }
 
@@ -293,6 +308,7 @@ impl Inputs {
                 source: *id,
                 region: source.region,
                 text: self.text.as_ref(),
+                chat: self.chat.as_ref(),
                 folders: self.folders.as_ref(),
                 videos: self.videos.as_ref(),
                 regions: self.regions.as_ref(),
@@ -358,6 +374,7 @@ impl Inputs {
             .filter_map(|(id, input)| match &input.state {
                 State::Problem(reason) => Some((*id, reason.as_str())),
                 State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
+                State::Chat(feed) => feed.problem().map(|reason| (*id, reason)),
                 State::Video(player) => player.problem().map(|reason| (*id, reason)),
                 State::Device(device) => device.problem().map(|reason| (*id, reason)),
                 _ => None,
@@ -385,6 +402,7 @@ struct Opening<'a> {
     /// The part of the display a display source keeps.
     region: Option<SourceRegion>,
     text: Option<&'a Arc<dyn TextRasterizer>>,
+    chat: Option<&'a ChatPorts>,
     folders: Option<&'a Arc<dyn ImageFolderReader>>,
     videos: Option<&'a Arc<dyn VideoFileReader>>,
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
@@ -456,9 +474,10 @@ impl Input {
                 }
                 _ => State::Problem("Text is not drawn yet.".into()),
             },
-            SourceKind::ChatWidget(_) => {
-                State::Problem("The chat widget is not drawn on the canvas yet.".into())
-            }
+            SourceKind::ChatWidget(widget) => match opening.chat {
+                Some(chat) => State::Chat(Box::new(ChatFeed::open(widget, chat))),
+                None => State::Problem("The chat widget is not drawn on the canvas yet.".into()),
+            },
             SourceKind::AlertWidget(_) => {
                 State::Problem("The alert widget is not drawn on the canvas yet.".into())
             }
@@ -507,6 +526,14 @@ impl Input {
     fn poll(&mut self, now: Timestamp) -> bool {
         match &mut self.state {
             State::Ready | State::Problem(_) => false,
+            State::Chat(feed) => {
+                let mut changed = false;
+                if let Some(frame) = feed.poll(&mut changed) {
+                    self.frame = Some(frame);
+                    changed = true;
+                }
+                changed
+            }
             State::Slideshow(player) => {
                 let changed = player.poll(now);
                 if changed {
@@ -782,10 +809,14 @@ fn frame_size(frame: &VideoFrame) -> Size {
     Size::new(width, height)
 }
 
+pub(crate) mod chat_widget;
 mod device;
 mod slideshow;
 mod video_file;
 
+#[cfg(test)]
+#[path = "inputs/chat_widget_tests.rs"]
+mod chat_widget_tests;
 #[cfg(test)]
 #[path = "inputs/consent_tests.rs"]
 mod consent_tests;

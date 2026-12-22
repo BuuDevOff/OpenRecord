@@ -76,6 +76,7 @@ use crate::ports::capture::{
     RegionCapturePort, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
     VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use crate::ports::chat::ChatWidgetRenderer;
 use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Layer, LayerFilter, Rect, Scene, SceneComposer,
     SceneFilterer,
@@ -83,7 +84,9 @@ use crate::ports::compositor::{
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
+use crate::services::chat::ChatService;
 use crate::services::scene::SceneService;
+use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
@@ -162,6 +165,9 @@ pub struct ProgramCanvas {
     clock: Arc<dyn MediaClock>,
     /// Draws text sources (ADR-0139); without it they are not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
+    /// Draws chat widgets from the chat (ADR-0255); without it they are
+    /// not drawn.
+    chat: Option<ChatPorts>,
     /// Lists slideshow folders (ADR-0165); without it they are not drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
     /// Reads video files (ADR-0193); without it they are not drawn.
@@ -213,6 +219,7 @@ impl ProgramCanvas {
             config,
             clock,
             text: None,
+            chat: None,
             folders: None,
             videos: None,
             filterer: None,
@@ -239,6 +246,22 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
         self.text = Some(text);
+        self
+    }
+
+    /// The same canvas, drawing chat widget sources from `chat` with
+    /// `renderer`, timed by the system's wall clock (ADR-0255).
+    #[must_use]
+    pub fn with_chat(
+        mut self,
+        chat: Arc<ChatService>,
+        renderer: Arc<dyn ChatWidgetRenderer>,
+    ) -> Self {
+        self.chat = Some(ChatPorts {
+            chat,
+            renderer,
+            wall: system_wall_clock(),
+        });
         self
     }
 
@@ -365,6 +388,7 @@ impl VideoCapturePort for ProgramCanvas {
             frame_rate: config.frame_rate,
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
+            chat: self.chat.clone(),
             folders: self.folders.clone(),
             videos: self.videos.clone(),
             filterer: self.filterer.clone(),
@@ -406,6 +430,7 @@ struct Runner {
     frame_rate: FrameRate,
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
+    chat: Option<ChatPorts>,
     folders: Option<Arc<dyn ImageFolderReader>>,
     videos: Option<Arc<dyn VideoFileReader>>,
     filterer: Option<Arc<dyn SceneFilterer>>,
@@ -493,6 +518,7 @@ impl Runner {
             frame_rate: self.frame_rate,
         })
         .with_text(self.text.clone())
+        .with_chat(self.chat.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
         .with_regions(self.regions.clone())
