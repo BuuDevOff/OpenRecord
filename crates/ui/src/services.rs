@@ -28,6 +28,7 @@ use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::global_hotkeys::{
     GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyRegistration,
 };
+use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -439,6 +440,11 @@ pub struct UiServices {
     /// toasts and notification centre, such as the automatic remux's
     /// result (ADR-0206). `None`: only the views post.
     pub notifications: Option<Arc<NotificationInbox>>,
+    /// Instant Delay, for the quick control of the transport bar and its
+    /// shortcuts (ADR-0236). `None` until the composition root runs a
+    /// controller: the bar then shows no control and the delay
+    /// shortcuts do nothing.
+    pub instant_delay: Option<Arc<dyn InstantDelayControl>>,
     /// The installed plugins, their permissions and state, for the
     /// Plugins page of Settings (ADR-0233). `None` until the composition
     /// root creates a plugin host: the page then says plugins are not
@@ -540,6 +546,7 @@ impl UiServices {
             audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
             notifications: None,
+            instant_delay: None,
             plugins: None,
             system_notifier: None,
             global_hotkeys: Arc::new(NoGlobalHotkeys),
