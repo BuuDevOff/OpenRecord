@@ -1,12 +1,18 @@
 //! The Hotkeys page: the shortcuts of the Production tab, listed from its
 //! binding tables (`views/production/hotkeys.rs`), then the keys that text
-//! fields, sliders and Settings handle themselves. Nothing on the page
-//! can be changed yet.
+//! fields, sliders and Settings handle themselves. The tab's own shortcuts
+//! may be changed (`editor.rs`, ADR-0160); the keys of the scenes rail,
+//! the preview and the controls are listed only.
 
-use gpui::{div, prelude::*, Div, FontWeight, Role, SharedString, Stateful};
+mod editor;
+#[cfg(test)]
+mod editor_tests;
 
+use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful};
+
+pub(super) use self::editor::HotkeysPage;
 use super::page::{column, fact_list, page_header};
-use super::SettingsCategory;
+use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -27,7 +33,10 @@ const SETTINGS_KEYS: &str =
     "Settings: Up and Down change page in the list; Tab and Shift+Tab move between controls.";
 
 /// What the page promises.
-const LATER: [&str; 1] = ["Global hotkeys and custom shortcuts."];
+const LATER: [&str; 2] = [
+    "Global hotkeys, which work while Open Record is in the background.",
+    "Other keys for the scenes rail, the preview and the controls.",
+];
 
 /// Test tags of the panels, one per group of `groups()`.
 const PANEL_TAGS: [&str; 3] = ["hotkeys-production", "hotkeys-scenes", "hotkeys-preview"];
@@ -49,19 +58,32 @@ fn control_keys() -> [&'static str; 4] {
     ]
 }
 
-/// The Hotkeys page.
-pub(super) fn render(palette: &Palette) -> Div {
-    let category = SettingsCategory::Hotkeys;
-    let mut page = column().child(page_header(category.label(), category.summary(), palette));
-    for (index, (group, tag)) in groups().iter().zip(PANEL_TAGS).enumerate() {
-        page = page.child(group_panel(index, group, palette).debug_selector(|| tag.to_owned()));
+impl SettingsView {
+    /// The Hotkeys page: the Production tab's shortcuts, which may be
+    /// changed, then the others, listed.
+    pub(super) fn render_hotkeys(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let category = SettingsCategory::Hotkeys;
+        let mut page = column().child(page_header(category.label(), category.summary(), palette));
+        for (index, (group, tag)) in groups().iter().zip(PANEL_TAGS).enumerate() {
+            let panel = if index == 0 {
+                self.production_panel(group, palette, cx)
+            } else {
+                group_panel(index, group, palette)
+            };
+            page = page.child(panel.debug_selector(|| tag.to_owned()));
+        }
+        page.child(fact_list(
+            "Text fields, sliders and Settings",
+            &control_keys(),
+            palette,
+        ))
+        .child(fact_list("Coming later", &LATER, palette))
+        .into_any_element()
     }
-    page.child(fact_list(
-        "Text fields, sliders and Settings",
-        &control_keys(),
-        palette,
-    ))
-    .child(fact_list("Coming later", &LATER, palette))
 }
 
 /// A panel with the shortcuts of `group`, which screen readers read as a

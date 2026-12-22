@@ -1,0 +1,330 @@
+//! The shortcut editor of the Hotkeys page in a headless window: keys
+//! recorded from the keyboard, refused with the name of the action that
+//! holds them, saved through the preferences port and reset (ADR-0160).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{px, size, Entity, Keystroke, TestAppContext, VisualTestContext, WeakEntity, Window};
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::preferences::{
+    AppearancePreferences, DiskSpaceLimits, HotkeyOverrides, PreferencesStore,
+};
+use openrecord_application::ports::virtual_camera::CameraName;
+use openrecord_domain::naming::FileNameTemplate;
+
+use super::editor::Said;
+use crate::services::UiServices;
+use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::hotkeys::shortcut_table;
+use crate::views::settings::{SettingsCategory, SettingsView};
+
+const RECORD: &str = "production::ToggleRecord";
+const CHAT: &str = "production::ToggleChat";
+
+/// The Hotkeys page over `preferences`.
+fn page(preferences: Arc<dyn PreferencesStore>) -> (Entity<SettingsView>, VisualTestContext) {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        preferences,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(960.0), px(700.0)), |_, cx| {
+        let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+        view.select(SettingsCategory::Hotkeys, cx);
+        view
+    });
+    let view = window.root(&mut app).expect("the root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    (view, cx)
+}
+
+/// The row of `id` on the page.
+fn slot(cx: &mut VisualTestContext, id: &str) -> u64 {
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    let index = table
+        .rows()
+        .iter()
+        .position(|row| row.id == id)
+        .expect("a row for the action");
+    u64::try_from(index).expect("a small index")
+}
+
+/// Press the control `kind` of row `slot` from the keyboard.
+fn press(view: &Entity<SettingsView>, cx: &mut VisualTestContext, kind: &'static str, slot: u64) {
+    let focus = view.update(cx, |view, cx| view.focus.get(kind, slot, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    // A key down and up on a focused element is a click.
+    let keystroke = Keystroke::parse("space").expect("a key name");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+}
+
+/// Send `keystrokes` to the focused control, then let the save finish.
+fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+    cx.simulate_keystrokes(keystrokes);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+}
+
+fn recording(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<&'static str> {
+    view.read_with(cx, |view, _| view.hotkeys.recording)
+}
+
+fn said(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<Said> {
+    view.read_with(cx, |view, _| view.hotkeys.said.clone())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn change_records_the_next_keys_saves_them_and_binds_them() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let record = slot(&mut cx, RECORD);
+
+    press(&view, &mut cx, "hotkey-change", record);
+    assert_eq!(recording(&view, &cx), Some(RECORD));
+    assert!(
+        cx.debug_bounds("hotkey-capture").is_some(),
+        "the field is drawn"
+    );
+    let capture = view.update(&mut cx, |view, cx| {
+        view.focus.get("hotkey-capture", record, cx)
+    });
+    assert!(
+        cx.update(|window, _| capture.is_focused(window)),
+        "the field takes the focus"
+    );
+
+    // Ctrl alone is a modifier: still recording.
+    cx.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: gpui::Modifiers::control(),
+        capslock: gpui::Capslock::default(),
+    });
+    assert_eq!(recording(&view, &cx), Some(RECORD));
+
+    keys(&mut cx, "ctrl-alt-r");
+    assert_eq!(recording(&view, &cx), None);
+    assert_eq!(
+        preferences.hotkey_overrides().unwrap().get(RECORD),
+        Some("ctrl-alt-r"),
+        "saved through the preferences port"
+    );
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    assert_eq!(table.keys(RECORD), Some("ctrl-alt-r"), "bound");
+    assert_eq!(
+        said(&view, &cx),
+        Some(Said::Saved(
+            "\"Start recording, or stop it\" is now Ctrl+Alt+R.".to_owned()
+        ))
+    );
+    assert!(cx.debug_bounds("hotkeys-said").is_some());
+    let change = view.update(&mut cx, |view, cx| {
+        view.focus.get("hotkey-change", record, cx)
+    });
+    assert!(
+        cx.update(|window, _| change.is_focused(window)),
+        "the focus is back on Change"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn taken_keys_are_refused_with_the_name_of_the_action_that_holds_them() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let record = slot(&mut cx, RECORD);
+    press(&view, &mut cx, "hotkey-change", record);
+
+    keys(&mut cx, "ctrl-shift-c");
+    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+        panic!("{:?}", said(&view, &cx));
+    };
+    assert_eq!(
+        sentence,
+        "Ctrl+Shift+C is taken by \"Open or close the chat\". Choose other keys, or change that shortcut first."
+    );
+    assert_eq!(recording(&view, &cx), Some(RECORD), "still recording");
+
+    keys(&mut cx, "ctrl-z");
+    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+        panic!("{:?}", said(&view, &cx));
+    };
+    assert!(sentence.contains("Undo the last scene edit"), "{sentence}");
+
+    keys(&mut cx, "r");
+    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+        panic!("{:?}", said(&view, &cx));
+    };
+    assert!(sentence.starts_with("R would catch typing."), "{sentence}");
+
+    // Escape stops recording and changes nothing.
+    keys(&mut cx, "escape");
+    assert_eq!(recording(&view, &cx), None);
+    assert!(preferences.hotkey_overrides().unwrap().is_empty());
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    assert_eq!(table.keys(RECORD), Some("ctrl-shift-r"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn keys_freed_by_a_later_row_go_to_an_earlier_one_and_stay_bound() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let record = slot(&mut cx, RECORD);
+    let chat = slot(&mut cx, CHAT);
+    assert!(chat < record, "the chat's row comes first");
+
+    press(&view, &mut cx, "hotkey-change", record);
+    keys(&mut cx, "f9");
+    press(&view, &mut cx, "hotkey-change", chat);
+    keys(&mut cx, "ctrl-shift-r");
+    let saved = preferences.hotkey_overrides().unwrap();
+    assert_eq!(saved.get(RECORD), Some("f9"));
+    assert_eq!(saved.get(CHAT), Some("ctrl-shift-r"));
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    assert_eq!(table.keys(CHAT), Some("ctrl-shift-r"), "bound as saved");
+    assert_eq!(table.keys(RECORD), Some("f9"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn reset_gives_one_default_back_and_reset_all_every_one() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mut saved = HotkeyOverrides::new();
+    assert!(saved.set(RECORD, "f9"));
+    assert!(saved.set(CHAT, "ctrl-alt-c"));
+    preferences.save_hotkey_overrides(&saved).unwrap();
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let record = slot(&mut cx, RECORD);
+    assert!(cx.debug_bounds("hotkey-capture").is_none());
+
+    press(&view, &mut cx, "hotkey-reset", record);
+    let kept = preferences.hotkey_overrides().unwrap();
+    assert_eq!(kept.get(RECORD), None);
+    assert_eq!(kept.get(CHAT), Some("ctrl-alt-c"));
+    assert_eq!(
+        said(&view, &cx),
+        Some(Said::Saved(
+            "\"Start recording, or stop it\" is back on Ctrl+Shift+R.".to_owned()
+        ))
+    );
+
+    press(&view, &mut cx, "hotkeys-reset-all", 0);
+    assert!(preferences.hotkey_overrides().unwrap().is_empty());
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    assert!(!table.any_changed());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_reset_whose_default_was_taken_is_refused() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mut saved = HotkeyOverrides::new();
+    assert!(saved.set(CHAT, "ctrl-alt-c"));
+    assert!(saved.set(RECORD, "ctrl-shift-c"));
+    preferences.save_hotkey_overrides(&saved).unwrap();
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let chat = slot(&mut cx, CHAT);
+
+    press(&view, &mut cx, "hotkey-reset", chat);
+    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+        panic!("{:?}", said(&view, &cx));
+    };
+    assert!(
+        sentence.contains("\"Start recording, or stop it\""),
+        "{sentence}"
+    );
+    assert_eq!(preferences.hotkey_overrides().unwrap(), saved, "unchanged");
+}
+
+/// A store that keeps nothing but refuses shortcuts, as an older adapter
+/// would.
+struct NoShortcuts;
+
+impl PreferencesStore for NoShortcuts {
+    fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+        Ok(None)
+    }
+    fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+        Ok(true)
+    }
+    fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(None)
+    }
+    fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+        Ok(None)
+    }
+    fn save_file_name_template(
+        &self,
+        _: Option<&FileNameTemplate>,
+    ) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+        Ok(None)
+    }
+    fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+        Ok(None)
+    }
+    fn save_disk_space_limits(&self, _: Option<DiskSpaceLimits>) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_save_that_fails_changes_no_shortcut_and_says_so() {
+    let (view, mut cx) = page(Arc::new(NoShortcuts));
+    let record = slot(&mut cx, RECORD);
+    press(&view, &mut cx, "hotkey-change", record);
+    keys(&mut cx, "f9");
+    let Some(Said::Refused(sentence)) = said(&view, &cx) else {
+        panic!("{:?}", said(&view, &cx));
+    };
+    assert!(
+        sentence.starts_with("Could not save the shortcuts: "),
+        "{sentence}"
+    );
+    assert!(sentence.ends_with("Nothing changed."), "{sentence}");
+    let table = cx.update(|_, cx| shortcut_table(cx));
+    assert_eq!(table.keys(RECORD), Some("ctrl-shift-r"));
+}
+
+#[test]
+fn leaving_the_page_stops_recording() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = page(preferences as Arc<dyn PreferencesStore>);
+    let record = slot(&mut cx, RECORD);
+    press(&view, &mut cx, "hotkey-change", record);
+    assert_eq!(recording(&view, &cx), Some(RECORD));
+    view.update(&mut cx, |view, cx| {
+        view.select(SettingsCategory::General, cx);
+    });
+    assert_eq!(recording(&view, &cx), None);
+}

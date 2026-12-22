@@ -1,0 +1,404 @@
+//! The shortcuts of the Production tab, changed on the Hotkeys page
+//! (`TASK.md` 11.7, ADR-0160).
+//!
+//! Change starts recording: the next keys pressed in the field that
+//! takes its place become the shortcut, once they pass the checks of
+//! [`ShortcutTable::check`] and are saved in the preferences. Escape stops
+//! recording, Tab leaves it. Keys that are refused leave the field
+//! recording and say why, naming the action that holds them. Reset gives
+//! one shortcut its default back, Reset all every one.
+
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, Context, Div, KeyDownEvent, Role, SharedString, Stateful, Window};
+use openrecord_application::ports::preferences::HotkeyOverrides;
+
+use super::super::page::{error_note, header_with_action, note};
+use super::super::SettingsView;
+use super::{key_cap, ROW_HEIGHT};
+use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::services::UiServices;
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::production::hotkeys::{
+    captured, set_shortcuts, shortcut_label, shortcut_table, Captured, Changeable, HotkeyGroup,
+    ShortcutTable,
+};
+
+/// What the page says after a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::views::settings) enum Said {
+    /// A shortcut was saved; the sentence names it.
+    Saved(String),
+    /// Keys were refused, or the save failed; the sentence says why.
+    Refused(String),
+}
+
+/// What the shortcut editor holds between frames.
+#[derive(Debug, Default)]
+pub(in crate::views::settings) struct HotkeysPage {
+    /// The action whose new keys are being recorded.
+    pub(in crate::views::settings) recording: Option<&'static str>,
+    /// What the last change did.
+    pub(in crate::views::settings) said: Option<Said>,
+    /// A save in flight: the buttons wait for it.
+    pub(in crate::views::settings) saving: bool,
+}
+
+impl HotkeysPage {
+    /// Stop recording, as the page is left.
+    pub(in crate::views::settings) fn leave(&mut self) {
+        self.recording = None;
+        self.said = None;
+    }
+}
+
+impl SettingsView {
+    /// The panel of the Production tab's shortcuts, each with Change and,
+    /// once changed, Reset.
+    pub(super) fn production_panel(
+        &mut self,
+        group: &HotkeyGroup,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let table = shortcut_table(cx);
+        let mut rows = div()
+            .id("hotkey-group-production")
+            .role(Role::List)
+            .aria_label(group.title)
+            .flex()
+            .flex_col();
+        for (index, row) in table.rows().iter().enumerate() {
+            rows = rows.child(self.editable_row(index, row, &table, palette, cx));
+        }
+        let header = section_header(
+            group.title,
+            Some(SharedString::from(format!(
+                "{}. Change a shortcut, then press the new keys.",
+                group.scope
+            ))),
+            palette,
+        );
+        let header = if table.any_changed() {
+            let focus = self.focus.get("hotkeys-reset-all", 0, cx);
+            let saving = self.hotkeys.saving;
+            let reset_all = self
+                .focusable(
+                    button(
+                        "hotkeys-reset-all",
+                        "Reset all",
+                        ButtonKind::Quiet,
+                        saving,
+                        palette,
+                    )
+                    .role(Role::Button)
+                    .aria_label("Give every shortcut of the Production tab its default keys back"),
+                    &focus,
+                    radius::MD,
+                    palette,
+                )
+                .when(!saving, |reset| {
+                    reset.on_click(cx.listener(|view, _, _, cx| view.reset_all_hotkeys(cx)))
+                });
+            header_with_action(header, reset_all)
+        } else {
+            header
+        };
+        let said = self.hotkeys.said.as_ref().map(|said| match said {
+            Said::Saved(sentence) => div()
+                .id("hotkeys-said")
+                .role(Role::Status)
+                .child(note(sentence.clone(), palette)),
+            Said::Refused(sentence) => error_note("hotkeys-said", sentence.clone(), palette),
+        });
+        glass_panel(palette)
+            .child(header)
+            .child(rows)
+            .children(said.map(|said| said.debug_selector(|| "hotkeys-said".to_owned())))
+    }
+
+    /// One shortcut: what it does, its keys or the field recording new
+    /// ones, Change and, once changed, Reset.
+    fn editable_row(
+        &mut self,
+        index: usize,
+        row: &Changeable,
+        table: &ShortcutTable,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let id = row.id;
+        let keys = table.keys(id).unwrap_or(&row.default);
+        let label = shortcut_label(keys);
+        let recording = self.hotkeys.recording == Some(id);
+        let saving = self.hotkeys.saving;
+        let slot = u64::try_from(index).unwrap_or(u64::MAX);
+
+        let keys_view = if recording {
+            self.capture_field(index, row, palette, cx)
+                .into_any_element()
+        } else {
+            key_cap(&label, palette).into_any_element()
+        };
+
+        let change_focus = self.focus.get("hotkey-change", slot, cx);
+        let change = self
+            .focusable(
+                button(
+                    ("hotkey-change", index),
+                    if recording { "Cancel" } else { "Change" },
+                    ButtonKind::Secondary,
+                    saving,
+                    palette,
+                )
+                .role(Role::Button)
+                .aria_label(if recording {
+                    format!("Stop recording keys for {}", row.action)
+                } else {
+                    format!("Change the shortcut of {}, now {label}", row.action)
+                }),
+                &change_focus,
+                radius::MD,
+                palette,
+            )
+            .when(!saving, |change| {
+                change.on_click(cx.listener(move |view, _, _, cx| {
+                    if recording {
+                        view.stop_recording(slot, cx);
+                    } else {
+                        view.start_recording(id, slot, cx);
+                    }
+                }))
+            });
+
+        let reset = table.is_changed(id).then(|| {
+            let focus = self.focus.get("hotkey-reset", slot, cx);
+            let default = shortcut_label(&row.default);
+            self.focusable(
+                button(
+                    ("hotkey-reset", index),
+                    "Reset",
+                    ButtonKind::Quiet,
+                    saving,
+                    palette,
+                )
+                .role(Role::Button)
+                .aria_label(format!(
+                    "Give {} its default keys back, {default}",
+                    row.action
+                )),
+                &focus,
+                radius::MD,
+                palette,
+            )
+            .when(!saving, |reset| {
+                reset.on_click(cx.listener(move |view, _, _, cx| view.reset_hotkey(id, cx)))
+            })
+        });
+
+        div()
+            .id(("hotkey-edit", index))
+            .role(Role::ListItem)
+            .aria_label(format!("{label}: {}", row.action))
+            .flex()
+            .items_center()
+            .gap(px(spacing::M))
+            .min_h(px(ROW_HEIGHT))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(font_size::BODY))
+                    .child(row.action),
+            )
+            .child(div().flex_none().child(keys_view))
+            .child(change)
+            .children(reset)
+    }
+
+    /// The field that records the new keys of `row`, in place of its key
+    /// cap.
+    fn capture_field(
+        &mut self,
+        index: usize,
+        row: &Changeable,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let id = row.id;
+        let slot = u64::try_from(index).unwrap_or(u64::MAX);
+        let focus = self.focus.get("hotkey-capture", slot, cx);
+        self.focusable(
+            div()
+                .id(("hotkey-capture", index))
+                .debug_selector(|| "hotkey-capture".to_owned())
+                .role(Role::TextInput)
+                .aria_label(format!(
+                    "Press the new keys for {}. Escape cancels.",
+                    row.action
+                ))
+                .px(px(spacing::S))
+                .py(px(2.0))
+                .rounded(px(radius::SM))
+                .border_1()
+                .border_color(palette.lit_edge)
+                .text_size(px(font_size::LABEL))
+                .text_color(palette.text_muted)
+                .child("Press the new keys")
+                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                    view.record_key(id, slot, event, window, cx);
+                })),
+            &focus,
+            radius::SM,
+            palette,
+        )
+    }
+
+    /// Record the next keys pressed as the shortcut of `id`.
+    pub(in crate::views::settings) fn start_recording(
+        &mut self,
+        id: &'static str,
+        slot: u64,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.hotkeys.recording = Some(id);
+        self.hotkeys.said = None;
+        self.pending_focus = Some(self.focus.get("hotkey-capture", slot, cx));
+        cx.notify();
+    }
+
+    /// Stop recording, changing nothing, and give the focus back to
+    /// Change.
+    fn stop_recording(&mut self, slot: u64, cx: &mut Context<'_, Self>) {
+        self.hotkeys.recording = None;
+        self.pending_focus = Some(self.focus.get("hotkey-change", slot, cx));
+        cx.notify();
+    }
+
+    /// A key pressed while the field records the keys of `id`.
+    fn record_key(
+        &mut self,
+        id: &'static str,
+        slot: u64,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match captured(&event.keystroke) {
+            Captured::Waiting => cx.stop_propagation(),
+            Captured::Cancel => {
+                cx.stop_propagation();
+                self.stop_recording(slot, cx);
+            }
+            // The Settings view moves the focus on.
+            Captured::Leave => {
+                self.hotkeys.recording = None;
+                cx.notify();
+            }
+            Captured::Keys(keys) => {
+                cx.stop_propagation();
+                if self.hotkeys.saving {
+                    return;
+                }
+                let table = shortcut_table(cx);
+                match table.with(id, &keys) {
+                    Ok(overrides) => {
+                        let action = table
+                            .rows()
+                            .iter()
+                            .find(|row| row.id == id)
+                            .map_or(id, |row| row.action);
+                        let saved = format!("\"{action}\" is now {}.", shortcut_label(&keys));
+                        self.save_hotkeys(overrides, saved, Some(slot), cx);
+                    }
+                    Err(refusal) => {
+                        self.hotkeys.said =
+                            Some(Said::Refused(refusal.sentence(&shortcut_label(&keys))));
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Give `id` its default keys back.
+    fn reset_hotkey(&mut self, id: &'static str, cx: &mut Context<'_, Self>) {
+        let table = shortcut_table(cx);
+        let Some(row) = table.rows().iter().find(|row| row.id == id).cloned() else {
+            return;
+        };
+        match table.without(id) {
+            Ok(overrides) => {
+                let saved = format!(
+                    "\"{}\" is back on {}.",
+                    row.action,
+                    shortcut_label(&row.default)
+                );
+                self.save_hotkeys(overrides, saved, None, cx);
+            }
+            Err(refusal) => {
+                self.hotkeys.said = Some(Said::Refused(
+                    refusal.sentence(&shortcut_label(&row.default)),
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Give every shortcut its default keys back.
+    fn reset_all_hotkeys(&mut self, cx: &mut Context<'_, Self>) {
+        self.save_hotkeys(
+            HotkeyOverrides::new(),
+            "Every shortcut is back on its default keys.".to_owned(),
+            None,
+            cx,
+        );
+    }
+
+    /// Save `overrides` off the UI thread, then bind them. On a failure
+    /// the shortcuts stay as they were and the page says why.
+    fn save_hotkeys(
+        &mut self,
+        overrides: HotkeyOverrides,
+        saved: String,
+        focus_after: Option<u64>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(store) = cx
+            .try_global::<UiServices>()
+            .map(|services| Arc::clone(&services.preferences))
+        else {
+            return;
+        };
+        self.hotkeys.saving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let to_save = overrides.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { store.save_hotkey_overrides(&to_save) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.hotkeys.saving = false;
+                view.hotkeys.recording = None;
+                match result {
+                    Ok(()) => {
+                        set_shortcuts(cx, &overrides);
+                        view.hotkeys.said = Some(Said::Saved(saved));
+                        if let Some(slot) = focus_after {
+                            view.pending_focus = Some(view.focus.get("hotkey-change", slot, cx));
+                        }
+                    }
+                    Err(error) => {
+                        view.hotkeys.said = Some(Said::Refused(format!(
+                            "Could not save the shortcuts: {error}. Nothing changed."
+                        )));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

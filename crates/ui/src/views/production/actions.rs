@@ -140,9 +140,10 @@ pub fn bindings() -> [KeyBinding; 11] {
     ]
 }
 
-/// Register the Production bindings with the app.
+/// Register the Production bindings with the app, with the keys the user
+/// chose on the Hotkeys page over the defaults (ADR-0160).
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys(bindings());
+    super::hotkeys::bind_shortcuts(cx);
 }
 
 /// `keys` (GPUI syntax, such as `"ctrl-shift-c"`) as the user reads it:

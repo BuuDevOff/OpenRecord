@@ -4,15 +4,27 @@
 //! stage (`stage/keys.rs`), so the page names the keys this build binds
 //! on this system. Tests here and in `stage/keys.rs` hold every binding
 //! to a row.
+//!
+//! The tab's own shortcuts may be changed on that page (ADR-0160):
+//! [`custom`] holds the rules a change meets, [`keymap`] puts the
+//! changes into GPUI's keymap.
+
+mod custom;
+#[cfg(test)]
+mod custom_tests;
+mod keymap;
+
+pub use self::custom::{captured, Captured, Changeable, ShortcutTable};
+pub use self::keymap::{bind as bind_shortcuts, set as set_shortcuts, table as shortcut_table};
+pub use super::scenes::keys::shortcut_label;
 
 use super::actions::{
     Shortcut, CANVAS, CHAT, CLOSE, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD, STUDIO_MODE,
     SWAP, TRANSITION,
 };
 use super::scenes::keys::{
-    shortcut_label, CANCEL_KEYS, DUPLICATE_KEYS, FIT_KEYS, LOCK_KEYS, MENU_KEYS, MOVE_DOWN_KEYS,
-    MOVE_UP_KEYS, REDO_KEYS, REMOVE_KEYS, RENAME_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS,
-    VISIBILITY_KEYS,
+    CANCEL_KEYS, DUPLICATE_KEYS, FIT_KEYS, LOCK_KEYS, MENU_KEYS, MOVE_DOWN_KEYS, MOVE_UP_KEYS,
+    REDO_KEYS, REMOVE_KEYS, RENAME_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS, VISIBILITY_KEYS,
 };
 
 /// A shortcut and what it does.

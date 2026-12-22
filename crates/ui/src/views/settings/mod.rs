@@ -74,6 +74,8 @@ pub struct SettingsView {
     destinations: DestinationsPage,
     /// The Updates page's switch and its observer (ADR-0036).
     updates: updates::UpdatesPage,
+    /// The Hotkeys page: the shortcut being recorded (ADR-0160).
+    hotkeys: hotkeys::HotkeysPage,
     /// The Recording page: the recordings folder.
     recording: RecordingPage,
     /// The Recording page: the file name pattern.
@@ -123,6 +125,7 @@ impl SettingsView {
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
             updates: updates::UpdatesPage::default(),
+            hotkeys: hotkeys::HotkeysPage::default(),
             recording: RecordingPage::default(),
             names: recording_names::NamesSection::default(),
             space: recording_space::SpaceSection::default(),
@@ -174,6 +177,9 @@ impl SettingsView {
                 modes.update(cx, RoutingModesView::reload);
             }
         }
+        if self.category == SettingsCategory::Hotkeys {
+            self.hotkeys.leave();
+        }
         // The camera page reads its state again each time it is shown.
         if self.category == SettingsCategory::VirtualCamera {
             self.camera.leave();
@@ -187,6 +193,7 @@ impl SettingsView {
     pub fn leave(&mut self, cx: &mut Context<'_, Self>) {
         self.destinations.close(cx);
         self.camera.leave();
+        self.hotkeys.leave();
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();
         cx.notify();
@@ -212,7 +219,7 @@ impl Render for SettingsView {
             let _ = this.update(cx, |view, cx| view.select(category, cx));
         });
         let page = match self.category {
-            SettingsCategory::Hotkeys => hotkeys::render(&palette).into_any_element(),
+            SettingsCategory::Hotkeys => self.render_hotkeys(&palette, cx),
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),
