@@ -65,6 +65,7 @@ use crate::ports::audio_engine::{
 pub mod heard;
 pub mod latency;
 pub mod monitoring;
+pub mod opus_outputs;
 pub mod outputs;
 
 /// The engine key of a document node.

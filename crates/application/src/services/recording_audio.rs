@@ -91,6 +91,9 @@ pub struct AudioRecordingPlan {
     /// records a track once and a stream's own tracks are AAC, so the tap
     /// names the track ([`backend_of`](Self::backend_of)).
     pub track_backends: Vec<(TapId, BackendId)>,
+    /// Backend of the Opus tracks a stream has for destinations that take
+    /// no AAC (ADR-0312); `None` without such a track.
+    pub opus_backend: Option<BackendId>,
     /// Tracks, in file order (after the video track).
     pub tracks: Vec<AudioTrackPlan>,
     /// Tap settings.
@@ -118,6 +121,7 @@ impl AudioRecordingPlan {
         Self {
             backend,
             track_backends: Vec::new(),
+            opus_backend: None,
             tracks,
             tap: TapConfig::default(),
             encoder_queue_blocks: 50,
@@ -273,6 +277,12 @@ impl AudioRecordingPlan {
     /// otherwise the plan's.
     #[must_use]
     pub fn backend_of(&self, track: &AudioTrackPlan) -> &BackendId {
+        if track.encoder.codec == AudioCodec::Opus {
+            // By codec, not by tap: a FLAC track may read the same mix.
+            if let Some(backend) = &self.opus_backend {
+                return backend;
+            }
+        }
         if track.encoder.codec != AudioCodec::Aac {
             if let Some((_, backend)) = self
                 .track_backends
