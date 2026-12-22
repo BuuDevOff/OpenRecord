@@ -55,9 +55,10 @@
 //! - Wire the platform's exposure tracker, which tells the views whether a
 //!   part of the window can be seen (ADR-0034).
 //! - Wire the display languages the system prefers, which the interface
-//!   follows unless the user picks one in Settings (ADR-0118), and the
+//!   follows unless the user picks one in Settings (ADR-0118), the
 //!   system's high-contrast setting, which the palette follows
-//!   (ADR-0157).
+//!   (ADR-0157), and its animation setting, which the motion follows
+//!   while its choice is System (ADR-0161).
 //! - Wire the platform's virtual camera backend (ADR-0016), fed with the
 //!   active scene while an application watches it (ADR-0180), and the
 //!   install and removal of its component (ADR-0033). A camera still
@@ -110,8 +111,8 @@ use openrecord_compositor::SystemFontText;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
-    SystemDisplayLanguages, SystemExposureTracker, SystemHighContrast, SystemResourceMonitor,
-    SystemWindowBackdrop,
+    SystemAnimations, SystemDisplayLanguages, SystemExposureTracker, SystemHighContrast,
+    SystemResourceMonitor, SystemWindowBackdrop,
 };
 use openrecord_storage::paths::{
     DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR,
@@ -234,6 +235,7 @@ fn main() {
     services.exposure = Arc::new(SystemExposureTracker::new());
     services = with_system_languages(services);
     services = with_system_contrast(services);
+    services = with_system_motion(services);
     // The camera composes the program while an application watches it
     // (ADR-0180).
     let camera = recording::fed_camera(
@@ -482,6 +484,17 @@ fn with_system_languages(services: UiServices) -> UiServices {
 fn with_system_contrast(services: UiServices) -> UiServices {
     UiServices {
         system_contrast: Arc::new(SystemHighContrast),
+        ..services
+    }
+}
+
+/// The system's animation setting (ADR-0161): while the motion choice of
+/// Settings is System, the interface stops animating when the system's
+/// animations are off. The shell reads it at start and when the window
+/// is activated.
+fn with_system_motion(services: UiServices) -> UiServices {
+    UiServices {
+        system_motion: Arc::new(SystemAnimations),
         ..services
     }
 }

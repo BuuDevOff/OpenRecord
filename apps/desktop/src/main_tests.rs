@@ -4,6 +4,7 @@
 
 use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
+use openrecord_application::ports::system_motion::SystemMotion;
 
 use super::*;
 
@@ -35,6 +36,21 @@ fn the_palette_follows_the_high_contrast_setting_of_the_system() {
     // The in-memory services answer the standard palette whatever the
     // system says.
     assert!(!UiServices::in_memory().system_contrast.high_contrast());
+}
+
+#[test]
+fn the_motion_follows_the_animation_setting_of_the_system() {
+    let services = with_system_motion(UiServices::in_memory());
+    // What the machine running the test has set is not known: the wired
+    // port answers what the system adapter reads, which Windows always
+    // can.
+    let wired = services.system_motion.reduces_motion();
+    assert_eq!(wired, SystemAnimations.reduces_motion());
+    if cfg!(windows) {
+        assert!(wired.is_some(), "the animation setting was not read");
+    }
+    // The in-memory services cannot tell, so motion stays full.
+    assert_eq!(UiServices::in_memory().system_motion.reduces_motion(), None);
 }
 
 /// The preview's capture comes from the port that falls back to DXGI
