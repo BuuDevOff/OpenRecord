@@ -50,12 +50,27 @@ const SHORTEST_NS: u64 = 40_000_000;
 /// inputs while its scene is not shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PlaylistResume {
-    /// The files it was playing: another list starts from its beginning.
-    pub files: Vec<String>,
+    /// The list it was playing, which may have been edited since.
+    list: MediaPlaylist,
     /// The position it was playing.
-    pub position: u64,
+    position: u64,
     /// How far into that position's file, in nanoseconds.
-    pub into_ns: u64,
+    into_ns: u64,
+}
+
+impl PlaylistResume {
+    /// The position of `new`, the same source's list now, and how far into
+    /// its file it goes on: as an edit made while it was shown would, or at
+    /// what Next or Previous asked for meanwhile.
+    fn place_in(&self, new: &MediaPlaylist) -> (u64, u64) {
+        if new.cue != self.list.cue {
+            let cued = new.cue.position;
+            return (new.item_at(cued).map_or(0, |_| cued), 0);
+        }
+        let kept = self.list.place_in(self.position, new);
+        let into_ns = if kept.same_file { self.into_ns } else { 0 };
+        (kept.position, into_ns)
+    }
 }
 
 /// What the helper thread hands back.
@@ -153,13 +168,12 @@ impl PlaylistPlayer {
     }
 
     /// Start `playlist` as `opening` says: where it was when it does not
-    /// restart and still lists the same files, at its first position
-    /// otherwise.
+    /// restart, at its first position otherwise.
     pub(super) fn start(playlist: &MediaPlaylist, opening: &Opening<'_>) -> Self {
         let (position, into_ns) = opening
             .playlist_resume
-            .filter(|place| !playlist.restart_on_activate && place.files == playlist.files)
-            .map_or((0, 0), |place| (place.position, place.into_ns));
+            .filter(|_| !playlist.restart_on_activate)
+            .map_or((0, 0), |place| place.place_in(playlist));
         Self::open(playlist, opening.now, position, into_ns, opening.videos)
     }
 
@@ -194,7 +208,7 @@ impl PlaylistPlayer {
         self.now_playing()?;
         let (position, into_ns) = self.position_and_time(now);
         Some(PlaylistResume {
-            files: self.settings.files.clone(),
+            list: self.settings.clone(),
             position,
             into_ns,
         })

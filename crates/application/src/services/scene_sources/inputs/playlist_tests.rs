@@ -492,6 +492,44 @@ fn a_list_that_does_not_restart_goes_on_from_where_it_was() {
 }
 
 #[test]
+fn a_list_edited_while_hidden_goes_on_with_the_file_it_was_playing() {
+    let mut rig = Rig::new(
+        MediaPlaylist {
+            restart_on_activate: false,
+            ..playlist(&["10x5.mp4", "20x5.mp4"])
+        },
+        Some(FakeReader::default()),
+    );
+    // In the second file of the second pass.
+    rig.expect_at(1_700, 22);
+    rig.hide();
+    // A list that ends has no second pass: it goes on in its only one.
+    let mut settings = rig.settings();
+    settings.looping = false;
+    settings.files.insert(0, "40x5.mp4".into());
+    rig.service
+        .set_source_kind(rig.source, SourceKind::MediaPlaylist(settings), None)
+        .unwrap();
+    rig.show();
+    rig.poll_until("the same picture", |rig| rig.shade() == Some(22));
+    let place = NowPlaying {
+        position: 2,
+        item: 2,
+    };
+    assert_eq!(rig.playing(), Some(place));
+
+    // Next or Previous asked for meanwhile, from another view.
+    rig.hide();
+    let mut settings = rig.settings();
+    settings.cue = settings.previous_cue(1).unwrap();
+    rig.service
+        .set_source_kind(rig.source, SourceKind::MediaPlaylist(settings), None)
+        .unwrap();
+    rig.show();
+    rig.poll_until("the cued file", |rig| rig.shade() == Some(40));
+}
+
+#[test]
 fn a_shuffled_list_plays_the_order_of_its_seed() {
     let files = ["10x1.mp4", "20x1.mp4", "30x1.mp4", "40x1.mp4", "50x1.mp4"];
     let shuffled = MediaPlaylist {

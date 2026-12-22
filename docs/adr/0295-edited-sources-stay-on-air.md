@@ -60,6 +60,10 @@ second helper; the former one keeps the picture moving until the new one
 has caught up with the clock, or for one second at most once the new one
 has a picture.
 
+A playlist that does not restart when shown is followed the same way when
+its list was edited while its scene was hidden. A playlist whose last file
+is taken off shows nothing at once: no picture will come.
+
 **Any other edit keeps the last picture** until the new input has one, or
 says why it will not. The former input is closed before the new one opens,
 never beside it: a camera, and a display on Desktop Duplication, refuse a
