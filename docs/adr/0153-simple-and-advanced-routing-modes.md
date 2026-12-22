@@ -128,6 +128,9 @@ It would silently change other tracks fed by the same bus.
   page and its dock tab does not follow the mode; Simple mode's strings
   are English only and do not use the localization catalog (ADR-0118).
   Nothing was looked at on screen.
+- Since then, the mixer dock's Patchbay tab follows the mode: it is
+  offered in Advanced mode only, through the session's mode the switch
+  sets as it moves (ADR-0169).
 
 ## Compliance and license notes
 
