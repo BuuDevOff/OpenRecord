@@ -60,7 +60,9 @@ may hold bytes no table points to.
       fragmented brands replaced (MP4), or `qt  ` (MOV). The file is
       synced.
    Up to step 2 the file is the fragmented recording, with a `moov`
-   after its fragments that players skip. A later call finishes a finish
+   after its fragments that players skip. A `moov` that cannot be
+   written whole (a full disk) is cut away again before the error is
+   returned, so the file stays the fragmented recording. A later call finishes a finish
    cut short: a `moov` after the fragments, whole or cut (or fewer bytes
    than a box header that begin it), is written again, and a file already
    classic only gets its brands written again.
@@ -77,6 +79,9 @@ may hold bytes no table points to.
    final record counts fewer bytes than the file holds (the appended
    `moov`) is whole. A finish cut after its `moov` was appended and before
    the head was written scans as recoverable with every fragment kept.
+   The recording library names a complete recording without fragments
+   to describe classic MP4 rather than fragmented MP4; its duration and
+   tracks, in a classic `moov` the scan does not read, stay unknown.
 5. **The app.** `FinishingLauncher` wraps the app's launcher at the
    composition root, inside the automatic remux: a classic recording that
    stops cleanly is finished before the Stop returns, every part of a
@@ -110,13 +115,23 @@ may hold bytes no table points to.
   Recovery tests cut MP4 and MOV recordings in a fragment, repair,
   validate and finish the copy (ffprobe counts every kept packet), scan
   finished ones clean, and pin the state of a finish cut before its head.
-  The app's wrapper is tested on real files with a fake launcher.
+  The app's wrapper is tested on real files with a fake launcher, and
+  on the app's own launcher: rav1e AV1 with six routed tracks in Media
+  Foundation AAC from the synthetic devices, recorded as classic MP4 and
+  as MOV paused and resumed, finished at the stop (`ftyp`/`mdat`/`moov`,
+  the brand, a final journal record, a clean scan), then read by
+  ffprobe (every picture, AAC packets on every track, a duration within
+  the time recorded) and decoded by ffmpeg without an error. A MOV
+  recording of that launcher cut in its last fragment is repaired,
+  validated, its copy finished and decoded with every kept packet. A
+  replay saved as classic MP4 or MOV through the real muxer is finished.
 
 ## Not verified
 
 - No recording was finished through the running app: the composition
-  root's wiring is compiled and the wrapper is tested with a fake
-  launcher, but no window was opened. NVENC H.264 and HEVC recordings
+  root's wiring is compiled and the wrapper is tested around the app's
+  own launcher with synthetic picture and devices, but no window was
+  opened. NVENC H.264 and HEVC recordings
   were not finished (the H.264 tests use synthetic NAL units).
 - QuickTime Player, VLC and editors did not open the files; only ffprobe
   and ffmpeg on Windows. Not run on the Linux CI runner.
@@ -127,3 +142,8 @@ may hold bytes no table points to.
   finishes it: the app's recovery flow does not finish copies yet, since
   a finished copy no longer matches the validation that allows the
   removal of the original.
+- A finish that was cut short or failed is not tried again by the app:
+  the next Stop or the recovery does not call it. The parts of a split
+  recording are finished at the final Stop, not as each part closes.
+- A build older than this one finds `classic_mp4` or `mov` as the stored
+  recording container unknown and sets the preferences file aside.
