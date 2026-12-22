@@ -50,7 +50,7 @@ What this covers that is about hardware or failure, and its command:
 | CPU compositor, preview effects and transitions | `cargo test -p openrecord-compositor --test cpu_transitions --test cpu_stinger --test preview_effects --test preview_transitions --test scene_effects_pipeline --test studio_program` |
 | UI rendered headless (GPUI test windows, never on screen) | `cargo test -p openrecord-tests --test ui_render_cost --test ui_mixer_meters` and `cargo test -p openrecord-ui --test headless_smoke` |
 | The handle count of the resource monitor | `cargo test -p openrecord-platform --lib resources` |
-| The NVENC bitstream records and the committed NVENC clips, without a GPU | `cargo test -p openrecord-tests --test nvenc_records_fmp4 --test hw_codec_fixtures` |
+| The NVENC bitstream records and the committed NVENC clips, without a GPU (ffprobe decodes the clips where it is installed, section 4) | `cargo test -p openrecord-tests --test nvenc_records_fmp4 --test hw_codec_fixtures` |
 
 The resource monitor's readings are real on Windows, Linux and macOS;
 the soak tests print and skip a reading the system does not give, they
@@ -68,10 +68,19 @@ cargo test -p openrecord-gpu --test d3d11_device --test d3d11_bridge --test d3d1
 cargo test -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_hdr_parity --test d3d11_blend --test d3d11_filters --test d3d11_scene_filters --test d3d11_transitions --test d3d11_stinger --test d3d11_zero_copy --test d3d11_recovering_preview --test d3d11_preview_parity --test d3d11_preview_blend --test d3d11_preview_effects --test d3d11_preview_transitions --test scene_composer --test kept_filter_copies
 ```
 
-The unit tests of `openrecord-gpu` (`cargo test -p openrecord-gpu --lib`)
-include WARP checks of the HDR formats. On a machine shared with other
-work, name the targets as above rather than running a crate's whole
-suite.
+Unit tests inside the crates create WARP devices too: the device, the
+bridge, the HDR formats and device loss in `openrecord-gpu`, the GPU frame
+delivery of the capture backend, and the app's program filterer and
+program follow-up:
+
+```sh
+cargo test -p openrecord-gpu --lib
+cargo test -p openrecord-capture --lib gpu_delivery
+cargo test -p openrecord-desktop --bin openrecord recording::windows
+```
+
+On a machine shared with other work, name the targets and filters as
+above rather than running a crate's whole suite.
 
 ## 3. Windows components without a device
 
@@ -83,9 +92,17 @@ instead of skip.
 
 ```sh
 cargo test -p openrecord-audio-codecs --test mf_aac_roundtrip
-cargo test -p openrecord-tests --test six_track_mf_local
+cargo test -p openrecord-tests --test six_track_mf_local --test video_file_source
 cargo test -p openrecord-audio-devices --test wasapi_enumerate
+cargo test -p openrecord-virtual-camera-source --test in_process
 ```
+
+`video_file_source` reads AV1 and AAC files the workspace writes through
+Media Foundation's decoders. `in_process` loads the camera media source
+DLL that Cargo builds from the workspace into the test process, without
+registering it or creating a camera, and prints `SKIPPED` without Media
+Foundation or under a service account; `OPENRECORD_CAMERA_SOURCE_DLL`
+names another build of the DLL.
 
 ## 4. FFmpeg and ffprobe
 
@@ -100,7 +117,7 @@ OPENRECORD_REQUIRE_FFPROBE=1 OPENRECORD_REQUIRE_FFMPEG=1 cargo test -p openrecor
 OPENRECORD_REQUIRE_FFPROBE=1 cargo test -p openrecord-audio-codecs --test flac_pcm_ffmpeg
 OPENRECORD_REQUIRE_FFMPEG=1 cargo test -p openrecord-streaming --test receiver_e2e
 cargo test -p openrecord-recovery --test library
-OPENRECORD_REQUIRE_FFPROBE=1 cargo test -p openrecord-tests --test av1_fmp4 --test multitrack_fixture --test multitrack_layouts_recording --test recovery_repair
+OPENRECORD_REQUIRE_FFPROBE=1 cargo test -p openrecord-tests --test av1_fmp4 --test multitrack_fixture --test multitrack_layouts_recording --test recovery_repair --test recording_pipeline --test hw_codec_fixtures
 ```
 
 ## 5. GPU encoders: NVIDIA, AMD, Intel
