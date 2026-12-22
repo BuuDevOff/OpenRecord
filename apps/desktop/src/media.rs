@@ -56,9 +56,6 @@ pub const NOT_DELETED: &str = "The recording could not be deleted.";
 /// deletes one. Each leaves the critical level of the disk space settings
 /// free. The replay buffer takes the length and cap kept in the
 /// preferences now; a change applies at the next start.
-// The composition root assigns it to `UiServices::media` once that field
-// is in the tree.
-#[cfg_attr(not(test), allow(dead_code))]
 #[must_use]
 pub fn services(
     services: &UiServices,

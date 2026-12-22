@@ -33,11 +33,10 @@
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
 //!   ask for it (ADR-0122).
-//! - Build the outputs beside a recording for the Production tab
-//!   (ADR-0121, ADR-0122, [`media`]): the replay save, screenshots of the
-//!   program preview, and the recordings library with its conversion to
-//!   classic MP4 and its delete. They reach the tab once `UiServices`
-//!   has its `media` field.
+//! - Hand the Production tab the outputs beside a recording (ADR-0121,
+//!   ADR-0122, [`media`]): the replay save, screenshots of the program
+//!   preview, and the recordings library with its conversion to classic
+//!   MP4 and its delete.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -178,6 +177,11 @@ fn main() {
         Arc::clone(&services.preferences),
     );
     services.recorder = Arc::clone(&recorder) as _;
+    // The outputs beside a recording (TASK.md 8.7): the replay save, the
+    // screenshot, the recordings library with its remux and delete, in
+    // the recordings folder, each keeping the critical disk space level
+    // free.
+    services.media = media::services(&services, &recordings, &outputs, &program);
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
