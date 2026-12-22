@@ -101,8 +101,71 @@ fn perform(files: &[PathBuf]) -> Result<(), RecycleError> {
     // SAFETY: as above; reads one flag of the finished operation.
     let aborted =
         unsafe { operation.GetAnyOperationsAborted() }.is_ok_and(windows::core::BOOL::as_bool);
-    if aborted {
-        return Err(RecycleError::Kept);
+    let failure = performed.err().map(|error| error.code().0);
+    // The first file is the one asked for: it must be gone from its place.
+    let still_there = files
+        .first()
+        .is_some_and(|file| file.symlink_metadata().is_ok());
+    let answer = answer(failure, aborted, still_there);
+    if let Err(error) = &answer {
+        warn!(
+            code = failure,
+            aborted,
+            ?error,
+            "the recycle bin did not take the files"
+        );
     }
-    performed.map_err(refused("perform"))
+    answer
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_CANCELLED)`: the user cancelled.
+const CANCELLED: i32 = 0x8007_04C7_u32.cast_signed();
+/// `COPYENGINE_E_USER_CANCELLED`: the user cancelled the shell's operation
+/// (`shellapi.h`, copy engine errors).
+const COPY_ENGINE_CANCELLED: i32 = 0x8027_0000_u32.cast_signed();
+
+/// What an operation that ended with the HRESULT `failure` (`None` when
+/// it succeeded), `aborted` as the operation reports it, and the file
+/// asked for `still_there` or not, means for the caller. The file is
+/// trusted over the flags: a success that left it in place is refused, a
+/// cancel or a "No" to the shell's question keeps it.
+fn answer(failure: Option<i32>, aborted: bool, still_there: bool) -> Result<(), RecycleError> {
+    match failure {
+        Some(CANCELLED | COPY_ENGINE_CANCELLED) => Err(RecycleError::Kept),
+        Some(_) => Err(RecycleError::Refused),
+        None if still_there && aborted => Err(RecycleError::Kept),
+        None if still_there => Err(RecycleError::Refused),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)`: open in another
+    /// program.
+    const SHARING_VIOLATION: i32 = 0x8007_0020_u32.cast_signed();
+
+    #[test]
+    fn the_file_and_the_hresult_decide_the_answer() {
+        assert_eq!(answer(None, false, false), Ok(()));
+        assert_eq!(
+            answer(None, true, false),
+            Ok(()),
+            "the recording went; a companion kept is no reason to say it stayed"
+        );
+        assert_eq!(answer(None, true, true), Err(RecycleError::Kept));
+        assert_eq!(answer(None, false, true), Err(RecycleError::Refused));
+        assert_eq!(
+            answer(Some(SHARING_VIOLATION), true, true),
+            Err(RecycleError::Refused),
+            "a file open elsewhere is refused even when the operation says aborted"
+        );
+        assert_eq!(answer(Some(CANCELLED), true, true), Err(RecycleError::Kept));
+        assert_eq!(
+            answer(Some(COPY_ENGINE_CANCELLED), true, true),
+            Err(RecycleError::Kept)
+        );
+    }
 }
