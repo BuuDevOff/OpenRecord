@@ -489,3 +489,106 @@ fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window()
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
     assert!(cx.debug_bounds("stage-host").is_some());
 }
+
+/// The bounds of the selected option of the last segmented control drawn.
+fn selected_option(cx: &mut VisualTestContext, case: &str) -> Bounds<Pixels> {
+    cx.debug_bounds("segment-selected")
+        .unwrap_or_else(|| panic!("{case}: no option selected"))
+}
+
+fn within(part: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    f32::from(part.origin.x) >= f32::from(outer.origin.x) - SLACK
+        && right(part) <= right(outer) + SLACK
+        && f32::from(part.origin.y) >= f32::from(outer.origin.y) - SLACK
+        && bottom(part) <= bottom(outer) + SLACK
+}
+
+#[test]
+fn the_platform_filter_wraps_inside_the_picker_in_the_smallest_window() {
+    // The smallest window at every scale, and 1080p, where the seven
+    // labels are still wider than the widest page.
+    let mut cases: Vec<((f32, f32), f32)> = SCALES.iter().map(|&s| (MIN_WINDOW, s)).collect();
+    cases.push(((1920.0, 1080.0), 1.0));
+    for (window, scale) in cases {
+        let case = format!("{}x{} at {} %", window.0, window.1, scale * 100.0);
+        let (mut cx, shell) = open(window.0, window.1, scale);
+        show(
+            &shell,
+            Tab::Settings,
+            Some(SettingsCategory::Destinations),
+            &mut cx,
+        );
+        // By keyboard: the tab bar, Tab to the rail, Tab to Add
+        // destination, Enter opens the picker on its search; Tab to the
+        // filter.
+        let bar = shell.read_with(&cx, |shell, _| shell.tabs_focus.clone());
+        cx.update(|window, cx| window.focus(&bar, cx));
+        frames(&mut cx, 1);
+        press(&mut cx, "tab");
+        press(&mut cx, "tab");
+        press(&mut cx, "enter");
+        let panel = cx
+            .debug_bounds("platform-picker")
+            .unwrap_or_else(|| panic!("{case}: Enter did not open the picker"));
+        press(&mut cx, "tab");
+        assert!(
+            right(panel) <= window.0 + SLACK && f32::from(panel.origin.x) >= -SLACK,
+            "{case}: the picker {panel:?} leaves the window"
+        );
+        let well = cx
+            .debug_bounds("segmented-well")
+            .unwrap_or_else(|| panic!("{case}: no platform filter drawn"));
+        assert!(
+            within(well, panel),
+            "{case}: the filter {well:?} runs out of the picker {panel:?}"
+        );
+        assert!(
+            f32::from(well.size.height) >= control::LG - SLACK,
+            "{case}: the filter collapsed to {well:?}"
+        );
+
+        // Right from the first option to the last: every option, on
+        // whichever row it wrapped to, lies inside the filter.
+        press(&mut cx, "home");
+        let first = selected_option(&mut cx, &case);
+        let mut options = vec![first];
+        loop {
+            press(&mut cx, "right");
+            let now = selected_option(&mut cx, &case);
+            if Some(&now) == options.last() {
+                break;
+            }
+            assert!(options.len() < 16, "{case}: Right never stops");
+            options.push(now);
+        }
+        // "All" and at least the six categories of the real catalog.
+        assert!(
+            options.len() >= 7,
+            "{case}: Right visited {} options; the filter has no focus",
+            options.len()
+        );
+        let well = cx.debug_bounds("segmented-well").expect("the filter");
+        for (index, option) in options.iter().enumerate() {
+            assert!(
+                within(*option, well),
+                "{case}: option {index} {option:?} runs out of the filter {well:?}"
+            );
+            assert!(
+                f32::from(option.size.height) >= control::MIN_TARGET - SLACK,
+                "{case}: option {index} collapsed to {option:?}"
+            );
+        }
+        if window == MIN_WINDOW {
+            // At least one option starts a row below the first.
+            let wrapped = options
+                .iter()
+                .any(|option| f32::from(option.origin.y - first.origin.y) > SLACK);
+            assert!(wrapped, "{case}: the filter did not wrap");
+        }
+        // End and Home reach the last and the first again.
+        press(&mut cx, "end");
+        assert_eq!(selected_option(&mut cx, &case), options[options.len() - 1]);
+        press(&mut cx, "home");
+        assert_eq!(selected_option(&mut cx, &case), first, "{case}");
+    }
+}

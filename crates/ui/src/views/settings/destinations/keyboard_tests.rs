@@ -282,25 +282,10 @@ fn a_destination_is_added_from_the_keyboard_alone_at_the_smallest_and_a_large_wi
 
         open_the_picker_from_the_rail(&case, &view, &mut cx);
 
-        // The platform filter is as wide as its seven labels, which the
-        // test platform measures at 0.6 em a character, wider than the
-        // app's font: at the smallest window it comes out about 40 px
-        // wider than the page here, which does not show whether it fits on
-        // screen, so only the search is checked there; at 1080p every
-        // control is.
-        let picker = if width < 1000.0 {
-            &CONTROLS[..1]
-        } else {
-            &CONTROLS[..]
-        };
-        if let Some(filter) = cx.debug_bounds("segmented-well") {
-            println!(
-                "{case}: the platform filter is {:.0} px wide, from x = {:.0}",
-                f32::from(filter.size.width),
-                f32::from(filter.origin.x)
-            );
-        }
-        assert_fits(&format!("{case}, picker"), width, picker, &mut cx);
+        // The platform filter wraps its seven labels onto a second row
+        // when the page is narrower than they are, so every control fits
+        // at both sizes.
+        assert_fits(&format!("{case}, picker"), width, &CONTROLS, &mut cx);
 
         // Typing narrows the platforms; Tab reaches the custom server's
         // tile, and Enter on it opens the form on its channel field.

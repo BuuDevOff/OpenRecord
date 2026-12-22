@@ -61,6 +61,8 @@ fn position(index: usize) -> f32 {
 /// Where the thumb is drawn at `at`, an option index that is fractional
 /// while the thumb slides, over options laid out at `options`: between
 /// the two options around `at`, as far from one to the other as `at` is.
+/// A well allowed to wrap lays its options out on several rows, so the
+/// thumb moves down as well as across.
 fn thumb_bounds(at: f32, options: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
     let first = *options.first()?;
     let (mut from, mut to, mut t) = (first, first, 0.0);
@@ -75,6 +77,7 @@ fn thumb_bounds(at: f32, options: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
     }
     let mut bounds = from;
     bounds.origin.x = from.origin.x + (to.origin.x - from.origin.x) * t;
+    bounds.origin.y = from.origin.y + (to.origin.y - from.origin.y) * t;
     bounds.size.width = from.size.width + (to.size.width - from.size.width) * t;
     Some(bounds)
 }
@@ -282,6 +285,20 @@ mod tests {
         assert_eq!(thumb_bounds(-0.1, &options), Some(options[0]));
         assert_eq!(thumb_bounds(0.4, &options[..1]), Some(options[0]));
         assert_eq!(thumb_bounds(0.0, &[]), None);
+    }
+
+    #[test]
+    fn the_thumb_follows_an_option_onto_the_next_row() {
+        // A wrapped well: the third option starts a second row.
+        let mut below = at(3.0, 60.0);
+        below.origin.y = gpui::px(3.0 + OPTION_HEIGHT + 2.0);
+        let options = [at(3.0, 40.0), at(45.0, 80.0), below];
+        assert_eq!(thumb_bounds(2.0, &options), Some(below));
+        assert_eq!(thumb_bounds(1.0, &options), Some(options[1]));
+        // Half-way, it is half-way down too.
+        let mid = thumb_bounds(1.5, &options).expect("options laid out");
+        assert_eq!(mid.origin.y, gpui::px(3.0 + 1.0 + OPTION_HEIGHT / 2.0));
+        assert_eq!(mid.origin.x, gpui::px(24.0));
     }
 
     /// The host of the headless tests: the selection, every change

@@ -61,6 +61,10 @@ impl SettingsView {
                 }
             }))
             .child(search);
+        #[cfg(test)]
+        {
+            panel = panel.debug_selector(|| "platform-picker".to_owned());
+        }
         if !counts.is_empty() {
             panel = panel.child(self.category_filter(&counts, category, palette, cx));
         }
@@ -172,7 +176,10 @@ fn caption(text: &'static str, palette: &Palette) -> Div {
 
 impl SettingsView {
     /// The segmented control over "All" and the categories present, with
-    /// their counts: one Tab stop that arrow keys move through.
+    /// their counts: one Tab stop that arrow keys move through. Its seven
+    /// labels can be wider than the panel of a small window, or of the
+    /// widest page, so the options wrap onto a second row rather than run
+    /// past the panel's edge.
     fn category_filter(
         &mut self,
         counts: &[(PlatformCategory, usize)],
@@ -211,6 +218,8 @@ impl SettingsView {
             palette,
             &on_select,
         )
+        .flex_wrap()
+        .max_w_full()
     }
 }
 
