@@ -11,12 +11,12 @@
 //!
 //! - a panic fails the test with the seed, the case number and the
 //!   input in hexadecimal;
-//! - a run that takes longer than the time limit fails the test with
-//!   the input that was being parsed (a hang).
+//! - a case that takes longer than the time limit fails the test with
+//!   its input (a hang).
 //!
 //! Runs are deterministic. `OPENRECORD_FUZZ_ITERATIONS` sets the number
 //! of random cases of each check, `OPENRECORD_FUZZ_SEED` the seed and
-//! `OPENRECORD_FUZZ_TIMEOUT_SECS` the time limit of each check.
+//! `OPENRECORD_FUZZ_TIMEOUT_SECS` the time limit of each case.
 
 // Shared by the test modules of several crates; each uses part of it.
 #![allow(dead_code)]
@@ -30,9 +30,11 @@ use std::time::Duration;
 /// Seed used when `OPENRECORD_FUZZ_SEED` is not set.
 const DEFAULT_SEED: u64 = 0x0E5E_C0DE_F022_2026;
 
-/// Time limit of one check when `OPENRECORD_FUZZ_TIMEOUT_SECS` is not
-/// set. Generous: the machine may be busy with other builds and tests.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+/// Time limit of one case when `OPENRECORD_FUZZ_TIMEOUT_SECS` is not
+/// set. Generous: the machine may be busy with other builds and tests,
+/// and the slowest case (a recovery scan, repair and validation) takes
+/// milliseconds.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Longest prefix list of [`check`]: inputs longer than this many bytes
 /// are cut at this many evenly spaced lengths instead of at every
@@ -239,6 +241,8 @@ pub fn hex(input: &[u8]) -> String {
 }
 
 enum Outcome {
+    /// One more case returned.
+    Parsed,
     Done(usize),
     Panicked {
         case: usize,
@@ -353,38 +357,49 @@ where
                     });
                     return;
                 }
+                let _ = sender.send(Outcome::Parsed);
             }
             let _ = sender.send(Outcome::Done(total));
         })
         .expect("the fuzz worker thread starts");
-    match receiver.recv_timeout(timeout()) {
-        Ok(Outcome::Done(total)) => {
-            let _ = worker.join();
-            total
-        }
-        Ok(Outcome::Panicked {
-            case,
-            input,
-            message,
-        }) => {
-            let _ = worker.join();
-            panic!(
-                "{name}: case {case} (seed {seed:#x}) panicked: {message}\ninput ({} bytes):{}",
-                input.len(),
-                hex(&input)
-            );
-        }
-        Err(_) => {
-            let (case, input) = current
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            panic!(
-                "{name}: case {case} (seed {seed:#x}) did not finish within {:?}\ninput ({} bytes):{}",
-                timeout(),
-                input.len(),
-                hex(&input)
-            );
+    loop {
+        match receiver.recv_timeout(timeout()) {
+            Ok(Outcome::Parsed) => {}
+            Ok(Outcome::Done(total)) => {
+                let _ = worker.join();
+                return total;
+            }
+            Ok(Outcome::Panicked {
+                case,
+                input,
+                message,
+            }) => {
+                let _ = worker.join();
+                panic!(
+                    "{name}: case {case} (seed {seed:#x}) panicked: {message}\ninput ({} bytes):{}",
+                    input.len(),
+                    hex(&input)
+                );
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let (case, _) = current
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                panic!("{name}: the worker stopped at case {case} (seed {seed:#x})");
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let (case, input) = current
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                panic!(
+                    "{name}: case {case} (seed {seed:#x}) did not finish within {:?}\ninput ({} bytes):{}",
+                    timeout(),
+                    input.len(),
+                    hex(&input)
+                );
+            }
         }
     }
 }
