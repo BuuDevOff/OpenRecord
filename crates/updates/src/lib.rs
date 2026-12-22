@@ -10,6 +10,8 @@
 //!   the hosts it is given, once the user turned them on (ADR-0280).
 //! - [`YouTubeChat`] and [`KickChat`] join the chats of the platforms whose
 //!   chat API is HTTPS (ADR-0305).
+//! - [`HttpsFolder`] reads the files of the plugin registry the user's
+//!   trust file names, when the user asks (ADR-0320).
 //!
 //! The update check's requests send nothing that identifies the user: no
 //! token, no cookie, no version, a fixed user agent. The sign-in's
@@ -22,6 +24,7 @@
 mod chat_api;
 mod chat_pictures;
 mod checksums;
+mod folder;
 #[cfg(test)]
 mod fuzz_tests;
 mod github;
@@ -36,5 +39,6 @@ pub use chat_api::{
     KickChat, YouTubeChat, KICK_CHAT_SCOPES, YOUTUBE_CHAT_SCOPES, YOUTUBE_PICTURE_HOST,
 };
 pub use chat_pictures::HttpsPictureFetcher;
+pub use folder::{FolderError, HttpsFolder};
 pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};

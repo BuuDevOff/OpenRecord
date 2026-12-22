@@ -15,6 +15,10 @@
 //!       "id": "org.example.notes",
 //!       "publisher_key": "<64 hex digits>",
 //!       "revoked": false,
+//!       "name": "Notes",
+//!       "publisher": "Example",
+//!       "summary": "Notes beside the preview.",
+//!       "category": "widget",
 //!       "versions": [
 //!         {"version": "1.0.0", "manifest_sha256": "<64 hex digits>", "revoked": false}
 //!       ]
@@ -32,21 +36,32 @@
 //! be replayed. `revoked` on a plugin revokes every version (a publisher
 //! key withdrawn); on a version, that version.
 //!
-//! Fetching goes through a [`RegistrySource`]. This build has no network
-//! source: [`FolderRegistry`] reads a mirror folder, and
-//! [`OfflineRegistry`] is what a machine without network sees. Every
-//! registry action fails with [`RegistryError::Offline`] there and changes
-//! nothing.
+//! `name`, `publisher`, `summary` and `category` are what the Marketplace
+//! shows before a package is fetched (ADR-0320), each optional: a plugin
+//! without a name shows its identifier, and a category this build does not
+//! know counts as none. They grant nothing: what a user allows is read
+//! from the package's own manifest.
+//!
+//! Fetching goes through a [`RegistrySource`]. [`FolderRegistry`] reads a
+//! mirror folder, [`WebRegistry`] the same folder through whatever reads
+//! its files over the network, and [`OfflineRegistry`] is what a machine
+//! without network sees: every registry action fails with
+//! [`RegistryError::Offline`] there and changes nothing.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use openrecord_application::ports::plugin_registry::PluginCategory;
 use openrecord_domain::plugin::{PluginId, PluginVersion};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::signature::{hex, sha256, PublicKey, Signature, Signed};
 use crate::trust::TrustStore;
+
+mod web;
+
+pub use web::{RegistryFiles, WebRegistry};
 
 /// The index's file name.
 pub const INDEX_FILE_NAME: &str = "index.json";
@@ -68,6 +83,12 @@ pub const MAX_INDEX_PLUGINS: usize = 10_000;
 
 /// Most versions an index lists for one plugin.
 pub const MAX_INDEX_VERSIONS: usize = 256;
+
+/// Longest name or publisher an index gives a plugin, in characters.
+pub const MAX_INDEX_NAME: usize = 80;
+
+/// Longest summary an index gives a plugin, in characters.
+pub const MAX_INDEX_SUMMARY: usize = 300;
 
 /// Why the registry could not be used. Carries no text from the index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
@@ -146,12 +167,60 @@ pub struct IndexPlugin {
     pub versions: Vec<IndexVersion>,
 }
 
+/// What an index says of a plugin to someone who browses. Empty texts and
+/// no category where it says nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexListing {
+    /// The plugin's name.
+    pub name: String,
+    /// Who publishes it.
+    pub publisher: String,
+    /// What it does, in a sentence.
+    pub summary: String,
+    /// The Marketplace category it is under.
+    pub category: Option<PluginCategory>,
+}
+
+impl IndexListing {
+    /// The listing of `plugin`, or `None` when a text is too long or
+    /// holds a control character.
+    fn of(plugin: &mut WirePlugin) -> Option<Self> {
+        let mut take = |text: &mut Option<String>, most: usize| {
+            let text = text.take().unwrap_or_default();
+            (text.chars().count() <= most && !text.chars().any(char::is_control)).then_some(text)
+        };
+        Some(Self {
+            name: take(&mut plugin.name, MAX_INDEX_NAME)?,
+            publisher: take(&mut plugin.publisher, MAX_INDEX_NAME)?,
+            summary: take(&mut plugin.summary, MAX_INDEX_SUMMARY)?,
+            category: plugin.category.as_deref().and_then(category_of),
+        })
+    }
+}
+
+/// The words the index uses for the categories.
+const CATEGORY_WORDS: [(PluginCategory, &str); 5] = [
+    (PluginCategory::Source, "source"),
+    (PluginCategory::AudioEffect, "audio-effect"),
+    (PluginCategory::Widget, "widget"),
+    (PluginCategory::Destination, "destination"),
+    (PluginCategory::Theme, "theme"),
+];
+
+fn category_of(word: &str) -> Option<PluginCategory> {
+    CATEGORY_WORDS
+        .iter()
+        .find_map(|(category, known)| (*known == word).then_some(*category))
+}
+
 /// A registry index whose signature, expiry and sequence were checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryIndex {
     sequence: u64,
     expires: u64,
     plugins: Vec<IndexPlugin>,
+    /// What it says of each of `plugins`, in their order.
+    listings: Vec<IndexListing>,
     accepted: Accepted,
 }
 
@@ -172,6 +241,14 @@ struct WirePlugin {
     publisher_key: String,
     #[serde(default)]
     revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
     versions: Vec<WireVersion>,
 }
 
@@ -208,7 +285,7 @@ impl RegistryIndex {
         signature
             .verify(Signed::Index, bytes)
             .map_err(|_| RegistryError::Untrusted)?;
-        let wire: Wire = serde_json::from_slice(bytes).map_err(|_| RegistryError::Malformed)?;
+        let mut wire: Wire = serde_json::from_slice(bytes).map_err(|_| RegistryError::Malformed)?;
         if wire.format != INDEX_FORMAT || wire.version == 0 {
             return Err(RegistryError::Malformed);
         }
@@ -232,6 +309,11 @@ impl RegistryIndex {
         if wire.plugins.len() > MAX_INDEX_PLUGINS {
             return Err(RegistryError::Malformed);
         }
+        let listings = wire
+            .plugins
+            .iter_mut()
+            .map(|plugin| IndexListing::of(plugin).ok_or(RegistryError::Malformed))
+            .collect::<Result<_, _>>()?;
         let mut ids = HashSet::new();
         let plugins = wire
             .plugins
@@ -272,6 +354,7 @@ impl RegistryIndex {
             sequence: wire.sequence,
             expires: wire.expires,
             plugins,
+            listings,
             accepted,
         })
     }
@@ -298,6 +381,12 @@ impl RegistryIndex {
     #[must_use]
     pub fn plugins(&self) -> &[IndexPlugin] {
         &self.plugins
+    }
+
+    /// Every plugin listed, with what the index says of it to someone who
+    /// browses.
+    pub fn browsed(&self) -> impl Iterator<Item = (&IndexPlugin, &IndexListing)> {
+        self.plugins.iter().zip(&self.listings)
     }
 
     /// Whether the index vouches for version `version` of `id` whose
@@ -350,17 +439,52 @@ impl RegistryIndex {
 /// Write an index's bytes, for a registry's tooling and for tests.
 #[must_use]
 pub fn encode_index(sequence: u64, expires: u64, plugins: &[IndexPlugin]) -> Vec<u8> {
+    let silent = IndexListing::default();
+    encode(
+        sequence,
+        expires,
+        plugins.iter().map(|plugin| (plugin, &silent)),
+    )
+}
+
+/// [`encode_index`] with what the index says of each plugin.
+#[must_use]
+pub fn encode_listed_index(
+    sequence: u64,
+    expires: u64,
+    plugins: &[(IndexPlugin, IndexListing)],
+) -> Vec<u8> {
+    encode(
+        sequence,
+        expires,
+        plugins.iter().map(|(plugin, listing)| (plugin, listing)),
+    )
+}
+
+fn encode<'a>(
+    sequence: u64,
+    expires: u64,
+    plugins: impl Iterator<Item = (&'a IndexPlugin, &'a IndexListing)>,
+) -> Vec<u8> {
+    let said = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     let wire = Wire {
         format: INDEX_FORMAT.to_owned(),
         version: INDEX_VERSION,
         sequence,
         expires,
         plugins: plugins
-            .iter()
-            .map(|plugin| WirePlugin {
+            .map(|(plugin, listing)| WirePlugin {
                 id: plugin.id.as_str().to_owned(),
                 publisher_key: plugin.publisher_key.to_hex(),
                 revoked: plugin.revoked,
+                name: said(&listing.name),
+                publisher: said(&listing.publisher),
+                summary: said(&listing.summary),
+                category: listing.category.and_then(|category| {
+                    CATEGORY_WORDS
+                        .iter()
+                        .find_map(|(known, word)| (*known == category).then(|| (*word).to_owned()))
+                }),
                 versions: plugin
                     .versions
                     .iter()
@@ -543,6 +667,42 @@ mod tests {
         let other = PluginId::parse("org.example.other").unwrap();
         assert_eq!(index.vouch(&other, v1, &[0xaa; 32], key), Vouch::Unlisted);
         assert!(!index.is_revoked(&id(), v1));
+    }
+
+    #[test]
+    fn an_index_says_what_a_plugin_is_and_a_silent_one_says_nothing() {
+        let notes = IndexListing {
+            name: "Notes".into(),
+            publisher: "Example".into(),
+            summary: "Notes beside the preview.".into(),
+            category: Some(PluginCategory::Widget),
+        };
+        let listed = [(plugins(false, false).remove(0), notes.clone())];
+        let read = |bytes: &[u8]| {
+            let signature = registry_key().sign(Signed::Index, bytes).encode();
+            RegistryIndex::verify(bytes, &signature, &trust(), NOW, None)
+        };
+        let bytes = encode_listed_index(1, NOW + 60, &listed);
+        let index = read(&bytes).unwrap();
+        let said: Vec<_> = index.browsed().collect();
+        assert_eq!(said, [(&listed[0].0, &listed[0].1)]);
+        let silent = encode_index(1, NOW + 60, &plugins(false, false));
+        let index = read(&silent).unwrap();
+        assert_eq!(
+            index.browsed().next().unwrap().1,
+            &IndexListing::default(),
+            "an index of before reads the same"
+        );
+        // An unknown category is none; texts are held to their limits.
+        let text = String::from_utf8(bytes).unwrap();
+        let odd = text.replace("\"widget\"", "\"hologram\"");
+        assert_ne!(odd, text);
+        let index = read(odd.as_bytes()).unwrap();
+        assert_eq!(index.browsed().next().unwrap().1.category, None);
+        for broken in ["a\\u0007b".to_owned(), "n".repeat(MAX_INDEX_NAME + 1)] {
+            let odd = text.replace("\"Notes\"", &format!("\"{broken}\""));
+            assert_eq!(read(odd.as_bytes()), Err(RegistryError::Malformed));
+        }
     }
 
     #[test]

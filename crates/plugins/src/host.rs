@@ -47,7 +47,10 @@
 //! user enabled before. Errors carry no path and no plugin text; log
 //! lines name the plugin's identifier at most.
 
+mod marketplace;
 mod state;
+
+pub use marketplace::HostRegistry;
 
 use std::collections::HashMap;
 use std::fs;
@@ -408,23 +411,9 @@ impl PackageHost {
         id: &PluginId,
         version: PluginVersion,
     ) -> Result<PackageReview, FetchError> {
+        self.offered(id, version)?;
         let download = {
             let mut inner = self.lock();
-            let index = inner.index.as_ref().ok_or(RegistryError::NoRegistry)?;
-            if index.expires() <= (self.config.clock)() {
-                return Err(RegistryError::Expired.into());
-            }
-            let listed = index.plugins().iter().any(|plugin| {
-                plugin.id == *id
-                    && !plugin.revoked
-                    && plugin
-                        .versions
-                        .iter()
-                        .any(|listed| listed.version == version && !listed.revoked)
-            });
-            if !listed {
-                return Err(RegistryError::NotListed.into());
-            }
             let n = inner.next_staged;
             inner.next_staged += 1;
             self.config

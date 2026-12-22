@@ -31,6 +31,7 @@ pub mod platform;
 pub mod plugin_host;
 pub mod plugin_pictures;
 pub mod plugin_process;
+pub mod plugin_registry;
 pub mod plugins;
 pub mod preferences;
 pub mod program;

@@ -562,3 +562,100 @@ fn an_unsigned_package_never_installs_a_process_plugin() {
     .unwrap();
     assert_eq!(developer.review(&package), Err(PluginHostError::Unsigned));
 }
+
+#[test]
+fn the_registry_is_browsed_downloaded_and_installed_through_its_port() {
+    use openrecord_application::ports::plugin_registry::{
+        PluginRegistryError, PluginRegistryPort, RegistryListing, RegistryShelf,
+    };
+
+    let rig = Rig::new("host-marketplace");
+    let source = mirror(&rig, 1, &stranger(), true);
+    let host = std::sync::Arc::new(Rig::open_on(&rig.scratch, trust()));
+    let registry = HostRegistry::new(std::sync::Arc::clone(&host), source);
+    assert_eq!(registry.shelf(), None, "nothing read before a refresh");
+    assert_eq!(
+        registry.download(&id(), v(1)),
+        Err(PluginRegistryError::NotSetUp)
+    );
+    assert_eq!(registry.refresh(), Ok(Vec::new()));
+    // Version 1.0 is withdrawn: 1.1 is offered. The index says nothing of
+    // the plugin, so its identifier names it.
+    let shelf = RegistryShelf {
+        listings: vec![RegistryListing {
+            id: id(),
+            name: id().as_str().to_owned(),
+            publisher: String::new(),
+            summary: String::new(),
+            category: None,
+            version: v(1),
+        }],
+        expired: false,
+    };
+    assert_eq!(registry.shelf(), Some(shelf));
+    assert_eq!(
+        registry.download(&id(), v(0)),
+        Err(PluginRegistryError::NotOffered)
+    );
+    // Downloaded twice, one folder: the user is shown what is in it, and
+    // it installs as a package picked from the disk does.
+    registry.download(&id(), v(1)).unwrap();
+    let folder = registry.download(&id(), v(1)).unwrap();
+    let shown = host.inspect(&folder).unwrap();
+    assert_eq!(shown.signature, SignatureState::Registry);
+    assert_eq!(shown.manifest.version, v(1));
+    let review = host.review(&folder).unwrap();
+    let installed = host.install(review, &[Capability::Notify]).unwrap();
+    assert_eq!(installed.manifest.version, v(1));
+    // A mirror gone since leaves no folder behind.
+    fs::remove_dir_all(rig.scratch.path().join("mirror")).unwrap();
+    assert_eq!(
+        registry.download(&id(), v(1)),
+        Err(PluginRegistryError::Offline)
+    );
+    assert!(!folder.exists());
+    assert_eq!(registry.refresh(), Err(PluginRegistryError::Offline));
+    assert!(registry.shelf().is_some(), "the last index is kept");
+}
+
+#[test]
+fn a_registry_read_file_by_file_gives_the_package_of_the_mirror() {
+    use crate::registry::{RegistryFiles, WebRegistry};
+
+    /// The mirror's files, as a server over that folder gives them.
+    struct Files(PathBuf);
+    impl RegistryFiles for Files {
+        fn read(&self, path: &str, most: u64) -> Result<Vec<u8>, RegistryError> {
+            let bytes = fs::read(self.0.join(path)).map_err(|_| RegistryError::Offline)?;
+            if bytes.len() as u64 > most {
+                return Err(RegistryError::Malformed);
+            }
+            Ok(bytes)
+        }
+    }
+
+    let rig = Rig::new("host-web-registry");
+    let _ = mirror(&rig, 1, &stranger(), false);
+    let source = WebRegistry::new(Files(rig.scratch.path().join("mirror")));
+    assert_eq!(rig.host.refresh_registry(&source), Ok(Vec::new()));
+    let folder = rig.host.download(&source, &id(), v(1)).unwrap();
+    let shown = rig.host.inspect(&folder).unwrap();
+    assert_eq!(shown.manifest.version, v(1));
+    assert_eq!(shown.signature, SignatureState::Registry);
+    // A file longer on the server than its manifest says is refused, and
+    // nothing of the package is left.
+    let served = rig
+        .scratch
+        .path()
+        .join("mirror/packages")
+        .join(id().as_str())
+        .join("1.1.0/bin/notes");
+    let mut longer = fs::read(&served).unwrap();
+    longer.push(0);
+    fs::write(&served, longer).unwrap();
+    assert_eq!(
+        rig.host.download(&source, &id(), v(1)),
+        Err(RegistryError::Malformed)
+    );
+    assert!(!folder.exists());
+}

@@ -37,6 +37,7 @@ pub mod oauth;
 pub mod packet_store;
 pub mod pause;
 pub mod plugin_catalog;
+pub mod plugin_shelf;
 pub mod program_canvas;
 pub mod program_output;
 pub mod program_preview;
