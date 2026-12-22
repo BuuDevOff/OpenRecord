@@ -1,6 +1,7 @@
 //! The Windows launchers (ADR-0027, ADR-0072, ADR-0074): the primary
-//! display through Windows.Graphics.Capture, encoded by NVENC H.264 on an
-//! NVIDIA GPU or by rav1e otherwise. [`WgcVideo`] is the video side
+//! display through Windows.Graphics.Capture, or DXGI Desktop Duplication
+//! where this Windows build lacks it (ADR-0140, [`DisplayBackend`]),
+//! encoded by NVENC H.264 on an NVIDIA GPU or by rav1e otherwise. [`WgcVideo`] is the video side
 //! [`super::launch::AvLauncher`] writes into a fragmented MP4 with its
 //! recovery journal, next to the audio tracks; [`WindowsProgram`] is the
 //! program pipeline Go Live streams from. Each opens its own capture and
@@ -33,6 +34,7 @@ use openrecord_application::services::program_output::{
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::video_file::MediaFoundationVideoFiles;
+use openrecord_capture::windows::duplication::DxgiDuplicationPort;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_capture::ImageFolderLister;
 use openrecord_compositor::{CpuConverter, D3d11Compositor, SystemFontText};
@@ -44,6 +46,8 @@ use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
 pub mod camera;
+#[cfg(test)]
+mod display_backend_tests;
 mod filterer;
 #[cfg(test)]
 mod filterer_tests;
@@ -85,13 +89,69 @@ struct Prepared {
     /// The NVIDIA device that captures, composes and encodes, for
     /// [`VideoPath::NvencH264`].
     device: Option<Arc<D3d11Device>>,
+    /// What captures the displays.
+    display: DisplayBackend,
+}
+
+/// What captures the displays (ADR-0140).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisplayBackend {
+    /// Windows.Graphics.Capture: displays and windows, the frames kept on
+    /// the GPU when the pipeline runs on one.
+    Wgc,
+    /// DXGI Desktop Duplication, where this Windows build lacks WGC:
+    /// displays only, the pointer drawn in, the frames copied to the CPU
+    /// and uploaded by the compositor on a GPU pipeline. Its displays
+    /// carry WGC's ids, so a scene's display source opens on either.
+    Duplication,
+}
+
+impl DisplayBackend {
+    /// The backend of this system.
+    fn of_system() -> Self {
+        Self::choose(WindowsCapturePort::is_supported())
+    }
+
+    /// WGC when `wgc_supported`, duplication otherwise.
+    fn choose(wgc_supported: bool) -> Self {
+        if wgc_supported {
+            Self::Wgc
+        } else {
+            Self::Duplication
+        }
+    }
+
+    /// The name logs give it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Wgc => WindowsCapturePort::BACKEND,
+            Self::Duplication => DxgiDuplicationPort::BACKEND,
+        }
+    }
+
+    /// A port of this backend stamping frames on `clock`, delivering them
+    /// on `device` when WGC can and one is given.
+    fn port(
+        self,
+        clock: &Arc<dyn MediaClock>,
+        device: Option<&Arc<D3d11Device>>,
+    ) -> Box<dyn VideoCapturePort> {
+        match (self, device) {
+            (Self::Wgc, Some(device)) => Box::new(WindowsCapturePort::with_gpu(
+                Arc::clone(clock),
+                Arc::clone(device),
+            )),
+            (Self::Wgc, None) => Box::new(WindowsCapturePort::new(Arc::clone(clock))),
+            (Self::Duplication, _) => Box::new(DxgiDuplicationPort::new(Arc::clone(clock))),
+        }
+    }
 }
 
 /// The Windows [`VideoSide`].
 #[derive(Debug)]
 pub struct WgcVideo {
     choice: EncoderChoice,
-    prepared: OnceLock<Result<Prepared, String>>,
+    prepared: OnceLock<Prepared>,
 }
 
 impl WgcVideo {
@@ -105,24 +165,32 @@ impl WgcVideo {
         }
     }
 
-    fn prepared(&self) -> &Result<Prepared, String> {
+    fn prepared(&self) -> &Prepared {
         self.prepared.get_or_init(|| prepare(self.choice))
     }
 }
 
-/// Check display capture and pick the encoder.
-fn prepare(choice: EncoderChoice) -> Result<Prepared, String> {
-    if !WindowsCapturePort::is_supported() {
-        warn!("Windows.Graphics.Capture is not supported: nothing can be recorded");
-        return Err(CAPTURE_UNSUPPORTED.to_owned());
+/// Pick the display capture and the encoder.
+fn prepare(choice: EncoderChoice) -> Prepared {
+    let backend = DisplayBackend::of_system();
+    if backend == DisplayBackend::Duplication {
+        info!("Windows.Graphics.Capture is not supported: displays are captured through DXGI Desktop Duplication");
     }
     let device = match choice {
         EncoderChoice::Auto => nvenc_h264_device(),
         EncoderChoice::Software => None,
     };
     let path = VideoPath::choose(device.is_some());
-    info!(path = path.name(), "recordings use this video path");
-    Ok(Prepared { path, device })
+    info!(
+        path = path.name(),
+        capture = backend.name(),
+        "recordings use this video path"
+    );
+    Prepared {
+        path,
+        device,
+        display: backend,
+    }
 }
 
 /// The first NVIDIA device, when NVENC encodes H.264 on it.
@@ -151,23 +219,15 @@ fn nvenc_h264_device() -> Option<Arc<D3d11Device>> {
 
 impl VideoSide for WgcVideo {
     fn setup(&self) -> Result<String, String> {
-        self.prepared()
-            .as_ref()
-            .map(|prepared| prepared.path.setup().to_owned())
-            .map_err(Clone::clone)
+        Ok(self.prepared().path.setup().to_owned())
     }
 
     fn name(&self) -> &'static str {
-        self.prepared()
-            .as_ref()
-            .map_or("none", |prepared| prepared.path.name())
+        self.prepared().path.name()
     }
 
     fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError> {
-        let prepared = self
-            .prepared()
-            .as_ref()
-            .map_err(|reason| LaunchError::Failed(reason.clone()))?;
+        let prepared = self.prepared();
         let parts =
             assemble(prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
         Ok(VideoParts {
@@ -192,24 +252,21 @@ struct Assembly {
 /// primary display; the sentence to show when it fails.
 fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly, &'static str> {
     let canvas = prepared.path.canvas();
-    let (capture, encoding, converter): (
-        WindowsCapturePort,
-        Box<dyn EncodingPort>,
-        Result<Box<dyn FrameConverter>, _>,
-    ) = match &prepared.device {
-        Some(device) => (
-            WindowsCapturePort::with_gpu(Arc::clone(clock), Arc::clone(device)),
-            Box::new(NvencBackend::new(Arc::clone(device))),
-            D3d11Compositor::new(Arc::clone(device), canvas)
-                .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-        ),
-        None => (
-            WindowsCapturePort::new(Arc::clone(clock)),
-            Box::new(Rav1eBackend),
-            CpuConverter::new(canvas)
-                .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-        ),
-    };
+    let capture = prepared.display.port(clock, prepared.device.as_ref());
+    let (encoding, converter): (Box<dyn EncodingPort>, Result<Box<dyn FrameConverter>, _>) =
+        match &prepared.device {
+            // CPU frames of the duplication are uploaded to the device.
+            Some(device) => (
+                Box::new(NvencBackend::new(Arc::clone(device))),
+                D3d11Compositor::new(Arc::clone(device), canvas)
+                    .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+            ),
+            None => (
+                Box::new(Rav1eBackend),
+                CpuConverter::new(canvas)
+                    .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+            ),
+        };
     let converter = converter.map_err(|error| {
         warn!(%error, "the canvas could not be prepared");
         NO_CANVAS
@@ -224,7 +281,7 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
         })
         .ok_or(NO_DISPLAY)?;
     Ok(Assembly {
-        capture: Box::new(capture),
+        capture,
         encoding,
         converter,
         source,
@@ -241,19 +298,18 @@ pub struct SceneSource {
 }
 
 /// The program canvas on the NVENC device of `prepared`: the active scene
-/// composed there with its sources captured on the same device, handed
-/// to NVENC with no readback (ADR-0061 section 14, step 3).
+/// composed there with its sources captured on the same device (uploaded
+/// to it from the duplication), handed to NVENC with no readback
+/// (ADR-0061 section 14, step 3).
 fn assemble_scene(
     device: &Arc<D3d11Device>,
+    display: DisplayBackend,
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
-    let capture = Arc::new(WindowsCapturePort::with_gpu(
-        Arc::clone(clock),
-        Arc::clone(device),
-    ));
+    let capture = Arc::from(display.port(clock, Some(device)));
     let canvas = Arc::new(device_canvas(
         device,
         scene,
@@ -447,7 +503,7 @@ pub struct WindowsProgram {
     choice: EncoderChoice,
     sound: Option<Arc<AppAudio>>,
     clock: Arc<dyn MediaClock>,
-    prepared: OnceLock<Result<Prepared, String>>,
+    prepared: OnceLock<Prepared>,
     /// Why the running pipeline has no sound, for a recording on it.
     no_sound: Mutex<Option<NoSound>>,
     /// The scene composed with NVENC; the primary display without it.
@@ -573,9 +629,7 @@ impl WindowsProgram {
     /// a pipeline of its own there. Probes the hardware once.
     #[must_use]
     pub fn records(&self) -> bool {
-        self.prepared()
-            .as_ref()
-            .is_ok_and(|prepared| prepared.path == VideoPath::NvencH264)
+        self.prepared().path == VideoPath::NvencH264
     }
 
     /// Whether the program has an audio engine to take its sound from.
@@ -606,8 +660,14 @@ impl WindowsProgram {
         let (parts, shape) = match (&prepared.device, in_use) {
             (Some(device), Some(scene)) => {
                 let shape = self.scene_shape(prepared.path);
-                let (parts, canvas) =
-                    assemble_scene(device, &self.clock, scene, self.program.as_ref(), shape);
+                let (parts, canvas) = assemble_scene(
+                    device,
+                    prepared.display,
+                    &self.clock,
+                    scene,
+                    self.program.as_ref(),
+                    shape,
+                );
                 *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
                 (parts, shape)
             }
@@ -631,27 +691,23 @@ impl WindowsProgram {
         })
     }
 
-    fn prepared(&self) -> &Result<Prepared, String> {
+    fn prepared(&self) -> &Prepared {
         self.prepared.get_or_init(|| prepare(self.choice))
     }
 }
 
 impl ProgramLauncher for WindowsProgram {
     fn setup(&self) -> Result<String, String> {
-        self.prepared()
-            .as_ref()
-            .map(|prepared| {
-                if self.scene_in_use(prepared).is_some() {
-                    self.scene_shape(prepared.path).setup(prepared.path)
-                } else {
-                    prepared.path.setup().to_owned()
-                }
-            })
-            .map_err(Clone::clone)
+        let prepared = self.prepared();
+        Ok(if self.scene_in_use(prepared).is_some() {
+            self.scene_shape(prepared.path).setup(prepared.path)
+        } else {
+            prepared.path.setup().to_owned()
+        })
     }
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
-        let prepared = self.prepared().as_ref().map_err(Clone::clone)?;
+        let prepared = self.prepared();
         // A program Record runs on encodes the recorded tracks too; one
         // Go Live alone streams from encodes the streamed mix alone.
         let shared = prepared.path == VideoPath::NvencH264;
@@ -686,7 +742,7 @@ impl ProgramLauncher for WindowsProgram {
     /// NVENC switches its rate while it runs (ADR-0090); rav1e cannot, so
     /// a stream never joins its constant quality.
     fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
-        let prepared = self.prepared().as_ref().ok()?;
+        let prepared = self.prepared();
         (prepared.path == VideoPath::NvencH264).then(|| prepared.path.rate_control(rate))
     }
 }

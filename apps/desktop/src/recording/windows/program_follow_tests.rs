@@ -24,7 +24,7 @@ use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock};
 
 use super::super::plan::VideoPath;
-use super::{scene_canvas, EncoderChoice, Prepared, SceneSource, WindowsProgram};
+use super::{scene_canvas, DisplayBackend, EncoderChoice, Prepared, SceneSource, WindowsProgram};
 
 const CANVAS: CanvasFormat = CanvasFormat {
     width: 320,
@@ -119,6 +119,7 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
     let prepared = Prepared {
         path: VideoPath::NvencH264,
         device: Some(device),
+        display: DisplayBackend::Wgc,
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let source = SceneSource {

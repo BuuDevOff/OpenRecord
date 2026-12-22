@@ -4,7 +4,9 @@
 //! active scene, as the program pipeline does (ADR-0061 section 14), at
 //! the size and rate the application watching the camera asked for. Each
 //! canvas runs on a Direct3D 11 device of the default adapter, with its
-//! display and window captures on the same device; every composed NV12
+//! display and window captures on the same device (displays through DXGI
+//! Desktop Duplication, uploaded to it, where this Windows build lacks
+//! Windows.Graphics.Capture, ADR-0140); every composed NV12
 //! frame is read back once (the camera's writer converts and copies on
 //! the CPU), so the camera gets CPU NV12 frames with the GPU's row pitch.
 //! Without a device, the CPU compositor composes instead, slowly.
@@ -21,13 +23,12 @@ use openrecord_application::ports::compositor::{
 use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
 use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
-use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuSceneCompositor, D3d11Compositor};
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
-use super::SceneSource;
+use super::{DisplayBackend, SceneSource};
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
 /// `camera` fed with the active scene of `scene`, composed for it on the
@@ -86,10 +87,9 @@ fn gpu_ports(
 ) -> CanvasPorts {
     let composer_device = Arc::clone(device);
     CanvasPorts {
-        capture: Some(Arc::new(WindowsCapturePort::with_gpu(
-            Arc::clone(clock),
-            Arc::clone(device),
-        ))),
+        capture: Some(Arc::from(
+            DisplayBackend::of_system().port(clock, Some(device)),
+        )),
         capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
         images: Arc::clone(&scene.images),
         composer: Arc::new(move |format| {
@@ -106,7 +106,7 @@ fn gpu_ports(
 /// CPU captures and the CPU compositor.
 fn cpu_ports(scene: &SceneSource, clock: &Arc<dyn MediaClock>) -> CanvasPorts {
     CanvasPorts {
-        capture: Some(Arc::new(WindowsCapturePort::new(Arc::clone(clock)))),
+        capture: Some(Arc::from(DisplayBackend::of_system().port(clock, None))),
         capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
         images: Arc::clone(&scene.images),
         composer: Arc::new(|format| {
