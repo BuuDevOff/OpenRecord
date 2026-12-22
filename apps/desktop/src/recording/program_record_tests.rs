@@ -908,7 +908,9 @@ fn a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it() 
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let folder = folder_service(Arc::clone(&preferences) as _, Some(dir.clone()), None);
     let service = RecorderService::new(Arc::new(launcher), Arc::clone(&folder) as _);
-    let recorder = super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+    let (recorder, meters) =
+        super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+    assert!(meters.is_some(), "the watch gives the output meters");
 
     let media = recorder
         .start()

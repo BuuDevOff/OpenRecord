@@ -73,6 +73,7 @@ use openrecord_application::ports::recorder::{
     Recorder, RecorderError, RecordingFolder, RecordingLauncher,
 };
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
+use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
 use openrecord_application::services::program_output::ProgramOutputs;
@@ -194,13 +195,16 @@ pub fn launcher(
 /// finds the volume full through `valve`, the one the launcher passes
 /// its outputs through, gets the reserve back, is written again in its
 /// room and stops the recording, whose file is then finished.
+///
+/// The watch's free space is also given as the transport bar's output
+/// meters (ADR-0162), `None` when the watch could not start.
 #[must_use]
 pub fn watch_space(
     inner: Arc<dyn Recorder>,
     folder: Arc<dyn RecordingFolder>,
     preferences: Arc<dyn PreferencesStore>,
     valve: SpaceValve,
-) -> Arc<dyn Recorder> {
+) -> (Arc<dyn Recorder>, Option<Arc<dyn OutputMeters>>) {
     let thresholds = move || match preferences.disk_space_limits() {
         Ok(limits) => limits.unwrap_or_default().thresholds(),
         Err(error) => {
@@ -213,14 +217,17 @@ pub fn watch_space(
         Arc::new(FsEmergencyReserve),
         DiskSpaceSettings::DEFAULT,
     ) {
-        Ok(monitor) => Arc::new(
-            SpaceWatchedRecorder::new(inner, folder, monitor)
-                .with_thresholds(Arc::new(thresholds))
-                .with_valve(valve),
-        ),
+        Ok(monitor) => {
+            let watched = Arc::new(
+                SpaceWatchedRecorder::new(inner, folder, monitor)
+                    .with_thresholds(Arc::new(thresholds))
+                    .with_valve(valve),
+            );
+            (Arc::clone(&watched) as _, Some(watched as _))
+        }
         Err(error) => {
             tracing::warn!(%error, "the disk space watch could not start");
-            inner
+            (inner, None)
         }
     }
 }

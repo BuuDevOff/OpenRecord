@@ -255,6 +255,92 @@ fn the_preview_draws_text_sources_with_the_system_fonts() {
     preview.stop();
 }
 
+/// A launcher whose recordings write nothing; it keeps the path of each
+/// start.
+#[derive(Default)]
+struct PathOnly {
+    launched: std::sync::Mutex<Vec<std::path::PathBuf>>,
+}
+
+/// A recording of [`PathOnly`].
+struct NothingWritten(std::path::PathBuf);
+
+impl openrecord_application::ports::recorder::LaunchedRecording for NothingWritten {
+    fn recorded(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn stop(
+        self: Box<Self>,
+    ) -> Result<openrecord_application::ports::recorder::RecordedFile, String> {
+        Ok(openrecord_application::ports::recorder::RecordedFile {
+            path: self.0,
+            recorded: Duration::ZERO,
+            bytes: 0,
+            frames: 0,
+            dropped: 0,
+            complete: true,
+        })
+    }
+}
+
+impl RecordingLauncher for PathOnly {
+    fn setup(&self) -> Result<String, String> {
+        Ok("Nothing written".to_owned())
+    }
+
+    fn launch(
+        &self,
+        path: &Path,
+    ) -> Result<
+        Box<dyn openrecord_application::ports::recorder::LaunchedRecording>,
+        openrecord_application::ports::recorder::LaunchError,
+    > {
+        self.launched.lock().unwrap().push(path.to_owned());
+        Ok(Box::new(NothingWritten(path.to_owned())))
+    }
+}
+
+/// The recordings folder `dir`, with the preferences it reads.
+fn recordings_in(dir: &Path) -> (Arc<dyn PreferencesStore>, Arc<RecordingsFolderService>) {
+    let preferences: Arc<dyn PreferencesStore> =
+        Arc::new(openrecord_application::in_memory::InMemoryPreferencesStore::default());
+    let folder = Arc::new(RecordingsFolderService::new(
+        Arc::clone(&preferences),
+        Arc::new(openrecord_storage::FsFolderCheck),
+        Some(dir.to_owned()),
+        openrecord_platform::clock::local_time,
+    ));
+    (preferences, folder)
+}
+
+/// The transport bar reads the free space of the Record control's space
+/// watch (ADR-0162).
+#[test]
+fn the_record_control_hands_its_free_space_to_the_transport_bar() {
+    let scratch = Scratch::new("record-meters");
+    let (preferences, recordings) = recordings_in(&scratch.0);
+    let RecordControl {
+        recorder, meters, ..
+    } = record_control(
+        Arc::new(PathOnly::default()),
+        &preferences,
+        &recordings,
+        &Arc::new(recovery::OutputsInUse::default()),
+        SpaceValve::new(),
+    );
+    let meters = meters.expect("the space watch gives the output meters");
+    assert_eq!(meters.sample().free_space, None, "nothing is recorded yet");
+    recorder.start().expect("the recording starts");
+    let space = meters
+        .sample()
+        .free_space
+        .expect("the free space is known while the recording is watched");
+    assert!(space.total >= space.available, "{space:?}");
+    recorder.stop().expect("the recording stops");
+    assert_eq!(meters.sample().free_space, None, "the watch ended");
+}
+
 #[test]
 fn the_upload_settings_are_kept_beside_the_saved_destinations() {
     let scratch = Scratch::new("upload-settings");

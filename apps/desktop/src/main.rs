@@ -95,6 +95,7 @@ use openrecord_application::ports::live::upload::{InMemoryUploadSettings, Upload
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
+use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
@@ -209,7 +210,11 @@ fn main() {
     // write that finds the volume full gets the emergency reserve back
     // and stops the recording (ADR-0084).
     let valve = SpaceValve::new();
-    let (recorder, remux_jobs) = record_control(
+    let RecordControl {
+        recorder,
+        remux_jobs,
+        meters,
+    } = record_control(
         recording::launcher(
             Arc::clone(&media_clock),
             Arc::clone(&audio),
@@ -222,6 +227,10 @@ fn main() {
         valve,
     );
     services.recorder = Arc::clone(&recorder) as _;
+    // The disk space left, in the transport bar while recording (ADR-0162).
+    if let Some(meters) = meters {
+        services.output_meters = meters;
+    }
     // The outputs beside a recording (TASK.md 8.7): the replay save, the
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
@@ -235,14 +244,7 @@ fn main() {
     );
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
-    services.resources = Arc::new(SystemResourceMonitor::new());
-    services = with_capabilities(services);
-    services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
-    // Its thread and hooks start with the first watched region.
-    services.exposure = Arc::new(SystemExposureTracker::new());
-    services = with_system_languages(services);
-    services = with_system_contrast(services);
-    services = with_system_motion(services);
+    services = with_system_ports(services);
     // The camera composes the program while an application watches it
     // (ADR-0180).
     let camera = recording::fed_camera(
@@ -275,32 +277,48 @@ fn main() {
     info!("openrecord desktop exiting");
 }
 
+/// What [`record_control`] builds.
+struct RecordControl {
+    /// The Record control.
+    recorder: Arc<dyn Recorder>,
+    /// The automatic remuxes it runs, for the exit to cancel.
+    remux_jobs: Arc<recording::RemuxJobs>,
+    /// The free space of its space watch, `None` when the watch could not
+    /// start.
+    meters: Option<Arc<dyn OutputMeters>>,
+}
+
 /// The Record control (ADR-0027) over `launcher`, writing into
 /// `recordings` with each file listed in `outputs` while it is written
 /// (ADR-0025). Each finished recording is also copied to classic MP4 when
 /// `preferences` ask for it (ADR-0122), and the remuxes it runs are
 /// returned for the exit to cancel (ADR-0177). The recorder stops before
 /// the disk is full and says when space is low, the space watch holding
-/// `valve`, the one `launcher` writes through (ADR-0084).
+/// `valve`, the one `launcher` writes through (ADR-0084); that watch's
+/// free space is returned too, for the transport bar (ADR-0162).
 fn record_control(
     launcher: Arc<dyn RecordingLauncher>,
     preferences: &Arc<dyn PreferencesStore>,
     recordings: &Arc<RecordingsFolderService>,
     outputs: &Arc<recovery::OutputsInUse>,
     valve: SpaceValve,
-) -> (Arc<dyn Recorder>, Arc<recording::RemuxJobs>) {
+) -> RecordControl {
     let (launcher, remux_jobs) = recording::with_auto_remux(launcher, Arc::clone(preferences));
     let recorder = Arc::new(RecorderService::new(
         recovery::track(launcher, outputs),
         Arc::clone(recordings) as _,
     ));
-    let recorder = recording::watch_space(
+    let (recorder, meters) = recording::watch_space(
         recorder,
         Arc::clone(recordings) as _,
         Arc::clone(preferences),
         valve,
     );
-    (recorder, remux_jobs)
+    RecordControl {
+        recorder,
+        remux_jobs,
+        meters,
+    }
 }
 
 /// The Go Live control (ADR-0072) over `outputs`: the enabled
@@ -473,6 +491,21 @@ fn update_services() -> UpdateServices {
         installer,
         version: version.to_owned(),
     }
+}
+
+/// The ports that read the operating system: its resource counters
+/// (ADR-0015), the capability probes (ADR-0167), the window's backdrop
+/// (ADR-0032), the exposure tracker (ADR-0034), and the languages,
+/// contrast and animations the system is set to.
+fn with_system_ports(mut services: UiServices) -> UiServices {
+    services.resources = Arc::new(SystemResourceMonitor::new());
+    services = with_capabilities(services);
+    services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
+    // Its thread and hooks start with the first watched region.
+    services.exposure = Arc::new(SystemExposureTracker::new());
+    services = with_system_languages(services);
+    services = with_system_contrast(services);
+    with_system_motion(services)
 }
 
 /// The display languages the system prefers (ADR-0118): the interface

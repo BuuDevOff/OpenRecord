@@ -1534,12 +1534,21 @@ fn a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let folder = folder_service(Arc::clone(&preferences) as _, Some(dir.clone()), None);
     let service = RecorderService::new(Arc::new(launcher), Arc::clone(&folder) as _);
-    let recorder = super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+    let (recorder, meters) =
+        super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
 
     let media = recorder.start().expect("the recording starts");
     assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(refused.load(Ordering::SeqCst), 0);
+    // The transport bar reads the watch's free space while it records
+    // (ADR-0162).
+    let meters = meters.expect("the watch gives the output meters");
+    let space = meters
+        .sample()
+        .free_space
+        .expect("the free space is known while the recording is watched");
+    assert!(space.total >= space.available, "{space:?}");
     full.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !matches!(
@@ -1560,6 +1569,7 @@ fn a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording() {
     assert!(file.complete, "{file:?}");
     assert!(file.frames > 0);
     assert_eq!(reserves_in(&dir), Vec::<String>::new());
+    assert_eq!(meters.sample().free_space, None, "the watch ended");
     let data = std::fs::read(&file.path).unwrap();
     assert_eq!(data.len() as u64, file.bytes);
     assert_eq!(
