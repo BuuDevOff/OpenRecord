@@ -1,10 +1,10 @@
 # Open Record — benchmarks
 
 **Status:** component measurements, one whole-pipeline measurement
-(1080p60 screen recording) and one run of the benchmark harness's CPU
-scenarios (on a busy machine, see
+(1080p60 screen recording) and two runs of the benchmark harness's CPU
+and WARP scenarios (on a busy machine, see
 [Benchmark harness](#benchmark-harness-adr-0221)) exist. No scenario
-below (S-00 to S-08) has been run as specified, and no comparison with
+below (S-00 to S-10) has been run as specified, and no comparison with
 OBS or any other application has been run. The purpose of this
 document is to make the methodology explicit before such numbers are
 published, so that comparisons are reproducible and honest.
@@ -29,8 +29,93 @@ published, so that comparisons are reproducible and honest.
 
 ## Reference application
 
-- OBS Studio version: TBD (pinned when benchmarks start).
-- Open Record version: pinned per release tag.
+- OBS Studio version: pinned by the owner at the first baseline run,
+  following [the OBS baseline protocol](#obs-baseline-protocol-adr-0281)
+  below, and written next to its results. None is pinned yet: no OBS
+  run has been made.
+- Open Record version: pinned per release tag, or by commit for runs
+  between releases.
+
+### OBS baseline protocol (ADR-0281)
+
+Run by the owner on an idle reference machine. Nothing below has been
+run; it says how, so that the two applications are measured the same
+way.
+
+**Pin and record.** The OBS Studio version (Help > About, and the
+first lines of its log), every OBS plugin used and its version, the
+Open Record commit or tag, the Windows build, the GPU model and driver
+version, the display mode and refresh rate, the power plan, and the
+clip (file name and SHA-256). Both applications run on the same
+machine, the same day, one at a time, the other closed.
+
+**Same settings in both.** For each scenario: the same source, the
+same canvas and output size (no scaling unless the scenario scales),
+60 fps, the same encoder (NVENC H.264 for the hardware scenarios),
+preset P4, low-latency tuning, the same rate control and bitrate, a 2 s
+keyframe interval, no B-frames, look-ahead off, spatial AQ on, the
+same container (fragmented MP4) on the same drive, audio off in both
+(or the same single source in both, written down). Bitrates for the
+recording scenarios: 12000 kb/s at 1920×1080, 24000 kb/s at 2560×1440,
+40000 kb/s at 3840×2160 (the same values through
+`OPENRECORD_BENCH_KBPS` for Open Record's own tests); 6000 kb/s per
+destination for streaming.
+
+**The source.** A 60 fps clip of real content playing full screen,
+looping, on a 60 Hz display, captured by display capture in both. The
+synthetic sources of the harness are Open Record's regression measure
+only: OBS cannot play them.
+
+**Receivers for the streaming scenarios.** One FFmpeg listener per
+destination on loopback, the same for both applications:
+
+```text
+ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:19351/live/bench -c copy -f null -
+ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:19352/live/bench -c copy -f null -
+ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:19353/live/bench -c copy -f null -
+```
+
+OBS streams to one destination without plugins: S-07 (three
+destinations) and S-04 (a vertical canvas) need a plugin in OBS. The
+owner names it and its version with the results, or leaves those
+scenarios without an OBS figure.
+
+**Process counters, from outside both processes.** The same Windows
+performance counters for both, sampled once a second by `typeperf`
+(built into Windows) while the scenario runs, after a 30 s warm-up.
+`obs64` and its process id for OBS, `openrecord` and its process id
+for Open Record:
+
+```text
+typeperf "\Process(obs64)\% Processor Time" "\Process(obs64)\Working Set" "\Process(obs64)\Private Bytes" "\Processor(_Total)\% Processor Time" "\GPU Engine(*)\Utilization Percentage" "\GPU Process Memory(*)\Dedicated Usage" -si 1 -sc 300 -f CSV -o obs-S02-run1.csv
+```
+
+Process CPU there is a percent of one core. The GPU columns are kept
+for the instances whose name starts with `pid_<process id>_`: per
+engine type (3D, VideoEncode, Copy) the sum over the process's
+instances, and the busiest engine, as Task Manager and ADR-0015 read
+them; dedicated video memory is the process's `GPU Process Memory`
+sum. System figures (all of `_Total`, every process's GPU instances)
+are reported beside, never mixed with, the process figures.
+
+**Media figures.** OBS: frames missed due to rendering lag, frames
+skipped due to encoding lag and the average time to render a frame,
+from its log and its Stats dock; dropped frames and bitrate per
+destination from its log. Open Record: the same columns from its log
+(the canvas's skipped slots and repeats, the encoder's lost frames,
+`EncodeLoopReport` latency p50/p95/p99, each destination's dropped
+frames and bytes sent) and its Performance panel. Encode latency has
+no OBS counterpart and is reported for Open Record alone. Quality:
+SSIM and PSNR of each recording against the clip at the same bitrate
+(`bench quality`, below), VMAF where the owner's FFmpeg has libvmaf.
+
+**Repetitions.** Three runs of 300 s per scenario and application,
+alternated (Open Record, OBS, Open Record, ...), the machine idle and
+its system CPU recorded for every run. A run whose system CPU outside
+the measured process is above 5 % is redone. Results are the per-run
+means with their minimum, maximum and variance, and the raw CSV files
+and logs are published with them. No sentence comparing the two is
+written without those files.
 
 ### Comparing an encoder run with OBS
 
@@ -85,6 +170,11 @@ in this document.
 
 ## Scenarios (all TBD until measured)
 
+None of these has been run as specified (the application with its
+window, on the hardware it names). The harness runs a stand-in for
+each on the CPU and WARP, listed by `bench list` with the ID it stands
+for ([Benchmark harness](#benchmark-harness-adr-0221)).
+
 | ID   | Scenario                                   | Resolution | FPS | Duration |
 |------|--------------------------------------------|------------|-----|----------|
 | S-00 | Idle (app open, no sources)                | —          | —   | 60 s     |
@@ -97,16 +187,25 @@ in this document.
 | S-07 | Multistream to 3 local sinks               | 1920×1080  | 60  | 300 s    |
 | S-08 | Long soak (resource growth check)          | 1920×1080  | 60  | 4 h      |
 | S-09 | Instant Delay: protocol B1 to B13 of [`architecture/instant-delay.md`](architecture/instant-delay.md) § 15 | 1920×1080  | 60  | per scenario |
+| S-10 | Mobile canvas only, recording              | 1080×1920  | 60  | 300 s    |
 
 ## Benchmark harness (ADR-0221)
 
 The `bench` example of `openrecord-tests` runs named scenarios with
-repeated trials and writes raw JSON and a summary.
+repeated trials and writes raw JSON and a summary. The Live scenarios
+run in `bench_live`, an example of `openrecord-streaming` built beside
+it (ADR-0281); `run` starts it for them and stops before any trial when
+it is missing.
 
 ```text
+cargo build --release -p openrecord-tests --example bench
+cargo build --release -p openrecord-streaming --example bench_live
 cargo run --release -p openrecord-tests --example bench -- list
 cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b] [--trials 5] [--seconds 30] [--warmup 5] [--interval-ms 1000] [--out DIR]
 ```
+
+Without `--scenarios`, `run` runs every scenario of the table below
+that the OS can run (`preview-warp` is Windows only).
 
 ### Protocol
 
@@ -137,6 +236,39 @@ cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b]
   Percentiles are nearest-rank, so each is a measured value. CPU is
   given both as percent of the machine and as percent of one core
   (times the logical processors).
+- On Windows each sample also keeps the busiest GPU engine of the
+  process and of the machine (PDH `GPU Engine`, Task Manager's
+  definition) and the process's dedicated video memory (DXGI), as
+  ADR-0015's monitor reads them; WARP draws on the CPU but Windows
+  counts its work as a GPU engine of the Basic Render Driver. They are
+  `null` on Linux and macOS.
+- Frame times are exact and per frame, inside the measured window
+  (`FrameTimes`, ADR-0281): for each stage, frames counted, frames a
+  second, and p50/p95/p99, mean and maximum of how long each frame
+  took and of the time between consecutive frames. The recordings time
+  the canvas converter (`canvas_convert`: scale and colour conversion
+  of the CPU path), the previews the renderer (`frame_time`), the Live
+  scenarios the canvas's pace (`canvas_frames`). Both the recordings
+  and the Live scenarios time the encoder through one timed encoding
+  port: each feed (`encode_feed`) and each frame's feed-to-packet
+  latency (`encode_latency_exact` in the recordings, `encode_latency`
+  in the Live scenarios), exact, beside the recordings' bucketed
+  `encode_latency`, which reads its largest sample beyond 250 ms.
+- Each recording names how its muxer ended (`mux_exit`): a stop that
+  outlasts the plan's 60 s drain timeout cancels it, and the file is
+  finished as far as it could be.
+- Dropped frames: the capture queue's drops, the canvas's skipped
+  slots and repeats, the encoder's lost frames and frames over budget,
+  and each destination's congestion drops and reconnects.
+- Upload bandwidth: each destination's own byte counter inside the
+  measured window, per destination and in total; the recording's write
+  rate beside it when the scenario records.
+- Audio underruns: `audio-engine-8-tracks` counts the engine's
+  source underrun blocks, late blocks and tap overflows on simulated
+  devices; no other scenario has audio. Per-path latency and cost with
+  1 to 16 tracks are in
+  [`benchmarks/audio-tracks.md`](benchmarks/audio-tracks.md); with
+  real devices the figures come from the app (protocol above).
 - The sampler's own cost is in every figure: on Windows a sample
   reads the PDH GPU counters of every process. `idle` measures that
   floor. Windows counts process CPU in 15.6 ms ticks, so a figure under
@@ -148,11 +280,23 @@ cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b]
 |------|-----------|
 | `idle` | The harness process with no pipeline: the sampler alone. The floor of the measurement, not the app's idle (S-00 needs its window). |
 | `preview-cpu` | The program preview service on the CPU renderer: one scene, a synthetic 1920×1080 display changing 60 times a second (4 distinct frames) fitted to the 1920×1080 canvas, previewed at 640×360 and 30 fps. No window: the stage's drawing, GPUI and the real capture are not included. |
+| `preview-warp` | As `preview-cpu`, drawn by the Direct3D 11 preview renderer on a WARP device (Windows' software rasterizer): the GPU path's work, on the CPU. Stands for S-01. |
 | `record-rav1e-720p30` | A recording through the CPU path: a synthetic 1280×720 source at 30 fps (8 frames of moving bars, stamped on arrival, dropped when the queue is full), the canvas and CPU converter to I420, rav1e AV1 (speed 10, VBR 2500 kb/s, low latency, 60-frame GOP), the fragmented MP4 muxer, written to a temporary folder deleted after the trial. |
+| `record-rav1e-1080p60` | The same path at 1920×1080 and 60 fps (4 distinct frames), VBR 6000 kb/s, 120-frame GOP. S-02 with the CPU encoder. |
+| `record-rav1e-1440p60` | The same at 2560×1440, VBR 9000 kb/s. S-05 with the CPU encoder. |
+| `record-rav1e-2160p60` | The same at 3840×2160, VBR 20000 kb/s. S-06 with the CPU encoder. |
+| `record-rav1e-mobile` | The Mobile canvas of the standard set alone: 1080×1920 at 60 fps, a synthetic 1920×1080 display fitted on it (centred on black), VBR 6000 kb/s. S-10. |
+| `dual-canvas-rav1e` | The PC (1920×1080) and Mobile (1080×1920) canvases recorded at once at 60 fps, each with its own converter and rav1e encoder (VBR 6000 kb/s), reading one synthetic display opened once through `CanvasCapturePort` (ADR-0276; `capture_sessions_opened` is 1). S-04, and two simultaneous recordings. |
+| `audio-engine-8-tracks` | The app's threaded audio engine mixing four simulated devices (two 48 kHz loopbacks, two 44.1 kHz microphones drifting by +60 and −40 ppm, 10 ms packets fed in real time) through a Master bus into eight tracks, each track's tap read as a recording reads it: blocks, late blocks, source underrun blocks and tap overflows. No audio device is opened. |
+| `live-rav1e-720p30-1` | Go Live through `ProgramOutputs`, `StreamingService` and `RtmpTransport`: a synthetic 1280×720 I420 source at 30 fps (no conversion), rav1e AV1 (speed 10, CBR 2500 kb/s with a 2 s buffer, 60-frame GOP), Enhanced RTMP over loopback to one in-process ingest server that counts and discards the media. `bench_live`. |
+| `multistream-rav1e-720p30-3` | The same to three loopback ingest servers: one encoder, three destinations. S-07 with the CPU encoder. `bench_live`. |
+| `record-and-live-rav1e-720p30` | `live-rav1e-720p30-1` while recording from the same encoder (ADR-0072); the recording's packets are written as they come to a file in a temporary folder, not muxed (the MP4 muxer is not a dependency of the streaming crate). S-03 with the CPU encoder. `bench_live`. |
 
-GPU and NVENC scenarios are not run by the harness. `list` prints them
-with the commands below, for the owner to run on an idle GPU; they
-print their own figures, not the harness's JSON.
+Hardware GPU and NVENC scenarios are not run by the harness. `list`
+prints them with the commands below, for the owner to run on an idle
+GPU; they print their own figures, not the harness's JSON. The
+whole-app scenarios (S-00 to S-10 with the window) and the OBS
+baseline follow the protocol above.
 
 | Run | Command |
 |-----|---------|
@@ -199,6 +343,107 @@ latency quantiles equal its largest sample (10.3 to 17.2 s), beyond
 the last histogram bucket: frames waited behind the encoder and were
 drained on stop. Whether rav1e keeps 720p30 on an idle machine is not
 measured.
+
+### Results, 2026-12-22, round 11 (CPU and WARP, busy machine)
+
+Raw files: [`benchmarks/harness-2026-12-22-round11/`](benchmarks/harness-2026-12-22-round11/)
+(three runs; its README says which binary each was built from). Same
+machine as the run above, release builds, 3 trials per scenario, 5 s
+warm-up, 20 s measured, a sample a second. No hardware GPU or hardware
+encoder was used; `preview-warp` drew on WARP.
+
+**The machine was saturated by other builds and tests during every
+run**: the mean system CPU of a trial was 64 to 100 %, and 78 to 92 %
+in `idle`. These figures show what the harness records and how the
+pipeline behaves when it cannot keep up. They are not a baseline, and
+they are not compared with OBS or any other application.
+
+Resources (process figures unless named; the process's video memory
+was 0 MiB in every scenario, WARP included):
+
+| Scenario | Process CPU, % of one core: p50 / p95 / p99 | Trial means min–max (variance) | System CPU, % of machine: trial means min–max | Working set p50, MiB | Private p50, MiB | Working set growth per trial, MiB | Busiest GPU engine of the process, %: p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| `idle` | 0.00 / 1.56 / 1.57 | 0.00–0.47 (0.07) | 77.72–91.55 | 19.21 | 9.18 | 0.03 to 0.07 | 0.00 / 0.00 |
+| `preview-cpu` | 20.34 / 26.44 / 31.25 | 20.38–21.25 (0.22) | 96.26–97.74 | 52.74 | 42.09 | -0.77 to 0.30 | 0.00 / 0.00 |
+| `preview-warp` | 62.50 / 85.86 / 92.21 | 56.63–64.53 (20.21) | 65.53–99.19 | 75.52 | 62.09 | 0.04 to 1.16 | 27.20 / 49.44 |
+| `record-rav1e-720p30` | 87.36 / 104.71 / 107.80 | 83.75–95.71 (41.63) | 69.31–98.53 | 200.02 | 191.23 | 0.92 to 4.55 | 0.00 / 0.00 |
+| `record-rav1e-1080p60` | 84.35 / 95.35 / 106.24 | 73.63–90.20 (69.82) | 88.23–99.98 | 365.59 | 356.82 | 81.79 to 84.46 | 0.00 / 0.00 |
+| `record-rav1e-1440p60` | 87.25 / 101.68 / 109.40 | 79.63–95.80 (79.18) | 79.23–99.46 | 507.25 | 498.22 | 131.32 to 137.01 | 0.00 / 0.00 |
+| `audio-engine-8-tracks` | 2054 (2051–2054) | 75 (66–85) | 12 (11–13) | 0 (0–0) | 36720 (31092–49262) |
+| `record-rav1e-mobile` | 96.96 / 104.66 / 107.83 | 89.75–96.96 (15.78) | 78.61–86.84 | 370.83 | 362.37 | -2.06 to 64.52 | 0.00 / 0.00 |
+| `dual-canvas-rav1e` | 196.86 / 206.25 / 206.38 | 183.97–198.75 (59.89) | 70.59–88.14 | 696.89 | 688.38 | 76.91 to 169.64 | 0.00 / 0.00 |
+| `audio-engine-8-tracks` | 3.13 / 9.43 / 15.62 | 3.81–5.39 (0.78) | 87.73–97.50 | 31.63 | 21.55 | 0.15 to 0.27 | 0.00 / 0.00 |
+| `live-rav1e-720p30-1` | 95.30 / 103.13 / 104.66 | 89.04–97.97 (20.13) | 83.52–98.90 | 172.79 | 163.82 | -8.43 to 22.93 | 0.00 / 0.00 |
+| `multistream-rav1e-720p30-3` | 92.19 / 101.58 / 107.87 | 84.35–93.14 (20.44) | 80.11–99.72 | 174.32 | 165.48 | -1.84 to 25.45 | 0.00 / 0.00 |
+| `record-and-live-rav1e-720p30` | 70.91 / 87.84 / 96.84 | 61.52–71.50 (32.34) | 99.02–100.00 | 172.84 | 163.89 | -0.59 to 1.84 | 0.00 / 0.00 |
+
+Media figures: the median of the trials' values, with the range over
+the trials in brackets where given. Percentiles are those of the frames
+inside the measured window: read them with the frame count beside
+them.
+
+| Recording | Frames presented | Slots skipped | Frames encoded | Converted in the window (frames a second) | Convert ms p50 / p95 / p99 | Encoder feed ms p50 / p99 | Feed-to-packet latency ms p50 / p95 / p99 (frames) | kb/s written |
+|---|---|---|---|---|---|---|---|---|
+| `record-rav1e-720p30` | 74 (67–81) | 676 (676–695) | 75 (67–84) | 45 (36–53) (2.25) | 8.64 / 10.25 / 10.51 | 19.77 / 35.13 | 6861 / 13822 / 14663 (45) | 254.4 (227.5–288.8) |
+| `record-rav1e-1080p60` | 37 (33–43) | 1467 (1458–1475) | 39 (38–44) | 15 (14–20) (0.75) | 20.88 / 22.82 / 23.04 | 59.11 / 100.53 | 13345 / 23985 / 23985 (15) | 125.0 (115.2–160.1) |
+| `record-rav1e-1440p60` | 28 (28–33) | 1473 (1458–1535) | 30 (30–34) | 6 (6–11) (0.30) | 37.26 / 48.46 / 48.46 | 103.99 / 132.20 | 30723 / 39411 / 39411 (6) | 134.4 (118.5–164.6) |
+| `record-rav1e-2160p60` | 21 (20–22) | 1408 (1376–1458) | 24 (24–25) | 1 (1–2) (0.05) | 62.35 / 73.70 / 73.70 | 145.26 / 172.94 | 68263 / 68263 / 68263 (1) | 57.1 (45.3–210.4) |
+| `record-rav1e-mobile` | 51 (50–51) | 1417 (1409–1443) | 51 (50–51) | 25 (25–28) (1.25) | 8.77 / 9.95 / 11.35 | 42.38 / 72.05 | 11494 / 22374 / 22733 (25) | 349.5 (243.9–354.1) |
+| `dual-canvas-rav1e` pc | 43 (41–51) | 1454 (1447–1467) | 46 (45–51) | 22 (22–27) (1.10) | 19.88 / 21.90 / 22.11 | 39.64 / 63.32 | 10477 / 20872 / 21586 (22) | 208.6 (156.9–213.6) |
+| `dual-canvas-rav1e` mobile | 67 (58–87) | 2515 (2254–2716) | 67 (63–87) | 23 (21–28) (1.15) | 9.02 / 9.89 / 10.27 | 45.66 / 89.20 | 13887 / 15547 / 15795 (23) | 217.9 (177.0–261.5) |
+
+| Live | Destinations live at the window's start | Canvas frames a second | Canvas interval ms p50 / p95 / p99 | Encoder feed ms p50 / p99 | Feed-to-packet latency ms p50 / p95 / p99 | Upload kb/s, each destination | Upload kb/s, all | Dropped frames per destination (whole run) | Reconnects | Recording kb/s written |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `live-rav1e-720p30-1` | 1 (1–1) | 2.10 (1.85–3.15) | 491 / 666 / 786 | 20.74 / 34.47 | 6953 / 10478 / 11525 | 215.7 (192.3–230.5) | 215.7 (192.3–230.5) | 13 (12–13) | 0 | – |
+| `multistream-rav1e-720p30-3` | 3 (3–3) | 2.00 (1.80–2.20) | 498 / 723 / 743 | 21.70 / 45.97 | 7250 / 14038 / 15407 | 202.5 (174.3–224.6), 202.5 (174.3–224.6), 202.5 (174.3–224.6) | 607.6 (522.8–673.8) | 11 (11–12), 11 (10–13), 12 (11–13) | 0, 0, 0 | – |
+| `record-and-live-rav1e-720p30` | 1 (1–1) | 1.35 (1.30–1.50) | 711 / 990 / 993 | 29.63 / 73.31 | 10759 / 17326 / 18090 | 134.1 (131.4–150.2) | 134.1 (131.4–150.2) | 13 (13–13) | 0 | 150.0 (131.2–168.8) |
+
+| Preview | Renders a second | Render ms p50 / p95 / p99 | Interval ms p50 / p95 / p99 |
+|---|---|---|---|
+| `preview-cpu` | 28.80 (27.60–29.10) | 7.62 / 15.27 / 26.60 | 33.48 / 47.66 / 70.43 |
+| `preview-warp` | 28.50 (26.75–30.00) | 10.33 / 25.82 / 35.00 | 33.46 / 47.80 / 73.38 |
+
+| Audio | Blocks | Late blocks | Source underrun blocks | Tap overflow blocks | Largest lateness, µs (whole run) |
+|---|---|---|---|---|---|
+
+What the figures show, and what they do not:
+
+- rav1e (built without its assembly) took in a median of 0.05 to 2.25
+  frames a second inside the window, on a machine with no CPU to
+  spare: every recording and Live scenario skipped most canvas slots.
+  The feed-to-packet latencies of seconds to over a minute are frames
+  waiting in the encoder at that rate, not its latency when it keeps
+  up. Whether rav1e keeps up at any of these sizes on an idle machine
+  is not measured.
+- `record-rav1e-2160p60`: one or two frames were converted inside the
+  window, so its percentiles are those of one or two frames. Two of
+  the three trials' muxers were cancelled at the plan's 60 s drain
+  timeout (`mux_exit`), so their bytes written cover a cut file.
+- The working set grew by 63 to 170 MiB inside the 20 s window at
+  1080p60, 1440p60, 2160p60 and in `dual-canvas-rav1e`, by up to 65 MiB
+  in `record-rav1e-mobile`, and by 1 to 5 MiB at 720p30. Whether this
+  growth is bounded is not determined here (S-08 is the soak for it).
+- `dual-canvas-rav1e` opened its capture once (`capture_sessions_opened`
+  1 in every trial); the source delivered 2,354 to 2,814 frames and
+  dropped 0 to 2. Each canvas's own losses are its skipped slots.
+- `preview-warp`: Windows counts WARP's drawing as a GPU engine of the
+  process (busiest engine p50 27 %), and WARP holds no dedicated video
+  memory.
+- The Live scenarios: every destination was live when the window
+  started and none reconnected; each dropped 10 to 13 frames over the
+  whole run (cause not determined). The three destinations of
+  `multistream-rav1e-720p30-3` sent the same bytes, as they publish the
+  same encoded packets. Upload was 131 to 231 kb/s per destination
+  against a 2500 kb/s target because 1.3 to 3.2 frames a second were
+  encoded.
+- `record-and-live-rav1e-720p30` used less CPU and encoded fewer frames
+  than `live-rav1e-720p30-1` with the system CPU at 99 to 100 % in all
+  its trials: the process got less of the machine; this says nothing
+  about the cost of recording.
+- `audio-engine-8-tracks`: 2,051 to 2,054 blocks in about 20.5 s, 66 to
+  85 of them late, 11 to 13 source underrun blocks and no tap overflow,
+  with the mixer at normal priority (`NoRealtimeThreads`, not MMCSS) on
+  the saturated machine.
 
 ### Quality: PSNR and SSIM
 
@@ -1461,7 +1706,8 @@ the environment.
 
 ## Open questions
 
-- Which OBS version is the reference? Pin and document before alpha.
+- Which OBS version is the reference? The owner pins it at the first
+  baseline run ([protocol](#obs-baseline-protocol-adr-0281)).
 - Where are we allowed to publish anonymous telemetry comparisons? Only
   with user opt-in; see `SECURITY.md` and `TASK.md` section 13.
 - How do we keep benchmark hardware comparable between contributors?
