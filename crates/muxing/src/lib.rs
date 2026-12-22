@@ -87,16 +87,26 @@ pub use stems::FileStemExporter;
 /// [`MuxError::Unsupported`] and the matrix's reason, before a writer is
 /// made or a byte is written.
 ///
-/// A muxer made [`with_creation_time`](Muxer::with_creation_time) stamps
-/// every file it opens with that time: `mvhd`, `tkhd` and `mdhd` in the
-/// MP4 family, the segment's `DateUTC` in Matroska and WebM. Without it
-/// the MP4 family says "unknown" (0) and Matroska has no `DateUTC`.
+/// A muxer made [`with_clock`](Muxer::with_clock) stamps every file with
+/// the time its clock gives when the file is opened, one made
+/// [`with_creation_time`](Muxer::with_creation_time) with a fixed time:
+/// `mvhd`, `tkhd` and `mdhd` in the MP4 family, the segment's `DateUTC`
+/// in Matroska and WebM. Without either the MP4 family says "unknown" (0)
+/// and Matroska has no `DateUTC` (ADR-0227).
 ///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
 pub struct Muxer {
     max_fragment_duration: Duration,
-    creation_time: Option<SystemTime>,
+    creation_time: Option<CreationTime>,
+}
+
+/// Where a [`Muxer`] takes the creation time of the files it opens.
+#[derive(Debug, Clone, Copy)]
+enum CreationTime {
+    Fixed(SystemTime),
+    /// Read when each file is opened.
+    Clock(fn() -> SystemTime),
 }
 
 impl Muxer {
@@ -118,12 +128,22 @@ impl Muxer {
         }
     }
 
-    /// The same muxer, stamping the files it opens with `time`: when the
-    /// recording started, which the caller reads from its clock.
+    /// The same muxer, stamping every file it opens with `time`.
     #[must_use]
     pub fn with_creation_time(self, time: SystemTime) -> Self {
         Self {
-            creation_time: Some(time),
+            creation_time: Some(CreationTime::Fixed(time)),
+            ..self
+        }
+    }
+
+    /// The same muxer, stamping each file with the time `clock` gives
+    /// when the file is opened: `Muxer::default().with_clock(SystemTime::now)`
+    /// for a muxer kept from one recording, or one split part, to the next.
+    #[must_use]
+    pub fn with_clock(self, clock: fn() -> SystemTime) -> Self {
+        Self {
+            creation_time: Some(CreationTime::Clock(clock)),
             ..self
         }
     }
@@ -153,6 +173,10 @@ impl MuxingPort for Muxer {
         sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
         check_tracks(container, &tracks)?;
+        let creation_time = self.creation_time.map(|stamp| match stamp {
+            CreationTime::Fixed(time) => time,
+            CreationTime::Clock(clock) => clock(),
+        });
         let classic = match container {
             Container::FMp4 => None,
             Container::Mp4 => Some(ClassicFlavor::Mp4),
@@ -164,7 +188,7 @@ impl MuxingPort for Muxer {
                     MatroskaFlavor::WebM
                 };
                 let writer = MatroskaWriter::new(sink, flavor, tracks, self.max_fragment_duration)?;
-                return Ok(match self.creation_time {
+                return Ok(match creation_time {
                     Some(time) => Box::new(writer.with_creation_time(time)),
                     None => Box::new(writer),
                 });
@@ -172,7 +196,7 @@ impl MuxingPort for Muxer {
         };
         if let Some(flavor) = classic {
             let writer = ClassicMp4Writer::new(sink, flavor, tracks, self.max_fragment_duration)?;
-            return Ok(match self.creation_time {
+            return Ok(match creation_time {
                 Some(time) => Box::new(writer.with_creation_time(time)),
                 None => Box::new(writer),
             });
@@ -181,13 +205,13 @@ impl MuxingPort for Muxer {
         // output is unchanged; anything else uses the multitrack one.
         if let [TrackConfig::Video(video)] = tracks.as_slice() {
             let writer = Fmp4Writer::new(sink, video.clone(), self.max_fragment_duration)?;
-            return Ok(match self.creation_time {
+            return Ok(match creation_time {
                 Some(time) => Box::new(writer.with_creation_time(time)),
                 None => Box::new(writer),
             });
         }
         let writer = Fmp4MultitrackWriter::new(sink, tracks, self.max_fragment_duration)?;
-        Ok(match self.creation_time {
+        Ok(match creation_time {
             Some(time) => Box::new(writer.with_creation_time(time)),
             None => Box::new(writer),
         })
@@ -597,6 +621,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_clock_is_read_when_each_file_is_opened() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::UNIX_EPOCH;
+
+        static HOURS: AtomicU64 = AtomicU64::new(499_428);
+        fn clock() -> SystemTime {
+            UNIX_EPOCH + Duration::from_hours(HOURS.fetch_add(1, Ordering::SeqCst))
+        }
+        // One muxer, kept from one file to the next as a split recording
+        // keeps it.
+        let muxer = Muxer::default().with_clock(clock);
+        let mut created = Vec::new();
+        for _ in 0..2 {
+            let sink = Rewritable::default();
+            let mut writer = muxer
+                .open(
+                    Container::Mkv,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(sink.clone()),
+                )
+                .unwrap();
+            writer.write_packet(0, &packet(0, true)).unwrap();
+            writer.finish().unwrap();
+            drop(writer);
+            created.push(scan_matroska(&sink.0.lock().unwrap()).unwrap().created);
+        }
+        assert_eq!(
+            created,
+            [
+                Some(UNIX_EPOCH + Duration::from_hours(499_428)),
+                Some(UNIX_EPOCH + Duration::from_hours(499_429)),
+            ]
+        );
     }
 
     #[test]
