@@ -213,7 +213,7 @@ frame time or a cost: S-09 above measures those, and has not run.
 | rav1e AV1 + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders rav1e_av1_with_media_foundation_aac` |
 | Media Foundation software H.264 (two B-frames) + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders media_foundation_h264` (it found the B-frame audio splice fixed in ADR-0213) |
 | Synthetic H.264 and AAC packets over loopback RTMP | Windows 11 | verified in tests | `cargo test -p openrecord-streaming --test instant_delay_go_live --test delayed_multistream` |
-| rav1e AV1 (software), no audio | Linux, macOS | untested | the first test above builds there and was not run |
+| rav1e AV1 (software), no audio | Linux, macOS | untested | the first test above is not gated to Windows, but was neither built nor run on Linux or macOS |
 | NVENC H.264, HEVC and AV1 (NVIDIA) | Windows | untested | GPU tests here use WARP only |
 | Media Foundation hardware MFTs: AMD, Intel Quick Sync, NVIDIA | Windows | untested | no hardware MFT is opened in tests |
 | Media Foundation software HEVC | Windows | untested | needs the HEVC Video Extensions |
