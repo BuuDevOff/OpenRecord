@@ -53,6 +53,7 @@
 //! appending and reading allocate nothing.
 
 pub mod hand_off;
+pub mod hook;
 mod memory;
 mod record;
 

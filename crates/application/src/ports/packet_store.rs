@@ -63,3 +63,19 @@ pub trait PacketMedium: Send + Sync + fmt::Debug {
     /// [`MediumError::Failed`] when the medium fails.
     fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError>;
 }
+
+/// Where the packet store's medium comes from when the store wakes up
+/// (TASK.md 17.2c): memory for the RAM-only mode, the ring file of
+/// `openrecord-storage` for the SSD-first and hybrid modes. A source is
+/// asked once per activation, never while the store is dormant, so a
+/// dormant store holds no memory and no file.
+pub trait PacketMediumSource: Send + Sync + fmt::Debug {
+    /// A new, empty medium for one activation of the store. Dropping it
+    /// gives back its memory or deletes its file.
+    ///
+    /// # Errors
+    ///
+    /// [`MediumError::Failed`] when no medium can be made (no space, no
+    /// folder, a failed allocation of the file).
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError>;
+}
