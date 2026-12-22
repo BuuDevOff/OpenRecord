@@ -17,7 +17,10 @@
 //!
 //! When a chain meets a new source, the copy of the same chain that has
 //! gone unused longest gives its buffer to the new copy, if nothing else
-//! (a renderer still drawing it) holds that buffer and its size fits.
+//! (a renderer still drawing it) holds that buffer and the source it was
+//! made from is not among the call's sources (a still image the other
+//! scene of a transition, or a later layer, still shows). The buffer is
+//! written only if its size fits.
 
 use std::fmt;
 use std::sync::Arc;
@@ -124,7 +127,14 @@ impl FilterCache {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| entry.used != call && entry.chain == chain)
+            .filter(|(_, entry)| {
+                entry.used != call
+                    && entry.chain == chain
+                    && free(&entry.output)
+                    && !originals
+                        .iter()
+                        .any(|frame| same_buffer(frame, &entry.source))
+            })
             .min_by_key(|(_, entry)| entry.used)
             .map(|(index, _)| index)
             .and_then(|index| match self.entries.swap_remove(index).output {
@@ -170,6 +180,14 @@ fn same_buffer(a: &VideoFrame, b: &VideoFrame) -> bool {
                 && Arc::ptr_eq(data, other_data)
         }
         _ => false,
+    }
+}
+
+/// Whether nothing but the cache holds the pixels of `frame`.
+fn free(frame: &VideoFrame) -> bool {
+    match frame {
+        VideoFrame::Cpu { data, .. } => Arc::strong_count(data) == 1,
+        VideoFrame::Gpu { .. } => false,
     }
 }
 
@@ -362,6 +380,56 @@ mod tests {
         let (_, by_hand) = filter_scene(&scene(), &chain, &[next]).unwrap();
         assert_eq!(data(&third), data(&by_hand[1]));
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn a_still_source_stays_kept_beside_another_source_on_the_same_chain() {
+        let mut cache = FilterCache::default();
+        let chain = vec![warm()];
+        let still = camera(1);
+        // Two layers with the same chain: a live source first, a still one
+        // after it. Each call has a new live frame.
+        let two = Scene {
+            background: [0, 0, 0],
+            layers: vec![
+                Layer::new(0, Rect::new(0.0, 0.0, 21.0, 13.0)),
+                Layer::new(1, Rect::new(0.0, 0.0, 21.0, 13.0)),
+            ],
+        };
+        let chains = vec![chain.clone(), chain.clone()];
+        let mut kept = None;
+        for salt in 10..16 {
+            let sources = vec![camera(salt), still.clone()];
+            let (_, all) = cache.filter_scene(&two, &chains, &sources).unwrap();
+            let (_, by_hand) = filter_scene(&two, &chains, &sources).unwrap();
+            assert_eq!(data(&all[2]), data(&by_hand[2]));
+            assert_eq!(data(&all[3]), data(&by_hand[3]));
+            let copy = data(&all[3]);
+            if let Some(kept) = &kept {
+                assert!(
+                    Arc::ptr_eq(kept, &copy),
+                    "the still copy was filtered again"
+                );
+            }
+            kept = Some(copy);
+        }
+
+        // A transition between two scenes of still sources with the same
+        // chain, both scenes' sources in one slice: both stay kept.
+        let mut cache = FilterCache::default();
+        let both = vec![camera(1), camera(2)];
+        let from = scene();
+        let mut to = scene();
+        to.layers[0].source = 1;
+        let chains = vec![chain];
+        let (_, first) = cache.filter_scene(&from, &chains, &both).unwrap();
+        let (_, second) = cache.filter_scene(&to, &chains, &first).unwrap();
+        for _ in 0..4 {
+            let (_, again) = cache.filter_scene(&from, &chains, &both).unwrap();
+            assert!(Arc::ptr_eq(&data(&again[2]), &data(&first[2])));
+            let (_, again) = cache.filter_scene(&to, &chains, &again).unwrap();
+            assert!(Arc::ptr_eq(&data(&again[3]), &data(&second[3])));
+        }
     }
 
     #[test]
