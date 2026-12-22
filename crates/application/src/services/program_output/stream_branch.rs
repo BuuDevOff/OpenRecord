@@ -32,8 +32,13 @@ const AUDIO: TrackIndex = 1;
 pub(super) struct StreamBranch {
     sink: StreamSink,
     guard: TimestampGuard,
-    /// A video packet was left out: ask for a keyframe until one passes.
+    /// A video packet was left out and no keyframe passed since.
     resync: bool,
+    /// A keyframe is to be asked of the encoder, once per resync: asked
+    /// on every packet, an encoder that answers a few frames late would
+    /// make several keyframes in a row, which the recording sharing it
+    /// would pay for.
+    ask: bool,
 }
 
 impl StreamBranch {
@@ -46,6 +51,7 @@ impl StreamBranch {
                 sink,
                 guard,
                 resync: false,
+                ask: false,
             },
             handle,
         )
@@ -55,6 +61,7 @@ impl StreamBranch {
     /// through; whether it did.
     pub(super) fn offer_video(&mut self, packet: &EncodedPacket) -> bool {
         if !self.guard.check(VIDEO, packet).writes() {
+            self.ask |= !self.resync;
             self.resync = true;
             return false;
         }
@@ -83,10 +90,10 @@ impl StreamBranch {
 
     /// Whether the encoder should make its next frame a keyframe: a
     /// destination went live or cleared its queue, or a video packet was
-    /// left out. Reading clears the destinations' request.
-    pub(super) fn wants_keyframe(&self) -> bool {
+    /// just left out. Reading clears both requests.
+    pub(super) fn wants_keyframe(&mut self) -> bool {
         // Both are read: the sink's flag clears on reading.
-        self.sink.wants_keyframe() | self.resync
+        self.sink.wants_keyframe() | std::mem::take(&mut self.ask)
     }
 
     /// The stream left the fan-out: publish the guard's final report and

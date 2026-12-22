@@ -129,6 +129,14 @@ fn a_repeated_time_is_left_out_of_the_stream_until_a_keyframe_it_asks_for() {
         times.windows(2).all(|pair| pair[1] > pair[0]),
         "the channel saw its times move forward: {times:?}"
     );
+    assert_eq!(
+        received[5..]
+            .iter()
+            .filter(|&&(_, keyframe)| keyframe)
+            .count(),
+        1,
+        "one keyframe asked for the resync: {received:?}"
+    );
     assert_eq!(health.frames_lost, 0);
 
     let report = rig.outputs.stop_stream().expect("the stream stops");
