@@ -167,6 +167,11 @@ works around a protection:
   the behaviour of each platform in section 3 is taken from the platform's
   documentation, and the tests use fake capture ports. No window of the app
   was opened.
+  Since 2026-12-22 one protection is captured for real on Windows:
+  `crates/capture/tests/protected_surface.rs` shows a swap chain created
+  with `DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY` in a window of the test's own,
+  and its frames are black without any loss reported. A window with a
+  display affinity and DRM video are still not captured by any test.
 - macOS and Linux capture backends do not exist yet; their part is the
   rule they must follow.
 - `frames_lost_so_far` is not read by the UI or the gauge yet.
