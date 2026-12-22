@@ -14,6 +14,10 @@
 //! - Per-application audio is a process loopback, activated with
 //!   `ActivateAudioInterfaceAsync` ([`WasapiBackend::open_application`]),
 //!   offered only on a Windows build that documents it (ADR-0201).
+//! - Render (playback) streams work the other way on their own device
+//!   thread: an event-driven shared-mode render client in the engine's
+//!   float format, converted by the audio engine to the mix format, fed
+//!   by the engine's source (ADR-0199).
 //! - The device thread joins MMCSS "Pro Audio" through
 //!   [`RealtimeThreads`](openrecord_application::ports::audio::RealtimeThreads)
 //!   and maps WASAPI's QPC capture times to the media clock.
@@ -40,6 +44,7 @@ mod mmcss;
 mod notify;
 mod os_build;
 mod process_loopback;
+mod render;
 mod sessions;
 mod stream;
 
@@ -48,8 +53,8 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, BufferSize, EndpointDetails, PendingAudioStream,
-    RealtimeThreads, StreamMode,
+    AudioEndpointId, AudioEndpointInfo, BufferSize, EndpointDetails, PendingAudioRender,
+    PendingAudioStream, RealtimeThreads, RenderFormat, StreamMode,
 };
 use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
@@ -204,6 +209,18 @@ impl AudioDeviceBackend for WasapiBackend {
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         self.open_with_period(capture, StreamMode::Capture, None)
+    }
+
+    /// An event-driven shared-mode render client that takes `format` as
+    /// interleaved float and lets the audio engine convert it to the
+    /// endpoint's mix format (ADR-0199).
+    fn open_render(
+        &self,
+        render: &AudioEndpointId,
+        format: RenderFormat,
+    ) -> Result<Box<dyn PendingAudioRender>, AudioDeviceError> {
+        let pending = render::open(render.clone(), format, Arc::clone(&self.realtime))?;
+        Ok(Box::new(pending))
     }
 
     fn subscribe(

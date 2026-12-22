@@ -180,9 +180,100 @@ pub fn convert_to_f32(encoding: SampleEncoding, bytes: &[u8], out: &mut [f32]) -
     count
 }
 
+/// The usual speaker mask for `channels` channels: mono is front
+/// centre, stereo front left and right, six channels 5.1 and eight 7.1
+/// (the `KSAUDIO_SPEAKER_*` masks); 0 (no positions) otherwise.
+#[must_use]
+pub const fn default_channel_mask(channels: u16) -> u32 {
+    match channels {
+        1 => 0x4,
+        2 => 0x3,
+        6 => 0x3F,
+        8 => 0x63F,
+        _ => 0,
+    }
+}
+
+/// The bytes of a `WAVEFORMATEXTENSIBLE` for interleaved 32-bit float
+/// at `sample_rate` with `channels` channels at the positions of
+/// `channel_mask` ([`default_channel_mask`] when 0): what a render
+/// stream asks WASAPI for (ADR-0199).
+#[must_use]
+pub fn float_extensible(sample_rate: u32, channels: u16, channel_mask: u32) -> Vec<u8> {
+    let block_align = channels.saturating_mul(4);
+    let mask = if channel_mask == 0 {
+        default_channel_mask(channels)
+    } else {
+        channel_mask
+    };
+    let mut bytes = Vec::with_capacity(WAVEFORMATEX_SIZE + EXTENSIBLE_EXTRA);
+    bytes.extend_from_slice(&WAVE_FORMAT_EXTENSIBLE.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(
+        &sample_rate
+            .saturating_mul(u32::from(block_align))
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&32_u16.to_le_bytes());
+    #[allow(clippy::cast_possible_truncation)]
+    bytes.extend_from_slice(&(EXTENSIBLE_EXTRA as u16).to_le_bytes());
+    bytes.extend_from_slice(&32_u16.to_le_bytes());
+    bytes.extend_from_slice(&mask.to_le_bytes());
+    bytes.extend_from_slice(&SUBTYPE_IEEE_FLOAT);
+    bytes
+}
+
+/// Write `samples` as little-endian 32-bit floats into `out`. Real
+/// time: no allocation. Returns the samples written (bounded by both
+/// buffers).
+pub fn write_f32_le(samples: &[f32], out: &mut [u8]) -> usize {
+    let (chunks, _) = out.as_chunks_mut::<4>();
+    let count = samples.len().min(chunks.len());
+    for (raw, sample) in chunks.iter_mut().zip(&samples[..count]) {
+        *raw = sample.to_le_bytes();
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_render_format_reads_back_as_the_float_format_asked_for() {
+        let bytes = float_extensible(48_000, 2, 0);
+        assert_eq!(bytes.len(), WAVEFORMATEX_SIZE + EXTENSIBLE_EXTRA);
+        let wave = parse_wave_format(&bytes).unwrap();
+        assert_eq!(wave.sample_rate, 48_000);
+        assert_eq!(wave.channels, 2);
+        assert_eq!(wave.channel_mask, 0x3);
+        assert_eq!(wave.encoding, SampleEncoding::Float32);
+        assert_eq!(wave.block_align, 8);
+        let surround = parse_wave_format(&float_extensible(44_100, 6, 0)).unwrap();
+        assert_eq!(surround.channel_mask, 0x3F);
+        assert_eq!(surround.block_align, 24);
+        let custom = parse_wave_format(&float_extensible(48_000, 2, 0x600)).unwrap();
+        assert_eq!(custom.channel_mask, 0x600);
+        assert_eq!(default_channel_mask(1), 0x4);
+        assert_eq!(default_channel_mask(8), 0x63F);
+        assert_eq!(default_channel_mask(3), 0);
+    }
+
+    #[test]
+    fn floats_are_written_little_endian_and_read_back_unchanged() {
+        let samples = [0.5_f32, -1.0, 0.25, 1.0e-7];
+        let mut bytes = [0_u8; 16];
+        assert_eq!(write_f32_le(&samples, &mut bytes), 4);
+        let mut back = [0.0_f32; 4];
+        convert_to_f32(SampleEncoding::Float32, &bytes, &mut back);
+        assert_eq!(back, samples);
+        // Bounded by the shorter buffer.
+        let mut short = [0_u8; 9];
+        assert_eq!(write_f32_le(&samples, &mut short), 2);
+        assert_eq!(short[8], 0);
+    }
 
     fn wave_format_ex(tag: u16, channels: u16, rate: u32, bits: u16, extra: u16) -> Vec<u8> {
         let block = channels * bits / 8;
