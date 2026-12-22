@@ -7,8 +7,8 @@
 //! - Each recording container (ADR-0123) is written on the program and
 //!   read back; a container that does not take the program's codec is
 //!   refused by name before any file or pipeline opens.
-//! - A recording whose pipeline ends under it stops on its own and says
-//!   why (TASK.md 7.7).
+//! - A recording whose file can no longer be written, or whose pipeline
+//!   ends under it, stops on its own and says why (TASK.md 7.7).
 //! - The replay buffer rides on the program and is saved (TASK.md 8.3).
 
 use std::path::{Path, PathBuf};
@@ -26,9 +26,14 @@ use openrecord_application::ports::capture::{
     VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ports::compositor::CanvasFormat;
+use openrecord_application::ports::encoding::EncodedPacket;
 use openrecord_application::ports::encoding::{
     BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
+};
+use openrecord_application::ports::muxing::{
+    Checkpoint, Container, ContainerWriter, DataSync, MuxError, MuxSink, MuxSummary, MuxingPort,
+    TrackConfig, TrackIndex,
 };
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, Recorder, RecorderStatus, RecordingContainer, RecordingLauncher,
@@ -399,11 +404,13 @@ struct Rig {
 }
 
 fn rig(program: TestProgram) -> Rig {
+    rig_with(program, Arc::new(Muxer::default()))
+}
+
+/// [`rig`] whose recordings are written through `muxing`.
+fn rig_with(program: TestProgram, muxing: Arc<dyn MuxingPort>) -> Rig {
     let program = Arc::new(program);
-    let outputs = Arc::new(ProgramOutputs::new(
-        Arc::clone(&program) as _,
-        Arc::new(Muxer::default()),
-    ));
+    let outputs = Arc::new(ProgramOutputs::new(Arc::clone(&program) as _, muxing));
     let own = Arc::new(Own::default());
     let recorder = ProgramRecorder::new(
         Arc::clone(&program),
@@ -448,8 +455,71 @@ fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
     }
 }
 
-/// The recordings folder of the replay test, in Matroska.
-struct Folder(PathBuf);
+/// The muxer of the app, whose files stop taking packets after `fail_at`
+/// of them, as on a full disk.
+#[derive(Debug)]
+struct FillingMuxer {
+    fail_at: usize,
+}
+
+/// A writer of [`FillingMuxer`].
+#[derive(Debug)]
+struct FillingWriter {
+    inner: Box<dyn ContainerWriter>,
+    written: usize,
+    fail_at: usize,
+}
+
+impl ContainerWriter for FillingWriter {
+    fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
+        if self.written >= self.fail_at {
+            return Err(MuxError::Io(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "no space left on the device",
+            )));
+        }
+        self.written += 1;
+        self.inner.write_packet(track, packet)
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        self.inner.finish()
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        self.inner.checkpoint()
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        self.inner.sync()
+    }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        self.inner.sync_handle()
+    }
+}
+
+impl MuxingPort for FillingMuxer {
+    fn supported_containers(&self) -> Vec<Container> {
+        Muxer::default().supported_containers()
+    }
+
+    fn open(
+        &self,
+        container: Container,
+        tracks: Vec<TrackConfig>,
+        sink: MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        Ok(Box::new(FillingWriter {
+            inner: Muxer::default().open(container, tracks, sink)?,
+            written: 0,
+            fail_at: self.fail_at,
+        }))
+    }
+}
+
+/// The recordings folder of the replay test, in its container.
+struct Folder(PathBuf, RecordingContainer);
 impl openrecord_application::ports::recorder::RecordingFolder for Folder {
     fn directory(&self) -> Result<PathBuf, String> {
         Ok(self.0.clone())
@@ -465,7 +535,7 @@ impl openrecord_application::ports::recorder::RecordingFolder for Folder {
         }
     }
     fn recording_container(&self) -> RecordingContainer {
-        RecordingContainer::Matroska
+        self.1
     }
 }
 
@@ -620,44 +690,83 @@ fn a_recording_whose_program_ends_stops_on_its_own_and_says_why() {
 }
 
 #[test]
-fn the_replay_rides_on_a_recording_and_is_saved_after_it() {
+fn a_recording_whose_file_cannot_be_written_stops_on_its_own_and_says_why() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let rig = rig(TestProgram::new(&clock));
-    rig.outputs.set_replay(Some(replay_buffer()));
-    let scratch = Scratch::new("replay");
-    let run = rig
-        .recorder
-        .launch_in(&scratch.0.join("clip.mkv"), RecordingContainer::Matroska)
-        .expect("the recording starts");
-    std::thread::sleep(Duration::from_millis(1_500));
-    let file = run.stop().expect("the recording stops");
-    assert!(file.complete);
+    let rig = rig_with(
+        TestProgram::new(&clock),
+        Arc::new(FillingMuxer { fail_at: 10 }),
+    );
+    let scratch = Scratch::new("full");
+    let folder = folder_service(
+        Arc::new(InMemoryPreferencesStore::default()),
+        Some(scratch.0.join("Open Record")),
+        None,
+    );
+    let recorder = RecorderService::new(Arc::new(rig.recorder), folder);
+    let path = recorder.start().expect("the recording starts");
+    let stopped = wait_until(Duration::from_secs(30), || {
+        matches!(recorder.status(), RecorderStatus::Ready { .. })
+    });
+    let status = recorder.status();
+    assert!(stopped, "still {status:?}");
+    let RecorderStatus::Ready { last, problem, .. } = status else {
+        unreachable!()
+    };
+    assert_eq!(problem.as_deref(), Some(RecordingEnd::Write.sentence()));
+    let last = last.expect("the last recording");
+    assert_eq!(last.path, path);
+    assert!(!last.complete, "{last:?}");
+    assert!(path.is_file(), "the file was kept");
+    assert!(!rig.outputs.is_recording());
+}
 
-    let saver = ReplaySaver::new(
-        Arc::clone(&rig.outputs),
-        Arc::new(Folder(scratch.0.clone())),
-        Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
-            available: 1 << 40,
-            total: 1 << 41,
-        }))),
-        Arc::new(Muxer::default()),
-    );
-    // The buffer keeps what it holds once the outputs stopped.
-    let written = saver.save().expect("the replay is saved");
-    assert_eq!(
-        written.path.file_name().unwrap(),
-        "Replay 2026-12-22 09-00-00.mkv"
-    );
-    let data = std::fs::read(&written.path).unwrap();
-    assert_eq!(written.bytes, data.len() as u64);
-    let frames = frames_read_back(&data, RecordingContainer::Matroska);
-    assert!(
-        frames > 0 && frames <= file.frames,
-        "{frames} of {}",
-        file.frames
-    );
-    println!(
-        "replay: {frames} frames of {}, {} bytes, {:?}",
-        file.frames, written.bytes, written.duration
-    );
+#[test]
+fn the_replay_rides_on_a_recording_and_is_saved_after_it() {
+    for container in [
+        RecordingContainer::FragmentedMp4,
+        RecordingContainer::Matroska,
+    ] {
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let rig = rig(TestProgram::new(&clock));
+        rig.outputs.set_replay(Some(replay_buffer()));
+        let scratch = Scratch::new(&format!("replay-{}", container.extension()));
+        let run = rig
+            .recorder
+            .launch_in(
+                &scratch.0.join(format!("clip.{}", container.extension())),
+                container,
+            )
+            .expect("the recording starts");
+        std::thread::sleep(Duration::from_millis(1_500));
+        let file = run.stop().expect("the recording stops");
+        assert!(file.complete);
+
+        let saver = ReplaySaver::new(
+            Arc::clone(&rig.outputs),
+            Arc::new(Folder(scratch.0.clone(), container)),
+            Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+                available: 1 << 40,
+                total: 1 << 41,
+            }))),
+            Arc::new(Muxer::default()),
+        );
+        // The buffer keeps what it holds once the outputs stopped.
+        let written = saver.save().expect("the replay is saved");
+        assert_eq!(
+            written.path.file_name().unwrap().to_string_lossy(),
+            format!("Replay 2026-12-22 09-00-00.{}", container.extension())
+        );
+        let data = std::fs::read(&written.path).unwrap();
+        assert_eq!(written.bytes, data.len() as u64);
+        let frames = frames_read_back(&data, container);
+        assert!(
+            frames > 0 && frames <= file.frames,
+            "{container}: {frames} of {}",
+            file.frames
+        );
+        println!(
+            "replay in {container}: {frames} frames of {}, {} bytes, {:?}",
+            file.frames, written.bytes, written.duration
+        );
+    }
 }
