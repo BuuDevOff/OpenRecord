@@ -123,6 +123,7 @@ supersede an earlier one; we never edit history.
 | [0159](0159-settings-archive-export-import-and-reset.md) | Settings archive: export, import and reset | proposed |
 | [0161](0161-interface-scale-and-motion-in-the-display-settings.md) | Interface scale and motion in the display settings | proposed |
 | [0162](0162-transport-bar-resource-and-output-indicators.md) | Transport bar resource and output indicators | proposed |
+| [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
 
 ## Writing a new ADR
 
