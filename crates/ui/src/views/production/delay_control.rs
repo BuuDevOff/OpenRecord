@@ -18,6 +18,9 @@
 //! user: the controller refuses it, and the menu opens on the question,
 //! Keep first.
 //!
+//! Return to live and Emergency protection name, in the menu and to
+//! screen readers, the keys their shortcuts are bound to now (ADR-0248).
+//!
 //! The control is drawn only when the composition root gives the
 //! interface an Instant Delay ([`UiServices::instant_delay`]); without
 //! one the bar is as before and the shortcuts do nothing.
@@ -42,8 +45,9 @@ use openrecord_domain::stream::delay::{DelayPreset, DelayUnit, StreamDelay};
 
 use super::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive,
+    DelayReturnToLive, Shortcut, DELAY_EMERGENCY, DELAY_RETURN,
 };
+use super::hotkeys::shown_shortcut;
 use super::transport::reachable;
 use crate::components::{
     button, icon, menu_caption, menu_item, menu_panel, menu_section, menu_separator, tooltip,
@@ -295,6 +299,16 @@ enum Entry {
     Keep,
     /// Lower it, in the question.
     Lower,
+}
+
+/// The shortcut that does what `entry` does, for the entries that have
+/// one.
+fn entry_shortcut(entry: Entry) -> Option<Shortcut> {
+    match entry {
+        Entry::ReturnToLive => Some(DELAY_RETURN),
+        Entry::Emergency => Some(DELAY_EMERGENCY),
+        Entry::Preset(_) | Entry::UserPreset(_) | Entry::Keep | Entry::Lower => None,
+    }
 }
 
 /// The quick control: see the module documentation.
@@ -634,9 +648,11 @@ impl QuickDelay {
                 }
                 section = heading;
             }
+            // The keys bound now, not the defaults.
+            let keys = entry_shortcut(entry).map(|shortcut| shown_shortcut(cx, shortcut));
             let look = MenuItemLook {
                 label: self.entry_label(entry, language).into(),
-                shortcut: None,
+                shortcut: keys.as_ref().map(|keys| keys.label.clone()),
                 disabled: None,
                 highlighted: self.highlighted == index,
             };
@@ -657,6 +673,9 @@ impl QuickDelay {
                 }
                 _ => None,
             };
+            if let Some(keys) = keys {
+                item = item.aria_keyshortcuts(keys.aria);
+            }
             if let Some(chosen) = chosen {
                 item = item.role(Role::MenuItemRadio).aria_toggled(if chosen {
                     Toggled::True

@@ -674,3 +674,46 @@ fn the_menu_fits_above_the_bar_of_the_smallest_window() {
     assert!(f32::from(menu.bottom()) <= 540.0, "{menu:?}");
     assert!(f32::from(menu.size.height) <= MENU_MAX_HEIGHT, "{menu:?}");
 }
+
+#[test]
+fn return_to_live_and_emergency_name_the_keys_bound_now() {
+    use crate::views::a11y_audit::tree;
+    use crate::views::production::actions::{DELAY_EMERGENCY, DELAY_RETURN};
+    use crate::views::production::hotkeys::set_shortcuts;
+    use openrecord_application::ports::preferences::HotkeyOverrides;
+
+    /// The keys each menu entry names to screen readers.
+    fn named(cx: &mut VisualTestContext) -> Vec<String> {
+        tree(cx)
+            .nodes
+            .into_iter()
+            .filter(|node| node.role == "MenuItem")
+            .filter_map(|node| node.shortcut)
+            .collect()
+    }
+
+    let delay = FakeDelay::new(
+        readout(OutputState::Delayed, ProtectionState::Active),
+        false,
+    );
+    let Opened { mut cx, view } = open(Some(&delay), 1440.0);
+    cx.simulate_accessibility_activation();
+    let quick = control(&view, &mut cx);
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    frames(&mut cx, 3);
+    assert_eq!(named(&mut cx), [DELAY_RETURN.aria, DELAY_EMERGENCY.aria]);
+
+    let mut overrides = HotkeyOverrides::new();
+    assert!(overrides.set(DelayReturnToLive::name_for_type(), "ctrl-alt-l"));
+    assert!(overrides.set(DelayEmergency::name_for_type(), "ctrl-alt-e"));
+    cx.update(|_, cx| set_shortcuts(cx, &overrides));
+    frames(&mut cx, 3);
+    assert_eq!(named(&mut cx), ["Control+Alt+L", "Control+Alt+E"]);
+    let labels = cx.update(|_, cx| {
+        [DELAY_RETURN, DELAY_EMERGENCY].map(|shortcut| shown_shortcut(cx, shortcut).label)
+    });
+    assert_eq!(
+        labels.map(|label| label.to_string()),
+        ["Ctrl+Alt+L", "Ctrl+Alt+E"]
+    );
+}
