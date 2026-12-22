@@ -12,18 +12,22 @@ use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile};
 use openrecord_domain::stream::Protocol;
 
 use super::super::delay::InstantDelay;
-use super::super::LiveService;
+use super::super::relay::UploadService;
+use super::super::{LiveService, NOT_IN_STREAM};
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
-use crate::ports::destinations::Secret;
+use crate::ports::destinations::{CredentialStore, Secret};
 use crate::ports::encoding::VideoCodec;
+use crate::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError};
 use crate::ports::muxing::MuxingPort;
 use crate::ports::packet_store::{DelaySizing, DelayStorage, MediumError, PacketMedium};
 use crate::ports::preferences::{DelayPreferences, PreferencesStore};
 use crate::ports::streaming::{LinkStatus, StreamFailure, StreamStatusPort};
-use crate::services::destinations::{DestinationDraft, DestinationService, StreamProfiles};
+use crate::services::destinations::{
+    DestinationDraft, DestinationService, StreamKeyChange, StreamProfiles,
+};
 use crate::services::multi_canvas::{CanvasPipelines, CanvasStatuses, CanvasStreams};
 use crate::services::packet_store::MemoryMedium;
 use crate::services::program_output::fakes::{
@@ -41,6 +45,7 @@ struct Rig {
     transport: Arc<LaneTransport>,
     statuses: CanvasStatuses,
     streams: Arc<CanvasStreams>,
+    upload: Arc<UploadService>,
     preferences: Arc<InMemoryPreferencesStore>,
     live: LiveService,
 }
@@ -82,9 +87,10 @@ fn rig_over(transport: LaneTransport) -> Rig {
             Some(launcher)
         }),
     ));
+    let credentials: Arc<dyn CredentialStore> = Arc::new(InMemoryCredentialStore::default());
     let destinations = Arc::new(DestinationService::new(
         Arc::new(InMemoryDestinationRepository::default()),
-        Arc::new(InMemoryCredentialStore::default()),
+        Arc::clone(&credentials),
     ));
     let transport = Arc::new(transport);
     let primary_streaming: Arc<StreamingService> = Arc::new(streaming(Arc::clone(&transport)));
@@ -102,7 +108,13 @@ fn rig_over(transport: LaneTransport) -> Rig {
         Arc::new(openrecord_media_core::SystemMediaClock::new()),
     ));
     outputs.set_store_hook(Some(delay.hook()));
+    let upload = Arc::new(UploadService::new(
+        Arc::new(InMemoryUploadSettings::default()) as Arc<dyn UploadSettingsStore>,
+        credentials,
+        Arc::clone(&destinations),
+    ));
     let live = LiveService::new(outputs, primary_streaming, Arc::clone(&destinations))
+        .with_upload(Arc::clone(&upload))
         .with_delay(delay)
         .with_canvases(Arc::clone(&streams));
     Rig {
@@ -112,6 +124,7 @@ fn rig_over(transport: LaneTransport) -> Rig {
         transport,
         statuses,
         streams,
+        upload,
         preferences,
         live,
     }
@@ -314,5 +327,121 @@ fn the_statuses_are_those_of_the_running_stream_alone() {
     assert_eq!(rig.live.start(), Ok(1));
     assert_eq!(listed(&rig), [vertical]);
     wait_live(&rig, &[vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_relayed_stream_shows_none_of_the_canvases_before_it() {
+    let rig = rig();
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    assert_eq!(rig.live.start(), Ok(1));
+    wait_live(&rig, &[vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+    rig.upload
+        .set_relay(
+            "rtmp://127.0.0.1/relay",
+            true,
+            StreamKeyChange::Replace(Secret::new("relay-key")),
+        )
+        .unwrap();
+    assert_eq!(rig.live.start(), Ok(1));
+    assert_eq!(listed(&rig), [RELAY_DESTINATION]);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+fn enable_mobile(rig: &Rig, on: bool) {
+    let mut set = CanvasSet::standard();
+    set.set_enabled(mobile(), on).unwrap();
+    rig.preferences.save_canvas_set(Some(&set)).unwrap();
+}
+
+fn not_in_stream() -> Result<(), LiveError> {
+    Err(LiveError::Failed(NOT_IN_STREAM.into()))
+}
+
+#[test]
+fn a_channel_whose_canvas_is_off_is_never_retried_onto_the_program() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    enable_mobile(&rig, false);
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc]);
+    let failed = Some(LinkStatus::Failed {
+        reason: StreamFailure::NotConfigured,
+    });
+    assert_eq!(status_of(&rig, vertical), failed);
+    assert_eq!(rig.live.retry(vertical), Ok(()));
+    assert_eq!(status_of(&rig, vertical), failed, "refused again");
+    assert_eq!(rig.live.start_destination(vertical), Ok(()));
+    assert_eq!(status_of(&rig, vertical), failed);
+
+    // Turned on since: it streams from the next start, not the program.
+    enable_mobile(&rig, true);
+    assert_eq!(rig.live.retry(vertical), not_in_stream());
+    assert_eq!(rig.transport.connects(vertical.get()), 0);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+/// A Twitch channel on the Mobile canvas, without its key.
+fn add_keyless(rig: &Rig) -> (DestinationId, DestinationDraft) {
+    let draft = DestinationDraft {
+        platform: PlatformId::new("twitch"),
+        channel: "test_channel".into(),
+        protocol: Protocol::Rtmp,
+        ingest_url: None,
+        enabled: true,
+    };
+    let id = rig.destinations.add(&draft, None).unwrap();
+    let profile = DestinationProfile {
+        canvas: CanvasChoice::Canvas(mobile()),
+        ..DestinationProfile::default()
+    };
+    rig.destinations
+        .set_profile(id, &profile, &CanvasSet::standard())
+        .unwrap();
+    (id, draft)
+}
+
+#[test]
+fn a_channel_given_its_key_while_live_gets_the_picture_of_its_canvas() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    let (keyless, draft) = add_keyless(&rig);
+    assert_eq!(rig.live.start(), Ok(3));
+    wait_live(&rig, &[pc, vertical]);
+    assert_eq!(rig.streams.canvas_of(keyless), Some(mobile()));
+    assert_eq!(rig.transport.connects(keyless.get()), 0);
+    let key = StreamKeyChange::Replace(Secret::new("test-key"));
+    rig.destinations.update(keyless, &draft, key).unwrap();
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    wait_live(&rig, &[keyless]);
+    let second = second(&rig);
+    assert_eq!(second.capture.feed(3), 3);
+    assert_eq!(rig.primary.capture.feed(5), 5);
+    wait_until("the Mobile frames on both", || {
+        rig.transport.received(keyless.get()).len() == 3
+            && rig.transport.received(vertical.get()).len() == 3
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_channel_given_its_key_while_its_canvas_is_off_air_joins_at_the_next_start() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let (keyless, draft) = add_keyless(&rig);
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc]);
+    assert!(rig.made.lock().unwrap().is_empty(), "no Mobile pipeline");
+    let key = StreamKeyChange::Replace(Secret::new("test-key"));
+    rig.destinations.update(keyless, &draft, key).unwrap();
+    assert_eq!(rig.live.retry(keyless), not_in_stream());
+    assert_eq!(rig.transport.connects(keyless.get()), 0);
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc, keyless]);
+    assert!(rig.streams.holds(keyless));
     assert_eq!(rig.live.stop(), Ok(()));
 }

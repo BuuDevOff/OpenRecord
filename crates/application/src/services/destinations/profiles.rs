@@ -182,6 +182,9 @@ pub struct EnabledProfile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamProfiles {
     profiles: Vec<(DestinationId, DestinationProfile)>,
+    /// The platform of each destination of a start, for one whose target
+    /// did not resolve.
+    platforms: Vec<(DestinationId, PlatformId)>,
 }
 
 impl StreamProfiles {
@@ -189,12 +192,12 @@ impl StreamProfiles {
     /// [`DestinationService::enabled_profiles`] reads them.
     #[must_use]
     pub fn new(profiles: Vec<EnabledProfile>) -> Self {
-        Self {
-            profiles: profiles
-                .into_iter()
-                .map(|enabled| (enabled.destination, enabled.profile))
-                .collect(),
+        let mut all = Self::default();
+        for enabled in profiles {
+            all.profiles.push((enabled.destination, enabled.profile));
+            all.platforms.push((enabled.destination, enabled.platform));
         }
+        all
     }
 
     /// The profile of one destination, for a retry.
@@ -202,7 +205,17 @@ impl StreamProfiles {
     pub fn one(destination: DestinationId, profile: DestinationProfile) -> Self {
         Self {
             profiles: vec![(destination, profile)],
+            platforms: Vec::new(),
         }
+    }
+
+    /// The platform of `destination`, when it is one of the start's.
+    #[must_use]
+    pub fn platform_of(&self, destination: DestinationId) -> Option<&PlatformId> {
+        self.platforms
+            .iter()
+            .find(|(owner, _)| *owner == destination)
+            .map(|(_, platform)| platform)
     }
 
     /// The profile of `destination`, every choice automatic when it has

@@ -136,8 +136,9 @@ pub const RELAY_UNREADABLE: &str = "The relay settings could not be read.";
 pub const ALREADY_ON: &str = "That channel is already on.";
 
 /// Why a channel could not be stopped or started alone: the stream was
-/// not started for it (it was off, added later, or the stream goes
-/// through the relay). It joins at the next Go Live.
+/// not started for it (it was off, added later, takes a canvas that is
+/// not the one streaming it, or the stream goes through the relay). It
+/// joins at the next Go Live.
 pub const NOT_IN_STREAM: &str =
     "That channel is not part of this stream; it joins at the next Go Live.";
 
@@ -543,7 +544,8 @@ impl LiveService {
     }
 
     /// What `destination` of the running stream connects to again, for a
-    /// retry or a start of one channel, with its profile read again: the
+    /// retry or a start of one channel, with its profile read again (one
+    /// that takes another canvas than the one streaming it is refused): the
     /// relay's target for the relay's lane. Read before the outputs' lock:
     /// it can wait on the credential store.
     fn target_again(
@@ -569,6 +571,12 @@ impl LiveService {
             .destinations
             .resolve_publish_target(destination)
             .and_then(|target| profiles.check_target(target));
+        let resolved = match &self.canvases {
+            Some(canvases) => canvases
+                .connect_again(destination, resolved, &profiles)
+                .ok_or_else(|| LiveError::Failed(NOT_IN_STREAM.to_owned()))?,
+            None => resolved,
+        };
         Ok((resolved, profiles))
     }
 

@@ -17,7 +17,10 @@
 //!   destinations (one encoder session per running canvas, ADR-0130);
 //! - a destination whose profile names a canvas that is gone or turned
 //!   off fails alone as not configured: it is never moved to another
-//!   canvas;
+//!   canvas, by a retry either ([`CanvasStreams::connect_again`]);
+//! - a destination that did not resolve, one without its key for
+//!   instance, waits on its own canvas when that canvas streams, so that
+//!   a retry gives it its picture; otherwise it fails with the caller's;
 //! - when this build composes one canvas only, every destination stays
 //!   with the caller, as before.
 //!
@@ -36,10 +39,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::{bounded, Receiver, Select, TrySendError};
-use openrecord_domain::canvas::{CanvasSet, MAX_CANVASES};
+use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas, MAX_CANVASES};
 use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform;
-use openrecord_domain::stream::profile::ProfileError;
+use openrecord_domain::stream::profile::{automatic_canvas, CanvasChoice, ProfileError};
 use tracing::{info, warn};
 
 use super::pipelines::{CanvasOutputs, CanvasRefusal};
@@ -78,9 +81,21 @@ struct Running {
     destinations: Vec<DestinationId>,
 }
 
+/// What the last start split its destinations by.
+struct SplitBy {
+    set: CanvasSet,
+    primary: CanvasId,
+    /// Canvases this build does not compose: the program streams their
+    /// destinations.
+    on_program: Vec<CanvasId>,
+}
+
 #[derive(Default)]
 struct State {
     running: Vec<Running>,
+    /// `None` when the canvases were not read: every destination streams
+    /// the program.
+    split: Option<SplitBy>,
     /// The services whose destinations the statuses show: those of the
     /// last start.
     shown: Vec<usize>,
@@ -146,6 +161,7 @@ impl CanvasStreams {
             mut here,
             routes,
             mut targets,
+            mut waiting,
         } = route(resolved, profiles, &set, primary);
         let demand = CanvasDemand {
             canvases: &set,
@@ -164,8 +180,9 @@ impl CanvasStreams {
         }
         let mut elsewhere = 0;
         let mut state = State::default();
+        let mut on_program = Vec::new();
         for run in &planned.runs {
-            let ids: Vec<DestinationId> = run
+            let mut ids: Vec<DestinationId> = run
                 .sessions
                 .iter()
                 .flat_map(|session| session.outputs.iter())
@@ -174,7 +191,7 @@ impl CanvasStreams {
                     _ => None,
                 })
                 .collect();
-            let placed = take_in_order(&mut targets, &ids);
+            let mut placed = take_in_order(&mut targets, &ids);
             let name = set.get(run.canvas).map_or("", |canvas| canvas.name());
             let outputs = match self.canvases.outputs(run.canvas) {
                 Ok(outputs) => outputs,
@@ -185,6 +202,7 @@ impl CanvasStreams {
                         "this build composes one canvas: these destinations stream the program"
                     );
                     here.extend(placed);
+                    on_program.push(run.canvas);
                     continue;
                 }
                 Err(refusal) => {
@@ -192,6 +210,10 @@ impl CanvasStreams {
                     return Err(format!("The {name} canvas cannot stream: {refusal}."));
                 }
             };
+            let joining = take_waiting(&mut waiting, run.canvas);
+            ids.extend(joining.iter().map(|(_, (id, _))| *id));
+            placed.extend(joining);
+            placed.sort_by_key(|(at, _)| *at);
             let group: Vec<ResolvedTarget> = placed.into_iter().map(|(_, entry)| entry).collect();
             let count = group.len();
             let slot = state.running.len();
@@ -215,8 +237,14 @@ impl CanvasStreams {
         }
         // Every route is refused or run above; none is left.
         here.extend(targets);
+        here.extend(waiting.into_iter().map(|(_, entry)| entry));
         here.sort_by_key(|(at, _)| *at);
         let here = here.into_iter().map(|(_, entry)| entry).collect();
+        state.split = Some(SplitBy {
+            set,
+            primary,
+            on_program,
+        });
         *self.lock() = state;
         Ok(CanvasSplit { here, elsewhere })
     }
@@ -306,6 +334,50 @@ impl CanvasStreams {
             )
     }
 
+    /// What `destination` of the running stream connects to again, with
+    /// `target` and `profiles` read again: `target` when the canvas that
+    /// streams it is still the one its profile takes on the set the
+    /// stream started with, an error when that canvas is gone or turned
+    /// off. `None` when it takes another canvas than the one streaming
+    /// it: it can join at the next start only, as it is never moved.
+    #[must_use]
+    pub fn connect_again(
+        &self,
+        destination: DestinationId,
+        target: Result<PublishTarget, DestinationError>,
+        profiles: &StreamProfiles,
+    ) -> Option<Result<PublishTarget, DestinationError>> {
+        let taken = {
+            let state = self.lock();
+            let Some(split) = state.split.as_ref().filter(|_| target.is_ok()) else {
+                return Some(target);
+            };
+            let streaming = state
+                .running
+                .iter()
+                .find(|running| running.destinations.contains(&destination))
+                .map_or(split.primary, |running| running.canvas);
+            canvas_of(&target, destination, profiles, &split.set).map(|canvas| {
+                canvas.is_none_or(|canvas| {
+                    canvas == streaming
+                        || (streaming == split.primary && split.on_program.contains(&canvas))
+                })
+            })
+        };
+        match taken {
+            Ok(true) => Some(target),
+            Ok(false) => None,
+            Err(error) => {
+                // Turned on since the start: it streams from the next one.
+                let on_now = self
+                    .canvases
+                    .canvas_set()
+                    .is_some_and(|set| canvas_of(&target, destination, profiles, &set).is_ok());
+                (!on_now).then_some(Err(error))
+            }
+        }
+    }
+
     /// The services whose statuses are shown.
     fn shown(&self) -> Vec<Arc<StreamingService>> {
         self.lock()
@@ -325,6 +397,9 @@ struct Routed {
     routes: Vec<OutputRoute<()>>,
     /// The destinations of `routes`.
     targets: Vec<(usize, ResolvedTarget)>,
+    /// The destinations of another canvas that did not resolve, with the
+    /// canvas each takes: they alone never start it.
+    waiting: Vec<(CanvasId, (usize, ResolvedTarget))>,
 }
 
 /// Split `resolved` by the canvas each destination's profile takes on
@@ -339,9 +414,13 @@ fn route(
         here: Vec::new(),
         routes: Vec::new(),
         targets: Vec::new(),
+        waiting: Vec::new(),
     };
     for (at, (destination, target)) in resolved.into_iter().enumerate() {
         match canvas_of(&target, destination, profiles, set) {
+            Ok(Some(canvas)) if canvas != primary && target.is_err() => {
+                routed.waiting.push((canvas, (at, (destination, target))));
+            }
             Ok(Some(canvas)) if canvas != primary => {
                 routed.routes.push(OutputRoute {
                     output: OutputId::Destination(destination),
@@ -351,6 +430,8 @@ fn route(
                 routed.targets.push((at, (destination, target)));
             }
             Ok(_) => routed.here.push((at, (destination, target))),
+            // It keeps why it did not resolve.
+            Err(_) if target.is_err() => routed.here.push((at, (destination, target))),
             Err(error) => {
                 warn!(
                     destination = destination.get(),
@@ -380,28 +461,30 @@ fn stop_all(state: &mut State) {
 }
 
 /// The canvas `destination` takes on `set` with its saved profile;
-/// `None` when it did not resolve or its platform is not in the catalog
-/// (it then fails as it always did). A profile naming a canvas that is
-/// gone or turned off is refused.
+/// `None` when its platform is not known (it then fails as it always
+/// did). A profile naming a canvas that is gone or turned off is refused;
+/// its other rules are the profile check's, which the caller ran.
 fn canvas_of(
     target: &Result<PublishTarget, DestinationError>,
     destination: DestinationId,
     profiles: &StreamProfiles,
     set: &CanvasSet,
 ) -> Result<Option<CanvasId>, DestinationError> {
-    let Ok(target) = target else {
+    let platform = match target {
+        Ok(target) => Some(&target.platform),
+        Err(_) => profiles.platform_of(destination),
+    };
+    let Some(info) = platform.and_then(platform::find) else {
         return Ok(None);
     };
-    let Some(info) = platform::find(&target.platform) else {
-        return Ok(None);
+    let canvas = match profiles.of(destination).canvas {
+        CanvasChoice::Automatic => automatic_canvas(info, set),
+        CanvasChoice::Canvas(canvas) => canvas,
     };
-    match profiles.of(destination).resolve(info, set) {
-        Ok(resolved) => Ok(Some(resolved.canvas)),
-        Err(error @ (ProfileError::CanvasMissing(_) | ProfileError::CanvasOff { .. })) => {
-            Err(DestinationError::InvalidProfile(error))
-        }
-        // Other rules are the profile check's, which the caller ran.
-        Err(_) => Ok(None),
+    if set.get(canvas).is_some_and(ConfiguredCanvas::enabled) {
+        Ok(Some(canvas))
+    } else {
+        Err(refusal_error(set, canvas, RefusalReason::CanvasDisabled))
     }
 }
 
@@ -427,6 +510,18 @@ fn take_in_order(
         .partition(|(_, (id, _))| ids.contains(id));
     *targets = kept;
     taken
+}
+
+/// The entries of `waiting` that take `canvas`, taken out of it.
+fn take_waiting(
+    waiting: &mut Vec<(CanvasId, (usize, ResolvedTarget))>,
+    canvas: CanvasId,
+) -> Vec<(usize, ResolvedTarget)> {
+    let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(waiting)
+        .into_iter()
+        .partition(|(takes, _)| *takes == canvas);
+    *waiting = kept;
+    taken.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// What to tell the user of a canvas's stream that did not start.
