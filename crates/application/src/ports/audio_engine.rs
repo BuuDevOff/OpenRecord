@@ -39,6 +39,7 @@ use crate::ports::capture::AudioFrameReceiver;
 pub mod files;
 pub mod monitor_output;
 pub mod node_kinds;
+pub mod sound_problems;
 pub mod sounds;
 
 pub use files::{
@@ -46,6 +47,7 @@ pub use files::{
 };
 pub use monitor_output::{MonitorOutputHandle, MonitorOutputMetrics, MonitorOutputRequest};
 pub use node_kinds::RoutingCondition;
+pub use sound_problems::{SoundProblem, SoundTrouble};
 pub use sounds::{
     followed_sound_endpoint, AudioFileDecoder, DecodedAudio, FollowedSound, SoundCue, SoundTimeline,
 };
@@ -1077,6 +1079,14 @@ pub trait AudioEnginePort: Send + Sync {
     fn restart_audio_file(&self, key: SourceKey) -> bool {
         let _ = key;
         false
+    }
+
+    /// Why the file source `key` last tried to play is not heard
+    /// (ADR-0333), or `None` once one is, or before any was tried. The
+    /// default, for an engine that plays no file, has none.
+    fn sound_trouble(&self, key: SourceKey) -> Option<SoundTrouble> {
+        let _ = key;
+        None
     }
 
     /// Tell the engine whether `condition` holds now (ADR-0200): every

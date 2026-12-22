@@ -286,3 +286,35 @@ fn a_clock_that_jumps_goes_on_with_the_frame_due_then() {
     let last = *rig.heard.lock().unwrap().last().unwrap();
     assert_eq!(last, [800.0 * 48.0 - 1.0, 1.0]);
 }
+
+#[test]
+fn a_file_that_is_not_heard_says_why_until_one_is() {
+    use openrecord_application::ports::audio_engine::{SoundProblem, SoundTrouble, SourceKey};
+
+    let mut rig = Rig::new();
+    let problems = Arc::new(Problems::default());
+    let key = SourceKey(4);
+    let trouble = |path: &str, problem| {
+        Some(SoundTrouble {
+            path: path.to_owned(),
+            problem,
+        })
+    };
+    rig.follower.problems = Some((key, Arc::clone(&problems)));
+    rig.timeline.set(vec![cue("silent.mp4", 0, 0)]);
+    rig.run(20);
+    assert_eq!(
+        problems.of(key),
+        trouble("silent.mp4", SoundProblem::NoSound)
+    );
+    rig.timeline.set(vec![cue("a", 0, 20)]);
+    rig.run(20);
+    assert_eq!(problems.of(key), None, "the next file is heard");
+    // Without a decoder, no file is.
+    rig.follower.decoder = None;
+    rig.timeline.set(vec![cue("b", 0, 40)]);
+    rig.run(20);
+    assert_eq!(problems.of(key), trouble("b", SoundProblem::Format));
+    problems.retain(|kept| kept != key);
+    assert_eq!(problems.of(key), None);
+}

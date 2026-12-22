@@ -18,13 +18,14 @@ use openrecord_application::ports::audio::{
 use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECODED_RATE};
 use openrecord_application::ports::audio_engine::{
     followed_sound_endpoint, is_audio_file_endpoint, AudioFileDecoder, AudioFileSource,
-    FollowedSound, SourceKey,
+    FollowedSound, SoundProblem, SoundTrouble, SourceKey,
 };
 use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
 
 use crate::control::now_ns;
 use crate::files::follow::Follower;
+use crate::files::problems::Problems;
 use crate::files::reader::{Reader, RingEnds, Shared};
 use crate::files::stream::{
     packet_frames, run_paced, FileStreamHandle, ManualSlot, Pacer, Pacing, Running, StreamCounters,
@@ -76,6 +77,8 @@ struct Inner {
     clock: Arc<dyn MediaClock>,
     pacing: Pacing,
     library: Mutex<Library>,
+    /// The files that could not be heard (ADR-0333).
+    problems: Arc<Problems>,
 }
 
 impl Inner {
@@ -115,6 +118,7 @@ impl AudioFileBackend {
                 clock,
                 pacing,
                 library: Mutex::new(Library::default()),
+                problems: Arc::default(),
             }),
         }
     }
@@ -133,6 +137,7 @@ impl AudioFileBackend {
             }
         }
         library.files = files;
+        self.forget_troubles(&library);
     }
 
     /// Read the files that are not WAV, and the followed sounds, through
@@ -143,7 +148,23 @@ impl AudioFileBackend {
 
     /// The followed sounds that can be opened: exactly `sounds`.
     pub fn set_followed(&self, sounds: Vec<FollowedSound>) {
-        self.inner.library().followed = sounds;
+        let mut library = self.inner.library();
+        library.followed = sounds;
+        self.forget_troubles(&library);
+    }
+
+    /// Forget the troubles of the sources `library` no longer plays.
+    fn forget_troubles(&self, library: &Library) {
+        self.inner.problems.retain(|key| {
+            library.files.iter().any(|file| file.key == key)
+                || library.followed.iter().any(|sound| sound.key == key)
+        });
+    }
+
+    /// Why the file source `key` last tried is not heard (ADR-0333).
+    #[must_use]
+    pub fn trouble(&self, key: SourceKey) -> Option<SoundTrouble> {
+        self.inner.problems.of(key)
     }
 
     /// Play the file of source `key` from its start again. Returns
@@ -231,19 +252,37 @@ impl AudioFileBackend {
             return Ok(Box::new(self.follow(id, &sound)));
         }
         let source = self.file(id).ok_or(AudioDeviceError::NotFound)?;
+        match self.open_source(id, &source) {
+            Ok(stream) => {
+                self.inner.problems.heard(source.key);
+                Ok(stream)
+            }
+            Err((error, problem)) => {
+                let problems = &self.inner.problems;
+                problems.refused(source.key, &source.path, problem);
+                Err(error)
+            }
+        }
+    }
+
+    /// Open the file of `source`, or say why it is not heard.
+    fn open_source(&self, id: &AudioEndpointId, source: &AudioFileSource) -> OpenedSource {
         let file = File::open(&source.path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => AudioDeviceError::NotFound,
-            kind => AudioDeviceError::Backend {
-                backend: BACKEND,
-                message: WavError::Io(kind).to_string(),
-            },
+            std::io::ErrorKind::NotFound => (AudioDeviceError::NotFound, SoundProblem::Missing),
+            kind => {
+                let error = AudioDeviceError::Backend {
+                    backend: BACKEND,
+                    message: WavError::Io(kind).to_string(),
+                };
+                (error, SoundProblem::Unreadable)
+            }
         })?;
         let mut file = BufReader::with_capacity(READ_BUFFER, file);
         let wav = match read_format(&mut file) {
             Ok(wav) => wav,
             Err(error) => {
                 drop(file);
-                return self.decode(id, &source, &error);
+                return self.decode(id, source, &error);
             }
         };
         let format = StreamFormat {
@@ -275,14 +314,20 @@ impl AudioFileBackend {
         id: &AudioEndpointId,
         source: &AudioFileSource,
         error: &WavError,
-    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+    ) -> OpenedSource {
         let decoder = self.inner.library().decoder.clone();
         let Some(decoder) = decoder else {
-            return Err(AudioDeviceError::UnsupportedFormat(error.to_string()));
+            let problem = match error {
+                WavError::Io(_) => SoundProblem::Unreadable,
+                _ => SoundProblem::Format,
+            };
+            let error = AudioDeviceError::UnsupportedFormat(error.to_string());
+            return Err((error, problem));
         };
-        let file = decoder
-            .open(Path::new(&source.path))
-            .map_err(AudioDeviceError::UnsupportedFormat)?;
+        let file = decoder.open(Path::new(&source.path)).map_err(|reason| {
+            let problem = SoundProblem::of_reason(&reason);
+            (AudioDeviceError::UnsupportedFormat(reason), problem)
+        })?;
         let shared = Arc::new(Shared::default());
         shared.looping.store(source.looping, Ordering::Release);
         let (reader, rings) = Reader::decoded(file, DECODED_RATE);
@@ -306,6 +351,7 @@ impl AudioFileBackend {
             decoder,
             Arc::clone(&self.inner.clock),
         );
+        let follower = follower.reporting(sound.key, Arc::clone(&self.inner.problems));
         PendingFile {
             key: sound.key,
             endpoint: id.clone(),
@@ -317,6 +363,10 @@ impl AudioFileBackend {
         }
     }
 }
+
+/// A file stream opened, or the error the engine gets and the problem the
+/// user reads.
+type OpenedSource = Result<Box<dyn PendingAudioStream>, (AudioDeviceError, SoundProblem)>;
 
 /// The format of every decoded stream.
 fn decoded_format() -> StreamFormat {

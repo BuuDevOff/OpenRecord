@@ -30,6 +30,7 @@
 
 pub mod backend;
 pub mod follow;
+pub mod problems;
 pub mod reader;
 pub mod stream;
 pub mod wav;

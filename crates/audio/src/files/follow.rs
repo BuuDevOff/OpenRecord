@@ -16,8 +16,8 @@
 //! next loop of a video is, drops nothing.
 //!
 //! A file that cannot be opened or decoded is silence until another one
-//! plays: the picture says why it is not shown, and a video without sound
-//! is not an error. Nothing here logs, as a path is user data.
+//! plays, and its problem is kept for the scene item that shows it
+//! ([`Problems`], ADR-0333). Nothing here logs, as a path is user data.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -26,12 +26,13 @@ use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECODED_RATE};
 use openrecord_application::ports::audio_engine::{
-    AudioFileDecoder, DecodedAudio, SoundCue, SoundTimeline,
+    AudioFileDecoder, DecodedAudio, SoundCue, SoundProblem, SoundTimeline, SourceKey,
 };
 use openrecord_media_core::MediaClock;
 use rtrb::Producer;
 
 use crate::control::now_ns;
+use crate::files::problems::Problems;
 use crate::files::reader::{rings, Chunk, RingEnds, Shared, CHUNK_FRAMES};
 
 /// How far before the clock a followed sound is read, in milliseconds.
@@ -98,6 +99,8 @@ pub struct Follower {
     pushed: Option<SoundCue>,
     open: Option<Open>,
     epoch: u64,
+    /// Where it says which file is not heard, and as which source.
+    problems: Option<(SourceKey, Arc<Problems>)>,
 }
 
 impl std::fmt::Debug for Follower {
@@ -133,8 +136,28 @@ impl Follower {
             pushed: None,
             open: None,
             epoch: 0,
+            problems: None,
         };
         (follower, ends)
+    }
+
+    /// The same follower, saying in `problems` which file of source `key`
+    /// is not heard.
+    #[must_use]
+    pub fn reporting(mut self, key: SourceKey, problems: Arc<Problems>) -> Self {
+        self.problems = Some((key, problems));
+        self
+    }
+
+    /// The file at `path` is heard, or not for `problem`.
+    fn report(&self, path: &str, problem: Option<SoundProblem>) {
+        let Some((key, problems)) = &self.problems else {
+            return;
+        };
+        match problem {
+            Some(problem) => problems.refused(*key, path, problem),
+            None => problems.heard(*key),
+        }
     }
 
     /// Follow the timeline until asked to stop. Run on the reader thread.
@@ -218,14 +241,17 @@ impl Follower {
                 open.cue = cue.clone();
                 open.ended = false;
             }
-            open => {
-                let file = self
-                    .decoder
-                    .as_ref()
-                    .and_then(|decoder| decoder.open(Path::new(&cue.path)).ok());
-                *open = Some(Open {
+            _ => {
+                let opened = match &self.decoder {
+                    Some(decoder) => decoder
+                        .open(Path::new(&cue.path))
+                        .map_err(|reason| SoundProblem::of_reason(&reason)),
+                    None => Err(SoundProblem::Format),
+                };
+                self.report(&cue.path, opened.as_ref().err().copied());
+                self.open = Some(Open {
                     cue: cue.clone(),
-                    file,
+                    file: opened.ok(),
                     position: 0,
                     ended: false,
                 });
@@ -248,6 +274,7 @@ impl Follower {
         };
         let Some(got) = got else {
             open.file = None;
+            self.report(&cue.path, Some(SoundProblem::Unreadable));
             return 0;
         };
         open.position = wanted + got as u64;

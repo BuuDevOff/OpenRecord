@@ -28,8 +28,8 @@ use openrecord_application::ports::audio::{
 use openrecord_application::ports::audio_engine::RoutingCondition;
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
-    GraphPlan, MixPlan, MonitorOutputHandle, MonitorOutputRequest, NodeKey, SourceKey, TapConfig,
-    TapId,
+    GraphPlan, MixPlan, MonitorOutputHandle, MonitorOutputRequest, NodeKey, SoundTrouble,
+    SourceKey, TapConfig, TapId,
 };
 use openrecord_application::ports::audio_engine::{
     AudioFileDecoder, AudioFileSource, FollowedSound,
@@ -606,6 +606,10 @@ impl AudioEnginePort for AudioEngine {
 
     fn restart_audio_file(&self, key: SourceKey) -> bool {
         self.inner.files.restart(key)
+    }
+
+    fn sound_trouble(&self, key: SourceKey) -> Option<SoundTrouble> {
+        self.inner.files.trouble(key)
     }
 
     fn set_condition(&self, condition: RoutingCondition, active: bool) {
