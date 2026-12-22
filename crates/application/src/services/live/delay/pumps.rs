@@ -341,10 +341,12 @@ impl<L: FedLane> DelayPumps<L> {
     }
 
     /// The readout at `now`: the lanes told as one, by the one whose state
-    /// matters most, at the longest target.
+    /// matters most, at the longest target. A channel whose output ended
+    /// says nothing of those that still play; alone, it is what is told.
     fn readout(&self, now: Timestamp) -> DelayReadout {
         let now_ns = now.as_nanos().unwrap_or(0);
         let mut told: Option<DelayReadout> = None;
+        let mut ended: Option<DelayReadout> = None;
         for lane in &self.lanes {
             let status = lane.controller.status(now_ns);
             let broken = lane.controller.lane().is_broken();
@@ -359,12 +361,14 @@ impl<L: FedLane> DelayPumps<L> {
                 one.current = Duration::ZERO;
                 one.build_left = None;
             }
-            told = Some(match told {
+            let over = !lane.controller.is_live() && lane.controller.lane().is_ended();
+            let with = if over { &mut ended } else { &mut told };
+            *with = Some(match *with {
                 None => one,
                 Some(told) => worse(told, one),
             });
         }
-        let mut told = told.unwrap_or(DelayReadout::OFF);
+        let mut told = told.or(ended).unwrap_or(DelayReadout::OFF);
         if self.failed {
             told.state.output = OutputState::Failed;
             told.current = Duration::ZERO;

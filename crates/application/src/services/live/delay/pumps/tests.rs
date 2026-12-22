@@ -831,6 +831,24 @@ fn a_channel_that_finished_and_starts_again_is_behind_its_delay_again() {
     assert_never_early(&rig.program, &lanes[0], delay(), again);
 }
 
+#[test]
+fn a_channel_that_ended_alone_says_nothing_of_the_protection_of_the_others() {
+    let lanes = [lane(), lane()];
+    let mut rig = Rig::new(&lanes);
+    rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 2);
+    rig.mailbox(0).post_stop(StopChoice::Finish);
+    rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 2);
+    assert_eq!(rig.pumps.take_ended(), [DestinationId::from_raw(1)]);
+    let readout = rig.seconds(&lanes, 1);
+    assert_eq!(readout.state.output, OutputState::Delayed);
+    assert_eq!(readout.state.protection, ProtectionState::Active);
+    assert!(readout.current >= delay().duration(), "{readout:?}");
+    // The last one ends too: what is told is a delay that waits.
+    rig.mailbox(1).post_stop(StopChoice::SaveRemaining);
+    let readout = rig.run(&lanes, 1);
+    assert_eq!(readout.state.output, OutputState::Armed);
+}
+
 /// What the slate's video packets carry in place of a track.
 const SLATE: u8 = 90;
 
