@@ -38,6 +38,7 @@ pub mod replay_buffer;
 pub mod scene;
 pub(crate) mod scene_sources;
 pub mod screenshot;
+pub mod source_status;
 pub mod startup_recovery;
 pub mod stay_awake;
 pub mod streaming;
