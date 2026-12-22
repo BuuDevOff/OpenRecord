@@ -116,9 +116,17 @@ thread, and shown as "The window was closed." when it closes.
   they are restored.
 - Windows 11 draws its yellow capture border around a captured window;
   borderless capture (`IsBorderRequired`) is not requested.
-- Not verified live: the GPU delivery path for windows, a window resize
-  through the frame pool `Recreate` path, and `Closed` for another
-  process's window.
+- *Amended 2026-12-22:* a window's frame pool is opened with room for the
+  largest display, not for the window's size at that moment. A window
+  that draws nothing more after a resize gives WGC one frame at its new
+  size; that frame used to be spent on `Recreate`, and no other came, so
+  the capture stayed at the old size until the window drew again. The
+  cost is two display-sized textures per captured window. A window larger
+  than every display still goes through `Recreate`.
+- Verified live on a window of the test's own, off the desktop, delivered
+  on a WARP device: grown, shrunk, then closed while captured
+  (`wgc_window`, run by default).
+- Not verified live: `Closed` for another process's window.
 
 ## Compliance and license notes
 

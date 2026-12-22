@@ -76,7 +76,7 @@ use crate::region::RegionTracker;
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 use displays::DisplayWatch;
 use gpu_delivery::{GpuDelivery, TEXTURES_BEYOND_QUEUE};
-use session::{FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
+use session::{window_pool_size, FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
 use window_watch::WindowWatch;
 
 /// Prefix of the display identifiers this backend hands out.
@@ -335,17 +335,21 @@ impl WindowsCapturePort {
                 },
             };
             let size = item.Size()?;
+            let pool_size = match target {
+                Target::Display(_) => size,
+                Target::Window { .. } => window_pool_size(size, &display_sizes()),
+            };
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &winrt,
                 PIXEL_FORMAT,
                 FRAME_BUFFERS,
-                size,
+                pool_size,
             )?;
             let session = pool.CreateCaptureSession(&item)?;
             session.SetIsCursorCaptureEnabled(config.capture_cursor)?;
-            Ok((item, size, pool, session))
+            Ok((item, size, pool_size, pool, session))
         };
-        let (item, size, pool, session) = open().map_err(|error| backend_error(&error))?;
+        let (item, size, pool_size, pool, session) = open().map_err(|error| backend_error(&error))?;
         drop(winrt);
         let region = region
             .map(|region| region_tracker(region, size))
@@ -376,7 +380,7 @@ impl WindowsCapturePort {
             frames: DropNewestProducer::new(frame_tx),
             events: event_tx,
             sink,
-            pool_size: Mutex::new(size),
+            pool_size: Mutex::new(pool_size),
             qpc_offset_nanos,
             stats: Arc::clone(&stats),
             device_lost_reported: std::sync::atomic::AtomicBool::new(false),
@@ -494,6 +498,14 @@ impl RegionCapturePort for WindowsCapturePort {
         self.open_region_with_stats(source, &config, region)
             .map(|(opened, _stats)| opened)
     }
+}
+
+/// The size of every display, in pixels.
+fn display_sizes() -> Vec<(u32, u32)> {
+    monitors::enumerate()
+        .iter()
+        .map(|monitor| (monitor.width, monitor.height))
+        .collect()
 }
 
 /// The tracker of `region` on a source of `size`, checked against it.

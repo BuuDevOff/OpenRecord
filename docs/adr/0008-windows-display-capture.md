@@ -113,9 +113,9 @@ is the cost the zero-copy path will remove.
   `NOTICE` records it. `cargo deny check` stays clean.
 - Not covered yet, tracked in `TASK.md`: window capture, game capture,
   DXGI fallback, HDR (10-bit and scRGB formats), region cropping, and the
-  zero-copy GPU path. Resize and source-loss handling are implemented
-  but have not been exercised by a live test (no display was resized or
-  unplugged during the run).
+  zero-copy GPU path. Resize and source loss were exercised live on
+  2026-12-22 by a window resized and closed while captured (ADR-0076); no
+  display was resized or unplugged.
 - The live test needs an interactive desktop, so it is `#[ignore]` and
   not run in CI. CI only proves the backend compiles and passes clippy
   on Windows.

@@ -262,6 +262,7 @@ pub(super) struct Shared {
     pub frames: DropNewestProducer<CapturedVideoFrame>,
     pub events: Sender<CaptureEvent>,
     pub sink: FrameSink,
+    /// Size of the frame pool's buffers: the content's or larger.
     pub pool_size: Mutex<SizeInt32>,
     /// Media-clock nanoseconds minus QPC nanoseconds, sampled at open.
     /// WGC stamps frames with QPC time, so adding this offset puts them on
@@ -354,29 +355,26 @@ impl Shared {
         frame: &Direct3D11CaptureFrame,
     ) -> Result<Option<VideoFrame>, FrameError> {
         let content = frame.ContentSize()?;
-        {
+        let surface_size = {
             let mut size = lock(&self.pool_size);
-            if content.Width != size.Width || content.Height != size.Height {
-                // The source was resized: re-create the buffers at the new
-                // size; the next frame arrives with it.
+            if let Some(grown) = outgrown(*size, content) {
+                // The source outgrew the buffers: re-create them; the next
+                // frame arrives in the new ones.
                 match &self.sink {
                     FrameSink::Readback(gpu) => {
-                        pool.Recreate(lock(gpu).winrt(), PIXEL_FORMAT, FRAME_BUFFERS, content)?;
+                        pool.Recreate(lock(gpu).winrt(), PIXEL_FORMAT, FRAME_BUFFERS, grown)?;
                     }
                     FrameSink::Gpu(delivery) => {
-                        pool.Recreate(&delivery.winrt()?, PIXEL_FORMAT, FRAME_BUFFERS, content)?;
+                        pool.Recreate(&delivery.winrt()?, PIXEL_FORMAT, FRAME_BUFFERS, grown)?;
                     }
                 }
-                *size = content;
+                *size = grown;
                 return Ok(None);
             }
-        }
+            pixel_size(*size)
+        };
 
-        let content_size = (
-            u32::try_from(content.Width).unwrap_or(0),
-            u32::try_from(content.Height).unwrap_or(0),
-        );
-        let Some(region) = self.region_of(content_size) else {
+        let Some(region) = self.region_of(pixel_size(content)) else {
             return Ok(None);
         };
 
@@ -394,7 +392,7 @@ impl Shared {
         match &self.sink {
             FrameSink::Readback(gpu) => {
                 let started = Instant::now();
-                let image = if region.covers(content_size) {
+                let image = if region.covers(surface_size) {
                     lock(gpu).copy(&texture)?
                 } else {
                     lock(gpu).copy_region(&texture, region)?
@@ -453,6 +451,41 @@ impl Shared {
         }
         tracker.effective()
     }
+}
+
+/// The size the frame pool needs once the content is `content`: `None`
+/// while the content fits the buffers of `size`, where WGC draws it at its
+/// own size from the top-left corner. A side never shrinks, so a window
+/// resized back and forth settles.
+fn outgrown(size: SizeInt32, content: SizeInt32) -> Option<SizeInt32> {
+    let fits = content.Width <= size.Width && content.Height <= size.Height;
+    (!fits).then(|| SizeInt32 {
+        Width: content.Width.max(size.Width),
+        Height: content.Height.max(size.Height),
+    })
+}
+
+/// The frame pool size a window of `content` is opened with: room for the
+/// window on any of the displays, given as `(width, height)`. A window
+/// that draws nothing more after a resize gives WGC one frame at its new
+/// size, and that frame is only whole when the buffers already had room
+/// for it.
+pub(super) fn window_pool_size(content: SizeInt32, displays: &[(u32, u32)]) -> SizeInt32 {
+    let side = |value: u32| i32::try_from(value).unwrap_or(0);
+    displays
+        .iter()
+        .fold(content, |size, &(width, height)| SizeInt32 {
+            Width: size.Width.max(side(width)),
+            Height: size.Height.max(side(height)),
+        })
+}
+
+/// `size` in whole pixels, 0 for a negative side.
+fn pixel_size(size: SizeInt32) -> (u32, u32) {
+    (
+        u32::try_from(size.Width).unwrap_or(0),
+        u32::try_from(size.Height).unwrap_or(0),
+    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -585,6 +618,38 @@ mod tests {
             signal_losses: AtomicU64::new(0),
         };
         (shared, event_rx)
+    }
+
+    fn sized(width: i32, height: i32) -> SizeInt32 {
+        SizeInt32 {
+            Width: width,
+            Height: height,
+        }
+    }
+
+    #[test]
+    fn buffers_are_made_again_only_when_the_content_outgrows_them() {
+        let buffers = sized(1920, 1080);
+        assert_eq!(outgrown(buffers, sized(1920, 1080)), None);
+        assert_eq!(outgrown(buffers, sized(320, 240)), None);
+        assert_eq!(outgrown(buffers, sized(2000, 700)), Some(sized(2000, 1080)));
+        assert_eq!(outgrown(buffers, sized(800, 1200)), Some(sized(1920, 1200)));
+    }
+
+    #[test]
+    fn a_window_opens_with_room_for_every_display() {
+        let window = sized(640, 480);
+        assert_eq!(window_pool_size(window, &[]), window);
+        // The widest display is not the tallest one.
+        assert_eq!(
+            window_pool_size(window, &[(2560, 1440), (1080, 1920)]),
+            sized(2560, 1920)
+        );
+        // A window larger than the displays keeps its own size.
+        assert_eq!(
+            window_pool_size(sized(3000, 400), &[(1920, 1080)]),
+            sized(3000, 1080)
+        );
     }
 
     #[test]

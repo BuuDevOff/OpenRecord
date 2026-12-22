@@ -2,11 +2,13 @@
 //!
 //! Every test uses a plain Win32 window of its own, a popup filled with
 //! one colour, never an Open Record window. The listing tests place it off
-//! the desktop. The capture test places it on the primary display behind
-//! every other window: GDI does not paint the parts of a window outside
-//! the desktop, so an off-desktop window is captured black. The listing and opening tests run everywhere; the
-//! capture test needs an interactive desktop session, so it is ignored
-//! by default. Run it with:
+//! the desktop, and so does the resize test, which reads the frames' sizes
+//! and not their pixels, on the WARP software device. The colour test
+//! places it on the primary display behind every other window: GDI does
+//! not paint the parts of a window outside the desktop, so an off-desktop
+//! window is captured black. The tests that show nothing run by default;
+//! the colour test needs an interactive desktop session, so it is ignored.
+//! Run it with:
 //!
 //! ```text
 //! cargo test -p openrecord-capture --test wgc_window -- --ignored --nocapture
@@ -27,6 +29,7 @@ use openrecord_application::ports::capture::{
 };
 use openrecord_application::services::window_keys::{self, WindowIdentity};
 use openrecord_capture::windows::WindowsCapturePort;
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_media_core::{PixelFormat, SystemMediaClock, VideoFrame};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
@@ -35,8 +38,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, HWND_BOTTOM, MSG, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("OpenRecordCaptureTestWindow");
@@ -147,6 +150,24 @@ impl TestWindow {
             handle,
             thread: Some(thread),
         }
+    }
+
+    /// Resize the window where it is, without activating it.
+    fn resize(&self, width: i32, height: i32) {
+        // SAFETY: the window is open; the call is sent to its own thread,
+        // which is in its message loop.
+        unsafe {
+            SetWindowPos(
+                HWND(self.handle as *mut std::ffi::c_void),
+                None,
+                0,
+                0,
+                width,
+                height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        }
+        .expect("resize the test window");
     }
 
     /// Close the window and wait until it is destroyed.
@@ -320,6 +341,66 @@ fn a_window_closed_before_opening_is_a_closed_source() {
     } else {
         assert!(matches!(opened, Err(CaptureError::UnsupportedConfig(_))));
     }
+}
+
+/// A window grown, then shrunk, then closed while it is captured (TASK.md
+/// 4.5b): the session makes its buffers again at each new size, frames go
+/// on at that size, and closing ends the capture as a lost source.
+#[test]
+fn a_window_resized_while_captured_goes_on_at_its_new_size_until_it_closes() {
+    if !WindowsCapturePort::is_supported() {
+        println!("WGC is not supported here; nothing to capture");
+        return;
+    }
+    let mut window = TestWindow::open(Place::OffScreen);
+    let descriptor =
+        WindowsCapturePort::describe_window(window.handle).expect("the window is described");
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("a WARP device");
+    let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), device);
+    let mut opened =
+        block_on(port.open(&descriptor, VideoCaptureConfig::default())).expect("open the window");
+    opened.session.start().expect("start capture");
+
+    let mut last_pts = None;
+    for (width, height) in [(WIDTH, HEIGHT), (480, 300), (200, 150)] {
+        window.resize(width, height);
+        let wanted = (width.unsigned_abs(), height.unsigned_abs());
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let captured = opened
+                .frames
+                .recv_timeout(left)
+                .unwrap_or_else(|error| panic!("no frame of {wanted:?}: {error}"));
+            assert!(
+                last_pts <= Some(captured.capture_pts.ticks),
+                "time went back"
+            );
+            last_pts = Some(captured.capture_pts.ticks);
+            if captured.frame.size() == wanted {
+                break;
+            }
+        }
+    }
+
+    window.close();
+    let deadline = Instant::now() + WAIT;
+    let mut events = Vec::new();
+    while !events.contains(&CaptureEvent::SourceClosed) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        events.push(
+            opened
+                .events
+                .recv_timeout(left)
+                .unwrap_or_else(|error| panic!("no SourceClosed after {events:?}: {error}")),
+        );
+    }
+    assert_eq!(
+        events,
+        [CaptureEvent::Started, CaptureEvent::SourceClosed],
+        "a resize is not a loss"
+    );
+    opened.session.stop().expect("stop capture");
 }
 
 #[test]
