@@ -21,9 +21,9 @@ mod english_indicators;
 mod english_inspector;
 mod english_library;
 mod english_production;
-mod english_search;
 mod english_recovery;
 mod english_scenes;
+mod english_search;
 mod english_settings;
 mod french;
 mod french_audio;
@@ -31,10 +31,12 @@ mod french_indicators;
 mod french_inspector;
 mod french_library;
 mod french_production;
-mod french_search;
 mod french_recovery;
 mod french_scenes;
+mod french_search;
 mod french_settings;
+#[cfg(test)]
+mod wording_tests;
 
 use std::cell::Cell;
 
