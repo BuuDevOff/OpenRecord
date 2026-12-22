@@ -62,6 +62,7 @@ use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output_plan::{
     NoOutputEncoder, OutputEncoderSource,
 };
+use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
@@ -497,6 +498,11 @@ pub struct UiServices {
     /// `openrecord_storage::FsSettingsArchive` over the settings folder.
     /// The in-memory services refuse every call and say why.
     pub settings_archive: Arc<dyn SettingsArchive>,
+    /// Platform sign-in for the destinations, for Settings > Accounts
+    /// (TASK.md 9.3e, ADR-0253): the platforms set up for it and the
+    /// OAuth service over the destinations' credential store. `None`: the
+    /// page says sign-in is not available.
+    pub accounts: Option<Arc<AccountLinks>>,
     /// The opt-in adaptive resource policy (ADR-0220, ADR-0266): its
     /// section in Settings > Advanced, and the preview cap and the steps
     /// the window draws and announces. `None`: the section says the
@@ -579,6 +585,7 @@ impl UiServices {
             alerts: Arc::new(AlertService::new()),
             output_encoder: Arc::new(NoOutputEncoder),
             settings_archive: Arc::new(UnavailableSettingsArchive),
+            accounts: None,
             adaptive: None,
         }
     }

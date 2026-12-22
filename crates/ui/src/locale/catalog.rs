@@ -494,6 +494,54 @@ keys! {
     AccountsUseKeyName = "settings.accounts.use_key_name",
     AccountsSignInOnly = "settings.accounts.sign_in_only",
     AccountsKind = "settings.accounts.kind",
+    /// What the page says when this build offers a sign-in.
+    AccountsBrowserNote = "settings.accounts.browser_note",
+    /// Why a platform's Connect button is disabled when no sign-in is set up for it.
+    AccountsNotSetUp = "settings.accounts.not_set_up",
+    /// Under a platform with a sign-in, when it has no destination.
+    AccountsNoDestination = "settings.accounts.no_destination",
+    /// A destination's account while it is read or an action runs.
+    AccountsWorking = "settings.accounts.working",
+    /// The destinations could not be read, `{error}` why.
+    AccountsReadFailed = "settings.accounts.read_failed",
+    /// A destination with an account connected.
+    AccountsLinked = "settings.accounts.linked",
+    /// A destination with an account connected, `{scope}` the access granted.
+    AccountsLinkedScope = "settings.accounts.linked_scope",
+    /// A destination without an account.
+    AccountsNotLinked = "settings.accounts.not_linked",
+    /// A sign-in waiting for the browser.
+    AccountsWaiting = "settings.accounts.waiting",
+    /// The button that stops waiting for the browser.
+    AccountsCancelSignIn = "settings.accounts.cancel_sign_in",
+    /// Its name, `{channel}` the destination.
+    AccountsCancelName = "settings.accounts.cancel_name",
+    /// The name of a destination's Connect button.
+    AccountsConnectChannel = "settings.accounts.connect_channel",
+    /// The button that asks the platform for a fresh token.
+    AccountsRefresh = "settings.accounts.refresh",
+    /// Its name, `{channel}` the destination.
+    AccountsRefreshName = "settings.accounts.refresh_name",
+    /// The button that revokes and forgets an account.
+    AccountsDisconnect = "settings.accounts.disconnect",
+    /// Its name, `{channel}` and `{platform}` the destination.
+    AccountsDisconnectName = "settings.accounts.disconnect_name",
+    /// A refresh the platform answered.
+    AccountsRefreshed = "settings.accounts.refreshed",
+    /// A sign-in the platform no longer accepts.
+    AccountsRelink = "settings.accounts.relink",
+    /// A disconnect the platform confirmed.
+    AccountsRevoked = "settings.accounts.revoked",
+    /// A disconnect the platform did not confirm, `{platform}` it.
+    AccountsForgottenHere = "settings.accounts.forgotten_here",
+    /// A sign-in that did not finish, `{error}` why.
+    AccountsSignInFailed = "settings.accounts.sign_in_failed",
+    /// A refresh that failed, `{error}` why.
+    AccountsRefreshFailed = "settings.accounts.refresh_failed",
+    /// A disconnect that failed, `{error}` why.
+    AccountsDisconnectFailed = "settings.accounts.disconnect_failed",
+    /// Whether an account is connected could not be read, `{error}` why.
+    AccountsReadLinkFailed = "settings.accounts.read_link_failed",
     // The platform catalog's words.
     PlatformGaming = "settings.platform.gaming",
     PlatformSocial = "settings.platform.social",

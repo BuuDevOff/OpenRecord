@@ -306,6 +306,102 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AccountsSignInOnly, "Connexion uniquement"),
     (Key::AccountsKind, "{category} · {auth}"),
+    (
+        Key::AccountsBrowserNote,
+        "Connecter ouvre la page de connexion de la plateforme dans votre navigateur. Le navigateur revient vers Open Record sur cet ordinateur uniquement, et la connexion est gardée dans le coffre d’identifiants du système.",
+    ),
+    (
+        Key::AccountsNotSetUp,
+        "La connexion n’est pas configurée pour cette plateforme",
+    ),
+    (
+        Key::AccountsNoDestination,
+        "Ajoutez une destination sur cette plateforme pour y connecter un compte.",
+    ),
+    (
+        Key::AccountsWorking,
+        "Vérification…",
+    ),
+    (
+        Key::AccountsReadFailed,
+        "Impossible de lire les destinations\u{a0}: {error}",
+    ),
+    (
+        Key::AccountsLinked,
+        "Compte connecté",
+    ),
+    (
+        Key::AccountsLinkedScope,
+        "Compte connecté, avec accès à {scope}",
+    ),
+    (
+        Key::AccountsNotLinked,
+        "Aucun compte connecté",
+    ),
+    (
+        Key::AccountsWaiting,
+        "En attente du navigateur\u{a0}: terminez la connexion là-bas.",
+    ),
+    (
+        Key::AccountsCancelSignIn,
+        "Annuler",
+    ),
+    (
+        Key::AccountsCancelName,
+        "Annuler la connexion de {channel}",
+    ),
+    (
+        Key::AccountsConnectChannel,
+        "Connecter un compte à {channel} sur {platform}",
+    ),
+    (
+        Key::AccountsRefresh,
+        "Actualiser",
+    ),
+    (
+        Key::AccountsRefreshName,
+        "Actualiser la connexion de {channel}",
+    ),
+    (
+        Key::AccountsDisconnect,
+        "Déconnecter",
+    ),
+    (
+        Key::AccountsDisconnectName,
+        "Déconnecter le compte de {channel} sur {platform}",
+    ),
+    (
+        Key::AccountsRefreshed,
+        "La plateforme accepte toujours cette connexion.",
+    ),
+    (
+        Key::AccountsRelink,
+        "La connexion a expiré ou a été révoquée\u{a0}: connectez-vous à nouveau.",
+    ),
+    (
+        Key::AccountsRevoked,
+        "Déconnecté\u{a0}: la plateforme a révoqué l’accès d’Open Record.",
+    ),
+    (
+        Key::AccountsForgottenHere,
+        "Déconnecté ici. Retirez aussi l’accès d’Open Record sur la page de {platform}.",
+    ),
+    (
+        Key::AccountsSignInFailed,
+        "La connexion n’a pas abouti\u{a0}: {error}",
+    ),
+    (
+        Key::AccountsRefreshFailed,
+        "Impossible d’actualiser la connexion\u{a0}: {error}",
+    ),
+    (
+        Key::AccountsDisconnectFailed,
+        "Impossible de déconnecter\u{a0}: {error}",
+    ),
+    (
+        Key::AccountsReadLinkFailed,
+        "Impossible de lire le compte\u{a0}: {error}",
+    ),
     // The platform catalog's words.
     (Key::PlatformGaming, "Jeux vidéo"),
     (Key::PlatformSocial, "Réseaux sociaux"),

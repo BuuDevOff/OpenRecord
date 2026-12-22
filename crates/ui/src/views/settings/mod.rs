@@ -15,6 +15,7 @@
 //! into it; the shell calls it when it hides the tab. Tab and Shift+Tab
 //! move between the controls of the tab once focus is inside it.
 
+mod account_links;
 mod accounts;
 mod appearance;
 mod audio_devices;
@@ -107,6 +108,9 @@ pub struct SettingsView {
     system: system_report::SystemSection,
     /// The Advanced page: the settings backup (ADR-0159).
     backup: backup::BackupSection,
+    /// The Accounts page: the accounts linked to destinations
+    /// (ADR-0253).
+    accounts: account_links::AccountLinksState,
     /// The Audio page: the applied audio routing, once read.
     audio_summary: status_pages::AudioSummary,
     /// The Audio page: the edit being applied and why the last one was
@@ -164,6 +168,7 @@ impl SettingsView {
             camera: virtual_camera::CameraPage::default(),
             system: system_report::SystemSection::default(),
             backup: backup::BackupSection::default(),
+            accounts: account_links::AccountLinksState::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,
@@ -219,6 +224,9 @@ impl SettingsView {
         if self.category == SettingsCategory::Hotkeys {
             self.hotkeys.leave();
         }
+        if self.category == SettingsCategory::Accounts {
+            self.accounts.leave();
+        }
         // The installed plugins are read again each time the page opens.
         if category == SettingsCategory::Plugins {
             self.read_plugins(cx);
@@ -241,6 +249,7 @@ impl SettingsView {
         self.camera.leave();
         self.hotkeys.leave();
         self.delay.leave();
+        self.accounts.leave();
         self.search.forget();
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();

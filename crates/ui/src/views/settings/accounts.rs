@@ -1,10 +1,16 @@
 //! The Accounts page: the platforms of the catalog that offer sign-in.
-//! Sign-in is not built yet, so every Connect button is disabled and says
-//! why; platforms that also take a stream key offer that way instead.
+//! When this build offers a sign-in on a platform (`account_links.rs`,
+//! ADR-0253), each of its destinations can connect an account; otherwise
+//! the platform's Connect button is disabled and says why. Platforms that
+//! also take a stream key offer that way too.
+
+use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
+use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_domain::platform::{AuthMethod, PlatformInfo};
 
+use super::account_links::{links_of, offers};
 use super::destinations::catalog::{auth_label, category_label, is_custom};
 use super::page::{column, page_header, page_note};
 use super::{SettingsCategory, SettingsView};
@@ -32,6 +38,41 @@ pub(super) fn sign_in_platforms(catalog: &[PlatformInfo]) -> Vec<&PlatformInfo> 
         .collect()
 }
 
+/// What a platform's line says under its name: its category and how it
+/// signs in.
+fn kind_text(platform: &PlatformInfo, language: Language) -> String {
+    let auth = if platform.auth == AuthMethod::OAuth {
+        text(Key::AccountsSignInOnly, language)
+    } else {
+        auth_label(platform.auth, language)
+    };
+    fill(
+        Key::AccountsKind,
+        language,
+        &[
+            ("category", category_label(platform.category, language)),
+            ("auth", auth),
+        ],
+    )
+}
+
+/// Why the Connect button of `platform` is disabled, or `None` when its
+/// destinations connect on their own lines because `links` offers a
+/// sign-in on it.
+fn why_no_connect(
+    links: Option<&Arc<AccountLinks>>,
+    platform: &PlatformInfo,
+    language: Language,
+) -> Option<&'static str> {
+    if offers(links, platform) {
+        None
+    } else if links.is_some() {
+        Some(text(Key::AccountsNotSetUp, language))
+    } else {
+        Some(text(Key::AccountsNotYet, language))
+    }
+}
+
 impl SettingsView {
     pub(super) fn render_accounts(
         &mut self,
@@ -41,6 +82,15 @@ impl SettingsView {
         let category = SettingsCategory::Accounts;
         let language = locale::language(cx);
         let platforms = sign_in_platforms(self.catalog);
+        let links = links_of(cx);
+        if let Some(links) = &links {
+            self.read_account_links(links, cx);
+        }
+        let page_says = if links.is_some() {
+            Key::AccountsBrowserNote
+        } else {
+            Key::AccountsUnavailable
+        };
         let panel = glass_panel(palette).child(section_header(
             text(Key::AccountsPlatforms, language),
             (!platforms.is_empty()).then(|| platforms.len().to_string().into()),
@@ -62,6 +112,9 @@ impl SettingsView {
                 .gap(px(2.0));
             for (index, platform) in platforms.into_iter().enumerate() {
                 rows = rows.child(self.account_row(index, platform, language, palette, cx));
+                if offers(links.as_ref(), platform) {
+                    rows = rows.child(self.destination_lines(platform, language, palette, cx));
+                }
             }
             panel.child(rows)
         };
@@ -71,7 +124,7 @@ impl SettingsView {
                 category.summary_in(language),
                 palette,
             ))
-            .child(page_note(text(Key::AccountsUnavailable, language), palette))
+            .child(page_note(text(page_says, language), palette))
             .child(panel)
             .into_any_element()
     }
@@ -85,15 +138,20 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let name = [("platform", platform.name)];
-        let connect = button(
-            ("connect-account", index),
-            text(Key::AccountsConnect, language),
-            ButtonKind::Secondary,
-            true,
-            palette,
-        )
-        .aria_label(fill(Key::AccountsConnectName, language, &name))
-        .aria_description(text(Key::AccountsNotYet, language));
+        // Where this build offers a sign-in, each destination connects on
+        // its own line; elsewhere the button says why it cannot.
+        let why_not = why_no_connect(links_of(cx).as_ref(), platform, language);
+        let connect = why_not.map(|why_not| {
+            button(
+                ("connect-account", index),
+                text(Key::AccountsConnect, language),
+                ButtonKind::Secondary,
+                true,
+                palette,
+            )
+            .aria_label(fill(Key::AccountsConnectName, language, &name))
+            .aria_description(why_not)
+        });
         let mut actions = div().flex().items_center().gap(px(spacing::S));
         if platform.auth == AuthMethod::OAuthOrStreamKey {
             let focus = self.focus.get(
@@ -151,21 +209,7 @@ impl SettingsView {
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
                             .truncate()
-                            .child(fill(
-                                Key::AccountsKind,
-                                language,
-                                &[
-                                    ("category", category_label(platform.category, language)),
-                                    (
-                                        "auth",
-                                        if platform.auth == AuthMethod::OAuth {
-                                            text(Key::AccountsSignInOnly, language)
-                                        } else {
-                                            auth_label(platform.auth, language)
-                                        },
-                                    ),
-                                ],
-                            )),
+                            .child(kind_text(platform, language)),
                     ),
             )
             .child(
@@ -174,13 +218,13 @@ impl SettingsView {
                     .flex_col()
                     .items_end()
                     .gap(px(spacing::XS))
-                    .child(actions.child(connect))
-                    .child(
+                    .child(actions.children(connect))
+                    .children(why_not.map(|why_not| {
                         div()
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
-                            .child(text(Key::AccountsNotYet, language)),
-                    ),
+                            .child(why_not)
+                    })),
             )
     }
 }

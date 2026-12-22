@@ -271,6 +271,102 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsUseKeyName, "Add {platform} with a stream key"),
     (Key::AccountsSignInOnly, "Sign-in only"),
     (Key::AccountsKind, "{category} · {auth}"),
+    (
+        Key::AccountsBrowserNote,
+        "Connect opens the platform's sign-in page in your browser. The browser comes back to Open Record on this computer only, and the sign-in is kept in the system's credential store.",
+    ),
+    (
+        Key::AccountsNotSetUp,
+        "Sign-in is not set up for this platform",
+    ),
+    (
+        Key::AccountsNoDestination,
+        "Add a destination on this platform to connect an account to it.",
+    ),
+    (
+        Key::AccountsWorking,
+        "Checking…",
+    ),
+    (
+        Key::AccountsReadFailed,
+        "Could not read the destinations: {error}",
+    ),
+    (
+        Key::AccountsLinked,
+        "Account connected",
+    ),
+    (
+        Key::AccountsLinkedScope,
+        "Account connected, with access to {scope}",
+    ),
+    (
+        Key::AccountsNotLinked,
+        "No account connected",
+    ),
+    (
+        Key::AccountsWaiting,
+        "Waiting for the browser: finish the sign-in there.",
+    ),
+    (
+        Key::AccountsCancelSignIn,
+        "Cancel",
+    ),
+    (
+        Key::AccountsCancelName,
+        "Cancel the sign-in of {channel}",
+    ),
+    (
+        Key::AccountsConnectChannel,
+        "Connect an account to {channel} on {platform}",
+    ),
+    (
+        Key::AccountsRefresh,
+        "Refresh",
+    ),
+    (
+        Key::AccountsRefreshName,
+        "Refresh the sign-in of {channel}",
+    ),
+    (
+        Key::AccountsDisconnect,
+        "Disconnect",
+    ),
+    (
+        Key::AccountsDisconnectName,
+        "Disconnect the account of {channel} on {platform}",
+    ),
+    (
+        Key::AccountsRefreshed,
+        "The platform still accepts this sign-in.",
+    ),
+    (
+        Key::AccountsRelink,
+        "The sign-in expired or was revoked: connect again.",
+    ),
+    (
+        Key::AccountsRevoked,
+        "Disconnected: the platform revoked Open Record's access.",
+    ),
+    (
+        Key::AccountsForgottenHere,
+        "Disconnected here. Also remove Open Record's access on {platform}'s own page.",
+    ),
+    (
+        Key::AccountsSignInFailed,
+        "The sign-in did not finish: {error}",
+    ),
+    (
+        Key::AccountsRefreshFailed,
+        "Could not refresh the sign-in: {error}",
+    ),
+    (
+        Key::AccountsDisconnectFailed,
+        "Could not disconnect: {error}",
+    ),
+    (
+        Key::AccountsReadLinkFailed,
+        "Could not read the account: {error}",
+    ),
     // The platform catalog's words.
     (Key::PlatformGaming, "Gaming"),
     (Key::PlatformSocial, "Social"),
