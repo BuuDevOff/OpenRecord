@@ -66,7 +66,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v1.json", "v2.json", "v3-recordings-folder.json", "v3-virtual-camera.json",
     "v3-update-check.json", "v3-pointer-light.json", "v4.json", "v5.json", "v6.json",
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
-    "v14.json", "v15.json", "v16.json", "v17.json",
+    "v14.json", "v15.json", "v16.json", "v17.json", "v18.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -83,6 +83,7 @@ const EFFECT_PRESETS: &[Fixture] = fixtures!("effect-preset":
 
 const SCENES: &[Fixture] = fixtures!("scenes":
     "v1.json", "v2.json", "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
+    "v9.json",
 );
 
 const DESTINATIONS: &[Fixture] = fixtures!("destinations": "v1.json", "v2.json", "v3.json");

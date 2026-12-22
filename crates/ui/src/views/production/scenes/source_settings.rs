@@ -219,6 +219,8 @@ pub(super) fn settings_lines(
                 text(Key::ChatWidgetSettingsSaved, current()).to_owned(),
             ));
         }
+        // Its editor comes with its strings in the catalog (ADR-0239).
+        SourceKind::AlertWidget(_) => {}
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(
                 id,

@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 9 (ADR-0026,
+//! On-disk format of the scene collection, version 10 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
-//! ADR-0232).
+//! ADR-0232, ADR-0239).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 9,
+//!   "version": 10,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -101,11 +101,13 @@
 //! had no `region`, and its step gives every source `null`, the whole
 //! display; version 7 had no video file kind, so its step changes
 //! nothing (ADR-0193), nor does version 8's, which had no chat widget
-//! kind (ADR-0232). The types keep the suffix of the version that
+//! kind (ADR-0232), nor version 9's, which had no alert widget kind
+//! (ADR-0239). The types keep the suffix of the version that
 //! introduced them. They are private so that
 //! the domain stays free of serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
+use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::chat::LinkFilter;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
@@ -116,9 +118,9 @@ use openrecord_domain::scene::{
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter, SlideTransition, Slides, Slideshow,
-    SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile,
-    VideoModeChoice,
+    AlertAnimation, AlertWidget, CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter,
+    SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign,
+    TextOutline, VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +128,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 9;
+pub(super) const VERSION: u64 = 10;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -148,7 +150,7 @@ pub(super) struct Migration {
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
-    V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9,
+    V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -340,6 +342,19 @@ fn v8_to_v9(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 9 to 10: nothing to change, since version 9 had no alert
+/// widget source (ADR-0239).
+pub(super) const V9_TO_V10: Migration = Migration {
+    from: 9,
+    apply: v9_to_v10,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v9_to_v10(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -460,6 +475,132 @@ enum KindV1 {
     },
     /// Since version 9.
     ChatWidget(ChatWidgetV9),
+    /// Since version 10.
+    AlertWidget(AlertWidgetV10),
+}
+
+/// The settings of an alert widget (ADR-0239).
+#[derive(Serialize, Deserialize)]
+struct AlertWidgetV10 {
+    width: u32,
+    height: u32,
+    font: ChatFontV9,
+    font_px: u32,
+    text_rgba: String,
+    accent_rgba: String,
+    background_rgba: String,
+    opacity_percent: u8,
+    padding_px: u32,
+    animation: AlertAnimationV10,
+    shown_secs: u32,
+    gap_secs: u32,
+    max_per_minute: u32,
+    kinds: Vec<AlertKindV10>,
+    show_message: bool,
+    platforms: Vec<String>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AlertAnimationV10 {
+    None,
+    Fade,
+    Slide,
+    Pop,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AlertKindV10 {
+    Follow,
+    Subscription,
+    GiftedSubscriptions,
+    Raid,
+    Cheer,
+    Donation,
+}
+
+impl From<&AlertWidget> for AlertWidgetV10 {
+    fn from(widget: &AlertWidget) -> Self {
+        Self {
+            width: widget.size.width,
+            height: widget.size.height,
+            font: ChatFontV9::from(widget.font),
+            font_px: widget.font_px,
+            text_rgba: format_rgba(widget.text_rgba),
+            accent_rgba: format_rgba(widget.accent_rgba),
+            background_rgba: format_rgba(widget.background_rgba),
+            opacity_percent: widget.opacity_percent,
+            padding_px: widget.padding_px,
+            animation: match widget.animation {
+                AlertAnimation::None => AlertAnimationV10::None,
+                AlertAnimation::Fade => AlertAnimationV10::Fade,
+                AlertAnimation::Slide => AlertAnimationV10::Slide,
+                AlertAnimation::Pop => AlertAnimationV10::Pop,
+            },
+            shown_secs: widget.shown_secs,
+            gap_secs: widget.gap_secs,
+            max_per_minute: widget.max_per_minute,
+            kinds: widget
+                .kinds
+                .iter()
+                .map(|kind| match kind {
+                    AlertKindTag::Follow => AlertKindV10::Follow,
+                    AlertKindTag::Subscription => AlertKindV10::Subscription,
+                    AlertKindTag::GiftedSubscriptions => AlertKindV10::GiftedSubscriptions,
+                    AlertKindTag::Raid => AlertKindV10::Raid,
+                    AlertKindTag::Cheer => AlertKindV10::Cheer,
+                    AlertKindTag::Donation => AlertKindV10::Donation,
+                })
+                .collect(),
+            show_message: widget.show_message,
+            platforms: widget
+                .platforms
+                .iter()
+                .map(|platform| platform.as_str().to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl AlertWidgetV10 {
+    /// The widget; its ranges are checked with the rest of the
+    /// collection.
+    fn into_widget(self) -> Result<AlertWidget, DecodeError> {
+        Ok(AlertWidget {
+            size: Size::new(self.width, self.height),
+            font: self.font.into(),
+            font_px: self.font_px,
+            text_rgba: parse_rgba(&self.text_rgba)?,
+            accent_rgba: parse_rgba(&self.accent_rgba)?,
+            background_rgba: parse_rgba(&self.background_rgba)?,
+            opacity_percent: self.opacity_percent,
+            padding_px: self.padding_px,
+            animation: match self.animation {
+                AlertAnimationV10::None => AlertAnimation::None,
+                AlertAnimationV10::Fade => AlertAnimation::Fade,
+                AlertAnimationV10::Slide => AlertAnimation::Slide,
+                AlertAnimationV10::Pop => AlertAnimation::Pop,
+            },
+            shown_secs: self.shown_secs,
+            gap_secs: self.gap_secs,
+            max_per_minute: self.max_per_minute,
+            kinds: self
+                .kinds
+                .into_iter()
+                .map(|kind| match kind {
+                    AlertKindV10::Follow => AlertKindTag::Follow,
+                    AlertKindV10::Subscription => AlertKindTag::Subscription,
+                    AlertKindV10::GiftedSubscriptions => AlertKindTag::GiftedSubscriptions,
+                    AlertKindV10::Raid => AlertKindTag::Raid,
+                    AlertKindV10::Cheer => AlertKindTag::Cheer,
+                    AlertKindV10::Donation => AlertKindTag::Donation,
+                })
+                .collect(),
+            show_message: self.show_message,
+            platforms: self.platforms.into_iter().map(PlatformId::new).collect(),
+        })
+    }
 }
 
 /// The settings of a chat widget (ADR-0232).
@@ -498,16 +639,32 @@ enum LinksV9 {
     NoLinks,
 }
 
+impl From<ChatFont> for ChatFontV9 {
+    fn from(font: ChatFont) -> Self {
+        match font {
+            ChatFont::Sans => Self::Sans,
+            ChatFont::Serif => Self::Serif,
+            ChatFont::Monospace => Self::Monospace,
+        }
+    }
+}
+
+impl From<ChatFontV9> for ChatFont {
+    fn from(font: ChatFontV9) -> Self {
+        match font {
+            ChatFontV9::Sans => Self::Sans,
+            ChatFontV9::Serif => Self::Serif,
+            ChatFontV9::Monospace => Self::Monospace,
+        }
+    }
+}
+
 impl From<&ChatWidget> for ChatWidgetV9 {
     fn from(widget: &ChatWidget) -> Self {
         Self {
             width: widget.size.width,
             height: widget.size.height,
-            font: match widget.font {
-                ChatFont::Sans => ChatFontV9::Sans,
-                ChatFont::Serif => ChatFontV9::Serif,
-                ChatFont::Monospace => ChatFontV9::Monospace,
-            },
+            font: ChatFontV9::from(widget.font),
             font_px: widget.font_px,
             text_rgba: format_rgba(widget.text_rgba),
             author_colors: widget.author_colors,
@@ -539,11 +696,7 @@ impl ChatWidgetV9 {
     fn into_widget(self) -> Result<ChatWidget, DecodeError> {
         Ok(ChatWidget {
             size: Size::new(self.width, self.height),
-            font: match self.font {
-                ChatFontV9::Sans => ChatFont::Sans,
-                ChatFontV9::Serif => ChatFont::Serif,
-                ChatFontV9::Monospace => ChatFont::Monospace,
-            },
+            font: self.font.into(),
             font_px: self.font_px,
             text_rgba: parse_rgba(&self.text_rgba)?,
             author_colors: self.author_colors,
@@ -942,6 +1095,7 @@ impl From<&SourceKind> for KindV1 {
                 paused: video.paused,
             },
             SourceKind::ChatWidget(widget) => Self::ChatWidget(ChatWidgetV9::from(widget)),
+            SourceKind::AlertWidget(widget) => Self::AlertWidget(AlertWidgetV10::from(widget)),
         }
     }
 }
@@ -1220,6 +1374,7 @@ impl SourceV1 {
                 paused,
             }),
             KindV1::ChatWidget(widget) => SourceKind::ChatWidget(widget.into_widget()?),
+            KindV1::AlertWidget(widget) => SourceKind::AlertWidget(widget.into_widget()?),
         };
         let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
         source.region = self
@@ -1406,6 +1561,8 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
         .ok_or(DecodeError::Invalid(None))
 }
 
+#[cfg(test)]
+mod alert_widget_tests;
 #[cfg(test)]
 mod chat_widget_tests;
 #[cfg(test)]

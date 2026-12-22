@@ -13,7 +13,7 @@ use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
 };
-use openrecord_domain::source::{ChatWidget, Slides, SourceKind, SourceKindTag};
+use openrecord_domain::source::{AlertWidget, ChatWidget, Slides, SourceKind, SourceKindTag};
 
 use crate::locale::{current, fill, text, Key, Language};
 use crate::services::ScenePersistence;
@@ -30,6 +30,8 @@ fn say(key: Key) -> String {
 /// The name of a kind of source, in the language of the moment.
 pub fn kind_label(tag: SourceKindTag) -> &'static str {
     let key = match tag {
+        // Named by the domain until the catalog holds its name (ADR-0239).
+        SourceKindTag::AlertWidget => return tag.label(),
         SourceKindTag::Display => Key::SourceKindDisplay,
         SourceKindTag::Window => Key::SourceKindWindow,
         SourceKindTag::VideoDevice => Key::SourceKindVideoDevice,
@@ -272,7 +274,9 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::Image { file } => file
             .as_deref()
             .map_or_else(not_chosen, |file| file_name(file).to_owned()),
-        SourceKind::Color { size, .. } | SourceKind::ChatWidget(ChatWidget { size, .. }) => {
+        SourceKind::Color { size, .. }
+        | SourceKind::ChatWidget(ChatWidget { size, .. })
+        | SourceKind::AlertWidget(AlertWidget { size, .. }) => {
             format!("{}×{}", size.width, size.height)
         }
         SourceKind::Text { text, .. } => {

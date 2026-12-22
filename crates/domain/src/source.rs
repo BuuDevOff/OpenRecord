@@ -8,9 +8,9 @@
 //! The kinds are data. Version 1 has six of them, each with a render path
 //! planned for the first compositor; other kinds are added with their
 //! render path and a schema version bump: the slideshow (ADR-0165) and
-//! the video file (ADR-0193) and the chat widget (ADR-0232) came that
-//! way, and game, browser, alerts, media playlist, network, plugin and
-//! audio file are still to come.
+//! the video file (ADR-0193), the chat widget (ADR-0232) and the alert
+//! widget (ADR-0239) came that way, and game, browser, media playlist,
+//! network, plugin and audio file are still to come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
@@ -105,6 +105,10 @@ pub enum SourceKind {
     /// The chat of the linked channels, drawn for the audience
     /// (ADR-0232).
     ChatWidget(ChatWidget),
+    /// The alerts of the linked channels (follows, subscriptions, raids,
+    /// cheers, donations), drawn for the audience one at a time
+    /// (ADR-0239).
+    AlertWidget(AlertWidget),
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -143,6 +147,8 @@ pub enum SourceKindTag {
     VideoFile,
     /// [`SourceKind::ChatWidget`].
     ChatWidget,
+    /// [`SourceKind::AlertWidget`].
+    AlertWidget,
 }
 
 /// How the lines of a text source line up with each other.
@@ -199,7 +205,7 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
@@ -209,6 +215,7 @@ impl SourceKindTag {
         Self::Color,
         Self::Text,
         Self::ChatWidget,
+        Self::AlertWidget,
     ];
 
     /// Name of the kind for the user, also the default name of a new
@@ -225,6 +232,7 @@ impl SourceKindTag {
             Self::Slideshow => "Slideshow",
             Self::VideoFile => "Video file",
             Self::ChatWidget => "Chat widget",
+            Self::AlertWidget => "Alert widget",
         }
     }
 
@@ -267,6 +275,7 @@ impl SourceKindTag {
             Self::Slideshow => SourceKind::Slideshow(Slideshow::default()),
             Self::VideoFile => SourceKind::VideoFile(VideoFile::default()),
             Self::ChatWidget => SourceKind::ChatWidget(ChatWidget::default()),
+            Self::AlertWidget => SourceKind::AlertWidget(AlertWidget::default()),
         }
     }
 }
@@ -285,6 +294,7 @@ impl SourceKind {
             Self::Slideshow(_) => SourceKindTag::Slideshow,
             Self::VideoFile(_) => SourceKindTag::VideoFile,
             Self::ChatWidget(_) => SourceKindTag::ChatWidget,
+            Self::AlertWidget(_) => SourceKindTag::AlertWidget,
         }
     }
 
@@ -299,18 +309,21 @@ impl SourceKind {
             | Self::Text { .. }
             | Self::Slideshow(_)
             | Self::VideoFile(_)
-            | Self::ChatWidget(_) => None,
+            | Self::ChatWidget(_)
+            | Self::AlertWidget(_) => None,
         }
     }
 
     /// Size the source has without asking an adapter: only a colour source
-    /// and a chat widget know their own size. Captures, images and text
-    /// are sized by the adapter that produces their pixels.
+    /// and the chat and alert widgets know their own size. Captures,
+    /// images and text are sized by the adapter that produces their
+    /// pixels.
     #[must_use]
     pub const fn intrinsic_size(&self) -> Option<Size> {
         match self {
             Self::Color { size, .. } => Some(*size),
             Self::ChatWidget(widget) => Some(widget.size),
+            Self::AlertWidget(widget) => Some(widget.size),
             _ => None,
         }
     }
@@ -364,7 +377,8 @@ mod tests {
                 "Video file",
                 "Color",
                 "Text",
-                "Chat widget"
+                "Chat widget",
+                "Alert widget"
             ]
         );
         for tag in SourceKindTag::ALL {

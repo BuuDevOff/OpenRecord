@@ -15,8 +15,8 @@ use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{
-    CaptureTarget, ChatWidgetProblem, Slides, Slideshow, Source, SourceKind, SourceRegion,
-    VideoModeChoice,
+    AlertWidgetProblem, CaptureTarget, ChatWidgetProblem, Slides, Slideshow, Source, SourceKind,
+    SourceRegion, VideoModeChoice,
 };
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
@@ -130,6 +130,8 @@ pub enum SourceProblem {
     RegionNotDisplay,
     /// A chat widget setting is out of range (ADR-0232).
     ChatWidget(ChatWidgetProblem),
+    /// The settings of an alert widget are out of range (ADR-0239).
+    AlertWidget(AlertWidgetProblem),
 }
 
 impl fmt::Display for SourceProblem {
@@ -179,6 +181,23 @@ impl fmt::Display for SourceProblem {
                 }
                 ChatWidgetProblem::Platforms => {
                     "the chat widget's filter lists more than 64 platforms or a malformed one"
+                }
+            },
+            Self::AlertWidget(problem) => match problem {
+                AlertWidgetProblem::Size => {
+                    "the alert widget is not between 1 and 4096 pixels on each side"
+                }
+                AlertWidgetProblem::FontSize => {
+                    "the alert widget's font size is not between 8 and 160 pixels"
+                }
+                AlertWidgetProblem::Opacity => "the alert widget's opacity is above 100 %",
+                AlertWidgetProblem::Padding => "the alert widget's padding is above 256 pixels",
+                AlertWidgetProblem::Pacing => {
+                    "the alert widget does not show an alert for 1 to 60 seconds, wait at most \
+                     60 seconds between two, or start 1 to 60 a minute"
+                }
+                AlertWidgetProblem::Platforms => {
+                    "the alert widget's filter lists more than 64 platforms or a malformed one"
                 }
             },
         })
@@ -466,6 +485,9 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::ChatWidget(widget) => widget
             .problem()
             .map_or(Ok(()), |problem| Err(SourceProblem::ChatWidget(problem))),
+        SourceKind::AlertWidget(widget) => widget
+            .problem()
+            .map_or(Ok(()), |problem| Err(SourceProblem::AlertWidget(problem))),
         SourceKind::Color { size, .. } => {
             if size_in_range(*size) {
                 Ok(())

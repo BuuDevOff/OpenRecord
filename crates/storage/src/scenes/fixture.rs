@@ -268,6 +268,7 @@ pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
     schema::V6_TO_V7,
     schema::V7_TO_V8,
     schema::V8_TO_V9,
+    schema::V9_TO_V10,
 ];
 
 /// Every item transform of `document`, scene by scene, groups before
