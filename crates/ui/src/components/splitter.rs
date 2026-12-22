@@ -122,12 +122,15 @@ pub fn splitter_drag_value(start: SplitterValue, from: f32, to: f32, grows: Grow
     start.clamp(size)
 }
 
-/// The coordinate of `point` along a bar's axis of movement.
+/// The coordinate of `point` along a bar's axis of movement, in design
+/// pixels: the sizes a splitter edits are drawn through
+/// [`crate::tokens::px`], so a drag moves the edge with the pointer at
+/// every interface scale.
 fn along(axis: SplitterAxis, point: Point<Pixels>) -> f32 {
-    match axis {
-        SplitterAxis::Vertical => f32::from(point.x),
-        SplitterAxis::Horizontal => f32::from(point.y),
-    }
+    crate::tokens::design(match axis {
+        SplitterAxis::Vertical => point.x,
+        SplitterAxis::Horizontal => point.y,
+    })
 }
 
 /// What a splitter shows and how it reports.
@@ -508,6 +511,27 @@ mod tests {
         let inputs = host.read_with(&cx, |host, _| host.state.inputs.borrow().clone());
         assert!(matches!(inputs.first(), Some(SplitterInput::Press(_))));
         assert_eq!(inputs.last(), Some(&SplitterInput::Release));
+    }
+
+    #[test]
+    fn at_an_interface_scale_a_drag_moves_the_size_by_the_pointer_in_design_pixels() {
+        crate::tokens::set_ui_scale(150);
+        let (mut cx, host) = open();
+        with_focus(&mut cx, &host);
+        cx.run_until_parked();
+        let start = centre(&mut cx, "test-splitter");
+        let left = MouseButton::Left;
+        cx.simulate_mouse_down(start, left, Modifiers::none());
+        // 150 logical pixels at 150 % are 100 design pixels: an edge drawn
+        // through `tokens::px` moves with the pointer.
+        cx.simulate_mouse_move(
+            point(start.x + gpui::px(150.0), start.y),
+            left,
+            Modifiers::none(),
+        );
+        let size = host.read_with(&cx, |host, _| host.state.size);
+        crate::tokens::set_ui_scale(100);
+        assert!((size - 332.0).abs() < 0.01, "{size}");
     }
 
     #[test]

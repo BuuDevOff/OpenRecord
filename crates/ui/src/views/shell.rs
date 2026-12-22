@@ -125,6 +125,11 @@ impl Shell {
             backdrop::animate_resizes(settings),
         );
         let production = cx.new(ProductionView::new);
+        // The display settings (ADR-0161): the interface scale, the motion
+        // and the preview detail. Without saved ones, the motion an older
+        // build kept with the layout.
+        let motion = production.read(cx).motion();
+        display_settings::init(motion, cx);
         // Tab reaches the tab bar from the Production tab and stays there.
         let tabs_focus = cx.focus_handle().tab_stop(true);
         production.update(cx, |production, _| {
@@ -174,6 +179,10 @@ impl Shell {
             shell.follow_system_contrast(cx);
         })
         .detach();
+        // The system's animation setting is changed away from this window
+        // too: the System motion reads it again when the window comes back.
+        cx.observe_window_activation(window, |_, _, cx| display_settings::follow_system(cx))
+            .detach();
         // Before the Settings view, whose Updates page reads it.
         let update = cx.new(UpdateView::new);
         cx.set_global(UpdateHandle(update.clone()));
@@ -263,8 +272,10 @@ impl Shell {
         }));
     }
 
-    /// How much the interface moves (Settings > Appearance). Production
-    /// keeps it with the layout.
+    /// How much the interface moves, as Production keeps it with the
+    /// layout. The display settings decide it now ([`display_settings`]);
+    /// the layout keeps an override for builds before them.
+    #[cfg(test)]
     pub(super) fn motion(&self, cx: &App) -> openrecord_application::ports::workspace::Motion {
         self.production.read(cx).motion()
     }
@@ -378,9 +389,16 @@ mod appearance_tests;
 mod display_tests;
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod ui_scale_tests;
+
+pub(super) mod display_settings;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        // Before any size is drawn: the interface scale this window has
+        // room for (ADR-0161).
+        display_settings::fit(window.viewport_size(), cx);
         let _probe = crate::probe::enter(crate::probe::View::Shell);
         let palette = self.settings.palette();
         let this = cx.entity().downgrade();

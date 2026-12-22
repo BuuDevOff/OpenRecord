@@ -8,8 +8,9 @@
 //! preview frame. Recordings, streams and the program output do not
 //! depend on the preview, so they keep their own size.
 //!
-//! The choice lives in a GPUI global for the session: no preferences
-//! field holds it yet (ADR-0095), so it is Full again at each start.
+//! The choice lives in a GPUI global that the display settings set
+//! (`views::shell::display_settings`, ADR-0161), which keep it in the
+//! preferences.
 
 use gpui::{App, Global};
 
@@ -61,15 +62,15 @@ impl PreviewQuality {
         display_scale * self.factor()
     }
 
-    /// The quality chosen in this session; Full until one is chosen.
+    /// The quality in force; Full until the display settings choose one.
     #[must_use]
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
 
-    /// Choose `quality` for the rest of the session. The preview stage
-    /// observes the global and asks for frames of the new size at its
-    /// next poll.
+    /// Put `quality` in force. The preview stage observes the global and
+    /// asks for frames of the new size at its next poll. The display
+    /// settings call it; to keep a choice, change them instead.
     pub fn choose(quality: Self, cx: &mut App) {
         if cx.try_global::<Self>() != Some(&quality) {
             cx.set_global(quality);

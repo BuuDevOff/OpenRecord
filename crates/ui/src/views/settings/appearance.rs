@@ -1,9 +1,9 @@
 //! The Appearance page of the Settings tab: theme and glass, applied live
 //! (TASK.md 11.2, 11.8). The shell owns the settings; the page reads them
 //! from the [`Appearance`] global and edits them through the shell. The
-//! Display section's motion setting is kept by Production with the
-//! layout (`workspace.json`), and reached through the shell too; its
-//! preview quality lives in a global for the session (ADR-0095).
+//! Display section's interface scale, motion and preview quality are the
+//! display settings (`shell::display_settings`, ADR-0161), kept in the
+//! preferences; its layouts arrange Production through the shell.
 
 use std::rc::Rc;
 
@@ -22,7 +22,9 @@ use crate::preview_quality::PreviewQuality;
 use crate::services::{Persistence, UiServices};
 use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
+use crate::views::shell::display_settings as display;
 use crate::views::Shell;
+use openrecord_application::ports::preferences::{MotionChoice, UI_SCALE_STEPS};
 use openrecord_application::ports::workspace::{Motion, LAYOUT_PRESETS};
 
 /// Narrowest the label column of a row gets before the control wraps
@@ -102,25 +104,44 @@ struct SwitchRow {
     flip: fn(&mut ThemeSettings),
 }
 
-/// The choices of the Motion row, in their order.
-const MOTIONS: [Motion; 2] = [Motion::Full, Motion::Reduced];
+/// What the Motion row says under its title while the system's
+/// animation setting can be read.
+const MOTION_CAPTION: &str = "System follows the animation setting of this computer.";
 
-/// What the Motion row says under its title.
-/// GPUI reads no system setting for motion, so the row says so.
-const MOTION_CAPTION: &str = "Reduced skips movement; the system setting is not read.";
+/// What the Motion row says where the system's setting cannot be read:
+/// System is then Full.
+const MOTION_CAPTION_UNREAD: &str = "This computer's animation setting is not read here.";
+
+/// What the Interface scale row says under its title.
+/// Above 100 %, a small window lowers the scale (`display::fit`).
+const SCALE_CAPTION: &str = "Sizes text and controls as far as the window has room.";
 
 /// What the Layout row says under its title.
 const LAYOUT_CAPTION: &str = "Arranges the Production tab at once.";
 
-/// What the Preview quality row says under its title. No preferences
-/// field holds the choice yet (ADR-0095), so the row says it is not kept.
-const PREVIEW_QUALITY_CAPTION: &str = "Lower draws fewer preview pixels; resets on restart.";
+/// What the Preview quality row says under its title.
+const PREVIEW_QUALITY_CAPTION: &str = "Lower draws fewer preview pixels.";
 
 /// The name of `motion` in the Motion row.
-fn motion_label(motion: Motion) -> &'static str {
+fn motion_label(motion: MotionChoice) -> &'static str {
     match motion {
-        Motion::Full => "Full",
-        Motion::Reduced => "Reduced",
+        MotionChoice::System => "System",
+        MotionChoice::Full => "Full",
+        MotionChoice::Reduced => "Reduced",
+    }
+}
+
+/// The name of an interface scale in percent, as the sliders write
+/// percentages.
+fn scale_label(percent: u16) -> &'static str {
+    match percent {
+        80 => "80 %",
+        90 => "90 %",
+        100 => "100 %",
+        110 => "110 %",
+        125 => "125 %",
+        150 => "150 %",
+        _ => "",
     }
 }
 
@@ -173,6 +194,13 @@ impl SettingsView {
                     error_note("appearance-error", SharedString::from(error), palette)
                 }),
             )
+            .children(display::error(cx).map(|error| {
+                error_note(
+                    "display-error",
+                    SharedString::from(error.to_owned()),
+                    palette,
+                )
+            }))
             .child(self.theme_section(settings, palette, cx))
             .child(self.glass_section(settings, palette, cx))
             .child(self.display_section(palette, cx))
@@ -290,33 +318,10 @@ impl SettingsView {
         )
     }
 
-    /// The display settings: how much the interface moves, and layouts of
-    /// the Production tab to start from.
+    /// The display settings: the interface scale, how much the interface
+    /// moves, the preview quality, and layouts of the Production tab to
+    /// start from.
     fn display_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        let current = self
-            .shell
-            .upgrade()
-            .map_or_default(|shell| shell.read(cx).motion(cx));
-        let labels: Vec<SharedString> = MOTIONS
-            .iter()
-            .map(|motion| SharedString::new_static(motion_label(*motion)))
-            .collect();
-        let selected = MOTIONS
-            .iter()
-            .position(|motion| *motion == current)
-            .unwrap_or_default();
-        let shell = self.shell.clone();
-        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
-            if let Some(motion) = MOTIONS.get(index).copied() {
-                // The shell only goes away with its window.
-                let _ = shell.update(cx, |shell, cx| shell.set_motion(motion, cx));
-            }
-        });
-        let focus = self.focus.get("appearance-motion", 0, cx);
-        let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
-            "motion", &labels, selected, &focus, ringed, palette, &on_select,
-        );
         let mut presets = div().flex().flex_wrap().gap(px(spacing::S));
         for (index, preset) in LAYOUT_PRESETS.iter().enumerate() {
             let focus = self.focus.get(
@@ -348,12 +353,8 @@ impl SettingsView {
         }
         glass_panel(palette)
             .child(section_header("Display", None, palette))
-            .child(setting_row(
-                "Motion",
-                MOTION_CAPTION,
-                choices.into_any_element(),
-                palette,
-            ))
+            .child(self.scale_row(palette, cx))
+            .child(self.motion_row(palette, cx))
             .child(self.preview_quality_row(palette, cx))
             .child(setting_row(
                 "Layout",
@@ -363,10 +364,81 @@ impl SettingsView {
             ))
     }
 
+    /// The interface scale, one of [`UI_SCALE_STEPS`], applied to every
+    /// window at once.
+    fn scale_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let current = display::settings(cx).ui_scale;
+        let labels: Vec<SharedString> = UI_SCALE_STEPS
+            .iter()
+            .map(|percent| SharedString::new_static(scale_label(*percent)))
+            .collect();
+        let selected = UI_SCALE_STEPS
+            .iter()
+            .position(|percent| *percent == current)
+            .unwrap_or_default();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
+            if let Some(percent) = UI_SCALE_STEPS.get(index).copied() {
+                display::change(cx, |settings| settings.ui_scale = percent);
+            }
+        });
+        let focus = self.focus.get("appearance-scale", 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choices = segmented(
+            "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
+        );
+        setting_row(
+            "Interface scale",
+            SCALE_CAPTION,
+            choices.into_any_element(),
+            palette,
+        )
+    }
+
+    /// How much the interface moves: as the system says, or always full
+    /// or reduced.
+    fn motion_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let current = display::settings(cx).motion;
+        let labels: Vec<SharedString> = MotionChoice::ALL
+            .iter()
+            .map(|motion| SharedString::new_static(motion_label(*motion)))
+            .collect();
+        let selected = MotionChoice::ALL
+            .iter()
+            .position(|motion| *motion == current)
+            .unwrap_or_default();
+        let shell = self.shell.clone();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
+            let Some(choice) = MotionChoice::ALL.get(index).copied() else {
+                return;
+            };
+            // Kept with the layout too, where builds before the display
+            // settings read it: System as Full, which they read as
+            // System again (`display::init`).
+            let kept = match choice {
+                MotionChoice::System | MotionChoice::Full => Motion::Full,
+                MotionChoice::Reduced => Motion::Reduced,
+            };
+            // The shell only goes away with its window.
+            let _ = shell.update(cx, |shell, cx| shell.set_motion(kept, cx));
+            display::change(cx, |settings| settings.motion = choice);
+        });
+        let focus = self.focus.get("appearance-motion", 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choices = segmented(
+            "motion", &labels, selected, &focus, ringed, palette, &on_select,
+        );
+        let caption = if display::system_reduces(cx).is_some() {
+            MOTION_CAPTION
+        } else {
+            MOTION_CAPTION_UNREAD
+        };
+        setting_row("Motion", caption, choices.into_any_element(), palette)
+    }
+
     /// The preview quality, a choice between Full, Balanced and Low,
     /// applied to the preview stage at its next poll.
     fn preview_quality_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        let current = PreviewQuality::current(cx);
+        let current = display::preview_quality(display::settings(cx).preview);
         let labels: Vec<SharedString> = PreviewQuality::ALL
             .iter()
             .map(|quality| SharedString::new_static(quality.label()))
@@ -375,12 +447,11 @@ impl SettingsView {
             .iter()
             .position(|quality| *quality == current)
             .unwrap_or_default();
-        let view = cx.entity().downgrade();
         let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
             if let Some(quality) = PreviewQuality::ALL.get(index).copied() {
-                PreviewQuality::choose(quality, cx);
-                // The view only goes away with its window.
-                let _ = view.update(cx, |_, cx| cx.notify());
+                display::change(cx, |settings| {
+                    settings.preview = display::preview_detail(quality);
+                });
             }
         });
         let focus = self.focus.get("appearance-preview-quality", 0, cx);
@@ -629,15 +700,19 @@ mod tests {
         cx.run_until_parked();
         cx.update(Window::simulate_next_frame);
         assert_eq!(shell.read_with(&cx, Shell::motion), Motion::Full);
+        let choice = |cx: &mut VisualTestContext| cx.update(|_, cx| display::settings(cx).motion);
+        assert_eq!(choice(&mut cx), MotionChoice::System);
 
-        // Motion: Right moves the choice to Reduced.
+        // Motion: End moves the choice to Reduced, which the layout keeps
+        // too.
         let motion = view.update(&mut cx, |view, cx| {
             view.focus.get("appearance-motion", 0, cx)
         });
         cx.update(|window, cx| window.focus(&motion, cx));
         cx.run_until_parked();
-        cx.simulate_keystrokes("right");
+        cx.simulate_keystrokes("end");
         cx.run_until_parked();
+        assert_eq!(choice(&mut cx), MotionChoice::Reduced);
         assert_eq!(shell.read_with(&cx, Shell::motion), Motion::Reduced);
         assert!(cx.update(|_, cx| cx.reduce_motion()));
 
@@ -697,12 +772,96 @@ mod tests {
     }
 
     #[test]
+    fn every_interface_scale_and_motion_has_a_name() {
+        for percent in UI_SCALE_STEPS {
+            let label = scale_label(percent);
+            assert_eq!(label, format!("{percent} %"));
+        }
+        let names: Vec<_> = MotionChoice::ALL.into_iter().map(motion_label).collect();
+        assert_eq!(names, ["System", "Full", "Reduced"]);
+    }
+
+    #[test]
+    fn the_scale_and_preview_rows_change_and_save_the_display_settings_from_the_keyboard() {
+        use std::sync::Arc;
+
+        use gpui::{px, size, TestAppContext, VisualTestContext, Window};
+        use openrecord_application::in_memory::InMemoryPreferencesStore;
+        use openrecord_application::ports::preferences::{PreferencesStore, PreviewDetail};
+
+        let store = Arc::new(InMemoryPreferencesStore::default());
+        let mut app = TestAppContext::single();
+        app.set_global(UiServices {
+            preferences: Arc::clone(&store) as Arc<dyn PreferencesStore>,
+            ..UiServices::in_memory()
+        });
+        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |window, cx| {
+            Shell::new(ThemeSettings::default(), window, cx)
+        });
+        let weak = shell_window.root(&mut app).expect("the shell").downgrade();
+        let window = app.open_window(size(px(960.0), px(600.0)), move |_, cx| {
+            let mut view = SettingsView::new(weak.clone(), cx);
+            view.select(SettingsCategory::Appearance, cx);
+            view
+        });
+        let view = window.root(&mut app).expect("the Settings view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        let settings = |cx: &mut VisualTestContext| cx.update(|_, cx| display::settings(cx));
+        assert_eq!(settings(&mut cx).ui_scale, 100);
+
+        // The scale: Right from 100 % is 110 %, End is 150 %, at once.
+        let scale = view.update(&mut cx, |view, cx| {
+            view.focus.get("appearance-scale", 0, cx)
+        });
+        cx.update(|window, cx| window.focus(&scale, cx));
+        cx.run_until_parked();
+        for (key, wanted) in [("right", 110), ("end", 150), ("home", 80), ("right", 90)] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            cx.update(Window::simulate_next_frame);
+            assert_eq!(settings(&mut cx).ui_scale, wanted, "after {key}");
+        }
+
+        // The preview quality goes through the display settings too.
+        let quality = view.update(&mut cx, |view, cx| {
+            view.focus.get("appearance-preview-quality", 0, cx)
+        });
+        cx.update(|window, cx| window.focus(&quality, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        assert_eq!(settings(&mut cx).preview, PreviewDetail::Low);
+        assert_eq!(
+            cx.update(|_, cx| PreviewQuality::current(cx)),
+            PreviewQuality::Low
+        );
+
+        // Saved once they stay unchanged.
+        assert_eq!(store.display_settings().unwrap(), None);
+        cx.executor().advance_clock(display::SAVE_DELAY * 2);
+        cx.run_until_parked();
+        let saved = store.display_settings().unwrap().expect("saved");
+        assert_eq!(saved.ui_scale, 90);
+        assert_eq!(saved.preview, PreviewDetail::Low);
+        assert_eq!(saved.motion, MotionChoice::System);
+        crate::tokens::set_ui_scale(100);
+    }
+
+    #[test]
     fn captions_are_one_short_sentence() {
         let captions = SLIDERS
             .iter()
             .map(|row| row.caption)
             .chain(SWITCHES.iter().map(|row| row.caption))
-            .chain([MOTION_CAPTION, LAYOUT_CAPTION, PREVIEW_QUALITY_CAPTION]);
+            .chain([
+                MOTION_CAPTION,
+                MOTION_CAPTION_UNREAD,
+                SCALE_CAPTION,
+                LAYOUT_CAPTION,
+                PREVIEW_QUALITY_CAPTION,
+            ]);
         for caption in captions {
             assert!(caption.len() <= 60, "{caption}");
             assert!(caption.ends_with('.'), "{caption}");

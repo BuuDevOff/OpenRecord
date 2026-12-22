@@ -30,6 +30,7 @@ use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::ports::system_contrast::{FixedContrast, SystemContrast};
 use openrecord_application::ports::system_languages::{FixedLanguages, SystemLanguages};
+use openrecord_application::ports::system_motion::{FixedMotion, SystemMotion};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
@@ -300,6 +301,10 @@ pub struct UiServices {
     /// (ADR-0157). Read on the UI thread when the window opens, is
     /// activated or changes appearance.
     pub system_contrast: Arc<dyn SystemContrast>,
+    /// Whether the system's animations are off, which the motion follows
+    /// while its choice is System (ADR-0161). Read on the UI thread at
+    /// start and when the window is activated.
+    pub system_motion: Arc<dyn SystemMotion>,
     /// The audio routing and meters of the mixer (ADR-0074).
     pub audio: AudioServices,
     /// The replay save, the screenshot and the recordings library
@@ -359,6 +364,7 @@ impl UiServices {
             capabilities: None,
             system_languages: Arc::new(FixedLanguages::none()),
             system_contrast: Arc::new(FixedContrast::standard()),
+            system_motion: Arc::new(FixedMotion::unknown()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
             media: MediaServices::none(),
         }

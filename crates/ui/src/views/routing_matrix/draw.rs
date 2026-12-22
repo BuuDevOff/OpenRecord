@@ -83,7 +83,8 @@ impl RoutingMatrixView {
         let body_height = grid::body_height(rows);
         // The body is never wider than the window: what the window shows
         // bounds the columns to build, before the body was ever measured.
-        let cull_width = f32::from(window.viewport_size().width);
+        // In design pixels, like the cells, at every interface scale.
+        let cull_width = crate::tokens::design(window.viewport_size().width);
         let shown_columns = grid::visible(self.offset.0, cull_width, CELL_WIDTH, columns);
         let shown_rows = grid::visible(self.offset.1, body_height, CELL_HEIGHT, rows);
         let cursor = focused.then_some(self.cursor);

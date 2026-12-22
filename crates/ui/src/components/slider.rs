@@ -88,11 +88,12 @@ fn value_at(x: f32, start: f32, width: f32) -> Percent {
 /// rail is inset from the band by half a thumb at each end, where the
 /// thumb overhangs it.
 fn value_in(x: Pixels, bounds: Bounds<Pixels>) -> Percent {
-    let half_thumb = THUMB / 2.0;
+    // The thumb as drawn, at the interface scale, like the measured band.
+    let thumb = f32::from(px(THUMB));
     value_at(
         f32::from(x),
-        f32::from(bounds.origin.x) + half_thumb,
-        f32::from(bounds.size.width) - THUMB,
+        f32::from(bounds.origin.x) + thumb / 2.0,
+        f32::from(bounds.size.width) - thumb,
     )
 }
 
@@ -657,6 +658,25 @@ mod tests {
             (left - expected).abs() <= 0.5,
             "the thumb is at {left}, not at 20 % ({expected}), at once"
         );
+    }
+
+    #[test]
+    fn at_an_interface_scale_a_click_picks_the_value_under_the_pointer() {
+        crate::tokens::set_ui_scale(150);
+        let (mut cx, host) = open(Percent::new(50));
+        cx.run_until_parked();
+        let band = bounds(&mut cx, "test");
+        // The thumb as drawn: one and a half times its design size.
+        let thumb = 1.5 * THUMB;
+        let rail = f32::from(band.size.width) - thumb;
+        let at = point(
+            band.origin.x + gpui::px(thumb / 2.0 + rail * 0.2),
+            band.origin.y + band.size.height / 2.0,
+        );
+        cx.simulate_click(at, Modifiers::none());
+        let value = host.read_with(&cx, |host, _| host.state.value);
+        crate::tokens::set_ui_scale(100);
+        assert_eq!(value, Percent::new(20));
     }
 
     /// A slider whose focus stays the same from frame to frame, and that

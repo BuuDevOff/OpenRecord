@@ -32,7 +32,7 @@ use crate::components::{
     splitter, OnChange, Splitter, SplitterInput, GHOST_HEIGHT, GHOST_LINE_HEIGHT,
 };
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{design, font_size, px, spacing};
 
 /// Render the Production tab. A `compact` window gets the narrow
 /// transport bar.
@@ -142,9 +142,11 @@ impl Parts {
         )
     }
 
-    /// Lay the parts out in a room of `size`.
+    /// Lay the parts out in a room of `size`. The arrangement is in design
+    /// pixels, drawn through `tokens::px`, so the room is measured in them
+    /// too at every interface scale.
     fn place(self, size: Size<Pixels>) -> Div {
-        let arranged = model::arrange(&self.layout, f32::from(size.width), f32::from(size.height));
+        let arranged = model::arrange(&self.layout, design(size.width), design(size.height));
         self.arranged.set(Some(arranged));
         let left_bar = arranged
             .left

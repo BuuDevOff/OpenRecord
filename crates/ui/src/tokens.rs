@@ -311,9 +311,62 @@ pub fn with_alpha(hex: u32, alpha: f32) -> Hsla {
     color
 }
 
-/// Shorthand for logical pixels.
+/// The design size `value`, in logical pixels at the interface scale the
+/// user chose (Settings > Appearance > Display, ADR-0161): every size of
+/// these tokens, and every other size a view draws through this function,
+/// grows or shrinks with it. A size measured by GPUI (an element's bounds,
+/// the window, the pointer) is already in logical pixels: compare it with
+/// sizes from this function, and turn it back into design pixels with
+/// [`design`], never pass it through here again.
 pub fn px(value: f32) -> Pixels {
-    gpui::px(value)
+    gpui::px(value * ui_scale())
+}
+
+/// The interface scales the user may pick, in percent: the steps of the
+/// preferences port.
+pub use openrecord_application::ports::preferences::UI_SCALE_STEPS;
+
+std::thread_local! {
+    /// The interface scale of the windows of this thread: GPUI draws them
+    /// all on its one foreground thread. Other threads, and each test's
+    /// own thread, keep the design size.
+    static UI_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// The interface scale [`px`] multiplies design sizes by: 1 at the design
+/// size.
+pub fn ui_scale() -> f32 {
+    UI_SCALE.with(std::cell::Cell::get)
+}
+
+/// Draw the views of this thread at `percent` of their design size from
+/// now on. A value outside [`UI_SCALE_STEPS`] is taken as the nearest
+/// step. The caller redraws the windows.
+pub(crate) fn set_ui_scale(percent: u16) {
+    let nearest = UI_SCALE_STEPS
+        .iter()
+        .copied()
+        .min_by_key(|step| step.abs_diff(percent))
+        .unwrap_or(100);
+    set_ui_scale_factor(f32::from(nearest) / 100.0);
+}
+
+/// Draw the views of this thread at `factor` times their design size,
+/// kept between the smallest and the largest of [`UI_SCALE_STEPS`]: a
+/// step lowered to fit a window (`views::shell::display_settings::fit`).
+pub(crate) fn set_ui_scale_factor(factor: f32) {
+    let (low, high) = (
+        f32::from(UI_SCALE_STEPS[0]) / 100.0,
+        f32::from(UI_SCALE_STEPS[UI_SCALE_STEPS.len() - 1]) / 100.0,
+    );
+    let factor = if factor.is_finite() { factor } else { 1.0 };
+    UI_SCALE.with(|scale| scale.set(factor.clamp(low, high)));
+}
+
+/// The design size of a size GPUI measured, in logical pixels: the value
+/// that [`px`] turns back into `measured`.
+pub fn design(measured: Pixels) -> f32 {
+    f32::from(measured) / ui_scale()
 }
 
 #[cfg(test)]
@@ -337,6 +390,37 @@ mod tests {
         assert!((opaque.a - 1.0).abs() < f32::EPSILON);
         assert!(clear.a.abs() < f32::EPSILON);
         assert!((opaque.h - clear.h).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_interface_scale_multiplies_design_sizes_and_design_undoes_it() {
+        // The test's own thread starts at the design size.
+        assert!((ui_scale() - 1.0).abs() < f32::EPSILON);
+        assert_eq!(px(spacing::M), gpui::px(spacing::M));
+        for percent in UI_SCALE_STEPS {
+            set_ui_scale(percent);
+            let scale = f32::from(percent) / 100.0;
+            assert!((ui_scale() - scale).abs() < 1e-6, "{percent}");
+            let body = px(font_size::BODY);
+            assert!((f32::from(body) - font_size::BODY * scale).abs() < 1e-4);
+            assert!((design(body) - font_size::BODY).abs() < 1e-4, "{percent}");
+        }
+        // Between the steps, the nearest one.
+        set_ui_scale(118);
+        assert!((ui_scale() - 1.25).abs() < 1e-6);
+        set_ui_scale(1_000);
+        assert!((ui_scale() - 1.5).abs() < 1e-6);
+        set_ui_scale(0);
+        assert!((ui_scale() - 0.8).abs() < 1e-6);
+        // A factor between the steps is kept, within the steps.
+        set_ui_scale_factor(1.2);
+        assert!((ui_scale() - 1.2).abs() < 1e-6);
+        set_ui_scale_factor(3.0);
+        assert!((ui_scale() - 1.5).abs() < 1e-6);
+        set_ui_scale_factor(f32::NAN);
+        assert!((ui_scale() - 1.0).abs() < 1e-6);
+        set_ui_scale(100);
+        assert!((ui_scale() - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]
