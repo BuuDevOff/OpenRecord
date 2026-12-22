@@ -227,6 +227,8 @@ impl Shell {
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
+        // The adaptive policy's preview cap and steps (ADR-0266).
+        crate::adaptive::follow(cx);
         // Background events are told to the system too while the window
         // is not in front (ADR-0247).
         notifications.update(cx, |notifications, cx| {

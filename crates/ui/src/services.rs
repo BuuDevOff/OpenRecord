@@ -53,6 +53,7 @@ use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCa
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_application::services::adaptive_policy::AdaptiveService;
 use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
@@ -496,6 +497,11 @@ pub struct UiServices {
     /// `openrecord_storage::FsSettingsArchive` over the settings folder.
     /// The in-memory services refuse every call and say why.
     pub settings_archive: Arc<dyn SettingsArchive>,
+    /// The opt-in adaptive resource policy (ADR-0220, ADR-0266): its
+    /// section in Settings > Advanced, and the preview cap and the steps
+    /// the window draws and announces. `None`: the section says the
+    /// policy is not available and nothing adapts.
+    pub adaptive: Option<Arc<AdaptiveService>>,
 }
 
 impl UiServices {
@@ -573,6 +579,7 @@ impl UiServices {
             alerts: Arc::new(AlertService::new()),
             output_encoder: Arc::new(NoOutputEncoder),
             settings_archive: Arc::new(UnavailableSettingsArchive),
+            adaptive: None,
         }
     }
 
