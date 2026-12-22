@@ -3,7 +3,8 @@
 //! the menu is drawn and driven by the pointer and the keyboard.
 //!
 //! - **Node:** rename, mute or unmute its fader, group the selection,
-//!   remove the selection, and its colour (buses and tracks).
+//!   remove the selection, and its colour (any node; an input or a
+//!   processor may also have none, ADR-0182).
 //! - **Group** (a collapsed box or a frame's title band): rename,
 //!   collapse or expand, ungroup, and its colour.
 //! - **Link:** its gain back to 0 dB, mute or unmute, remove; on every
@@ -61,8 +62,8 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseMenu, Some(MENU_CONTEXT))]);
 }
 
-/// The colours a bus, a track or a group can take, by name: the default
-/// track colours and the Master bus's.
+/// The colours a node or a group can take, by name: the default track
+/// colours and the Master bus's.
 pub(super) const SWATCHES: [(&str, Rgb); 7] = [
     ("Blue", TRACK_COLORS[0]),
     ("Green", TRACK_COLORS[1]),
@@ -72,6 +73,10 @@ pub(super) const SWATCHES: [(&str, Rgb); 7] = [
     ("Cyan", TRACK_COLORS[5]),
     ("Silver", MASTER_COLOR),
 ];
+
+/// The entry that leaves an input or a processor without a colour of its
+/// own (ADR-0182).
+pub(super) const NO_COLOR: &str = "No colour";
 
 /// What a menu is about.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +113,7 @@ pub(super) enum Command {
     Group,
     RemoveSelection,
     NodeColor(NodeRef, Rgb),
+    ClearNodeColor(NodeRef),
     RenameGroup(GroupId),
     Collapse(GroupId),
     Ungroup(GroupId),
@@ -254,12 +260,17 @@ fn counted(label: &str, count: usize, what: &str) -> String {
 
 /// The colour entries of a node or a group whose colour is `current`.
 fn swatches(current: Rgb, command: impl Fn(Rgb) -> Command) -> Vec<Line> {
+    swatch_lines(Some(current), command)
+}
+
+/// The colour entries over `current`, which is `None` for no colour.
+fn swatch_lines(current: Option<Rgb>, command: impl Fn(Rgb) -> Command) -> Vec<Line> {
     let mut lines = vec![Line::Separator, Line::Section("Colour")];
     lines.extend(SWATCHES.iter().map(|(name, color)| {
         Line::Entry(Entry {
             label: (*name).to_owned(),
             keys: None,
-            hint: (*color == current).then_some("Current"),
+            hint: (Some(*color) == current).then_some("Current"),
             disabled: None,
             command: command(*color),
         })
@@ -330,19 +341,18 @@ fn node_lines(
             Command::RemoveSelection,
         ),
     ];
-    let color = match node {
-        NodeRef::Bus(id) => document.bus(id).map(|b| b.color),
-        NodeRef::Track(id) => document.track(id).map(|t| t.color),
-        NodeRef::Input(_) | NodeRef::Processor(_) => None,
-    };
-    if let Some(current) = color {
-        lines.extend(swatches(current, |c| Command::NodeColor(node, c)));
-    } else {
-        lines.push(Line::Separator);
-        lines.push(blocked(
-            entry("Colour", None, Command::NodeColor(node, SWATCHES[0].1)),
-            Some("Only buses and tracks have a colour".to_owned()),
-        ));
+    let current = document.color(node);
+    lines.extend(swatch_lines(current, |c| Command::NodeColor(node, c)));
+    // An input or a processor may go back to no colour of its own; a bus
+    // or a track always keeps one (ADR-0182).
+    if matches!(node, NodeRef::Input(_) | NodeRef::Processor(_)) {
+        lines.push(Line::Entry(Entry {
+            label: NO_COLOR.to_owned(),
+            keys: None,
+            hint: current.is_none().then_some("Current"),
+            disabled: None,
+            command: Command::ClearNodeColor(node),
+        }));
     }
     lines
 }
@@ -625,6 +635,15 @@ impl PatchbayView {
             Command::NodeColor(node, color) => self.request_edit(
                 move |draft| {
                     edit::node_color_command(draft, node, color)
+                        .map(Some)
+                        .map_err(|e| e.to_string())
+                },
+                false,
+                cx,
+            ),
+            Command::ClearNodeColor(node) => self.request_edit(
+                move |draft| {
+                    edit::clear_node_color_command(draft, node)
                         .map(Some)
                         .map_err(|e| e.to_string())
                 },

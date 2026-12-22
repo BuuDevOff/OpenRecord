@@ -181,20 +181,66 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
 }
 
 #[gpui::test]
-fn an_input_has_no_colour_of_its_own() {
+fn an_input_takes_a_colour_and_goes_back_to_none() {
     let mut rig = open(document());
     let input = NodeRef::Input(rig.routing.draft().inputs[0].id);
     let at = centre_of(&rig, input);
     right_click_on(&mut rig, at);
     assert_eq!(target(&rig), Some(MenuTarget::Node(input)));
+    // Every swatch, and no colour, which is the current one.
     let shown = entries(&rig);
     assert!(
-        shown.contains(&("Colour".to_owned(), None, false)),
+        shown.contains(&("No colour".to_owned(), Some("Current".to_owned()), true)),
         "{shown:?}"
     );
-    assert!(!shown.iter().any(|(l, _, _)| l == "Red"));
-    // F2 renames the one node selected.
+    assert!(shown.contains(&("Red".to_owned(), None, true)), "{shown:?}");
+
+    // Recolour: one undo step, the box and its links drawn in it.
+    choose(&mut rig, "Red");
+    assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
+    let drawn = rig.view.read_with(&rig.cx, |v, _| {
+        let scene = v.scene();
+        let node = scene.node(Item::Node(input)).map(|n| n.color);
+        let links: Vec<_> = scene
+            .links()
+            .iter()
+            .filter(|l| l.from == input)
+            .map(|l| l.color)
+            .collect();
+        (node, links)
+    });
+    assert_eq!(drawn.0, Some(Some(TRACK_COLORS[3])));
+    let first = drawn.1.first().expect("a link leaves the input");
+    assert_eq!(*first, Some(TRACK_COLORS[3]));
+    assert!(
+        drawn.1.iter().all(|c| *c == Some(TRACK_COLORS[3])),
+        "{drawn:?}"
+    );
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().inputs[0].color, None);
+    rig.key("ctrl-y");
+    assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
+    right_click_on(&mut rig, at);
+    let shown = entries(&rig);
+    assert!(shown.contains(&("Red".to_owned(), Some("Current".to_owned()), true)));
+    assert!(shown.contains(&("No colour".to_owned(), None, true)));
+
+    // Kept after a restart.
     rig.key("escape");
+    let repository = rig.repository.clone();
+    drop(rig);
+    let mut rig = reopen(repository);
+    assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
+
+    // No colour: back to none, one undo step.
+    let at = centre_of(&rig, input);
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "No colour");
+    assert_eq!(rig.routing.draft().inputs[0].color, None);
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
+
+    // F2 renames the one node selected.
     rig.key("f2");
     assert!(rig.prompt_open());
     rig.type_text("Desk");
@@ -205,7 +251,7 @@ fn an_input_has_no_colour_of_its_own() {
 }
 
 #[test]
-fn a_processor_cannot_be_muted_or_recoloured() {
+fn a_processor_cannot_be_muted_but_takes_a_colour() {
     let mut document = document();
     let add = document.add_processor_command(
         "Gain",
@@ -231,18 +277,46 @@ fn a_processor_cannot_be_muted_or_recoloured() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        disabled,
-        vec![
-            ("Mute", "A processor has no fader"),
-            ("Colour", "Only buses and tracks have a colour"),
-        ]
-    );
-    // The keys skip the disabled entries.
+    assert_eq!(disabled, vec![("Mute", "A processor has no fader")]);
+    // The keys skip the disabled entry.
     assert_eq!(highlight_step(&menu, Some(0), "down"), Some(2));
     assert_eq!(highlight_step(&menu, Some(2), "up"), Some(0));
-    assert_eq!(highlight_step(&menu, None, "end"), Some(3));
     assert_eq!(entry_at(&menu, 3).map(|e| e.label.as_str()), Some("Remove"));
+    // Its colours end the menu: the seven swatches, then no colour.
+    let labels: Vec<&str> = menu
+        .iter()
+        .filter_map(|line| match line {
+            Line::Entry(e) => Some(e.label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        &labels[4..],
+        [
+            "Blue",
+            "Green",
+            "Amber",
+            "Red",
+            "Violet",
+            "Cyan",
+            "Silver",
+            "No colour"
+        ]
+    );
+    assert_eq!(highlight_step(&menu, None, "end"), Some(labels.len() - 1));
+    // A bus has no such entry: it always keeps a colour.
+    let master = NodeRef::Bus(document.master().unwrap().id);
+    selection.set([Item::Node(master)], []);
+    let menu = lines(
+        &document,
+        &scene,
+        &selection,
+        MenuTarget::Node(master),
+        false,
+    );
+    assert!(!menu
+        .iter()
+        .any(|line| matches!(line, Line::Entry(e) if e.label == "No colour")));
 }
 
 #[gpui::test]
