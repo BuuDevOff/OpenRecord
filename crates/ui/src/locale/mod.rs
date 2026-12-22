@@ -9,29 +9,43 @@
 //!
 //! Strings are looked up by [`Key`] with [`text`], which returns a
 //! `&'static str` and allocates nothing, so drawing a translated string
-//! costs what drawing a literal did. Only the areas moved onto the
-//! catalog are translated; the rest of the interface is still English.
+//! costs what drawing a literal did. What the services say through their
+//! ports is English, for the log; `service.rs` and `reason.rs` say it in
+//! the language of the interface where it is shown (ADR-0294).
 
+#[cfg(test)]
+pub(crate) mod asked;
 mod catalog;
 #[cfg(test)]
 mod coverage_tests;
 mod english;
 mod english_adaptive;
 mod english_audio;
+mod english_backup;
+mod english_causes;
 mod english_chat;
 mod english_delay;
 mod english_delay_control;
+mod english_destinations;
+mod english_effects;
+mod english_hotkeys;
 mod english_indicators;
+mod english_inspect;
 mod english_inspector;
+mod english_keys;
 mod english_library;
 mod english_notices;
 mod english_output;
+mod english_panels;
+mod english_platforms;
 mod english_plugins;
 mod english_production;
 mod english_projectors;
+mod english_rail;
 mod english_recovery;
 mod english_scenes;
 mod english_search;
+mod english_service;
 mod english_settings;
 mod english_shell;
 mod english_startup;
@@ -43,20 +57,31 @@ mod english_widgets;
 mod french;
 mod french_adaptive;
 mod french_audio;
+mod french_backup;
+mod french_causes;
 mod french_chat;
 mod french_delay;
 mod french_delay_control;
+mod french_destinations;
+mod french_effects;
+mod french_hotkeys;
 mod french_indicators;
+mod french_inspect;
 mod french_inspector;
+mod french_keys;
 mod french_library;
 mod french_notices;
 mod french_output;
+mod french_panels;
+mod french_platforms;
 mod french_plugins;
 mod french_production;
 mod french_projectors;
+mod french_rail;
 mod french_recovery;
 mod french_scenes;
 mod french_search;
+mod french_service;
 mod french_settings;
 mod french_shell;
 mod french_startup;
@@ -65,6 +90,12 @@ mod french_transform;
 mod french_transports;
 mod french_upload;
 mod french_widgets;
+mod key_names;
+mod reason;
+mod sentence;
+mod service;
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod wording_tests;
 
@@ -75,6 +106,29 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::system_languages::SystemLanguages;
 
 pub(crate) use catalog::{fill, text, Key};
+pub(crate) use key_names::{shortcut_label, shortcut_label_in};
+pub(crate) use reason::{service_words, Reason};
+pub(crate) use sentence::Sentence;
+
+/// `said`, a sentence a service or an adapter hands to the interface in
+/// English, in the language of the code `language` ("fr"), or `None` when
+/// the catalog has no words for it. The composition root's tests hold the
+/// reasons it wires to this.
+#[must_use]
+pub fn service_sentence(said: &str, language: &str) -> Option<String> {
+    service::translated(said, Language::from_tag(language)?)
+}
+
+/// The text of `key` in the language of the moment ([`current`]).
+pub(crate) fn say(key: Key) -> &'static str {
+    text(key, current())
+}
+
+/// The text of `key` in the language of the moment, its slots filled as
+/// [`fill`] does.
+pub(crate) fn say_with(key: Key, slots: &[(&str, &str)]) -> String {
+    fill(key, current(), slots)
+}
 
 /// A language the interface is translated into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

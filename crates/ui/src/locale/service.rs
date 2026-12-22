@@ -1,0 +1,289 @@
+//! The sentences the services say through their ports, in the language of
+//! the interface (ADR-0294).
+//!
+//! Many ports carry why something failed, or what is missing, as one
+//! English sentence for the user: the recorder, Go Live, the preview, the
+//! sources, recovery, the library. The log keeps that sentence. The
+//! catalog has each of them under an identifier that starts with
+//! `service.`, whose English text is the service's own, with a slot where
+//! the service writes a name or a number. This module finds the entry a
+//! sentence was made from, takes the values of its slots and fills the
+//! translation with them; a value that is a sentence of a service itself
+//! is translated too.
+//!
+//! A sentence the catalog lacks stays in English rather than being
+//! guessed. The tests of the services' crates are not needed to notice
+//! one: `desktop`'s `french_reasons` tests hold the sentences the app
+//! wires to the catalog.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use openrecord_application::ErrorCause;
+
+use super::reason::cause_key;
+use super::{catalog, text, Key, Language};
+
+/// What the layer an error came through writes before it, which says
+/// nothing to the user.
+const LAYERS: [&str; 1] = ["adapter failure: "];
+
+/// The slots that hold why something failed.
+const CAUSES: [&str; 3] = ["error", "reason", "what"];
+
+/// How deep a value of a slot is translated in turn: "Could not go live:
+/// The PC canvas cannot stream: the chosen canvas no longer exists."
+const DEPTH: usize = 4;
+
+/// A piece of a sentence with slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// Written as is.
+    Written(&'static str),
+    /// The value of this slot.
+    Slot(&'static str),
+}
+
+/// The services' sentences: those without a slot by their English, then
+/// those with some, the most written words first, so that the most
+/// precise one is found.
+struct Sentences {
+    whole: HashMap<&'static str, Key>,
+    slotted: Vec<(Key, Vec<Piece>)>,
+}
+
+static SENTENCES: LazyLock<Sentences> = LazyLock::new(|| {
+    let mut whole = HashMap::new();
+    let mut slotted = Vec::new();
+    for key in Key::ALL
+        .iter()
+        .copied()
+        .filter(|key| key.id().starts_with("service."))
+    {
+        let english = catalog::english(key);
+        let pieces = pieces(english);
+        if pieces.len() == 1 && matches!(pieces[0], Piece::Written(_)) {
+            whole.insert(english, key);
+        } else {
+            slotted.push((key, pieces));
+        }
+    }
+    slotted.sort_by_key(|(_, pieces)| std::cmp::Reverse(written(pieces)));
+    Sentences { whole, slotted }
+});
+
+/// How many bytes of `pieces` are written, not values.
+fn written(pieces: &[Piece]) -> usize {
+    pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Written(words) => words.len(),
+            Piece::Slot(_) => 0,
+        })
+        .sum()
+}
+
+/// `template` cut at its `{slot}`s.
+fn pieces(template: &'static str) -> Vec<Piece> {
+    let mut found = Vec::new();
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once('{') {
+        let Some((name, tail)) = after.split_once('}') else {
+            break;
+        };
+        if !before.is_empty() {
+            found.push(Piece::Written(before));
+        }
+        found.push(Piece::Slot(name));
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        found.push(Piece::Written(rest));
+    }
+    found
+}
+
+/// The values the slots of `pieces` have in `said`, or `None` when `said`
+/// was not made from them. A value ends where the next written piece
+/// starts; the last piece, when written, is what `said` ends with.
+fn values<'a>(pieces: &[Piece], said: &'a str) -> Option<Vec<(&'static str, &'a str)>> {
+    let mut found = Vec::new();
+    let mut rest = said;
+    let mut at = 0;
+    while at < pieces.len() {
+        match pieces[at] {
+            Piece::Written(words) => {
+                rest = rest.strip_prefix(words)?;
+                at += 1;
+            }
+            Piece::Slot(name) => {
+                let end = match pieces.get(at + 1) {
+                    None => rest.len(),
+                    Some(Piece::Written(words)) if at + 2 == pieces.len() => {
+                        rest.strip_suffix(words)?.len()
+                    }
+                    Some(Piece::Written(words)) => rest.find(words)?,
+                    // Two slots side by side: nothing tells them apart.
+                    Some(Piece::Slot(_)) => return None,
+                };
+                if end == 0 {
+                    return None;
+                }
+                found.push((name, &rest[..end]));
+                rest = &rest[end..];
+                at += 1;
+            }
+        }
+    }
+    rest.is_empty().then_some(found)
+}
+
+/// `said`, a sentence of a service in English, in `language`; `None` when
+/// the catalog does not have it.
+pub(super) fn translated(said: &str, language: Language) -> Option<String> {
+    translated_within(said, language, DEPTH).or_else(|| {
+        // A clause of a service that a page wrote as a sentence.
+        let (first, clause) = said.strip_suffix('.')?.split_at_checked(1)?;
+        let clause = format!("{}{clause}", first.to_lowercase());
+        let translated = translated_within(&clause, language, DEPTH)?;
+        let mut letters = translated.chars();
+        let first: String = letters.next()?.to_uppercase().collect();
+        Some(format!("{first}{}.", letters.as_str()))
+    })
+}
+
+/// `said`, why something failed as a service or an adapter wrote it, in
+/// `language`: its sentence, or what it comes down to; `None` when
+/// neither is known, so that its own words are kept.
+pub(super) fn cause_words(said: &str, language: Language) -> Option<String> {
+    translated(said, language).or_else(|| cause(said, language))
+}
+
+fn translated_within(said: &str, language: Language, depth: usize) -> Option<String> {
+    let said = LAYERS
+        .iter()
+        .find_map(|layer| said.strip_prefix(layer))
+        .unwrap_or(said);
+    if let Some(key) = SENTENCES.whole.get(said) {
+        return Some(text(*key, language).to_owned());
+    }
+    SENTENCES.slotted.iter().find_map(|(key, pieces)| {
+        let values = values(pieces, said)?;
+        let values: Vec<(&str, String)> = values
+            .into_iter()
+            .map(|(name, value)| {
+                let value = depth
+                    .checked_sub(1)
+                    .and_then(|depth| translated_within(value, language, depth))
+                    .or_else(|| cause(value, language).filter(|_| CAUSES.contains(&name)))
+                    .unwrap_or_else(|| value.to_owned());
+                (name, value)
+            })
+            .collect();
+        let slots: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        Some(super::fill(*key, language, &slots))
+    })
+}
+
+/// What `said`, a failure an adapter wrote, comes down to; `None` when
+/// that is not known, so that its own words are kept.
+fn cause(said: &str, language: Language) -> Option<String> {
+    let cause = ErrorCause::of_text(said);
+    (cause != ErrorCause::Other).then(|| text(cause_key(cause), language).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn french(said: &str) -> Option<String> {
+        translated(said, Language::French)
+    }
+
+    #[test]
+    fn a_sentence_is_found_by_its_english() {
+        assert_eq!(
+            french("The stream could not start.").as_deref(),
+            Some("Le stream n’a pas pu démarrer.")
+        );
+        assert_eq!(french("Something nobody wrote."), None);
+    }
+
+    #[test]
+    fn names_and_numbers_go_where_french_puts_them() {
+        assert_eq!(
+            french("Primary display, 1920×1080 at 30 fps, H.264 (NVENC).").as_deref(),
+            Some("Écran principal, 1920×1080 à 30\u{a0}images/s, H.264 (NVENC).")
+        );
+        // The encoder's name is a word of the catalog itself.
+        assert_eq!(
+            french("The active scene, 640×360 at 30 fps, AV1 (software).").as_deref(),
+            Some("La scène active, 640×360 à 30\u{a0}images/s, AV1 (logiciel).")
+        );
+        assert_eq!(
+            french("WebM cannot hold AAC sound.").as_deref(),
+            Some("WebM n’accepte pas le son AAC.")
+        );
+    }
+
+    #[test]
+    fn a_reason_inside_a_sentence_is_translated_too() {
+        assert_eq!(
+            french(
+                "Could not go live: The PC canvas cannot stream: the chosen canvas no longer \
+                 exists."
+            )
+            .as_deref(),
+            Some(
+                "Impossible de passer en direct\u{a0}: Le canevas PC ne peut pas être \
+                 diffusé\u{a0}: le canevas choisi n’existe plus."
+            )
+        );
+        // What the system said comes down to a cause.
+        let denied = if cfg!(windows) { 5 } else { 13 };
+        assert_eq!(
+            french(&format!(
+                "storage failed: adapter failure: cannot access destinations.json: No. (os \
+                 error {denied})"
+            ))
+            .as_deref(),
+            Some("l’enregistrement a échoué\u{a0}: le système a refusé l’accès")
+        );
+        assert_eq!(
+            french("The sign-in timed out.").as_deref(),
+            Some("La connexion a pris trop de temps.")
+        );
+        // An unknown reason keeps its words inside a known sentence.
+        assert_eq!(
+            french("cannot start the installer: xyz").as_deref(),
+            Some("le programme d’installation n’a pas pu démarrer\u{a0}: xyz")
+        );
+    }
+
+    #[test]
+    fn every_sentence_of_the_services_finds_itself() {
+        for key in Key::ALL
+            .iter()
+            .filter(|key| key.id().starts_with("service."))
+        {
+            let english = text(*key, Language::English);
+            // A slot filled with its own name.
+            let said = english.replace(['{', '}'], "");
+            let found = translated(&said, Language::English);
+            assert_eq!(found.as_deref(), Some(said.as_str()), "{key:?}");
+            let in_french = french(&said).expect("a translation");
+            assert_ne!(in_french, said, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn the_layer_an_error_came_through_is_left_out() {
+        assert_eq!(
+            french("adapter failure: The disk is full.").as_deref(),
+            Some("Le disque est plein.")
+        );
+    }
+}

@@ -47,7 +47,7 @@ use openrecord_application::ports::destinations::Secret;
 use self::buffer::{scroll_to_reveal, EditBuffer};
 use self::keys::{command_for, EditCommand, Os};
 use super::focus_ring::focus_ring;
-use crate::locale::{self, text, Key};
+use crate::locale::{self, say, text, Key, Locale};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -147,6 +147,22 @@ impl TextInput {
             aria_label.into(),
             cx,
         )
+    }
+
+    /// An empty plain field that says `placeholder` and is named
+    /// `aria_label`, both in the language of the moment: it takes the new
+    /// words as soon as the language changes.
+    pub(crate) fn named(
+        placeholder: Key,
+        aria_label: Key,
+        max_len: usize,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        cx.observe_global::<Locale>(move |input, cx| {
+            input.set_labels(say(placeholder), say(aria_label), cx);
+        })
+        .detach();
+        Self::plain(say(placeholder), say(aria_label), max_len, cx)
     }
 
     /// An empty secret field, hidden, accepting up to `max_len` bytes,

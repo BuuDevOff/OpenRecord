@@ -31,6 +31,17 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_plugins::TABLE,
     super::french_startup::TABLE,
     super::french_adaptive::TABLE,
+    super::french_rail::TABLE,
+    super::french_keys::TABLE,
+    super::french_hotkeys::TABLE,
+    super::french_causes::TABLE,
+    super::french_destinations::TABLE,
+    super::french_platforms::TABLE,
+    super::french_backup::TABLE,
+    super::french_panels::TABLE,
+    super::french_effects::TABLE,
+    super::french_inspect::TABLE,
+    super::french_service::TABLE,
     super::french_transports::TABLE,
     super::french_upload::TABLE,
 ];
@@ -49,6 +60,14 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_widgets::SAME_AS_ENGLISH,
     super::french_notices::SAME_AS_ENGLISH,
     super::french_output::SAME_AS_ENGLISH,
+    super::french_rail::SAME_AS_ENGLISH,
+    super::french_keys::SAME_AS_ENGLISH,
+    super::french_hotkeys::SAME_AS_ENGLISH,
+    super::french_destinations::SAME_AS_ENGLISH,
+    super::french_backup::SAME_AS_ENGLISH,
+    super::french_panels::SAME_AS_ENGLISH,
+    super::french_effects::SAME_AS_ENGLISH,
+    super::french_inspect::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French
@@ -94,12 +113,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Encore en anglais\u{a0}: les pages Destinations et Raccourcis, la sauvegarde \
-         des paramètres et, \
-         dans Production, les scènes et les sources, l’inspecteur de source, le mode \
-         studio, les chaînes, le menu de l’espace de travail, les effets de la table de \
-         mixage, quelques commandes, ainsi que les motifs et les erreurs qu’Open Record \
-         transmet. Le reste est traduit.",
+        "Tout ce qui est à l’écran est traduit. Les noms que vous donnez, le journal et ce \
+         que le système ajoute à un message restent tels qu’ils ont été écrits.",
     ),
     (
         Key::LanguageSaved,

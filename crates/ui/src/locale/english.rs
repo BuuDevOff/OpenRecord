@@ -29,6 +29,17 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_plugins::TABLE,
     super::english_startup::TABLE,
     super::english_adaptive::TABLE,
+    super::english_rail::TABLE,
+    super::english_keys::TABLE,
+    super::english_hotkeys::TABLE,
+    super::english_causes::TABLE,
+    super::english_destinations::TABLE,
+    super::english_platforms::TABLE,
+    super::english_backup::TABLE,
+    super::english_panels::TABLE,
+    super::english_effects::TABLE,
+    super::english_inspect::TABLE,
+    super::english_service::TABLE,
     super::english_transports::TABLE,
     super::english_upload::TABLE,
 ];
@@ -42,6 +53,13 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_indicators::FRAGMENTS,
     super::english_scenes::FRAGMENTS,
     super::english_plugins::FRAGMENTS,
+    super::english_rail::FRAGMENTS,
+    super::english_hotkeys::FRAGMENTS,
+    super::english_causes::FRAGMENTS,
+    super::english_destinations::FRAGMENTS,
+    super::english_backup::FRAGMENTS,
+    super::english_panels::FRAGMENTS,
+    super::english_service::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section
@@ -70,11 +88,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Still in English: the Destinations and Hotkeys pages, the settings backup \
-         and, in Production, the scenes and \
-         sources, the source inspector, studio mode, the channels, the workspace menu, \
-         the mixer's effects, some controls, and the reasons and errors Open Record passes \
-         on. The rest is translated.",
+        "Everything on screen is translated. The names you give, the log and what \
+         the system adds to a message stay as they were written.",
     ),
     (
         Key::LanguageSaved,
