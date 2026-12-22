@@ -18,6 +18,7 @@ use gpui::{Context, SharedString};
 
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
 use super::ProductionView;
+use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 
 /// How long the status line keeps what a save said.
@@ -117,6 +118,25 @@ impl CaptureState {
     }
 }
 
+/// What the notification centre keeps of a save (ADR-0206): a replay
+/// saved, by its file's name, or why it was not, with the reason to copy.
+/// A screenshot says it on the status line only: it is taken while the
+/// user looks.
+pub(super) fn notification_of(
+    capture: Capture,
+    result: &Result<PathBuf, String>,
+) -> Option<Notification> {
+    if capture != Capture::Replay {
+        return None;
+    }
+    Some(match result {
+        Ok(path) => Notification::new(NotificationTone::Done, capture.saved(path))
+            .with_body("It is in the recordings folder."),
+        Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason))
+            .with_details(reason.clone()),
+    })
+}
+
 /// Whether Replay, then Screenshot, has a service behind it.
 pub(super) fn wired(services: Option<&UiServices>) -> [bool; 2] {
     services.map_or([false, false], |services| {
@@ -158,6 +178,9 @@ impl ProductionView {
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { save() }).await;
             this.update(cx, |view, cx| {
+                if let Some(notification) = notification_of(capture, &result) {
+                    notifications::post(notification, cx);
+                }
                 let note = view.capture.finish(capture, result);
                 view.request_redraw(cx);
                 Self::expire_note(note, cx);
@@ -307,5 +330,31 @@ mod tests {
         assert!(state.clear());
         assert!(!state.clear());
         assert_eq!(state.controls([true, false]).note, None);
+    }
+
+    #[test]
+    fn a_replay_save_is_kept_in_the_notification_centre_and_a_screenshot_is_not() {
+        let saved = notification_of(Capture::Replay, &Ok(clip("Replay 1.mkv"))).unwrap();
+        assert_eq!(saved.tone, NotificationTone::Done);
+        assert_eq!(saved.title.as_ref(), "Replay saved as Replay 1.mkv.");
+        assert!(
+            !saved.body.as_deref().unwrap_or_default().contains("Videos"),
+            "no folder path"
+        );
+        assert_eq!(saved.details, None);
+
+        let reason = "The replay buffer holds nothing to save yet.".to_owned();
+        let failed = notification_of(Capture::Replay, &Err(reason.clone())).unwrap();
+        assert_eq!(failed.tone, NotificationTone::Failure);
+        assert_eq!(
+            failed.title.as_ref(),
+            "Could not save the replay: The replay buffer holds nothing to save yet."
+        );
+        assert_eq!(failed.details, Some(reason));
+
+        assert_eq!(
+            notification_of(Capture::Screenshot, &Ok(clip("Shot.png"))),
+            None
+        );
     }
 }

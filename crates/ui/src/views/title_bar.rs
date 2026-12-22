@@ -46,10 +46,13 @@ fn draws_buttons() -> bool {
 }
 
 /// The bar: the brand around `logo` on the left, `tabs` on the right
-/// before the window buttons.
+/// then `tools` (the notification centre's button) before the window
+/// buttons. `tools` must occlude the bar under it, so that a press on it
+/// does not move the window.
 pub fn title_bar(
     logo: &Arc<Image>,
     tabs: impl IntoElement,
+    tools: impl IntoElement,
     palette: &Palette,
     window: &Window,
     cx: &App,
@@ -106,7 +109,9 @@ pub fn title_bar(
                 .flex()
                 .items_end()
                 .child(tabs),
-        );
+        )
+        .child(drag_area("title-tools-gap").w(px(spacing::M)).h_full())
+        .child(div().flex_none().flex().items_center().child(tools));
     if draws_buttons() {
         bar = bar
             .child(drag_area("title-gap").w(px(spacing::M)).h_full())

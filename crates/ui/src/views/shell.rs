@@ -18,6 +18,7 @@ use super::update::{UpdateHandle, UpdateView};
 use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
+use crate::native::notifications::{centre_button, Notifications};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings};
 use crate::tokens::{font_size, px, spacing};
@@ -96,6 +97,11 @@ pub struct Shell {
     resize_animation: Option<bool>,
     /// The content settling after a maximize or a restore.
     settle: motion::ResizeSettle,
+    /// The window's size, place and maximized state, saved for the next
+    /// start (ADR-0206).
+    placement: placement::Keeper,
+    /// The toasts and the notification centre (ADR-0206).
+    notifications: Entity<Notifications>,
 }
 
 impl fmt::Debug for Shell {
@@ -160,11 +166,23 @@ impl Shell {
         // before GPUI runs its quit handlers (Windows and Linux), so the
         // release is the hook that always sees it; the quit handler covers
         // an explicit quit while the window is still open.
-        cx.on_release(|shell, cx| shell.save_pending_now(cx))
-            .detach();
+        cx.on_release(|shell, cx| {
+            shell.save_pending_now(cx);
+            shell.placement.save_now(cx);
+        })
+        .detach();
         cx.on_app_quit(|shell, cx| {
             shell.save_pending_now(cx);
+            shell.placement.save_now(cx);
             async {}
+        })
+        .detach();
+        // Where the window is, noted at each move and size change and saved
+        // once it rests (ADR-0206).
+        cx.observe_window_bounds(window, |shell, window, cx| {
+            shell
+                .placement
+                .note(window, |shell: &mut Self| &mut shell.placement, cx);
         })
         .detach();
         // A contrast theme is turned on in the system's settings, away from
@@ -186,8 +204,12 @@ impl Shell {
         // Before the Settings view, whose Updates page reads it.
         let update = cx.new(UpdateView::new);
         cx.set_global(UpdateHandle(update.clone()));
+        let notifications = cx.new(|cx| Notifications::new(None, cx));
+        let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
         Self {
+            placement,
+            notifications,
             production,
             update,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
@@ -389,6 +411,9 @@ mod appearance_tests;
 mod display_tests;
 #[cfg(test)]
 mod keyboard_tests;
+pub(crate) mod placement;
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod ui_scale_tests;
 
@@ -456,9 +481,17 @@ impl Render for Shell {
                     .bottom(px(-220.0))
                     .right(px(-180.0)),
             )
-            .child(title_bar(&self.logo, tabs, &palette, window, cx))
+            .child(title_bar(
+                &self.logo,
+                tabs,
+                centre_button(&self.notifications, &palette, cx),
+                &palette,
+                window,
+                cx,
+            ))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -480,7 +513,10 @@ impl Render for Shell {
                             .flex_col()
                             .child(content),
                         ("tab-content", self.tab.index()),
-                    )),
+                    ))
+                    // The toasts and the open notification centre, over the
+                    // tab (ADR-0206).
+                    .child(self.notifications.clone()),
             );
         // The surface settles, scaled up into place, after a maximize or a
         // restore. The wrapper stays when settled, so the tree never changes.
