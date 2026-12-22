@@ -28,6 +28,9 @@ pub(super) mod keys;
 mod menus;
 mod model;
 mod scene_list;
+mod slideshow_settings;
+#[cfg(all(test, debug_assertions))]
+mod slideshow_settings_tests;
 mod source_settings;
 mod source_tree;
 #[cfg(all(test, debug_assertions))]
@@ -1038,6 +1041,8 @@ impl ScenesRail {
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
+            Command::ChooseSlides(source, folder) => self.choose_slides(source, folder, cx),
+            Command::Slideshow(source, edit) => self.edit_slideshow(source, edit, cx),
             Command::EditText(item) => {
                 if let Some(scene) = self.active {
                     self.pane = Pane::Sources;

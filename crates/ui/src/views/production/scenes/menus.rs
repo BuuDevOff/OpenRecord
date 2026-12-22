@@ -17,6 +17,7 @@ use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
+use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
 use super::{Pane, ScenesRail};
 use crate::components::{
@@ -102,6 +103,11 @@ pub(super) enum Command {
     Text(SourceId, TextEdit),
     /// Edit the text of the text source the item shows.
     EditText(SceneItemId),
+    /// Ask for a slideshow's images, or its folder when `true`
+    /// (ADR-0165).
+    ChooseSlides(SourceId, bool),
+    /// Change a setting of a slideshow source (ADR-0165).
+    Slideshow(SourceId, SlideshowEdit),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
@@ -346,7 +352,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
     }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(
-        "Display, Image and Color show in the preview.".into(),
+        "Display, Image, Slideshow and Color show in the preview.".into(),
     ));
     lines
 }

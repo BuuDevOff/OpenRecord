@@ -203,6 +203,9 @@ pub(super) fn settings_lines(
             lines.push(entry("Edit text…", &[], Command::EditText(item.id)));
             lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
         }
+        SourceKind::Slideshow(show) => {
+            lines.extend(super::slideshow_settings::slideshow_lines(id, show));
+        }
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(
                 id,
@@ -211,9 +214,6 @@ pub(super) fn settings_lines(
                 &lists.devices,
                 &lists.modes,
             ));
-        }
-        SourceKind::Slideshow(_) => {
-            lines.push(MenuLine::Caption("Not available yet.".into()));
         }
     }
     lines.push(MenuLine::Separator);
