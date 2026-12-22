@@ -178,6 +178,7 @@ supersede an earlier one; we never edit history.
 | [0231](0231-lanes-fed-by-a-cursor-of-the-packet-store.md) | Lanes fed by a cursor of the packet store | proposed |
 | [0233](0233-plugin-packages-trust-and-registry.md) | Plugin packages as signed folders, the trust store and the registry index | proposed |
 | [0234](0234-one-destination-stopped-and-started-while-live.md) | One destination stopped and started while live | proposed |
+| [0236](0236-store-hook-quick-control-and-delay-shortcuts.md) | The packet store's hook, the quick control and the delay shortcuts | proposed |
 | [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
 | [0241](0241-recycle-bin-refuses-a-delete-for-good.md) | The recycle bin refuses any delete for good | proposed |
 | [0244](0244-smart-flashback-and-smart-skip-selection.md) | Smart Flashback and Smart Skip chosen from the keyframe index | proposed |
