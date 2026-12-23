@@ -367,6 +367,48 @@ mod tests {
         }
     }
 
+    /// The card chosen on the Advanced page: another choice, or a card that
+    /// is back, is prepared again, and never what a pipeline runs on
+    /// (ADR-0345).
+    #[test]
+    fn another_card_or_one_that_is_back_is_prepared_once_nothing_runs() {
+        let card = GraphicsCardId {
+            vendor_id: 1,
+            device_id: 2,
+            copy: 0,
+        };
+        let missing = || Prepared {
+            passed: vec![PassedOver::ChosenCardMissing],
+            ..on_a_device()
+        };
+        let slot = PreparedSlot::default();
+        let on_card = || {
+            slot.serves(Some(card));
+            on_a_device()
+        };
+        let automatic = slot.for_start(on_a_device, |_| None);
+        slot.leave_other_card(None, || panic!("it was not missing"));
+        assert!(Arc::ptr_eq(&automatic, &slot.get().unwrap()));
+
+        let pipeline = slot.in_use();
+        slot.leave_other_card(Some(card), || true);
+        assert!(Arc::ptr_eq(&automatic, &slot.get().unwrap()), "it runs");
+        drop(pipeline);
+        slot.leave_other_card(Some(card), || true);
+        assert!(slot.get().is_none());
+
+        // The card and its device are lost: the automatic choice serves,
+        // whatever encoder it has, until the card is back.
+        let chosen = slot.for_start(on_card, |_| None);
+        let without = slot.usable(missing, |_| true);
+        assert!(!Arc::ptr_eq(&chosen, &without));
+        assert_eq!(without.passed, [PassedOver::ChosenCardMissing]);
+        slot.leave_other_card(Some(card), || false);
+        assert!(Arc::ptr_eq(&without, &slot.get().unwrap()), "still gone");
+        slot.leave_other_card(Some(card), || true);
+        assert!(slot.get().is_none(), "it is back");
+    }
+
     /// The encoder is tried once, by the first start: an encoder that
     /// fails is replaced for every canvas, and a look at the program
     /// before then tries nothing.
