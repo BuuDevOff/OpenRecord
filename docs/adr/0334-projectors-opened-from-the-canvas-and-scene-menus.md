@@ -81,6 +81,12 @@ by the user's click.
 
 - Each open projector renders its picture again on the GPU and copies it
   to its window, as the Program view does. Not measured.
+- While nobody can see a projector's window, its feed is stopped and its
+  captures close, by the check the stage uses (ADR-0034): the display is
+  off, the session is locked, or another window covers it. The last
+  picture stays, and the feed starts again as soon as the window can be
+  seen. Another app that captures the window while it is covered gets that
+  last picture.
 - A projector on the display of the main window covers it until Escape.
 - With several PC canvases, each projector shows the PC Program at its
   canvas's size, as the outputs do.

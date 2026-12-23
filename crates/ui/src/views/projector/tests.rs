@@ -11,23 +11,23 @@ use openrecord_domain::ids::CanvasId;
 
 use super::*;
 
-const PC: CanvasId = CanvasId::from_raw(1);
+pub(super) const PC: CanvasId = CanvasId::from_raw(1);
 const MOBILE: CanvasId = CanvasId::from_raw(2);
 const MOBILE_SIZE: CanvasSize = CanvasSize::new(1080, 1920);
 
 /// A feed that counts its calls and always has one frame once started.
 #[derive(Default)]
-struct Feed {
+pub(super) struct Feed {
     starts: Mutex<Vec<(u32, u32)>>,
     stops: AtomicUsize,
 }
 
 impl Feed {
-    fn starts(&self) -> Vec<(u32, u32)> {
+    pub(super) fn starts(&self) -> Vec<(u32, u32)> {
         self.starts.lock().unwrap().clone()
     }
 
-    fn stops(&self) -> usize {
+    pub(super) fn stops(&self) -> usize {
         self.stops.load(Ordering::SeqCst)
     }
 }
@@ -58,7 +58,7 @@ impl ProgramPreview for Feed {
 }
 
 /// An app with a host whose feeds are recorded, in the order opened.
-fn app() -> (TestAppContext, Arc<Mutex<Vec<Arc<Feed>>>>) {
+pub(super) fn app() -> (TestAppContext, Arc<Mutex<Vec<Arc<Feed>>>>) {
     let app = TestAppContext::single();
     let feeds: Arc<Mutex<Vec<Arc<Feed>>>> = Arc::default();
     let made = Arc::clone(&feeds);
@@ -75,7 +75,7 @@ fn scenes() -> SceneCollection {
     SceneCollection::empty("Test").unwrap()
 }
 
-fn open(app: &mut TestAppContext, source: ProjectorSource) -> ProjectorId {
+pub(super) fn open(app: &mut TestAppContext, source: ProjectorSource) -> ProjectorId {
     let screen = app.update(|cx| ProjectorHost::screens(cx)[0].key.clone());
     let id = app
         .update(|cx| ProjectorHost::open(cx, source, &screen, &CanvasSet::standard(), &scenes()))
@@ -85,7 +85,10 @@ fn open(app: &mut TestAppContext, source: ProjectorSource) -> ProjectorId {
     id
 }
 
-fn handle(app: &mut TestAppContext, id: ProjectorId) -> Option<WindowHandle<ProjectorView>> {
+pub(super) fn handle(
+    app: &mut TestAppContext,
+    id: ProjectorId,
+) -> Option<WindowHandle<ProjectorView>> {
     app.update(|cx| match cx.global::<ProjectorHost>().windows.get(&id) {
         Some(Slot::Open(handle)) => Some(*handle),
         _ => None,
@@ -93,7 +96,7 @@ fn handle(app: &mut TestAppContext, id: ProjectorId) -> Option<WindowHandle<Proj
 }
 
 /// Let `polls` poll periods go by.
-fn run(app: &mut TestAppContext, polls: u32) {
+pub(super) fn run(app: &mut TestAppContext, polls: u32) {
     for _ in 0..polls {
         app.executor().advance_clock(POLL_PERIOD);
         app.run_until_parked();

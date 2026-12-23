@@ -258,6 +258,25 @@ fn a_projector_draws_the_program_the_preview_or_its_scene() {
     assert_eq!(capture.0.load(Ordering::SeqCst), 0);
 }
 
+/// What the window does when the display goes off and comes back.
+#[test]
+fn a_projector_stopped_while_nobody_sees_it_draws_again() {
+    let capture = Arc::new(CountedCapture::default());
+    let (services, [red, green, _]) = app(&capture);
+    let program = feed(&services, ProjectorSource::Canvas(PC));
+    program.start(192, 108);
+    wait_for(&*program, RED);
+    program.stop();
+    assert_eq!(program.status(), PreviewStatus::Stopped);
+    // The scene changed meanwhile: the first picture is of the new one.
+    let studio = services.studio.service.as_ref().unwrap();
+    assert_eq!(studio.program(StudioCanvas::Pc), Some(red));
+    studio.pick_scene(CanvasTarget::Both, green).unwrap();
+    program.start(192, 108);
+    wait_for(&*program, GREEN);
+    program.stop();
+}
+
 #[test]
 fn a_projector_plays_the_stinger_of_its_canvas() {
     let capture = Arc::new(CountedCapture::default());

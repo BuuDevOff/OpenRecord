@@ -7,6 +7,10 @@
 //!   [`ProgramPreview`] drawing the projected canvas or scene) at the size
 //!   the picture takes on the display, in physical pixels, polls it about
 //!   60 times a second for a newer frame, and stops it when it closes.
+//!   While nobody can see the window (the display is off, the session is
+//!   locked, another window covers it) the feed is stopped, as the stage's
+//!   preview is (ADR-0034), and its captures close; the last picture stays
+//!   and the feed starts again as soon as the window can be seen.
 //!   Escape closes it, and the shortcuts of the Production tab work in it
 //!   as in the main window, whose keyboard it took. Every call to the
 //!   feed, and the copy of each new frame, runs on the background
@@ -28,6 +32,8 @@ pub(crate) mod control;
 #[cfg(test)]
 mod control_tests;
 mod displays;
+#[cfg(test)]
+mod exposure_tests;
 pub(crate) mod menu;
 #[cfg(test)]
 mod tests;
@@ -39,7 +45,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, img, prelude::*, App, Context, FocusHandle, Global, ImageSource, KeyDownEvent,
+    div, img, prelude::*, App, Context, Entity, FocusHandle, Global, ImageSource, KeyDownEvent,
     RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
 };
 use openrecord_application::ports::capture::PlacedDisplay;
@@ -56,8 +62,10 @@ use self::control::Shape;
 use self::windows::{GpuiProjectorWindows, Slot};
 use super::production::actions::KEY_CONTEXT;
 use super::production::ProductionView;
+use crate::exposure::Exposed;
 use crate::locale::{self, text, Key};
 use crate::native::notifications::NotificationTone;
+use crate::services::UiServices;
 
 /// How often the projector looks for a newer frame: about 60 times a
 /// second.
@@ -111,7 +119,10 @@ pub struct ProjectorView {
     shown: Option<(u64, Arc<RenderImage>)>,
     on_close: OnClose,
     closing: bool,
-    /// The polling loop; dropping it cancels the loop.
+    /// Whether the window can be seen; none in an app without services.
+    exposed: Option<Entity<Exposed>>,
+    /// The polling loop; dropping it cancels the loop. None while the
+    /// window cannot be seen.
     poller: Option<Task<()>>,
 }
 
@@ -150,23 +161,21 @@ impl ProjectorView {
             let _ = entity.update(cx, |view, cx| view.close(CloseCause::Window, cx));
             true
         });
-        let poller = cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor().timer(POLL_PERIOD).await;
-            let Ok(Some(request)) = this.update_in(cx, |view, window, _| view.request(window))
-            else {
-                break;
-            };
-            let polled = cx
-                .background_executor()
-                .spawn(async move { request.run() })
-                .await;
-            if !matches!(
-                this.update_in(cx, |view, window, cx| view.apply(polled, window, cx)),
-                Ok(true)
-            ) {
-                break;
-            }
+        // A change of what can be seen starts the loop again: the picture
+        // comes back at once.
+        let exposed = cx.has_global::<UiServices>().then(|| {
+            let exposed = cx.new(Exposed::new);
+            cx.observe_in(&exposed, window, |view, _, window, cx| {
+                view.keep_polling(window, cx);
+            })
+            .detach();
+            exposed
         });
+        cx.observe_window_visibility(window, |view, _, window, cx| {
+            view.keep_polling(window, cx);
+        })
+        .detach();
+        let poller = Some(Self::poll(window, cx));
         Self {
             id,
             feed,
@@ -176,7 +185,8 @@ impl ProjectorView {
             shown: None,
             on_close,
             closing: false,
-            poller: Some(poller),
+            exposed,
+            poller,
         }
     }
 
@@ -192,17 +202,57 @@ impl ProjectorView {
         self.started
     }
 
+    /// The polling loop, which ends once the feed is stopped because
+    /// nobody can see the window.
+    fn poll(window: &Window, cx: &Context<'_, Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| loop {
+            let Ok(Some(request)) = this.update_in(cx, |view, window, cx| view.request(window, cx))
+            else {
+                break;
+            };
+            let polled = cx
+                .background_executor()
+                .spawn(async move { request.run() })
+                .await;
+            if !matches!(
+                this.update_in(cx, |view, window, cx| view.apply(polled, window, cx)),
+                Ok(true)
+            ) {
+                break;
+            }
+            cx.background_executor().timer(POLL_PERIOD).await;
+        })
+    }
+
+    /// Poll again if the window can be seen and the loop had ended.
+    fn keep_polling(&mut self, window: &Window, cx: &Context<'_, Self>) {
+        if !self.closing && self.poller.is_none() && self.seen(window, cx) {
+            self.poller = Some(Self::poll(window, cx));
+        }
+    }
+
+    /// Whether the window is shown and can be seen, or the platform cannot
+    /// tell.
+    fn seen(&self, window: &Window, cx: &App) -> bool {
+        self.exposed.as_ref().map_or_else(
+            || window.is_visible(),
+            |exposed| exposed.read(cx).shows(window),
+        )
+    }
+
     /// What the next poll asks of the feed; `None` once closing.
-    fn request(&self, window: &Window) -> Option<Request> {
+    fn request(&self, window: &Window, cx: &App) -> Option<Request> {
         (!self.closing).then(|| Request {
             feed: Arc::clone(&self.feed),
+            seen: self.seen(window, cx),
             wanted: fit(self.canvas, room(window)),
             started: self.started,
             shown: self.shown.as_ref().map(|(sequence, _)| *sequence),
         })
     }
 
-    /// Keep what a poll found. Returns `false` once closing.
+    /// Keep what a poll found. Returns `false` once closing, or once the
+    /// feed is stopped while nobody can see the window: the loop ends.
     fn apply(&mut self, polled: Polled, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
         if self.closing {
             // Closed while the poll ran: a feed it started is stopped too.
@@ -212,6 +262,10 @@ impl ProjectorView {
             return false;
         }
         self.started = polled.started;
+        if self.started.is_none() && !self.seen(window, cx) {
+            self.poller = None;
+            return false;
+        }
         if let Some((sequence, image)) = polled.frame {
             if let Some((_, old)) = self.shown.replace((sequence, image)) {
                 let _ = window.drop_image(old);
@@ -250,6 +304,8 @@ fn stop_in_background(feed: &Arc<dyn ProgramPreview>, cx: &App) {
 /// One poll of the feed, run on the background executor.
 struct Request {
     feed: Arc<dyn ProgramPreview>,
+    /// Whether the window can be seen: the feed is stopped otherwise.
+    seen: bool,
     /// The picture's size now.
     wanted: (u32, u32),
     /// The size the feed was started at.
@@ -268,8 +324,18 @@ struct Polled {
 
 impl Request {
     /// Start or resize the feed to the picture's size, and take a newer
-    /// frame.
+    /// frame; stop it while nobody can see it. Stopped here, before the
+    /// next poll may start it, so that the two never cross.
     fn run(self) -> Polled {
+        if !self.seen {
+            if self.started.is_some() {
+                self.feed.stop();
+            }
+            return Polled {
+                started: None,
+                frame: None,
+            };
+        }
         let mut started = self.started;
         if self.wanted != (0, 0) && started != Some(self.wanted) {
             self.feed.start(self.wanted.0, self.wanted.1);
@@ -333,6 +399,7 @@ impl Render for ProjectorView {
         root.id("projector")
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
+            .relative()
             .size_full()
             .bg(black)
             .flex()
@@ -346,6 +413,7 @@ impl Render for ProjectorView {
                 }
             }))
             .children(picture)
+            .children(self.exposed.as_ref().map(Exposed::probe))
     }
 }
 
