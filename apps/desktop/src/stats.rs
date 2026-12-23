@@ -17,6 +17,8 @@
 //!   (ADR-0263), the program's and those of the canvases beside it
 //!   (ADR-0276). None of these reads waits for an engine or a pipeline
 //!   starting or stopping, and none starts anything.
+//! - A recording that runs on a pipeline of its own is read with them
+//!   ([`own_recordings`], ADR-0349), its encode latency at its stop.
 //!
 //! The transport bar's meters are completed here too (ADR-0162): the
 //! frames the running pipelines have lost so far join the free space the
@@ -30,10 +32,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::AudioEnginePort;
+use openrecord_application::ports::capture::VideoCaptureMetricsSnapshot;
 use openrecord_application::ports::resources::{
     DroppedFrames, FrameDrops, OutputMeters, OutputSnapshot,
 };
 use openrecord_application::ports::streaming::StreamStatusPort;
+use openrecord_application::services::canvas_loop::PacingStats;
 use openrecord_application::services::encode_loop::LatencyHistogram;
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::{
@@ -44,6 +48,10 @@ use openrecord_telemetry::{MediaMeterReader, MediaMetrics};
 use openrecord_ui::UiServices;
 
 use crate::sound::AppAudio;
+
+mod own_recordings;
+
+pub use own_recordings::{own_recordings, OwnRecordings};
 
 /// The media figures of the whole run. Every producer records into this
 /// one, so the panel reads one set of figures.
@@ -65,6 +73,23 @@ pub fn with_media_meters(
     outputs: &Arc<ProgramOutputs>,
     beside: Option<Arc<dyn CanvasOutputs>>,
 ) {
+    with_meters_of(
+        services,
+        audio,
+        outputs,
+        beside,
+        Arc::clone(own_recordings()),
+    );
+}
+
+/// [`with_media_meters`], reading the recordings of `own`.
+pub(crate) fn with_meters_of(
+    services: &mut UiServices,
+    audio: &Arc<AppAudio>,
+    outputs: &Arc<ProgramOutputs>,
+    beside: Option<Arc<dyn CanvasOutputs>>,
+    own: Arc<OwnRecordings>,
+) {
     let metrics = Arc::clone(media_metrics());
     feed_stopped_pipelines(outputs, beside.as_deref(), &metrics);
     // The same pipeline's lost frames slow the previews (ADR-0106).
@@ -72,6 +97,7 @@ pub fn with_media_meters(
     let pipelines = Pipelines {
         program: Arc::clone(outputs),
         beside,
+        own,
     };
     services.media_meters = Arc::new(meter_reader(
         metrics,
@@ -108,6 +134,8 @@ struct Pipelines {
     program: Arc<ProgramOutputs>,
     /// The canvases beside the program, when this build composes them.
     beside: Option<Arc<dyn CanvasOutputs>>,
+    /// The recordings on a pipeline of their own.
+    own: Arc<OwnRecordings>,
 }
 
 impl Pipelines {
@@ -119,12 +147,22 @@ impl Pipelines {
             .collect()
     }
 
+    /// The counters so far of every pipeline that runs.
+    fn counters(&self) -> Vec<(VideoCaptureMetricsSnapshot, PacingStats)> {
+        let mut running = self.own.counters();
+        running.extend(
+            self.all()
+                .iter()
+                .filter_map(|outputs| outputs.pipeline_counters()),
+        );
+        running
+    }
+
     /// The frames the running pipelines have lost so far, by stage;
     /// `None` when none runs.
     fn drops(&self) -> Option<FrameDrops> {
-        self.all()
-            .iter()
-            .filter_map(|outputs| outputs.pipeline_counters())
+        self.counters()
+            .into_iter()
             // Inputs a busy encoder skipped are counted at the stop.
             .map(|(capture, pacing)| video_drops(&capture, &pacing, 0))
             .reduce(|sum, more| FrameDrops {
@@ -138,9 +176,8 @@ impl Pipelines {
     /// The frames the running pipelines have handled and lost so far;
     /// `None` when none runs.
     fn dropped(&self) -> Option<DroppedFrames> {
-        self.all()
-            .iter()
-            .filter_map(|outputs| outputs.pipeline_counters())
+        self.counters()
+            .into_iter()
             .map(|(capture, pacing)| {
                 // Inputs a busy encoder skipped are counted at the stop.
                 let lost = video_drops(&capture, &pacing, 0).total();

@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
     open_with_consent, CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
-    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::{CanvasFormat, FrameConverter};
 use crate::ports::encoding::{
@@ -33,7 +33,7 @@ use crate::ports::muxing::{
 };
 use crate::ports::recovery::RecoveryJournal;
 use crate::services::canvas_loop::{
-    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
+    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
 };
 use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport,
@@ -50,8 +50,10 @@ use crate::services::recording_audio::{
 };
 
 mod ended;
+mod live_meter;
 mod split;
 
+pub use live_meter::RecordingMeter;
 pub(crate) use split::{spawn_split_mux_loop, KeyframeSignal, SplitSetup};
 pub use split::{
     NextRecordingFile, PartFiles, RecordedFile, SplitLimits, SplitLog, SplitPlan,
@@ -255,7 +257,7 @@ fn describe_storage(storage: FrameStorage) -> String {
 pub struct Recording {
     session: RecordingSession,
     clock: Arc<dyn MediaClock>,
-    capture: Box<dyn VideoCaptureSession>,
+    capture: live_meter::MeteredCapture,
     events: Receiver<CaptureEvent>,
     canvas: ended::StageThread<CanvasLoopReport>,
     encode: ended::StageThread<EncodeLoopReport>,
@@ -455,6 +457,7 @@ impl Recording {
         let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
         let (packets_tx, packets_rx) = bounded(plan.packet_queue_capacity);
         let (canceller, token) = cancellation_pair();
+        let pacing = Arc::new(PacingMeter::new());
         let canvas = CanvasLoop {
             converter,
             pacing: PacingConfig {
@@ -467,7 +470,7 @@ impl Recording {
             output: canvas_tx,
             cancel: token.clone(),
         }
-        .spawn("openrecord-canvas")
+        .spawn_metered("openrecord-canvas", Arc::clone(&pacing))
         .map_err(thread_error)?;
         let durability = Durability {
             policy: plan.sync_policy,
@@ -562,7 +565,7 @@ impl Recording {
         Ok(Self {
             session,
             clock,
-            capture,
+            capture: live_meter::MeteredCapture::new(capture, pacing),
             events,
             canvas: ended::StageThread::new(canvas),
             encode: ended::StageThread::new(encode),
@@ -585,6 +588,12 @@ impl Recording {
     #[must_use]
     pub fn events(&self) -> &Receiver<CaptureEvent> {
         &self.events
+    }
+
+    /// Reads the frames lost so far, for as long as the recording runs.
+    #[must_use]
+    pub fn meter(&self) -> RecordingMeter {
+        self.capture.meter()
     }
 
     /// Time recorded so far, pauses excluded.
@@ -670,9 +679,7 @@ impl Recording {
         // Stopping closes the frame stream (capture port contract): the
         // canvas presents what is pending, the encoder flushes, and the
         // drain cascades down to the muxer.
-        let stopped = self.capture.stop();
-        let capture = self.capture.metrics();
-        drop(self.capture);
+        let (stopped, capture) = self.capture.close();
 
         let deadline = Instant::now() + self.drain_timeout;
         let audio_finished =
@@ -745,7 +752,8 @@ mod tests {
     use super::*;
     use crate::errors::ApplicationError;
     use crate::ports::capture::{
-        CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState, VideoSourceKind,
+        CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState, VideoCaptureSession,
+        VideoSourceKind,
     };
     use crate::ports::compositor::CompositorError;
     use crate::ports::encoding::{

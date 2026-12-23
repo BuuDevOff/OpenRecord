@@ -80,6 +80,7 @@ fn alone(outputs: &Arc<ProgramOutputs>) -> Pipelines {
     Pipelines {
         program: Arc::clone(outputs),
         beside: None,
+        own: Arc::default(),
     }
 }
 
@@ -178,7 +179,14 @@ fn the_bars_meters_keep_the_free_space_and_count_no_frames_without_a_pipeline() 
     let launcher = Arc::new(CountingLauncher::default());
     let mut services = UiServices::in_memory();
     services.output_meters = Arc::new(WatchedSpace);
-    with_media_meters(&mut services, &starting_audio(), &outputs(&launcher), None);
+    // Not those of the whole run, which other tests record into.
+    with_meters_of(
+        &mut services,
+        &starting_audio(),
+        &outputs(&launcher),
+        None,
+        Arc::default(),
+    );
     let read = services.output_meters.sample();
     assert_eq!(read.free_space, Some(SPACE));
     assert_eq!(read.dropped, None, "nothing runs");
@@ -441,6 +449,7 @@ mod pipeline {
         read_live_then_once_stopped(|running| Pipelines {
             program: running,
             beside: None,
+            own: Arc::default(),
         });
     }
 
@@ -449,6 +458,7 @@ mod pipeline {
         read_live_then_once_stopped(|running| Pipelines {
             program: outputs(&Arc::default()),
             beside: Some(Arc::new(Beside(running))),
+            own: Arc::default(),
         });
     }
 

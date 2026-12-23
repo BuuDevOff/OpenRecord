@@ -51,6 +51,7 @@ use super::plan::{
     PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
 use crate::sound::{AppAudio, NoSound};
+use crate::stats::{own_recordings, OwnRecordings};
 
 /// How long a launch waits for the audio engine still starting.
 pub(super) const AUDIO_WAIT: Duration = Duration::from_secs(5);
@@ -233,6 +234,8 @@ pub struct AvLauncher<V> {
     /// on through the emergency reserve's room when the volume is full
     /// (ADR-0084). `None`: a full write ends the recording.
     valve: Option<SpaceValve>,
+    /// Where the frames each recording loses are read while it runs.
+    counted: Arc<OwnRecordings>,
     /// Tests: where the audio report of each stopped recording goes.
     #[cfg(test)]
     audio_reports: Option<std::sync::mpsc::Sender<AudioRecordingReport>>,
@@ -265,6 +268,7 @@ impl<V: VideoSide> AvLauncher<V> {
             clock,
             sessions: AtomicU64::new(0),
             valve: None,
+            counted: Arc::clone(own_recordings()),
             #[cfg(test)]
             audio_reports: None,
             #[cfg(test)]
@@ -278,6 +282,15 @@ impl<V: VideoSide> AvLauncher<V> {
     #[must_use]
     pub fn with_valve(mut self, valve: SpaceValve) -> Self {
         self.valve = Some(valve);
+        self
+    }
+
+    /// Tests: count the frames lost in `counted`, not with every other
+    /// recording of the process.
+    #[cfg(test)]
+    #[must_use]
+    pub fn counted_in(mut self, counted: Arc<OwnRecordings>) -> Self {
+        self.counted = counted;
         self
     }
 
@@ -460,6 +473,7 @@ impl<V: VideoSide> AvLauncher<V> {
                 }
             }
         };
+        self.counted.add(recording.meter());
         let tracks = if note.is_some() { 0 } else { tracks };
         info!(
             video = self.video.name(),
