@@ -204,6 +204,7 @@ an otherwise quiet machine.
 | --- | --- |
 | Soak: recording and two loopback destinations for minutes (`OPENRECORD_SOAK_MINUTES`, 30 by default) | `OPENRECORD_SOAK_MINUTES=30 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture recording_and_streaming_stay_bounded_for_minutes` |
 | Leak: many start and stop cycles (`OPENRECORD_SOAK_CYCLES`, 500 by default) | `OPENRECORD_SOAK_CYCLES=500 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture starting_and_stopping_many_times` |
+| Soak: a split recording with sound, its journal and a replay buffer, for simulated minutes (`OPENRECORD_SOAK_SIMULATED_MINUTES`, 240 by default) | `OPENRECORD_SOAK_SIMULATED_MINUTES=240 cargo test --release -p openrecord-tests --test recording_soak -- --ignored --nocapture` |
 | Audio engine, three simulated hours | `cargo test --release -p openrecord-audio --test long_session -- --ignored --nocapture` |
 | Audio clock drift, one simulated hour | `cargo test --release -p openrecord-audio --test drift_two_clocks -- --ignored --nocapture` |
 | Audio benchmarks | `cargo test --release -p openrecord-audio --test bench_mix --test bench_tracks --test bench_track_paths -- --ignored --nocapture --test-threads=1` |
