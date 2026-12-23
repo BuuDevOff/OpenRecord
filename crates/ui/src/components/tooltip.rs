@@ -189,6 +189,7 @@ fn bubble(text: SharedString, control: Option<Bounds<Pixels>>, palette: &Palette
     let bubble = div()
         .id("tooltip")
         .role(Role::Tooltip)
+        .aria_label(text.clone())
         .h(px(control::SM))
         .px(px(spacing::S))
         .flex()

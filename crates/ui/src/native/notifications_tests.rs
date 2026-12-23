@@ -236,6 +236,32 @@ fn a_post_shows_a_toast_and_the_centre_lists_it_with_copy_details() {
 }
 
 #[test]
+fn the_bell_says_its_name_and_shortcut_under_the_pointer() {
+    let (mut cx, _) = open(None);
+    cx.simulate_accessibility_activation();
+    let bell = cx.debug_bounds("notifications").expect("the bell");
+    cx.simulate_mouse_move(bell.center(), None, gpui::Modifiers::none());
+    frame(&mut cx);
+    assert!(cx.debug_bounds("tooltip").is_none(), "not at once");
+    cx.executor()
+        .advance_clock(crate::tokens::motion::TOOLTIP_DELAY);
+    frame(&mut cx);
+    assert!(cx.debug_bounds("tooltip").is_some());
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a screen reader is attached");
+    let hint = format!(
+        "Notifications ({})",
+        shortcut_label_in(SHORTCUT, locale::Language::English)
+    );
+    assert!(tree.contains(&hint), "{hint}: {tree}");
+    // A click opens the centre as before.
+    cx.simulate_click(bell.center(), gpui::Modifiers::none());
+    frame(&mut cx);
+    assert!(cx.debug_bounds("notification-centre").is_some());
+}
+
+#[test]
 fn a_toast_leaves_on_its_own_after_its_time() {
     let (mut cx, notifications) = open(None);
     cx.update(|_, cx| post(note("Replay saved"), cx));

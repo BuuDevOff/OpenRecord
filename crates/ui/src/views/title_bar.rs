@@ -19,6 +19,7 @@ use gpui::{
     Stateful, Window, WindowControlArea,
 };
 
+use crate::components::pointer_tooltip;
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
@@ -59,8 +60,8 @@ pub fn title_bar(
     tabs: impl IntoElement,
     tools: impl IntoElement,
     palette: &Palette,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let compact = window.viewport_size().width < px(COMPACT_BELOW);
     let language = locale::language(cx);
@@ -146,8 +147,8 @@ pub(crate) fn panel_bar(
     title: SharedString,
     tools: impl IntoElement,
     palette: &Palette,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let left = if cfg!(target_os = "macos") {
         TRAFFIC_LIGHTS
@@ -217,7 +218,7 @@ fn drag_area(id: &'static str) -> Stateful<Div> {
 
 /// Minimize, maximize or restore, and close, flush with the top right
 /// corner so that a pointer thrown there lands on Close.
-fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
+fn window_buttons(palette: &Palette, window: &mut Window, cx: &mut App) -> Div {
     let font = icon_font(cx);
     let language = locale::language(cx);
     let name = |key: Key| text(key, language);
@@ -238,6 +239,8 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
             font,
             (palette.raised, palette.text),
             palette,
+            window,
+            cx,
         ))
         .child(window_button(
             ("maximize", WindowControlArea::Max),
@@ -245,6 +248,8 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
             font,
             (palette.raised, palette.text),
             palette,
+            window,
+            cx,
         ))
         .child(window_button(
             ("close", WindowControlArea::Close),
@@ -252,20 +257,26 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
             font,
             (close_hover, white),
             palette,
+            window,
+            cx,
         ))
 }
 
 /// One window button: `glyph` in the icon font, named `label` for
 /// screen readers (the glyph is a private-use character that reads as
-/// nothing), `hover` its background and glyph colours under the pointer.
+/// nothing) and in its tooltip, `hover` its background and glyph colours
+/// under the pointer. It takes no focus: the system's own keys do what it
+/// does.
 fn window_button(
     (id, area): (&'static str, WindowControlArea),
     (glyph, label): (&'static str, &'static str),
     font: &'static str,
     (hover_bg, hover_text): (Hsla, Hsla),
     palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
-    div()
+    let button = div()
         .id(id)
         .role(Role::Button)
         .aria_label(label)
@@ -280,7 +291,10 @@ fn window_button(
         .text_size(px(GLYPH_SIZE))
         .text_color(palette.text_muted)
         .hover(move |style| style.bg(hover_bg).text_color(hover_text))
-        .child(glyph)
+        .child(glyph);
+    #[cfg(test)]
+    let button = button.debug_selector(|| id.to_owned());
+    pointer_tooltip(button, (id, 0_usize), label, palette, window, cx)
 }
 
 /// The system font holding the window button glyphs: Segoe Fluent Icons
@@ -304,7 +318,7 @@ fn icon_font(cx: &App) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{size, Context, Render, TestAppContext, VisualTestContext};
+    use gpui::{size, Context, Modifiers, Render, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::locale::{Language, Locale};
@@ -357,6 +371,39 @@ mod tests {
             );
         }
         assert!(!tree.contains("\"label\": \"Close\""), "{tree}");
+    }
+
+    #[test]
+    fn a_window_button_says_what_it_does_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        app.set_global(Locale::from_system_tags(&["fr-FR"]));
+        let window = app.open_window(size(px(480.0), px(120.0)), |_, _| Buttons);
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.simulate_accessibility_activation();
+        for (button, said) in [
+            ("minimize", "Réduire"),
+            ("maximize", "Agrandir"),
+            ("close", "Fermer"),
+        ] {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let at = cx.debug_bounds(button).expect("drawn").center();
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("tooltip").is_none(),
+                "{button}: not at once"
+            );
+            cx.executor().advance_clock(tokens::motion::TOOLTIP_DELAY);
+            cx.run_until_parked();
+            let bubble = cx.debug_bounds("tooltip").expect("the tooltip is drawn");
+            assert!(bubble.contains(&gpui::point(at.x, bubble.center().y)));
+            let tree = cx
+                .update(|window, _| window.debug_a11y_tree_json())
+                .expect("a screen reader is attached");
+            // Once as the button's name, once in the bubble.
+            assert_eq!(tree.matches(said).count(), 2, "{button}: {tree}");
+        }
     }
 
     #[test]

@@ -34,7 +34,9 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 use super::clipboard::copy_text;
 use super::system_notices::{BackgroundEvent, Outside, Told};
 use super::title_notice::TitleNotSet;
-use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
+use crate::components::{
+    button, focus_ring, glass_panel, icon, icon_button, tooltip, ButtonKind, IconName,
+};
 use crate::locale::{self, fill, shortcut_label_in, text, Key};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -695,11 +697,11 @@ pub(crate) fn set_system_notices(on: bool, cx: &mut App) {
 pub(crate) fn centre_button(
     notifications: &Entity<Notifications>,
     palette: &Palette,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
     let state = notifications.read(cx);
-    let unseen = state.centre.unseen();
+    let (unseen, open, bell) = (state.centre.unseen(), state.open, state.bell.clone());
     let language = locale::language(cx);
     let label: SharedString = match unseen {
         0 => text(Key::NoticeCentre, language).into(),
@@ -717,25 +719,34 @@ pub(crate) fn centre_button(
         &[("keys", &shortcut_label_in(SHORTCUT, language))],
     )
     .into();
+    // The name, with the shortcut that does the same.
+    let hint = format!("{label} ({})", shortcut_label_in(SHORTCUT, language));
     let entity = notifications.clone();
+    let button = reachable(
+        icon_button("notifications", IconName::Info, open, palette)
+            .aria_label(label)
+            .aria_description(description)
+            .debug_selector(|| "notifications".to_owned())
+            .occlude(),
+        &bell,
+        palette,
+        window,
+    )
+    .on_click(move |_, window, cx| {
+        entity.update(cx, |notifications, cx| notifications.toggle(window, cx));
+    });
     div()
         .relative()
         .flex_none()
-        .child(
-            reachable(
-                icon_button("notifications", IconName::Info, state.open, palette)
-                    .aria_label(label)
-                    .aria_description(description)
-                    .debug_selector(|| "notifications".to_owned())
-                    .occlude(),
-                &state.bell,
-                palette,
-                window,
-            )
-            .on_click(move |_, window, cx| {
-                entity.update(cx, |notifications, cx| notifications.toggle(window, cx));
-            }),
-        )
+        .child(tooltip(
+            button,
+            "notifications-tooltip",
+            hint,
+            &bell,
+            palette,
+            window,
+            cx,
+        ))
         .when(unseen > 0, |this| {
             this.child(
                 div()
