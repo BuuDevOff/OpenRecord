@@ -569,6 +569,17 @@ pub(super) fn first_available(lines: &[MenuLine]) -> Option<usize> {
     available(lines).first().copied()
 }
 
+/// The line of entry `index`, counting the separators and the titles: its
+/// place among what the menu scrolls.
+fn line_of(lines: &[MenuLine], index: usize) -> Option<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| matches!(line, MenuLine::Entry(_)))
+        .map(|(place, _)| place)
+        .nth(index)
+}
+
 /// The entry at entry index `index`.
 pub(super) fn entry_at(lines: &[MenuLine], index: usize) -> Option<&MenuEntry> {
     lines
@@ -782,6 +793,7 @@ impl ScenesRail {
             .debug_selector(|| "scene-rail-menu".to_owned())
             .max_h(px(MAX_MENU_HEIGHT).min(self.menu_room))
             .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .track_focus(&self.focus.menu)
             .key_context(keys::MENU_CONTEXT)
             .on_key_down(cx.listener(Self::on_menu_key))
@@ -868,6 +880,9 @@ impl ScenesRail {
             "up" | "down" | "home" | "end" => {
                 cx.stop_propagation();
                 let next = highlight_step(&lines, open.highlighted, &keystroke.key);
+                if let Some(line) = next.and_then(|index| line_of(&lines, index)) {
+                    self.menu_scroll.scroll_to_item(line);
+                }
                 if let Some(open) = self.menu.as_mut() {
                     if next.is_some() && open.highlighted != next {
                         open.highlighted = next;

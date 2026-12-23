@@ -139,3 +139,75 @@ fn a_panel_opens_no_smaller_than_its_smallest_size_at_the_interface_scale() {
     click(&mut rig.cx, "panel-detach-mixer");
     assert!(width(&rig) >= 525.0, "{}", width(&rig));
 }
+
+/// With the arrows alone, the highlighted entry of a menu longer than its
+/// window is seen: the menu scrolls to it, and starts at the top again.
+fn assert_keys_scroll(
+    cx: &mut VisualTestContext,
+    entry: impl Fn(usize) -> String,
+    mut open: impl FnMut(&mut VisualTestContext),
+) {
+    let entry = |index| -> &'static str { Box::leak(entry(index).into_boxed_str()) };
+    open(cx);
+    frames(cx, 3);
+    let last = (0..100)
+        .take_while(|index| cx.debug_bounds(entry(*index)).is_some())
+        .last()
+        .expect("a menu with entries");
+    press(cx, "end");
+    frames(cx, 3);
+    assert_inside(cx, entry(last));
+    press(cx, "home");
+    frames(cx, 3);
+    assert_inside(cx, entry(0));
+    press(cx, "end");
+    press(cx, "escape");
+    frames(cx, 3);
+    open(cx);
+    frames(cx, 3);
+    assert_inside(cx, entry(0));
+}
+
+#[test]
+fn the_arrows_scroll_a_menu_of_the_scenes() {
+    let (mut rig, _service) = open_scene();
+    click(&mut rig.cx, "panel-detach-scenes");
+    let mut scenes = rig.panel(PanelKind::Scenes);
+    let (width, height) = min_size(PanelKind::Scenes);
+    scenes.simulate_resize(size(px(width), px(height)));
+    frames(&mut scenes, 3);
+    let view = rig.view.clone();
+    assert_keys_scroll(
+        &mut scenes,
+        |index| format!("scene-rail-menu-item-{index}"),
+        |cx| {
+            view.update_in(cx, |view, _, cx| {
+                view.scenes.update(cx, ScenesRail::open_longest_menu);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_arrows_scroll_the_menus_of_the_mixer() {
+    let mut rig = open_mixer();
+    click(&mut rig.cx, "panel-detach-mixer");
+    let mut mixer = rig.panel(PanelKind::Mixer);
+    let (width, height) = min_size(PanelKind::Mixer);
+    mixer.simulate_resize(size(px(width), px(height)));
+    frames(&mut mixer, 3);
+    assert_keys_scroll(
+        &mut mixer,
+        |index| format!("mixer-label-item-{index}"),
+        |cx| click(cx, "mixer-label-0"),
+    );
+    press(&mut mixer, "escape");
+    click(&mut mixer, "mixer-tab-patchbay");
+    click(&mut mixer, "patchbay");
+    press(&mut mixer, "secondary-a");
+    assert_keys_scroll(
+        &mut mixer,
+        |index| format!("patchbay-menu-item-{index}"),
+        |cx| press(cx, "shift-f10"),
+    );
+}

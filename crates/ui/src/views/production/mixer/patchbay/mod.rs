@@ -68,7 +68,8 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, Task, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, ScrollHandle, Task,
+    Window,
 };
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
@@ -189,6 +190,8 @@ pub(crate) struct PatchbayView {
     playback: playback::Playback,
     /// Menus opened so far.
     menus: u64,
+    /// How far the open menu is scrolled.
+    menu_scroll: ScrollHandle,
     /// The open menu's focus.
     menu_focus: FocusHandle,
     /// What takes the focus once the next frame is drawn.
@@ -235,6 +238,7 @@ impl PatchbayView {
             menu: None,
             playback: playback::Playback::default(),
             menus: 0,
+            menu_scroll: ScrollHandle::new(),
             menu_focus: cx.focus_handle(),
             pending_focus: None,
             focus: cx.focus_handle(),

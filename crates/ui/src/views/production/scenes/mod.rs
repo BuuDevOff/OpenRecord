@@ -71,7 +71,7 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyView, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
+    MouseButton, Pixels, Point, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::scenes::CollectionKey;
@@ -249,6 +249,8 @@ pub struct ScenesRail {
     pending_focus: Option<FocusHandle>,
     /// The height a menu has room for in the window it is drawn in.
     menu_room: Pixels,
+    /// How far the open menu is scrolled.
+    menu_scroll: ScrollHandle,
     /// Focus to move in the main window, for the menu the canvas opened.
     canvas_focus: Option<FocusHandle>,
     /// The focused handle while the keyboard moved the focus last.
@@ -338,6 +340,7 @@ impl ScenesRail {
             focus: RailFocus::new(cx),
             pending_focus: None,
             menu_room: px(0.0),
+            menu_scroll: ScrollHandle::new(),
             canvas_focus: None,
             visible_focus: None,
             save_task: None,
@@ -1080,6 +1083,7 @@ impl ScenesRail {
             highlighted,
             return_focus,
         });
+        self.menu_scroll = ScrollHandle::new();
         self.focus_from(anchor, self.focus.menu.clone());
         self.list_displays(kind, cx);
         self.refresh_targets_for(kind, cx);

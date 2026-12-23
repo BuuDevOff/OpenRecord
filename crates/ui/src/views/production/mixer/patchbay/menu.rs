@@ -30,7 +30,7 @@
 
 use gpui::{
     anchored, deferred, div, prelude::*, AnyElement, App, Context, KeyBinding, KeyDownEvent,
-    MouseDownEvent, Pixels, Window,
+    MouseDownEvent, Pixels, ScrollHandle, Window,
 };
 use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Hit, Item, Scene, Selection,
@@ -570,6 +570,17 @@ fn link_lines(
     ]
 }
 
+/// The line of entry `index`, counting the separators and the titles: its
+/// place among what the menu scrolls.
+fn line_of(lines: &[Line], index: usize) -> Option<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| matches!(line, Line::Entry(_)))
+        .map(|(place, _)| place)
+        .nth(index)
+}
+
 /// The entry at `index`, counted among entries.
 pub(super) fn entry_at(lines: &[Line], index: usize) -> Option<&Entry> {
     lines
@@ -653,6 +664,7 @@ impl PatchbayView {
     ) {
         self.read_playback(target, cx);
         self.menus += 1;
+        self.menu_scroll = ScrollHandle::new();
         self.menu = Some(OpenMenu {
             target,
             at,
@@ -888,6 +900,9 @@ impl PatchbayView {
         match keystroke.key.as_str() {
             "up" | "down" | "home" | "end" => {
                 let next = highlight_step(&lines, open.highlighted, &keystroke.key);
+                if let Some(line) = next.and_then(|index| line_of(&lines, index)) {
+                    self.menu_scroll.scroll_to_item(line);
+                }
                 if let Some(open) = self.menu.as_mut() {
                     if next.is_some() && open.highlighted != next {
                         open.highlighted = next;
@@ -933,6 +948,7 @@ impl PatchbayView {
             .debug_selector(|| "patchbay-menu".to_owned())
             .max_h(floating_room(window, WINDOW_MARGIN).height)
             .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .track_focus(&self.menu_focus)
             .key_context(MENU_CONTEXT)
             .on_action(cx.listener(|view, _: &CloseMenu, _, cx| view.close_menu(true, cx)))

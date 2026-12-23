@@ -24,7 +24,7 @@ use std::rc::Rc;
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, Anchor, Bounds, ClickEvent, Context, Div,
     Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseDownEvent, Pixels, Role,
-    Subscription, Toggled, Window,
+    ScrollHandle, Subscription, Toggled, Window,
 };
 use openrecord_domain::audio_routing::defaults::{MASTER_COLOR, TRACK_COLORS};
 use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_NAME_CHARS};
@@ -103,6 +103,16 @@ pub(super) fn entries(node: NodeRef) -> Vec<Entry> {
     entries
 }
 
+/// The line of entry `index` in the menu: a separator and a title come
+/// after the first.
+fn line_of(index: usize) -> usize {
+    if index == 0 {
+        0
+    } else {
+        index + 2
+    }
+}
+
 /// The highlight after `key` over `count` entries, or `None` for a key
 /// the menu does not move with.
 fn step(highlighted: usize, count: usize, key: &str) -> Option<usize> {
@@ -177,6 +187,8 @@ pub(super) struct LabelState {
     pub(super) menu: Option<Menu>,
     /// The menu's focus while it is open.
     focus: FocusHandle,
+    /// How far the menu is scrolled.
+    scroll: ScrollHandle,
     /// Where the name that opened the menu was laid out in the last
     /// frame: a press on it is left to its own click.
     button: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -190,6 +202,7 @@ impl LabelState {
         Self {
             menu: None,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             button: Rc::default(),
             field: None,
             queue: VecDeque::new(),
@@ -222,6 +235,7 @@ impl MixerPanel {
             node,
             highlighted: 0,
         });
+        self.label.scroll = ScrollHandle::new();
         self.pending_focus = Some(self.label.focus.clone());
         cx.notify();
     }
@@ -258,6 +272,7 @@ impl MixerPanel {
                 let Some(highlighted) = step(menu.highlighted, count, key) else {
                     return false;
                 };
+                self.label.scroll.scroll_to_item(line_of(highlighted));
                 self.label.menu = Some(Menu {
                     highlighted,
                     ..menu
@@ -458,6 +473,7 @@ impl MixerPanel {
                     .as_ref()
                     .and_then(|document| document.color(row.node)),
                 focus: self.label.focus.clone(),
+                scroll: self.label.scroll.clone(),
                 button: Rc::clone(&self.label.button),
             });
         LabelView { field, menu }
@@ -476,6 +492,7 @@ struct MenuView {
     /// The node's colour as the routing was last read.
     current: Option<Rgb>,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     button: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
@@ -601,6 +618,7 @@ impl MenuView {
         .debug_selector(move || format!("mixer-label-menu-{index}"))
         .max_h(floating_room(window, MENU_MARGIN).height)
         .overflow_y_scroll()
+        .track_scroll(&self.scroll)
         .track_focus(&self.focus)
         .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
             let modifiers = event.keystroke.modifiers;
