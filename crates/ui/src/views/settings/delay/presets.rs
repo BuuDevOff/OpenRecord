@@ -16,7 +16,7 @@ use super::{Change, Rename, Unmade};
 use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, TextInput, TextInputEvent,
 };
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, say, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
 
@@ -123,16 +123,11 @@ impl SettingsView {
         else {
             return;
         };
-        let language = locale::language(cx);
+        let words = || ["".into(), say(Key::DelayPresetRenameLabel).into()];
         let input = cx.new(|cx| {
-            TextInput::plain(
-                "",
-                text(Key::DelayPresetRenameLabel, language),
-                NAME_BYTES,
-                cx,
-            )
-            .with_text(&preset.name)
-            .with_all_selected()
+            TextInput::following(words, NAME_BYTES, cx)
+                .with_text(&preset.name)
+                .with_all_selected()
         });
         let event = cx.subscribe(&input, |view, _, event: &TextInputEvent, cx| match event {
             TextInputEvent::Changed => {

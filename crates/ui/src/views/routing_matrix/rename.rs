@@ -15,7 +15,7 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::RoutingMatrixView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, say, say_with, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, spacing};
 
@@ -33,12 +33,23 @@ const FIELD_WIDTH: f32 = 240.0;
 pub(super) struct Field {
     /// The track it renames.
     pub(super) track: AudioTrackId,
-    /// What it says before the field, such as "Rename Track 2".
-    pub(super) title: SharedString,
+    /// The track's name as the field opened, which the title says.
+    pub(super) name: SharedString,
     pub(super) input: Entity<TextInput>,
     /// The name was refused.
     pub(super) refused: bool,
     _events: Subscription,
+}
+
+impl Field {
+    /// What stands before the field, such as "Rename Track 2".
+    pub(super) fn title(&self, language: Language) -> String {
+        fill(
+            Key::MatrixRenameTitle,
+            language,
+            &[("name", self.name.as_ref())],
+        )
+    }
 }
 
 /// The rename field and the renames on their way.
@@ -68,10 +79,13 @@ impl RoutingMatrixView {
             return;
         };
         let (id, name) = (track.track, track.name.clone());
-        let language = locale::language(cx);
+        let track_name = name.clone();
+        let words = move || {
+            let label = say_with(Key::MatrixRenameField, &[("name", track_name.as_ref())]);
+            [say(Key::MatrixTrackName).into(), label.into()]
+        };
         let input = cx.new(|cx| {
-            let label = fill(Key::MatrixRenameField, language, &[("name", name.as_ref())]);
-            TextInput::plain(text(Key::MatrixTrackName, language), label, FIELD_BYTES, cx)
+            TextInput::following(words, FIELD_BYTES, cx)
                 .with_text(&name)
                 .with_all_selected()
         });
@@ -87,7 +101,7 @@ impl RoutingMatrixView {
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.rename.field = Some(Field {
             track: id,
-            title: fill(Key::MatrixRenameTitle, language, &[("name", name.as_ref())]).into(),
+            name,
             input,
             refused: false,
             _events: events,
@@ -191,7 +205,7 @@ impl RoutingMatrixView {
                         .flex()
                         .items_center()
                         .gap(px(spacing::S))
-                        .child(caption(field.title.clone(), palette.text))
+                        .child(caption(field.title(language).into(), palette.text))
                         .child(div().w(px(FIELD_WIDTH)).child(field.input.clone())),
                 )
                 .children(

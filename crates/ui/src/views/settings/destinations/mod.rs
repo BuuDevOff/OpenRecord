@@ -546,7 +546,7 @@ impl SettingsView {
             .with_text(&saved_kbps)
         });
         let (title, category) = stream_metadata::inputs(&model.metadata.saved, cx);
-        let latency = srt_latency::Latency::new(&model.latency, crate::locale::language(cx), cx);
+        let latency = srt_latency::Latency::new(&model.latency, cx);
         let events = [
             &channel,
             &url,

@@ -158,11 +158,28 @@ impl TextInput {
         max_len: usize,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        Self::following(
+            move || [say(placeholder).into(), say(aria_label).into()],
+            max_len,
+            cx,
+        )
+    }
+
+    /// An empty visible field whose placeholder and name for screen readers
+    /// are what `words` gives, asked again when the language changes: for a
+    /// name with a slot, or a placeholder no language translates.
+    pub(crate) fn following(
+        words: impl Fn() -> [SharedString; 2] + 'static,
+        max_len: usize,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let [placeholder, aria_label] = words();
         cx.observe_global::<Locale>(move |input, cx| {
-            input.set_labels(say(placeholder), say(aria_label), cx);
+            let [placeholder, aria_label] = words();
+            input.set_labels(placeholder, aria_label, cx);
         })
         .detach();
-        Self::plain(say(placeholder), say(aria_label), max_len, cx)
+        Self::plain(placeholder, aria_label, max_len, cx)
     }
 
     /// An empty secret field, hidden, accepting up to `max_len` bytes,
@@ -276,6 +293,12 @@ impl TextInput {
         self.placeholder = placeholder.into();
         self.aria_label = aria_label.into();
         cx.notify();
+    }
+
+    /// The placeholder and the name for screen readers.
+    #[cfg(test)]
+    pub(crate) fn labels(&self) -> [&str; 2] {
+        [&self.placeholder, &self.aria_label]
     }
 
     /// Mark the field valid, invalid or disabled.

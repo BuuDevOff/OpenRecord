@@ -151,9 +151,8 @@ impl PatchbayView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let label = text(label, locale::language(cx));
         let input = cx.new(|cx| {
-            let field = TextInput::plain(label, label, FIELD_BYTES, cx);
+            let field = TextInput::named(label, label, FIELD_BYTES, cx);
             if typed.is_empty() {
                 field
             } else {

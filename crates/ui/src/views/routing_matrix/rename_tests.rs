@@ -14,7 +14,7 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{default_document, AudioRoutingState};
 
 use super::RoutingMatrixView;
-use crate::locale::{Language, LanguageChoice, Locale};
+use crate::locale::{choose, fill, text, Key, Language, LanguageChoice, Locale};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -221,6 +221,32 @@ fn a_double_click_on_a_header_opens_the_field_and_a_blank_name_is_refused() {
     assert!(!rig.routing.can_undo(), "nothing was changed");
 }
 
+/// The panel in its own window stays open while Settings changes the
+/// language.
+#[gpui::test]
+fn an_open_field_follows_a_change_of_language() {
+    let mut rig = open_in(repository(), Language::English);
+    focus_grid(&mut rig);
+    press(&mut rig, "f2");
+    for (language, title) in [
+        (Language::French, "Renommer Track 1"),
+        (Language::English, "Rename Track 1"),
+    ] {
+        rig.cx
+            .update(|_, cx| choose(LanguageChoice::Fixed(language), cx));
+        frames(&mut rig.cx, 3);
+        rig.view.read_with(&rig.cx, |view, cx| {
+            let field = view.rename.field.as_ref().expect("still open");
+            assert_eq!(field.title(language), title);
+            let label = fill(Key::MatrixRenameField, language, &[("name", "Track 1")]);
+            assert_eq!(
+                field.input.read(cx).labels(),
+                [text(Key::MatrixTrackName, language), label.as_str()]
+            );
+        });
+    }
+}
+
 #[gpui::test]
 fn in_french_the_field_and_a_refused_name_are_said_in_french() {
     let mut rig = open_in(repository(), Language::French);
@@ -230,7 +256,7 @@ fn in_french_the_field_and_a_refused_name_are_said_in_french() {
         view.rename
             .field
             .as_ref()
-            .map(|field| field.title.to_string())
+            .map(|field| field.title(Language::French))
     });
     assert_eq!(title.as_deref(), Some("Renommer Track 1"));
     type_text(&mut rig, "  ");

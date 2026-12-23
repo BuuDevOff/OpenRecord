@@ -339,9 +339,8 @@ impl MixerPanel {
             return;
         };
         self.label.menu = None;
-        let field_name = text(Key::LabelFieldName, locale::language(cx));
         let input = cx.new(|cx| {
-            TextInput::plain(field_name, field_name, FIELD_BYTES, cx)
+            TextInput::named(Key::LabelFieldName, Key::LabelFieldName, FIELD_BYTES, cx)
                 .with_text(&name)
                 .with_all_selected()
         });

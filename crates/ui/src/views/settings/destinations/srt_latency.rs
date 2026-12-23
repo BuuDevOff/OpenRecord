@@ -111,15 +111,11 @@ fn range_text(key: Key, language: Language) -> String {
 }
 
 impl Latency {
-    pub(super) fn new<V: 'static>(
-        saved: &str,
-        language: Language,
-        cx: &mut Context<'_, V>,
-    ) -> Self {
+    pub(super) fn new<V: 'static>(saved: &str, cx: &mut Context<'_, V>) -> Self {
         let input = cx.new(|cx| {
-            TextInput::plain(
-                text(Key::TransportLatencyAutomatic, language),
-                text(Key::TransportLatency, language),
+            TextInput::named(
+                Key::TransportLatencyAutomatic,
+                Key::TransportLatency,
                 FIELD_BYTES,
                 cx,
             )
@@ -244,6 +240,30 @@ mod tests {
         let (shown, latency) = taken_out(&destination("restream", Some(own)), restream);
         assert_eq!(shown.ingest_url.as_deref(), Some(own));
         assert_eq!(latency, "");
+    }
+
+    #[test]
+    fn the_open_field_follows_a_change_of_language() {
+        use crate::locale::{choose, LanguageChoice};
+
+        let app = gpui::TestAppContext::single();
+        let latency = app.update(|cx| {
+            let mut field = None;
+            let _form = cx.new(|cx| field = Some(Latency::new("250", cx)));
+            field.expect("made")
+        });
+        for language in [Language::French, Language::English] {
+            app.update(|cx| choose(LanguageChoice::Fixed(language), cx));
+            app.update(|cx| {
+                assert_eq!(
+                    latency.input.read(cx).labels(),
+                    [
+                        text(Key::TransportLatencyAutomatic, language),
+                        text(Key::TransportLatency, language),
+                    ]
+                );
+            });
+        }
     }
 
     #[test]

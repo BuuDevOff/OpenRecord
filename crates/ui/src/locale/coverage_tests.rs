@@ -1038,6 +1038,31 @@ fn no_visible_string_of_a_covered_view_bypasses_the_catalog() {
     }
 }
 
+/// A field made with words of the moment keeps them: a view gives it the
+/// new ones as the language changes, or makes it with `TextInput::named` or
+/// `TextInput::following`, which do so themselves.
+#[test]
+fn every_field_of_a_view_follows_a_change_of_language() {
+    let mut kept = Vec::new();
+    for name in covered_files() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(&name);
+        let source = std::fs::read_to_string(&path).expect("a readable source");
+        let drawn = tests_start(&source).map_or(source.as_str(), |at| &source[..at]);
+        let fixed = ["TextInput::plain(", "TextInput::secret("]
+            .iter()
+            .any(|made| drawn.contains(made));
+        if fixed && !drawn.contains("set_labels(") {
+            kept.push(name);
+        }
+    }
+    assert!(
+        kept.is_empty(),
+        "fields that keep the language they were opened in: {kept:?}"
+    );
+}
+
 #[test]
 fn every_file_left_out_still_holds_text_and_says_why() {
     let files = source_files();

@@ -11,7 +11,7 @@ use super::audio_inputs::InputEdit;
 use super::page::note;
 use super::SettingsView;
 use crate::components::{field, FieldMessage, FieldState, TextInput};
-use crate::locale::{self, text, Key, Language};
+use crate::locale::{self, say, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
 
@@ -45,9 +45,9 @@ impl SettingsView {
         let form = if self.audio_inputs.network.is_some() {
             None
         } else {
-            let label = text(Key::AudioNetworkAddress, locale::language(cx));
+            let words = || ["http://".into(), say(Key::AudioNetworkAddress).into()];
             Some(NetworkForm {
-                address: cx.new(|cx| TextInput::plain("http://", label, FIELD_BYTES, cx)),
+                address: cx.new(|cx| TextInput::following(words, FIELD_BYTES, cx)),
                 error: None,
             })
         };
