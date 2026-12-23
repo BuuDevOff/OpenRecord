@@ -161,6 +161,35 @@ fn the_card_has_its_background_band_and_text_inside_the_padding() {
 }
 
 #[test]
+fn a_long_sentence_and_a_long_message_go_on_in_more_rows() {
+    let Some(renderer) = renderer() else { return };
+    let settings = widget(300, 200);
+    let alert = card(
+        "somebody_with_a_name is raiding with 123 viewers",
+        Some(&"many kind words ".repeat(12)),
+    );
+    let pixels = Pixels::of(
+        &renderer
+            .render(&settings, Some(&alert), AlertLook::FULL)
+            .unwrap(),
+    );
+    // Two rows of 30 px and four of 18, centred: from 34 to 166.
+    let x = 24 + 34;
+    for (top, bottom) in [(34, 64), (64, 94), (97, 115), (115, 133), (133, 151)] {
+        assert!(pixels.inked(x, top, 280, bottom) > 30, "{top}");
+    }
+    assert_eq!(pixels.inked(281, 0, 300, 200), 0, "nothing in the padding");
+    // No room for a second row: the message still is under the sentence.
+    let low = widget(300, 90);
+    let pixels = Pixels::of(
+        &renderer
+            .render(&low, Some(&alert), AlertLook::FULL)
+            .unwrap(),
+    );
+    assert!(pixels.inked(x, 53, 280, 70) > 30);
+}
+
+#[test]
 fn a_right_to_left_message_ends_at_its_left() {
     let Some(renderer) = renderer() else { return };
     let settings = widget(400, 120);

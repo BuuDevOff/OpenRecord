@@ -5,9 +5,9 @@
 //! one line per message from the bottom up, newest last, each with its
 //! platform's badge (a rounded tile in the catalog's brand colour with the
 //! platform's initial), the author's name in bold and the message. The
-//! whole widget is drawn at its opacity. A line wider than the widget is
-//! cut at the padding; lines that do not fit are left out from the top.
-//! Messages are not wrapped yet.
+//! whole widget is drawn at its opacity. A message wider than the widget
+//! goes on in more rows under its author's name, at most [`MOST_ROWS`],
+//! then an ellipsis; messages that do not fit are left out from the top.
 //!
 //! Emotes are drawn as their code, in italics: Open Record keeps no emote
 //! image yet, and never fetches one while drawing.
@@ -26,17 +26,18 @@ use openrecord_domain::platform::{self, UNBRANDED_RGB};
 use openrecord_domain::source::{ChatFont, ChatWidget};
 use openrecord_media_core::VideoFrame;
 use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::fontdb::Database;
 use resvg::usvg::{Options, Tree};
 
-use crate::text::{
-    clean, escape, frame, paint, reads_right_to_left, system_fonts, END_ISOLATE,
-    RIGHT_TO_LEFT_ISOLATE,
-};
+use crate::text::{clean, escape, frame, paint, reads_right_to_left, system_fonts};
+use crate::wrap::{Rows, Run};
 
 /// Distance between baselines, in font sizes.
 const LINE_PITCH: f32 = 1.25;
 /// Depth of the baseline above a line's bottom, in font sizes.
 const DESCENT: f32 = 0.3;
+/// Most rows of one message, so that one viewer cannot fill the widget.
+const MOST_ROWS: usize = 5;
 
 /// Draws chat widget sources with the system fonts.
 ///
@@ -66,7 +67,7 @@ impl ChatWidgetRenderer for SystemFontChatWidget {
             fontdb: Arc::clone(&fonts),
             ..Options::default()
         };
-        let tree = Tree::from_str(&svg(widget, lines), &options)
+        let tree = Tree::from_str(&svg(widget, lines, &fonts), &options)
             .map_err(|_| "The chat widget could not be drawn.".to_owned())?;
         // In range: problem() bounds both sides to 4096.
         let mut pixmap = Pixmap::new(widget.size.width, widget.size.height)
@@ -94,9 +95,9 @@ pub(crate) fn float(n: u32) -> f32 {
     n as f32
 }
 
-/// A line's place from the bottom as a float; a widget draws at most 100.
+/// A row's place as a float; a widget draws at most a few hundred.
 #[allow(clippy::cast_precision_loss)]
-fn nth(n: usize) -> f32 {
+pub(crate) fn nth(n: usize) -> f32 {
     n as f32
 }
 
@@ -120,7 +121,7 @@ pub(crate) fn is_light(rgb: u32) -> bool {
 }
 
 /// The SVG of `widget` drawing `lines`.
-fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
+fn svg(widget: &ChatWidget, lines: &[WidgetLine], fonts: &Arc<Database>) -> String {
     let (width, height) = (widget.size.width, widget.size.height);
     let (w, h) = (float(width), float(height));
     let size = float(widget.font_px);
@@ -144,21 +145,33 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
     }
     let inner_w = (w - 2.0 * padding).max(0.0);
     let inner_h = (h - 2.0 * padding).max(0.0);
+    let font = format!(
+        "font-family=\"{}\" font-size=\"{size}\"",
+        families(widget.font)
+    );
     let _ = write!(
         svg,
         "<clipPath id=\"inside\"><rect x=\"{padding}\" y=\"{padding}\" width=\"{inner_w}\" \
-         height=\"{inner_h}\"/></clipPath><g clip-path=\"url(#inside)\" \
-         font-family=\"{}\" font-size=\"{size}\" fill=\"{text_fill}\" \
-         fill-opacity=\"{text_opacity}\" xml:space=\"preserve\">",
-        families(widget.font)
+         height=\"{inner_h}\"/></clipPath><g clip-path=\"url(#inside)\" {font} \
+         fill=\"{text_fill}\" fill-opacity=\"{text_opacity}\" xml:space=\"preserve\">"
     );
-    for (from_bottom, line) in lines.iter().rev().enumerate() {
-        let bottom = h - padding - nth(from_bottom) * (pitch + spacing);
-        let top = bottom - pitch;
+    // The messages start after the badges.
+    let x = padding + if widget.badges { size * 1.4 } else { 0.0 };
+    let most = (1..=MOST_ROWS)
+        .rfind(|&rows| nth(rows) * pitch <= inner_h)
+        .unwrap_or(1);
+    let mut bottom = h - padding;
+    for line in lines.iter().rev() {
+        if bottom - pitch < padding {
+            break;
+        }
+        let (runs, right_to_left) = runs(widget, line);
+        let rows = Rows::of(&runs, &font, (w - padding - x).max(0.0), most, fonts);
+        let top = bottom - nth(rows.len()) * pitch;
         if top < padding {
             break;
         }
-        let baseline = bottom - size * DESCENT;
+        bottom = top - spacing;
         // Coming in or going (ADR-0305): fainter, and left of its place.
         let opacity = f32::from(line.look.opacity_permille.min(1000)) / 1000.0;
         let left = f32::from(line.look.shift_permille.min(1000)) / 1000.0 * -w;
@@ -166,59 +179,63 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
             svg,
             "<g opacity=\"{opacity}\" transform=\"translate({left} 0)\">"
         );
-        let mut x = padding;
         if widget.badges {
             let (rgb, initial) = badge(&line.platform);
             let ink = if is_light(rgb) { "#000000" } else { "#ffffff" };
             let tile = top + (pitch - size) / 2.0;
             let _ = write!(
                 svg,
-                "<rect x=\"{x}\" y=\"{tile}\" width=\"{size}\" height=\"{size}\" rx=\"{}\" \
+                "<rect x=\"{padding}\" y=\"{tile}\" width=\"{size}\" height=\"{size}\" rx=\"{}\" \
                  fill=\"#{rgb:06x}\" fill-opacity=\"1\"/><text x=\"{}\" y=\"{}\" \
                  font-size=\"{}\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"{ink}\" \
                  fill-opacity=\"1\">{}</text>",
                 size * 0.28,
-                x + size / 2.0,
+                padding + size / 2.0,
                 tile + size * 0.72,
                 size * 0.6,
                 escape(&clean(&initial))
             );
-            x += size * 1.4;
         }
-        let author_fill = match line.author_rgb {
-            Some(rgb) if widget.author_colors => format!(" fill=\"#{:06x}\"", rgb & 0x00FF_FFFF),
-            _ => String::new(),
-        };
-        let _ = write!(
-            svg,
-            "<text x=\"{x}\" y=\"{baseline}\"><tspan font-weight=\"bold\"{author_fill}>{}</tspan>\
-             <tspan>: </tspan>",
-            escape(&clean(&line.author))
-        );
-        // A message read right to left is laid out so after its author.
-        let message: String = line.segments.iter().map(Segment::as_text).collect();
-        let right_to_left = reads_right_to_left(&message);
-        if right_to_left {
-            let _ = write!(svg, "<tspan>{RIGHT_TO_LEFT_ISOLATE}</tspan>");
+        for row in 0..rows.len() {
+            let baseline = top + nth(row + 1) * pitch - size * DESCENT;
+            let _ = write!(
+                svg,
+                "<text x=\"{x}\" y=\"{baseline}\">{}</text>",
+                rows.spans(&runs, row, right_to_left)
+            );
         }
-        for segment in &line.segments {
-            let text = escape(&clean(segment.as_text()));
-            match segment {
-                Segment::Text(_) => {
-                    let _ = write!(svg, "<tspan>{text}</tspan>");
-                }
-                Segment::Emote { .. } => {
-                    let _ = write!(svg, "<tspan font-style=\"italic\">{text}</tspan>");
-                }
-            }
-        }
-        if right_to_left {
-            let _ = write!(svg, "<tspan>{END_ISOLATE}</tspan>");
-        }
-        svg.push_str("</text></g>");
+        svg.push_str("</g>");
     }
     svg.push_str("</g></g></svg>");
     svg
+}
+
+/// `line` as styled text: the author's name, a colon and the message; and
+/// the first run of the message when it reads right to left, to be laid
+/// out so after its author.
+fn runs(widget: &ChatWidget, line: &WidgetLine) -> (Vec<Run>, Option<usize>) {
+    let author_fill = match line.author_rgb {
+        Some(rgb) if widget.author_colors => format!(" fill=\"#{:06x}\"", rgb & 0x00FF_FFFF),
+        _ => String::new(),
+    };
+    let run = |text: &str, style: String| Run {
+        text: clean(text),
+        style,
+    };
+    let mut runs = vec![
+        run(&line.author, format!(" font-weight=\"bold\"{author_fill}")),
+        run(": ", String::new()),
+    ];
+    let message = runs.len();
+    runs.extend(line.segments.iter().map(|segment| {
+        let style = match segment {
+            Segment::Text(_) => String::new(),
+            Segment::Emote { .. } => " font-style=\"italic\"".to_owned(),
+        };
+        run(segment.as_text(), style)
+    }));
+    let text: String = line.segments.iter().map(Segment::as_text).collect();
+    (runs, reads_right_to_left(&text).then_some(message))
 }
 
 #[cfg(test)]

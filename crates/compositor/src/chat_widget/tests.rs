@@ -188,6 +188,34 @@ fn lines_that_do_not_fit_leave_from_the_top() {
 }
 
 #[test]
+fn a_long_message_goes_on_under_its_author_and_pushes_older_ones_up() {
+    let Some(renderer) = renderer() else { return };
+    let settings = widget(300, 200);
+    let long = "a message of quite a few words that takes three rows or so";
+    let lines = [line("twitch", "al", "first"), line("twitch", "al", long)];
+    let pixels = Pixels::of(&renderer.render(&settings, &lines).unwrap());
+    // 25 px rows from the bottom, each with ink; none in the paddings.
+    for bottom in [190, 165, 140] {
+        assert!(pixels.inked(38, bottom - 25, 290, bottom) > 50, "{bottom}");
+    }
+    assert_eq!(pixels.inked(291, 0, 300, 200), 0);
+    // One badge for the long message, on its first row.
+    assert_eq!(pixels.inked(10, 142, 36, 190), 0, "under the badge");
+
+    // A viewer's wall of text takes five rows, a link with no space too.
+    for wall in ["wall ".repeat(100), "wall".repeat(125)] {
+        let settings = widget(300, 400);
+        let pixels = Pixels::of(
+            &renderer
+                .render(&settings, &[line("twitch", "al", &wall)])
+                .unwrap(),
+        );
+        assert!(pixels.inked(38, 266, 290, 290) > 50, "the first row");
+        assert_eq!(pixels.inked(0, 0, 300, 263), 0, "five rows at most");
+    }
+}
+
+#[test]
 fn a_hostile_message_stays_text() {
     let Some(renderer) = renderer() else { return };
     let settings = widget(400, 60);

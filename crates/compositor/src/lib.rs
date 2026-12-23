@@ -76,6 +76,7 @@ mod stinger;
 mod stinger_loader;
 mod text;
 mod transition;
+mod wrap;
 
 pub use alert_widget::SystemFontAlertWidget;
 pub use blend::LayerBlend;

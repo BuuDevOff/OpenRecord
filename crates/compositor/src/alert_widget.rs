@@ -6,8 +6,9 @@
 //! alert's sentence in bold and, under it, the viewer's message in a
 //! smaller size. The whole card is drawn at the widget's opacity times the
 //! look's, moved down and scaled about its centre as the look says, so an
-//! animation is only a different look each frame. A sentence or a message
-//! wider than the widget is cut at the padding; nothing is wrapped yet.
+//! animation is only a different look each frame. A sentence wider than the
+//! widget goes on in a second row and a message in up to four, as far as
+//! the height allows, then an ellipsis.
 //!
 //! Every string has been cleaned and masked by the alert's card
 //! (`AlertCard::new`); here it is also escaped for XML and stripped of what
@@ -22,13 +23,18 @@ use openrecord_domain::alert::AlertCard;
 use openrecord_domain::source::{AlertLook, AlertWidget};
 use openrecord_media_core::VideoFrame;
 use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::fontdb::Database;
 use resvg::usvg::{Options, Tree};
 
-use crate::chat_widget::{badge, families, float, is_light};
-use crate::text::{clean, directed, escape, frame, paint, system_fonts};
+use crate::chat_widget::{badge, families, float, is_light, nth};
+use crate::text::{clean, escape, frame, paint, reads_right_to_left, system_fonts};
+use crate::wrap::{Rows, Run};
 
 /// The size of the viewer's message, in font sizes of the sentence.
 const MESSAGE_SCALE: f32 = 0.6;
+
+/// Most rows of the viewer's message.
+const MOST_MESSAGE_ROWS: usize = 4;
 
 /// Draws alert widget sources with the system fonts.
 ///
@@ -69,7 +75,7 @@ impl AlertWidgetRenderer for SystemFontAlertWidget {
             fontdb: Arc::clone(&fonts),
             ..Options::default()
         };
-        let tree = Tree::from_str(&svg(widget, card, look), &options)
+        let tree = Tree::from_str(&svg(widget, card, look, &fonts), &options)
             .map_err(|_| "The alert widget could not be drawn.".to_owned())?;
         resvg::render(&tree, Transform::identity(), &mut pixmap.as_mut());
         Ok(frame(&pixmap))
@@ -77,7 +83,7 @@ impl AlertWidgetRenderer for SystemFontAlertWidget {
 }
 
 /// The SVG of `widget` drawing `card` as `look` says.
-fn svg(widget: &AlertWidget, card: &AlertCard, look: AlertLook) -> String {
+fn svg(widget: &AlertWidget, card: &AlertCard, look: AlertLook, fonts: &Arc<Database>) -> String {
     let (width, height) = (widget.size.width, widget.size.height);
     let (w, h) = (float(width), float(height));
     let size = float(widget.font_px);
@@ -127,13 +133,23 @@ fn svg(widget: &AlertWidget, card: &AlertCard, look: AlertLook) -> String {
         families(widget.font)
     );
     // The sentence, and the message under it, centred as a block.
-    let block = if card.message.is_some() {
-        size * 1.25 + small * 1.25
-    } else {
-        size * 1.25
-    };
+    let x = left + size * 1.4;
+    let (pitch, small_pitch) = (size * 1.25, small * 1.25);
+    let (headline_font, message_font) = (
+        format!("font-size=\"{size}\" font-weight=\"bold\""),
+        format!("font-size=\"{small}\""),
+    );
+    let room = ((w - padding - x).max(0.0), inner_h);
+    let (headline, message) = rows(
+        widget,
+        card,
+        [(&headline_font, pitch), (&message_font, small_pitch)],
+        room,
+        fonts,
+    );
+    let above = nth(headline.len()) * pitch;
+    let block = above + nth(message.len()) * small_pitch;
     let top = (h - block) / 2.0;
-    let baseline = top + size;
     let (rgb, initial) = badge(&card.platform);
     let ink = if is_light(rgb) { "#000000" } else { "#ffffff" };
     let tile = top + size * 0.125;
@@ -148,22 +164,56 @@ fn svg(widget: &AlertWidget, card: &AlertCard, look: AlertLook) -> String {
         size * 0.6,
         escape(&clean(&initial))
     );
-    let x = left + size * 1.4;
-    let _ = write!(
-        svg,
-        "<text x=\"{x}\" y=\"{baseline}\" font-size=\"{size}\" font-weight=\"bold\">{}</text>",
-        escape(&directed(clean(&card.headline)))
-    );
-    if let Some(message) = &card.message {
+    for (row, spans) in headline.iter().enumerate() {
+        let baseline = top + nth(row) * pitch + size;
         let _ = write!(
             svg,
-            "<text x=\"{x}\" y=\"{}\" font-size=\"{small}\">{}</text>",
-            baseline + size * 0.25 + small * 1.25,
-            escape(&directed(clean(message)))
+            "<text x=\"{x}\" y=\"{baseline}\" {headline_font}>{spans}</text>"
+        );
+    }
+    for (row, spans) in message.iter().enumerate() {
+        let baseline = top + above + nth(row + 1) * small_pitch;
+        let _ = write!(
+            svg,
+            "<text x=\"{x}\" y=\"{baseline}\" {message_font}>{spans}</text>"
         );
     }
     svg.push_str("</g></g></svg>");
     svg
+}
+
+/// The SVG spans of each row of `card`'s sentence and of its message, each
+/// with its font and the height of its rows, in a `room` of pixels.
+fn rows(
+    widget: &AlertWidget,
+    card: &AlertCard,
+    [(headline_font, pitch), (message_font, small_pitch)]: [(&str, f32); 2],
+    (width, height): (f32, f32),
+    fonts: &Arc<Database>,
+) -> (Vec<String>, Vec<String>) {
+    let rows = |text: &str, style: &str, most: usize| {
+        let runs = [Run {
+            text: clean(text),
+            style: String::new(),
+        }];
+        let font = format!("font-family=\"{}\" {style}", families(widget.font));
+        let rows = Rows::of(&runs, &font, width, most, fonts);
+        let right_to_left = reads_right_to_left(text).then_some(0);
+        (0..rows.len())
+            .map(|row| rows.spans(&runs, row, right_to_left))
+            .collect::<Vec<String>>()
+    };
+    let one_small = card.message.as_ref().map_or(0.0, |_| small_pitch);
+    let two = 2.0 * pitch + one_small <= height;
+    let headline = rows(&card.headline, headline_font, if two { 2 } else { 1 });
+    let above = nth(headline.len()) * pitch;
+    let message = card.message.as_ref().map_or_else(Vec::new, |message| {
+        let most = (1..=MOST_MESSAGE_ROWS)
+            .rfind(|&rows| above + nth(rows) * small_pitch <= height)
+            .unwrap_or(1);
+        rows(message, message_font, most)
+    });
+    (headline, message)
 }
 
 #[cfg(test)]
