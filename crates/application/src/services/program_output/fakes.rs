@@ -220,8 +220,31 @@ pub(crate) const AVCC: &[u8] = &[
     0xCE,
 ];
 
-const KEY_DATA: [u8; 4096] = [0x65; 4096];
-const INTER_DATA: [u8; 512] = [0x41; 512];
+/// The payload of a fake frame captured at `time`, which its last eight
+/// bytes say: what an output sends is known by it whatever its times are.
+fn frame_data(keyframe: bool, time: Timestamp) -> Bytes {
+    let mut data = if keyframe {
+        vec![0x65; 4096]
+    } else {
+        vec![0x41; 512]
+    };
+    let said = data.len() - 8;
+    data[said..].copy_from_slice(&captured_bytes(time));
+    Bytes::from(data)
+}
+
+fn captured_bytes(time: Timestamp) -> [u8; 8] {
+    time.as_nanos().unwrap_or(i64::MAX).to_le_bytes()
+}
+
+/// When the content of a fake video or audio packet was captured, in
+/// nanoseconds of the media clock: its last eight bytes.
+fn captured_ns(packet: &EncodedPacket) -> i64 {
+    packet
+        .data
+        .last_chunk()
+        .map_or(i64::MAX, |bytes| i64::from_le_bytes(*bytes))
+}
 
 /// One packet per frame, a keyframe every [`GOP`] frames or on request.
 #[derive(Debug)]
@@ -266,11 +289,7 @@ impl VideoEncoder for FakeEncoder {
         self.last_time = Some(time);
         self.requested = false;
         self.frames += 1;
-        let data = if keyframe {
-            Bytes::from_static(&KEY_DATA)
-        } else {
-            Bytes::from_static(&INTER_DATA)
-        };
+        let data = frame_data(keyframe, time);
         self.pending.push(EncodedPacket {
             video_codec: Some(self.config.codec),
             framing: if self.config.codec == VideoCodec::Av1 {
@@ -397,7 +416,7 @@ impl EncodingPort for FakeEncoding {
 
 /// One packet per block it is given, presented at the block's time: the
 /// block's samples per channel, then its first sample's bits, which the
-/// fake engine sets to its tap's [`tap_tag`].
+/// fake engine sets to its tap's [`tap_tag`], then [`captured_bytes`].
 #[derive(Debug)]
 struct EchoAudio {
     config: AudioEncoderConfig,
@@ -410,6 +429,7 @@ impl AudioEncoder for EchoAudio {
     fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
         let mut data = frame.samples_per_channel.to_le_bytes().to_vec();
         data.extend_from_slice(frame.data.get(..4).unwrap_or(&[0; 4]));
+        data.extend_from_slice(&captured_bytes(frame.pts));
         self.pending.push(EncodedPacket {
             video_codec: None,
             framing: PacketFraming::Raw,
@@ -953,7 +973,14 @@ pub(crate) struct LaneTransport {
     pub(crate) received_audio: Arc<Mutex<HashMap<u64, Vec<AudioSeen>>>>,
     /// Carry two audio tracks per destination rather than one.
     pub(crate) two_audio_tracks: bool,
+    pub(crate) contents: Contents,
+    /// Destinations whose connection is lost at their next packet.
+    pub(crate) dropping: Arc<Mutex<HashSet<u64>>>,
 }
+
+/// Whether each packet a destination received is video, and when its
+/// content was captured, in nanoseconds of the media clock.
+pub(crate) type Contents = Arc<Mutex<HashMap<u64, Vec<(bool, i64)>>>>;
 
 impl LaneTransport {
     /// The audio `destination` received so far.
@@ -964,6 +991,23 @@ impl LaneTransport {
             .get(&destination)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// What `destination` received after its first `from` packets: whether
+    /// each is video, and when its content was captured, in nanoseconds of
+    /// the media clock, whatever times it was sent with.
+    pub(crate) fn contents(&self, destination: u64, from: usize) -> Vec<(bool, i64)> {
+        self.contents
+            .lock()
+            .unwrap()
+            .get(&destination)
+            .and_then(|all| all.get(from..))
+            .map_or_else(Vec::new, <[_]>::to_vec)
+    }
+
+    /// Lose the connection of `destination` at its next packet.
+    pub(crate) fn drop_connection(&self, destination: u64) {
+        self.dropping.lock().unwrap().insert(destination);
     }
 
     /// Let stalled destinations send again.
@@ -1030,6 +1074,8 @@ impl PublishTransport for LaneTransport {
             abort: abort.clone(),
             received: Arc::clone(&self.received),
             received_audio: Arc::clone(&self.received_audio),
+            contents: Arc::clone(&self.contents),
+            dropping: Arc::clone(&self.dropping),
         }))
     }
 }
@@ -1042,6 +1088,8 @@ struct LaneConnection {
     abort: AbortSignal,
     received: Received,
     received_audio: Arc<Mutex<HashMap<u64, Vec<AudioSeen>>>>,
+    contents: Contents,
+    dropping: Arc<Mutex<HashSet<u64>>>,
 }
 
 impl PublishConnection for LaneConnection {
@@ -1054,6 +1102,18 @@ impl PublishConnection for LaneConnection {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        if self.dropping.lock().unwrap().remove(&self.destination) {
+            return Err(PublishError::retryable(StreamFailure::ConnectionLost));
+        }
+        self.contents
+            .lock()
+            .unwrap()
+            .entry(self.destination)
+            .or_default()
+            .push((
+                packet.track == crate::ports::streaming::Track::Video,
+                captured_ns(&packet.packet),
+            ));
         let track = match packet.track {
             crate::ports::streaming::Track::Audio(index) => usize::from(index),
             crate::ports::streaming::Track::Video => 0,

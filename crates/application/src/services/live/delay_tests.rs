@@ -41,6 +41,8 @@ use crate::services::program_output::fakes::{
 use crate::services::program_output::ProgramLauncher;
 use crate::services::recording_audio::AudioTrackPlan;
 
+mod proof;
+
 /// Storage in memory, or a refusal in words: at the check and when made,
 /// or only when made (the disk filled up meanwhile).
 #[derive(Debug, Default)]
