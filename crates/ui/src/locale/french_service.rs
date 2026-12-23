@@ -1071,6 +1071,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "«\u{a0}{name}\u{a0}» n’a pas pu être lu, écrit ou supprimé ({reason})",
     ),
     (
+        Key::ServiceRecoveryFileHeld,
+        "«\u{a0}{name}\u{a0}» est ouvert dans un autre programme\u{a0}; fermez-le là, puis \
+         réessayez",
+    ),
+    (
+        Key::ServiceRecoveryFileGone,
+        "«\u{a0}{name}\u{a0}» n’est plus là\u{a0}; vérifiez à nouveau le dossier",
+    ),
+    (
+        Key::ServiceRecoveryNoRoomFor,
+        "le disque n’a plus de place pour «\u{a0}{name}\u{a0}»\u{a0}; libérez de l’espace, \
+         puis réessayez",
+    ),
+    (
+        Key::ServiceRecoveryAnotherProgram,
+        "Un autre programme a ouvert ce fichier.",
+    ),
+    (
         Key::ServiceRecoveryIsWhole,
         "il est complet mais n’a pas été arrêté proprement",
     ),

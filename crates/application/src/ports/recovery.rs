@@ -587,6 +587,9 @@ impl fmt::Display for RecoveryProblem {
                 if *files == 1 { "file" } else { "files" },
                 if *files == 1 { "it" } else { "them" }
             ),
+            Self::MediaUnreadable {
+                kind: io::ErrorKind::ResourceBusy,
+            } => f.write_str("Another program has this file open."),
             Self::MediaUnreadable { kind } => write!(f, "The file could not be read ({kind})."),
         }
     }
@@ -1100,7 +1103,7 @@ pub enum RecoveryError {
     #[error("recordings cannot be dismissed here")]
     DismissUnsupported,
     /// A file could not be read, written or removed.
-    #[error("\"{name}\" could not be read, written or removed ({kind})")]
+    #[error("{}", io_sentence(name, *kind))]
     Io {
         /// The file's name.
         name: String,
@@ -1115,8 +1118,38 @@ impl RecoveryError {
     pub fn io(path: &Path, error: &io::Error) -> Self {
         Self::Io {
             name: display_name(path),
-            kind: error.kind(),
+            kind: failure_kind(error),
         }
+    }
+}
+
+/// The kind of `error`, with a file another program holds open told as
+/// [`io::ErrorKind::ResourceBusy`]: the standard library has no kind for
+/// what Windows says then.
+#[must_use]
+pub fn failure_kind(error: &io::Error) -> io::ErrorKind {
+    /// `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`.
+    const HELD: [i32; 2] = [32, 33];
+    match error.raw_os_error() {
+        Some(code) if cfg!(windows) && HELD.contains(&code) => io::ErrorKind::ResourceBusy,
+        _ => error.kind(),
+    }
+}
+
+/// Why the file `name` could not be used, and what to do when the user can
+/// do something about it.
+fn io_sentence(name: &str, kind: io::ErrorKind) -> String {
+    match kind {
+        io::ErrorKind::ResourceBusy => {
+            format!("\"{name}\" is open in another program; close it there, then try again")
+        }
+        io::ErrorKind::NotFound => {
+            format!("\"{name}\" is no longer there; check the folder again")
+        }
+        io::ErrorKind::StorageFull => {
+            format!("the disk has no room left for \"{name}\"; free some space, then try again")
+        }
+        _ => format!("\"{name}\" could not be read, written or removed ({kind})"),
     }
 }
 

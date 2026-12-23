@@ -105,6 +105,18 @@ fn what_the_recovery_report_finds_is_said_in_french() {
             name: name(),
             kind: ErrorKind::PermissionDenied,
         },
+        RecoveryError::Io {
+            name: name(),
+            kind: ErrorKind::ResourceBusy,
+        },
+        RecoveryError::Io {
+            name: name(),
+            kind: ErrorKind::NotFound,
+        },
+        RecoveryError::Io {
+            name: name(),
+            kind: ErrorKind::StorageFull,
+        },
     ] {
         let said = french(&error.to_string());
         assert!(!said.contains("permission denied"), "{said}");
@@ -112,6 +124,9 @@ fn what_the_recovery_report_finds_is_said_in_french() {
     }
     let duration = Duration::from_secs(4);
     for problem in [
+        RecoveryProblem::MediaUnreadable {
+            kind: ErrorKind::ResourceBusy,
+        },
         RecoveryProblem::Damaged {
             fragment: 3,
             defect: Defect::Checksum,

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::recovery::{
-    display_name, Content, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
-    SessionStatus,
+    display_name, failure_kind, Content, FileFingerprint, Fingerprints, RecoveryError,
+    RecoveryScan, SessionScan, SessionStatus,
 };
 
 use crate::classify::{
@@ -465,11 +465,11 @@ fn read_media(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return (MediaRead::Missing, None);
         }
-        Err(error) => return (MediaRead::Unreadable(error.kind()), None),
+        Err(error) => return (MediaRead::Unreadable(failure_kind(&error)), None),
     };
     let fingerprint = match fingerprint(&file) {
         Ok(fingerprint) => fingerprint,
-        Err(error) => return (MediaRead::Unreadable(error.kind()), None),
+        Err(error) => return (MediaRead::Unreadable(failure_kind(&error)), None),
     };
     let options = WalkOptions {
         checksums,
@@ -484,7 +484,10 @@ fn read_media(
             },
             Some(fingerprint),
         ),
-        Err(error) => (MediaRead::Unreadable(error.kind()), Some(fingerprint)),
+        Err(error) => (
+            MediaRead::Unreadable(failure_kind(&error)),
+            Some(fingerprint),
+        ),
     }
 }
 

@@ -58,6 +58,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceItIsBeingRecorded,
     Key::ServiceRecoveryNothingConfirmed,
     Key::ServiceRecoveryNoSpace,
+    Key::ServiceRecoveryNoRoomFor,
     Key::ServiceRecoveryFreeSpaceUnknown,
     Key::ServiceRecoveryNoCopyName,
     Key::ServiceRecoveryCancelled,
@@ -1166,6 +1167,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceRecoveryFileFailed,
         "\"{name}\" could not be read, written or removed ({reason})",
+    ),
+    (
+        Key::ServiceRecoveryFileHeld,
+        "\"{name}\" is open in another program; close it there, then try again",
+    ),
+    (
+        Key::ServiceRecoveryFileGone,
+        "\"{name}\" is no longer there; check the folder again",
+    ),
+    (
+        Key::ServiceRecoveryNoRoomFor,
+        "the disk has no room left for \"{name}\"; free some space, then try again",
+    ),
+    (
+        Key::ServiceRecoveryAnotherProgram,
+        "Another program has this file open.",
     ),
     (
         Key::ServiceRecoveryIsWhole,
