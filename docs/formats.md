@@ -63,7 +63,9 @@ with AAC in MKV.
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio. Record a WebM file with sound by
   choosing Opus for the recorded tracks in Settings > Audio; the picture
-  must be AV1.
+  must be AV1, or VP9, chosen under the format in Settings > Recording
+  where Windows has an encoder for it (ADR-0343, proposed): 1280×720 at 30
+  frames per second at most. VP8 is not offered.
 
 A recording is written as fragmented MP4 unless Classic MP4, MOV,
 Matroska or WebM is chosen in Settings > Recording (ADR-0123, ADR-0149,

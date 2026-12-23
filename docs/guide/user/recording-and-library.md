@@ -64,8 +64,16 @@ covered by tests.
     MP4 and MOV are written like MP4 and finished when the recording
     stops. A format that cannot hold the picture or the sound is refused
     by name before anything is written: MKV takes everything, MP4 the
-    sound in AAC or Opus, MOV in AAC only, and WebM an AV1 picture with
-    Opus sound.
+    sound in AAC or Opus, MOV in AAC only, and WebM an AV1 or VP9 picture
+    with Opus sound.
+  - **Recording codec**, shown for MKV and WebM: **Usual**, the codec of
+    the encoder Go Live uses too, or **VP9**. VP9 is encoded on the
+    processor, 1280×720 at 30 frames per second at most; Go Live keeps its
+    usual codec, and such a recording neither fills the replay buffer nor
+    is converted to classic MP4. It needs Microsoft's **VP9 Video
+    Extensions**; without them the page says that VP9 is not offered. If
+    they are missing when a recording starts, MKV is recorded in the usual
+    codec with a note, and WebM is refused when that codec is H.264.
   - **Replay buffer**: **Replay length, in seconds** (1 to 1200) and
     **Replay memory, in MB** (1 to 4096).
   - **Convert finished recordings**: **Off** or **Classic MP4**, which
