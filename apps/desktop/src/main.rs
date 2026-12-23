@@ -207,6 +207,7 @@ use openrecord_ui::{
 };
 use openrecord_updates::{installed_by_setup, DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
+use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
 /// How long closing the window waits for a start or stop in flight.
@@ -920,15 +921,26 @@ fn capability_service() -> CapabilityService {
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
+    let redactor = openrecord_telemetry::Redactor::from_environment();
+    log_to(std::io::stdout, filter, redactor).init();
+}
+
+/// The log of the app: what `filter` lets through, written to `out`
+/// without the secrets and personal values `redactor` knows.
+fn log_to<W>(
+    out: W,
+    filter: EnvFilter,
+    redactor: openrecord_telemetry::Redactor,
+) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
     tracing_subscriber::fmt()
         .with_env_filter(without_stream_secrets(without_drawn_text(filter)))
         // Under every line of every crate: keys, tokens, URL paths, the
         // user's folder and name are taken out.
-        .with_writer(openrecord_telemetry::RedactedLog::new(
-            std::io::stdout,
-            openrecord_telemetry::Redactor::from_environment(),
-        ))
-        .init();
+        .with_writer(openrecord_telemetry::RedactedLog::new(out, redactor))
+        .finish()
 }
 
 /// `filter` without the warnings of `usvg`, which lays out the text

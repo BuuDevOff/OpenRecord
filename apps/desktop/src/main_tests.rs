@@ -766,6 +766,46 @@ fn the_text_the_user_draws_is_not_logged() {
     }
 }
 
+/// The log the app installs, with nothing put together by the test: the
+/// default level, and everything asked for with `RUST_LOG`.
+#[test]
+fn the_log_of_the_app_holds_no_secret_whatever_is_asked_for() {
+    // Not the shape of any real service's key.
+    const KEY: &str = "abcd1234efgh5678ijkl9012";
+    for filter in ["info,openrecord=debug", "trace"] {
+        let lines = LogLines::default();
+        let writer = lines.clone();
+        let redactor = openrecord_telemetry::Redactor::from_identity(
+            [r"C:\Users\nadine".into()],
+            ["NADINE-PC".into()],
+        );
+        let log = log_to(move || writer.clone(), EnvFilter::new(filter), redactor);
+        tracing::subscriber::with_default(log, || {
+            // Taken out of a line that is written.
+            warn!(url = %format!("rtmp://live.example/app/{KEY}"), "a server");
+            warn!(token = "hunter2", "a named secret");
+            warn!(file = ?r"C:\Users\nadine\Videos\match.mp4", "a recording");
+            warn!("from NADINE-PC");
+            // Lines the redaction cannot read, which are never written.
+            warn!(target: "srt_protocol::connection", "handshake sid: 73 65 63 72 65 74");
+            tracing::trace!(target: "ureq_proto::util", "4265 6172 6572 Bearer.sample-ac");
+            warn!(target: "usvg::text::layout", "No fonts with a X/U+58 character were found.");
+        });
+        let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(logged.lines().count(), 4, "{filter}: {logged}");
+        assert!(logged.contains("a recording"), "{filter}: {logged}");
+        for secret in [KEY, "hunter2", "nadine", "match.mp4", "NADINE"] {
+            assert!(!logged.contains(secret), "{filter}: {secret} in {logged}");
+        }
+        for kept_out in ["handshake", "Bearer", "No fonts with"] {
+            assert!(
+                !logged.contains(kept_out),
+                "{filter}: {kept_out} in {logged}"
+            );
+        }
+    }
+}
+
 #[path = "recording_end_tests.rs"]
 mod recording_end;
 
