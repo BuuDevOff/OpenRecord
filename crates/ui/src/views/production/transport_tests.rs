@@ -937,6 +937,9 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
             "{summary:?} is not drawn"
         );
         let failed = matches!(status, LinkStatus::Failed { .. });
+        // Why, and what to do, is under the row of a failed channel only.
+        let why: &'static str = Box::leak(format!("channel-why-{}", first.get()).into_boxed_str());
+        assert_eq!(cx.debug_bounds(why).is_some(), failed, "{status:?}");
         assert_eq!(
             cx.debug_bounds(retry_of(first)).is_some(),
             failed,
@@ -944,7 +947,7 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
         );
         if failed {
             assert!(
-                tree.contains("Failed: the server refused the connection or could not be reached."),
+                tree.contains("Failed: the server refused the connection or could not be reached. Check the server address"),
                 "the full reason is the row's description"
             );
         }

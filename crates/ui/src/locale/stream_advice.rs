@@ -1,0 +1,45 @@
+//! What to do about a channel that failed, said after why: on its row of
+//! the Channels panel and in its notification.
+
+use openrecord_application::ports::streaming::StreamFailure;
+
+use super::{text, Key, Language};
+
+/// What the user can do about `failure`, in whole sentences.
+pub(crate) fn stream_advice(failure: StreamFailure, language: Language) -> &'static str {
+    let key = match failure {
+        StreamFailure::NotConfigured | StreamFailure::Rejected => Key::StreamDoKey,
+        StreamFailure::UnsupportedProtocol | StreamFailure::UnsupportedCodec => Key::StreamDoCodec,
+        StreamFailure::InvalidServerUrl | StreamFailure::HostNotFound => Key::StreamDoAddress,
+        StreamFailure::ConnectionRefused
+        | StreamFailure::TimedOut
+        | StreamFailure::Handshake
+        | StreamFailure::Protocol => Key::StreamDoServer,
+        StreamFailure::ConnectionLost | StreamFailure::Stalled => Key::StreamDoNetwork,
+        StreamFailure::Certificate | StreamFailure::Tls => Key::StreamDoCertificate,
+        StreamFailure::Internal => Key::StreamDoAgain,
+    };
+    text(key, language)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_failure_says_what_to_do_in_each_language() {
+        for failure in StreamFailure::ALL {
+            let english = stream_advice(failure, Language::English);
+            let french = stream_advice(failure, Language::French);
+            assert!(english.ends_with('.'), "{english}");
+            assert!(french.ends_with('.'), "{french}");
+            assert_ne!(english, french);
+        }
+        // Some platforms close the connection of a wrong key without a word.
+        for language in Language::ALL {
+            let lost = stream_advice(StreamFailure::ConnectionLost, language);
+            assert!(lost.contains("stream"), "{lost}");
+        }
+        assert!(stream_advice(StreamFailure::ConnectionLost, Language::English).contains("key"));
+    }
+}

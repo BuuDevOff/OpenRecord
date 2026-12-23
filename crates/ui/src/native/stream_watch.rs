@@ -21,7 +21,7 @@ use openrecord_domain::ids::DestinationId;
 
 use super::notifications::{Notification, NotificationTone, Notifications};
 use super::system_notices::BackgroundEvent;
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, stream_advice, text, Key, Language};
 
 /// How often the statuses are read.
 pub(crate) const WATCH_PERIOD: Duration = Duration::from_secs(1);
@@ -94,18 +94,19 @@ fn failure_message(failure: StreamFailure, language: Language) -> &'static str {
 /// dropping as `drop` says. The details copied are the reason in English,
 /// as a report to the project wants it.
 pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) -> Notification {
+    // One that connects again on its own asks nothing of the user.
     let (one, many, body, reason, tone) = match drop {
         Drop::Reconnecting(reason) => (
             Key::NotifyDroppedOne,
             Key::NotifyDroppedMany,
-            Key::NotifyDroppedBody,
+            text(Key::NotifyDroppedBody, language),
             reason,
             NotificationTone::Warning,
         ),
         Drop::Failed(reason) => (
             Key::NotifyStoppedOne,
             Key::NotifyStoppedMany,
-            Key::NotifyStoppedBody,
+            stream_advice(reason, language),
             reason,
             NotificationTone::Failure,
         ),
@@ -120,7 +121,7 @@ pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) ->
         ],
     );
     Notification::new(tone, title)
-        .with_body(text(body, language))
+        .with_body(body)
         .with_details(reason.message())
         .told_outside(BackgroundEvent::ChannelDropped)
 }
@@ -278,6 +279,8 @@ mod tests {
             said[1].title.as_ref(),
             "A channel stopped streaming: the server rejected the stream; check the stream key."
         );
+        let body = said[1].body.as_deref().expect("what to do");
+        assert!(body.contains("the stream key again"), "{body}");
         assert_eq!(
             said[1].details.as_deref(),
             Some(StreamFailure::Rejected.message())

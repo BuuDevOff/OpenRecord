@@ -70,6 +70,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StreamWhyInternal,
         "une erreur interne a arrêté le stream",
     ),
+    (
+        Key::StreamDoKey,
+        "Copiez de nouveau le serveur et la clé de stream depuis la plateforme dans Paramètres > Destinations, puis appuyez sur Réessayer sur la ligne de la chaîne.",
+    ),
+    (
+        Key::StreamDoCodec,
+        "Dans Paramètres > Destinations, donnez un autre codec ou un autre protocole à la chaîne. WHIP demande aussi 0 image B dans Paramètres > Sortie. Terminez ensuite le stream et repassez en direct.",
+    ),
+    (
+        Key::StreamDoAddress,
+        "Vérifiez l’adresse du serveur dans Paramètres > Destinations et la connexion internet de cet ordinateur, puis appuyez sur Réessayer sur la ligne de la chaîne.",
+    ),
+    (
+        Key::StreamDoServer,
+        "Vérifiez l’adresse du serveur dans Paramètres > Destinations et que le serveur fonctionne, puis appuyez sur Réessayer sur la ligne de la chaîne.",
+    ),
+    (
+        Key::StreamDoNetwork,
+        "Vérifiez la connexion internet de cet ordinateur, puis appuyez sur Réessayer sur la ligne de la chaîne. Si elle se coupe encore aussitôt, vérifiez la clé de stream\u{a0}: certaines plateformes coupent la connexion quand elle est fausse.",
+    ),
+    (
+        Key::StreamDoCertificate,
+        "Vérifiez l’adresse du serveur dans Paramètres > Destinations, ainsi que la date et l’heure de cet ordinateur. Si tout est juste, signalez au responsable du serveur que son certificat n’est pas reconnu.",
+    ),
+    (
+        Key::StreamDoAgain,
+        "Appuyez sur Réessayer sur la ligne de la chaîne. Si cela ne suffit pas, terminez le stream et repassez en direct.",
+    ),
     (Key::StreamFailedShort, "Échec\u{a0}: {reason}"),
     (Key::StreamFailedSentence, "Échec\u{a0}: {reason}."),
     (Key::StreamKbps, "{kbps} kbit/s"),
@@ -174,10 +202,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::NotifyStoppedMany,
         "{count} chaînes ont cessé de diffuser\u{a0}: {reason}.",
-    ),
-    (
-        Key::NotifyStoppedBody,
-        "Appuyez sur Réessayer sur la ligne de la chaîne pour la reconnecter.",
     ),
     // Production: the Go Live and Record controls.
     (Key::GoLiveLabel, "Lancer le direct"),

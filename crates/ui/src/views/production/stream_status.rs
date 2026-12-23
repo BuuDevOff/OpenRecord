@@ -24,7 +24,7 @@ use openrecord_domain::ids::DestinationId;
 
 use super::controls::elapsed;
 use crate::components::StatusTone;
-use crate::locale::{fill, text, Key, Language};
+use crate::locale::{fill, stream_advice, text, Key, Language};
 
 /// A few words for `failure` in `language`, for a channel's row. The
 /// full sentence ([`failure_sentence`]) goes to its accessible
@@ -73,14 +73,15 @@ pub fn failure_message(failure: StreamFailure, language: Language) -> &'static s
     text(key, language)
 }
 
-/// The full sentence for `failure` in `language`, as a channel's
-/// accessible description.
+/// Why `failure` happened and what to do about it, in `language`: a
+/// channel's accessible description, and the tooltip of its status.
 pub fn failure_sentence(failure: StreamFailure, language: Language) -> String {
-    fill(
+    let why = fill(
         Key::StreamFailedSentence,
         language,
         &[("reason", failure_message(failure, language))],
-    )
+    );
+    format!("{why} {}", stream_advice(failure, language))
 }
 
 /// `kbps` as "850 kbps", or "6.2 Mbps" from 1000 kbps ("6,2 Mbit/s" in
@@ -635,7 +636,8 @@ mod tests {
             refused.reason.as_deref(),
             Some(
                 "Échec\u{a0}: le serveur a refusé la connexion ou n’a pas pu être \
-                 joint."
+                 joint. Vérifiez l’adresse du serveur dans Paramètres > Destinations et que le \
+                 serveur fonctionne, puis appuyez sur Réessayer sur la ligne de la chaîne."
             )
         );
         let past = super::link_line(&dropping(1, 6_150, 9_966, 34, false, 725_000), false, fr);
@@ -693,7 +695,7 @@ mod tests {
         assert_eq!(refused.text.as_deref(), Some("Failed: Connection refused"));
         assert_eq!(
             refused.reason.as_deref(),
-            Some("Failed: the server refused the connection or could not be reached.")
+            Some("Failed: the server refused the connection or could not be reached. Check the server address in Settings > Destinations and that the server is running, then press Retry on the channel's row.")
         );
         assert!(refused.failed);
     }

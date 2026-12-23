@@ -648,7 +648,9 @@ pub(super) fn render(
         .overflow_y_scroll();
     for row in rows {
         let focus = view.channel_focus.get(&row.id);
-        scroller = scroller.child(channel_row(row, focus, palette, window, cx));
+        scroller = scroller
+            .child(channel_row(row, focus, palette, window, cx))
+            .children(failure_note(row, palette));
     }
     // Under the rows, in what scrolls: it takes no room from them.
     if !list.terms().is_empty() {
@@ -765,6 +767,22 @@ fn channel_row(
     } else {
         base
     }
+}
+
+/// Why a channel failed and what to do about it, whole under its row while
+/// it can be retried: the row's own line is short of room.
+fn failure_note(row: &ChannelRow, palette: &Palette) -> Option<Div> {
+    row.retry.as_ref()?;
+    let note = caption(row.reason.clone()?, palette)
+        .px(px(spacing::S))
+        .pb(px(spacing::XS))
+        .text_color(palette.text_muted);
+    #[cfg(test)]
+    let note = {
+        let id = row.id.get();
+        note.debug_selector(move || format!("channel-why-{id}"))
+    };
+    Some(note)
 }
 
 fn switch(

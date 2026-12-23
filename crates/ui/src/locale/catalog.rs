@@ -1907,6 +1907,15 @@ keys! {
     StreamWhyRejected = "production.stream.why.rejected",
     StreamWhyProtocol = "production.stream.why.protocol",
     StreamWhyInternal = "production.stream.why.internal",
+    /// What to do about a channel that failed, whole sentences after the
+    /// `StreamWhy*` one.
+    StreamDoKey = "production.stream.do.key",
+    StreamDoCodec = "production.stream.do.codec",
+    StreamDoAddress = "production.stream.do.address",
+    StreamDoServer = "production.stream.do.server",
+    StreamDoNetwork = "production.stream.do.network",
+    StreamDoCertificate = "production.stream.do.certificate",
+    StreamDoAgain = "production.stream.do.again",
     StreamFailedShort = "production.stream.failed_short",
     StreamFailedSentence = "production.stream.failed_sentence",
     StreamKbps = "production.stream.kbps",
@@ -2191,7 +2200,6 @@ keys! {
     /// The notification of a channel that gave up (ADR-0206).
     NotifyStoppedOne = "notifications.stream.stopped_one",
     NotifyStoppedMany = "notifications.stream.stopped_many",
-    NotifyStoppedBody = "notifications.stream.stopped_body",
     /// What the system shows of a saved replay while the window is not in
     /// front (ADR-0247); fixed text, as it can show on the lock screen.
     SystemNoticeReplaySaved = "notifications.system.replay_saved",

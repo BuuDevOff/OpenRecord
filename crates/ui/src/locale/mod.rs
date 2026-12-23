@@ -102,6 +102,7 @@ mod key_names;
 mod reason;
 mod sentence;
 mod service;
+mod stream_advice;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
@@ -117,6 +118,7 @@ pub(crate) use catalog::{fill, text, Key};
 pub(crate) use key_names::{shortcut_label, shortcut_label_in};
 pub(crate) use reason::{service_words, Reason};
 pub(crate) use sentence::Sentence;
+pub(crate) use stream_advice::stream_advice;
 
 /// `said`, a sentence a service or an adapter hands to the interface in
 /// English, in the language of the code `language` ("fr"), or `None` when

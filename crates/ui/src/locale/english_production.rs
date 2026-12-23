@@ -70,6 +70,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StreamWhyInternal,
         "an internal error stopped the stream",
     ),
+    (
+        Key::StreamDoKey,
+        "Copy the server and the stream key again from the platform into Settings > Destinations, then press Retry on the channel's row.",
+    ),
+    (
+        Key::StreamDoCodec,
+        "In Settings > Destinations, give the channel another codec or protocol. WHIP also needs B-frames at 0 in Settings > Output. Then end the stream and go live again.",
+    ),
+    (
+        Key::StreamDoAddress,
+        "Check the server address in Settings > Destinations and this computer's internet connection, then press Retry on the channel's row.",
+    ),
+    (
+        Key::StreamDoServer,
+        "Check the server address in Settings > Destinations and that the server is running, then press Retry on the channel's row.",
+    ),
+    (
+        Key::StreamDoNetwork,
+        "Check this computer's internet connection, then press Retry on the channel's row. If it is lost again at once, check the stream key: some platforms close the connection of a wrong one.",
+    ),
+    (
+        Key::StreamDoCertificate,
+        "Check the server address in Settings > Destinations and this computer's date and time. If both are right, tell whoever runs the server that its certificate is not trusted.",
+    ),
+    (
+        Key::StreamDoAgain,
+        "Press Retry on the channel's row. If that does not bring it back, end the stream and go live again.",
+    ),
     (Key::StreamFailedShort, "Failed: {reason}"),
     (Key::StreamFailedSentence, "Failed: {reason}."),
     (Key::StreamKbps, "{kbps} kbps"),
@@ -165,10 +193,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::NotifyStoppedMany,
         "{count} channels stopped streaming: {reason}.",
-    ),
-    (
-        Key::NotifyStoppedBody,
-        "Press Retry on the channel's row to connect it again.",
     ),
     // Production: the Go Live and Record controls.
     (Key::GoLiveLabel, "Go Live"),
