@@ -134,19 +134,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   Go Live.
 - Studio mode: edits in the Preview stay off the Program until the next
   Transition, studio mode is kept between runs, and recordings' names,
-  the virtual camera and, with NVENC, Record and Go Live follow the
-  Program.
+  the virtual camera, Record and Go Live follow the Program.
 - While an input is monitored, the Monitor bus plays on the monitoring
   device chosen on Settings > Audio, and a source that would feed it
   back is muted there.
 - Settings > Output sets the video encoder: rate control, bitrate and
   peak, quality, keyframe interval, B-frames, low latency and preset, as
-  the encoder in use offers them. Record and Go Live open NVENC or rav1e
+  the encoder in use offers them. Record and Go Live open the encoder
   with them; rav1e now takes a constant bitrate.
 - Recordings can be MP4 or MOV: they are written crash-safe and finished
   in place at the stop, and recovery repairs them when cut. Recordings
   and saved replays carry the time they started. An MKV recording can
-  hold FLAC and PCM tracks set in the routing file.
+  hold FLAC and PCM tracks.
 - The recordings library sorts by date, name, size or length, shows
   finished recordings, repaired copies, those that need a look or those
   being recorded, and lists repaired copies with their size and
@@ -154,9 +153,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The replay save, conversions, stem exports and the later parts of a
   split recording are watched for free space like the recording, and a
   recording stopped for low space says so in a notification.
-- With NVENC, every enabled canvas of Settings > Video gets a pipeline of
-  its own, sharing the captures, and each destination streams the
-  canvas its Stream section chooses.
+- Every enabled canvas of Settings > Video gets a pipeline of its own,
+  sharing the captures, and each destination streams the canvas its
+  Stream section chooses.
 - Record while live shares the stream's encoder when its settings allow
   and runs its own otherwise, saying which; a recording that stalls is
   cut off without costing the stream a frame.
@@ -214,16 +213,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Go Live sends the VOD track to Twitch as a second audio track
   (Enhanced RTMP) when the routing has one; not yet tried against
   Twitch.
-- Settings > Recording chooses which tracks a recording keeps and, with
-  NVENC, which canvas it records, or both. File names can carry the
-  scene on air.
-- With NVENC, Record and Go Live compose the scene at the size and frame
-  rate of the first canvas of Settings > Video, and draw text sources,
-  folder slideshows and each layer's blend mode and filters, image masks
+- Settings > Recording chooses which tracks a recording keeps and which
+  canvas it records, or both. File names can carry the scene on air.
+- Record and Go Live compose the scene at the size and frame rate of the
+  first canvas of Settings > Video (smaller, at 30 fps at most, when
+  only the software AV1 encoder is left), and draw text sources, folder
+  slideshows and each layer's blend mode and filters, image masks
   included.
 - In studio mode the Program shows beside the Preview, with fades and
-  wipes mixed, and with NVENC Record and Go Live show the PC Program,
-  fades and wipes included.
+  wipes mixed, and Record and Go Live show the PC Program, fades and
+  wipes included.
 - The preview draws each layer's filters.
 - The source tree marks a source that waits, is lost or is not shown,
   with the reason in a tooltip and at the top of its menu.
@@ -262,8 +261,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > Recording has an Output section: the recording format (MP4,
   MKV or WebM), the replay length and memory, and whether finished
   recordings are converted to classic MP4. The next recording uses them.
-- Record with NVENC writes fragmented MP4, MKV or WebM as chosen, and
-  refuses by name a format that cannot hold its video.
+- Record writes the format chosen, and refuses by name one that cannot
+  hold its video.
 - Replay saves the last seconds of a recording or stream to the
   recordings folder, and Screenshot saves the preview as a PNG there;
   the status line names the file and offers Show in folder.
@@ -277,12 +276,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   rename, remove, import and export scene collections. At the first
   start the old `scenes.json` is copied into the new `scene-collections`
   folder and left in place.
-- Text sources are drawn with the system fonts in the preview and, with
-  NVENC, in Record and Go Live; the item's menu sets the text, its
-  alignment, size, colour and an outline.
+- Text sources are drawn with the system fonts in the preview, in Record
+  and in Go Live; the item's menu sets the text, its alignment, size,
+  colour and an outline.
 - Slideshow sources show a list of images or a folder's images, with a
   duration per image, cut or fade, loop or stop, and shuffle, in the
-  preview and, with NVENC, in Record and Go Live.
+  preview, in Record and in Go Live.
 - The PC canvas has a rotation knob above a selected item (Shift turns
   in 15 degree steps), action-safe and title-safe areas that items snap
   to while shown, and menus by right click, Shift+F10 or the Menu key.
@@ -324,8 +323,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The Production tab has a studio mode row above the preview: a switch,
   a choice of canvas (both, PC or Mobile), each canvas's Preview and
   Program, Swap and Transition, with Ctrl+Shift+S, T, X and K. The stage
-  preview shows the Preview; with NVENC, recordings and streams show the
-  PC Program.
+  preview shows the Preview; recordings and streams show the PC Program.
 - The Channels panel says when a channel is congested and how many
   frames it dropped, and the Go Live summary turns amber while a live
   channel is congested.
@@ -403,15 +401,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Effect presets can be renamed from the effects editor, and four built-in
   presets (Voice, Voice in a noisy room, Even levels, No clipping) can be
   applied to any mixer strip as one undo step.
-- Sound in Go Live (ADR-0075, proposed): the program pipeline encodes the
-  routed audio tracks once and streams the routing's streaming mix (the
-  Master mix by default) with the picture, on the audio engine's clock.
-  When the engine is not running, Go Live streams the picture alone and
-  logs why.
+- Sound in Go Live (ADR-0075): the program pipeline encodes the routed
+  audio tracks once and streams the routing's streaming mix (the Master
+  mix by default) with the picture, on the audio engine's clock. When
+  the engine is not running, Go Live streams the picture alone and logs
+  why.
 - The Windows setup installs the virtual camera component next to
   `openrecord.exe`; Open Record still asks Windows to install the camera
   the first time it is turned on.
-- Audio effects in the audio engine (ADR-0071, proposed): parametric EQ,
+- Audio effects in the audio engine (ADR-0071): parametric EQ,
   compressor, lookahead limiter, noise gate and expander, delay, reverb
   and noise suppression, in chains of up to 16 on any mixer node, with
   per-effect bypass and wet/dry, click-free parameter changes and no
@@ -420,53 +418,50 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   replaces another, a node's first chain and a removed chain crossfade
   over 20 ms, and a NaN or infinite sample becomes silence before the
   first effect.
-- Go Live (ADR-0072, proposed): the Go Live control streams the primary
-  display to every enabled destination over RTMP or RTMPS,
-  H.264 to every platform and AV1 only to a custom server, at the lowest
-  bitrate the destinations' platforms document. The Channels panel shows
-  each channel's status (connecting, live with its time and bitrate,
-  reconnecting, failed with the reason) and retries a failed channel
-  alone. A stalled destination never costs the recording a frame.
-  Recording and streaming at the same time run two captures and two
-  encoders for now.
+- Go Live (ADR-0072): the Go Live control streams the program to every
+  enabled destination over RTMP or RTMPS, H.264 to every platform and
+  AV1 only to a custom server, at the lowest bitrate the destinations'
+  platforms document. The Channels panel shows each channel's status
+  (connecting, live with its time and bitrate, reconnecting, failed with
+  the reason) and retries a failed channel alone. A stalled destination
+  never costs the recording a frame.
 - Effects editor in the mixer: the FX button of a strip opens an editor
   over the preview to add, bypass, move and remove effects and set each
   parameter and the wet/dry mix; a slider drag is one undo step.
-- Effect presets (ADR-0071, proposed): a node's chain saved under a
-  name, renamed, deleted and applied to any node as one undoable edit,
-  kept in `audio-routing.json` (format 3). The effects editor's Presets
-  button lists them, saves the strip's chain under a name, applies one
-  to the strip (one undo step) and deletes one after a second press.
-- Audio in the app (ADR-0074, proposed): the app runs the real-time
-  audio engine with the saved routing (Desktop Audio by default, through
-  WASAPI loopback), and the Record button records the routed tracks in
-  AAC next to the picture; when it cannot, the recording has the picture
-  only and the status line says why. Smart Recovery keeps every audio
-  track.
+- Effect presets (ADR-0071): a node's chain saved under a name, renamed,
+  deleted and applied to any node as one undoable edit, kept in
+  `audio-routing.json` (format 3). The effects editor's Presets button
+  lists them, saves the strip's chain under a name, applies one to the
+  strip (one undo step) and deletes one after a second press.
+- Audio in the app (ADR-0074): the app runs the real-time audio engine
+  with the saved routing (Desktop Audio by default, through WASAPI
+  loopback), and the Record button records the routed tracks in AAC next
+  to the picture; when it cannot, the recording has the picture only and
+  the status line says why. Smart Recovery keeps every audio track.
 - Mixer strips: one per input, bus and track, with a fader, mute, solo,
   a pan on stereo strips, a stereo meter with peak hold and a clipping
   indicator, all from the keyboard, with undo.
 
-- More file formats (ADR-0070, proposed): classic MP4 and QuickTime MOV
-  with the index at the end, and Matroska (.mkv) and WebM (.webm) written
-  cluster by cluster, so a Matroska file cut short keeps its complete
-  clusters. Each takes one video track and up to 32 audio tracks. A codec
-  and container matrix refuses a codec a format does not take before
-  anything is written, with the reason; `docs/formats.md` lists what goes
-  where.
-- Smart Recovery (ADR-0073, ADR-0031, proposed): the whole fragments
-  after a damaged one are kept, with each gap reported; the recovery
-  journal (version 2) holds a CRC-32 per fragment, so a changed byte is
-  found; repairs and validations show their progress; subfolders of the
+- More file formats (ADR-0070): classic MP4 and QuickTime MOV with the
+  index at the end, and Matroska (.mkv) and WebM (.webm) written cluster
+  by cluster, so a Matroska file cut short keeps its complete clusters.
+  Each takes one video track and up to 32 audio tracks. A codec and
+  container matrix refuses a codec a format does not take before
+  anything is written, with the reason; `docs/formats.md` lists what
+  goes where.
+- Smart Recovery (ADR-0073, ADR-0031): the whole fragments after a
+  damaged one are kept, with each gap reported; the recovery journal
+  (version 2) holds a CRC-32 per fragment, so a changed byte is found;
+  repairs and validations show their progress; subfolders of the
   recordings folder are scanned without following links; Matroska and
   WebM recordings are repaired too. The report works from the keyboard,
   has Check again, keeps a whole recording as it is, and reuses a copy
   an earlier session made.
 
-- Production workspace layout (ADR-0041, proposed): splitters beside the
-  rails and above the mixer, by pointer or keyboard; buttons that show or
-  hide each rail and fold the mixer; the mixer docked under the preview
-  or at the foot of the right rail; a Layout menu that resets the layout,
+- Production workspace layout (ADR-0041): splitters beside the rails and
+  above the mixer, by pointer or keyboard; buttons that show or hide
+  each rail and fold the mixer; the mixer docked under the preview or at
+  the foot of the right rail; a Layout menu that resets the layout,
   saves up to 8 layouts and shows a saved one; preview only with
   Ctrl+Shift+F (Cmd+Shift+F on macOS), Esc to come back. The layout is
   kept in `workspace.json` (format version 2; version 1 still reads).
@@ -484,32 +479,32 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Pointer light, off by default (Settings > Appearance): the Production
   tab's glass panels catch a light from the pointer, never the preview;
   off with opaque surfaces or reduced motion.
-- Headless UI tests (ADR-0040, proposed): GPUI test windows, render
-  counters behind the `render-probe` feature and a counting allocator,
-  with baseline figures in `docs/benchmarks.md`.
-- Encode hot path (ADR-0050 and ADR-0051, proposed): the encoder's
-  latency mode drives canvas pacing; the NVENC readout allocates nothing
-  per frame once warm and converts to length-prefixed NAL units while it
-  copies; the fMP4 writer stores those as they are and each RTMP
-  destination copies them once; file syncs and journal records run on
-  their own thread. Feed-to-packet latency and frames over budget are
-  reported by the encode loop.
-- Adaptive quantization in the NVENC mapping (ADR-0052, proposed):
-  spatial AQ under every rate control but a fixed QP, temporal AQ where
-  the GPU offers it. H.264 P6 and P7 with high-quality tuning, which gave
-  no packet, now work: the mapping turns the presets' lookahead off.
-- H.264 and HEVC next to AAC tracks in fragmented MP4 (ADR-0053,
-  proposed), with B-frame delay carried into the audio edit lists.
-- Design ADRs for what comes next (ADR-0060 to ADR-0065, proposed):
-  graphics backend per platform, media pipeline, hardware encoder
-  backends, storage layout, plugins and platform ports.
+- Headless UI tests (ADR-0040): GPUI test windows, render counters
+  behind the `render-probe` feature and a counting allocator, with
+  baseline figures in `docs/benchmarks.md`.
+- Encode hot path (ADR-0050 and ADR-0051): the encoder's latency mode
+  drives canvas pacing; the NVENC readout allocates nothing per frame
+  once warm and converts to length-prefixed NAL units while it copies;
+  the fMP4 writer stores those as they are and each RTMP destination
+  copies them once; file syncs and journal records run on their own
+  thread. Feed-to-packet latency and frames over budget are reported by
+  the encode loop.
+- Adaptive quantization in the NVENC mapping (ADR-0052): spatial AQ
+  under every rate control but a fixed QP, temporal AQ where the GPU
+  offers it. H.264 P6 and P7 with high-quality tuning, which gave no
+  packet, now work: the mapping turns the presets' lookahead off.
+- H.264 and HEVC next to AAC tracks in fragmented MP4 (ADR-0053), with
+  B-frame delay carried into the audio edit lists.
+- Design ADRs for what comes next (ADR-0060 to ADR-0065): graphics
+  backend per platform, media pipeline, hardware encoder backends,
+  storage layout, plugins and platform ports.
 
-- Release workflow (ADR-0035, proposed): when the workspace version
-  changes to a new version with its section in this file, CI builds the
-  program for Windows x64, Linux x64 and macOS on Apple silicon, packs
-  each with the license files and third-party notices, and publishes the
-  release with checksums. Run by hand, it builds the archives without
-  publishing. The version is still 0.0.0, so nothing is released yet.
+- Release workflow (ADR-0035): when the workspace version changes to a
+  new version with its section in this file, CI builds the program for
+  Windows x64, Linux x64 and macOS on Apple silicon, packs each with the
+  license files and third-party notices, and publishes the release with
+  checksums. Run by hand, it builds the archives without publishing. The
+  version is still 0.0.0, so nothing is released yet.
 - The Open Record icon on the program: embedded in `openrecord.exe` on
   Windows, where the window and the taskbar show it too; `Open
   Record.app` on macOS; an icon and a desktop entry next to the program
@@ -518,9 +513,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   installer (current user, no administrator rights, Start menu shortcut,
   uninstaller), a macOS disk image and a Linux AppImage, each built and
   checked on its CI runner (ADR-0035).
-- Update check (ADR-0036, proposed): a release build asks GitHub for the
-  list of releases once per start, with no account, token or identifier,
-  and shows a notice above every tab when a newer version is offered. On
+- Update check (ADR-0036): a release build asks GitHub for the list of
+  releases once per start, with no account, token or identifier, and
+  shows a notice above every tab when a newer version is offered. On
   Windows, Update downloads the installer, checks its SHA-256 against
   the release's `SHA256SUMS.txt`, starts it and closes Open Record,
   which the installer opens again; elsewhere Download opens the release
@@ -539,18 +534,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   area offers Show in folder until the next recording starts. It opens
   the file manager with the file selected, or says calmly that the file
   was moved or deleted.
-- Exposure tracking (ADR-0034, proposed): on Windows, the app knows
-  whether a part of its window can be seen. It counts as hidden when
-  opaque windows cover all of it, or when the window is minimised or on
-  another virtual desktop. It also counts as hidden when the displays are
-  off or the session is locked. When unsure, it counts as visible.
-  Resource sampling in Production is gated on it over the whole tab (not
-  yet checked live while covered). The preview canvas can stop the same
-  way, through `crates/ui/src/exposure.rs`. On macOS and Linux nothing
+- Exposure tracking (ADR-0034): on Windows, the app knows whether a part
+  of its window can be seen. It counts as hidden when opaque windows
+  cover all of it, or when the window is minimised or on another virtual
+  desktop. It also counts as hidden when the displays are off or the
+  session is locked. When unsure, it counts as visible. Resource
+  sampling in Production is gated on it over the whole tab (not yet
+  checked live while covered). The preview canvas can stop the same way,
+  through `crates/ui/src/exposure.rs`. On macOS and Linux nothing
   changes.
-- The virtual camera installs itself (ADR-0033, proposed): on Windows,
-  pressing Virtual camera while its component is not installed opens a
-  small dialog with the camera's name (prefilled with "Open Record") and
+- The virtual camera installs itself (ADR-0033): on Windows, pressing
+  Virtual camera while its component is not installed opens a small
+  dialog with the camera's name (prefilled with "Open Record") and
   Install. Windows asks for permission once; Open Record then copies the
   camera component from next to its executable into Program Files,
   registers it, adds the account to the camera's allow-list and starts
@@ -568,21 +563,19 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   selected item by 1 pixel, 10 with Shift. A drag or a held arrow key is
   one undo step, and Escape cancels a drag. The item menu gains Fit to
   canvas, Stretch to canvas, Center and Reset transform.
-- Recovery at startup (ADR-0031, proposed): the app scans its
-  recordings folder for recordings left by a crash, without blocking the
-  window and leaving out the files being recorded. A calm notice above
-  every tab opens a report that says, per recording, what it is and what
-  can be kept. "Repair to a copy" writes and checks a new file next to
-  the recording; the original can then be removed, only after a question
+- Recovery at startup (ADR-0031): the app scans its recordings folder
+  for recordings left by a crash, without blocking the window and
+  leaving out the files being recorded. A calm notice above every tab
+  opens a report that says, per recording, what it is and what can be
+  kept. "Repair to a copy" writes and checks a new file next to the
+  recording; the original can then be removed, only after a question
   that names both files and says when the copy is partial and how much
   is lost. Nothing is removed without it. Logs carry counts only.
-- Record button in Production (ADR-0027, proposed): on Windows it
-  records the primary display, video only, at 30 fps into a fragmented
-  MP4 with its recovery journal in `Videos\Open Record`, named after the
-  local date and time. NVENC H.264 at 1920×1080 when an NVIDIA GPU
-  offers it, otherwise software AV1 at 640×360. The button shows the
-  time recorded; the status line shows the file's name or why it
-  failed. Not available on macOS and Linux yet.
+- Record button in Production (ADR-0027): on Windows it records into
+  `Videos\Open Record` with a recovery journal, in a file named after
+  the local date and time. The button shows the time recorded; the
+  status line shows the file's name or why it failed. Not available on
+  macOS and Linux yet.
 - Progress treemap of `TASK.md` in `docs/progress/treemap.svg`, shown in
   the README: one tile per section, sized by its checklist items
   (sub-items included) and coloured by the share checked.
@@ -596,23 +589,21 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   encoded to AAC-LC with Windows Media Foundation and written next to
   an AV1 video track in fragmented MP4, cut to the video to the sample.
   No microphone has been opened in a test.
-- Stream output (ADR-0023, proposed): publishing to RTMP and RTMPS
-  (H.264 and AAC, and HEVC and AV1 over Enhanced RTMP) with verified
-  TLS, fan-out to several destinations with congestion control per
-  destination, jittered reconnects and live status. Tested against
-  local servers only.
-- Scenes and sources in Production (ADR-0026, proposed): a scene
-  collection saved in `scenes.json`, with nested scenes, groups,
-  visibility, lock, duplicate, rename, reorder, undo and redo, import
-  and export of scene files, context menus and per-OS shortcuts. Seen on
-  Windows 11 only.
-- Program preview (ADR-0028, proposed): the PC canvas in Production
-  shows the active scene, drawn on the CPU at the canvas's size while it
-  is on screen. Display sources capture the display chosen in their menu
-  (with or without the cursor), image sources show a PNG, JPEG, BMP, GIF
-  or WebP file chosen in a file dialog, and color sources fill with one
-  of six colors; any item but a group can be fitted to the canvas.
-  Display capture works on Windows only; seen on Windows 11.
+- Stream output (ADR-0023): publishing to RTMP and RTMPS (H.264 and AAC,
+  and HEVC and AV1 over Enhanced RTMP) with verified TLS, fan-out to
+  several destinations with congestion control per destination, jittered
+  reconnects and live status. Tested against local servers only.
+- Scenes and sources in Production (ADR-0026): a scene collection saved
+  in `scenes.json`, with nested scenes, groups, visibility, lock,
+  duplicate, rename, reorder, undo and redo, import and export of scene
+  files, context menus and per-OS shortcuts. Seen on Windows 11 only.
+- Program preview (ADR-0028): the PC canvas in Production shows the
+  active scene, drawn on the CPU at the canvas's size while it is on
+  screen. Display sources capture the display chosen in their menu (with
+  or without the cursor), image sources show a PNG, JPEG, BMP, GIF or
+  WebP file chosen in a file dialog, and color sources fill with one of
+  six colors; any item but a group can be fitted to the canvas. Display
+  capture works on Windows only; seen on Windows 11.
 - Smart Recovery scanner and repair (ADR-0025): recordings left by a
   crash are found and classified against their journal without being
   modified. Each can be copied to `<name>.recovered.mp4` (its complete
@@ -651,9 +642,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   Glass and Light Glass themes with opaque fallbacks; live window
   opacity, background blur (None, Frosted, Mica) and glow settings;
   reusable components (glass panel, buttons, toggle, segmented control,
-  keyboard-accessible slider, tab bar); Production, Settings, Display and
-  Marketplace tabs. Production is a placeholder layout, not wired to the
-  pipeline. Verified on Windows 11 only.
+  keyboard-accessible slider, tab bar); Production, Settings, Display
+  and Marketplace tabs. Verified on Windows 11 only.
 - Glass UI refresh: graphite near-black Dark Glass; a continuous
   Background blur slider (0 = crisp, above 0 the system blur plus a frost
   veil) with an Acrylic or Mica material; an Ambient light setting for
@@ -685,20 +675,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Display settings (theme, opacity, blur, material, light, glow, opaque
   mode) are saved in `preferences.json` and restored at the next start;
   a corrupt file is set aside and a newer one is never overwritten.
-- Settings tab with twelve category pages: add, edit, switch on or off
-  and remove streaming destinations through a searchable platform picker
-  and a validated form whose stream key field stays masked and never
-  copies to the clipboard; an Accounts page listing sign-in platforms
-  with Connect disabled until sign-in exists; other categories state
-  what this build does. "Add a channel" in Production opens it on
-  Destinations. Verified on Windows 11 only.
+- Settings tab with a page per category: add, edit, switch on or off and
+  remove streaming destinations through a searchable platform picker and
+  a validated form whose stream key field stays masked and never copies
+  to the clipboard; an Accounts page listing sign-in platforms. "Add a
+  channel" in Production opens it on Destinations. Verified on Windows
+  11 only.
 - Virtual camera preview (Windows 11, ADR-0016): Open Record can appear
   as a webcam through a Media Foundation session camera fed by a camera
-  source DLL over a secured shared-memory ring, with install, uninstall
-  and status scripts in `tools/virtual-camera`. It needs a one-time
-  administrator install and has not yet run under the Windows camera
-  service; nothing feeds it until the scene compositor is wired. A Linux
-  v4l2loopback writer is included but untested.
+  source DLL over a secured shared-memory ring. It needs a one-time
+  installation with administrator rights, and no application has shown
+  it yet. A Linux v4l2loopback writer is included but untested.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
@@ -769,14 +756,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
-- The settings files move forward again: `preferences.json` to formats 24
-  to 27 (a delay per channel, its storage and shortcuts, Competitive
+- The settings files move forward again: `preferences.json` to formats
+  24 to 27 (a delay per channel, its storage and shortcuts, Competitive
   Protection, what plays meanwhile), the scenes file to formats 12 to 17
-  (opacity, plugin sources, scale filters, tall-canvas widgets, web pages
-  and network videos), `audio-routing.json` to formats 10 to 12 (sidechain
-  and conditional nodes, Opus tracks, device outputs), and a settings
-  export that holds studio mode, buffer sizes, the relay or the web page
-  switch to format 2. Earlier builds refuse these files as newer.
+  (opacity, plugin sources, scale filters, tall-canvas widgets, web
+  pages and network videos), `audio-routing.json` to formats 10 to 12
+  (sidechain and conditional nodes, Opus tracks, device outputs),
+  `workspace.json` to format 3 (where the panels' own windows were),
+  `studio.json` to format 2 (the stinger), and a settings export that
+  holds studio mode, buffer sizes, the relay or the web page switch to
+  format 2. Earlier builds refuse these files as newer.
 - Building Open Record needs CMake, for the bundled Opus encoder.
 - The shortcut that lowers the Instant Delay is Ctrl+Shift+J;
   Ctrl+Shift+N opens the notifications only.
@@ -801,11 +790,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   widget, alert widget, media playlists and audio files) and
   `audio-routing.json` to format 9 (FLAC and PCM tracks); studio mode is
   kept in `studio.json`. Earlier builds refuse these files as newer.
-- With NVENC, Record and Go Live capture the active scene, composed on
-  the GPU, instead of the primary display, once the active scene holds
-  an item; without a scene they keep the display. A scene whose sources
-  cannot be drawn records black, and the line under Record says so.
-- With an NVIDIA GPU, Record and Go Live share one capture and one
+- Record and Go Live capture the active scene instead of the primary
+  display, once the active scene holds an item; without a scene they
+  keep the display. A scene whose sources cannot be drawn records black,
+  and the line under Record says so.
+- With an H.264 encoder, Record and Go Live share one capture and one
   encoder: a stream joining a recording switches the encoder to the
   stream's bitrate and back when it leaves. Pause is not available while
   live, and Go Live asks to resume a paused recording first.
@@ -821,17 +810,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   the default folder and the default camera name. The
   Privacy page names the one connection Open Record opens on its own,
   the update check (ADR-0036).
-- The program preview draws on the GPU on Windows (ADR-0030, proposed):
-  Direct3D 11 composes the scene at the preview's size and only that
-  image is read back. In release, a 3440×1440 display fills a 1920×1080
-  preview in 4.9 ms from the read-back capture the app uses (2.0 ms
-  from a GPU texture), where the CPU renderer took 38 ms, and the
-  preview keeps 30 frames a second at every size up to 2560×1440. At
-  the app's default preview size it is about as fast as the CPU
-  renderer, as long as the capture's frames are uploaded. The CPU
-  renderer remains the fallback, and the renderer on macOS and Linux.
-  The preview still shows at most 30 frames a second, and its capture
-  still reads every frame back to the CPU.
+- The program preview draws on the GPU on Windows (ADR-0030): Direct3D
+  11 composes the scene at the preview's size and only that image is
+  read back. In release, a 3440×1440 display fills a 1920×1080 preview
+  in 4.9 ms from the read-back capture the app uses (2.0 ms from a GPU
+  texture), where the CPU renderer took 38 ms, and the preview keeps 30
+  frames a second at every size up to 2560×1440. At the app's default
+  preview size it is about as fast as the CPU renderer, as long as the
+  capture's frames are uploaded. The CPU renderer remains the fallback,
+  and the renderer on macOS and Linux. The preview still shows at most
+  30 frames a second, and its capture still reads every frame back to
+  the CPU.
 - The Display tab is gone: theme and glass settings are on the
   Appearance page of Settings, which scrolls when the window is short.
   The tabs are Production, Settings and Marketplace.
@@ -1017,8 +1006,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   frame as soon as it is published.
 - CI: Windows `cargo fmt` (CRLF checkouts, fixed with `.gitattributes`),
   Ubuntu build (GPUI's Linux system libraries now installed) and
-  cargo-deny (private crates and workspace path dependencies). CI is
-  green on Windows, Linux and macOS.
+  cargo-deny (private crates and workspace path dependencies).
 
 ### Security
 
