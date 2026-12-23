@@ -211,7 +211,9 @@ impl Drop for FakeIrc {
         // The accept loop ends once its scripts are used; a test that
         // expects fewer connections leaves it waiting, which is fine.
         if let Some(thread) = self.thread.take() {
-            if thread.is_finished() {
+            // A test already failing must end with its own message: a second
+            // panic here would abort the program without one.
+            if thread.is_finished() && !thread::panicking() {
                 thread.join().unwrap();
             }
         }
