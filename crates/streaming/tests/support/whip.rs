@@ -321,7 +321,9 @@ fn receive(mut rtc: Rtc, socket: &UdpSocket, behavior: &Behavior, index: usize, 
                         }
                         if behavior.huge_datagram_after == Some(pictures) {
                             let client = client.expect("a client that sent");
-                            socket.send_to(&vec![0xFF; 20_000], client).unwrap();
+                            // Several times what a packet holds; macOS sends
+                            // nothing over 9216 bytes in one datagram.
+                            socket.send_to(&vec![0xFF; 9_000], client).unwrap();
                         }
                         if behavior.close_after == Some(pictures) {
                             rtc.close().unwrap();
