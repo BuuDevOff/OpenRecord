@@ -95,10 +95,10 @@ mod vp9;
 mod late_whip;
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;
-/// An encoder that does not keep up (ADR-0349).
-mod slow_encoder;
 /// Record on the H.264 program Go Live streams from, with sound.
 mod shared_program;
+/// An encoder that does not keep up (ADR-0349).
+mod slow_encoder;
 
 // ---------------------------------------------------------------------------
 // Synthetic devices

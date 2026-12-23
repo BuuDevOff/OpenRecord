@@ -59,7 +59,7 @@ impl KeptInstallers {
                 let metadata = fs::symlink_metadata(&path).ok()?;
                 let written = metadata.modified().ok()?;
                 (metadata.is_file() && now.duration_since(written).is_ok_and(|old| old >= age))
-                    .then(|| (path, metadata.len()))
+                    .then_some((path, metadata.len()))
             })
             .collect())
     }
@@ -93,7 +93,7 @@ impl OwnFileStore for KeptInstallers {
 mod tests {
     use super::*;
 
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    const DAY: Duration = Duration::from_hours(24);
 
     #[test]
     fn only_old_installers_go_and_never_the_one_just_started() {

@@ -63,7 +63,7 @@ impl OwnFileStore for CrashLogFolder {
 mod tests {
     use super::*;
 
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    const DAY: Duration = Duration::from_hours(24);
 
     /// A crash logs folder of a test, deleted when dropped.
     struct Scratch(CrashLogFolder);

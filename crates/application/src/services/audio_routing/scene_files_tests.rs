@@ -407,7 +407,7 @@ fn the_sources_past_the_last_input_are_told() {
         sources.push(source);
         items.push((source, item));
     }
-    assert!(rig.routing.scene_sounds_without_room().is_empty());
+    assert_eq!(rig.routing.scene_sounds_without_room(), []);
     rig.follow();
     assert_eq!(rig.routing.document().inputs.len(), MAX_INPUTS);
     // Every source has an input or is told, never both.
@@ -444,7 +444,7 @@ fn the_sources_past_the_last_input_are_told() {
     rig.follow();
     assert_eq!(rig.routing.scene_sounds_without_room(), left[1..]);
     rig.routing.follow_scene_collection(1);
-    assert!(rig.routing.scene_sounds_without_room().is_empty());
+    assert_eq!(rig.routing.scene_sounds_without_room(), []);
 }
 
 #[test]

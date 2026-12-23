@@ -20,7 +20,7 @@ use crate::ports::own_files::{
 };
 use crate::ports::preferences::{is_valid_keep_days, PreferencesStore};
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 
 /// Open Record's own files, over the preferences and a store per kind.
 pub struct OwnFilesService {
