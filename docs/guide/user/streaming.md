@@ -139,6 +139,14 @@ program as a webcam (Windows 11).
   program cannot be drawn for it, the transport bar's status line says
   why, and Open Record tries again every two seconds.
 
+**Sizes and frame rates.** The camera offers other applications 1920×1080,
+1280×720, 960×540 and 640×360 at 30 frames per second, and 1920×1080 and
+1280×720 at 60 as well. 1920×1080 at 30 comes first, and the application
+picks. The program is drawn at the size it picks, so a larger canvas, such
+as 2560×1440, never gives the camera more than 1920×1080. Every size is
+wider than tall: the camera shows the PC canvas's program, not the Mobile
+one's.
+
 The install has run on the owner's machine; the camera has not yet been
 seen in another application.
 
