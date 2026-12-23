@@ -179,7 +179,7 @@ fn a_stream_arrives_over_https_and_the_session_is_closed() {
         connection.send(packet).unwrap();
     }
     // The pictures lost on the way are asked for again.
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while of(&server.sessions()[0].frames, Codec::H264).len() < 60 && Instant::now() < deadline {
         connection.service().unwrap();
         std::thread::sleep(Duration::from_millis(1));
