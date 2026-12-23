@@ -4,7 +4,7 @@ What only the owner can do or decide, each thing once, the most important
 first. The development sessions open no app window, open no real device,
 install nothing and never use the graphics card's encoder, so none of the
 checks below has been made unless its line says so. The state is that of
-commit `4fd3d107` (2026-12-23), read again at `932a42ce`.
+commit `bcc56c22` (2026-12-23).
 
 **How to use it.** Tick a line, or tell the next session, once it is
 done; a failure is worth more than a success, so say what you saw.
@@ -65,6 +65,13 @@ Recording and files:
 - [ ] With a display plugged into the motherboard, on the processor's
   own graphics: record it with NVENC and say what the file shows. No
   test passes a frame between two graphics cards.
+- [ ] Settings > Advanced: choose the AMD graphics and record, then the
+  NVIDIA card and record again. Settings > Output names an
+  encoder of the card chosen, and both files play. Only made-up cards were
+  tried. (ADR-0345)
+- [ ] Settings > Recording: VP9, at 1280×720 and 30 fps, for ten minutes
+  into MKV or WebM. The file plays with its sound; say how long it
+  took to finish and whether pictures are missing. (ADR-0343)
 - [ ] Record a screen that does not move for a minute with 5 B-frames
   (Settings > Output). The recording goes on. (`1c09d891`)
 - [ ] Press Win+Ctrl+Shift+B while a preview shows, then Record. It
@@ -91,7 +98,8 @@ Sound:
 - [ ] Listen to each effect on your voice, and check that a clap lines up
   with the picture; if not, set the source's delay. (ADR-0155)
 - [ ] Unplug the headset or the microphone while recording, then plug it
-  back. The recording goes on; say whether its sound comes back.
+  back. The recording goes on, a notification names the input, and another
+  says that its sound is back; say whether it is.
 - [ ] Leave a recording with real devices running for an hour. The sound
   is still in time at the end.
 
@@ -140,6 +148,9 @@ Window and settings:
   stream keys are gone from Credential Manager. (ADR-0159)
 - [ ] Turn on **In background** for one shortcut (Settings > Hotkeys),
   put another window in front and press it. It works.
+- [ ] Settings > Hotkeys: give a key to **Show scene 1 of the list**,
+  switch it on in the background, and press it in a full-screen game while
+  recording. The file changes scene.
 - [ ] A plugin: build, sign and install the `widget` template as its
   [README](../templates/plugins/README.md) says, turn it on and add it
   to a scene as a Plugin source. Its text counts up.
@@ -151,8 +162,9 @@ Virtual camera and installer:
 - [ ] The virtual camera, by the
   [owner's test plan](adr/0033-virtual-camera-self-install.md#owners-test-plan)
   of ADR-0033: the permission prompt, the camera in the Camera app and in
-  one meeting application, a rename, the removal. The install has run on
-  this machine; no application has shown the camera yet.
+  one meeting application, a rename, the removal. Its
+  files are on this machine since 2026-12-22; no session saw how the
+  prompt went, and no application has shown the camera yet.
 - [ ] The installer, from the artifacts of a `release` run started by
   hand (`gh workflow run release.yml`, which publishes nothing):
   install, start, turn on system notifications (Settings > General), put
@@ -172,6 +184,10 @@ Virtual camera and installer:
 - [ ] The same with an Instant Delay of 60 seconds: say what the platform
   shows while the delay builds, and after a drop of the network.
   (ADR-0282, ADR-0300)
+- [ ] The same with your microphone kept live (Settings > Instant Delay,
+  Balanced): your voice comes at once and the picture later. Then the
+  emergency protection: nothing recent leaves until you choose a delay.
+  (ADR-0243, ADR-0302)
 - [ ] Register Open Record with Twitch, YouTube, Kick and X as
   [OAuth](accounts/oauth.md) says and fill `oauth-providers.json`. Then
   Connect, set a title, Go Live, and Disconnect on a test account. Without
@@ -272,19 +288,29 @@ Release and law:
 
 - [ ] The decision records the [index](adr/README.md) still lists as
   proposed: accept them, or send them back. Every one written until
-  2026-12-22 is accepted.
+  2026-12-22 is accepted. They are 0342 (sound from plugins), 0343
+  (recordings in VP9), 0345 (keys of the rail and the preview, the card and
+  the threads), 0346 (a plugin in one file, news from the registry), 0347
+  (CI in shares), 0348 (titles sent once the stream runs), 0349 (software
+  encoders at their limits) and 0351 (a copy of the settings files of an
+  older version).
 
 How it should behave:
 
 - [ ] When the capture or the encoder fails while live, the stream ends
   and says why. Should it start again by itself?
-- [ ] When the sound cannot start, only Record says so. Should the Live
-  screen say it too?
+- [ ] When a stream starts without sound, a notification says so
+  (`61de5d4b`). Is that enough, or should the Live screen say it too?
+- [ ] Four answers about Instant Delay that were built and never put to
+  you: no new sequence header during a connection, a delay file that is
+  not encrypted, a queue that is not purged when a delay starts, and a
+  Replay Loop with the sound it was broadcast with.
+  ([the table](architecture/instant-delay.md#18-the-open-questions-of-adr-0089-as-built))
 - [ ] Does Open Record run a plugin registry? If so, who holds its key,
   and on [what terms](security/plugin-supply-chain.md#what-a-registry-has-to-do-before-open-record-names-one)?
   Until then the Marketplace browses only a registry the user names.
 - [ ] How a user trusts a plugin's publisher from the interface (today by
-  editing `plugin-trust.json`), and whether a plugin may be one file.
+  editing `plugin-trust.json`).
 - [ ] Audio plugins such as CLAP and VST3: after V1, or never. The licence
   statements to check first are in
   [audio plugins](architecture/audio-plugins.md#8-open-questions-for-the-owner).
