@@ -14,7 +14,9 @@ repair),
 [ADR-0051](../adr/0051-one-copy-packets-and-asynchronous-durability.md)
 (syncs on the durability thread),
 [ADR-0070](../adr/0070-classic-mp4-and-mov-writers.md) (classic MP4 and
-MOV, refused for recordings),
+MOV, never written directly by a recording),
+[ADR-0264](../adr/0264-classic-mp4-and-mov-recordings-finished-in-place.md)
+(classic MP4 and MOV recordings, finished in place at the stop),
 [ADR-0073](../adr/0073-salvage-progress-and-fragment-checksums.md)
 (salvage, fragment checksums, Matroska recovery).
 
@@ -135,9 +137,13 @@ Within what the tests above exercise:
   journal is created; Windows offers no directory sync through the
   standard library, and the name relies on the NTFS metadata journal.
   Not tested.
-- **Classic MP4 and MOV are refused for recordings** (`Recording::start`,
-  ADR-0070): a file stopped before its `moov` cannot be recovered, and a
-  scan says so. They have no fault case.
+- **Classic MP4 and MOV are never written directly** (`Recording::start`
+  refuses them, ADR-0070): a file stopped before its `moov` cannot be
+  recovered, and a scan says so. A recording set to **Classic MP4** or
+  **MOV** in Settings > Recording is written as a fragmented MP4, under a
+  journal, and finished in place at its clean stop (ADR-0264). Cut short
+  before that, it is recovered as the fragmented MP4 it still is
+  (`crates/recovery/tests/finished_in_place.rs`).
 - **Damage inside sample data is not always detected.** The scan checks
   structure without decoding. A fragmented MP4 fragment whose journal
   record carries its CRC-32 (journal version 2) is checked whole; one

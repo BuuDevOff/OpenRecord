@@ -46,9 +46,11 @@ show the names is **to be checked by the owner**.
 
 ## 2. What a recording gives an editor
 
-- **Recordings** are written as fragmented MP4 (or Matroska or WebM when
-  the program recorder asks for them), never as classic MP4 or MOV, which
-  are lost whole if the program stops before the end (ADR-0070).
+- **Recordings** are written as fragmented MP4, Matroska or WebM, never
+  directly as classic MP4 or MOV, which are lost whole if the program stops
+  before the end (ADR-0070). When Settings > Recording asks for **Classic
+  MP4** or **MOV**, the fragmented MP4 is finished in place as one at its
+  clean stop (ADR-0264).
 - **Remux** (by hand, or automatically after each recording when the
   preferences ask; ADR-0122) copies a finished fragmented MP4 into a
   classic MP4 with the `moov` first. It keeps every track box, so the

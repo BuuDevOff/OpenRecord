@@ -32,17 +32,17 @@ latency figures; proposed),
 
 | Thread | Owner | Count | Status |
 |---|---|---|---|
-| UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (Glass UI shell, not wired to the pipeline) |
+| UI (GPUI main thread) | `openrecord-ui` | 1 | implemented; the desktop app connects it to the pipeline through the application's ports |
 | Capture producer | capture adapter, inside each session (WGC: its frame-pool callback) | 1 per capture session | implemented on Windows (WGC) and in fixtures; other backends planned |
 | Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
-| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | `D3d11Compositor` converts GPU captures for NVENC in live 1080p60 recordings (`gpu_recording_live`); the desktop app does not select it yet; scenes (`compose`) are not wired into the canvas |
+| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | implemented: on Windows the desktop app composes the scenes with `D3d11Compositor` for Record, Go Live and the virtual camera |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Audio encoder | `services::audio_encode_hub` running `services::encode_loop` (`openrecord-audio-encode-<source>`) | 1 per shared audio stream (per recorded track today) | implemented |
-| Output fan-out | `services::audio_encode_hub` (`openrecord-audio-fanout-<source>`) for audio | 1 per encoded audio stream | implemented for audio; video planned |
+| Output fan-out | `services::audio_encode_hub` (`openrecord-audio-fanout-<source>`) for audio; `services::program_output` (`openrecord-fanout`) for the program's packets | 1 per encoded audio stream; 1 per program pipeline | implemented |
 | Audio gate | `services::recording_audio` (`openrecord-audio-gate`): reads every recorded track's tap and trims it to the video's first and last frame | 1 per recording with audio | implemented |
 | Muxer / recorder | `services::mux_loop` driving a muxing adapter, or `services::multitrack_mux` when the recording has audio tracks; also syncs checkpoints and writes the recovery journal when the sink has no sync handle | 1 per recording output | implemented |
 | Durability | `services::mux_loop` (`openrecord-durability`): syncs the recording through its second handle, then journals the checkpoint it synced (ADR-0051) | 1 per recording output whose sink has a sync handle and whose policy syncs | implemented; the desktop's recording files have one |
-| Network destination | streaming adapter | 1 per destination | planned |
+| Network destination | `services::streaming` (`openrecord-stream-<destination>`), driving a streaming adapter | 1 per destination | implemented |
 | Audio device thread | `openrecord-audio-devices` (WASAPI: `openrecord-wasapi-loopback` / `-capture`, MMCSS "Pro Audio"), owning the stream's COM objects | 1 per open stream | implemented on Windows; CoreAudio and PipeWire planned |
 | Audio device notifications | `openrecord-audio-devices` (`openrecord-audio-notify`, owns the registered `IMMNotificationClient`) | 1 per subscription | implemented on Windows |
 | Audio mixer | `openrecord-audio` (`openrecord-audio-mixer`, MMCSS "Pro Audio"), one 480-frame block per 10 ms deadline | 1 per engine | implemented |
@@ -50,7 +50,7 @@ latency figures; proposed),
 | Audio tap pump | `openrecord-audio` (`openrecord-audio-taps`): tap rings → `CapturedAudioFrame` channels | 1 per engine | implemented |
 | Background I/O | storage and recovery adapters | small pool | planned |
 | Delay store writer | packet store adapter for Instant Delay and the replay buffer ([ADR-0089](../adr/0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md), [specification](instant-delay.md)): appends encoded packets handed over by the fan-out without blocking it (`openrecord-store-writer`) | 1, only while a stream is delayed ([ADR-0258](../adr/0258-instant-delay-wired-into-go-live.md)) | implemented |
-| Delay scheduler | Instant Delay service (`openrecord-delay-scheduler`): pumps one cursor feed per delayed destination every 5 ms on the capture's media clock, so each releases at its effective delay ([ADR-0258](../adr/0258-instant-delay-wired-into-go-live.md)); the leak guard is not in front of the lanes yet | 1 for all cursors, only while a stream is delayed | implemented |
+| Delay scheduler | Instant Delay service (`openrecord-delay-scheduler`): pumps one cursor feed per delayed destination every 5 ms on the capture's media clock, so each releases at its effective delay ([ADR-0258](../adr/0258-instant-delay-wired-into-go-live.md)); the leak guard in front of each lane checks every packet against the media clock it reads itself ([ADR-0282](../adr/0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md)) | 1 for all cursors, only while a stream is delayed | implemented |
 
 ## Channels between stages
 
@@ -62,7 +62,7 @@ latency figures; proposed),
 | Canvas → encoder | bounded | 4 | new frames: the canvas **blocks**, waking on cancellation; repeats: `try_send`, skipped and counted | implemented |
 | Capture → orchestration (events) | bounded per session | 8 | event discarded (best effort) | implemented |
 | Encoder → fan-out | bounded | set by the caller (16 in the audio hub) | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
-| Fan-out → destination | bounded per destination | per destination | video: drop until the next keyframe for that destination only (planned); audio (`Delivery::Lossy`): the packet is dropped for that subscriber only and counted | audio implemented, video planned |
+| Fan-out → destination | bounded per destination | per destination | video: dropped until the next keyframe, for that destination only; audio (`Delivery::Lossy`): the packet is dropped for that subscriber only and counted | implemented |
 | Fan-out → recorder | bounded per subscriber | `AudioRecordingPlan::packet_queue_capacity` (64) for audio | audio (`Delivery::Reliable`): the fan-out **blocks** until there is room; if the recorder goes away the send fails and the subscriber is removed. Failing the recording after a timeout is still planned | implemented for audio |
 | Video encode thread → audio gate (timeline) | three atomics (origin, progress, end) and a one-slot wake channel | 1 wake-up | `try_send`: a pending wake-up already covers the news; the video thread never waits | implemented |
 | Tap pump → audio gate | the tap's channel (row above) | `TapConfig::queue_blocks` | as the tap pump row | implemented |

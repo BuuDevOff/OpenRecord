@@ -109,9 +109,10 @@ Read in the code on `main` at `26141b7`, 2026-12-21.
 | Transport bar | `crates/ui/src/views/production/transport.rs` | the quick control |
 | Settings: Recovery page ("Replay buffer, disk reserve and recovery journal") | `crates/ui/src/views/settings` | storage settings next to the replay buffer |
 
-Planned only, not built: the replay buffer (8.3, ADR-0061 §6), global
-hotkeys on any OS, per-destination audio mixes in the stream (9.4b),
-Record and Go Live on one encoder (9.6c), SRT and WHIP (9.2c).
+Not built on that day, and in the app since: the replay buffer (8.3,
+ADR-0121), global hotkeys on Windows (ADR-0248), per-destination audio
+mixes in the stream (9.4b, ADR-0152), Record and Go Live on one encoder
+(9.6c, ADR-0090), SRT and WHIP (9.2c, ADR-0312).
 
 ## 3. Architecture
 
@@ -1224,6 +1225,10 @@ to 17.7c), slow motion and time-stretch (17.7d), live audio exceptions
 (17.9b), hybrid storage (17.3d), Linux and macOS I/O (17.3c), global
 shortcuts (17.10d), and the long-session and cross-platform validation
 (17.11b, 17.11c).
+
+Of the later list, the app has all but the Linux and macOS I/O (17.3c) and
+what is left of the validation (17.11b, 17.11c): see
+[the user guide](../guide/instant-delay.md), ADR-0301 and ADR-0302.
 
 Long sessions (17.11b, as built): `crates/storage/tests/delay_long_session.rs`
 runs 2, 8 and 24 hours at a 20-minute delay through the real store, a
