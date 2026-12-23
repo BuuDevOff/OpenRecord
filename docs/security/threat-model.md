@@ -164,8 +164,9 @@ in a process of its own that exists only while a view shows the source
 ### 5.6 Chat
 
 Opening the chat drawer joins the chat of each enabled Twitch destination
-(ADR-0214, ADR-0255), read anonymously over TLS
-(`irc.chat.twitch.tv:6697`), and of the YouTube and Kick ones whose
+(ADR-0214, ADR-0255) over TLS (`irc.chat.twitch.tv:6697`), with the
+account connected to it, whose token is sent as the chat is joined, or
+anonymously without one; and of the YouTube and Kick ones whose
 account is connected, over HTTPS (`crates/updates/src/chat_api/`,
 ADR-0305). Nothing is joined at launch. A message is sent only on the
 user's press of Send, to the channels chosen, with the account connected

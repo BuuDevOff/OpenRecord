@@ -108,8 +108,8 @@ Limits in this build:
 
 **Chat** in the transport bar, or Ctrl+Shift+C, opens the chat drawer,
 titled **Chat Global**. When you open it, Open Record joins the chats of
-your enabled Twitch destinations, read anonymously and listed as **Read
-only**. To write there, connect the destination's account in Settings >
+your enabled Twitch destinations: with the account connected to the
+destination, or, without one, anonymously and listed as **Read only**. To write there, connect the destination's account in Settings >
 Accounts, with a sign-in set up for the chat
 ([OAuth](../../accounts/oauth.md)), and open the chat again; then choose
 under **Send to:** which channels a message goes to. A YouTube chat is

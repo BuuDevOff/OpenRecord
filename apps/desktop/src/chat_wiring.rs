@@ -5,8 +5,9 @@
 //! reads the chat.
 //!
 //! Nothing here contacts a chat server: the panel joins the chats only
-//! when the user opens it. Twitch is read anonymously, and written to once
-//! an account is linked to the channel in Settings > Accounts. YouTube and
+//! when the user opens it. Twitch is joined with the account linked to the
+//! channel in Settings > Accounts, whose token is sent then, and can be
+//! written to; without one it is read anonymously. YouTube and
 //! Kick need such an account for anything, so their adapters are there
 //! only when their sign-in is set up.
 //!

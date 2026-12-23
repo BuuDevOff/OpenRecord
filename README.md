@@ -146,8 +146,8 @@ tried" means nobody has done it by hand in the app's window yet.
   guard, kept on disk, in memory or both meanwhile. A slate, your own clips
   or chosen replays can fill the wait. Tests only.
 - **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
-  enabled Twitch destinations, anonymously, with emote pictures and avatars
-  once you turn them on. With a connected account it also writes to Twitch,
+  enabled Twitch destinations, anonymously unless an account is connected,
+  with emote pictures and avatars once you turn them on. With a connected account it also writes to Twitch,
   reads and writes YouTube's, and writes to Kick's, which a desktop app
   cannot read. Chat and alert widgets are drawn on the canvases, so
   recordings, streams and the virtual camera show them. Tested against a
