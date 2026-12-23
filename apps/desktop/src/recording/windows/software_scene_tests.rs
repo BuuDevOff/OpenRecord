@@ -422,13 +422,13 @@ fn each_canvas_composes_a_scene_a_colour_and_a_stinger_of_its_own() {
 
     studio.set_canvas_transition(mobile, Transition::stinger(200, 100).unwrap());
     studio.set_preview(mobile, grey).unwrap();
-    test_clock.set_ms(1_000);
+    // At 0 ms still: a frame reads the clock, then the Program.
     studio.transition(mobile).unwrap();
     wait_for(1, [255, 0, 255], "the stinger over the white corner");
     wait_for(0, pc_grey, "the PC canvas has no stinger");
-    test_clock.set_ms(1_150);
+    test_clock.set_ms(150);
     wait_for(1, [255, 128, 255], "the stinger over the grey scene");
-    test_clock.set_ms(1_400);
+    test_clock.set_ms(400);
     wait_for(1, [128, 128, 128], "the grey scene alone");
     for (_, opened) in &mut running {
         opened.session.stop().unwrap();

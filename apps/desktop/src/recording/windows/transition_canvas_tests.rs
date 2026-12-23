@@ -159,6 +159,8 @@ fn assert_mixed(studio_transition: Transition, kind: TransitionKind) {
     frame_at(&opened.frames, Timestamp::new(0, 1_000));
 
     test_clock.set_ms(100);
+    // A frame that read the clock before would start the transition at 0.
+    frame_at(&opened.frames, Timestamp::new(100, 1_000));
     studio.pick_scene(CanvasTarget::Both, second).unwrap();
     // The fade starts on the first frame drawn after the pick, at 100 ms.
     let deadline = Instant::now() + Duration::from_secs(10);
