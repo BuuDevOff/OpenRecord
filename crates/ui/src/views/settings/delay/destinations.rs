@@ -128,6 +128,16 @@ impl PlanRow {
         self.problem = None;
     }
 
+    /// The channels, as last read.
+    pub(super) fn channel_names(&self) -> Vec<(DestinationId, String)> {
+        self.shown.as_ref().map_or_else(Vec::new, |(_, channels)| {
+            channels
+                .iter()
+                .map(|channel| (channel.id, channel.name.clone()))
+                .collect()
+        })
+    }
+
     /// The longest delay a channel could play with `target` as the one
     /// delay, by the plan shown.
     pub(super) fn longest(&self, target: StreamDelay) -> StreamDelay {

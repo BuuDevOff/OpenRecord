@@ -1008,8 +1008,10 @@ and within a segment an A/V offset of at most one audio tick.
 
 Code: `crates/application/src/services/delay_live_audio` and the port
 `crates/application/src/ports/live_audio.rs` (ADR-0243, proposed).
-Nothing is wired: the audio engine makes neither mix, no adapter
-implements the port, and no lane is fed by a cursor in the app.
+Wired since ADR-0302: the engine's plan is split for each channel that
+keeps sources live, a delayed channel publishes the delayed part, and
+`KeptLane` mixes the live part in between the output timeline and the
+streaming lane, over delayed content only.
 
 - **Plan.** Inputs, or buses (every input reaching them), for every
   delayed destination or some; refused in Competitive and without an

@@ -7,12 +7,11 @@ Instant Delay holds your stream back by a delay you choose, from 0 to
 20 minutes. It is meant for competitive games (stream sniping, leaked
 positions or voice) and live productions.
 
-> **What the app does today.** The delay you set before going live
-> applies from the next Go Live, to every channel or to each its own, with
-> a leak guard in front of every channel. While the stream runs you can
-> turn it on, raise it, lower it, return to live, and choose how the
-> stream ends. Emergency protection and sources kept live are not
-> connected yet. Each section below says which is which. The roadmap is
+> **What the app does today.** A delay set before going live applies from
+> the first frame, to every channel or to each its own, and the quick
+> control raises it, lowers it or returns to live while the stream runs,
+> on the same connections. A leak guard stands in front of every delayed
+> channel. What is still missing is listed at the end. The roadmap is
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
@@ -32,6 +31,13 @@ the quick control changes the delay. The page keeps:
   lowering of at least 10 seconds that halves the delay or takes 5
   minutes or more away, for example 120 s to 60 s, or 10:00 to 05:00. A
   lowering of less than 10 s never asks.
+- **How a lower delay is reached**: at once, by skipping ahead, or little
+  by little; and whether what a skip jumps over is saved as a clip in the
+  recordings folder. The quick control has the same two switches.
+- **When the delayed stream cannot be used** (a lost or damaged part, a
+  full disk, a new encoder session): fill with what viewers saw already or
+  a pause picture until it can go on, or stop the channel until the stream
+  ends. It never goes live by itself.
 - **Your presets**: up to 16, each a name of 1 to 32 characters (one
   line, unique ignoring case) and a delay within the same limits. **Set
   shortcut** records keys that apply that preset in the Production tab;
@@ -74,6 +80,12 @@ the quick control changes the delay. The page keeps:
     the stream plays at its own speed.
   - **Jump over what you marked** skips marked moments first when a delay
     goes down little by little.
+- **Sources kept live**, in the Balanced and Cinematic profiles: a switch
+  for each input and each bus, and one for each channel that hears them. Turning one on
+  asks first, with the name of everything viewers would hear at once,
+  microphones first. If the audio routing changes afterwards so that the
+  same choice would let something else through, everything is delayed until
+  you answer again. The choice is read when the stream's sound starts.
 - **Delay file folder**: while a delay runs, the stream waits in a file
   in this folder. The default is Open Record's cache folder; **Choose
   folder** picks another one (for example on a larger drive) and **Use
@@ -99,9 +111,21 @@ delay to jump over, and **Never replay** for moments that must not come
 back in a replay.
 
 Before you go live, choosing a preset there sets the delay for the next
-Go Live, after a check that the delay file folder has room for it. The
+Go Live, after a check that the delay file folder has room for it. While
+the stream runs it changes the stream, as the next section says. The
 shortcuts of [Hotkeys](user/hotkeys.md#the-production-tab) do the same
 from the keyboard.
+
+**Emergency protection** holds everything back from the moment you press
+it, whatever the delay: nothing captured later leaves, however old it gets,
+until you choose a delay or return to live. The stream and its connections
+go on; viewers see what they saw already again, or a pause picture. A
+channel that streams live is held back too. When you then choose a delay,
+the stream resumes at what is that old and skips the rest, so what happened
+just before is shown only if it is older than the delay you choose. The
+button says **Emergency: held back** meanwhile. When each channel has its
+own delay, the one you choose here ends the hold too: a channel set to more
+keeps its own.
 
 ## Changing the delay while live
 
@@ -155,12 +179,23 @@ The connections, the encoder and the stream go on through every change.
   before any channel connects, when it has not.
 - **Everything in the stream is held back together.** The video and the
   streamed audio are stored and sent the same delay later, to every
-  channel. Each channel connects at once. Until the delay has built up,
-  plus up to one keyframe interval, it shows what you chose to show, or
-  the grey picture with the pause sign, or nothing when that picture could
-  not be made. The control reads **Protected** only once every channel
-  is sending delayed content, and **Partly protected** while a channel you
-  keep at 0 streams live beside them; the menu says how many do.
+  channel, except the sources you keep live. Each channel connects at once.
+  Until the delay has built up, plus up to one keyframe interval, it shows
+  what you chose to show, or the grey picture with the pause sign, or
+  nothing when that picture could not be made. The control reads
+  **Protected** only once every channel is sending delayed content, and
+  **Partly protected** while a channel you keep at 0 streams live beside
+  them; the menu says how many do.
+- **A source kept live** is mixed into the delayed sound as it is
+  captured, 50 ms behind at most plus the encoder's own time, and only over
+  the delayed stream: while something else fills in, or a lower delay is
+  reached by playing faster, it is not heard. A compressor on a bus works
+  on the delayed and the live part apart, so the sum may differ slightly
+  from your mix. A channel that takes on a delay
+  while it streams, and one streamed in Opus over WHIP, delays every
+  source. It costs one audio decode and one encode per channel: about 0.7 %
+  to 1.1 % of one CPU core in a benchmark on one desktop machine
+  (ADR-0243), not measured elsewhere.
 - **The leak guard.** Every packet is checked just before it goes to a
   channel, against the clock the capture is stamped on and separately
   from the part that schedules packets, so a scheduling mistake cannot
@@ -169,10 +204,10 @@ The connections, the encoder and the stream go on through every change.
   the delay, a stored block is damaged or the content stops arriving,
   viewers see again what they have already seen, then what you chose to
   show or the grey picture, until the content is good again; when nothing
-  can play, the channel is suspended until the stream stops. The control
-  says **Degraded** or that it is suspended, and there is no step back to
-  live.
-- **Emergency protection** is refused, with the reason in words.
+  can play, the channel is suspended until the stream stops. If you chose
+  to stop the channel instead, it gets nothing more at the first such
+  fault. The control says **Degraded** or that it is suspended, and there
+  is no step back to live.
 - **The temporary file stays private.** The delayed content is kept in a
   file in the delay file folder, never in the recordings folder. It is
   made when the stream starts, sized for the stream's own bitrate, and
@@ -190,6 +225,8 @@ local server.
 - **What was already sent.** Anything sent before you turned the
   protection on is already public. Turning the delay on during a match
   does not hide what viewers saw a minute earlier.
+- **Sources you keep live.** Viewers hear them as they happen: a voice
+  that names a position gives it away.
 - **A delay you lower.** Lowering the delay or
   returning to live makes viewers see content sooner. The skipped part
   is not shown, but everything after it reaches viewers with the new,
@@ -206,20 +243,8 @@ local server.
   voice in a call with other players, and a plugin that sends data on
   its own are not delayed.
 
-## Built, not in the app yet
+## Not in the app
 
-These rules are what the built code does in its tests; none of them
-acts on a stream in this build.
-
-- **Sources kept live.** A microphone, music or alerts kept live while
-  the rest is delayed, chosen as inputs or as a bus, after a privacy
-  warning that lists every input heard without the delay, microphones
-  first; never in the Competitive profile; only what the destination
-  already carries. The delayed sound stays exactly in time with the
-  delayed picture; the live sources are as recent as the output allows.
-  It costs one audio decode and one encode per destination: about 0.7 %
-  to 1.1 % of one CPU core in a benchmark on one desktop machine
-  (ADR-0243), not measured elsewhere.
 - A low free-space warning on screen while the delay runs.
 
 ## Where this is checked
@@ -231,5 +256,5 @@ delay wired into Go Live (ADR-0258, `apps/desktop/src/instant_delay.rs`),
 the controller (ADR-0230), its changes while live and the ways a stream
 ends (ADR-0300), the leak guard, fallback and slate (ADR-0224),
 the ring file (ADR-0223), its folder (ADR-0242), the quick control and
-its shortcuts (ADR-0236) and sources kept live (ADR-0243). The decision
-records list what each test covers and what is not verified.
+its shortcuts (ADR-0236) and sources kept live (ADR-0243, ADR-0302). The
+decision records list what each test covers and what is not verified.

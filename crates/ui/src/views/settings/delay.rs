@@ -5,7 +5,8 @@
 //! drop in protection asks first; and the folder of the ring file, with
 //! the free space on its drive (17.3e, ADR-0242); and the delay of each
 //! channel with Competitive Protection (17.8, ADR-0282); and how the
-//! delayed content is kept, within what limits (ADR-0302).
+//! delayed content is kept, within what limits, and the sources kept live
+//! past the delay (17.9b, ADR-0243, ADR-0302).
 //!
 //! The settings come from the preferences port and are saved through it,
 //! on the background executor. The delay is a draft until Save: typing,
@@ -27,6 +28,7 @@ mod destinations;
 mod draft;
 mod effects;
 mod folder;
+mod kept_live;
 mod preset_keys;
 mod presets;
 mod slider;
@@ -136,6 +138,12 @@ pub(crate) struct DelaySettingsSaved(u64);
 
 impl Global for DelaySettingsSaved {}
 
+/// Tell the quick control that this page saved something it shows.
+fn note_saved(cx: &mut App) {
+    let saves = cx.default_global::<DelaySettingsSaved>().0;
+    cx.set_global(DelaySettingsSaved(saves.wrapping_add(1)));
+}
+
 /// The fields of the page and their subscriptions, which live and die
 /// with them.
 #[derive(Debug)]
@@ -203,6 +211,8 @@ pub(super) struct DelayPage {
     policy: storage::PolicyRow,
     /// What plays beside the delayed content (ADR-0301).
     effects: effects::EffectsRow,
+    /// The sources kept live past the delay (ADR-0243).
+    live: kept_live::LiveRow,
 }
 
 impl DelayPage {
@@ -228,6 +238,8 @@ impl DelayPage {
         self.renaming = None;
         self.keys = None;
         self.plan.leave();
+        self.policy.leave();
+        self.live.leave();
     }
 }
 
@@ -564,8 +576,7 @@ impl SettingsView {
                         if let Some(saved) = &view.delay.saved {
                             set_preset_shortcuts(cx, &saved.presets);
                         }
-                        let saves = cx.default_global::<DelaySettingsSaved>().0;
-                        cx.set_global(DelaySettingsSaved(saves.wrapping_add(1)));
+                        note_saved(cx);
                     }
                     Err(Unmade::LargeDrop(saved, target)) => {
                         view.delay.saved = Some(saved);
@@ -613,6 +624,8 @@ impl SettingsView {
             .child(self.delay_drop_section(palette, cx))
             .child(self.delay_storage_section(palette, cx))
             .child(self.delay_effects_section(palette, cx))
+            .children(self.delay_live_section(palette, cx))
+            .children(self.delay_failure_section(palette, cx))
             .child(self.delay_folder_section(palette, cx))
             .into_any_element()
     }
@@ -989,27 +1002,29 @@ impl SettingsView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.set_delay_setting(move |saved| saved.confirm_large_drop = !on, cx);
             }));
-        panel.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(spacing::L))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(text(Key::DelayDropAsk, language)),
-                        )
-                        .child(note(text(Key::DelayDropAskHelp, language), palette)),
-                )
-                .child(switch),
-        )
+        panel
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::L))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(text(Key::DelayDropAsk, language)),
+                            )
+                            .child(note(text(Key::DelayDropAskHelp, language), palette)),
+                    )
+                    .child(switch),
+            )
+            .children(self.delay_lowering_rows(palette, cx))
     }
 }

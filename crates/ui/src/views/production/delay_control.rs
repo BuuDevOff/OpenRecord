@@ -369,6 +369,19 @@ fn streaming_live(
         .count()
 }
 
+/// `shown` while emergency protection holds everything back: that comes
+/// before the state it leaves the output in.
+fn held_back(shown: Shown, language: Language) -> Shown {
+    let words = text(Key::DelayQuickHeldBack, language).to_owned();
+    Shown {
+        sentence: shown.sentence.replacen(&shown.words, &words, 1),
+        words,
+        glyph: IconName::Stop,
+        tone: StatusTone::Warning,
+        ..shown
+    }
+}
+
 /// What the menu says of the stream's destinations (ADR-0282): how many
 /// stream live beside the delayed ones, how many public ones play below the
 /// Competitive Protection minimum, and how many were suspended rather than
@@ -497,6 +510,8 @@ pub(super) struct QuickDelay {
     /// The commands to send after it, in the order they were asked.
     waiting: VecDeque<Sent>,
     readout: DelayReadout,
+    /// Emergency protection holds everything back.
+    holding: bool,
     /// What each destination of the running stream plays.
     destinations: Vec<DestinationDelayReadout>,
     /// How many of them stream live beside delayed ones.
@@ -549,6 +564,7 @@ impl QuickDelay {
             readout: service
                 .as_ref()
                 .map_or(DelayReadout::OFF, |service| service.readout()),
+            holding: service.as_ref().is_some_and(|service| service.holds_back()),
             destinations: service
                 .as_ref()
                 .map_or_else(Vec::new, |service| service.destinations()),
@@ -588,7 +604,12 @@ impl QuickDelay {
 
     /// What the control shows now.
     pub(super) fn shown(&self, language: Language) -> Shown {
-        shown(&self.readout, self.live, self.settings.unit, language)
+        let shown = shown(&self.readout, self.live, self.settings.unit, language);
+        if self.holding {
+            held_back(shown, language)
+        } else {
+            shown
+        }
     }
 
     /// Whether the menu is open.
@@ -645,6 +666,9 @@ impl QuickDelay {
                 control.remember(settings.target);
                 control.names = names;
                 control.settings = settings;
+                if let Some(service) = &control.service {
+                    control.lowering = service.lowering();
+                }
                 cx.notify();
             });
         })
@@ -662,12 +686,15 @@ impl QuickDelay {
             streaming_live(&destinations, services.stream_status.as_ref())
         });
         let marks = service.open_marks();
+        let holding = service.holds_back();
         if readout != self.readout
             || destinations != self.destinations
             || live != self.live
             || marks != self.marks
+            || holding != self.holding
         {
             self.marks = marks;
+            self.holding = holding;
             self.remember(readout.target);
             self.readout = readout;
             self.destinations = destinations;

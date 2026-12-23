@@ -273,6 +273,7 @@ struct FakeDelay {
     readout: Mutex<DelayReadout>,
     sent: Mutex<Vec<(DelayCommand, bool)>>,
     confirm: bool,
+    holding: Mutex<bool>,
 }
 
 impl FakeDelay {
@@ -281,6 +282,7 @@ impl FakeDelay {
             readout: Mutex::new(readout),
             sent: Mutex::new(Vec::new()),
             confirm,
+            holding: Mutex::new(false),
         })
     }
 
@@ -309,7 +311,12 @@ impl InstantDelayControl for FakeDelay {
             .expect("the lock")
             .push((command, confirmed));
         readout.target = to;
+        *self.holding.lock().expect("the lock") = command == DelayCommand::EmergencyProtection;
         Ok(())
+    }
+
+    fn holds_back(&self) -> bool {
+        *self.holding.lock().expect("the lock")
     }
 }
 
@@ -891,4 +898,35 @@ fn the_shortcut_of_a_preset_applies_its_delay_until_it_is_taken_away() {
     let before = delay.sent().len();
     cx.simulate_keystrokes("ctrl-alt-1");
     assert_eq!(delay.sent().len(), before);
+}
+
+#[test]
+fn emergency_protection_says_that_everything_is_held_back_until_the_next_delay() {
+    use crate::views::production::actions::DELAY_EMERGENCY;
+
+    let delay = FakeDelay::new(
+        readout(OutputState::Delayed, ProtectionState::Active),
+        false,
+    );
+    let Opened { mut cx, view } = open(Some(&delay), 1440.0);
+    let words = |cx: &mut VisualTestContext| {
+        control(&view, cx).read_with(cx, |control, _| {
+            let shown = control.shown(Language::English);
+            assert!(shown.sentence.contains(&shown.words), "{}", shown.sentence);
+            shown.words
+        })
+    };
+    let before = words(&mut cx);
+    cx.simulate_keystrokes(keys(DELAY_EMERGENCY));
+    frames(&mut cx, 2);
+    assert_eq!(delay.sent(), [(DelayCommand::EmergencyProtection, false)]);
+    assert_eq!(words(&mut cx), "Emergency: held back");
+    let quick = control(&view, &mut cx);
+    cx.update(|window, cx| {
+        quick.update(cx, |control, cx| {
+            control.send(DelayCommand::Target(seconds(90)), false, window, cx);
+        });
+    });
+    frames(&mut cx, 2);
+    assert_eq!(words(&mut cx), before);
 }

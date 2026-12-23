@@ -3,18 +3,22 @@
 
 use std::sync::Arc;
 
-use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
+use gpui::{
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    WeakEntity, Window,
+};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
 use openrecord_application::ports::packet_store::StorageEstimate;
 use openrecord_application::ports::preferences::{
-    DelayPolicyPreferences, DelayPreferences, DelayProfile, DelayStorageMode, PreferencesStore,
+    DelayFailure, DelayPolicyPreferences, DelayPreferences, DelayProfile, DelayStorageMode,
+    PreferencesStore,
 };
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
-use super::{estimate_lines, Limit, PROFILE, STORAGE};
+use super::{estimate_lines, Limit, FAILURE, LOWERING, PROFILE, STORAGE};
 use crate::locale::{Language, Locale};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -215,4 +219,35 @@ fn the_profile_the_storage_and_the_limits_are_saved_as_they_are_chosen() {
     let policy = saved().unwrap();
     assert_eq!(policy.storage, DelayStorageMode::Hybrid);
     assert_eq!(policy.effective_storage(), DelayStorageMode::Disk);
+}
+
+#[test]
+fn how_a_delay_goes_down_and_what_a_fault_does_are_saved_as_they_are_chosen() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    let saved = || preferences.delay_policy().unwrap().unwrap_or_default();
+    press(&view, &mut cx, FAILURE, "right");
+    assert_eq!(saved().failure, DelayFailure::Stop);
+    let switch = |view: &Entity<SettingsView>, cx: &mut VisualTestContext, id| {
+        let focus = view
+            .read_with(cx, |view, _| view.focus.existing(LOWERING, id))
+            .expect("the switch is drawn");
+        cx.update(|window, cx| window.focus(&focus, cx));
+        frame(cx);
+        let keystroke = Keystroke::parse("space").unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        frame(cx);
+    };
+    switch(&view, &mut cx, 0);
+    assert!(saved().gradual && !saved().save_skipped);
+    switch(&view, &mut cx, 1);
+    assert!(saved().gradual && saved().save_skipped);
+    switch(&view, &mut cx, 0);
+    assert!(!saved().gradual);
+    assert_eq!(saved().failure, DelayFailure::Stop, "the others are kept");
 }

@@ -487,7 +487,9 @@ keys! {
     ServiceEffectPresetsCannotBeExportedOr = "service.effect_presets_cannot_be_exported_or",
     ServiceChoosingARecordingsFolderIsNot = "service.choosing_a_recordings_folder_is_not",
     ServiceSettingsAreNotSavedInThis = "service.settings_are_not_saved_in_this",
-    ServiceEmergencyProtectionIsNotAvailableIn = "service.emergency_protection_is_not_available_in",
+    ServiceNoStreamRunsSetADelay = "service.no_stream_runs_set_a_delay",
+    ServiceTheDelayNeedsMoreThanItsLimitOnDisk = "service.the_delay_needs_more_than_its_limit_on_disk",
+    ServiceTheDelayNeedsMoreThanItsLimitOfMemory = "service.the_delay_needs_more_than_its_limit_of_memory",
     ServiceDisplayCaptureIsNotAvailableOn = "service.display_capture_is_not_available_on",
     ServiceRecordingIsNotAvailableOnThis = "service.recording_is_not_available_on_this",
     ServiceThisBuildRecordsThePcCanvas = "service.this_build_records_the_pc_canvas",
@@ -3841,6 +3843,52 @@ keys! {
     DelayMarkBrb = "production.delay.marks.brb",
     /// Never replayed.
     DelayMarkNeverReplay = "production.delay.marks.never",
+    /// The sources kept live past the delay (ADR-0243).
+    DelayLiveSection = "settings.delay.live.section",
+    /// What keeping a source live does.
+    DelayLiveHelp = "settings.delay.live.help",
+    /// The Competitive profile keeps every source delayed.
+    DelayLiveCompetitive = "settings.delay.live.competitive",
+    /// An input that records a microphone; `{name}` is the input.
+    DelayLiveMicrophone = "settings.delay.live.microphone",
+    /// A bus, whose inputs all stay live; `{name}` is the bus.
+    DelayLiveBus = "settings.delay.live.bus",
+    /// The accessible name of a source's switch; `{name}`.
+    DelayLiveKeep = "settings.delay.live.keep",
+    /// The list of the channels that hear them.
+    DelayLiveChannels = "settings.delay.live.channels",
+    /// The accessible name of a channel's switch; `{name}`.
+    DelayLiveChannel = "settings.delay.live.channel",
+    /// The privacy question; `{inputs}` lists every input heard at once.
+    DelayLiveQuestion = "settings.delay.live.question",
+    /// The safe answer.
+    DelayLiveKeepDelayed = "settings.delay.live.keep_delayed",
+    /// The other answer.
+    DelayLiveKeepLive = "settings.delay.live.keep_live",
+    /// The answer no longer covers the choice.
+    DelayLiveOutdated = "settings.delay.live.outdated",
+    /// Asks the question again.
+    DelayLiveAskAgain = "settings.delay.live.ask_again",
+    /// The choice could not be read; `{reason}` is the port's.
+    DelayLiveNotRead = "settings.delay.live.not_read",
+    /// The choice could not be saved; `{reason}` is the port's.
+    DelayLiveNotSaved = "settings.delay.live.not_saved",
+    /// Reach a lower delay by dropping the end of each group of frames.
+    DelayLowerGradual = "settings.delay.lower.gradual",
+    /// Save what a skip to a lower delay jumps over.
+    DelayLowerSave = "settings.delay.lower.save",
+    /// What a channel does when its delayed content cannot be used.
+    DelayFailureSection = "settings.delay.failure.section",
+    /// The title of that choice.
+    DelayFailureTitle = "settings.delay.failure.title",
+    /// Fill, then go on.
+    DelayFailureFill = "settings.delay.failure.fill",
+    /// Stop the channel.
+    DelayFailureStop = "settings.delay.failure.stop",
+    /// What filling does.
+    DelayFailureFillHelp = "settings.delay.failure.fill_help",
+    /// What stopping does.
+    DelayFailureStopHelp = "settings.delay.failure.stop_help",
     /// The section of the delay of each channel (ADR-0282).
     DelayPlanSection = "settings.delay.plan.section",
     /// What Competitive Protection does.
@@ -3979,6 +4027,8 @@ keys! {
     /// Channels at 0 beside delayed ones, in the quick control's menu;
     /// `{count}`.
     DelayQuickLiveChannels = "production.delay.live_channels",
+    /// Emergency protection holds everything back.
+    DelayQuickHeldBack = "production.delay.held_back",
     /// Public channels below the minimum, in the quick control's menu;
     /// `{count}` (ADR-0282).
     DelayQuickBelowMinimum = "production.delay.below_minimum",

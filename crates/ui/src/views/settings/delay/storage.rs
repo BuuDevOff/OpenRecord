@@ -1,7 +1,8 @@
 //! How the delayed content is kept, on the Instant Delay page (`TASK.md`
 //! 17.10b; ADR-0302): the profile, where the content waits, how much
 //! memory and disk it may take, and what the delay shown above would take
-//! at the most.
+//! at the most; how a lower delay is reached; and what a channel does when
+//! its delayed content cannot be used.
 //!
 //! The policy is read and saved through the preferences port on the
 //! background executor, each choice at once and each limit with Enter; a
@@ -17,14 +18,15 @@ use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, SharedString,
 use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::packet_store::StorageEstimate;
 use openrecord_application::ports::preferences::{
-    DelayPolicyPreferences, DelayProfile, DelayStorageMode, PreferencesStore, MAX_DELAY_DISK_GIB,
-    MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
+    DelayFailure, DelayPolicyPreferences, DelayProfile, DelayStorageMode, PreferencesStore,
+    MAX_DELAY_DISK_GIB, MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
 };
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
 use super::super::page::{error_note, note};
 use super::super::SettingsView;
 use super::draft::shown;
+use super::note_saved;
 use crate::components::{
     field, glass_panel, section_header, segmented, FieldMessage, FieldState, OnChange, TextInput,
     TextInputEvent,
@@ -40,6 +42,12 @@ const FIELD_BYTES: usize = 16;
 pub(super) const PROFILE: &str = "delay-profile";
 /// The focus handle of the storage choice.
 pub(super) const STORAGE: &str = "delay-storage";
+
+/// The focus handle of the choice of what a fault does.
+pub(super) const FAILURE: &str = "delay-failure";
+/// The focus handles of the switches for a lower delay: gradual, then
+/// saving what a skip jumps over.
+pub(super) const LOWERING: &str = "delay-lowering";
 
 /// The profiles the page offers, the least work first.
 const OFFERED: [(DelayProfile, Key); 3] = [
@@ -137,6 +145,13 @@ pub(super) struct PolicyRow {
 }
 
 impl PolicyRow {
+    /// The page is left: the quick control may save how a delay goes down
+    /// before it comes back, so the policy is read again then.
+    pub(super) fn leave(&mut self) {
+        self.shown = None;
+        self.problem = None;
+    }
+
     fn needs_read(&self) -> bool {
         self.shown.is_none() && !self.busy && self.problem.is_none()
     }
@@ -145,6 +160,11 @@ impl PolicyRow {
     pub(super) fn profile(&self) -> DelayProfile {
         self.shown
             .map_or(DelayProfile::Competitive, |policy| policy.profile)
+    }
+
+    /// Whether the profile shown keeps every source delayed.
+    pub(super) fn keeps_all_delayed(&self) -> bool {
+        !self.profile().allows_live_sources()
     }
 
     fn field(&self, limit: Limit) -> Option<&LimitField> {
@@ -349,6 +369,97 @@ impl SettingsView {
             .child(limits)
             .children(self.delay_estimate(language, palette, cx))
             .children(problem)
+    }
+
+    /// What a channel does when its delayed content cannot be used.
+    pub(super) fn delay_failure_section(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let policy = self.delay.policy.shown?;
+        let language = locale::language(cx);
+        let choice = self.delay_policy_choice(
+            FAILURE,
+            Key::DelayFailureTitle,
+            &[Key::DelayFailureFill, Key::DelayFailureStop],
+            usize::from(policy.failure == DelayFailure::Stop),
+            |policy, index| DelayPolicyPreferences {
+                failure: if index == 1 {
+                    DelayFailure::Stop
+                } else {
+                    DelayFailure::Fill
+                },
+                ..policy
+            },
+            palette,
+            cx,
+        );
+        let about = match policy.failure {
+            DelayFailure::Fill => Key::DelayFailureFillHelp,
+            DelayFailure::Stop => Key::DelayFailureStopHelp,
+        };
+        Some(
+            glass_panel(palette)
+                .child(section_header(
+                    text(Key::DelayFailureSection, language),
+                    None,
+                    palette,
+                ))
+                .child(choice)
+                .child(note(text(about, language), palette)),
+        )
+    }
+
+    /// How a lower delay is reached: little by little or at once, and
+    /// whether what a skip jumps over is saved.
+    pub(super) fn delay_lowering_rows(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Vec<Div> {
+        let Some(policy) = self.delay.policy.shown else {
+            return Vec::new();
+        };
+        let language = locale::language(cx);
+        let gradual = text(Key::DelayLowerGradual, language);
+        let save = text(Key::DelayLowerSave, language);
+        vec![
+            self.delay_live_row(
+                (LOWERING, 0),
+                gradual,
+                gradual.to_owned(),
+                policy.gradual,
+                palette,
+                cx,
+                |view, cx| {
+                    view.edit_delay_policy(
+                        |policy| DelayPolicyPreferences {
+                            gradual: !policy.gradual,
+                            ..policy
+                        },
+                        cx,
+                    );
+                },
+            ),
+            self.delay_live_row(
+                (LOWERING, 1),
+                save,
+                save.to_owned(),
+                policy.save_skipped,
+                palette,
+                cx,
+                |view, cx| {
+                    view.edit_delay_policy(
+                        |policy| DelayPolicyPreferences {
+                            save_skipped: !policy.save_skipped,
+                            ..policy
+                        },
+                        cx,
+                    );
+                },
+            ),
+        ]
     }
 
     /// What the longest delay of the page would take, and a warning when
@@ -624,6 +735,8 @@ impl SettingsView {
                     Ok(next) => {
                         view.delay.policy.problem = None;
                         view.delay.policy.shown = Some(next);
+                        // The quick control shows how a delay goes down.
+                        note_saved(cx);
                     }
                     Err(error) => {
                         view.delay.policy.problem = Some(fill(

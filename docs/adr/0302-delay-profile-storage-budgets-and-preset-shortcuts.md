@@ -3,11 +3,12 @@
 - **Status:** Proposed
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
-- **Related:** `TASK.md` 17.10b, 17.10c; ADR-0089 (Instant Delay),
+- **Related:** `TASK.md` 17.9b, 17.10b to 17.10d; ADR-0089 (Instant Delay),
   ADR-0160 (changeable shortcuts), ADR-0223 (ring file and hybrid
   medium), ADR-0225 (delay settings and presets), ADR-0236 (quick
   control and delay shortcuts), ADR-0242 (ring folder), ADR-0258
-  (Instant Delay in Go Live). Specification:
+  (Instant Delay in Go Live), ADR-0243 (sources kept live), ADR-0300
+  (the delay changed while the stream runs). Specification:
   [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md)
   § 4.2 to § 4.4, § 11 and § 12.
 - **Code:** `crates/application/src/ports/preferences/delay_policy.rs`
@@ -18,7 +19,12 @@
   `RingStorage` in `apps/desktop/src/instant_delay.rs`,
   `crates/ui/src/views/settings/delay/storage.rs` and
   `delay/preset_keys.rs`, `ShortcutTable::with_presets` in
-  `crates/ui/src/views/production/hotkeys/custom.rs`.
+  `crates/ui/src/views/production/hotkeys/custom.rs`; for the sources
+  kept live, `services/audio_plan/live_split.rs`,
+  `services/audio_routing/kept_live.rs`,
+  `services/delay_live_audio/{kept_lane,tap_feed}.rs`,
+  `crates/audio-codecs/src/live_mix.rs`, `apps/desktop/src/kept_live.rs`
+  and `delay/kept_live.rs` of the settings.
 
 ## Context
 
@@ -60,10 +66,9 @@ The page shows it for the longest delay a channel could play, with a
 warning when Go Live would refuse it; the free space is in the folder
 section below.
 
-**Two profiles are offered.** Cinematic (spec § 11) is Balanced with room
-for slow motion and time-stretch, which no build has; offering it would
-offer a choice that does nothing. The port and the file know it, the
-page shows it as Balanced and keeps it until the user chooses.
+**The three profiles of spec § 11 are offered.** Competitive and Balanced
+came with this policy; Cinematic, which is Balanced with content decoded
+and encoded again, is offered since ADR-0301 made it do something.
 
 **A shortcut per preset, kept with the preset.** `UserDelayPreset::keys`
 is a keystroke in GPUI syntax or none, so it follows a rename and goes
@@ -79,9 +84,65 @@ binding never applies another preset after a delete. It works in the
 Production tab, not in the background: "the next preset" may work there
 already.
 
-**Preferences format 25.** `delay_policy`, null until the user changes
+**How a delay goes down, and what a fault does.** The policy also keeps
+whether a lower delay is reached little by little and whether what a skip
+jumps over is saved (the two switches of the quick control, ADR-0300,
+which were forgotten at each start), and what a channel does when its
+delayed content cannot be used: fill with what viewers saw or the pause
+picture until it can go on, the default, or stop until the stream ends.
+Neither ever goes live.
+
+**Emergency protection (17.10d).** A command of its own to every
+controller (`TargetCommand::hold_back`): it fills from the tick that takes
+it and does not resume, however old the held content gets, until the next
+target. The leak guard keeps the delay in force underneath. A channel that
+streams live is taken over first, at the saved delay or 30 s, without
+changing the settings; once a delay runs, what it stores in is enough and
+no disk is waited for. A catch-up at a higher speed (ADR-0301) ends where it plays. With a delay per channel,
+the delay the user sets ends the hold for all of them, and a channel set to
+more keeps its own. The next target resumes at the content that is that
+old, never before where the output held, so the span held back is skipped.
+A stop that would play out what waits stops at once instead. The readout's
+states stay as they are (`ProtectedFallback`), and
+`InstantDelayControl::holds_back` tells the quick control to say so.
+
+**Sources kept live, end to end (ADR-0243).** The Instant Delay page
+lists the inputs and the buses, and the channels that hear them. More kept
+live is asked first, each time, with every input that would be heard at
+once, microphones first; the answer is kept with the inputs it was given
+for, by identifier and name, so a bus that gained an input or a routing
+that was replaced delays everything until the user answers again. When a
+program's sound is planned, the app resolves the choice over the enabled
+channels that have a delay, has the engine split their mixes, and adds the
+delayed part of each as a stream track.
+
+- *The split is made on the engine's plan*, not on the routing: the buses,
+  tracks, processors and effect chains a kept input goes through are copied
+  once without it and once with it alone, as nodes of their own. A linear
+  mix adds up to the original; an effect that is not linear works on each
+  part. A compressor keyed by a delayed source keeps its key in the delayed
+  part only: a live level that moved with it would tell when it plays.
+- *A delayed channel publishes the delayed part*, and a channel that
+  streams live its whole mix, whatever the choice. A delay asked while the
+  stream runs takes over a channel that publishes its whole mix: all of it
+  is delayed.
+- *The mix sits behind the guard and the output timeline*, in front of the
+  streaming lane. Only delayed content gets the live part: over a Replay
+  Loop or the pause picture nothing live is heard, so holding everything
+  back holds the kept sources back too.
+- *The live part is read 50 ms behind the output.* ADR-0243 asked for one
+  or two engine blocks; an AAC frame is mixed whole, so with 20 ms the end
+  of every frame was still missing, which the first run with real codecs
+  showed.
+- *When anything refuses* (no codec on this system, no room for a track or
+  a tap, another configuration record than the connection announces) the
+  channel goes on with the delayed part alone: a kept source is then not
+  heard, and nothing is heard early.
+
+**Preferences formats 25 and 28.** `delay_policy`, null until the user changes
 it, and `keys` in each preset of `instant_delay`. Version 24 reads both
-as null.
+as null. Version 28 adds `delay_live` and, in the policy, `gradual`,
+`save_skipped` and `failure`.
 
 ## Consequences
 
@@ -121,6 +182,21 @@ as null.
   French, the rules, and the shortcut that reaches the delay until it is
   taken away.
 
-Not verified: the page and the shortcuts in the shipped window, a real
+- Emergency protection: `delay_controller/tests/emergency.rs` (delayed,
+  live, before the start, through a fault and a finish) and
+  `live/delay_tests.rs`.
+- Sources kept live: `audio_plan/live_split/tests.rs` (what each part
+  hears, over buses, own mixes, two channels and a sidechain),
+  `crates/audio/tests/live_split.rs` (the engine renders both parts, which
+  add up to the mix within 1e-6 while the streaming mix and the recorded
+  track stay bit for bit), `tests/tests/instant_delay_live_audio.rs`
+  (Media Foundation's AAC: each tone at its own time, nothing live over a
+  filler), `live/delay_tests.rs` (Go Live publishes the delayed part only
+  while delayed), `apps/desktop/src/kept_live_tests.rs` (the choice
+  resolved, the split shared and let go of) and
+  `delay/kept_live/tests.rs` (the warning answered from the keyboard).
+
+Not verified: a kept source heard at a platform, on a real device, or over
+hours; the page and the shortcuts in the shipped window, a real
 screen reader, and the cost of a large window or of memory mode under a
 real stream.

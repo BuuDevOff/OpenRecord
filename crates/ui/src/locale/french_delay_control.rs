@@ -90,6 +90,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickNoDelay,
         "Choisissez d’abord un délai\u{a0}: aucun n’a encore servi.",
     ),
+    (Key::DelayQuickHeldBack, "Urgence\u{a0}: tout est retenu"),
     (
         Key::DelayQuickLiveChannels,
         "Chaînes en direct, sans délai\u{a0}: {count}.",

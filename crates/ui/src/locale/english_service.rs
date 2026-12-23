@@ -170,8 +170,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Settings are not saved in this session, so they cannot be exported, imported or reset.",
     ),
     (
-        Key::ServiceEmergencyProtectionIsNotAvailableIn,
-        "Emergency protection is not available in this build.",
+        Key::ServiceNoStreamRunsSetADelay,
+        "No stream runs: set a delay before going live to protect it from the start.",
+    ),
+    (
+        Key::ServiceTheDelayNeedsMoreThanItsLimitOnDisk,
+        "The delay needs {needed} GB on disk, more than its limit of {most} GB: choose a \
+         shorter delay or raise the limit on the Instant Delay page of Settings.",
+    ),
+    (
+        Key::ServiceTheDelayNeedsMoreThanItsLimitOfMemory,
+        "The delay needs {needed} MB of memory, more than its limit of {most} MB: choose a \
+         shorter delay, raise the limit or keep it on disk on the Instant Delay page of \
+         Settings.",
     ),
     (
         Key::ServiceDisplayCaptureIsNotAvailableOn,

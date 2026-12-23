@@ -84,6 +84,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickNoDelay,
         "Choose a delay first: none was used yet.",
     ),
+    (Key::DelayQuickHeldBack, "Emergency: held back"),
     (
         Key::DelayQuickLiveChannels,
         "Channels that stream live, without a delay: {count}.",

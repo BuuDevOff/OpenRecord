@@ -59,8 +59,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          ni exportés, ni importés, ni réinitialisés.",
     ),
     (
-        Key::ServiceEmergencyProtectionIsNotAvailableIn,
-        "La protection d’urgence n’est pas disponible dans cette version.",
+        Key::ServiceNoStreamRunsSetADelay,
+        "Aucune diffusion en cours\u{a0}: choisissez un délai avant de passer en direct pour la protéger dès le début.",
+    ),
+    (
+        Key::ServiceTheDelayNeedsMoreThanItsLimitOnDisk,
+        "Le délai demande {needed}\u{a0}Go sur le disque, plus que sa limite de {most}\u{a0}Go\u{a0}: choisissez un délai plus court ou relevez la limite sur la page Instant Delay des paramètres.",
+    ),
+    (
+        Key::ServiceTheDelayNeedsMoreThanItsLimitOfMemory,
+        "Le délai demande {needed}\u{a0}Mo de mémoire, plus que sa limite de {most}\u{a0}Mo\u{a0}: choisissez un délai plus court, relevez la limite ou gardez-le sur le disque sur la page Instant Delay des paramètres.",
     ),
     (
         Key::ServiceDisplayCaptureIsNotAvailableOn,
