@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     /// A box of `kind` holding `parts`.
-    fn boxed(kind: &Kind, parts: &[Vec<u8>]) -> Vec<u8> {
+    fn boxed(kind: Kind, parts: &[Vec<u8>]) -> Vec<u8> {
         let held = parts.concat();
         let size = u32::try_from(held.len() + 8).unwrap();
         [size.to_be_bytes().to_vec(), kind.to_vec(), held].concat()
@@ -259,31 +259,34 @@ mod tests {
 
     /// A track of three seconds at `scale` with `edits`, each a length and
     /// where it starts.
-    fn track_of(kind: &Kind, scale: u32, edits: &[(u32, u32)]) -> Vec<u8> {
-        let clock = boxed(b"mdhd", &[words(&[0, 0, 0, scale, 3 * scale, 0])]);
-        let handler = boxed(b"hdlr", &[words(&[0, 0]), kind.to_vec(), words(&[0; 4])]);
-        let media = boxed(b"mdia", &[clock, handler]);
+    fn track_of(kind: Kind, scale: u32, edits: &[(u32, u32)]) -> Vec<u8> {
+        let clock = boxed(*b"mdhd", &[words(&[0, 0, 0, scale, 3 * scale, 0])]);
+        let handler = boxed(*b"hdlr", &[words(&[0, 0]), kind.to_vec(), words(&[0; 4])]);
+        let media = boxed(*b"mdia", &[clock, handler]);
         if edits.is_empty() {
-            return boxed(b"trak", &[media]);
+            return boxed(*b"trak", &[media]);
         }
         let mut list = words(&[0, u32::try_from(edits.len()).unwrap()]);
         for &(length, from) in edits {
             list.extend(words(&[length, from, NORMAL]));
         }
-        let list = boxed(b"edts", &[boxed(b"elst", &[list])]);
-        boxed(b"trak", &[boxed(b"tkhd", &[words(&[0; 21])]), list, media])
+        let list = boxed(*b"edts", &[boxed(*b"elst", &[list])]);
+        boxed(
+            *b"trak",
+            &[boxed(*b"tkhd", &[words(&[0; 21])]), list, media],
+        )
     }
 
     /// A file whose movie counts in milliseconds, its index after its data
     /// as a program that writes once does.
     fn file(tracks: &[Vec<u8>]) -> Vec<u8> {
-        let head = boxed(b"mvhd", &[words(&[0, 0, 0, 1_000, 3_000, 0])]);
-        let movie = boxed(b"moov", &[vec![head], tracks.to_vec()].concat());
+        let head = boxed(*b"mvhd", &[words(&[0, 0, 0, 1_000, 3_000, 0])]);
+        let movie = boxed(*b"moov", &[vec![head], tracks.to_vec()].concat());
         let mut data = words(&[1]);
         data.extend(b"mdat");
         data.extend((16_u64 + 500).to_be_bytes());
         data.extend([0; 500]);
-        [boxed(b"ftyp", &[b"isom".to_vec()]), data, movie].concat()
+        [boxed(*b"ftyp", &[b"isom".to_vec()]), data, movie].concat()
     }
 
     fn shifts(tracks: &[Vec<u8>]) -> Option<(i64, i64)> {
@@ -294,35 +297,35 @@ mod tests {
     #[test]
     fn a_track_starts_where_its_single_edit_says() {
         // Two pictures at 30 fps, and 1024 samples.
-        let video = track_of(b"vide", 15_360, &[(3_000, 1_024)]);
-        let audio = track_of(b"soun", 48_000, &[(3_000, 1_024)]);
+        let video = track_of(*b"vide", 15_360, &[(3_000, 1_024)]);
+        let audio = track_of(*b"soun", 48_000, &[(3_000, 1_024)]);
         assert_eq!(shifts(&[video.clone(), audio]), Some((-66, -21)));
         assert_eq!(shifts(&[video]), Some((-66, 0)));
         // Of no length, as fragmented files have it: followed already.
-        let video = track_of(b"vide", 15_360, &[(0, 1_024)]);
+        let video = track_of(*b"vide", 15_360, &[(0, 1_024)]);
         assert_eq!(shifts(&[video]), Some((0, 0)));
-        assert_eq!(shifts(&[track_of(b"vide", 600, &[])]), Some((0, 0)));
+        assert_eq!(shifts(&[track_of(*b"vide", 600, &[])]), Some((0, 0)));
     }
 
     #[test]
     fn a_track_that_waits_does_but_not_for_what_both_wait() {
-        let video = track_of(b"vide", 15_360, &[(3_000, 1_024)]);
-        let late = track_of(b"soun", 48_000, &[(500, EMPTY), (3_000, 1_024)]);
+        let video = track_of(*b"vide", 15_360, &[(3_000, 1_024)]);
+        let late = track_of(*b"soun", 48_000, &[(500, EMPTY), (3_000, 1_024)]);
         assert_eq!(shifts(&[video, late.clone()]), Some((-66, 500)));
-        let later = track_of(b"vide", 600, &[(2_000, EMPTY), (3_000, 0)]);
+        let later = track_of(*b"vide", 600, &[(2_000, EMPTY), (3_000, 0)]);
         assert_eq!(shifts(&[late, later]), Some((1_500, 0)));
     }
 
     #[test]
     fn what_is_not_known_or_damaged_is_left_alone() {
-        let video = track_of(b"vide", 15_360, &[(3_000, 1_024)]);
-        let cut = track_of(b"soun", 48_000, &[(1_000, 0), (1_000, 96_000)]);
+        let video = track_of(*b"vide", 15_360, &[(3_000, 1_024)]);
+        let cut = track_of(*b"soun", 48_000, &[(1_000, 0), (1_000, 96_000)]);
         assert_eq!(shifts(&[video.clone(), cut]), None, "two runs");
-        let past = track_of(b"soun", 48_000, &[(3_000, 144_000)]);
+        let past = track_of(*b"soun", 48_000, &[(3_000, 144_000)]);
         assert_eq!(shifts(&[video.clone(), past]), None, "past its end");
-        let ages = track_of(b"soun", 48_000, &[(u32::MAX - 1, EMPTY), (3_000, 0)]);
+        let ages = track_of(*b"soun", 48_000, &[(u32::MAX - 1, EMPTY), (3_000, 0)]);
         assert_eq!(shifts(&[video.clone(), ages]), None, "weeks of silence");
-        assert_eq!(shifts(&[track_of(b"tmcd", 600, &[])]), None);
+        assert_eq!(shifts(&[track_of(*b"tmcd", 600, &[])]), None);
         let whole = file(&[video]);
         for length in 0..whole.len() {
             let _ = read(&mut Cursor::new(&whole[..length]));
