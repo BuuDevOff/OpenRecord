@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use openrecord_application::ports::chat::PictureFetchError;
+use openrecord_application::ports::chat::{
+    ChatCapabilities, ChatConnection, ChatError, ChatEvent, ChatSink, PictureFetchError,
+};
 use openrecord_application::services::chat::pictures::{PictureKind, PictureSettings};
 use openrecord_domain::chat::{ChatAuthor, ChatMessage, ImageRef, Segment};
 use openrecord_domain::ids::DestinationId;
@@ -239,6 +241,102 @@ fn a_platform_whose_chat_needs_an_account_is_there_once_its_sign_in_is_set_up() 
     for provider in &services.chat_providers {
         assert!(!provider.capabilities_in("nova").write);
     }
+}
+
+/// A platform's chat the test speaks for.
+#[derive(Default)]
+struct Spoken(Mutex<Option<Arc<dyn ChatSink>>>);
+
+impl Spoken {
+    fn deliver(&self, event: ChatEvent) {
+        let sink = self.0.lock().unwrap().clone().expect("joined");
+        sink.deliver(event);
+    }
+}
+
+impl ChatProvider for Spoken {
+    fn platform(&self) -> PlatformId {
+        PlatformId::new("twitch")
+    }
+
+    fn capabilities(&self) -> ChatCapabilities {
+        ChatCapabilities {
+            write: true,
+            ..ChatCapabilities::read_only()
+        }
+    }
+
+    fn join(&self, _: &str, sink: Arc<dyn ChatSink>) -> Result<Box<dyn ChatConnection>, ChatError> {
+        struct Silent;
+        impl ChatConnection for Silent {
+            fn send(&mut self, _: &str) -> Result<(), ChatError> {
+                Ok(())
+            }
+        }
+        *self.0.lock().unwrap() = Some(sink);
+        Ok(Box::new(Silent))
+    }
+}
+
+/// In the app as composed: what a moderator removes leaves the alert the
+/// audience sees, and an account signed out in the middle is known until
+/// the chat is joined again.
+#[test]
+fn the_apps_chat_takes_back_an_alert_and_knows_a_lost_sign_in() {
+    use openrecord_domain::alert::{AlertEvent, AlertKind};
+    use openrecord_domain::chat::ProviderId;
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
+
+    let spoken = Arc::new(Spoken::default());
+    let services = with_chat_providers(
+        UiServices::in_memory(),
+        vec![Arc::clone(&spoken) as Arc<dyn ChatProvider>],
+        Arc::new(CountingFetcher::default()),
+    );
+    let destinations = [twitch_destination(1, "nova")];
+    let join = || {
+        services
+            .chat
+            .join_destinations(&services.chat_providers, &destinations);
+        services.chat.sync_joined_destinations(&destinations);
+    };
+    join();
+    let widget = services
+        .alerts
+        .watch(SourceId::from_raw(1), &AlertWidget::default());
+    let id = |value: &str| ProviderId::new(value).expect("an identifier");
+    let at = UnixMillis::from_millis(0);
+    let kind = AlertKind::Cheer { bits: 5 };
+    spoken.deliver(ChatEvent::Alert(
+        AlertEvent::new(PlatformId::new("twitch"), kind, "troll", at)
+            .with_message("rude words")
+            .with_ids(Some(id("m-1")), Some(id("u-1"))),
+    ));
+    // The alert comes in on the clock of the service, once fully there.
+    let shown = || {
+        let card = widget.shown(services.alerts.clock());
+        card.map(|(card, _)| card)
+    };
+    let deadline = Instant::now() + WAIT;
+    while shown().is_none() {
+        assert!(Instant::now() < deadline, "the alert is not shown");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(shown().unwrap().message.as_deref(), Some("rude words"));
+    spoken.deliver(ChatEvent::MessageDeleted(id("m-1")));
+    assert_eq!(shown().expect("the cheer stays").message, None);
+    spoken.deliver(ChatEvent::UserCleared(id("u-1")));
+    assert_eq!(shown(), None);
+
+    assert!(services.chat.targets()[0].target.can_send);
+    spoken.deliver(ChatEvent::SignedIn(false));
+    services.chat.sync_joined_destinations(&destinations);
+    assert!(services.chat.channels()[0].signed_out);
+    assert!(!services.chat.targets()[0].target.can_send);
+    join();
+    assert!(!services.chat.channels()[0].signed_out);
+    assert!(services.chat.targets()[0].target.can_send);
 }
 
 /// The stream keys no alert may show are read as the chats are joined,
