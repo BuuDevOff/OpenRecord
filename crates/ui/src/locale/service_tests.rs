@@ -89,10 +89,6 @@ const ELSEWHERE: &[(&str, &str)] = &[
         "said by the variant of the error",
     ),
     (
-        "ports/recordings_folder.rs",
-        "said by the variant of the problem",
-    ),
-    (
         "ports/settings_archive.rs",
         "said by the variant of the error",
     ),
@@ -264,12 +260,15 @@ fn every_sentence_the_services_write_has_a_french_one() {
         "sentences without a French one (add them to the service area of the catalog):\n{}",
         missing.join("\n")
     );
-    for ((file, reason), needed) in ELSEWHERE.iter().zip(needed) {
-        assert!(
-            needed,
-            "{file} is listed but has a French for all ({reason})"
-        );
-    }
+    let listed: Vec<&str> = ELSEWHERE
+        .iter()
+        .zip(needed)
+        .filter_map(|((file, _), needed)| (!needed).then_some(*file))
+        .collect();
+    assert!(
+        listed.is_empty(),
+        "listed as said elsewhere, but the catalog has all their sentences: {listed:?}"
+    );
 }
 
 /// An edit of the routing a page refuses, a device it cannot open, a

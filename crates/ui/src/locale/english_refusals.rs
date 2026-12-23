@@ -132,15 +132,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RefusedFileState,
     Key::RefusedFileIo,
     Key::RefusedStingerRate,
-    Key::RefusedDefectSize,
-    Key::RefusedDefectBox,
-    Key::RefusedDefectHeader,
-    Key::RefusedDefectOrder,
-    Key::RefusedDefectTrack,
-    Key::RefusedDefectMalformed,
-    Key::RefusedDefectData,
     Key::RefusedDefectIndex,
-    Key::RefusedDefectChecksum,
 ];
 
 /// The keys of those refusals with their English text, the services' own.
@@ -322,18 +314,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RefusedFileIo, "i/o error: {error}"),
     (Key::RefusedStingerRate, "a stinger plays between {min} and {max} frames per second"),
     // What a check of a damaged recording found.
-    (Key::RefusedFragmentDamaged, "Fragment {number} is damaged ({defect}); it and everything after it, {size}, cannot be used."),
-    (Key::RefusedFragmentBlank, "The file holds blank space where the next fragment should start; the last {size} cannot be used."),
-    (Key::RefusedTimelineSkips, "Track {id} skips {duration} at fragment {number}."),
-    (Key::RefusedTimelineBack, "Track {id} goes back {duration} at fragment {number}."),
-    (Key::RefusedTimelineMore, "The timeline jumps {count} more times."),
-    (Key::RefusedDefectSize, "a box has an impossible size"),
-    (Key::RefusedDefectBox, "it holds a box that does not belong there"),
-    (Key::RefusedDefectHeader, "its header is far larger than any recording writes"),
-    (Key::RefusedDefectOrder, "its number does not follow the previous fragment"),
-    (Key::RefusedDefectTrack, "it names a track the file does not declare"),
-    (Key::RefusedDefectMalformed, "its header is malformed"),
-    (Key::RefusedDefectData, "its sample data does not match its header"),
     (Key::RefusedDefectIndex, "the fragment index is malformed"),
-    (Key::RefusedDefectChecksum, "its content does not match the checksum its journal recorded"),
 ];

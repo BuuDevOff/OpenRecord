@@ -47,10 +47,11 @@ const NAMES: [&str; 5] = ["name", "names", "copy", "folder", "backend"];
 
 /// The slots that hold a quantity, whose decimals French writes after a
 /// comma.
-const QUANTITIES: [&str; 10] = [
+const QUANTITIES: [&str; 11] = [
     "count",
     "needed",
     "available",
+    "free",
     "most",
     "duration",
     "size",
@@ -434,7 +435,7 @@ mod tests {
             said.as_deref(),
             Some(
                 "Le fragment 4 est endommagé (son en-tête est mal formé)\u{a0}; lui et tout ce \
-                 qui suit, soit 1,5\u{a0}Mo, sont inutilisables."
+                 qui suit, 1,5\u{a0}Mo, ne peuvent pas servir."
             )
         );
         assert_eq!(

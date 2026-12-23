@@ -182,18 +182,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RefusedFileIo, "le fichier n’a pas pu être écrit\u{a0}: {error}"),
     (Key::RefusedStingerRate, "un stinger se joue entre {min} et {max}\u{a0}images par seconde"),
     // What a check of a damaged recording found.
-    (Key::RefusedFragmentDamaged, "Le fragment {number} est endommagé ({defect})\u{a0}; lui et tout ce qui suit, soit {size}, sont inutilisables."),
-    (Key::RefusedFragmentBlank, "Le fichier est vide là où devrait commencer le fragment suivant\u{a0}; la fin, soit {size}, est inutilisable."),
-    (Key::RefusedTimelineSkips, "La piste {id} saute {duration} au fragment {number}."),
-    (Key::RefusedTimelineBack, "La piste {id} revient {duration} en arrière au fragment {number}."),
-    (Key::RefusedTimelineMore, "La chronologie fait encore {count}\u{a0}sauts."),
-    (Key::RefusedDefectSize, "la taille d’un bloc est impossible"),
-    (Key::RefusedDefectBox, "il contient un bloc qui n’a rien à y faire"),
-    (Key::RefusedDefectHeader, "son en-tête est bien plus grand que celui d’un enregistrement"),
-    (Key::RefusedDefectOrder, "son numéro ne suit pas celui du fragment précédent"),
-    (Key::RefusedDefectTrack, "il désigne une piste que le fichier ne déclare pas"),
-    (Key::RefusedDefectMalformed, "son en-tête est mal formé"),
-    (Key::RefusedDefectData, "ses données ne correspondent pas à son en-tête"),
     (Key::RefusedDefectIndex, "l’index des fragments est mal formé"),
-    (Key::RefusedDefectChecksum, "son contenu ne correspond pas à la somme de contrôle de son journal"),
 ];
