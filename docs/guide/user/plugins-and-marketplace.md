@@ -60,7 +60,8 @@ extract it first.
 The plugin is installed turned off.
 
 A package is refused, with the reason, when it is not signed, when it is
-not signed with a key you trust, when a file is missing, was added or was
+not signed with a key you trust, when its signature does not match, when
+a file is missing, was added or was
 changed after it was signed, when the registry withdrew its version, when
 it is in a newer format than this version reads, or when it needs another
 version of Open Record or another system.

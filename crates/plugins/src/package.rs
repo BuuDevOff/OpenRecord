@@ -16,7 +16,8 @@
 //! [`check`] reads a package in this order and stops at the first
 //! failure:
 //!
-//! 1. the manifest's size (64 KiB) and the signature file's (96 bytes);
+//! 1. the manifest's size (64 KiB) and the signature file's (96 bytes: one
+//!    cut short or padded is a signature that does not match);
 //! 2. the signature, over the manifest's exact bytes, by a key that may
 //!    sign packages: a publisher key of the trust store, or the publisher
 //!    key an accepted registry index names — before the manifest is
@@ -74,16 +75,16 @@ pub enum PackageError {
     /// The folder or its manifest could not be read.
     #[error("the package could not be read")]
     Unreadable,
-    /// The manifest is over 64 KiB, the signature file is not 96 bytes,
-    /// or the files add up to more than 256 MiB.
-    #[error("the package is too large or its signature file has the wrong size")]
+    /// The manifest is over 64 KiB, or the files add up to more than
+    /// 256 MiB.
+    #[error("the package is too large")]
     TooLarge,
     /// No signature, and the package is not a component in developer
     /// mode.
     #[error("the package is not signed")]
     Unsigned,
     /// The key is not trusted for this plugin, or the signature does not
-    /// match.
+    /// match or is not 96 bytes.
     #[error("the package is not signed by a trusted key")]
     Untrusted,
     /// The registry index revoked this version.
@@ -182,10 +183,14 @@ pub fn check(
 ) -> Result<CheckedPackage, PackageError> {
     let manifest_bytes = read_capped(&folder.join(MANIFEST_FILE_NAME), MAX_MANIFEST_BYTES)?
         .ok_or(PackageError::Unreadable)?;
-    let signature_bytes = read_capped(&folder.join(SIGNATURE_FILE_NAME), SIGNATURE_FILE_BYTES)?;
+    let signature_bytes = read_capped(&folder.join(SIGNATURE_FILE_NAME), SIGNATURE_FILE_BYTES)
+        .map_err(|error| match error {
+            PackageError::TooLarge => PackageError::Untrusted,
+            other => other,
+        })?;
     let signature = signature_bytes
         .as_deref()
-        .map(|bytes| Signature::decode(bytes).map_err(|_| PackageError::TooLarge))
+        .map(|bytes| Signature::decode(bytes).map_err(|_| PackageError::Untrusted))
         .transpose()?;
     if let Some(signature) = &signature {
         let key = signature.key();

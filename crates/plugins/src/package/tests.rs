@@ -254,11 +254,20 @@ fn a_signature_must_cover_these_exact_manifest_bytes_with_the_context() {
         check(&folder, &checks(&store, None), None),
         Err(PackageError::Untrusted)
     );
-    fs::write(folder.join(SIGNATURE_FILE_NAME), [0_u8; 95]).unwrap();
-    assert_eq!(
-        check(&folder, &checks(&store, None), None),
-        Err(PackageError::TooLarge)
-    );
+    // Empty, cut short or padded: a signature that does not match, not a
+    // folder that holds no plugin.
+    let whole = publisher().sign(Signed::Manifest, &bytes).encode();
+    let mut padded = whole.to_vec();
+    padded.push(0);
+    for wrong in [&[][..], &whole[..95], &padded[..]] {
+        fs::write(folder.join(SIGNATURE_FILE_NAME), wrong).unwrap();
+        assert_eq!(
+            check(&folder, &checks(&store, None), None),
+            Err(PackageError::Untrusted),
+            "{} bytes",
+            wrong.len()
+        );
+    }
 }
 
 #[test]
