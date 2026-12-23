@@ -254,6 +254,7 @@ supersede an earlier one; we never edit history.
 | [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | proposed |
 | [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | proposed |
 | [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | proposed |
+| [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | Proposed |
 
 ## Writing a new ADR
 

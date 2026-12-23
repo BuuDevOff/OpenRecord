@@ -10,9 +10,10 @@ directory (`%LOCALAPPDATA%\OpenRecord` on Windows; see
 never committed and is not part of a settings export.
 
 > **Everything platform-specific below must be checked against each
-> platform's own developer documentation before it is used.** None of it
-> was read from those pages for this change; it lists what to look for,
-> and the values named are starting points to verify, not facts.
+> platform's own developer documentation before it is used**, except the
+> lines marked "read on 2026-12-22", which come from it (ADR-0341). The
+> rest lists what to look for, and the values named are starting points to
+> verify, not facts.
 
 ## What the app does, on every platform
 
@@ -60,6 +61,10 @@ For each platform, write down from its developer documentation:
 - Starting points to verify: endpoints under `https://id.twitch.tv/oauth2/`
   (`authorize`, `token`, `revoke`); a scope that reads the stream key;
   `chat:read` and `chat:edit` to write in the chat (ADR-0305).
+- Read on 2026-12-22: the title and category need
+  `channel:manage:broadcast`; the authorization code flow with PKCE is
+  meant for desktop apps that cannot keep a secret
+  (<https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/>).
 
 ### YouTube (`youtube`)
 
@@ -76,6 +81,9 @@ For each platform, write down from its developer documentation:
 - For the chat (ADR-0305): the scope
   `https://www.googleapis.com/auth/youtube.force-ssl` to read and write
   it, or `youtube.readonly` to read it only.
+- Read on 2026-12-22: the title and category need `youtube` or
+  `youtube.force-ssl`, and Google verifies a public app that asks for a
+  user's data.
 
 ### Kick (`kick`)
 
@@ -86,6 +94,13 @@ For each platform, write down from its developer documentation:
 - Starting points to verify: endpoints under `https://id.kick.com/oauth/`
   (`authorize`, `token`, `revoke`); the scopes `channel:read` and
   `chat:write`.
+- Read on 2026-12-22 (<https://docs.kick.com/getting-started/generating-tokens-oauth2-flow>
+  and its changelog of 2026-12-17): the title and category need
+  `channel:write`; PKCE is required **and** a client secret; the redirect
+  URI must match a registered one exactly, so set a fixed `"port"`, and
+  Kick recommends `localhost`; revocation takes the client credentials by
+  HTTP Basic only, which Open Record does not send, so Unlink forgets the
+  tokens here and Kick does not confirm it.
 
 ### Facebook (`facebook`)
 
@@ -100,6 +115,10 @@ For each platform, write down from its developer documentation:
   accepts a loopback redirect, the client type for a native app, the
   scopes for live broadcasting through its media studio API, and whether
   that API is available to the owner's account tier.
+- Read on 2026-12-22 (<https://docs.x.com/livestream-api/authentication>):
+  the Livestream API takes OAuth 2.0 with PKCE; the title and live category
+  need `broadcast.read` and `broadcast.write`, and `offline.access` gives a
+  refresh token.
 
 ### Dailymotion (`dailymotion`)
 

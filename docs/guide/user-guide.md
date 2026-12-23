@@ -135,8 +135,7 @@ Each topic page gives the details.
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.
-- Sending titles and categories to platforms; a
-  screen for the upload speed and the stream relay.
+- A screen for the upload speed and the stream relay.
 - An online plugin registry for the Marketplace tab, and plugins that add
   an audio effect or a destination.
 - In Instant Delay: emergency protection and sources kept live

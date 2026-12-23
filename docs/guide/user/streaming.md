@@ -35,15 +35,18 @@ Destinations:
    this computer more work. A line under the choices says what the
    destination will get. While an [Instant Delay](../instant-delay.md) is
    set, every destination gets the program instead.
-4. Optionally set a **Stream title** and a **Category** (Twitch, YouTube
-   and Kick). They are set on the platform when you go live, once its
+4. Optionally set a **Stream title** and a **Category** (Twitch, YouTube,
+   Kick and X). They are set on the platform when you go live, once its
    account is connected in Settings > Accounts; the stream goes on when
-   the platform refuses them, and a notification says so.
+   the platform refuses them, and a notification says why. YouTube and X
+   set the title of one broadcast: open it on the platform first.
 
 **Your destinations** lists them; each can be edited, switched on or
-off, and removed. A platform that does not allow streaming anywhere else
-at the same time is marked on its form, and Go Live refuses it while
-other channels are on.
+off, and removed. Its form says whether the platform allows streaming
+elsewhere at the same time, with the page it was read on. With several
+platforms on, a note under **Channels** in Production names those that
+forbid it, set conditions, or have no rule Open Record found. It is
+information: Go Live starts all the same.
 
 You can also connect a platform account to a destination; see
 [Settings backup and accounts](backup-and-accounts.md#platform-accounts).
@@ -84,6 +87,8 @@ Limits in this build:
   yet against a platform.
 - Titles and categories need a platform account, and no platform is set
   up for sign-in in a default install; none was tried on a real platform.
+- What a platform says about streaming elsewhere was read on 2026-12-22,
+  and terms change: the platform's own page counts.
 - Settings > Destinations sets your upload speed, which Go Live checks the
   stream against, and a relay to send to instead. No real relay has been
   tried.
