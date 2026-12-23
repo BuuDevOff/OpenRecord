@@ -150,7 +150,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheEncoderCouldNotStart,
-        "L’encodeur n’a pas pu démarrer.",
+        "L’encodeur n’a pas pu démarrer\u{a0}: fermez les autres applications qui enregistrent \
+         ou diffusent, ou éteignez un canevas dont vous n’avez pas besoin, puis réessayez.",
     ),
     (
         Key::ServiceTheEncoderCouldNotOpen,
@@ -232,7 +233,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceNoSceneIsOnAirOn,
-        "Aucune scène n’est encore à l’antenne sur ce canevas.",
+        "Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une source à sa scène.",
     ),
     (
         Key::ServiceTheEncoderRefusesASetting,

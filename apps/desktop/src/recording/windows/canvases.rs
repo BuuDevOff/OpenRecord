@@ -46,7 +46,8 @@ use super::{DisplayBackend, Prepared, SceneShape, WindowsProgram};
 
 /// Why a canvas beside the program does not start: it never captures
 /// the display instead.
-pub const NO_SCENE_BESIDE: &str = "No scene is on air on this canvas yet.";
+pub const NO_SCENE_BESIDE: &str =
+    "Nothing is on air on this canvas: add a source to its scene first.";
 
 /// The capture port the program and the canvases beside it share, made
 /// on the program's device at the first start that composes a scene, and

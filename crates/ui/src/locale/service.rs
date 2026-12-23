@@ -366,6 +366,30 @@ mod tests {
                  diffusé\u{a0}: Reprenez l’enregistrement avant de passer en direct."
             )
         );
+        // What a canvas that does not start says to do is kept whole.
+        assert_eq!(
+            french(
+                "Could not go live: The Mobile canvas cannot stream: Nothing is on air on this \
+                 canvas: add a source to its scene first."
+            )
+            .as_deref(),
+            Some(
+                "Impossible de passer en direct\u{a0}: Le canevas Mobile ne peut pas être \
+                 diffusé\u{a0}: Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une \
+                 source à sa scène."
+            )
+        );
+        let refused = "The Mobile canvas is not recorded: The encoder could not start: close \
+                       other apps that record or stream, or turn off a canvas you do not need, \
+                       then try again.";
+        assert_eq!(
+            french(refused).as_deref(),
+            Some(
+                "Le canevas Mobile n’est pas enregistré\u{a0}: L’encodeur n’a pas pu \
+                 démarrer\u{a0}: fermez les autres applications qui enregistrent ou diffusent, \
+                 ou éteignez un canevas dont vous n’avez pas besoin, puis réessayez."
+            )
+        );
         // What the system said comes down to a cause.
         let denied = if cfg!(windows) { 5 } else { 13 };
         assert_eq!(

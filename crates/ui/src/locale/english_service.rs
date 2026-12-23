@@ -275,7 +275,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheEncoderCouldNotStart,
-        "The encoder could not start.",
+        "The encoder could not start: close other apps that record or stream, or turn off a \
+         canvas you do not need, then try again.",
     ),
     (
         Key::ServiceTheEncoderCouldNotOpen,
@@ -357,7 +358,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceNoSceneIsOnAirOn,
-        "No scene is on air on this canvas yet.",
+        "Nothing is on air on this canvas: add a source to its scene first.",
     ),
     (
         Key::ServiceTheEncoderRefusesASetting,
