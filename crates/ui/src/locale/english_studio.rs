@@ -4,6 +4,13 @@
 
 use super::Key;
 
+/// The keys that are clauses joined into a sentence.
+#[cfg(test)]
+pub(super) const FRAGMENTS: &[Key] = &[
+    Key::ServiceAStingerLastsBetween,
+    Key::ServiceAStingerCutPointIsWithin,
+];
+
 /// The keys of the transition settings with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The transition settings.
@@ -38,6 +45,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StudioStingerRefused, "The stinger was not used: {reason}"),
     (Key::StudioStingerLength, "The images must last from {min} to {max} milliseconds at this rate. The transition stays as it was."),
     (Key::StudioStingerNotReady, "The stinger is drawn as a cut: {reason}"),
+    // What the stingers say through the services.
+    (Key::ServiceTheStingerFramesCannotBePlayed, "The stinger's frames cannot be played with this frame rate and cut point."),
+    (Key::ServiceStingerFrameOfFailed, "Stinger frame {number} of {total}: {error}"),
+    (Key::ServiceAStingerLastsBetween, "a stinger lasts between {min} and {max} milliseconds"),
+    (Key::ServiceAStingerCutPointIsWithin, "a stinger's cut point is within its length"),
     // The previews.
     (Key::StudioMobileProgram, "Mobile · Program"),
     (Key::StudioProgramMobile, "Program, Mobile canvas"),

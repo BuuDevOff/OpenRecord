@@ -4637,6 +4637,16 @@ keys! {
     /// The stinger kept cannot be read, for `{reason}`.
     StudioStingerNotReady = "production.studio.stinger.not_ready",
 
+    /// The stinger's images do not make a stinger.
+    ServiceTheStingerFramesCannotBePlayed = "service.the_stinger_frames_cannot_be_played",
+    /// Image `{number}` of `{total}` of a stinger was not read, for
+    /// `{error}`.
+    ServiceStingerFrameOfFailed = "service.stinger_frame_of_failed",
+    /// A stinger shorter than `{min}` or longer than `{max}`.
+    ServiceAStingerLastsBetween = "service.a_stinger_lasts_between",
+    /// A stinger's cut point past its end.
+    ServiceAStingerCutPointIsWithin = "service.a_stinger_cut_point_is_within",
+
     /// In the corner of the Mobile Program well.
     StudioMobileProgram = "production.studio.program.mobile_chip",
     /// The Mobile Program well, read by a screen reader.

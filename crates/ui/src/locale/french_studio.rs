@@ -42,6 +42,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::StudioStingerRefused, "Le stinger n’a pas été utilisé\u{a0}: {reason}"),
     (Key::StudioStingerLength, "Les images doivent durer de {min} à {max} millisecondes à ce rythme. La transition reste celle d’avant."),
     (Key::StudioStingerNotReady, "Le stinger est joué comme une coupe\u{a0}: {reason}"),
+    // What the stingers say through the services.
+    (Key::ServiceTheStingerFramesCannotBePlayed, "Les images du stinger ne peuvent pas être jouées à ce rythme avec ce point de coupe."),
+    (Key::ServiceStingerFrameOfFailed, "Image {number} sur {total} du stinger\u{a0}: {error}"),
+    (Key::ServiceAStingerLastsBetween, "un stinger dure de {min} à {max}\u{a0}millisecondes"),
+    (Key::ServiceAStingerCutPointIsWithin, "le point de coupe d’un stinger est dans sa durée"),
     // The previews.
     (Key::StudioMobileProgram, "Mobile · Programme"),
     (Key::StudioProgramMobile, "Programme, canevas Mobile"),

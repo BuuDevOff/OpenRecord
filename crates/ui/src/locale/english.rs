@@ -64,6 +64,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_backup::FRAGMENTS,
     super::english_controls::FRAGMENTS,
     super::english_service::FRAGMENTS,
+    super::english_studio::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section

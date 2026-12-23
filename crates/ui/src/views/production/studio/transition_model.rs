@@ -220,6 +220,31 @@ mod tests {
             ),
             "Le stinger n’a pas été utilisé\u{a0}: Le dossier du stinger n’a pas pu être lu."
         );
+        // What the loader says of a cut point past the images found, of an
+        // image it cannot read, and of a kept stinger now too short.
+        for (said, french) in [
+            (
+                "The stinger's frames cannot be played with this frame rate and cut point.",
+                "Les images du stinger ne peuvent pas être jouées à ce rythme avec ce point de coupe.",
+            ),
+            (
+                "Stinger frame 3 of 40: The image file is damaged or not an image.",
+                "Image 3 sur 40 du stinger\u{a0}: Le fichier image est endommagé ou n’est pas une image.",
+            ),
+            (
+                "a stinger lasts between 50 and 20000 milliseconds",
+                "un stinger dure de 50 à 20000\u{a0}millisecondes",
+            ),
+            (
+                "a stinger's cut point is within its length",
+                "le point de coupe d’un stinger est dans sa durée",
+            ),
+        ] {
+            assert_eq!(
+                because(Key::StudioStingerNotReady, said, Language::French),
+                format!("Le stinger est joué comme une coupe\u{a0}: {french}")
+            );
+        }
         assert!(stinger_refusal(
             &StingerError::Transition(StudioError::TransitionDuration(TransitionKind::Stinger)),
             Language::English
