@@ -29,6 +29,7 @@ pub mod muxing;
 pub mod network_video;
 pub mod notifications;
 pub mod oauth;
+pub mod own_files;
 pub mod packet_store;
 pub mod panel_windows;
 pub mod platform;

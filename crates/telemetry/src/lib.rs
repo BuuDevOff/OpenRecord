@@ -19,6 +19,7 @@ pub mod crash_log;
 pub mod log_lines;
 pub mod media;
 pub mod metrics;
+mod own_files;
 pub mod redact;
 pub mod state_files;
 

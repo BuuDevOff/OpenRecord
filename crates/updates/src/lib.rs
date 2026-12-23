@@ -30,6 +30,7 @@ mod fuzz_tests;
 mod github;
 mod http;
 mod installer;
+mod kept_installers;
 pub mod oauth;
 pub mod platform_api;
 #[cfg(test)]
@@ -42,3 +43,4 @@ pub use chat_pictures::HttpsPictureFetcher;
 pub use folder::{FolderError, HttpsFolder};
 pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};
+pub use kept_installers::KeptInstallers;

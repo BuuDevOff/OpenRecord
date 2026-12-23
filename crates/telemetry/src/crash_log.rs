@@ -219,6 +219,20 @@ impl CrashLogFolder {
     }
 }
 
+/// The time in the name of a crash log [`CrashLogFolder::write`] made, in
+/// milliseconds since the Unix epoch; `None` for any other name.
+pub(crate) fn stamp_of(path: &Path) -> Option<u64> {
+    let name = path.file_name()?.to_str()?;
+    let fields = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    let digits = |field: &str| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
+    let mut fields = fields.split('-');
+    let (stamp, pid, attempt) = (fields.next()?, fields.next()?, fields.next()?);
+    if fields.next().is_some() || stamp.len() != 20 || !digits(pid) || !digits(attempt) {
+        return None;
+    }
+    stamp.parse().ok().filter(|_| digits(stamp))
+}
+
 /// Whether `path` is named like a crash log.
 fn is_crash_log(path: &Path) -> bool {
     path.file_name()

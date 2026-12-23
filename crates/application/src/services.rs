@@ -37,6 +37,7 @@ pub mod multi_canvas;
 pub mod multitrack_mux;
 pub mod mux_loop;
 pub mod oauth;
+pub mod own_files;
 pub mod packet_store;
 pub mod pause;
 pub mod plugin_catalog;

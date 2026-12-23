@@ -26,7 +26,7 @@ const INSTALLER_LIMIT: u64 = 1024 * 1024 * 1024;
 
 /// Names the last installer started, in the download folder: the file is
 /// still there, and the program still the old one, when it ended early.
-const STARTED_FILE: &str = "started.txt";
+pub(crate) const STARTED_FILE: &str = "started.txt";
 
 /// How an installer is started once it is checked.
 type Launch = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
@@ -129,26 +129,32 @@ impl DownloadingInstaller {
 
     /// Stream `url` into `path` and return its SHA-256.
     fn download(&self, url: &str, path: &Path) -> Result<[u8; 32], String> {
-        let failed =
-            |error: &dyn std::fmt::Display| format!("cannot download the installer: {error}");
-        let mut response = self.agent.get(url).call().map_err(|e| failed(&e))?;
+        // `UpdateProblem` reads these words: the network and the disk do
+        // not ask the same of the user.
+        let cut = |error: io::Error| format!("the download was cut: {error}");
+        let unsaved = |error: io::Error| format!("cannot save the installer: {error}");
+        let mut response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|error| format!("cannot download the installer: {error}"))?;
         let mut body = response
             .body_mut()
             .with_config()
             .limit(INSTALLER_LIMIT)
             .reader();
-        let mut file = File::create(path).map_err(|e| failed(&e))?;
+        let mut file = File::create(path).map_err(unsaved)?;
         let mut context = Context::new(&SHA256);
         let mut buffer = vec![0_u8; 64 * 1024];
         loop {
-            let read = body.read(&mut buffer).map_err(|e| failed(&e))?;
+            let read = body.read(&mut buffer).map_err(cut)?;
             if read == 0 {
                 break;
             }
             context.update(&buffer[..read]);
-            file.write_all(&buffer[..read]).map_err(|e| failed(&e))?;
+            file.write_all(&buffer[..read]).map_err(unsaved)?;
         }
-        file.sync_all().map_err(|e| failed(&e))?;
+        file.sync_all().map_err(unsaved)?;
         let mut digest = [0_u8; 32];
         digest.copy_from_slice(context.finish().as_ref());
         Ok(digest)
@@ -221,7 +227,7 @@ fn sha256_of_file(path: &Path) -> io::Result<[u8; 32]> {
 
 /// Whether `name` is an installer this adapter downloads, whole or in
 /// part.
-fn is_release_file(name: &str) -> bool {
+pub(crate) fn is_release_file(name: &str) -> bool {
     name.starts_with("OpenRecord-")
         && (name.ends_with("-setup.exe") || name.ends_with("-setup.exe.part"))
 }
@@ -304,6 +310,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use openrecord_application::ports::updates::ReleaseAsset;
+    use openrecord_application::services::updates::UpdateProblem;
 
     use super::*;
     use crate::test_server::{Reply, TestServer};
@@ -507,6 +514,7 @@ mod tests {
             .prepare(&package(&f.server, "/setup.exe"))
             .unwrap_err();
         assert!(error.to_string().contains("does not match"), "{error}");
+        assert_eq!(UpdateProblem::of(&error), UpdateProblem::Mismatch);
         assert!(f.started.lock().unwrap().is_empty());
         let left: Vec<_> = fs::read_dir(&f.folder).unwrap().collect();
         assert!(left.is_empty(), "files were left behind: {left:?}");
@@ -527,6 +535,7 @@ mod tests {
             .prepare(&package(&f.server, "/setup.exe"))
             .unwrap_err();
         assert!(error.to_string().contains("no line"), "{error}");
+        assert_eq!(UpdateProblem::of(&error), UpdateProblem::NoChecksum);
         assert!(f.started.lock().unwrap().is_empty());
         let paths: Vec<String> = f
             .server
@@ -549,9 +558,59 @@ mod tests {
             .prepare(&package(&f.server, "/setup.exe"))
             .unwrap_err();
         assert!(error.to_string().contains("404"), "{error}");
+        assert_eq!(UpdateProblem::of(&error), UpdateProblem::Unavailable);
         assert!(f.started.lock().unwrap().is_empty());
         assert!(!f.folder.join(format!("{NAME}.part")).exists());
         assert!(!f.folder.join(NAME).exists());
+    }
+
+    /// The connection ends before the file does. The next attempt starts
+    /// the download again.
+    #[test]
+    fn a_download_cut_short_leaves_nothing_and_can_be_tried_again() {
+        let setup = b"a setup program".repeat(10_000);
+        let sums = format!("{}  {NAME}\n", sha256_hex(&setup));
+        let f = fixture(
+            "cut",
+            vec![
+                Reply::ok("/SHA256SUMS.txt", sums.as_bytes()),
+                Reply::cut("/cut.exe", &setup, setup.len() / 2),
+                Reply::ok("/setup.exe", &setup),
+            ],
+        );
+        let error = f
+            .installer
+            .prepare(&package(&f.server, "/cut.exe"))
+            .unwrap_err();
+        assert_eq!(UpdateProblem::of(&error), UpdateProblem::Cut, "{error}");
+        assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 0);
+        assert!(f.started.lock().unwrap().is_empty());
+
+        let checked = f
+            .installer
+            .prepare(&package(&f.server, "/setup.exe"))
+            .unwrap();
+        assert_eq!(fs::read(checked.path).unwrap(), setup);
+    }
+
+    /// Nothing listens at the address: what a computer without a network
+    /// gets. The folder is not even made.
+    #[test]
+    fn without_a_network_nothing_is_downloaded_and_it_is_said() {
+        let f = fixture("offline", Vec::new());
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let mut package = package(&f.server, "/setup.exe");
+        package.checksums.url = format!("http://127.0.0.1:{port}/SHA256SUMS.txt");
+        let error = f.installer.prepare(&package).unwrap_err();
+        assert_eq!(
+            UpdateProblem::of(&error),
+            UpdateProblem::Unreachable,
+            "{error}"
+        );
+        assert!(!f.folder.exists());
     }
 
     /// The reasons are shown on the Updates page, which may be on a
@@ -586,8 +645,9 @@ mod tests {
         let error = f
             .installer
             .prepare(&package(&f.server, "/setup.exe"))
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        assert_eq!(UpdateProblem::of(&error), UpdateProblem::NotSaved);
+        let error = error.to_string();
         assert!(error.contains(&format!("cannot keep {NAME}")), "{error}");
         assert_no_path(&error, &f.folder);
         assert!(f.started.lock().unwrap().is_empty());
