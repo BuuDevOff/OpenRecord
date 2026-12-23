@@ -161,10 +161,10 @@ The connections, the encoder and the stream go on through every change.
 
 ## Ending a delayed stream
 
-- **End stream** stops at once; what viewers have not seen is dropped.
+- **End Live** stops at once; what viewers have not seen is dropped.
 - **Play what waits, then stop**, in the menu, sends everything captured
   before you chose it, with the time left on the control, then ends the
-  stream by itself. **End stream** ends it sooner. Channels at 0 stop at
+  stream by itself. **End Live** ends it sooner. Channels at 0 stop at
   once.
 - **Stop now and save what waits** ends it at once and writes the rest to
   the recordings folder.

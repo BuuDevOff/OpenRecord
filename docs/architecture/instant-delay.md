@@ -693,7 +693,7 @@ checked.
   same positions; the first file goes with its last reader.
 - **Going down.** At once or little by little, as the menu's switch says;
   what a skip jumps over is saved when the other switch is on.
-- **Stopping.** End stream stops at once; the menu's two other stops play
+- **Stopping.** End Live stops at once; the menu's two other stops play
   out what waits, with a countdown, or save it, for the stream or for one
   channel.
 - **Clips.** `Delayed <date> <time>` in the recordings folder, written on
