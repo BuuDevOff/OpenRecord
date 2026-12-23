@@ -720,6 +720,31 @@ impl std::io::Write for LogLines {
     }
 }
 
+/// The HTTPS client prints the head of each request at the trace level,
+/// sixteen bytes a line: a token cut that way is past what the log's
+/// redaction can recognize.
+#[test]
+fn what_the_https_client_sends_is_not_logged() {
+    for filter in ["info,openrecord=debug", "trace"] {
+        let lines = LogLines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(without_stream_secrets(EnvFilter::new(filter)))
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            // The targets of ureq and of the crate that writes its requests.
+            tracing::trace!(target: "ureq_proto::util", "4265 6172 6572 Bearer.sample-ac");
+            tracing::debug!(target: "ureq::run", "GET https://api.example.test/u?id=42");
+            warn!(target: "wgpu_core", "another crate");
+        });
+        let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("another crate"), "{filter}: {logged}");
+        assert!(!logged.contains("Bearer"), "{filter}: {logged}");
+        assert!(!logged.contains("id=42"), "{filter}: {logged}");
+    }
+}
+
 #[test]
 fn the_text_the_user_draws_is_not_logged() {
     // The filter of the app, and one asked for with RUST_LOG.

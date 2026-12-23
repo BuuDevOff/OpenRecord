@@ -908,12 +908,22 @@ fn without_drawn_text(filter: EnvFilter) -> EnvFilter {
 
 /// `filter` without what the SRT and WebRTC crates say (ADR-0312): the
 /// first prints handshakes, with their stream ID, and the others the
-/// addresses of both ends. The streaming adapters log what matters.
+/// addresses of both ends. The streaming adapters log what matters. Nor
+/// what the HTTPS client says of its requests: `ureq_proto` prints the
+/// bytes of their heads, access token included, sixteen a line, which the
+/// log's redaction cannot put together again, and `ureq` prints addresses.
 fn without_stream_secrets(filter: EnvFilter) -> EnvFilter {
-    ["srt_protocol=off", "str0m=off", "is=off", "dimpl=off"]
-        .iter()
-        .filter_map(|directive| directive.parse().ok())
-        .fold(filter, EnvFilter::add_directive)
+    [
+        "srt_protocol=off",
+        "str0m=off",
+        "is=off",
+        "dimpl=off",
+        "ureq=warn",
+        "ureq_proto=off",
+    ]
+    .iter()
+    .filter_map(|directive| directive.parse().ok())
+    .fold(filter, EnvFilter::add_directive)
 }
 
 /// Replace the in-memory destination and credential ports of `services`
