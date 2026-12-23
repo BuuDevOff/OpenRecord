@@ -74,7 +74,8 @@ fn the_defaults_parse_and_no_two_shortcuts_share_one() {
             }
         }
     }
-    assert_eq!(all().len(), 22);
+    // 22 of the rail and the preview, and one for each of nine scenes.
+    assert_eq!(all().len(), 31);
     // Windows alone gives Duplicate no keys.
     assert_eq!(table.all_keys(DUPLICATE()), rail::DUPLICATE_KEYS);
     assert_eq!(table.all_keys(DUPLICATE()).is_empty(), cfg!(windows));

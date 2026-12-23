@@ -42,6 +42,9 @@ mod panels;
 mod readout;
 mod record;
 mod sampling;
+mod scene_shortcuts;
+#[cfg(test)]
+mod scene_shortcuts_tests;
 mod scenes;
 mod stage;
 mod stats;
@@ -924,7 +927,8 @@ impl ProductionView {
     }
 
     /// `root` with the shortcuts of the tab that work in any of its
-    /// windows: the panels, Record, the studio commands and Instant Delay.
+    /// windows: the panels, Record, the studio commands, Instant Delay and
+    /// the scenes.
     pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
         root.on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
             view.toggle_drawer(Drawer::Chat, cx);
@@ -957,6 +961,7 @@ impl ProductionView {
             view.studio.update(cx, StudioBar::cycle_target);
         }))
         .map(|root| delay_control::on_actions(root, &self.delay))
+        .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
     }
 }
 

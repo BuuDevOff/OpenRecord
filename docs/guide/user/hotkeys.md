@@ -34,6 +34,7 @@ appears beside a changed row and gives it its default keys back, and
 | Ctrl+Shift+A | Apply the next of your delay presets |
 | Ctrl+Shift+E | Emergency protection: hold back what is captured from now on |
 | Ctrl+Shift+G | Return to live from Instant Delay |
+| None until you give some | **Show scene 1 of the list** to **Show scene 9 of the list**: show the scene at that place in the scene list, or prepare it in studio mode |
 
 Ctrl+Shift+N opens and closes the notifications anywhere in the window. It
 cannot be changed, and it is refused to every other shortcut.
@@ -49,8 +50,8 @@ and while a stream is live several of them are refused in words: see
 ## Shortcuts that work in the background
 
 Record, the studio commands (studio mode, Transition, Swap and the
-canvas choice) and the seven Instant Delay shortcuts have an **In
-background** switch on the Hotkeys page. When it is on, the shortcut
+canvas choice), the nine scene shortcuts and the seven Instant Delay
+shortcuts have an **In background** switch on the Hotkeys page. When it is on, the shortcut
 works while Open Record is behind other windows. An Instant Delay
 shortcut that lowers the protection a lot, or that the delay refuses,
 changes nothing from the background: the delay menu waits open on the
