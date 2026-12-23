@@ -34,7 +34,10 @@ interface notify {
 }
 
 /// Needs the capability `storage`. A key has 1 to 64 bytes of a-z, 0-9,
-/// `-`, `_` and `.`, starting with a letter or a digit.
+/// `-`, `_` and `.`, starting with a letter or a digit, not ending with
+/// `.`, and is not a Windows device name, with or without an extension
+/// (con, prn, aux, nul, com1 to com9, lpt1 to lpt9): `aux` and `con.json`
+/// are `invalid`.
 interface storage {
   use types.{refusal};
   /// Keep `value` under `key`, in place of what it held.

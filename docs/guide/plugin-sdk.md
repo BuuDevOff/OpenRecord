@@ -160,7 +160,10 @@ misses a `pong`, sends more than 200 messages in a second, or breaks a
 rule; it starts it again after 1, 5 and 30 seconds, and disables it
 after a fourth fault within 10 minutes. Texts are 1 to 256 characters
 without control characters; storage keys 1 to 64 bytes of `a-z`, `0-9`,
-`-`, `_`, `.`, starting with a letter or a digit.
+`-`, `_`, `.`, starting with a letter or a digit, not ending with `.`,
+and not a Windows device name, with or without an extension (`con`,
+`prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`): `aux` and
+`con.json` are `invalid`.
 
 ### A component instead of a program
 

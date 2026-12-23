@@ -113,9 +113,10 @@ each one does:
 - **The request is refused** with a reply, and the plugin goes on, when
   the call is malformed (`invalid`: a text of 1 to 256 characters
   without control characters, `MAX_TEXT_CHARS`; a storage key of 1 to 64
-  bytes, `MAX_KEY_BYTES`), its capability was not granted
-  (`not-granted`), or a store would go beyond the storage quota or a
-  notification beyond 10 in a minute (`over-quota`).
+  bytes, `MAX_KEY_BYTES`, that Windows takes as a file name, `is_key`),
+  its capability was not granted (`not-granted`), or a store would go
+  beyond the storage quota or a notification beyond 10 in a minute
+  (`over-quota`).
 - **The log line is dropped** when its text breaks the text rule or the
   plugin has sent more than 60 log lines in a minute.
 

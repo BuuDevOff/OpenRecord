@@ -266,6 +266,8 @@ fn calls_keep_the_field_rules() {
     assert!(!store(".hidden").is_well_formed());
     assert!(!store("-flag").is_well_formed());
     assert!(!store("nul").is_well_formed());
+    assert!(!store("aux").is_well_formed());
+    assert!(!store("con.json").is_well_formed());
     assert!(!store("com1.txt").is_well_formed());
     assert!(!store("lpt9").is_well_formed());
     assert!(!store("name.").is_well_formed());
