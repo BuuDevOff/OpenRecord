@@ -64,7 +64,8 @@ described in ADR-0087 and ADR-0214.
   numbers from the adapter.
 - **Moderation events.** `CLEARMSG` (one message, tag `target-msg-id`),
   `CLEARCHAT #channel :login` (a user's timeout or ban, tag
-  `target-user-id`), `CLEARCHAT #channel` (whole chat). Implemented.
+  `target-user-id`), `CLEARCHAT #channel` (whole chat). Implemented, for
+  the alerts a message made too.
 - **Alerts.** `USERNOTICE` for subscriptions (`sub`, `resub`), gifts
   (`subgift`, `submysterygift`) and raids (`raid`), and the `bits` tag of
   a cheer. Implemented. *To verify:* the `msg-param-*` tag names. Follows
@@ -108,6 +109,8 @@ described in ADR-0087 and ADR-0214.
   The WebSocket the Kick website uses is not a documented public API and
   is not used. *To verify:* whether Kick has added a documented
   client-side transport.
+- **Alerts.** Follows, subscriptions and gifts are webhook events too, so
+  they are **not available** for the same reason.
 - **Write.** `POST /public/v1/chat` with a user token holding
   `chat:write`, naming the channel by its identifier, which
   `GET /public/v1/channels` gives with `channel:read`. Implemented. *To

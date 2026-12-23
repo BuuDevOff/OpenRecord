@@ -130,10 +130,38 @@ time in your time zone, and the author's badges. **Emote pictures** and
 **Avatars** are off until you turn them on; they are then loaded from the
 platform's servers.
 
+Scroll up to read back: the messages you read stay in place, and a button
+says how many new ones came and goes to the newest. A chat that drops is
+joined again by itself, and the panel says why it dropped. One that gives
+up says what to do; then press **Try again**. If the sign-in of a Twitch
+account stops working while you are live, its chat is still read, but you
+cannot write to it until you sign in again.
+
+Open Record has no button to delete a message or ban a viewer: do it on
+the platform. What is removed there also leaves the chat, the widgets and
+the alerts.
+
+With an [Instant Delay](../instant-delay.md), the chat panel is live while
+the picture, and the widgets in it, reach your viewers later: they write
+about what they see, not about what you see.
+
 A **Chat widget** in a scene shows the same messages in the preview, the
 recording, the stream and the virtual camera
 ([Scenes and sources](scenes-and-sources.md#adding-a-source)). The
-drawer's filters do not apply to it: it has its own.
+drawer's filters do not apply to it: it has its own. It stays empty, and
+an **Alert widget** gets no alert, until you open the chat: open it before
+you go live.
+
+Which alerts each platform gives:
+
+| Platform | Alerts |
+|----------|--------|
+| Twitch | Subscriptions, gifted subscriptions, raids and cheers. |
+| YouTube | Memberships, gifted memberships, Super Chats and Super Stickers; with a linked account. |
+| Kick | None: Kick sends its events to a public server only. |
+
+No platform gives the alert of a new follower yet, and donations made
+through another service are not read.
 
 ## Virtual camera
 
