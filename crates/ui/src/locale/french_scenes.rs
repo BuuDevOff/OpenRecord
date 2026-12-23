@@ -404,4 +404,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Ne s’entend pas : le son de ce fichier n’a pas pu être lu.",
     ),
     (Key::MediaSoundOfFile, "{name} : {problem}"),
+    (
+        Key::MediaSoundNoRoom,
+        "Ne s’entend pas : la table de mixage n’a plus de place pour une source. Supprimez-en une \
+         dans sa baie de brassage, puis changez de scène.",
+    ),
 ];

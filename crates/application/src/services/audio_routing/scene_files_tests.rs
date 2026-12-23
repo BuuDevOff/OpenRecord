@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::audio_routing::limits::MAX_INPUTS;
-use openrecord_domain::audio_routing::{Input, InputKind, NodeRef, RoutingCommand, Strip};
+use openrecord_domain::audio_routing::{Input, InputId, InputKind, NodeRef, RoutingCommand, Strip};
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::source::{AudioFile, SourceKind};
 
@@ -388,6 +388,63 @@ fn a_source_past_the_last_input_leaves_the_mixer_working_and_is_linked_once_ther
     rig.follow();
     // The input is there now.
     rig.key();
+}
+
+#[test]
+fn the_sources_past_the_last_input_are_told() {
+    use openrecord_domain::source::VideoFile;
+
+    let rig = Rig::new(bed());
+    let before = rig.routing.document().inputs.len();
+    let (mut sources, mut items) = (vec![rig.source], Vec::new());
+    for clip in 0..99 {
+        let video = SourceKind::VideoFile(VideoFile {
+            file: Some(format!("clips/{clip}.mp4")),
+            ..VideoFile::default()
+        });
+        // In the scene that is not on air: they take an input all the same.
+        let (source, item) = rig.scenes.add_source(rig.other, video, None).unwrap();
+        sources.push(source);
+        items.push((source, item));
+    }
+    assert!(rig.routing.scene_sounds_without_room().is_empty());
+    rig.follow();
+    assert_eq!(rig.routing.document().inputs.len(), MAX_INPUTS);
+    // Every source has an input or is told, never both.
+    let heard = || -> Vec<SourceId> {
+        let document = rig.routing.document();
+        let inputs = document.inputs.iter();
+        inputs
+            .filter_map(|input| match input.kind {
+                InputKind::SceneSource(source) => Some(source),
+                _ => None,
+            })
+            .collect()
+    };
+    let untold = rig.routing.scene_sounds_without_room();
+    assert_eq!(untold.len(), 100 - (MAX_INPUTS - before));
+    let mut all = [heard(), untold.clone()].concat();
+    all.sort_unstable();
+    assert_eq!(all, sources);
+
+    // An input removed makes room for one more; its own source, which the
+    // user silenced, is not told.
+    let removed = NodeRef::Input(InputId::from_raw(rig.key().0));
+    rig.routing
+        .edit(&RoutingCommand::Remove { node: removed })
+        .unwrap();
+    rig.follow();
+    let left = rig.routing.scene_sounds_without_room();
+    assert_eq!(left.len(), untold.len() - 1);
+    assert!(!left.contains(&rig.source));
+
+    // A source deleted is not told either, nor one of a collection left.
+    let (_, item) = items.iter().find(|(source, _)| *source == left[0]).unwrap();
+    rig.scenes.remove_items(rig.other, &[*item]).unwrap();
+    rig.follow();
+    assert_eq!(rig.routing.scene_sounds_without_room(), left[1..]);
+    rig.routing.follow_scene_collection(1);
+    assert!(rig.routing.scene_sounds_without_room().is_empty());
 }
 
 #[test]

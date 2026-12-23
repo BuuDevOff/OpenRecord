@@ -96,6 +96,10 @@ lines its sound and its pictures up by their times on the media clock.
 - With the previews hidden and nothing recorded, no input shows the video:
   it is silent.
 - A problem is known once the file was tried, so once its scene was shown.
+- The routing takes 64 inputs (ADR-0021) and a collection thousands of
+  sources. A source with a file that found no room for its input is
+  silent; its item's menu says so and what to do about it
+  (`scene_sounds_without_room`), on air or not.
 
 ## Alternatives considered
 

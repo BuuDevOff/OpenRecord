@@ -345,4 +345,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Not heard: the sound of this file could not be read.",
     ),
     (Key::MediaSoundOfFile, "{name}: {problem}"),
+    (
+        Key::MediaSoundNoRoom,
+        "Not heard: the mixer has no room for another source. Remove one in its patchbay, then \
+         switch scenes.",
+    ),
 ];

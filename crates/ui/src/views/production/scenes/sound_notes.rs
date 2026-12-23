@@ -1,5 +1,6 @@
 //! Why a video, a playlist or an audio file is not heard, in its item's
-//! menu (ADR-0333): it has no sound, or its sound cannot be read.
+//! menu (ADR-0333): it has no sound, its sound cannot be read, or the
+//! mixer has no room for its input.
 //!
 //! The rail asks the routing about once a second, on the background
 //! executor as every call to it, what the engine could not play
@@ -8,7 +9,7 @@
 //!
 //! [`AudioRoutingService::scene_sound_troubles`]: openrecord_application::services::audio_routing::AudioRoutingService::scene_sound_troubles
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui::{Context, Task};
@@ -23,11 +24,12 @@ use super::ScenesRail;
 use crate::locale::{current, fill, text, Key};
 use crate::services::UiServices;
 
-/// The files that were not heard, by source, as last read, and what reads
-/// them again.
+/// The files that were not heard, by source, and the sources without an
+/// input, as last read, and what reads them again.
 #[derive(Default)]
 pub(super) struct SoundNotes {
     troubles: HashMap<SourceId, SoundTrouble>,
+    without_room: HashSet<SourceId>,
     _poll: Option<Task<()>>,
 }
 
@@ -42,13 +44,18 @@ pub(super) fn follow(cx: &mut Context<'_, ScenesRail>) -> SoundNotes {
             return;
         };
         if let Some(routing) = routing {
-            let read = cx
-                .background_executor()
-                .spawn(async move { routing.scene_sound_troubles() });
-            let troubles = read.await.into_iter().collect();
+            let read = cx.background_executor().spawn(async move {
+                let without_room = routing.scene_sounds_without_room();
+                (routing.scene_sound_troubles(), without_room)
+            });
+            let (troubles, without_room) = read.await;
+            let troubles = troubles.into_iter().collect();
+            let without_room = without_room.into_iter().collect();
             let kept = rail.update(cx, |rail, cx| {
-                if rail.sounds.troubles != troubles {
-                    rail.sounds.troubles = troubles;
+                let sounds = &mut rail.sounds;
+                if sounds.troubles != troubles || sounds.without_room != without_room {
+                    sounds.troubles = troubles;
+                    sounds.without_room = without_room;
                     cx.notify();
                 }
             });
@@ -59,8 +66,8 @@ pub(super) fn follow(cx: &mut Context<'_, ScenesRail>) -> SoundNotes {
         cx.background_executor().timer(STATUS_INTERVAL).await;
     });
     SoundNotes {
-        troubles: HashMap::new(),
         _poll: Some(poll),
+        ..SoundNotes::default()
     }
 }
 
@@ -111,6 +118,10 @@ impl ScenesRail {
         let &ItemContent::Source(source) = &self.active_scene()?.item(item)?.content else {
             return None;
         };
+        if self.sounds.without_room.contains(&source) {
+            let full = text(Key::MediaSoundNoRoom, current());
+            return Some(MenuLine::Caption(full.to_owned()));
+        }
         let trouble = self.sounds.troubles.get(&source)?;
         let kind = &self.snapshot.source(source)?.kind;
         sentence(kind, trouble).map(MenuLine::Caption)

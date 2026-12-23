@@ -34,6 +34,15 @@ impl AudioRoutingService {
             .filter_map(|(source, key)| Some((source, engine.sound_trouble(key)?)))
             .collect()
     }
+
+    /// The sources of the scenes with a file that is not heard because the
+    /// mixer has no room for their input, on air or not. They get one once
+    /// there is room and the scenes change. An input the user removed is
+    /// not one of them.
+    #[must_use]
+    pub fn scene_sounds_without_room(&self) -> Vec<SourceId> {
+        self.lock().scene_files.without_room()
+    }
 }
 
 #[cfg(test)]

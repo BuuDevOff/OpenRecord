@@ -16,14 +16,15 @@ use openrecord_application::ports::audio_engine::{
 };
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::scene::SceneService;
-use openrecord_domain::audio_routing::InputKind;
+use openrecord_domain::audio_routing::limits::MAX_INPUTS;
+use openrecord_domain::audio_routing::{InputKind, NodeRef, RoutingCommand};
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::source::{AudioFile, MediaPlaylist, SourceKind, VideoFile};
 
 use super::menus::{MenuKind, MenuLine};
 use super::source_status::STATUS_INTERVAL;
 use super::{demo, ScenesRail};
-use crate::locale::{choose, Language, LanguageChoice};
+use crate::locale::{choose, text, Key, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -72,6 +73,7 @@ impl AudioEnginePort for Engine {
 
 struct Rig {
     service: Arc<SceneService>,
+    routing: Arc<AudioRoutingService>,
     engine: Arc<Engine>,
     source: SourceId,
     item: SceneItemId,
@@ -101,9 +103,10 @@ impl Rig {
             .draft()
             .add_input_command("Media", InputKind::SceneSource(source));
         routing.edit(&add).unwrap();
+        let routing = Arc::new(routing);
         let mut services = UiServices::in_memory();
         services.scenes.service = Arc::clone(&service);
-        services.audio.routing = Some(Arc::new(routing));
+        services.audio.routing = Some(Arc::clone(&routing));
         let mut app = TestAppContext::single();
         app.set_global(services);
         app.set_global(Appearance {
@@ -118,6 +121,7 @@ impl Rig {
         let rail = view.read_with(&cx, |view, _| view.scenes.clone());
         Self {
             service,
+            routing,
             engine,
             source,
             item,
@@ -216,4 +220,50 @@ fn a_playlist_names_the_video_that_has_no_sound() {
     rig.speak(Language::English);
     let said = rig.captions(Some(("clips/two.mp4", SoundProblem::NoSound)));
     assert!(says(&said, "two.mp4: This file has no sound."), "{said:?}");
+}
+
+/// The mixer takes 64 inputs and a collection thousands of sources: the
+/// videos past the last input say why they are silent.
+#[test]
+fn a_video_the_mixer_has_no_room_for_says_so() {
+    let video = SourceKind::VideoFile(VideoFile {
+        file: Some("clips/last.mp4".to_owned()),
+        ..VideoFile::default()
+    });
+    // In a routing that never saw its source, filled to the last input.
+    let mut rig = Rig::new(video);
+    let linked = rig.routing.document().inputs.last().unwrap().id;
+    let remove = RoutingCommand::Remove {
+        node: NodeRef::Input(linked),
+    };
+    rig.routing.edit(&remove).unwrap();
+    while rig.routing.document().inputs.len() < MAX_INPUTS {
+        let filler = InputKind::DefaultCapture;
+        let add = rig.routing.draft().add_input_command("Filler", filler);
+        rig.routing.edit(&add).unwrap();
+    }
+    let follow = |rig: &Rig| {
+        let scenes = &rig.service;
+        rig.routing
+            .follow_scene_audio(&scenes.snapshot(), scenes.active(), &scenes.sounds())
+            .unwrap();
+    };
+    follow(&rig);
+    let english = "Not heard: the mixer has no room for another source. Remove one in its \
+                   patchbay, then switch scenes.";
+    let french = text(Key::MediaSoundNoRoom, Language::French);
+    assert_ne!(french, english);
+    rig.speak(Language::English);
+    let said = rig.captions(None);
+    assert!(says(&said, english), "{said:?}");
+    rig.speak(Language::French);
+    let said = rig.captions(None);
+    assert!(says(&said, french), "{said:?}");
+
+    // With room again, it is linked and nothing is said.
+    let node = NodeRef::Input(rig.routing.document().inputs.last().unwrap().id);
+    rig.routing.edit(&RoutingCommand::Remove { node }).unwrap();
+    follow(&rig);
+    let said = rig.captions(None);
+    assert!(!says(&said, french), "{said:?}");
 }

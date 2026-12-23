@@ -131,6 +131,19 @@ fn input_name(name: &str) -> String {
 }
 
 impl SceneFiles {
+    /// The sources with a file that got no input: the routing had no room
+    /// for one more ([`AudioRoutingService::link`]). Nothing right after a
+    /// switch, until the new collection is followed.
+    pub(super) fn without_room(&self) -> Vec<SourceId> {
+        if self.switched {
+            return Vec::new();
+        }
+        let sources = self.files.keys().copied();
+        sources
+            .filter(|source| !self.linked.contains_key(source))
+            .collect()
+    }
+
     /// The files of the linked inputs of `document`, for the engine.
     pub(super) fn audio_files(&self, document: &RoutingDocument) -> Vec<AudioFileSource> {
         self.files

@@ -3320,6 +3320,7 @@ keys! {
     MediaSoundMissing = "production.scenes.media_sound_missing",
     MediaSoundUnreadable = "production.scenes.media_sound_unreadable",
     MediaSoundOfFile = "production.scenes.media_sound_of_file",
+    MediaSoundNoRoom = "production.scenes.media_sound_no_room",
     // The scenes rail's menus, rows and source settings (ADR-0294).
     RailRename = "production.rail.rename",
     RailDuplicate = "production.rail.duplicate",
