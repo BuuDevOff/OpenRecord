@@ -68,7 +68,8 @@ Constraints:
    (`load_cutting`), so the folder is decoded once. A folder that cannot
    be played changes nothing and the reason is shown. Another rate keeps
    the cut on the same image. Of two reads for a canvas that overlap, the
-   last one asked wins. Leaving and coming back to Stinger reads nothing.
+   last one asked wins, unless it is refused. Leaving and coming back to
+   Stinger reads nothing.
 4. **Kept in `studio.json`, version 2.** Each canvas gains the direction
    of its wipe, its stinger (folder, rate, cut point) and its preview
    switch. A version 1 file is read, with their defaults, and written

@@ -14,8 +14,9 @@
 //! Reading the frames blocks on the disk: [`StudioStingers::set`],
 //! [`StudioStingers::choose`] and [`StudioStingers::read_kept`] are called
 //! off the UI thread. A folder that cannot be played changes nothing.
-//! When two reads for a canvas overlap, the one asked last wins. Errors
-//! and logs never name the folder or a file: they are the user's content.
+//! When two reads for a canvas overlap, the one asked last wins; one that
+//! fails leaves the canvas to the other. Errors and logs never name the
+//! folder or a file: they are the user's content.
 //!
 //! The stingers chosen are kept between runs with the studio (ADR-0291):
 //! [`StudioStingers::keep`] takes them back at startup without reading
@@ -152,9 +153,28 @@ struct Slot {
     ready: Option<Ready>,
     /// Why the stinger kept from the last run is not ready.
     problem: Option<String>,
-    /// The last read asked for this canvas: an older one that ends later
-    /// changes nothing.
+    /// The last read asked for this canvas.
     asked: u64,
+    /// The read this slot comes from: an older one that ends later changes
+    /// nothing.
+    taken: u64,
+}
+
+impl Slot {
+    /// Take the stinger the read `asked` made, unless a later read was
+    /// taken already. Returns whether it was taken.
+    fn take(&mut self, asked: u64, ready: &Ready) -> bool {
+        if asked <= self.taken {
+            return false;
+        }
+        *self = Self {
+            ready: Some(ready.clone()),
+            problem: None,
+            asked: self.asked,
+            taken: asked,
+        };
+        true
+    }
 }
 
 struct State {
@@ -395,7 +415,7 @@ impl StudioStingers {
                     let mut state = self.state();
                     for canvas in target.canvases() {
                         let slot = &mut state.slots[index(canvas)];
-                        if slot.asked == asked[index(canvas)] {
+                        if slot.taken < asked[index(canvas)] {
                             slot.problem = Some(error.to_string());
                         }
                     }
@@ -420,8 +440,10 @@ impl StudioStingers {
         let asked = state.ask(target);
         state.settings.lock().set(target, None);
         for canvas in target.canvases() {
+            let asked = asked[index(canvas)];
             state.slots[index(canvas)] = Slot {
-                asked: asked[index(canvas)],
+                asked,
+                taken: asked,
                 ..Slot::default()
             };
             state.hand_out(canvas);
@@ -447,7 +469,7 @@ impl StudioStingers {
     }
 
     /// Make `ready` the stinger of `settings` and the transition of the
-    /// `target` canvases for which `asked` is still the last read.
+    /// `target` canvases that took no stinger asked after `asked`.
     fn apply(
         &self,
         target: CanvasTarget,
@@ -457,12 +479,9 @@ impl StudioStingers {
     ) {
         let mut state = self.state();
         for canvas in target.canvases() {
-            let slot = &mut state.slots[index(canvas)];
-            if slot.asked != asked[index(canvas)] {
+            if !state.slots[index(canvas)].take(asked[index(canvas)], ready) {
                 continue;
             }
-            slot.ready = Some(ready.clone());
-            slot.problem = None;
             state
                 .settings
                 .lock()
@@ -482,12 +501,9 @@ impl StudioStingers {
     fn ready_again(&self, target: CanvasTarget, asked: [u64; 2], ready: &Ready) {
         let mut state = self.state();
         for canvas in target.canvases() {
-            let slot = &mut state.slots[index(canvas)];
-            if slot.asked != asked[index(canvas)] {
+            if !state.slots[index(canvas)].take(asked[index(canvas)], ready) {
                 continue;
             }
-            slot.ready = Some(ready.clone());
-            slot.problem = None;
             state.hand_out(canvas);
             if self.studio.transition_for(canvas).kind() == TransitionKind::Stinger {
                 self.studio

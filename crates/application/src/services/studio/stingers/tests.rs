@@ -262,6 +262,9 @@ struct Held {
 
 impl StingerLoader for Held {
     fn load(&self, folder: &Path, _: FrameRate, _: Duration) -> Result<LoadedStinger, String> {
+        if folder == Path::new("empty") {
+            return Err("The stinger folder holds no frame.".into());
+        }
         let frames = if folder == Path::new("slow") {
             self.started.send(()).unwrap();
             self.go.lock().unwrap().recv().unwrap();
@@ -302,4 +305,36 @@ fn of_two_reads_that_overlap_the_last_one_asked_wins() {
     assert_eq!(studio.transition_for(PC).duration_ms(), 334);
     assert_eq!(stingers.settings(MOBILE), Some(slow));
     assert_eq!(studio.transition_for(MOBILE).duration_ms(), 1_000);
+}
+
+/// A folder refused while the stinger of the last run is still being read
+/// changes nothing: the kept one is not lost with it.
+#[test]
+fn a_folder_refused_meanwhile_does_not_drop_the_stinger_being_read() {
+    let studio = Arc::new(StudioService::new(Arc::new(SceneService::in_memory())));
+    let (started, has_started) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel();
+    let stingers = Arc::new(StudioStingers::new(
+        Arc::clone(&studio),
+        Arc::new(Held {
+            started,
+            go: Mutex::new(gone),
+        }),
+    ));
+    let mut kept = CanvasStingers::default();
+    let slow = StingerSettings::new("slow", FrameRate::FPS_30, 0).unwrap();
+    kept.set(CanvasTarget::Both, Some(&slow));
+    stingers.keep(&kept);
+    let reading = Arc::clone(&stingers);
+    let thread = std::thread::spawn(move || reading.read_kept());
+    has_started.recv().unwrap();
+    assert!(stingers
+        .choose(CanvasTarget::Both, Path::new("empty"), FrameRate::FPS_30)
+        .is_err());
+    go.send(()).unwrap();
+    // A second read of it would fail rather than wait.
+    drop(go);
+    assert_eq!(thread.join().unwrap(), 2);
+    assert!(stingers.is_ready(PC) && stingers.is_ready(MOBILE));
+    assert_eq!(stingers.chosen(), kept);
 }
