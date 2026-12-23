@@ -102,6 +102,11 @@ fn variable(kbps: u32) -> RateControlMode {
     }
 }
 
+/// A count of packets or bits, as the pictures are counted.
+fn whole(count: usize) -> i64 {
+    i64::try_from(count).expect("a few pictures")
+}
+
 /// Each for longer than it took to overflow: 50, 205 and 116 pictures.
 #[test]
 fn a_black_scene_is_encoded_at_any_bitrate_the_settings_take() {
@@ -113,13 +118,13 @@ fn a_black_scene_is_encoded_at_any_bitrate_the_settings_take() {
         (variable(most), 180),
     ] {
         let packets = encoded(rate, None, frames, 0);
-        assert_eq!(packets.len() as i64, frames, "{rate:?}");
+        assert_eq!(whole(packets.len()), frames, "{rate:?}");
         for (index, packet) in packets.iter().enumerate() {
             assert_eq!(packet.is_keyframe, index % GOP as usize == 0, "{rate:?}");
         }
         // Black costs next to nothing: 5 to 6 kb/s measured.
-        let bits: usize = packets.iter().map(|packet| packet.data.len() * 8).sum();
-        let kbps = bits as i64 * 30 / frames / 1_000;
+        let bits = whole(packets.iter().map(|packet| packet.data.len() * 8).sum());
+        let kbps = bits * 30 / frames / 1_000;
         assert!(kbps < 20, "{rate:?} spent {kbps} kb/s on black");
     }
 }
@@ -131,7 +136,7 @@ fn a_busy_scene_after_a_still_one_is_brought_back_to_its_bitrate() {
     const KBPS: u32 = 400;
     let (still, busy) = (240, 150);
     let packets = encoded(variable(KBPS), Some(1), still, busy);
-    assert_eq!(packets.len() as i64, still + busy);
+    assert_eq!(whole(packets.len()), still + busy);
     let last_two_seconds: usize = packets[packets.len() - 60..]
         .iter()
         .map(|packet| packet.data.len() * 8)
