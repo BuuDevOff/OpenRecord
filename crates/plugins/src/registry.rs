@@ -9,7 +9,7 @@
 //!   "format": "openrecord.plugin-index",
 //!   "version": 1,
 //!   "sequence": 12,
-//!   "expires": 1767225600,
+//!   "expires": <a time still to come>,
 //!   "plugins": [
 //!     {
 //!       "id": "org.example.notes",

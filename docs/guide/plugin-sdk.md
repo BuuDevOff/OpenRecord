@@ -320,7 +320,7 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
   "format": "openrecord.plugin-index",
   "version": 1,
   "sequence": 12,
-  "expires": 1767225600,
+  "expires": <a time still to come>,
   "plugins": [
     {
       "id": "org.example.notes",
@@ -337,8 +337,9 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
 }
 ```
 
-`sequence` only grows and `expires` is in seconds since 1970: an older,
-replayed or expired index is refused. A version the index lists with
+`sequence` only grows and `expires` is in seconds since 1970 (UTC), a
+whole number: an older, replayed or expired index is refused, so sign a
+new one before that time. A version the index lists with
 its manifest's SHA-256, signed by the publisher key it names, installs
 as "from the registry"; a revoked version is refused and, at the next
 refresh, disabled where installed.
