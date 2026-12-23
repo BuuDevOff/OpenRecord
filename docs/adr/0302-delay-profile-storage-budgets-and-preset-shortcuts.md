@@ -98,9 +98,9 @@ it and does not resume, however old the held content gets, until the next
 target. The leak guard keeps the delay in force underneath. A channel that
 streams live is taken over first, at the saved delay or 30 s, without
 changing the settings; once a delay runs, what it stores in is enough and
-no disk is waited for. A catch-up at a higher speed (ADR-0301) ends where it plays. With a delay per channel,
-the delay the user sets ends the hold for all of them, and a channel set to
-more keeps its own. The next target resumes at the content that is that
+no disk is waited for. A catch-up at a higher speed (ADR-0301) ends where
+it plays. With a delay per channel, the delay the user sets ends the hold
+for all of them, and a channel set to more keeps its own. The next target resumes at the content that is that
 old, never before where the output held, so the span held back is skipped.
 A stop that would play out what waits stops at once instead. The readout's
 states stay as they are (`ProtectedFallback`), and

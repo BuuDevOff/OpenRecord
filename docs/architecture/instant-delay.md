@@ -1002,7 +1002,11 @@ that carries an audio track its epoch does not store with the video.
 Audio stored before a keyframe but captured after it waits behind the
 keyframe until it is due. Measured over two tracks, at eight frame rates
 with 44.1 and 48 kHz: no packet before its capture time plus the delay,
-and within a segment an A/V offset of at most one audio tick.
+and within a segment an A/V offset of at most one audio tick. Over one
+RTMP connection whose delay is taken on, raised, lowered and let go, the
+server's messages keep the sound within 1 ms of the picture it was
+captured with, splices included
+(`crates/streaming/tests/instant_delay_changes.rs`).
 
 ### 10.1 Sources kept live as built (17.9b)
 
@@ -1030,8 +1034,11 @@ streaming lane, over delayed content only.
   1.08 % of one core per split destination over three runs.
 
 Verified by offline audio tests over fake codecs, sample by sample,
-including behind a real leak guard. Not verified: the engine's two
-mixes, Media Foundation codecs behind the lane, a loopback receiver.
+including behind a real leak guard; the engine's two mixes, rendered and
+added up (`crates/audio/tests/live_split.rs`); and Media Foundation's
+codecs behind the lane, up to a streaming lane
+(`tests/tests/instant_delay_live_audio.rs`). Not verified: a kept source
+through a connection to a receiver, a real device or a platform.
 
 ## 11. Profiles
 
