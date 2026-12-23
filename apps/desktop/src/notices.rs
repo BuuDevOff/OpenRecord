@@ -15,7 +15,8 @@
 //! - The window's inbox ([`hand_inbox`]) takes what other threads post:
 //!   an automatic remux that wrote its copy posts its event there
 //!   ([`remux_notice`]), one that failed too ([`remux_failed_notice`]),
-//!   as the disk space watch posts its stop.
+//!   as do the disk space watch its stop and the Record control a
+//!   recording that ended on its own ([`StopNotices`]).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -26,6 +27,9 @@ use openrecord_application::ports::notifications::{
     Notice, NoticeTopic, NotifyError, SystemNotifier,
 };
 use openrecord_application::services::destinations::TitleFailedHook;
+use openrecord_application::services::program_output::RecordingEnd;
+use openrecord_application::services::recorder::EndedHook;
+use openrecord_application::services::recorder_space::SpaceStopHook;
 use openrecord_ui::{BackgroundEvent, NotificationInbox, TitleNotSet, TitleProblem, UiServices};
 use tracing::{info, warn};
 
@@ -72,6 +76,33 @@ pub fn remux_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync
 /// copy that is not there. Only queues.
 pub fn remux_failed_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFailed))
+}
+
+/// What the Record control calls when a recording stops that nobody
+/// stopped. Each only queues, as the threads that call them need.
+pub struct StopNotices {
+    /// The disk space watch stopped it.
+    pub low_space: SpaceStopHook,
+    /// It ended on its own: its file could not be written, or its capture
+    /// or encoder failed.
+    pub ended: EndedHook,
+}
+
+/// Post to `inbox` each recording that stops without the user, and why
+/// (ADR-0247): said in the window, and told to the system while the
+/// window is away. The status line of Production says it too, to who
+/// looks at it.
+pub fn stop_notices(inbox: &Arc<NotificationInbox>) -> StopNotices {
+    let (low_space, ended) = (Arc::clone(inbox), Arc::clone(inbox));
+    StopNotices {
+        low_space: Arc::new(move || low_space.post_event(BackgroundEvent::LowSpaceStop)),
+        ended: Arc::new(move |why| {
+            // Every recording says one of these; what else could end it
+            // is its pipeline.
+            let end = RecordingEnd::of_sentence(why).unwrap_or(RecordingEnd::Pipeline);
+            ended.post_event(BackgroundEvent::RecordingEnded(end));
+        }),
+    }
 }
 
 /// Post to `inbox` which channel's title was not set at Go Live and why

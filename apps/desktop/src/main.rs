@@ -169,7 +169,7 @@ use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
 use openrecord_application::services::recorder::RecorderService;
-use openrecord_application::services::recorder_space::{SpaceStopHook, SpaceValve};
+use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
@@ -201,8 +201,7 @@ use openrecord_storage::{
 };
 use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
-    AudioServices, BackgroundEvent, NotificationInbox, Persistence, ScenePersistence,
-    SceneServices, UiServices, UpdateServices,
+    AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
 };
 use openrecord_updates::{installed_by_setup, DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
@@ -281,7 +280,7 @@ fn main() {
         &outputs,
         valve,
         studio_wiring::scene_on_air(&services),
-        low_space_notice(Arc::clone(&inbox)),
+        notices::stop_notices(&inbox),
     );
     remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
     remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
@@ -448,8 +447,8 @@ fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
 /// `preferences` ask for it (ADR-0122), and the remuxes it runs are
 /// returned for the exit to cancel (ADR-0177). The recorder stops before
 /// the disk is full and says when space is low, the space watch holding
-/// `valve`, the one `launcher` writes through (ADR-0084), and calls
-/// `on_space_stop` when it stops a recording; that watch's
+/// `valve`, the one `launcher` writes through (ADR-0084); `stops` is told
+/// when it stops a recording and when one ends on its own. That watch's
 /// free space is returned too, for the transport bar (ADR-0162). A
 /// pattern's `{scene}` is the name of the scene `scene` says is on air
 /// at the start (TASK.md 8.1f).
@@ -460,7 +459,7 @@ fn record_control(
     outputs: &Arc<recovery::OutputsInUse>,
     valve: SpaceValve,
     scene: Arc<dyn SceneOnAir>,
-    on_space_stop: SpaceStopHook,
+    stops: notices::StopNotices,
 ) -> RecordControl {
     let (launcher, remux_jobs) = recording::with_auto_remux(launcher, Arc::clone(preferences));
     let recorder = Arc::new(
@@ -468,28 +467,21 @@ fn record_control(
             recovery::track(launcher, outputs),
             Arc::clone(recordings) as _,
         )
-        .with_scene(scene),
+        .with_scene(scene)
+        .with_ended_hook(stops.ended),
     );
     let (recorder, meters) = recording::watch_space(
         recorder,
         Arc::clone(recordings) as _,
         Arc::clone(preferences),
         valve,
-        Some(on_space_stop),
+        Some(stops.low_space),
     );
     RecordControl {
         recorder,
         remux_jobs,
         meters,
     }
-}
-
-/// Post the low-space stop to `inbox` each time the disk space watch
-/// stops a recording (ADR-0247): said in the window, and told to the
-/// system while the window is away. Only queues, as the watch's thread
-/// needs.
-fn low_space_notice(inbox: Arc<NotificationInbox>) -> SpaceStopHook {
-    Arc::new(move || inbox.post_event(BackgroundEvent::LowSpaceStop))
 }
 
 /// Tell the engine of `audio` whether `recorder` records and whether

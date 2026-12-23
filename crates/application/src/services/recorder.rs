@@ -14,7 +14,10 @@
 //! ([`LaunchedRecording::ended`]), is stopped as soon as the status sees
 //! it, on a thread of its own, so that the status reads `Stopping` and
 //! then `Ready` with the kept file and why it stopped, without the user
-//! pressing Stop (TASK.md 7.7).
+//! pressing Stop (TASK.md 7.7). [`RecorderService::with_ended_hook`] is
+//! told then, so that a user away from the window learns of it. A stop
+//! asked for, by the user, the disk space watch or the exit, tells it
+//! nothing.
 //!
 //! What a start records comes from the folder too (TASK.md 8.1f,
 //! ADR-0191): the canvases, one file each, launched one after the other
@@ -45,6 +48,11 @@ use crate::ports::recorder::{
 use crate::services::recording::SplitLimits;
 
 mod canvases;
+
+/// Called once a recording that ended on its own is stopped and its file
+/// closed, with the sentence that says why it ended
+/// ([`LaunchedRecording::ended`]).
+pub type EndedHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The highest number tried after a taken name (` (2)` up to this) with
 /// the default pattern; other patterns may try more
@@ -117,6 +125,8 @@ pub struct RecorderService {
     scene: Option<Arc<dyn SceneOnAir>>,
     /// Why nothing can be recorded, when the first setup said so.
     probed: OnceLock<Result<(), String>>,
+    /// Told of each recording that ended on its own.
+    on_end: Option<EndedHook>,
     /// Shared with the thread that stops a recording that ended on its
     /// own.
     state: Arc<Mutex<State>>,
@@ -140,6 +150,7 @@ impl RecorderService {
             folder,
             scene: None,
             probed: OnceLock::new(),
+            on_end: None,
             state: Arc::new(Mutex::new(State::Idle {
                 last: None,
                 problem: None,
@@ -152,6 +163,15 @@ impl RecorderService {
     #[must_use]
     pub fn with_scene(mut self, scene: Arc<dyn SceneOnAir>) -> Self {
         self.scene = Some(scene);
+        self
+    }
+
+    /// Call `hook` once for each recording that ended on its own, after
+    /// its file is closed, on the thread that stopped it and with no lock
+    /// held.
+    #[must_use]
+    pub fn with_ended_hook(mut self, hook: EndedHook) -> Self {
+        self.on_end = Some(hook);
         self
     }
 
@@ -191,12 +211,16 @@ impl RecorderService {
         let ending = Arc::new(Mutex::new(Some((run, reason))));
         let theirs = Arc::clone(&ending);
         let shared = Arc::clone(&self.state);
+        let on_end = self.on_end.clone();
         let spawned = thread::Builder::new()
             .name(END_THREAD.to_owned())
             .spawn(move || {
                 let taken = theirs.lock().unwrap_or_else(PoisonError::into_inner).take();
                 if let Some((run, reason)) = taken {
-                    let _ = settle(&shared, run.stop(), Some(reason));
+                    let _ = settle(&shared, run.stop(), Some(reason.clone()));
+                    if let Some(on_end) = on_end {
+                        on_end(&reason);
+                    }
                 }
             });
         match spawned {
@@ -1169,6 +1193,37 @@ mod tests {
                 problem: Some(WRITE_FAILED.into()),
             }
         );
+    }
+
+    #[test]
+    fn only_a_recording_that_ended_on_its_own_tells_the_hook_and_once() {
+        let launcher = Arc::new(Launcher::ready());
+        let (told, heard) = mpsc::channel();
+        let told = Mutex::new(told);
+        let recorder = RecorderService::new(launcher.clone(), folder()).with_ended_hook(Arc::new(
+            move |why: &str| {
+                told.lock().unwrap().send(why.to_owned()).unwrap();
+            },
+        ));
+        // Stopped by the user, then stopped by the user before any status
+        // saw that it had ended: the user knows it stopped.
+        recorder.start().unwrap();
+        recorder.stop().unwrap();
+        recorder.start().unwrap();
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+        recorder.stop().unwrap();
+
+        *launcher.ended.lock().unwrap() = None;
+        recorder.start().unwrap();
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+        wait_ready(&recorder);
+        // The first thing the hook hears is the third recording's end.
+        let why = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(why, WRITE_FAILED);
+        recorder.status();
+        drop(recorder);
+        // The hook went with the recorder: nothing more can be said.
+        assert_eq!(heard.recv(), Err(mpsc::RecvError));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Background events told outside the window too (ADR-0247): a replay
 //! saved, a remux finished or failed, a channel that dropped, a recording stopped
-//! for low disk space.
+//! for low disk space or that ended on its own.
 //!
 //! A notification that carries a [`BackgroundEvent`] is shown in the
 //! window as always and, when the window is not in front and the user
@@ -19,6 +19,7 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::notifications::{Notice, NoticeTopic, SystemNotifier};
+use openrecord_application::services::program_output::RecordingEnd;
 
 use super::notifications::{Notification, NotificationTone};
 use crate::locale::{text, Key, Language};
@@ -41,6 +42,8 @@ pub enum BackgroundEvent {
     ChannelDropped,
     /// A recording stopped because the disk was nearly full.
     LowSpaceStop,
+    /// A recording ended on its own, and why: nobody pressed Stop.
+    RecordingEnded(RecordingEnd),
     /// What the viewers of a delayed stream did not see was saved.
     DelayClipSaved,
     /// It could not be saved.
@@ -63,7 +66,7 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
@@ -73,6 +76,9 @@ impl BackgroundEvent {
         Self::TitleNotSet(TitleProblem::Unreachable),
         Self::ChannelDropped,
         Self::LowSpaceStop,
+        Self::RecordingEnded(RecordingEnd::Write),
+        Self::RecordingEnded(RecordingEnd::Stalled),
+        Self::RecordingEnded(RecordingEnd::Pipeline),
         Self::DelayClipSaved,
         Self::DelayClipFailed,
     ];
@@ -81,7 +87,9 @@ impl BackgroundEvent {
     pub(crate) const fn topic(self) -> NoticeTopic {
         match self {
             Self::ReplaySaved | Self::DelayClipSaved | Self::DelayClipFailed => NoticeTopic::Replay,
-            Self::RemuxFinished | Self::RemuxFailed => NoticeTopic::Recording,
+            Self::RemuxFinished | Self::RemuxFailed | Self::RecordingEnded(_) => {
+                NoticeTopic::Recording
+            }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
             Self::LowSpaceStop => NoticeTopic::Storage,
         }
@@ -113,6 +121,14 @@ impl BackgroundEvent {
                 Key::SystemNoticeChannelDroppedBody,
             ),
             Self::LowSpaceStop => (Key::SystemNoticeLowSpace, Key::SystemNoticeLowSpaceBody),
+            Self::RecordingEnded(end) => (
+                Key::SystemNoticeRecordingEnded,
+                match end {
+                    RecordingEnd::Write => Key::SystemNoticeRecordingWriteBody,
+                    RecordingEnd::Stalled => Key::SystemNoticeRecordingStalledBody,
+                    RecordingEnd::Pipeline => Key::SystemNoticeRecordingPipelineBody,
+                },
+            ),
             Self::DelayClipSaved => (Key::SystemNoticeDelayClip, Key::SystemNoticeDelayClipBody),
             Self::DelayClipFailed => (
                 Key::SystemNoticeDelayClipFailed,
@@ -142,7 +158,9 @@ impl BackgroundEvent {
             Self::ReplaySaved | Self::RemuxFinished | Self::DelayClipSaved => {
                 NotificationTone::Done
             }
-            Self::RemuxFailed | Self::DelayClipFailed => NotificationTone::Failure,
+            Self::RemuxFailed | Self::DelayClipFailed | Self::RecordingEnded(_) => {
+                NotificationTone::Failure
+            }
             Self::TitleNotSet(_) | Self::ChannelDropped | Self::LowSpaceStop => {
                 NotificationTone::Warning
             }

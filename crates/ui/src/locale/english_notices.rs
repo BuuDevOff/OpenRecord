@@ -74,6 +74,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeLowSpaceBody,
         "Free some disk space before you record again.",
     ),
+    (
+        Key::SystemNoticeRecordingEnded,
+        "The recording stopped on its own",
+    ),
+    (
+        Key::SystemNoticeRecordingWriteBody,
+        "Its file could not be written. Check the recordings folder and its disk, then record \
+         again.",
+    ),
+    (
+        Key::SystemNoticeRecordingStalledBody,
+        "Its disk stopped taking data. The stream goes on. Record to a faster disk.",
+    ),
+    (
+        Key::SystemNoticeRecordingPipelineBody,
+        "The capture or the encoder stopped. What was recorded is kept. Press Record to go on.",
+    ),
     // The Hotkeys page, for the keys of the notifications (ADR-0314).
     (
         Key::HotkeyOpensNotifications,
@@ -105,8 +122,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::GeneralSystemNoticesHelp,
         "While Open Record is not in front, the system tells you that a replay was saved, a \
-         recording was converted, a live channel dropped or a recording stopped for low disk \
-         space.",
+         recording was converted, a live channel dropped or a recording stopped by \
+         itself.",
     ),
     (
         Key::GeneralSystemNoticesUnavailable,

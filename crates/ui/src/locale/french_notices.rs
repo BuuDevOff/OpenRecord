@@ -68,6 +68,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Libérez de l’espace disque avant d’enregistrer à nouveau.",
     ),
     (
+        Key::SystemNoticeRecordingEnded,
+        "L’enregistrement s’est arrêté tout seul",
+    ),
+    (
+        Key::SystemNoticeRecordingWriteBody,
+        "Impossible d’écrire son fichier. Vérifiez le dossier et le disque, puis relancez-le.",
+    ),
+    (
+        Key::SystemNoticeRecordingStalledBody,
+        "Son disque ne suivait plus. Le direct continue. Enregistrez sur un disque plus rapide.",
+    ),
+    (
+        Key::SystemNoticeRecordingPipelineBody,
+        "La capture ou l’encodeur s’est arrêté. Ce qui était enregistré est gardé. Relancez-le.",
+    ),
+    (
         Key::HotkeyOpensNotifications,
         "{keys} ouvre et ferme les notifications. Choisissez d’autres touches.",
     ),
@@ -102,7 +118,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::GeneralSystemNoticesHelp,
         "Quand Open Record n’est pas au premier plan, le système vous dit qu’un replay a été \
          enregistré, qu’un enregistrement a été converti, qu’une chaîne en direct a décroché ou \
-         qu’un enregistrement s’est arrêté faute d’espace disque.",
+         qu’un enregistrement s’est arrêté tout seul.",
     ),
     (
         Key::GeneralSystemNoticesUnavailable,

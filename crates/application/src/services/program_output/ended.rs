@@ -16,7 +16,7 @@ use std::sync::atomic::Ordering;
 use super::{lock, RecordingClock};
 
 /// Why a recording on the program pipeline ended before its stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RecordingEnd {
     /// Its muxer stopped: the file could not be written, as on a full
     /// disk. What was written before is kept.
@@ -30,6 +30,16 @@ pub enum RecordingEnd {
 }
 
 impl RecordingEnd {
+    /// Every reason.
+    pub const ALL: [Self; 3] = [Self::Write, Self::Stalled, Self::Pipeline];
+
+    /// The reason `sentence` says, as [`RecordingEnd::sentence`] writes
+    /// it.
+    #[must_use]
+    pub fn of_sentence(sentence: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|end| end.sentence() == sentence)
+    }
+
     /// What the user reads once the recording has stopped, in one
     /// sentence. It names no file and no folder.
     #[must_use]

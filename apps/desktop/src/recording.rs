@@ -100,6 +100,8 @@ use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 pub use replay::ReplaySaver;
 
 pub use auto_remux::RemuxJobs;
+#[cfg(test)]
+pub use conditions::follow_conditions_awake;
 pub use conditions::{
     follow_conditions, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
 };

@@ -2240,6 +2240,14 @@ keys! {
     SystemNoticeLowSpace = "notifications.system.low_space",
     /// Its body.
     SystemNoticeLowSpaceBody = "notifications.system.low_space_body",
+    /// What the system shows of a recording that ended on its own.
+    SystemNoticeRecordingEnded = "notifications.system.recording_ended",
+    /// Why: its file could not be written.
+    SystemNoticeRecordingWriteBody = "notifications.system.recording_write_body",
+    /// Why: its disk stopped taking data while live.
+    SystemNoticeRecordingStalledBody = "notifications.system.recording_stalled_body",
+    /// Why: the capture or the encoder failed.
+    SystemNoticeRecordingPipelineBody = "notifications.system.recording_pipeline_body",
     /// What the system shows once the content the viewers of a delayed
     /// stream did not see was saved.
     SystemNoticeDelayClip = "notifications.system.delay_clip",

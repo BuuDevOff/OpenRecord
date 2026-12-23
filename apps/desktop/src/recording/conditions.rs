@@ -164,7 +164,7 @@ pub fn follow_conditions(
 }
 
 /// [`follow_conditions`], the system kept awake through `keep_awake`.
-fn follow_conditions_awake(
+pub fn follow_conditions_awake(
     recorder: Arc<dyn Recorder>,
     live: Arc<dyn GoLive>,
     engine: EngineOf,
