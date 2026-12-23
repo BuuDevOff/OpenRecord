@@ -73,6 +73,8 @@ pub const STOPPED_FULL: &str =
 struct Shared {
     /// The line under Record while space is low.
     note: Option<&'static str>,
+    /// Why the last start was refused, until the next one.
+    refused: Option<&'static str>,
     /// Why the last recording stopped on its own.
     problem: Option<&'static str>,
     /// The file of a recording the watch stopped, for the user's stop
@@ -229,6 +231,7 @@ impl SpaceWatchedRecorder {
             }
             Ok(StartDecision::Refuse) => {
                 warn!("the recording did not start: the disk is almost full");
+                lock(&self.shared).refused = Some(DISK_FULL);
                 Err(RecorderError::Folder(DISK_FULL.to_owned()))
             }
             Err(error) => {
@@ -410,7 +413,13 @@ impl Recorder for SpaceWatchedRecorder {
             } => RecorderStatus::Ready {
                 setup,
                 last,
-                problem: problem.or_else(|| shared.problem.map(str::to_owned)),
+                // The recorder never saw a start refused here: what it
+                // says is about the recording before.
+                problem: shared
+                    .refused
+                    .map(str::to_owned)
+                    .or(problem)
+                    .or_else(|| shared.problem.map(str::to_owned)),
             },
             other => other,
         }
@@ -626,6 +635,13 @@ mod tests {
         }
     }
 
+    fn problem(recorder: &SpaceWatchedRecorder) -> Option<String> {
+        match recorder.status() {
+            RecorderStatus::Ready { problem, .. } => problem,
+            other => panic!("not ready: {other:?}"),
+        }
+    }
+
     #[test]
     fn a_nearly_full_disk_starts_nothing() {
         let rig = rig(500 * MIB);
@@ -694,15 +710,47 @@ mod tests {
         assert_eq!(rig.recorder.stop(), Ok(file()));
         assert_eq!(rig.recorder.stop(), Err(RecorderError::NotRecording));
 
-        // The next start clears the reason, and space is still short.
+        // The next start is refused, as space is still short: that is
+        // what the status says now.
         assert_eq!(
             rig.recorder.start(),
             Err(RecorderError::Folder(DISK_FULL.to_owned()))
         );
-        assert!(matches!(
-            rig.recorder.status(),
-            RecorderStatus::Ready { problem: None, .. }
-        ));
+        assert_eq!(problem(&rig.recorder).as_deref(), Some(DISK_FULL));
+    }
+
+    #[test]
+    fn a_refused_start_is_said_over_the_last_recording_until_the_next_start() {
+        let rig = rig(500 * MIB);
+        // A file saved before, and what the recorder says of it.
+        *lock(&rig.inner.says) = Some(RecorderStatus::Ready {
+            setup: "Primary display".into(),
+            last: Some(file()),
+            problem: Some("The recording before stopped.".into()),
+        });
+        assert_eq!(
+            rig.recorder.start(),
+            Err(RecorderError::Folder(DISK_FULL.to_owned()))
+        );
+        assert_eq!(problem(&rig.recorder).as_deref(), Some(DISK_FULL));
+        // Space came back: the next start forgets the refusal.
+        *lock(&rig.inner.says) = None;
+        rig.probe.set(Ok(free(100 * GIB)));
+        rig.recorder.start().expect("it starts");
+        rig.recorder.stop().expect("it stops");
+        assert_eq!(problem(&rig.recorder), None);
+    }
+
+    #[test]
+    fn a_recording_refused_just_after_its_start_says_why() {
+        let rig = rig(500 * MIB);
+        let path = rig.inner.start().expect("the recorder's own start");
+        assert_eq!(
+            rig.recorder.watch_started(path),
+            Err(RecorderError::Folder(DISK_FULL.to_owned()))
+        );
+        assert_eq!(rig.inner.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(problem(&rig.recorder).as_deref(), Some(DISK_FULL));
     }
 
     #[test]
