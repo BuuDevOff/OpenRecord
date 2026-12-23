@@ -12,7 +12,7 @@ use openrecord_application::ports::audio::{
     EndpointSelector, InputPacket, NoRealtimeThreads, PacketFlags, StreamEnd,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEnginePort, SourceKey, SourceStatus, TapConfig, TapId,
+    AudioEnginePort, AudioTapStream, SourceKey, SourceStatus, TapConfig, TapId,
 };
 use openrecord_application::ports::plugin_sounds::{
     PluginSoundBlock, PluginSoundRefusal, PluginSoundSource, PluginSounds,
@@ -265,17 +265,13 @@ fn a_plugin_that_stops_is_a_device_that_went() {
     assert_eq!(handle.format().channels, 2);
 }
 
-/// From the routing service to the Master mix of the running engine: the
-/// tone keeps its pitch and its level at the engine's own rate, and an
-/// input whose plugin goes waits for it.
-#[test]
-fn a_plugin_input_added_to_the_routing_reaches_the_mix() {
-    assert_eq!((BLOCK_MS, LEAD_BLOCKS), (20, 4));
-    let plugin = Tone::new(44_100, 1);
+/// The engine over `plugin` and devices that are fake, and the routing it
+/// plays.
+fn engine_and_routing(plugin: &Arc<Tone>) -> (Arc<AudioEngine>, AudioRoutingService) {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let devices = PluginSoundBackend::new(
         Arc::new(FakeDeviceBackend::new()),
-        Arc::clone(&plugin) as Arc<dyn PluginSounds>,
+        Arc::clone(plugin) as Arc<dyn PluginSounds>,
         Arc::clone(&clock),
     );
     let engine = AudioEngine::start(
@@ -294,6 +290,33 @@ fn a_plugin_input_added_to_the_routing_reaches_the_mix() {
     routing
         .attach_engine(Arc::clone(&engine) as Arc<dyn AudioEnginePort>)
         .unwrap();
+    (engine, routing)
+}
+
+/// Wait until the left of the mix is the tone at `level`, over the last
+/// tenth of a second: whole periods of it.
+fn hear(tap: &AudioTapStream, level: f64) {
+    let mut left = Vec::new();
+    wait("the tone in the mix", || {
+        for frame in tap.frames.try_iter() {
+            let (samples, _) = frame.frame.data.as_chunks::<4>();
+            left.extend(samples.iter().step_by(2).map(|b| f32::from_le_bytes(*b)));
+        }
+        left.len() >= 4_800 && {
+            let last = &left[left.len() - 4_800..];
+            (goertzel_amplitude(last, 1_000.0, 48_000) - level).abs() < 0.01
+        }
+    });
+}
+
+/// From the routing service to the Master mix of the running engine: the
+/// tone keeps its pitch and its level at the engine's own rate, and an
+/// input whose plugin goes waits for it.
+#[test]
+fn a_plugin_input_added_to_the_routing_reaches_the_mix() {
+    assert_eq!((BLOCK_MS, LEAD_BLOCKS), (20, 4));
+    let plugin = Tone::new(44_100, 1);
+    let (engine, routing) = engine_and_routing(&plugin);
     assert_eq!(plugin.state().number, 0, "nothing plays it yet");
     routing
         .add_input("Tone", InputKind::of_plugin(&tone()))
@@ -303,18 +326,7 @@ fn a_plugin_input_added_to_the_routing_reaches_the_mix() {
     let tap = engine
         .open_tap(TapId::Master, TapConfig::default())
         .unwrap();
-    let mut left = Vec::new();
-    wait("the tone in the mix", || {
-        for frame in tap.frames.try_iter() {
-            let (samples, _) = frame.frame.data.as_chunks::<4>();
-            left.extend(samples.iter().step_by(2).map(|b| f32::from_le_bytes(*b)));
-        }
-        // The last tenth of a second, whole periods of the tone.
-        left.len() >= 4_800 && {
-            let last = &left[left.len() - 4_800..];
-            (goertzel_amplitude(last, 1_000.0, 48_000) - 0.25).abs() < 0.01
-        }
-    });
+    hear(&tap, 0.25);
     let status = |engine: &AudioEngine| {
         let sources = engine.metrics().sources;
         sources.iter().find(|s| s.key == key).unwrap().status
@@ -333,4 +345,28 @@ fn a_plugin_input_added_to_the_routing_reaches_the_mix() {
         plugin.state().number == before
     });
     engine.shutdown();
+}
+
+/// The largest block a plugin may give, the slowest rate and an odd layout
+/// reach the mix too, folded down as a device's channels are.
+#[test]
+fn a_plugin_is_heard_in_every_format_it_may_give() {
+    let surround = 0.25 * (1.0 + 3.0 * std::f64::consts::FRAC_1_SQRT_2);
+    for (rate, channels, level) in [
+        (192_000, 8, surround),
+        (8_000, 1, 0.25),
+        // No standard layout: its first two channels.
+        (22_050, 3, 0.25),
+    ] {
+        let plugin = Tone::new(rate, channels);
+        let (engine, routing) = engine_and_routing(&plugin);
+        routing
+            .add_input("Tone", InputKind::of_plugin(&tone()))
+            .unwrap();
+        let tap = engine
+            .open_tap(TapId::Master, TapConfig::default())
+            .unwrap();
+        hear(&tap, level);
+        engine.shutdown();
+    }
 }

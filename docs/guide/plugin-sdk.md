@@ -145,7 +145,11 @@ with `sound-block` (`seq`, `sample_rate`, `channels`, `bytes`) and the
 samples: exactly `ms` milliseconds of 32-bit little-endian floats,
 channels interleaved, or `bytes` 0 for silence. The rate, 8,000 to 192,000
 samples a second, and the channels, 1 to 8, stay the same while the plugin
-runs. Up to eight may be asked before the first is answered, and each has
+runs. Two channels are left then right, four add the back left and right,
+six are 5.1 (front left and right, centre, low frequencies, back left and
+right) and eight are 7.1 (the sides last): Open Record folds them down to
+stereo. Of three, five or seven, only the first two are heard. Up to eight
+blocks may be asked before the first is answered, and each has
 2 seconds; one that comes over 80 ms after it was asked for is late, and
 silence is heard in its place. A plugin that owes a late block is asked for
 no more until it gives it, so it catches up.
