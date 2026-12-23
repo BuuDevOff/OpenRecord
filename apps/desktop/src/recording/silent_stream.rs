@@ -6,7 +6,6 @@ use super::Program;
 impl Program {
     /// Whether a stream runs on the program and its pipeline has no sound.
     #[cfg(windows)]
-    #[must_use]
     pub fn silent_stream(&self) -> Box<dyn Fn() -> bool + Send> {
         let (outputs, program) = (
             std::sync::Arc::clone(&self.outputs),
@@ -17,7 +16,7 @@ impl Program {
 
     /// Nothing streams from a program here.
     #[cfg(not(windows))]
-    #[must_use]
+    #[allow(clippy::unused_self)] // same signature as on Windows
     pub fn silent_stream(&self) -> Box<dyn Fn() -> bool + Send> {
         Box::new(|| false)
     }

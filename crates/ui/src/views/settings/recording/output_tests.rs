@@ -331,7 +331,11 @@ pub(super) fn tab_to(cx: &mut VisualTestContext, target: &FocusHandle, what: &st
 }
 
 /// The handle of the page control `kind`, once drawn.
-pub(super) fn control(view: &Entity<SettingsView>, cx: &VisualTestContext, kind: &str) -> FocusHandle {
+pub(super) fn control(
+    view: &Entity<SettingsView>,
+    cx: &VisualTestContext,
+    kind: &str,
+) -> FocusHandle {
     view.read_with(cx, |view, _| view.focus.existing(kind, 0))
         .unwrap_or_else(|| panic!("{kind} is not drawn"))
 }
