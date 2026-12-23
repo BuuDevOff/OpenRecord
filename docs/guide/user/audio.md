@@ -43,6 +43,13 @@ heard on real speakers or with a real microphone for this guide.
 An application is part of Desktop Audio too: mute one of the two to hear
 it once. **Remove** takes a source out; undo in the mixer brings it back.
 
+**When a device is missing.** If a device of the mixer is unplugged while
+you record or stream, or was not there when you started, Open Record says
+which input is silent, and says so again when its sound is back. The
+recording or the stream goes on. An input that is muted, or only
+monitored, is not reported. A recording or a stream started without any
+sound is reported too.
+
 **Lining sound up with a picture.** Each source has a delay from 0 to
 1000 ms, in steps of 10 ms, beside its name in **Sources**: raise it for
 the microphone when your camera's picture arrives late.

@@ -141,6 +141,7 @@ mod scene_audio;
 mod scene_inputs;
 mod settings_backup;
 mod sound;
+mod sound_notices;
 mod stats;
 mod stream_titles;
 mod studio_wiring;
@@ -334,7 +335,7 @@ fn main() {
         clips,
         stream_service,
     );
-    let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
+    let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
@@ -529,13 +530,23 @@ fn record_control(
 /// `live` streams (ADR-0200), so a route of the routing that holds only
 /// while recording or live opens and closes with them, whatever stopped
 /// them. The controls of `services` become theirs woken by a start, so
-/// nothing is read before one. Until the returned watch is dropped.
+/// nothing is read before one. Until the returned watch is dropped. The
+/// sound that is missing meanwhile, all of it in what `program` streams
+/// included, is said in `inbox`.
 fn routing_conditions(
     services: &mut UiServices,
     recorder: &Arc<dyn Recorder>,
     live: &Arc<LiveService>,
     audio: &Arc<sound::AppAudio>,
+    program: &recording::Program,
+    inbox: &Arc<NotificationInbox>,
 ) -> recording::ConditionWatch {
+    let sound = sound_notices::sound_watch(
+        audio,
+        services.audio.routing.clone(),
+        program.silent_stream(),
+        Arc::clone(inbox),
+    );
     let audio = Arc::clone(audio);
     let watch = recording::follow_conditions(
         Arc::clone(recorder),
@@ -545,6 +556,7 @@ fn routing_conditions(
             let engine = audio.engine(Duration::ZERO).ok()?;
             Some(engine as Arc<dyn AudioEnginePort>)
         }),
+        sound,
         recording::CONDITIONS_POLL,
     );
     services.recorder = Arc::new(recording::ArmedRecorder::new(

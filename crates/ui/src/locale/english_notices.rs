@@ -101,6 +101,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeChannelsAsideBody,
         "The list is empty. Add your channels again in Settings, Destinations. The old file is kept aside.",
     ),
+    (Key::SystemNoticeInputMissing, "A sound device is missing"),
+    (
+        Key::SystemNoticeInputMissingBody,
+        "Recording or streaming goes on without it. Plug it back in, or look in Settings, Audio.",
+    ),
+    (Key::SystemNoticeInputBack, "A sound device is back"),
+    (
+        Key::SystemNoticeInputBackBody,
+        "It is recorded or streamed again. What it missed stays silent.",
+    ),
+    (Key::SystemNoticeNoSound, "Recording or streaming without sound"),
+    (
+        Key::SystemNoticeNoSoundBody,
+        "The picture goes on alone. Stop, look in Settings, Audio, then start again.",
+    ),
+    (Key::NotifyInputMissing, "No sound from {input}"),
+    (Key::NotifyInputBack, "Sound back from {input}"),
     (Key::SystemNoticeAudioAside, "Your audio settings could not be read"),
     (
         Key::SystemNoticeAudioAsideBody,
@@ -137,8 +154,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::GeneralSystemNoticesHelp,
         "While Open Record is not in front, the system tells you that a replay was saved, a \
-         recording was converted, a live channel dropped or a recording stopped by \
-         itself.",
+         recording was converted, a live channel dropped, a sound device went missing or a \
+         recording stopped by itself.",
     ),
     (
         Key::GeneralSystemNoticesUnavailable,

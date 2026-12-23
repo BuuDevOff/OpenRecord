@@ -44,6 +44,13 @@ pub enum BackgroundEvent {
     LowSpaceStop,
     /// A recording ended on its own, and why: nobody pressed Stop.
     RecordingEnded(RecordingEnd),
+    /// The device of an input is missing while the user records or
+    /// streams: its part stays silent.
+    InputMissing,
+    /// It is back.
+    InputBack,
+    /// A recording or a stream started without any sound.
+    NoSound,
     /// What the viewers of a delayed stream did not see was saved.
     DelayClipSaved,
     /// It could not be saved.
@@ -80,7 +87,7 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
@@ -93,6 +100,9 @@ impl BackgroundEvent {
         Self::RecordingEnded(RecordingEnd::Write),
         Self::RecordingEnded(RecordingEnd::Stalled),
         Self::RecordingEnded(RecordingEnd::Pipeline),
+        Self::InputMissing,
+        Self::InputBack,
+        Self::NoSound,
         Self::DelayClipSaved,
         Self::DelayClipFailed,
         Self::SetAside(SavedFile::Settings),
@@ -108,6 +118,7 @@ impl BackgroundEvent {
                 NoticeTopic::Recording
             }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
+            Self::InputMissing | Self::InputBack | Self::NoSound => NoticeTopic::Sound,
             Self::LowSpaceStop | Self::SetAside(_) => NoticeTopic::Storage,
         }
     }
@@ -146,6 +157,12 @@ impl BackgroundEvent {
                     RecordingEnd::Pipeline => Key::SystemNoticeRecordingPipelineBody,
                 },
             ),
+            Self::InputMissing => (
+                Key::SystemNoticeInputMissing,
+                Key::SystemNoticeInputMissingBody,
+            ),
+            Self::InputBack => (Key::SystemNoticeInputBack, Key::SystemNoticeInputBackBody),
+            Self::NoSound => (Key::SystemNoticeNoSound, Key::SystemNoticeNoSoundBody),
             Self::DelayClipSaved => (Key::SystemNoticeDelayClip, Key::SystemNoticeDelayClipBody),
             Self::DelayClipFailed => (
                 Key::SystemNoticeDelayClipFailed,
@@ -183,15 +200,16 @@ impl BackgroundEvent {
     pub(crate) fn notification(self, language: Language) -> Notification {
         let (title, body) = self.keys();
         let tone = match self {
-            Self::ReplaySaved | Self::RemuxFinished | Self::DelayClipSaved => {
+            Self::ReplaySaved | Self::RemuxFinished | Self::InputBack | Self::DelayClipSaved => {
                 NotificationTone::Done
             }
-            Self::RemuxFailed | Self::DelayClipFailed | Self::RecordingEnded(_) => {
+            Self::RemuxFailed | Self::NoSound | Self::DelayClipFailed | Self::RecordingEnded(_) => {
                 NotificationTone::Failure
             }
             Self::TitleNotSet(_)
             | Self::ChannelDropped
             | Self::LowSpaceStop
+            | Self::InputMissing
             | Self::SetAside(_) => NotificationTone::Warning,
         };
         Notification::new(tone, text(title, language))

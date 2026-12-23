@@ -2470,6 +2470,22 @@ keys! {
     SystemNoticeRecordingStalledBody = "notifications.system.recording_stalled_body",
     /// Why: the capture or the encoder failed.
     SystemNoticeRecordingPipelineBody = "notifications.system.recording_pipeline_body",
+    /// What the system shows of an input whose device is missing while the
+    /// user records or streams.
+    SystemNoticeInputMissing = "notifications.system.input_missing",
+    /// Its body.
+    SystemNoticeInputMissingBody = "notifications.system.input_missing_body",
+    /// What the system shows once that device is back.
+    SystemNoticeInputBack = "notifications.system.input_back",
+    /// Its body.
+    SystemNoticeInputBackBody = "notifications.system.input_back_body",
+    /// What the system shows of a recording or a stream without any sound.
+    SystemNoticeNoSound = "notifications.system.no_sound",
+    /// Its body.
+    SystemNoticeNoSoundBody = "notifications.system.no_sound_body",
+    /// The window's title of a missing `{input}`, and of its return.
+    NotifyInputMissing = "notifications.input_missing",
+    NotifyInputBack = "notifications.input_back",
     /// What is shown when the settings could not be read at startup.
     SystemNoticeSettingsAside = "notifications.system.settings_aside",
     SystemNoticeSettingsAsideBody = "notifications.system.settings_aside_body",

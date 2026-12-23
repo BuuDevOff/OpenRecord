@@ -146,6 +146,10 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             NoticeTopic::Recording,
             NoticeTopic::Recording,
             NoticeTopic::Recording,
+            // An input missing, then back, and no sound at all.
+            NoticeTopic::Sound,
+            NoticeTopic::Sound,
+            NoticeTopic::Sound,
             // What a delayed stream left unseen is saved as a replay is.
             NoticeTopic::Replay,
             NoticeTopic::Replay,

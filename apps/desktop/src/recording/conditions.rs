@@ -13,7 +13,8 @@
 //! conditions once it runs, as every condition starts false.
 //!
 //! The same watch keeps the system out of idle sleep while either runs
-//! (ADR-0065, [`awake`]).
+//! (ADR-0065, [`awake`]), and tells the user of sound that is missing
+//! from it ([`sound_watch`]).
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -33,8 +34,10 @@ use openrecord_domain::ids::DestinationId;
 use tracing::warn;
 
 use awake::AwakeConditions;
+use sound_watch::SoundWatch;
 
 mod awake;
+pub mod sound_watch;
 
 /// How often the statuses are read while something runs: a conditional
 /// route opens at most this late after a recording or a stream starts.
@@ -151,6 +154,7 @@ impl Drop for ConditionWatch {
 /// Tell the engine `engine` gives whether `recorder` records and whether
 /// `live` streams, on a thread of its own, until the returned watch is
 /// dropped, and keep the system out of idle sleep meanwhile (ADR-0065).
+/// What `sound` finds missing is told meanwhile too.
 /// The thread reads nothing until its [`ConditionWatch::arm`] wakes it,
 /// then reads both statuses every `every` until neither runs. When the
 /// thread cannot start, a warning is logged and the conditions stay off.
@@ -159,12 +163,14 @@ pub fn follow_conditions(
     recorder: Arc<dyn Recorder>,
     live: Arc<dyn GoLive>,
     engine: EngineOf,
+    sound: SoundWatch,
     every: Duration,
 ) -> ConditionWatch {
     follow_conditions_awake(
         recorder,
         live,
         engine,
+        Some(sound),
         Arc::new(openrecord_platform::SystemKeepAwake),
         every,
     )
@@ -175,6 +181,7 @@ pub fn follow_conditions_awake(
     recorder: Arc<dyn Recorder>,
     live: Arc<dyn GoLive>,
     engine: EngineOf,
+    sound: Option<SoundWatch>,
     keep_awake: Arc<dyn KeepAwake>,
     every: Duration,
 ) -> ConditionWatch {
@@ -183,12 +190,13 @@ pub fn follow_conditions_awake(
         .name("routing-conditions".into())
         .spawn(move || {
             let mut awake = AwakeConditions::new(keep_awake);
+            let mut sound = sound;
             let followed = Followed {
                 recorder: recorder.as_ref(),
                 live: live.as_ref(),
                 engine: &engine,
             };
-            follow(&woken, &followed, &mut awake, every);
+            follow(&woken, &followed, &mut awake, sound.as_mut(), every);
         });
     let thread = match spawned {
         Ok(thread) => Some(thread),
@@ -208,11 +216,12 @@ struct Followed<'a> {
 }
 
 /// The watch's thread: idle until armed, then reading the statuses every
-/// `every` until neither runs, telling the engine and `awake`.
+/// `every` until neither runs, telling the engine, `awake` and `sound`.
 fn follow(
     woken: &Receiver<Wake>,
     followed: &Followed<'_>,
     awake: &mut AwakeConditions,
+    mut sound: Option<&mut SoundWatch>,
     every: Duration,
 ) {
     let mut conditions = Conditions::default();
@@ -226,6 +235,11 @@ fn follow(
             let streaming = live_runs(&followed.live.status());
             conditions.step((followed.engine)(), recording, streaming);
             awake.step(recording, streaming);
+            // Last: it reads the engine, which may be opening a device.
+            if let Some(sound) = sound.as_deref_mut() {
+                let engine = conditions.engine.as_deref();
+                sound.step(engine, recording || streaming, streaming);
+            }
             if !recording && !streaming {
                 break;
             }

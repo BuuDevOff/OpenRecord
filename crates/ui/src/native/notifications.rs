@@ -32,6 +32,7 @@ use gpui::{
 use openrecord_application::ports::streaming::StreamStatusPort;
 
 use super::clipboard::copy_text;
+use super::sound_notice::InputNews;
 use super::system_notices::{BackgroundEvent, Outside, Told};
 use super::title_notice::TitleNotSet;
 use crate::components::{
@@ -277,6 +278,8 @@ enum Waiting {
     Event(BackgroundEvent),
     /// A channel whose title was not set, said the same way.
     Title(TitleNotSet),
+    /// An input whose device is missing or back, said the same way.
+    Input(InputNews),
 }
 
 impl NotificationInbox {
@@ -299,6 +302,13 @@ impl NotificationInbox {
     /// the system does not.
     pub fn post_title_not_set(&self, title: TitleNotSet) {
         self.push(Waiting::Title(title));
+    }
+
+    /// Post that the device of an input is missing, or back, while the
+    /// user records or streams, as [`Self::post_event`] posts an event:
+    /// the window names the input, the system does not.
+    pub fn post_input_news(&self, news: InputNews) {
+        self.push(Waiting::Input(news));
     }
 
     fn push(&self, waiting: Waiting) {
@@ -376,6 +386,7 @@ impl Notifications {
                             Waiting::Notification(notification) => notification,
                             Waiting::Event(event) => event.notification(language),
                             Waiting::Title(title) => title.notification(language),
+                            Waiting::Input(news) => news.notification(language),
                         };
                         notifications.add(notification, cx);
                     }

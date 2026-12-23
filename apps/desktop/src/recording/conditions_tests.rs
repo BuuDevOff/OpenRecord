@@ -233,6 +233,7 @@ fn nothing_is_read_before_a_start_and_a_recording_that_ends_on_its_own_is_follow
         Arc::clone(&record) as _,
         Arc::clone(&live) as _,
         Box::new(move || Some(Arc::clone(&given))),
+        None,
         Arc::clone(&awake) as _,
         Duration::from_millis(5),
     );
@@ -357,6 +358,7 @@ fn the_exit_finishes_the_files_while_the_followers_still_wait() {
         Arc::clone(&record) as _,
         Arc::clone(&live) as _,
         Box::new(move || Some(Arc::clone(&hung))),
+        None,
         Arc::new(InMemoryKeepAwake::default()),
         Duration::from_millis(5),
     );

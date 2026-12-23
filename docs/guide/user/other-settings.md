@@ -23,8 +23,9 @@ the system's credential store.
   turned off ([Recovery](recovery.md)).
 - **Notifications**: **Show system notifications** lets Windows tell you,
   while Open Record is not in front, that a replay was saved, a
-  recording was converted, a live channel dropped or a recording stopped
-  by itself, and why. A copy that was not installed with Open Record's
+  recording was converted, a live channel dropped, a sound device went
+  missing while you record or stream, or a recording stopped by itself,
+  and why. A copy that was not installed with Open Record's
   setup, or with notifications off in Windows, shows them in the window
   only, and the page says so.
 

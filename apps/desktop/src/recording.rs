@@ -62,6 +62,7 @@ mod program_record_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod replay;
 mod scene_later;
+mod silent_stream;
 #[cfg(all(test, windows))]
 mod sound_tests;
 mod stamp;
@@ -109,7 +110,7 @@ pub use auto_remux::RemuxJobs;
 #[cfg(test)]
 pub use conditions::follow_conditions_awake;
 pub use conditions::{
-    follow_conditions, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
+    follow_conditions, sound_watch, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
 };
 pub use links::SceneLinks;
 

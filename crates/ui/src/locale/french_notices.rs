@@ -93,6 +93,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeChannelsAsideBody,
         "La liste est vide. Ajoutez-les dans Paramètres, Destinations. L’ancien fichier est gardé.",
     ),
+    (Key::SystemNoticeInputMissing, "Un périphérique audio manque"),
+    (
+        Key::SystemNoticeInputMissingBody,
+        "L’enregistrement ou le direct continue sans lui. Rebranchez-le, ou voyez Paramètres, Audio.",
+    ),
+    (Key::SystemNoticeInputBack, "Un périphérique audio est revenu"),
+    (
+        Key::SystemNoticeInputBackBody,
+        "Il est de nouveau enregistré ou diffusé. Ce qui manquait reste muet.",
+    ),
+    (Key::SystemNoticeNoSound, "Enregistrement ou direct sans son"),
+    (
+        Key::SystemNoticeNoSoundBody,
+        "Seule l’image continue. Arrêtez, voyez Paramètres, Audio, puis relancez.",
+    ),
+    (Key::NotifyInputMissing, "Aucun son de l’entrée {input}"),
+    (Key::NotifyInputBack, "Le son de l’entrée {input} est revenu"),
     (Key::SystemNoticeAudioAside, "Impossible de lire vos réglages audio"),
     (
         Key::SystemNoticeAudioAsideBody,
@@ -132,7 +149,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::GeneralSystemNoticesHelp,
         "Quand Open Record n’est pas au premier plan, le système vous dit qu’un replay a été \
-         enregistré, qu’un enregistrement a été converti, qu’une chaîne en direct a décroché ou \
+         enregistré, qu’un enregistrement a été converti, qu’une chaîne en direct a décroché, \
+         qu’un périphérique audio manque ou \
          qu’un enregistrement s’est arrêté tout seul.",
     ),
     (
