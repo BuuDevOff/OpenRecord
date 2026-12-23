@@ -270,13 +270,33 @@ fn edits(trak: &[u8]) -> Result<(u64, i64), StemError> {
     Ok((empty, 0))
 }
 
+/// Take `count` packets of `size` bytes each, a size the file gives once
+/// for all of them, out of `bytes_left`: the bytes of the file no such
+/// packet was given yet. A count costs four bytes to write whatever it
+/// is, so one the file cannot hold is refused before a packet is kept.
+fn take_packets(bytes_left: &mut u64, count: u32, size: u32) -> Result<(), StemError> {
+    if size == 0 && count > 0 {
+        return Err(malformed());
+    }
+    *bytes_left = bytes_left
+        .checked_sub(u64::from(count) * u64::from(size))
+        .ok_or_else(malformed)?;
+    Ok(())
+}
+
 /// The packets of a classic file's sample tables, and their ticks.
-fn sample_tables(stbl: &[u8], track: &mut Trak) -> Result<(), StemError> {
+fn sample_tables(stbl: &[u8], track: &mut Trak, bytes_left: &mut u64) -> Result<(), StemError> {
     let stsz = need(stbl, *b"stsz")?;
     let constant = u32_at(stsz, 4)?;
-    let count = u32_at(stsz, 8)? as usize;
+    let samples = u32_at(stsz, 8)?;
+    let count = samples as usize;
     if count == 0 {
         return Ok(());
+    }
+    if constant != 0 {
+        take_packets(bytes_left, samples, constant)?;
+    } else if (stsz.len() - 12) / 4 < count {
+        return Err(malformed());
     }
     let size_of = |index: usize| -> Result<u32, StemError> {
         if constant == 0 {
@@ -333,7 +353,7 @@ fn sample_tables(stbl: &[u8], track: &mut Trak) -> Result<(), StemError> {
             }
             let size = size_of(packets.len())?;
             packets.push(Packet { offset: at, size });
-            at += u64::from(size);
+            at = at.checked_add(u64::from(size)).ok_or_else(malformed)?;
         }
     }
     if packets.len() != count {
@@ -345,7 +365,12 @@ fn sample_tables(stbl: &[u8], track: &mut Trak) -> Result<(), StemError> {
 }
 
 /// The packets of one `traf`, which starts at `moof_at` in the file.
-fn track_fragment(moof_at: u64, traf: &[u8], tracks: &mut [Trak]) -> Result<(), StemError> {
+fn track_fragment(
+    moof_at: u64,
+    traf: &[u8],
+    tracks: &mut [Trak],
+    bytes_left: &mut u64,
+) -> Result<(), StemError> {
     let tfhd = need(traf, *b"tfhd")?;
     let flags = u32_at(tfhd, 0)? & 0x00FF_FFFF;
     let id = u32_at(tfhd, 4)?;
@@ -395,6 +420,9 @@ fn track_fragment(moof_at: u64, traf: &[u8], tracks: &mut [Trak]) -> Result<(), 
         let trun = run.payload;
         let run_flags = u32_at(trun, 0)? & 0x00FF_FFFF;
         let count = u32_at(trun, 4)?;
+        if run_flags & 0x200 == 0 {
+            take_packets(bytes_left, count, default_size)?;
+        }
         let mut pos = 8;
         let mut data_at = base;
         if run_flags & 0x1 != 0 {
@@ -428,7 +456,7 @@ fn track_fragment(moof_at: u64, traf: &[u8], tracks: &mut [Trak]) -> Result<(), 
                 offset: data_at,
                 size,
             });
-            data_at += u64::from(size);
+            data_at = data_at.checked_add(u64::from(size)).ok_or_else(malformed)?;
             track.ticks = track.ticks.saturating_add(u64::from(duration));
         }
     }
@@ -436,7 +464,7 @@ fn track_fragment(moof_at: u64, traf: &[u8], tracks: &mut [Trak]) -> Result<(), 
 }
 
 /// The audio `trak`s of a `moov`, with their `trex` defaults.
-fn movie(moov: &[u8]) -> Result<(u32, Vec<Trak>), StemError> {
+fn movie(moov: &[u8], bytes_left: &mut u64) -> Result<(u32, Vec<Trak>), StemError> {
     let header = need(moov, *b"mvhd")?;
     let movie_scale = u32_at(header, if header.first() == Some(&1) { 20 } else { 12 })?;
     let mut tracks = Vec::new();
@@ -485,7 +513,7 @@ fn movie(moov: &[u8]) -> Result<(u32, Vec<Trak>), StemError> {
             ticks: 0,
             gaps: Vec::new(),
         };
-        sample_tables(stbl, &mut track)?;
+        sample_tables(stbl, &mut track, bytes_left)?;
         tracks.push(track);
     }
     if let Some(mvex) = child(moov, *b"mvex")? {
@@ -533,6 +561,7 @@ pub(super) fn audio_tracks<R: Read + Seek>(
     let mut at = 0_u64;
     let mut found: Option<(u32, Vec<Trak>)> = None;
     let mut first = true;
+    let mut bytes_left = file_len;
     while at < file_len {
         if file_len - at < 8 {
             return Err(StemError::NotFinished);
@@ -565,8 +594,10 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 if size > MAX_MOVIE_BOX {
                     return Err(StemError::SourceUnsupported);
                 }
+                // The tracks of an earlier one are not kept.
+                bytes_left = file_len;
                 let moov = read_at(input, at + header_len, size - header_len)?;
-                found = Some(movie(&moov)?);
+                found = Some(movie(&moov, &mut bytes_left)?);
             }
             b"moof" => {
                 if size > MAX_FRAGMENT_BOX {
@@ -578,7 +609,7 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 let moof = read_at(input, at + header_len, size - header_len)?;
                 for traf in children(&moof)? {
                     if &traf.kind == b"traf" {
-                        track_fragment(at, traf.payload, tracks)?;
+                        track_fragment(at, traf.payload, tracks, &mut bytes_left)?;
                     }
                 }
             }

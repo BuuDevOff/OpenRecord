@@ -55,6 +55,7 @@ does not show that no input can.
 | Fragmented MP4 remux planner `plan_defragment`, then `write_defragmented` | same | same | same; the copy reads only the input |
 | Matroska scanners `scan_matroska`, `scan_matroska_reader` (1 MiB element cap) | same | AV1 and H.264 with AAC as Matroska | same |
 | Matroska remux planner `plan_matroska_remux` | same | same | same |
+| Stem export's reader `FileStemExporter::plan` | same | fragmented MP4, classic MP4, QuickTime and Matroska, written by the muxer | no panic or hang; at most 16 × input + 1 MiB held; a sample count the file cannot hold refused |
 | Recovery journal reader `read_journal` | `openrecord-recovery`, `--test fuzz_recovery` | journals of real recordings, the version 1 and 2 fixtures | no panic or hang; at most 8 × input + 1 MiB; half the cases change one record's JSON and write its CRC-32 again |
 | Recovery scan, repair (both extents) and validation | same | fragmented MP4, multitrack MP4 and Matroska recordings with their journals | no panic or hang; at most 64 MiB; the scan leaves the folder unchanged |
 | Recovery dismissal markers | `openrecord-recovery`, `--lib fuzz` | markers this crate writes | no panic or hang; most cases write the CRC-32 again; what reads writes back the same |

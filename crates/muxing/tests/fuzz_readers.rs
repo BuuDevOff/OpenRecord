@@ -1,8 +1,9 @@
 //! Malformed and randomized input for this crate's readers
 //! (`docs/security/fuzzing.md`): the fragmented MP4 scanner, the
 //! Matroska scanners (from memory and from a reader with an element
-//! cap) and the remux planners of fragmented MP4 and Matroska, which
-//! read the boxes and elements of a finished recording to rewrite it.
+//! cap), the remux planners of fragmented MP4 and Matroska, which
+//! read the boxes and elements of a finished recording to rewrite it,
+//! and the stem exporter's reader of all three containers.
 //!
 //! The seeds are real files written by this crate's writers: AV1 or
 //! H.264 video with AAC audio, as fragmented MP4, classic MP4 and
@@ -16,8 +17,9 @@ mod alloc;
 mod harness;
 
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
@@ -26,10 +28,14 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::ports::muxing::{
     AudioTrackConfig, Container, MuxingPort, TrackConfig, VideoTrackConfig,
 };
+use openrecord_application::ports::remux::stems::{
+    StemCodec, StemDecoder, StemDecoders, StemError, StemExporter, StemPlan, StemRefusal,
+    StemSample,
+};
 use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
 use openrecord_muxing::{
     plan_defragment, plan_matroska_remux, scan_fragmented_mp4, scan_matroska, scan_matroska_reader,
-    write_defragmented, Muxer,
+    write_defragmented, FileStemExporter, Muxer,
 };
 
 #[global_allocator]
@@ -293,4 +299,106 @@ fn a_track_run_announcing_2_32_samples_is_bounded_in_every_reader() {
             assert!(plan_defragment(&mut Cursor::new(&file)).is_err());
         });
     }
+}
+
+/// Decoders that would take every track: only the reader is tried here.
+struct AnyTrack;
+
+impl StemDecoders for AnyTrack {
+    fn output(&self, _: &StemCodec, _: u16) -> Result<StemSample, StemRefusal> {
+        Ok(StemSample::I16)
+    }
+
+    fn open(&self, codec: &StemCodec, _: u32, _: u16) -> Result<Box<dyn StemDecoder>, StemRefusal> {
+        Err(StemRefusal::NoDecoder {
+            codec: codec.name().to_owned(),
+        })
+    }
+}
+
+/// What the stem exporter reads of `file`, written at `path`, holding no
+/// more than for the file itself.
+fn stem_plan(path: &Path, file: &[u8]) -> Result<StemPlan, StemError> {
+    std::fs::write(path, file).unwrap();
+    let exporter = FileStemExporter::new(Arc::new(AnyTrack));
+    alloc::bounded("stem reader", cap(file.len()), || exporter.plan(path))
+}
+
+/// A path of this test's own, for the files the stem exporter reads.
+fn stem_path() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fuzz-readers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("stems-{}-{number}", std::process::id()))
+}
+
+#[test]
+fn fuzz_the_stem_reader() {
+    let mut seeds = fragmented();
+    seeds.push(written(Container::Mp4, VideoCodec::Av1));
+    seeds.push(written(Container::Mov, VideoCodec::H264));
+    seeds.extend(matroska());
+    let path = stem_path();
+    for seed in &seeds {
+        assert_eq!(stem_plan(&path, seed).unwrap().tracks.len(), 1);
+    }
+    let file = path.clone();
+    harness::check("stem reader", seeds, ITERATIONS, move |input| {
+        let _ = stem_plan(&file, input);
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Where the payload of each `kind` box after `from` starts.
+fn payloads(file: &[u8], kind: [u8; 4], from: usize) -> Vec<usize> {
+    (from..file.len() - 4)
+        .filter(|&at| file[at..at + 4] == kind)
+        .map(|at| at + 4)
+        .collect()
+}
+
+fn put(file: &mut [u8], at: usize, value: u32) {
+    file[at..at + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+/// A sample count that costs four bytes to write, whatever it says: in a
+/// track run without per-sample fields, and in the sample tables of a
+/// classic file, with one size for all and with a size table that is not
+/// there. The small count comes first, so that a reader that believes it
+/// fails here before it asks for the 64 GB of the other.
+#[test]
+fn a_lying_sample_count_is_refused_by_the_stem_reader() {
+    let path = stem_path();
+    for count in [2_000_000, u32::MAX] {
+        for size in [0, 1, 16] {
+            let mut runs = written(Container::FMp4, VideoCodec::Av1);
+            for at in payloads(&runs, *b"trex", 0) {
+                put(&mut runs, at + 16, size);
+            }
+            for at in payloads(&runs, *b"trun", 0) {
+                put(&mut runs, at, 0);
+                put(&mut runs, at + 4, count);
+            }
+            assert_eq!(
+                stem_plan(&path, &runs),
+                Err(StemError::NotFinished),
+                "a run of {count} samples of {size} bytes"
+            );
+
+            let mut tables = written(Container::Mp4, VideoCodec::Av1);
+            let sound = payloads(&tables, *b"soun", 0)[0];
+            let sizes = payloads(&tables, *b"stsz", sound)[0];
+            put(&mut tables, sizes + 4, size);
+            put(&mut tables, sizes + 8, count);
+            let times = payloads(&tables, *b"stts", sound)[0];
+            put(&mut tables, times + 4, 1);
+            put(&mut tables, times + 8, count);
+            assert_eq!(
+                stem_plan(&path, &tables),
+                Err(StemError::NotFinished),
+                "tables of {count} samples of {size} bytes"
+            );
+        }
+    }
+    let _ = std::fs::remove_file(&path);
 }
