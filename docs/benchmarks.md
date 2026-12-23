@@ -305,7 +305,7 @@ cargo run --release -p openrecord-tests --example bench -- check bench-results/o
 | Goal | Budget | Shown today by | Left |
 |---|---|---|---|
 | Stable 1080p60 (and 1440p60, 2160p60, Mobile, both canvases) | 59.9 frames a second into the encoder, feed to packet p95 under 16.7 ms, the canvas p99 under 8.3 ms | 1080p60 NVENC recordings at 59.1 to 60.0 fps, 0 dropped, p95 under 10 ms ([2026-12-12](#1080p60-screen-recording-gpu-and-cpu-paths-adr-0017-adr-0018)); the paced 2160p bench ([hot path](#encode-hot-path-adr-0050)) | `owner-run.ps1 harness` |
-| No unbounded memory growth | 16 MiB of working set over the measured window | `soak`: recording and two destinations, memory and handles bounded, 15 s in every CI run, 5 min by hand (+0.8 MiB over 500 start and stop cycles) | the 30 min and 4 h runs (`docs/testing/hardware-test-plan.md`, section 8) |
+| No unbounded memory growth | 16 MiB of working set over the measured window | `soak`: recording and two destinations, memory and handles bounded, 15 s in every CI run, 5 min by hand (+0.8 MiB over 500 start and stop cycles); `recording_soak` and `rav1e_memory` ([memory with rav1e](#memory-while-recording-with-rav1e)) | the 30 min and 4 h runs (`docs/testing/hardware-test-plan.md`, section 8) |
 | No avoidable frame copies | none from the screen to the encoder; one of each packet to the file | counted per device: `d3d11_transfers` and `d3d11_zero_copy` on WARP; [one packet copy](#mux-and-write-path-adr-0051) (`fmp4_writer_allocations`) | – |
 | No audio drift audible in long sessions | under 1 ms from the picture | three simulated hours (`long_session`) and one with two drifting clocks (`drift_two_clocks`), `openrecord-audio` | an hour with real devices, by ear |
 | No audio underrun | 0 blocks | – (12 blocks on a saturated machine, below) | `owner-run.ps1 harness` |
@@ -406,7 +406,7 @@ GPU is idle (ADR-0326).
 | `idle` | The harness process with no pipeline: the sampler alone. The floor of the measurement, not the app's idle (S-00 needs its window). |
 | `preview-cpu` | The program preview service on the CPU renderer: one scene, a synthetic 1920×1080 display changing 60 times a second (4 distinct frames) fitted to the 1920×1080 canvas, previewed at 640×360 and 30 fps. No window: the stage's drawing, GPUI and the real capture are not included. |
 | `preview-warp` | As `preview-cpu`, drawn by the Direct3D 11 preview renderer on a WARP device (Windows' software rasterizer): the GPU path's work, on the CPU. Stands for S-01. |
-| `record-rav1e-360p30` | As `record-rav1e-720p30`, from a 640×360 source (4 distinct frames) to a 640×360 canvas, VBR 800 kb/s: small enough to run for minutes and see whether memory goes on growing. |
+| `record-rav1e-360p30` | As `record-rav1e-720p30`, from a 640×360 source (4 distinct frames) to a 640×360 canvas, VBR 800 kb/s: small enough to run for minutes and see whether memory goes on growing ([below](#memory-while-recording-with-rav1e)). |
 | `record-rav1e-720p30` | A recording through the CPU path: a synthetic 1280×720 source at 30 fps (8 frames of moving bars, stamped on arrival, dropped when the queue is full), the canvas and CPU converter to I420, rav1e AV1 (speed 10, VBR 2500 kb/s, low latency, 60-frame GOP), the fragmented MP4 muxer, written to a temporary folder deleted after the trial. |
 | `record-rav1e-1080p60` | The same path at 1920×1080 and 60 fps (4 distinct frames), VBR 6000 kb/s, 120-frame GOP. S-02 with the CPU encoder. |
 | `record-rav1e-1440p60` | The same at 2560×1440, VBR 9000 kb/s. S-05 with the CPU encoder. |
@@ -551,8 +551,10 @@ What the figures show, and what they do not:
   timeout (`mux_exit`), so their bytes written cover a cut file.
 - The working set grew by 63 to 170 MiB inside the 20 s window at
   1080p60, 1440p60, 2160p60 and in `dual-canvas-rav1e`, by up to 65 MiB
-  in `record-rav1e-mobile`, and by 1 to 5 MiB at 720p30. Whether this
-  growth is bounded is not determined here (S-08 is the soak for it).
+  in `record-rav1e-mobile`, and by 1 to 5 MiB at 720p30. This is rav1e
+  filling its look-ahead and its reference pictures at a few pictures a
+  second, and it stops: see
+  [Memory while recording with rav1e](#memory-while-recording-with-rav1e).
 - `dual-canvas-rav1e` opened its capture once (`capture_sessions_opened`
   1 in every trial); the source delivered 2,354 to 2,814 frames and
   dropped 0 to 2. Each canvas's own losses are its skipped slots.
@@ -577,6 +579,98 @@ What the figures show, and what they do not:
   with the mixer at normal priority (`NoRealtimeThreads`, not MMCSS) on
   the saturated machine. Whether the underruns come from the engine or
   from the harness's own feeder thread running late is not determined.
+
+### Memory while recording with rav1e
+
+What the growth in round 11 was: the memory follows the number of
+pictures the encoder has taken in, not the time. rav1e gives a picture's
+packet only once 13 newer ones are fed (its look-ahead at speed 10) and
+keeps the pictures it still predicts from. The 19th picture fills both.
+A machine with no CPU to spare takes in a picture every second or so, so
+this lasted past the 5 s of warm-up and through the 20 s window.
+
+`record-rav1e-360p30` for 20, 60, 180 and 600 s after 5 s of warm-up, on
+2026-12-23, one run each, rav1e optimized and the rest in the dev
+profile, on a machine at 100 % CPU:
+
+| Measured | Pictures encoded | Working set at the end of the warm-up, MiB | Largest, MiB | Last sample, MiB |
+|---|---|---|---|---|
+| 20 s | 24 | 69.3 | 72.1 | 72.1 |
+| 60 s | 38 | 63.3 | 76.8 | 76.3 |
+| 180 s | 87 | 63.1 | 79.5 | 75.4 |
+| 600 s | 311 | 67.1 | 85.2 | 82.2 |
+
+The steep rise ends within the first minute. After it the private bytes
+of the 600 s run still went from a median of 62.4 MiB in the first
+minute to 67.2 in the last, about 0.5 MiB a minute, and this is mostly
+the harness measuring:
+
+- The same run with every allocation counted by size: the only small
+  blocks whose number went on growing came at whole numbers a second, as
+  the sampler's do: it keeps a JSON record of each second until the end
+  (3.3 KB a second, 2 MiB in ten minutes). Nothing grew with the
+  pictures.
+- `idle`, the sampler with no pipeline, gained 2.5 MiB in the same time.
+- An encoder alone over 288 pictures at 320×180 stayed between 18 and
+  22 MiB of private bytes once full.
+
+The 2 to 3 MiB left between the counted heap and the private bytes are
+the system allocator's; whether they stop is not measured past ten
+minutes.
+
+The live heap of one encoder session, counted by the allocator after
+every picture, rises to its highest at the 19th picture, falls by a
+quarter at each keyframe, when the references go, and comes back to the
+same value:
+
+| Canvas | Highest, bytes a pixel | MiB |
+|---|---|---|
+| 320×180 | 282 | 15.5 |
+| 640×360 | 178 | 39 |
+| 1280×720 | 144 | 127 |
+
+The padding around each picture weighs less in larger ones, so 144
+bytes a pixel is the figure to reckon with above 720p: about 285 MiB at
+1920×1080, 505 MiB at 2560×1440 and 1.1 GiB at 3840×2160, for each
+canvas recorded with rav1e. These three are calculated, not measured.
+With the idle process, the harness's own source frames and the canvas
+queue, they come within 10 % of the levels round 11 settled at: 200 MiB
+at 720p30, about 370 at 1080p60 and about 615 at 1440p60. Its 2160p
+trials presented 17 to 23 pictures in the whole run, so most ended
+their window before the 19th.
+
+The other holders in the recording path are queues of a fixed length:
+
+| Holder | At most |
+|---|---|
+| Captured frames | the plan's `frame_queue_capacity` |
+| Canvas pictures on their way to the encoder | 4 (`CANVAS_QUEUE_CAPACITY`), and one in the hands of each of the pacer, the converter and the encode loop |
+| Packets | the plan's `packet_queue_capacity`, twice (to the fan-out, to the muxer), and the fragment being gathered |
+| Replay | its own memory limit, reused once full |
+
+What does grow with the length of a recording is small, and read in the
+code rather than measured: an entry for each part of a split recording,
+16 bytes for each keyframe's cue in Matroska, and the sample tables of a
+classic MP4 or MOV, which the format writes at the end. Fragmented MP4,
+the default, keeps none.
+
+The tests that hold these bounds:
+
+- `rav1e_memory` (`openrecord-encoding`): after two keyframe intervals a
+  session must not hold one more picture, nor pass 400 bytes a pixel at
+  320×180.
+- `recording_soak` (`openrecord-tests`): a recording split every minute,
+  with two FLAC tracks, its recovery journal and a replay buffer, on a
+  simulated clock. Heap, private memory, handles and threads after the
+  first three minutes are checked against the rest of the run. With a
+  stalled disk, the pictures and packets alive may not pass the queues'
+  capacities. Its video encoder is a stand-in that keeps 13 pictures.
+
+The soak's figures on 2026-12-23, dev profile, same busy machine: 10
+simulated minutes in 139 s, live heap 5.03 MB once warm and 4.99 at most
+after, private memory +0.6 MiB, handles and threads unchanged; 24
+simulated minutes in 443 s, the heap no higher and +0.9 MiB. The hours
+variant (`docs/testing/hardware-test-plan.md`, section 8) has not run.
 
 ### Quality: PSNR and SSIM
 

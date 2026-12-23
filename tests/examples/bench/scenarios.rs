@@ -94,8 +94,8 @@ pub static SCENARIOS: [Scenario; 20] = [
         stands_for: "memory of a long recording (CPU encoder)",
         description: "As record-rav1e-720p30 from a 640x360 source to a 640x360 canvas (4 \
                       distinct frames), VBR 800 kb/s: small enough for rav1e to fill its \
-                      look-ahead during the warm-up, so a longer run shows whether memory \
-                      goes on growing.",
+                      look-ahead early in a run, so a longer one shows whether memory goes \
+                      on growing.",
         kind: Kind::Record(RECORD_360P30),
     },
     Scenario {
