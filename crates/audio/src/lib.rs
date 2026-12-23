@@ -51,6 +51,7 @@ pub mod device_settings;
 pub mod dsp;
 pub mod effects;
 pub mod engine;
+mod fan_out;
 pub mod files;
 pub mod graph;
 pub mod meters;

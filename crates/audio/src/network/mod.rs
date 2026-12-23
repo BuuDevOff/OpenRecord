@@ -71,9 +71,9 @@ impl NetworkBackend {
         let found = self
             .connections()
             .iter()
-            .find(|connection| connection.endpoint() == id)
+            .find(|connection| connection.sound().endpoint() == id)
             .cloned();
-        found.ok_or(AudioDeviceError::NotFound)?.open()
+        found.ok_or(AudioDeviceError::NotFound)?.sound().open()
     }
 
     /// Whether the sound of `device` comes now. Connects when nothing
@@ -81,9 +81,12 @@ impl NetworkBackend {
     fn heard(&self, device: &DeviceRef) -> Result<bool, AudioDeviceError> {
         let source = network_source(device).ok_or(AudioDeviceError::NotFound)?;
         let mut connections = self.connections();
-        if let Some(last) = connections.iter().find(|c| *c.endpoint() == device.id) {
-            if !last.is_over() {
-                return Ok(last.ask());
+        if let Some(last) = connections
+            .iter()
+            .find(|c| *c.sound().endpoint() == device.id)
+        {
+            if !last.sound().is_over() {
+                return Ok(last.sound().ask());
             }
             if let Some(trouble) = last.refusal() {
                 return Err(refused(trouble));
@@ -91,8 +94,8 @@ impl NetworkBackend {
         }
         // The ones nobody asks for any more ended by themselves.
         connections.retain(|connection| {
-            *connection.endpoint() != device.id
-                && (!connection.is_over() || connection.refusal().is_some())
+            *connection.sound().endpoint() != device.id
+                && (!connection.sound().is_over() || connection.refusal().is_some())
         });
         let clock = Arc::clone(&self.clock);
         connections.push(Connection::start(device.id.clone(), source, clock)?);
@@ -115,7 +118,7 @@ fn refused(trouble: Trouble) -> AudioDeviceError {
 impl Drop for NetworkBackend {
     fn drop(&mut self) {
         for connection in self.connections().iter() {
-            connection.close();
+            connection.sound().close();
         }
     }
 }
