@@ -227,3 +227,30 @@ fn without_a_settings_folder_the_section_says_why() {
     let services = applied_in(UiServices::in_memory(), None, &never);
     assert!(services.settings_archive.unavailable_reason().is_some());
 }
+
+#[test]
+fn the_copies_of_settings_a_killed_check_left_go_at_the_next_start() {
+    let folder = Folder::new("killed-check");
+    // Named as this process names its own, with a number it never reaches.
+    let left = std::env::temp_dir().join(format!(
+        "openrecord-settings-check-{}-{}",
+        std::process::id(),
+        u64::MAX
+    ));
+    let lock = left.with_extension("lock");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join(DESTINATIONS_FILE), b"rtmp://host/app/key").unwrap();
+    fs::write(&lock, b"").unwrap();
+
+    let stores = Stores::new();
+    let _services = applied_in(UiServices::in_memory(), Some(folder.path()), &|profile| {
+        stores.of(profile)
+    });
+
+    // Another test's start may be the one removing it just now.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while (left.exists() || lock.exists()) && std::time::Instant::now() < until {
+        std::thread::yield_now();
+    }
+    assert!(!left.exists() && !lock.exists());
+}

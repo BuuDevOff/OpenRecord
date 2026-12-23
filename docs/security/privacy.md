@@ -132,6 +132,7 @@ user's Videos folder.
 |---|---|---|
 | A downloaded installer | `%TEMP%\OpenRecord-update` | Deleted once it has run. One that was downloaded and not started stays until the next update, Windows' temporary file clean-up or the user removes it. `started.txt` there names the last installer started; no path or account |
 | A browser source's profile (cookies, cache) | `%TEMP%\OpenRecord-browser-source`, one folder per page | The page or Open Record is closed; a crash's leftover is removed when the next page opens |
+| Copies of the settings files being checked, while an archive is exported, checked or imported: channel names and any key pasted into a server URL, window titles, paths and device names, as in the files they copy | `%TEMP%\openrecord-settings-check-<pid>-<n>` (the system's temporary folder), with a `.lock` file beside it | The check ends; a crash's leftover is removed at the next start |
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
 | The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
 | Replay buffer; chat history | Memory only | Open Record closes, or the buffer is emptied |

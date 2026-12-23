@@ -54,7 +54,7 @@ use openrecord_application::ports::settings_archive::{
 
 pub use apply::{apply_pending, AppliedSettings, PendingSettingsError, SecretsOf};
 
-use self::check::check_kind;
+use self::check::{check_kind, clear_stale};
 use self::entries::{gather, is_companion, kind_of, present, read_capped, Entry, MAX_FILE_BYTES};
 use self::format::{
     decode_archive, decode_pending, encode_archive, encode_pending, version_of, Pending,
@@ -91,6 +91,13 @@ impl FsSettingsArchive {
             scratch_root: scratch_root.into(),
             lock: Mutex::new(()),
         }
+    }
+
+    /// Remove, at startup, the copies of settings a process killed while
+    /// it checked an export or an import left in the temporary folder.
+    /// Returns how many checks were removed.
+    pub fn clear_stale_checks(&self) -> u32 {
+        clear_stale(&self.scratch_root)
     }
 
     fn lock(&self) -> MutexGuard<'_, ()> {

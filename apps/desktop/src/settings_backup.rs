@@ -1,7 +1,9 @@
 //! The settings backup at startup (ADR-0159): the import or reset the
 //! user scheduled in Settings > Advanced is applied before any store
 //! opens a file in the settings folder, and the Settings backup section
-//! is handed the archive over that folder.
+//! is handed the archive over that folder. The copies of settings that a
+//! crash during an export or an import left in the temporary folder are
+//! removed too.
 //!
 //! Nothing here opens the credential store unless a reset of the
 //! destinations is waiting: the store is asked for only to delete the
@@ -19,7 +21,7 @@ use openrecord_storage::{
     FileRemovedDestinations, FsSettingsArchive, OsCredentialStore, REMOVED_DESTINATIONS_FILE,
 };
 use openrecord_ui::UiServices;
-use tracing::warn;
+use tracing::{info, warn};
 
 /// `services` with the change waiting in the per-user settings folder
 /// applied and the settings archive over that folder. Without a folder,
@@ -51,8 +53,16 @@ pub(crate) fn applied_in(
         };
     };
     apply_pending(dir, secrets);
+    let archive = FsSettingsArchive::new(dir);
+    let removed = archive.clear_stale_checks();
+    if removed > 0 {
+        info!(
+            removed,
+            "copies of settings left by an unfinished check were removed"
+        );
+    }
     UiServices {
-        settings_archive: Arc::new(FsSettingsArchive::new(dir)),
+        settings_archive: Arc::new(archive),
         ..services
     }
 }
