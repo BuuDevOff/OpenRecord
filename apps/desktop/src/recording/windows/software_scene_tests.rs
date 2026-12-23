@@ -17,13 +17,19 @@ use openrecord_application::ports::recorder::{
     RecordingLauncher,
 };
 use openrecord_application::services::multi_canvas::{CanvasPipelines, CanvasRefusal};
+use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::studio::StudioService;
 use openrecord_capture::ImageFileLoader;
+use openrecord_compositor::Stinger;
 use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
 use openrecord_domain::source::SourceKind;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
 use openrecord_gpu::d3d11::AdapterPreference;
-use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock, VideoFrame};
+use openrecord_media_core::{
+    ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
+};
 use openrecord_muxing::Muxer;
 use openrecord_tests::mkv;
 
@@ -289,6 +295,144 @@ fn the_mobile_canvas_records_alone_when_it_is_the_programs() {
     let data = std::fs::read(path).unwrap();
     let read = mkv::read(&data).expect("a readable Matroska file");
     assert_eq!(read.tracks[0].pixels, Some((144, 256)));
+}
+
+/// Media time set by the test, in milliseconds.
+#[derive(Debug, Default)]
+struct Clock(std::sync::Mutex<i64>);
+
+impl Clock {
+    fn set_ms(&self, ms: i64) {
+        *self.0.lock().unwrap() = ms;
+    }
+}
+
+impl MediaClock for Clock {
+    fn now(&self) -> Timestamp {
+        Timestamp::new(*self.0.lock().unwrap(), 1_000)
+    }
+}
+
+/// White on its left half, clear on its right half, for a fifth of a
+/// second; the scenes change halfway.
+fn half_stinger() -> Stinger {
+    let half = VideoFrame::Cpu {
+        format: PixelFormat::Rgba8,
+        width: 2,
+        height: 1,
+        stride: 8,
+        data: Arc::from([255, 255, 255, 255, 0, 0, 0, 0].as_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: Timestamp::new(0, 1_000),
+    };
+    Stinger::new(vec![half; 6], FrameRate::FPS_30, Duration::from_millis(100)).unwrap()
+}
+
+/// TASK.md 5.6 and 5.7b, on both canvases at once: each composes the scene
+/// its own Program holds, laid out at its own size and in its own colour,
+/// and a stinger of the Mobile one plays on it alone.
+#[test]
+fn each_canvas_composes_a_scene_a_colour_and_a_stinger_of_its_own() {
+    const GREY: SourceKind = SourceKind::Color {
+        rgba: 0x8080_80ff,
+        size: Size::new(1920, 1920),
+    };
+    let test_clock = Arc::new(Clock::default());
+    let clock = Arc::clone(&test_clock) as Arc<dyn MediaClock>;
+    let mut set = CanvasSet::standard();
+    let ids = [0, 1].map(|at: usize| set.canvases()[at].id());
+    set.set_color(ids[1], CanvasColor::Rec709Full.space())
+        .unwrap();
+    let source = white_corner();
+    let scenes = Arc::clone(&source.scenes);
+    let corner = scenes.active().expect("the white corner");
+    let grey = scenes.add_scene(Some("Grey")).unwrap();
+    scenes.add_source(grey, GREY, None).unwrap();
+
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let mobile = CanvasTarget::One(StudioCanvas::Mobile);
+    studio.set_canvas_transition(CanvasTarget::Both, Transition::CUT);
+    studio.enter();
+    studio
+        .set_preview(CanvasTarget::One(StudioCanvas::Pc), grey)
+        .unwrap();
+    studio
+        .transition(CanvasTarget::One(StudioCanvas::Pc))
+        .unwrap();
+    assert_eq!(studio.program(StudioCanvas::Pc), Some(grey));
+    assert_eq!(studio.program(StudioCanvas::Mobile), Some(corner));
+
+    let program = program(source, &clock, &set);
+    let prepared = program.prepared.get().unwrap();
+    let device = prepared.composer().expect("WARP ships with Windows");
+    let mut running = [StudioCanvas::Pc, StudioCanvas::Mobile].map(|canvas| {
+        let id = ids[usize::from(canvas == StudioCanvas::Mobile)];
+        let followed = FollowedProgram::new(Arc::clone(&studio), canvas);
+        followed.set_stinger(Some(Arc::new(half_stinger())));
+        let shape = SceneShape::of_canvas(VideoPath::SoftwareAv1, program.canvases.as_deref(), id);
+        let port = program.capture_port(prepared.display, device);
+        let (parts, _canvas) = software_scene::assemble(
+            device,
+            (prepared.display, port),
+            &clock,
+            program.scene.as_ref().unwrap(),
+            Some(&followed),
+            shape,
+        );
+        let config = VideoCaptureConfig {
+            frame_rate: shape.frame_rate,
+            ..VideoCaptureConfig::default()
+        };
+        let mut opened = block_on(parts.capture.open(&parts.source, config)).unwrap();
+        opened.session.start().unwrap();
+        (parts, opened)
+    });
+    // Wait for a frame of canvas `at` whose luma at its bottom left, its
+    // bottom right and its top left is `wanted`.
+    let mut wait_for = |at: usize, wanted: [u8; 3], what: &str| {
+        let (parts, opened) = &mut running[at];
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let captured = opened.frames.recv_timeout(Duration::from_secs(30)).unwrap();
+            let frame = parts.converter.convert(&captured.frame).unwrap();
+            let VideoFrame::Cpu {
+                width,
+                height,
+                stride,
+                data,
+                ..
+            } = &frame
+            else {
+                panic!("rav1e reads frames on the CPU");
+            };
+            let luma = |x: u32, y: u32| data[(y * stride + x) as usize];
+            let bottom = height - 1;
+            let seen = [luma(0, bottom), luma(width - 1, bottom), luma(0, 0)];
+            if seen.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: {seen:?}");
+        }
+    };
+    // Grey is 126 in limited range and 128 in full range, where white is
+    // 255 and black 0.
+    let pc_grey = [126, 126, 126];
+    wait_for(0, pc_grey, "grey all over the PC canvas");
+    wait_for(1, [0, 0, 255], "white at the corner of the Mobile canvas");
+
+    studio.set_canvas_transition(mobile, Transition::stinger(200, 100).unwrap());
+    studio.set_preview(mobile, grey).unwrap();
+    test_clock.set_ms(1_000);
+    studio.transition(mobile).unwrap();
+    wait_for(1, [255, 0, 255], "the stinger over the white corner");
+    wait_for(0, pc_grey, "the PC canvas has no stinger");
+    test_clock.set_ms(1_150);
+    wait_for(1, [255, 128, 255], "the stinger over the grey scene");
+    test_clock.set_ms(1_400);
+    wait_for(1, [128, 128, 128], "the grey scene alone");
+    for (_, opened) in &mut running {
+        opened.session.stop().unwrap();
+    }
 }
 
 /// The colour chosen for a canvas is the one of its own file, beside a

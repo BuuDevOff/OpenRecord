@@ -1,5 +1,6 @@
 //! The virtual camera's canvas mixes a studio fade of the Program it
-//! shows, as Record and Go Live do (TASK.md 5.7b, ADR-0260). On the WARP
+//! shows, and plays its stinger, as Record and Go Live do (TASK.md 5.7b,
+//! ADR-0260). On the WARP
 //! software rasterizer, with no camera, capture or encoder: the frame
 //! stamped at the fade's midpoint, read back for the camera, is the CPU
 //! reference's mix of both Programs within 1 on every sample.
@@ -17,7 +18,7 @@ use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::{CpuSceneCompositor, TransitionKind};
+use openrecord_compositor::{CpuSceneCompositor, Stinger, TransitionKind};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::SourceKind;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
@@ -176,4 +177,76 @@ fn the_camera_canvas_mixes_a_studio_fade() {
         let alone = reference.compose(&alone, &[], pts).unwrap();
         assert!(max_difference(&midpoint, &samples(&alone)) > 20);
     }
+}
+
+/// A stinger plays on the camera's canvas too: over the outgoing Program,
+/// then over the incoming one, then the incoming one is alone.
+#[test]
+fn the_camera_canvas_plays_a_studio_stinger() {
+    let scenes = Arc::new(SceneService::in_memory());
+    let first = scenes.add_scene(Some("First")).unwrap();
+    let second = scenes.add_scene(Some("Second")).unwrap();
+    scenes.set_active(first).unwrap();
+    scenes.add_source(first, color(RED), None).unwrap();
+    scenes.add_source(second, color(BLUE), None).unwrap();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    studio.set_canvas_transition(CanvasTarget::Both, Transition::stinger(200, 100).unwrap());
+    let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
+    // White on the left half, clear on the right half.
+    let half = VideoFrame::Cpu {
+        format: PixelFormat::Rgba8,
+        width: 2,
+        height: 1,
+        stride: 8,
+        data: Arc::from([255, 255, 255, 255, 0, 0, 0, 0].as_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: Timestamp::new(0, 1_000),
+    };
+    let stinger = Stinger::new(vec![half; 6], FrameRate::FPS_30, Duration::from_millis(100));
+    program.set_stinger(Some(Arc::new(stinger.unwrap())));
+    let source = SceneSource {
+        scenes,
+        images: Arc::new(ImageFileLoader::new()),
+        reconnects: None,
+        widgets: None,
+    };
+    let test_clock = Arc::new(Clock::default());
+    let clock: Arc<dyn MediaClock> = Arc::clone(&test_clock) as Arc<dyn MediaClock>;
+    let canvas = format_canvas(
+        AdapterPreference::Warp,
+        &source,
+        &clock,
+        Some(&program),
+        FORMAT,
+    );
+    let config = VideoCaptureConfig::default();
+    let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).expect("it opens");
+    opened.session.start().unwrap();
+    // The luma of both ends of the first frame that satisfies `done`.
+    let wait_for = |what: &str, done: &dyn Fn(u8, u8) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            let Ok(captured) = opened.frames.recv_timeout(Duration::from_millis(100)) else {
+                continue;
+            };
+            let picture = samples(&captured.frame);
+            let (left, right) = (picture[2], picture[FORMAT.width as usize - 3]);
+            if done(left, right) {
+                return right;
+            }
+        }
+    };
+    let red = wait_for("red", &|left, right| left == right);
+    test_clock.set_ms(10);
+    studio.pick_scene(CanvasTarget::Both, second).unwrap();
+    let outgoing = wait_for("the stinger over red", &|left, _| left > 230);
+    assert_eq!(outgoing, red);
+    test_clock.set_ms(150);
+    let blue = wait_for("the stinger over blue", &|left, right| {
+        left > 230 && right != red
+    });
+    test_clock.set_ms(400);
+    assert_eq!(wait_for("blue alone", &|left, right| left == right), blue);
+    opened.session.stop().unwrap();
 }
