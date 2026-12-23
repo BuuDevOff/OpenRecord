@@ -179,6 +179,8 @@ impl ChatPanel {
             language,
             _subscriptions: subscriptions,
         };
+        cx.on_release(|panel, cx| panel.pictures.release_all(cx))
+            .detach();
         panel.refresh(cx);
         Self::reload_targets(false, cx);
         panel
@@ -263,7 +265,7 @@ impl ChatPanel {
         if changed_channels {
             Self::reload_targets(false, cx);
         }
-        self.pictures.read(&self.rows, &chat.pictures());
+        self.pictures.read(&self.rows, &chat.pictures(), cx);
         cx.notify();
     }
 

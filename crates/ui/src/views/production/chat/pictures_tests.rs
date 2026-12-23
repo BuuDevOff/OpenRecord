@@ -220,3 +220,48 @@ fn pictures_are_read_and_drawn_only_once_turned_on() {
     assert_eq!(drawn(&rig), [AVATAR], "emote codes come back");
     assert!(rig.cx.debug_bounds("chat-emote-0-1").is_none());
 }
+
+/// GPUI keeps a decoded picture until it is told to forget it: a chat of
+/// many authors would otherwise fill the memory with every avatar seen.
+#[test]
+fn a_picture_no_row_has_is_forgotten_by_gpui() {
+    let mut rig = open();
+    let decoded = |rig: &Rig, image: &Arc<gpui::Image>| rig.cx.read(|cx| image.is_asset_cached(cx));
+    let search = |rig: &mut Rig, words: &str| {
+        let panel = panel(rig);
+        let words = words.to_owned();
+        rig.cx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                super::chat(cx).expect("a chat").set_text_filter(&words);
+                panel.refresh(cx);
+            });
+        });
+        frames(&mut rig.cx, 2);
+    };
+    click(&mut rig, "chat-pictures-emotes");
+    click(&mut rig, "chat-pictures-avatars");
+    poll_until(&mut rig, "both", |rig| drawn(rig).len() == 2);
+    // The fetcher answers both with the same bytes: one image to GPUI.
+    let image = panel(&rig).read_with(&rig.cx, |panel, _| {
+        panel.pictures().drawn()[AVATAR].image.clone()
+    });
+    assert!(decoded(&rig, &image));
+
+    click(&mut rig, "chat-pictures-emotes");
+    assert!(decoded(&rig, &image), "the avatar still has it");
+
+    // The row leaves the list, and comes back.
+    search(&mut rig, "nobody said this");
+    assert_eq!(drawn(&rig), Vec::<String>::new());
+    assert!(!decoded(&rig, &image));
+    search(&mut rig, "");
+    assert_eq!(drawn(&rig), [AVATAR]);
+    assert!(decoded(&rig, &image));
+
+    // The panel goes.
+    let Rig { mut cx, view, .. } = rig;
+    drop(view);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(!cx.read(|cx| image.is_asset_cached(cx)));
+}

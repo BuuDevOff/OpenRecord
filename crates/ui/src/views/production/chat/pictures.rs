@@ -9,12 +9,17 @@
 //! reference: a reference given to GPUI's `img` as a string would be read
 //! by GPUI's own HTTP client, past the fetcher's host list and caps. A
 //! picture GPUI cannot decode falls back to the emote's code.
+//!
+//! GPUI keeps what it decoded of an image until told otherwise, and one
+//! decoded is many times its file: each image kept here is claimed, and
+//! released once no row listed has it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, AnyElement, Div, FontWeight, Hsla, Image, ImageFormat, Role, SharedString,
+    div, img, prelude::*, AnyElement, App, Div, FontWeight, Hsla, Image, ImageFormat, Role,
+    SharedString,
 };
 use openrecord_application::services::chat::pictures::{
     ChatPicture, ChatPictures, PictureFormat, PictureKind, PictureSettings,
@@ -83,6 +88,14 @@ pub fn wanted(rows: &[ChatRow], settings: PictureSettings) -> Vec<(PictureKind, 
     wanted
 }
 
+/// Release the claims on `pictures`: GPUI drops what it decoded of those
+/// nothing else claims, and then their place in the graphics memory.
+fn release(pictures: HashMap<String, Drawn>, cx: &mut App) {
+    for drawn in pictures.into_values() {
+        drawn.image.release_asset(cx);
+    }
+}
+
 /// What the panel knows of the pictures: the switches, the pictures of
 /// the rows listed, and the revision they were read at.
 #[derive(Default)]
@@ -95,24 +108,32 @@ pub struct PanelPictures {
 impl PanelPictures {
     /// Take the pictures of `rows` that `pictures` holds, reusing the
     /// images known so GPUI keeps what it decoded; pictures not read yet
-    /// are queued by `pictures` and come at a later revision.
-    pub fn read(&mut self, rows: &[ChatRow], pictures: &ChatPictures) {
+    /// are queued by `pictures` and come at a later revision. GPUI forgets
+    /// what it decoded of the images no row has any more.
+    pub fn read(&mut self, rows: &[ChatRow], pictures: &ChatPictures, cx: &mut App) {
         self.revision = Some(pictures.revision());
         self.settings = pictures.settings();
-        let before = std::mem::take(&mut self.drawn);
+        let mut before = std::mem::take(&mut self.drawn);
         self.drawn = wanted(rows, self.settings)
             .into_iter()
             .filter_map(|(kind, reference)| {
                 let picture = pictures.picture(kind, &reference)?;
                 let key = reference.as_str().to_owned();
                 // A reference's picture never changes once read.
-                let drawn = before
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_else(|| Drawn::of(&picture));
+                let drawn = before.remove(&key).unwrap_or_else(|| {
+                    let drawn = Drawn::of(&picture);
+                    drawn.image.claim_asset(cx);
+                    drawn
+                });
                 Some((key, drawn))
             })
             .collect();
+        release(before, cx);
+    }
+
+    /// Let go of every picture: the panel is gone.
+    pub fn release_all(&mut self, cx: &mut App) {
+        release(std::mem::take(&mut self.drawn), cx);
     }
 
     /// Whether `pictures` changed since they were read.
