@@ -42,7 +42,7 @@ still change. There is no published release yet (the workspace version is
 - Linux and macOS are built, linted and tested in CI (the badge above
   says how its last run ended), but the app has never been run on them,
   and capture, audio devices and recording are not wired there.
-- This page was checked against the code of commit `4fd3d107` (2026-12-23).
+- This page was checked against the code of commit `bcc56c22` (2026-12-23).
 - Evidence for every feature (commits, tests, what was not checked) is in
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
   a ticked box has evidence, an open box is still a requirement.
@@ -80,8 +80,9 @@ tried" means nobody has done it by hand in the app's window yet.
   `workspace.json`. The scenes, channels, mixer, chat, Performance panel and
   library can each open in a window of their own. A second start brings the
   open window forward instead of starting twice. Every Production control is reachable from the keyboard
-  and named for screen readers; the shortcuts of the Production tab can be
-  changed in Settings > Hotkeys. Settings can be searched (Ctrl+F).
+  and named for screen readers; the shortcuts of the Production tab, the
+  scenes rail and the preview can be changed in Settings > Hotkeys, and a
+  key can show a scene. Settings can be searched (Ctrl+F).
   Headless tests; no screen reader tried.
 - **Scenes and sources.** Scene collections (open, create, duplicate,
   rename, remove, import, export), nested scenes, groups, visibility, lock,
@@ -112,8 +113,11 @@ tried" means nobody has done it by hand in the app's window yet.
   canvases of Settings > Video, one file per canvas chosen: with an H.264
   encoder (NVENC, or the graphics driver's or Windows' own through Media
   Foundation) at each canvas's size, without one in software AV1, a
-  1920×1080 canvas made 640×360. Settings > Output sets the encoder's
-  rate, bitrate and keyframes.
+  1920×1080 canvas made 640×360. MKV and WebM can be recorded in VP9, at
+  1280×720 and 30 fps at most. Settings > Output sets the encoder's
+  rate, bitrate and keyframes, Settings > Advanced the graphics card and
+  the threads of a software encoder. A recording that stops on its own or
+  loses a device says so in a notification.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
@@ -131,7 +135,8 @@ tried" means nobody has done it by hand in the app's window yet.
   reverb, noise suppression) with presets, Aux sends, a routing matrix, a
   patchbay, monitoring on a chosen device, and each device's buffer size in
   Settings > Audio. Settings > Audio also adds microphones, other devices
-  and single applications, delays each one, and gives each channel its own
+  and single applications, a WAV sound served on the network and the
+  plugins that make sound, delays each one, and gives each channel its own
   mix. Tests with simulated devices; no microphone has been
   opened and no recording with sound has been made from the app's window.
 - **Go Live.** Streams the program (the same picture as Record)
@@ -144,7 +149,9 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Instant Delay.** A delay of 0 to 20 minutes, one for all channels or
   one each, set before Go Live or changed while the stream runs, with a leak
   guard, kept on disk, in memory or both meanwhile. A slate, your own clips
-  or chosen replays can fill the wait. Tests only.
+  or chosen replays can fill the wait. Sources you choose, such as a
+  microphone, can stay live, and an emergency action holds everything back.
+  Tests only.
 - **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
   enabled Twitch destinations, anonymously unless an account is connected,
   with emote pictures and avatars once you turn them on. With a connected account it also writes to Twitch,
@@ -169,11 +176,13 @@ tried" means nobody has done it by hand in the app's window yet.
   another application watches it. The install ran
   on the owner's machine; the camera has not yet been seen in another
   application.
-- **Plugins.** Settings > Plugins installs a plugin from its files, signed
-  by a publisher you trust, shows what it may do first, and updates, takes
+- **Plugins.** Settings > Plugins installs a plugin from one file or from
+  its folder, signed by a publisher you trust, shows what it may do first,
+  and updates, takes
   back or uninstalls it; it runs as a process of its own with fewer rights,
   or as a WebAssembly component in a sandbox. A plugin's
-  pictures or text can be shown in a scene.
+  pictures or text can be shown in a scene, and its sound heard in the
+  mixer.
 - **Notifications and shortcuts.** Background events reach Windows'
   notifications while the window is behind, and chosen shortcuts work in the
   background. Tests with fakes; no real notification or global shortcut has
@@ -195,7 +204,9 @@ Code with tests that the app does not use yet:
 - a plugin registry of Open Record's own: the Marketplace tab browses one
   the user names, and has nothing to browse without it;
 - audio effects and destinations made by plugins: the mixer and Go Live
-  offer none.
+  offer none;
+- a folder for repaired copies, a disk reserve of another size, and the
+  removal of old crash logs and installers by age: no page offers them.
 
 ### Not there yet
 
