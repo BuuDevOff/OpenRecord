@@ -7,9 +7,8 @@
 //! composition root wired a saved collection. The rail redraws when the
 //! service reports a change, whoever made it.
 //!
-//! What the rail shows is the scene model only: no source is captured
-//! or drawn until the scene compositor is wired. The rail's Add menu says
-//! so, and the stage says the compositor is not wired.
+//! What the rail shows is the scene model, with the state of each source
+//! as the preview reports it; the stage draws the scene.
 //!
 //! [`SceneService`]: openrecord_application::services::scene::SceneService
 
