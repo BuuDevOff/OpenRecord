@@ -188,8 +188,8 @@ examples to copy.
    to `scene/limits.rs` and its checks to `scene/check.rs`, so a scene
    that holds a bad value is refused. Domain tests cover each limit.
 2. **Storage** (`crates/storage/src/scenes/schema.rs`): give the kind its
-   JSON form, raise the scene file's `VERSION` by one (11 at the time of
-   writing), and add the migration from the previous version. Add a test
+   JSON form, raise the scene file's `VERSION` (in that file) by one, and
+   add the migration from the previous version. Add a test
    that a file of the previous version still reads, and keep the rule
    that a file of a newer version is refused and left untouched.
 3. **Application**: if the kind needs a new capability (a decoder, a
@@ -257,7 +257,7 @@ a few others that have files of their own.
    error saying it is not kept), so every existing store and fake still
    compiles. `canvas_set` and `file_splitting` are examples.
 3. **Storage** (`crates/storage/src/preferences.rs`): add the optional
-   field, raise `VERSION` (23 at the time of writing), and add a test
+   field, raise `VERSION` (in that file) by one, and add a test
    that a file of the previous version reads with the new value absent
    and the rest kept, and a fixture of the new version for the upgrade
    tests (`crates/storage/tests/upgrade.rs`, fixtures in
