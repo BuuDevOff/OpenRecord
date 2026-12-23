@@ -18,6 +18,8 @@
 //!   starts empty under a new profile; the caller is told where the file
 //!   went. If it cannot be moved, opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched.
+//! - **An older format** is read; the first save in a later one keeps the
+//!   file as `destinations.json.v<version>` (`crate::original`).
 //! - **One instance per file** in a process: opening a path that is already
 //!   open fails. Two processes writing the same file are not coordinated;
 //!   the last writer wins.
@@ -45,6 +47,7 @@ use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
+use crate::original::Original;
 use schema::{Contents, DecodeError, Record};
 
 /// Why a destination file could not be opened or written. The message
@@ -108,6 +111,7 @@ pub struct Opened {
 pub struct JsonDestinationRepository {
     path: PathBuf,
     profile: String,
+    original: Original,
     destinations: Mutex<Vec<Record>>,
     _claim: PathClaim,
 }
@@ -134,9 +138,13 @@ impl JsonDestinationRepository {
         })?;
         let claim = PathClaim::acquire(&path)
             .map_err(|_| DestinationFileError::AlreadyOpen { path: path.clone() })?;
+        let mut original = Original::none();
         let (contents, set_aside) = match fs::read(&path) {
             Ok(bytes) => match schema::decode(&bytes) {
-                Ok(contents) => (contents, None),
+                Ok(contents) => {
+                    original = Original::read(&bytes);
+                    (contents, None)
+                }
                 Err(DecodeError::Newer(found)) => {
                     return Err(DestinationFileError::NewerSchema {
                         path,
@@ -156,6 +164,7 @@ impl JsonDestinationRepository {
             repository: Self {
                 path,
                 profile: contents.profile,
+                original,
                 destinations: Mutex::new(contents.destinations),
                 _claim: claim,
             },
@@ -193,6 +202,9 @@ impl JsonDestinationRepository {
         let bytes = schema::encode(&self.profile, destinations)
             .map_err(|error| io_error(io::Error::other(error)))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(io_error)?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(io_error)?;
         write_atomic(&self.path, &bytes).map_err(io_error)
     }
 }

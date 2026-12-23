@@ -25,6 +25,8 @@
 //!   opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched:
 //!   this build neither reads nor writes it.
+//! - **An older format** is read; the first save over it keeps the file as
+//!   `audio-routing.json.v<version>` (`crate::original`).
 //! - **One instance per file** in a process.
 //!
 //! The file holds no secret: device identifiers, names and gains only.
@@ -48,6 +50,7 @@ use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
+use crate::original::Original;
 use schema::DecodeError;
 
 /// Name of the routing file in the configuration directory.
@@ -118,6 +121,7 @@ pub struct OpenedAudioRouting {
 /// The audio routing state, kept in a JSON file.
 pub struct JsonAudioRoutingRepository {
     path: PathBuf,
+    original: Original,
     state: Mutex<AudioRoutingState>,
     _claim: PathClaim,
 }
@@ -141,9 +145,13 @@ impl JsonAudioRoutingRepository {
         })?;
         let claim = PathClaim::acquire(&path)
             .map_err(|_| AudioRoutingFileError::AlreadyOpen { path: path.clone() })?;
+        let mut original = Original::none();
         let (state, set_aside_to) = match fs::read(&path) {
             Ok(bytes) => match schema::decode(&bytes) {
-                Ok(state) => (state, None),
+                Ok(state) => {
+                    original = Original::read(&bytes);
+                    (state, None)
+                }
                 Err(DecodeError::Newer(found)) => {
                     return Err(AudioRoutingFileError::NewerSchema {
                         path,
@@ -164,6 +172,7 @@ impl JsonAudioRoutingRepository {
         Ok(OpenedAudioRouting {
             repository: Self {
                 path,
+                original,
                 state: Mutex::new(state),
                 _claim: claim,
             },
@@ -190,6 +199,9 @@ impl JsonAudioRoutingRepository {
             source,
         };
         create_private_dir_all(parent_dir(&self.path)).map_err(io_error)?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(io_error)?;
         write_atomic(&self.path, &bytes).map_err(io_error)
     }
 }

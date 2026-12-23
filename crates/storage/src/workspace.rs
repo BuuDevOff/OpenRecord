@@ -15,9 +15,10 @@
 //!   the first write.
 //! - **A corrupt file or a format version this build does not read** is
 //!   not read: the store starts from the default layout and leaves the
-//!   file exactly as it was. Nothing is moved aside; the file is replaced
-//!   by the next save, which follows a change the user made. The caller
-//!   is told why it was not read.
+//!   file exactly as it was until the next save, which follows a change
+//!   the user made. That save first keeps a copy of it beside the file
+//!   (`crate::original`), so going back to an older version loses no saved
+//!   layout. The caller is told why it was not read.
 //!
 //! [`WorkspaceStore::load`] answers from memory, so the UI may call it on
 //! its thread. Every write syncs the disk, so call
@@ -75,6 +76,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::original::Original;
 
 /// The workspace file's name in the per-user config directory.
 pub const WORKSPACE_FILE: &str = "workspace.json";
@@ -109,6 +111,16 @@ pub enum Unread {
     OtherVersion(u64),
 }
 
+impl Unread {
+    /// The file's version, when that is why it was not read.
+    const fn version(self) -> Option<u64> {
+        match self {
+            Self::OtherVersion(version) => Some(version),
+            Self::Inaccessible | Self::Corrupt => None,
+        }
+    }
+}
+
 impl fmt::Display for Unread {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -136,6 +148,7 @@ pub struct OpenedWorkspace {
 /// The workspace state, kept in a JSON file.
 pub struct JsonWorkspaceStore {
     path: PathBuf,
+    original: Original,
     kept: Mutex<Kept>,
 }
 
@@ -157,17 +170,25 @@ impl JsonWorkspaceStore {
     /// what happens to a missing, corrupt or other-version file.
     pub fn open(path: impl AsRef<Path>) -> Result<OpenedWorkspace, WorkspaceFileError> {
         let path = std::path::absolute(path.as_ref()).map_err(WorkspaceFileError::Path)?;
+        let mut original = Original::none();
         let (kept, unread) = match fs::read(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(kept) => (kept, None),
+                Ok(kept) => {
+                    original = Original::read(&bytes);
+                    (kept, None)
+                }
                 Err(unread) => (Kept::default(), Some(unread)),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => (Kept::default(), None),
             Err(_) => (Kept::default(), Some(Unread::Inaccessible)),
         };
+        if let Some(unread) = unread {
+            original = Original::unread(unread.version());
+        }
         Ok(OpenedWorkspace {
             store: Self {
                 path,
+                original,
                 kept: Mutex::new(kept),
             },
             unread,
@@ -192,6 +213,9 @@ impl JsonWorkspaceStore {
         };
         let bytes = encode(&next).map_err(|error| failed(io::Error::other(error)))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(failed)?;
         write_atomic(&self.path, &bytes).map_err(failed)?;
         *current = next;
         Ok(())
@@ -622,9 +646,16 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1, "{label}: nothing set aside: {names:?}");
-        // The next real save replaces it.
+        // The next real save replaces it, and keeps a copy.
         store.save(&sample()).unwrap();
         assert_eq!(open(&path).load().unwrap(), sample(), "{label}");
+        let kept: Vec<Vec<u8>> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|other| *other != path)
+            .map(|other| fs::read(other).unwrap())
+            .collect();
+        assert_eq!(kept, [bytes.to_vec()], "{label}: the file is kept");
     }
 
     #[test]

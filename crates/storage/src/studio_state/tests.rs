@@ -209,6 +209,19 @@ fn a_corrupt_or_newer_file_is_not_read_and_is_left_as_it_was() {
 }
 
 #[test]
+fn a_newer_file_is_kept_when_a_save_replaces_it() {
+    let dir = TempDir::new("studio-newer");
+    let path = dir.path().join(STUDIO_STATE_FILE);
+    let newer = r#"{"format":"openrecord.studio","version":3,"enabled":true}"#;
+    std::fs::write(&path, newer).unwrap();
+    let opened = JsonStudioStateStore::open(&path).unwrap();
+    opened.store.save(&saved()).unwrap();
+    let kept = path.with_extension("json.v3");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), newer);
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), newer);
+}
+
+#[test]
 fn a_file_too_large_is_not_read() {
     let dir = TempDir::new("studio-large");
     let path = dir.path().join(STUDIO_STATE_FILE);

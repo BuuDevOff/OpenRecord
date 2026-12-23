@@ -6,8 +6,8 @@
 //! - **Creating the store** reads and creates nothing; [`load`] reads the
 //!   file. A missing file keeps no size.
 //! - **A corrupt file or a format version this build does not read** is
-//!   refused with the reason and left as it was until the next save
-//!   replaces it.
+//!   refused with the reason and left as it was until the next save,
+//!   which first keeps a copy of it beside the file (`crate::original`).
 //!
 //! The file holds routing input identifiers and frame counts only, and
 //! errors never carry its path.
@@ -41,6 +41,7 @@ use openrecord_application::ports::audio_engine::SourceKey;
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::original::Original;
 
 /// The buffer sizes file's name in the per-user config directory.
 pub const AUDIO_BUFFERS_FILE: &str = "audio-buffers.json";
@@ -72,6 +73,16 @@ impl JsonBufferSizeStore {
             writes: Mutex::new(()),
         }
     }
+
+    /// What the file holds just before a save replaces it.
+    fn on_disk(&self) -> Original {
+        match read_capped(&self.path) {
+            Ok(bytes) if decode(&bytes).is_ok() => Original::read(&bytes),
+            Ok(bytes) => Original::unread(other_version(&bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Original::none(),
+            Err(_) => Original::unread(None),
+        }
+    }
 }
 
 impl BufferSizeStore for JsonBufferSizeStore {
@@ -92,6 +103,9 @@ impl BufferSizeStore for JsonBufferSizeStore {
         };
         let bytes = encode(sizes).map_err(|error| failed(io::Error::other(error)))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
+        self.on_disk()
+            .keep_before(&self.path, &bytes)
+            .map_err(failed)?;
         write_atomic(&self.path, &bytes).map_err(failed)
     }
 }
@@ -162,6 +176,12 @@ fn decode(bytes: &[u8]) -> Result<ChosenBufferSizes, String> {
         );
     }
     Ok(sizes)
+}
+
+/// The version of a buffer sizes file this build does not read.
+fn other_version(bytes: &[u8]) -> Option<u64> {
+    let envelope: Envelope = serde_json::from_slice(bytes).ok()?;
+    (envelope.format == FORMAT && envelope.version != VERSION).then_some(envelope.version)
 }
 
 /// Serialise the sizes: pretty-printed, inputs in order, with a final

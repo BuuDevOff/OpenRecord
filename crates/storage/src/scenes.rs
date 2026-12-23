@@ -60,8 +60,9 @@ use openrecord_domain::scene::SceneError;
 use thiserror::Error;
 use tracing::info;
 
-use crate::atomic::{create_private_dir_all, parent_dir, sibling, write_atomic, write_new};
+use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
+use crate::original::write_version_copy;
 pub use files::JsonSceneFiles;
 pub use library::{JsonSceneLibrary, CURRENT_FILE};
 use schema::{DecodeError, Decoded, EncodeError, MAX_FILE_BYTES};
@@ -285,23 +286,7 @@ impl SceneCollectionRepository for JsonSceneRepository {
 /// Copy the original of a migrated file to a free `<file>.v<version>[-n]`
 /// name next to `path`, never replacing a file, and return that name.
 fn write_backup(path: &Path, backup: &Backup) -> io::Result<PathBuf> {
-    let base = format!(".v{}", backup.version);
-    for attempt in 0..1000_u32 {
-        let candidate = if attempt == 0 {
-            sibling(path, &base)
-        } else {
-            sibling(path, &format!("{base}-{attempt}"))
-        };
-        match write_new(&candidate, &backup.bytes) {
-            Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "no free name to keep the original of the migrated file",
-    ))
+    write_version_copy(path, backup.version, &backup.bytes)
 }
 
 /// The bytes of `path`, at most [`MAX_FILE_BYTES`] + 1 of them so that a

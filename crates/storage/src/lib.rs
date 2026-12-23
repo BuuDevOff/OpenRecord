@@ -57,6 +57,7 @@ pub mod emergency_reserve;
 pub mod folder_check;
 pub mod library_index;
 pub mod oauth_providers;
+mod original;
 pub mod paths;
 pub mod png;
 pub mod preferences;

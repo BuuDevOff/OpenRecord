@@ -10,7 +10,8 @@
 //!   is the defaults (no upload entered, no relay).
 //! - **A corrupt file or a format version this build does not read** is
 //!   not read: the store starts from the defaults and leaves the file as
-//!   it was, until the next save replaces it. The caller is told why.
+//!   it was until the next save, which first keeps a copy of it beside
+//!   the file (`crate::original`). The caller is told why.
 //!
 //! The relay's stream key is never in this file: it is in the credential
 //! store (ADR-0014). The relay URL may still hold a path the user pasted a
@@ -50,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::original::Original;
 
 /// The upload settings file's name in the per-user config directory.
 pub const UPLOAD_SETTINGS_FILE: &str = "upload.json";
@@ -80,6 +82,16 @@ pub enum Unread {
     OtherVersion(u64),
 }
 
+impl Unread {
+    /// The file's version, when that is why it was not read.
+    const fn version(self) -> Option<u64> {
+        match self {
+            Self::OtherVersion(version) => Some(version),
+            Self::Inaccessible | Self::Corrupt => None,
+        }
+    }
+}
+
 impl fmt::Display for Unread {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -106,6 +118,7 @@ pub struct OpenedUploadSettings {
 /// The upload settings, kept in a JSON file.
 pub struct JsonUploadSettingsStore {
     path: PathBuf,
+    original: Original,
     settings: Mutex<UploadSettings>,
 }
 
@@ -125,9 +138,13 @@ impl JsonUploadSettingsStore {
     /// When the path cannot be made absolute.
     pub fn open(path: impl AsRef<Path>) -> Result<OpenedUploadSettings, UploadSettingsFileError> {
         let path = std::path::absolute(path.as_ref()).map_err(UploadSettingsFileError::Path)?;
+        let mut original = Original::none();
         let (settings, unread) = match fs::read(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(settings) => (settings, None),
+                Ok(settings) => {
+                    original = Original::read(&bytes);
+                    (settings, None)
+                }
                 Err(unread) => (UploadSettings::default(), Some(unread)),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -135,9 +152,13 @@ impl JsonUploadSettingsStore {
             }
             Err(_) => (UploadSettings::default(), Some(Unread::Inaccessible)),
         };
+        if let Some(unread) = unread {
+            original = Original::unread(unread.version());
+        }
         Ok(OpenedUploadSettings {
             store: Self {
                 path,
+                original,
                 settings: Mutex::new(settings),
             },
             unread,
@@ -168,6 +189,9 @@ impl UploadSettingsStore for JsonUploadSettingsStore {
         };
         let bytes = encode(settings).map_err(|error| failed(io::Error::other(error)))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(failed)?;
         write_atomic(&self.path, &bytes).map_err(failed)?;
         current.clone_from(settings);
         Ok(())
@@ -357,5 +381,12 @@ mod tests {
             assert_eq!(opened.store.load().unwrap(), UploadSettings::default());
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
+        // The last of them, a newer version's, is kept when a save
+        // replaces it: the relay is still there for that version.
+        let newer = fs::read(&path).unwrap();
+        let opened = JsonUploadSettingsStore::open(&path).unwrap();
+        opened.store.save(&UploadSettings::default()).unwrap();
+        assert_eq!(fs::read(path.with_extension("json.v2")).unwrap(), newer);
+        assert_ne!(fs::read(&path).unwrap(), newer);
     }
 }

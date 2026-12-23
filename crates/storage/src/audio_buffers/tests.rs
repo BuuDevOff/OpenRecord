@@ -68,6 +68,12 @@ fn a_refused_file_is_left_as_it_was_and_says_why_without_its_path() {
     .unwrap();
     let error = JsonBufferSizeStore::new(&path).load().unwrap_err();
     assert!(error.to_string().contains("version 2"), "{error}");
+    // A save keeps it beside the file it replaces it with.
+    let newer = fs::read(&path).unwrap();
+    let store = JsonBufferSizeStore::new(&path);
+    store.save(&ChosenBufferSizes::new()).unwrap();
+    assert_eq!(fs::read(path.with_extension("json.v2")).unwrap(), newer);
+    assert!(store.load().unwrap().is_empty());
 }
 
 #[test]

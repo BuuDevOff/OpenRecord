@@ -12,6 +12,9 @@
 //!   saved; the caller is told where the file went. If it cannot be moved,
 //!   opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched.
+//! - **An older format** is read; the first save over it keeps the file as
+//!   `preferences.json.v<version>` (`crate::original`), which the version
+//!   of Open Record before an update still reads.
 //!
 //! The composition root opens the file once; two stores over one file are
 //! not coordinated and the last writer wins. Every write syncs the disk, so
@@ -403,6 +406,7 @@ use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
+use crate::original::Original;
 
 mod delay_effects;
 mod delay_live;
@@ -501,6 +505,7 @@ pub struct OpenedPreferences {
 /// The user's preferences, kept in a JSON file.
 pub struct JsonPreferencesStore {
     path: PathBuf,
+    original: Original,
     saved: Mutex<Saved>,
 }
 
@@ -595,9 +600,13 @@ impl JsonPreferencesStore {
             path: path.to_path_buf(),
             source,
         })?;
+        let mut original = Original::none();
         let (saved, set_aside_to) = match read_capped(&path) {
             Ok(bytes) => match decode_capped(bytes.as_deref()) {
-                Ok(saved) => (saved, None),
+                Ok(saved) => {
+                    original = Original::read(bytes.as_deref().unwrap_or_default());
+                    (saved, None)
+                }
                 Err(DecodeError::Newer(found)) => {
                     return Err(PreferencesFileError::NewerSchema {
                         path,
@@ -616,6 +625,7 @@ impl JsonPreferencesStore {
         Ok(OpenedPreferences {
             store: Self {
                 path,
+                original,
                 saved: Mutex::new(saved),
             },
             set_aside: set_aside_to,
@@ -643,6 +653,9 @@ impl JsonPreferencesStore {
         let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
         let bytes = encode(&next).map_err(|error| adapter(io_error(io::Error::other(error))))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(|e| adapter(io_error(e)))?;
         write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
         *current = next;
         Ok(())

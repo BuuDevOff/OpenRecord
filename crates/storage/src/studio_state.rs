@@ -9,7 +9,8 @@
 //!   is no saved state.
 //! - **A corrupt file or a format version this build does not read** is
 //!   not read: there is no saved state, and the file stays as it was
-//!   until the next save replaces it. The caller is told why.
+//!   until the next save, which first keeps a copy of it beside the file
+//!   (`crate::original`). The caller is told why.
 //!
 //! The file holds scene identifiers and the key of their collection,
 //! never a scene's name, the folder of each stinger, and errors never
@@ -70,6 +71,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::original::Original;
 
 /// The studio state file's name in the per-user config directory.
 pub const STUDIO_STATE_FILE: &str = "studio.json";
@@ -104,6 +106,16 @@ pub enum Unread {
     OtherVersion(u64),
 }
 
+impl Unread {
+    /// The file's version, when that is why it was not read.
+    const fn version(self) -> Option<u64> {
+        match self {
+            Self::OtherVersion(version) => Some(version),
+            Self::Inaccessible | Self::Corrupt => None,
+        }
+    }
+}
+
 impl fmt::Display for Unread {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -131,6 +143,7 @@ pub struct OpenedStudioState {
 /// Studio mode kept in a JSON file.
 pub struct JsonStudioStateStore {
     path: PathBuf,
+    original: Original,
     saved: Mutex<Option<SavedStudio>>,
 }
 
@@ -150,17 +163,25 @@ impl JsonStudioStateStore {
     /// When the path cannot be made absolute.
     pub fn open(path: impl AsRef<Path>) -> Result<OpenedStudioState, StudioStateFileError> {
         let path = std::path::absolute(path.as_ref()).map_err(StudioStateFileError::Path)?;
+        let mut original = Original::none();
         let (saved, unread) = match read_capped(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(saved) => (Some(saved), None),
+                Ok(saved) => {
+                    original = Original::read(&bytes);
+                    (Some(saved), None)
+                }
                 Err(unread) => (None, Some(unread)),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(_) => (None, Some(Unread::Inaccessible)),
         };
+        if let Some(unread) = unread {
+            original = Original::unread(unread.version());
+        }
         Ok(OpenedStudioState {
             store: Self {
                 path,
+                original,
                 saved: Mutex::new(saved),
             },
             unread,
@@ -185,6 +206,9 @@ impl StudioStateStore for JsonStudioStateStore {
         };
         let bytes = encode(studio).map_err(|error| failed(io::Error::other(error)))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
+        self.original
+            .keep_before(&self.path, &bytes)
+            .map_err(failed)?;
         write_atomic(&self.path, &bytes).map_err(failed)?;
         *current = Some(studio.clone());
         Ok(())
