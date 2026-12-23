@@ -368,14 +368,18 @@ fn a_run_that_cannot_decode_or_whose_stream_changed_fails() {
     let mut reader = cinema
         .start(&program.store, spec, StreamDelay::MAX)
         .unwrap();
-    let deadline = Instant::now() + WAIT;
+    let mut deadline = Instant::now() + WAIT;
     let mut played_ns = 0;
     while !matches!(reader.next(played_ns), Next::Failed) {
-        // The clock follows what is made: the run is never late.
+        // The clock follows what is made: the run is never late. A sleep
+        // may last 15 ms, so only what is waited for is slept through, and
+        // the run has the time from what it made last.
         if played_ns < reader.made_ns() {
             played_ns += 20_000_000;
+            deadline = Instant::now() + WAIT;
+        } else {
+            assert!(Instant::now() < deadline, "stopped at {played_ns} ns");
+            std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_micros(100));
     }
 }
