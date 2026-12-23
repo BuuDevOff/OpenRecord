@@ -1,5 +1,6 @@
 """The test groups of the ci workflow miss no crate, and the workflow and
-the branch protection use the same names (ADR-0347).
+the branch protection use the same names. Its lints name the warnings of
+every crate (ADR-0347).
 
     python3 -m unittest discover -s tools/ci
 
@@ -10,8 +11,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
+import shlex
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import groups
@@ -82,6 +88,53 @@ class Workflow(unittest.TestCase):
         contexts = PROTECTION.split('"contexts": [', 1)[1].split("]", 1)[0]
         required = re.findall(r'"(.+)"', contexts)
         self.assertEqual(sorted(n for n in required if "cargo-deny" not in n), sorted(names))
+
+
+class Lints(unittest.TestCase):
+    def test_a_warning_in_one_crate_hides_none_in_the_crates_that_use_it(self):
+        """The command of the workflow, on two small crates."""
+        step = jobs()["check"].split("- name: cargo clippy\n", 1)[1].split("- name: ", 1)[0]
+        command = shlex.split(re.search(r"^ +run: (.+)$", step, flags=re.MULTILINE)[1])
+        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            env = {
+                **os.environ,
+                **dict(re.findall(r"^ +(CARGO_\w+): (\S+)$", step, flags=re.MULTILINE)),
+                "CARGO_TARGET_DIR": str(Path(folder, "target")),
+                "RUSTUP_TOOLCHAIN": re.search(r'^channel = "(.+)"$', toolchain, re.MULTILINE)[1],
+            }
+
+            def write(path: str, text: str) -> None:
+                file = Path(folder, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, encoding="utf-8")
+
+            def lint(first: str, second: str) -> tuple[int, str]:
+                write("first/src/lib.rs", first)
+                write("second/src/lib.rs", second)
+                # The lock file the command asks for.
+                lock = ["cargo", "generate-lockfile", "--offline"]
+                subprocess.run(lock, cwd=folder, env=env, check=True, capture_output=True)
+                done = subprocess.run(
+                    command, cwd=folder, env=env, capture_output=True, encoding="utf-8"
+                )
+                return done.returncode, done.stderr
+
+            package = '[package]\nname = "{}"\nversion = "0.0.0"\nedition = "2021"\n'
+            uses = '[dependencies]\nfirst = { path = "../first" }\n'
+            write("Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["first", "second"]\n')
+            write("first/Cargo.toml", package.format("first"))
+            write("second/Cargo.toml", package.format("second") + uses)
+
+            code, said = lint("pub fn one() {}\n", "pub use first::one;\n")
+            self.assertEqual(code, 0, said)
+            code, said = lint(
+                "pub fn one() { let in_first = 1; }\n",
+                "pub use first::one;\npub fn two() { let in_second = 2; }\n",
+            )
+            self.assertNotEqual(code, 0, said)
+            self.assertIn("in_first", said)
+            self.assertIn("in_second", said)
 
 
 if __name__ == "__main__":

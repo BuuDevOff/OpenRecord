@@ -53,7 +53,10 @@ jobs, both red, took 37 and 48 minutes:
 1. **Lints and tests are separate jobs**, on each system. The lint job
    keeps its name, `cargo check / fmt / clippy (<system>)`. `cargo check`
    is gone from it, since clippy compiles the same targets and reports the
-   same errors. Its steps no longer stop at the first one that fails.
+   same errors. Its steps no longer stop at the first one that fails, and
+   cargo refuses the warnings itself (`CARGO_BUILD_WARNINGS=deny` with
+   `--keep-going`): `-D warnings` stopped at the first crate with one and
+   said nothing of the crates that use it.
 2. **The tests run in four groups of crates per system**, `interface`,
    `sound`, `media` and `pipeline`, listed in `tools/ci/groups.py`. That
    script gives cargo the packages of a group and refuses to, for every

@@ -74,10 +74,15 @@ jobs:
       # Clippy reports everything `cargo check` does. `--locked` fails when
       # Cargo.lock does not match the manifests (ADR-0325). The steps from
       # here on run even when one before them failed, to tell all at once.
+      # Cargo itself refuses the warnings, once it has every one of them:
+      # with `-D warnings` a crate with one stops the crates that use it
+      # from being looked at.
       - name: cargo clippy
         id: clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --keep-going
+        env:
+          CARGO_BUILD_WARNINGS: deny
 
       # Layer rules of ADR-0002 / ADR-0004. Dependency metadata does not
       # depend on the host OS, so one runner is enough.

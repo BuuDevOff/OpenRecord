@@ -100,7 +100,10 @@ tests of each system are cut into four groups of crates, listed in
 [`tools/ci/groups.py`](../../tools/ci/groups.py)
 ([ADR-0347](../adr/0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md)).
 `python3 tools/ci/groups.py packages sound` prints the `-p` arguments of
-one group. CI compiles without debug information.
+one group. CI compiles without debug information, and has cargo refuse
+the warnings (`CARGO_BUILD_WARNINGS=deny cargo clippy --workspace
+--all-targets --locked --keep-going`) in place of `-- -D warnings`: the
+answer is the same, and one run names the warnings of every crate.
 
 [`deny.yml`](../../.github/workflows/deny.yml) runs `cargo deny check`
 (licences, advisories, sources, bans; the policy is
