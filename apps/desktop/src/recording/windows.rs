@@ -401,7 +401,10 @@ impl VideoSide for WgcVideo {
     }
 
     fn name(&self) -> &'static str {
-        self.prepared().path.name()
+        match &self.program {
+            Some(program) => program.path().name(),
+            None => self.prepared().path.name(),
+        }
     }
 
     fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError> {

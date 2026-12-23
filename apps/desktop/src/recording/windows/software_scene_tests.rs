@@ -33,7 +33,7 @@ use openrecord_media_core::{
 use openrecord_muxing::Muxer;
 use openrecord_tests::mkv;
 
-use super::super::launch::AvLauncher;
+use super::super::launch::{AvLauncher, VideoSide};
 use super::super::plan::VideoPath;
 use super::super::program_record::ProgramRecorder;
 use super::canvases::launchers_beside;
@@ -548,4 +548,25 @@ fn each_canvas_records_the_scene_without_nvenc() {
         assert_eq!(video.pixels, Some(pixels));
         assert_eq!(read.blocks(video.number).len() as u64, file.frames);
     }
+}
+
+/// A recording of the program's scene is encoded as the program is, and
+/// says so: not what an encoder looked for beside it would be.
+#[test]
+fn a_recording_of_the_programs_scene_names_the_programs_encoder() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = program_with_sound(white_corner(), &clock, &small_canvases(), None);
+    let own = WgcVideo::new(EncoderChoice::Auto);
+    // Found before, so that nothing is looked for here.
+    own.prepared.keep(Prepared {
+        path: VideoPath::NvencH264,
+        device: None,
+        display: DisplayBackend::Duplication,
+        encoder: None,
+        passed: Vec::new(),
+        scene_device: SceneDevice::default(),
+    });
+    assert_eq!(own.name(), VideoPath::NvencH264.name());
+    let beside = own.recording_scene_of(program);
+    assert_eq!(beside.name(), VideoPath::SoftwareAv1.name());
 }
