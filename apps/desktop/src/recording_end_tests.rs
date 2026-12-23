@@ -106,11 +106,10 @@ impl Rig {
         let launcher = Ending::default();
         let shared = Arc::clone(&launcher.0);
         let control = record_control(
-            Arc::new(launcher),
+            |_| Arc::new(launcher),
             &preferences,
             &recordings,
             &Arc::new(recovery::OutputsInUse::default()),
-            SpaceValve::new(),
             Arc::new(SceneService::in_memory()),
             notices::stop_notices(&inbox),
         );

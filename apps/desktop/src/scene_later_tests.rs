@@ -116,11 +116,10 @@ fn control(scratch: &Scratch, services: &UiServices) -> Arc<dyn Recorder> {
     ));
     let (preferences, recordings) = recordings_in(&scratch.0);
     record_control(
-        with_later_scene(Arc::new(Silent), services, &outputs),
+        |_| with_later_scene(Arc::new(Silent), services, &outputs),
         &preferences,
         &recordings,
         &Arc::new(recovery::OutputsInUse::default()),
-        SpaceValve::new(),
         studio_wiring::scene_on_air(services),
         notices::stop_notices(&Arc::default()),
     )

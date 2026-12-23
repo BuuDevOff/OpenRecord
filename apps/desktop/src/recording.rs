@@ -41,6 +41,8 @@ mod auto_remux;
 pub mod canvases;
 #[cfg(all(test, windows))]
 mod composed_live_tests;
+#[cfg(all(test, windows))]
+mod composed_record_tests;
 mod conditions;
 mod finish;
 #[cfg(windows)]
@@ -192,22 +194,30 @@ pub fn launcher(
     valve: SpaceValve,
     canvases: Option<&canvases::Canvases>,
 ) -> Arc<dyn RecordingLauncher> {
-    let own = Arc::new(
-        launch::AvLauncher::new(
-            windows::WgcVideo::new(windows::EncoderChoice::Auto)
-                .with_output_settings(program.windows.preferences())
-                .recording_scene_of(Arc::clone(&program.windows)),
-            Some(sound),
-            clock,
-        )
-        .with_valve(valve.clone()),
-    );
+    let own = launch::AvLauncher::new(
+        windows::WgcVideo::new(windows::EncoderChoice::Auto)
+            .with_output_settings(program.windows.preferences())
+            .recording_scene_of(Arc::clone(&program.windows)),
+        Some(sound),
+        clock,
+    )
+    .with_valve(valve.clone());
+    #[cfg(test)]
+    let own = match &program.volume {
+        Some(volume) => own.with_volume(volume()),
+        None => own,
+    };
     let recorder = program_record::ProgramRecorder::new(
         Arc::clone(&program.windows),
         Arc::clone(&program.outputs),
-        own,
+        Arc::new(own),
     )
     .with_valve(valve);
+    #[cfg(test)]
+    let recorder = match &program.volume {
+        Some(volume) => recorder.with_volume(volume()),
+        None => recorder,
+    };
     Arc::new(match canvases {
         Some(canvases) => recorder.with_canvases(canvases.recording()),
         None => recorder,
@@ -271,6 +281,9 @@ pub struct Program {
     /// The launcher of its pipeline, which says whether Record runs on it.
     #[cfg(windows)]
     windows: Arc<windows::WindowsProgram>,
+    /// Tests: makes the volume its recordings are written on.
+    #[cfg(all(test, windows))]
+    volume: Option<Box<dyn Fn() -> launch::TestVolume>>,
 }
 
 /// The program of this system: the active scene of `scenes` composed on
@@ -368,7 +381,12 @@ impl Program {
             Arc::new(stamp::stamped_muxer()),
         ));
         outputs.set_replay(Some(replay::replay_buffer()));
-        Self { outputs, windows }
+        Self {
+            outputs,
+            windows,
+            #[cfg(test)]
+            volume: None,
+        }
     }
 }
 

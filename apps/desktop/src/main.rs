@@ -258,10 +258,6 @@ fn main() {
     // (ADR-0090), on a pipeline of its own with rav1e.
     let images: Arc<dyn StillImageLoader> = Arc::new(ImageFileLoader::new());
     let (program, canvases) = program_and_canvases(&services, &media_clock, &audio, &images);
-    // One valve between the recordings' writes and the space watch: a
-    // write that finds the volume full gets the emergency reserve back
-    // and stops the recording (ADR-0084).
-    let valve = SpaceValve::new();
     // What happens away from the window reaches its notifications, and
     // the system's while it is not in front (ADR-0247): a recording the
     // disk space watch stopped, an automatic remux that wrote its copy.
@@ -271,21 +267,19 @@ fn main() {
         remux_jobs,
         meters,
     } = record_control(
-        with_later_scene(
-            recording::launcher(
+        |valve| {
+            let launcher = recording::launcher(
                 Arc::clone(&media_clock),
                 Arc::clone(&audio),
                 &program,
-                valve.clone(),
+                valve,
                 canvases.as_deref(),
-            ),
-            &services,
-            &program.outputs,
-        ),
+            );
+            with_later_scene(launcher, &services, &program.outputs)
+        },
         &services.preferences,
         &recordings,
         &outputs,
-        valve,
         studio_wiring::scene_on_air(&services),
         notices::stop_notices(&inbox),
     );
@@ -485,26 +479,29 @@ fn with_later_scene(
     ))
 }
 
-/// The Record control (ADR-0027) over `launcher`, writing into
+/// The Record control (ADR-0027) over what `launcher` makes, writing into
 /// `recordings` with each file listed in `outputs` while it is written
 /// (ADR-0025). Each finished recording is also copied to classic MP4 when
 /// `preferences` ask for it (ADR-0122), and the remuxes it runs are
 /// returned for the exit to cancel (ADR-0177). The recorder stops before
-/// the disk is full and says when space is low, the space watch holding
-/// `valve`, the one `launcher` writes through (ADR-0084); `stops` is told
-/// when it stops a recording and when one ends on its own. That watch's
-/// free space is returned too, for the transport bar (ADR-0162). A
-/// pattern's `{scene}` is the name of the scene `scene` says is on air
-/// at the start (TASK.md 8.1f).
+/// the disk is full and says when space is low. One valve is between the
+/// recordings' writes and the space watch, the one `launcher` is given: a
+/// write that finds the volume full gets the emergency reserve back and
+/// stops the recording (ADR-0084). `stops` is told when the watch stops a
+/// recording and when one ends on its own. That watch's free space is
+/// returned too, for the transport bar (ADR-0162). A pattern's `{scene}` is
+/// the name of the scene `scene` says is on air at the start (TASK.md
+/// 8.1f).
 fn record_control(
-    launcher: Arc<dyn RecordingLauncher>,
+    launcher: impl FnOnce(SpaceValve) -> Arc<dyn RecordingLauncher>,
     preferences: &Arc<dyn PreferencesStore>,
     recordings: &Arc<RecordingsFolderService>,
     outputs: &Arc<recovery::OutputsInUse>,
-    valve: SpaceValve,
     scene: Arc<dyn SceneOnAir>,
     stops: notices::StopNotices,
 ) -> RecordControl {
+    let valve = SpaceValve::new();
+    let launcher = launcher(valve.clone());
     let (launcher, remux_jobs) = recording::with_auto_remux(launcher, Arc::clone(preferences));
     let recorder = Arc::new(
         RecorderService::new(

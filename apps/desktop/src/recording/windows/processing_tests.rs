@@ -130,6 +130,7 @@ fn offered(program: &Arc<WindowsProgram>, outputs: &Arc<ProgramOutputs>) -> UiSe
     let program = Program {
         outputs: Arc::clone(outputs),
         windows: Arc::clone(program),
+        volume: None,
     };
     offer_graphics_cards(&mut services, &program);
     services

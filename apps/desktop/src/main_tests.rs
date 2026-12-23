@@ -384,11 +384,10 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
     let RecordControl {
         recorder, meters, ..
     } = record_control(
-        Arc::new(PathOnly::default()),
+        |_| Arc::new(PathOnly::default()),
         &preferences,
         &recordings,
         &Arc::new(recovery::OutputsInUse::default()),
-        SpaceValve::new(),
         Arc::new(SceneService::in_memory()),
         notices::stop_notices(&Arc::default()),
     );
@@ -490,11 +489,10 @@ fn the_record_control_names_files_after_the_scene_on_air() {
     scenes.set_active(gameplay).unwrap();
     let launcher = Arc::new(PathOnly::default());
     let control = record_control(
-        Arc::clone(&launcher) as _,
+        |_| Arc::clone(&launcher) as _,
         &preferences,
         &recordings,
         &Arc::new(recovery::OutputsInUse::default()),
-        SpaceValve::new(),
         Arc::clone(&scenes) as _,
         notices::stop_notices(&Arc::default()),
     );
@@ -531,11 +529,10 @@ fn the_record_control_hands_the_chosen_tracks_to_the_launcher() {
     let launcher = Arc::new(PathOnly::default());
     let outputs = Arc::new(recovery::OutputsInUse::default());
     let control = record_control(
-        Arc::clone(&launcher) as _,
+        |_| Arc::clone(&launcher) as _,
         &preferences,
         &recordings,
         &outputs,
-        SpaceValve::new(),
         Arc::new(SceneService::in_memory()),
         notices::stop_notices(&Arc::default()),
     );
