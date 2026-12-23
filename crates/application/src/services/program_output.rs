@@ -1218,10 +1218,11 @@ impl ProgramPipeline {
         &self.clock
     }
 
-    /// Whether packets still flow to the outputs.
+    /// Whether packets still flow to the outputs, and one more may be
+    /// attached: the branches close a moment before their thread is over.
     #[must_use]
     pub fn is_running(&self) -> bool {
-        !self.fanout.is_finished()
+        !lock(&self.branches).closed && !self.fanout.is_finished()
     }
 
     /// Capture counters so far.

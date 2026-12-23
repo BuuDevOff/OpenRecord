@@ -686,6 +686,26 @@ fn a_recording_cut_short_by_the_encoder_fails_while_a_stream_runs() {
 }
 
 #[test]
+fn a_recording_starts_a_pipeline_of_its_own_as_soon_as_the_streams_has_closed() {
+    let rig = Rig::new(LaneTransport::default());
+    rig.go_live(&[HEALTHY], None);
+    // As when the encoder failed, a moment before the fan-out's thread is
+    // over: it takes no output any more.
+    lock(
+        &lock(&rig.outputs.outputs)
+            .pipeline
+            .as_ref()
+            .unwrap()
+            .branches,
+    )
+    .closed = true;
+    rig.record();
+    assert_eq!(rig.launcher.launches().len(), 2);
+    rig.outputs.stop_recording().expect("the recording stops");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
 fn a_recording_whose_pipeline_ended_and_was_replaced_still_fails() {
     let rig = Rig::new(LaneTransport::default());
     *rig.launcher.encoding.fail_after.lock().unwrap() = Some(20);
