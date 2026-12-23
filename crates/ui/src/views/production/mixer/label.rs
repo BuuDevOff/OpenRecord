@@ -37,8 +37,8 @@ use super::draw::{keep_focus, reachable};
 use super::panel::MixerPanel;
 use super::rows::StripRow;
 use crate::components::{
-    ghost_button, menu_item, menu_panel, menu_section, menu_separator, FieldState, MenuItemLook,
-    TextInput, TextInputEvent,
+    floating_room, ghost_button, menu_item, menu_panel, menu_section, menu_separator, FieldState,
+    MenuItemLook, TextInput, TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
@@ -551,7 +551,7 @@ pub(super) fn name(
                 .absolute()
                 .size_full(),
             )
-            .child(menu.render(index, row.node, palette, cx));
+            .child(menu.render(index, row.node, palette, window, cx));
     }
     slot.child(reachable(
         keep_focus(button),
@@ -587,6 +587,7 @@ impl MenuView {
         index: usize,
         node: NodeRef,
         palette: &Palette,
+        window: &Window,
         cx: &mut Context<'_, MixerPanel>,
     ) -> Div {
         let button = Rc::clone(&self.button);
@@ -598,6 +599,8 @@ impl MenuView {
             palette,
         )
         .debug_selector(move || format!("mixer-label-menu-{index}"))
+        .max_h(floating_room(window, MENU_MARGIN).height)
+        .overflow_y_scroll()
         .track_focus(&self.focus)
         .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
             let modifiers = event.keystroke.modifiers;

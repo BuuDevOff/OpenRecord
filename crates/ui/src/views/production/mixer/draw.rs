@@ -83,7 +83,7 @@ const TRIM_READOUT: f32 = 40.0;
 /// Gap between the mixer and the effects editor floating over it.
 const EDITOR_OFFSET: f32 = 6.0;
 /// Room the effects editor keeps from the window's edges.
-const EDITOR_MARGIN: f32 = 8.0;
+pub(super) const EDITOR_MARGIN: f32 = 8.0;
 /// Steps of the meter from which it is drawn in the warning colour:
 /// -12 dBFS.
 const WARN_STEPS: u16 = 192;

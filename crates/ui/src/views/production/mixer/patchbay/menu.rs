@@ -44,7 +44,9 @@ use super::super::label::{NO_COLOR, SWATCHES};
 use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
 use super::playback::{device_lines, Playback};
 use super::{PatchbayView, HIT_SLOP};
-use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
+use crate::components::{
+    floating_room, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
+};
 use crate::locale::{self, fill, say, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::px;
@@ -913,6 +915,7 @@ impl PatchbayView {
     pub(super) fn render_menu(
         &self,
         palette: &Palette,
+        window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let open = self.menu?;
@@ -928,6 +931,8 @@ impl PatchbayView {
         let serial = open.serial;
         let mut panel = menu_panel("patchbay-menu", label, palette)
             .debug_selector(|| "patchbay-menu".to_owned())
+            .max_h(floating_room(window, WINDOW_MARGIN).height)
+            .overflow_y_scroll()
             .track_focus(&self.menu_focus)
             .key_context(MENU_CONTEXT)
             .on_action(cx.listener(|view, _: &CloseMenu, _, cx| view.close_menu(true, cx)))

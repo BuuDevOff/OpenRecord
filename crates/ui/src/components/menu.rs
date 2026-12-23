@@ -11,7 +11,8 @@
 //! disabled controls do elsewhere (`docs/design/visual-direction.md`).
 
 use gpui::{
-    div, prelude::*, BoxShadow, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful,
+    div, prelude::*, size, BoxShadow, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString,
+    Size, Stateful, Window,
 };
 
 use super::panel::rim;
@@ -66,6 +67,18 @@ pub fn menu_panel(
         .shadow(vec![rim(palette.specular), lift])
         .text_size(px(font_size::BODY))
         .line_height(px(LINE_HEIGHT))
+}
+
+/// The largest what floats in `window` can be drawn, `margin` away from
+/// each edge: a panel's own window (ADR-0315) can be smaller than what
+/// opens in it, which then scrolls.
+pub fn floating_room(window: &Window, margin: f32) -> Size<Pixels> {
+    let viewport = window.viewport_size();
+    let edges = px(2.0 * margin);
+    size(
+        (viewport.width - edges).max(px(0.0)),
+        (viewport.height - edges).max(px(0.0)),
+    )
 }
 
 /// What one entry shows.

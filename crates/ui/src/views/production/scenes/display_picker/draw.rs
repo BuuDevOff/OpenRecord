@@ -12,7 +12,7 @@ use openrecord_domain::source::SourceRegion;
 
 use super::model::{self, Field, Rect};
 use super::{DisplayPicker, Placed, Still};
-use crate::components::{button, ghost_button, menu_fill, rim, toggle, ButtonKind};
+use crate::components::{button, floating_room, ghost_button, menu_fill, rim, toggle, ButtonKind};
 use crate::locale::{say, say_with, service_words, Key};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
@@ -440,10 +440,10 @@ impl Render for DisplayPicker {
             .track_focus(&self.focus)
             .role(Role::Dialog)
             .aria_label(say(Key::PickerTitle))
+            .debug_selector(|| "display-picker".to_owned())
             .w(px(PANEL_WIDTH))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::S))
+            .max_h(floating_room(window, spacing::S).height)
+            .overflow_y_scroll()
             .p(px(spacing::M))
             .rounded(px(radius::MD))
             .bg(menu_fill(&palette))
@@ -458,17 +458,23 @@ impl Render for DisplayPicker {
                 }
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(header)
-            .child(arrangement)
-            .children(picture)
-            .child(fields)
-            .child(actions)
-            .child(cursor)
-            .children(
-                self.notice
-                    .clone()
-                    .map(|notice| caption(notice, palette.error_text)),
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::S))
+                    .child(header)
+                    .child(arrangement)
+                    .children(picture)
+                    .child(fields)
+                    .child(actions)
+                    .child(cursor)
+                    .children(
+                        self.notice
+                            .clone()
+                            .map(|notice| caption(notice, palette.error_text)),
+                    )
+                    .child(caption(say(Key::PickerNote), palette.text_faint)),
             )
-            .child(caption(say(Key::PickerNote), palette.text_faint))
     }
 }

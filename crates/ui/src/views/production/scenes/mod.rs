@@ -247,6 +247,8 @@ pub struct ScenesRail {
     focus: RailFocus,
     /// Focus to move, once the element holding it is drawn.
     pending_focus: Option<FocusHandle>,
+    /// The height a menu has room for in the window it is drawn in.
+    menu_room: Pixels,
     /// Focus to move in the main window, for the menu the canvas opened.
     canvas_focus: Option<FocusHandle>,
     /// The focused handle while the keyboard moved the focus last.
@@ -335,6 +337,7 @@ impl ScenesRail {
             notice: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
+            menu_room: px(0.0),
             canvas_focus: None,
             visible_focus: None,
             save_task: None,
@@ -385,6 +388,23 @@ impl ScenesRail {
     #[cfg(test)]
     pub(super) fn is_lit(&self, cx: &gpui::App) -> bool {
         self.lights.iter().any(|light| light.read(cx).is_lit())
+    }
+
+    /// Open the menu that lists the most, as its button does.
+    #[cfg(test)]
+    pub(super) fn open_longest_menu(&mut self, cx: &mut Context<'_, Self>) {
+        let opener = self.focus.add_source.clone();
+        self.open_menu(MenuKind::AddSource, MenuAnchor::Element, opener, cx);
+    }
+
+    /// Choose the display and the area of `source`, as its menu does.
+    #[cfg(test)]
+    pub(super) fn choose_area(
+        &mut self,
+        source: openrecord_domain::ids::SourceId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.open_picker(source, cx);
     }
 
     fn service(&self) -> &Arc<openrecord_application::services::scene::SceneService> {
@@ -1399,6 +1419,7 @@ impl Render for ScenesRail {
             .then(|| window.focused(cx))
             .flatten();
 
+        self.measure_menu_room(window);
         let palette = cx.global::<Appearance>().settings.palette();
         let scenes = self.scenes_panel(&palette, window, cx);
         let sources = self.sources_panel(&palette, window, cx);

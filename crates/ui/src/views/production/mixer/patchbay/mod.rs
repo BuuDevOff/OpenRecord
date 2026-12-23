@@ -1168,7 +1168,7 @@ impl Render for PatchbayView {
         if let Some(prompt) = self.render_prompt(&palette, cx) {
             root = root.child(prompt);
         }
-        if let Some(menu) = self.render_menu(&palette, cx) {
+        if let Some(menu) = self.render_menu(&palette, window, cx) {
             root = root.child(menu);
         }
         if let Some(notice) = &self.notice {

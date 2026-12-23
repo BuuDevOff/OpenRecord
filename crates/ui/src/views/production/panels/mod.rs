@@ -223,7 +223,7 @@ fn name(kind: PanelKind, language: Language) -> &'static str {
 /// The size a panel's window opens at the first time, in design pixels.
 fn first_size(kind: PanelKind) -> (f32, f32) {
     match kind {
-        PanelKind::Scenes => (300.0, 660.0),
+        PanelKind::Scenes => (380.0, 660.0),
         PanelKind::Channels => (340.0, 520.0),
         PanelKind::Mixer => (900.0, 300.0),
         PanelKind::Chat => (360.0, 660.0),
@@ -232,13 +232,22 @@ fn first_size(kind: PanelKind) -> (f32, f32) {
     }
 }
 
-/// The smallest a panel's window gets, in logical pixels.
+/// The smallest a panel's window gets, in design pixels. The scenes keep
+/// the width of their display picker; what is taller than a window
+/// scrolls.
 fn min_size(kind: PanelKind) -> (f32, f32) {
     match kind {
+        PanelKind::Scenes => (380.0, 280.0),
         PanelKind::Mixer => (420.0, 200.0),
         PanelKind::Recordings => (320.0, 320.0),
         _ => (280.0, 280.0),
     }
+}
+
+/// A size in design pixels as it is drawn at the interface scale now, in
+/// logical pixels.
+fn drawn_size((width, height): (f32, f32)) -> (f32, f32) {
+    (f32::from(px(width)), f32::from(px(height)))
 }
 
 impl ProductionView {
@@ -321,7 +330,7 @@ impl ProductionView {
             kind,
             focus,
             at: self.window_place(kind, cx),
-            min: min_size(kind),
+            min: drawn_size(min_size(kind)),
             title: window_title(name(kind, locale::language(cx)), cx),
         };
         let window = window::open(opening, production.clone(), main, cx);
@@ -337,7 +346,7 @@ impl ProductionView {
     /// Where the window of `kind` opens: where it was, moved onto a
     /// display that is there, or else in the middle of the main display.
     fn window_place(&self, kind: PanelKind, cx: &App) -> (WindowBounds, Option<DisplayId>) {
-        let (min_width, min_height) = min_size(kind);
+        let (min_width, min_height) = drawn_size(min_size(kind));
         let again = self
             .panels
             .kept

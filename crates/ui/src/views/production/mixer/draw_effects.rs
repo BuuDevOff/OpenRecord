@@ -22,7 +22,7 @@ use super::effects::{
     NO_PRESETS,
 };
 use super::panel::MixerPanel;
-use crate::components::{ghost_button, menu_fill};
+use crate::components::{floating_room, ghost_button, menu_fill};
 use crate::locale::{say, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
@@ -934,6 +934,8 @@ pub(super) fn editor(
         .enumerate()
         .map(|(slot, row)| slot_card(editor, slot, row, keyboard, palette, window, cx))
         .collect();
+    // The mixer's own window can be smaller than the editor (ADR-0315).
+    let room = floating_room(window, super::draw::EDITOR_MARGIN);
     div()
         .id("effect-editor")
         .debug_selector(|| "effect-editor".to_owned())
@@ -942,8 +944,8 @@ pub(super) fn editor(
         .occlude()
         .flex()
         .flex_col()
-        .w(px(WIDTH))
-        .h(px(HEIGHT))
+        .w(px(WIDTH).min(room.width))
+        .h(px(HEIGHT).min(room.height))
         .gap(px(spacing::XS))
         .p(px(spacing::XS))
         .rounded(px(radius::MD))

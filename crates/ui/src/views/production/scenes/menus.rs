@@ -28,7 +28,7 @@ use super::widget_settings::{AlertWidgetEdit, ChatWidgetEdit};
 use super::words::edit_words;
 use super::{Pane, ScenesRail};
 use crate::components::{
-    menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
+    floating_room, menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
 };
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
@@ -37,8 +37,9 @@ use crate::tokens::px;
 /// Room kept between a menu and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
 
-/// Tallest a menu is drawn: it fits the smallest window (600 px) with its
-/// margins, and scrolls past that, as a widget's settings can.
+/// Tallest a menu is drawn: it fits the smallest main window (600 px) with
+/// its margins, and scrolls past that, as a widget's settings can. In the
+/// rail's own window (ADR-0315) it is no taller than that window either.
 const MAX_MENU_HEIGHT: f32 = 560.0;
 /// Gap between a menu and the row or button it opens from.
 const OFFSET: f32 = 4.0;
@@ -708,6 +709,11 @@ impl ScenesRail {
         Some(self.menu_at(open, position, palette, cx))
     }
 
+    /// Note the room a menu has in `window`, where it is drawn next.
+    pub(super) fn measure_menu_room(&mut self, window: &Window) {
+        self.menu_room = floating_room(window, WINDOW_MARGIN).height;
+    }
+
     fn menu_at(
         &self,
         open: &OpenMenu,
@@ -739,6 +745,7 @@ impl ScenesRail {
             // Deferred, as in the rail: the menu is drawn by this frame.
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        self.measure_menu_room(window);
         let open = self.menu.as_ref()?;
         let MenuAnchor::Canvas(position) = open.anchor else {
             return None;
@@ -772,7 +779,8 @@ impl ScenesRail {
         };
         let lines = self.menu_lines(kind);
         let mut panel = menu_panel("scene-rail-menu", label, palette)
-            .max_h(px(MAX_MENU_HEIGHT))
+            .debug_selector(|| "scene-rail-menu".to_owned())
+            .max_h(px(MAX_MENU_HEIGHT).min(self.menu_room))
             .overflow_y_scroll()
             .track_focus(&self.focus.menu)
             .key_context(keys::MENU_CONTEXT)

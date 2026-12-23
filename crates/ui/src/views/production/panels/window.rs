@@ -33,6 +33,7 @@ pub(super) struct Opening {
     /// Whether it comes to the front.
     pub(super) focus: bool,
     pub(super) at: (WindowBounds, Option<DisplayId>),
+    /// The smallest it gets, in logical pixels.
     pub(super) min: (f32, f32),
     /// What the system calls it.
     pub(super) title: String,
