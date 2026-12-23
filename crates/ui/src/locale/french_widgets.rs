@@ -130,6 +130,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AlertPhraseFollows,
         "{name} et {count}\u{a0}autres suivent la chaîne",
     ),
+    (
+        Key::AlertPhraseFollowAndOne,
+        "{name} et 1\u{a0}autre suivent la chaîne",
+    ),
     (Key::AlertPhraseSubscription, "{name} s’abonne"),
     (
         Key::AlertPhraseResubscription,
@@ -144,9 +148,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{name} offre {count}\u{a0}abonnements",
     ),
     (
+        Key::AlertPhraseOneSubscriptionGiven,
+        "{name} offre 1\u{a0}abonnement",
+    ),
+    (
         Key::AlertPhraseRaid,
         "{name} lance un raid avec {viewers}\u{a0}spectateurs",
     ),
+    (
+        Key::AlertPhraseRaidOfOne,
+        "{name} lance un raid avec 1\u{a0}spectateur",
+    ),
+    (Key::AlertPhraseCheerOfOne, "{name} envoie 1\u{a0}bit"),
     (Key::AlertPhraseCheer, "{name} envoie {bits}\u{a0}bits"),
     (Key::AlertPhraseDonation, "{name} donne {amount}"),
     (Key::AlertTestName, "Spectateur test"),

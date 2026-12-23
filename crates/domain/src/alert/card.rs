@@ -153,6 +153,8 @@ pub struct AlertPhrases {
     pub follow: String,
     /// Several follows told together: `{name}` (the first) and `{count}`.
     pub follows: String,
+    /// Two follows told together: `{name}` (the first).
+    pub follow_and_one: String,
     /// A new subscription: `{name}`.
     pub subscription: String,
     /// Another month of a subscription: `{name}` and `{months}`.
@@ -161,10 +163,16 @@ pub struct AlertPhrases {
     pub gifted_subscription: String,
     /// Gifts of subscriptions: `{name}` (who gave) and `{count}`.
     pub gifted_subscriptions: String,
+    /// One subscription given: `{name}` (who gave).
+    pub one_subscription_given: String,
     /// A raid: `{name}` (the channel) and `{viewers}`.
     pub raid: String,
+    /// A raid of one viewer: `{name}` (the channel).
+    pub raid_of_one: String,
     /// A cheer: `{name}` and `{bits}`.
     pub cheer: String,
+    /// A cheer of one bit: `{name}`.
+    pub cheer_of_one: String,
     /// Money given: `{name}` and `{amount}`.
     pub donation: String,
     /// The name a test alert shows instead of a viewer's.
@@ -180,12 +188,16 @@ impl AlertPhrases {
         Self {
             follow: "{name} followed".into(),
             follows: "{name} and {count} others followed".into(),
+            follow_and_one: "{name} and 1 other followed".into(),
             subscription: "{name} subscribed".into(),
             resubscription: "{name} subscribed for {months} months".into(),
             gifted_subscription: "{name} received a subscription".into(),
             gifted_subscriptions: "{name} gave {count} subscriptions".into(),
+            one_subscription_given: "{name} gave 1 subscription".into(),
             raid: "{name} is raiding with {viewers} viewers".into(),
+            raid_of_one: "{name} is raiding with 1 viewer".into(),
             cheer: "{name} cheered {bits} bits".into(),
+            cheer_of_one: "{name} cheered 1 bit".into(),
             donation: "{name} gave {amount}".into(),
             test_name: "Test viewer".into(),
             test_message: "This is a test alert.".into(),
@@ -234,6 +246,7 @@ impl AlertCard {
         };
         let others = alert.count().saturating_sub(1);
         let (phrase, number) = match *event.kind() {
+            AlertKind::Follow if others == 1 => (&phrases.follow_and_one, String::new()),
             AlertKind::Follow if others > 0 => (&phrases.follows, others.to_string()),
             AlertKind::Follow => (&phrases.follow, String::new()),
             AlertKind::Subscription { gifted: true, .. } => {
@@ -243,10 +256,15 @@ impl AlertCard {
                 (&phrases.resubscription, months.to_string())
             }
             AlertKind::Subscription { .. } => (&phrases.subscription, String::new()),
+            AlertKind::GiftedSubscriptions { count: 1 } => {
+                (&phrases.one_subscription_given, String::new())
+            }
             AlertKind::GiftedSubscriptions { count } => {
                 (&phrases.gifted_subscriptions, count.to_string())
             }
+            AlertKind::Raid { viewers: 1 } => (&phrases.raid_of_one, String::new()),
             AlertKind::Raid { viewers } => (&phrases.raid, viewers.to_string()),
+            AlertKind::Cheer { bits: 1 } => (&phrases.cheer_of_one, String::new()),
             AlertKind::Cheer { bits } => (&phrases.cheer, bits.to_string()),
             AlertKind::Donation { amount } => (&phrases.donation, amount.to_string()),
         };
@@ -391,6 +409,15 @@ mod tests {
             ),
             (AlertKind::Cheer { bits: 100 }, "ada cheered 100 bits"),
             (
+                AlertKind::GiftedSubscriptions { count: 1 },
+                "ada gave 1 subscription",
+            ),
+            (
+                AlertKind::Raid { viewers: 1 },
+                "ada is raiding with 1 viewer",
+            ),
+            (AlertKind::Cheer { bits: 1 }, "ada cheered 1 bit"),
+            (
                 AlertKind::Donation {
                     amount: Money::new(1250, 2, "EUR").unwrap(),
                 },
@@ -412,6 +439,8 @@ mod tests {
                 UnixMillis::from_millis(0),
             )
         };
+        let two = card_of(vec![follow("ada"), follow("bob")], &SecretMask::default());
+        assert_eq!(two.headline, "ada and 1 other followed");
         let card = card_of(
             vec![follow("ada"), follow("bob"), follow("cy")],
             &SecretMask::default(),

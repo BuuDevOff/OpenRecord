@@ -101,6 +101,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AlertPhraseFollows,
         "{name} and {count} others followed",
     ),
+    (
+        Key::AlertPhraseFollowAndOne,
+        "{name} and 1 other followed",
+    ),
     (Key::AlertPhraseSubscription, "{name} subscribed"),
     (
         Key::AlertPhraseResubscription,
@@ -115,9 +119,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{name} gave {count} subscriptions",
     ),
     (
+        Key::AlertPhraseOneSubscriptionGiven,
+        "{name} gave 1 subscription",
+    ),
+    (
         Key::AlertPhraseRaid,
         "{name} is raiding with {viewers} viewers",
     ),
+    (
+        Key::AlertPhraseRaidOfOne,
+        "{name} is raiding with 1 viewer",
+    ),
+    (Key::AlertPhraseCheerOfOne, "{name} cheered 1 bit"),
     (Key::AlertPhraseCheer, "{name} cheered {bits} bits"),
     (Key::AlertPhraseDonation, "{name} gave {amount}"),
     (Key::AlertTestName, "Test viewer"),
