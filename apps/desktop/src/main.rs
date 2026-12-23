@@ -1224,10 +1224,13 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             "the scene collection of scenes.json was copied into the library; scenes.json is left as it was"
         ),
         Ok(None) => {}
-        Err(error) => warn!(
-            %error,
-            "scenes.json could not be read and was left as it was; it is not in the library"
-        ),
+        Err(error) => {
+            warn!(
+                %error,
+                "scenes.json could not be read and was left as it was; it is not in the library"
+            );
+            notices::tell_set_aside(&mut services, SavedFile::Scenes);
+        }
     }
     let opened = match SceneCollections::open(Arc::new(library)) {
         Ok(opened) => opened,
@@ -1236,6 +1239,9 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             return services;
         }
     };
+    if !opened.unreadable.is_empty() {
+        notices::tell_set_aside(&mut services, SavedFile::Scenes);
+    }
     for key in &opened.unreadable {
         warn!(
             key = key.as_str(),

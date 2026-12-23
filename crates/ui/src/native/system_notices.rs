@@ -69,6 +69,8 @@ pub enum SavedFile {
     Channels,
     /// The audio routing: the default one applies.
     Audio,
+    /// The scenes that were open: other ones are. Their file is not moved.
+    Scenes,
 }
 
 /// Why a title was not set, as far as the user can act on it (ADR-0341).
@@ -87,7 +89,7 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
@@ -108,6 +110,7 @@ impl BackgroundEvent {
         Self::SetAside(SavedFile::Settings),
         Self::SetAside(SavedFile::Channels),
         Self::SetAside(SavedFile::Audio),
+        Self::SetAside(SavedFile::Scenes),
     ];
 
     /// The topic its notice replaces on.
@@ -179,6 +182,10 @@ impl BackgroundEvent {
             Self::SetAside(SavedFile::Audio) => {
                 (Key::SystemNoticeAudioAside, Key::SystemNoticeAudioAsideBody)
             }
+            Self::SetAside(SavedFile::Scenes) => (
+                Key::SystemNoticeScenesAside,
+                Key::SystemNoticeScenesAsideBody,
+            ),
         }
     }
 

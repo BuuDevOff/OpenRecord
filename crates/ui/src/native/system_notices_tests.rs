@@ -153,7 +153,9 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             // What a delayed stream left unseen is saved as a replay is.
             NoticeTopic::Replay,
             NoticeTopic::Replay,
-            // The settings, the channels and the audio, moved aside.
+            // The settings, the channels and the audio, moved aside, and
+            // the scenes that could not be read.
+            NoticeTopic::Storage,
             NoticeTopic::Storage,
             NoticeTopic::Storage,
             NoticeTopic::Storage,
