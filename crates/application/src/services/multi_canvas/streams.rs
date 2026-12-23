@@ -64,7 +64,7 @@ use crate::ports::streaming::{DestinationStatus, StreamLayout, StreamStatusPort}
 use crate::services::destinations::{
     DestinationError, PublishTarget, ResolvedTarget, StreamProfiles,
 };
-use crate::services::live::platform_gate;
+use crate::services::live::{platform_gate, RESUME_FIRST};
 use crate::services::program_output::{OutputError, ProgramOutputs, StreamLife};
 use crate::services::streaming::StreamingService;
 
@@ -711,6 +711,9 @@ fn failure_sentence(error: &OutputError) -> String {
         OutputError::Unavailable(reason) | OutputError::Launch(reason) => {
             reason.trim_end_matches('.').to_owned()
         }
+        // The canvas's recording: as the program's refuses (ADR-0090).
+        OutputError::RateSwitch(reason) => reason.trim_end_matches('.').to_owned(),
+        OutputError::Paused => RESUME_FIRST.trim_end_matches('.').to_owned(),
         _ => CANVAS_STREAM_FAILED.to_owned(),
     }
 }

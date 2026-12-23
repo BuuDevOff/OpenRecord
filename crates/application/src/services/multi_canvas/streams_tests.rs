@@ -401,6 +401,25 @@ fn a_canvas_whose_pipeline_cannot_start_fails_the_start_and_leaves_nothing_runni
     assert_eq!(rig.transport.connects(vertical.get()), 0);
 }
 
+/// Record runs on both canvases and is paused: the start says to resume
+/// it, as it does when the program alone records.
+#[test]
+fn a_canvas_whose_recording_is_paused_says_to_resume_it() {
+    let rig = rig();
+    add(&rig, "vertical", Some(mobile()), None);
+    let outputs = rig.canvases.outputs(mobile()).unwrap();
+    record(&outputs);
+    launcher_of(&rig, mobile()).capture.feed(3);
+    // Refused until the first picture is recorded.
+    wait_until("the pause", || outputs.pause_recording().is_ok());
+    let (targets, profiles) = resolved(&rig);
+    assert_eq!(
+        rig.streams.start(targets, &profiles).unwrap_err(),
+        "The Mobile canvas cannot stream: Resume the recording before going live."
+    );
+    outputs.stop_recording().unwrap();
+}
+
 #[test]
 fn one_destination_of_another_canvas_is_stopped_and_started_on_that_canvas() {
     let rig = rig();
