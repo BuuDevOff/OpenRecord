@@ -58,6 +58,31 @@ fn a_recording_without_sound_says_why_in_french() {
     }
 }
 
+/// The status line of the Record control names why the folder cannot take
+/// a recording: every reason is said in French, inside its sentence too.
+#[test]
+fn a_recording_refused_by_its_folder_says_why_in_french() {
+    use openrecord_application::ports::recordings_folder::FolderProblem;
+
+    for problem in [
+        FolderProblem::NoFolder,
+        FolderProblem::SettingUnreadable,
+        FolderProblem::Unavailable,
+        FolderProblem::NotAFolder,
+        FolderProblem::Denied,
+        FolderProblem::ReadOnly,
+        FolderProblem::Full,
+        FolderProblem::NotMade,
+        FolderProblem::NotWritable,
+    ] {
+        let reason = french(&problem.to_string());
+        let error = RecorderError::Folder(problem.to_string());
+        let status = french(&format!("Could not start recording: {error}"));
+        assert!(status.ends_with(&reason), "{problem:?}: {status}");
+        assert!(!status.contains(&problem.to_string()), "{status}");
+    }
+}
+
 #[test]
 fn the_steps_a_service_refuses_are_said_in_french() {
     for refused in [

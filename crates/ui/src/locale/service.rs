@@ -11,6 +11,10 @@
 //! translation with them; a value that is a sentence of a service itself
 //! is translated too.
 //!
+//! The recorder also says why the recordings folder cannot be used, in the
+//! words the Recording page has its own entries for
+//! ([`FOLDER_PROBLEMS`]): those are found too.
+//!
 //! A sentence the catalog lacks stays in English rather than being
 //! guessed. The tests of the services' crates are not needed to notice
 //! one: `desktop`'s `french_reasons` tests hold the sentences the app
@@ -27,6 +31,12 @@ use super::{catalog, text, Key, Language};
 /// What the layer an error came through writes before it, which says
 /// nothing to the user.
 const LAYERS: [&str; 1] = ["adapter failure: "];
+
+/// Where the Recording page's entries of a recordings folder that cannot
+/// be used start: the English of each is the port's own sentence
+/// (`FolderProblem`), which a start puts after "Could not start
+/// recording: ".
+const FOLDER_PROBLEMS: &str = "settings.recording.folder.problem.";
 
 /// The slots that hold why something failed.
 const CAUSES: [&str; 3] = ["error", "reason", "what"];
@@ -67,6 +77,14 @@ static SENTENCES: LazyLock<Sentences> = LazyLock::new(|| {
         } else {
             slotted.push((key, pieces));
         }
+    }
+    for key in Key::ALL
+        .iter()
+        .copied()
+        .filter(|key| key.id().starts_with(FOLDER_PROBLEMS))
+    {
+        // A sentence several services say has its own entry already.
+        whole.entry(catalog::english(key)).or_insert(key);
     }
     slotted.sort_by_key(|(_, pieces)| std::cmp::Reverse(written(pieces)));
     Sentences { whole, slotted }
