@@ -27,11 +27,14 @@ pub(super) struct Placed {
 }
 
 /// Place `frames` frames stamped to start at frame `starts` when the next
-/// frame to give is `next`. `exact`: after a seek, they go where they are
-/// stamped, however close.
-pub(super) fn place(next: u64, starts: u64, frames: u64, exact: bool) -> Placed {
+/// frame to give is `next`: before 0 for what comes before the file's
+/// start. `exact`: after a seek, they go where they are stamped, however
+/// close.
+pub(super) fn place(next: u64, starts: i64, frames: u64, exact: bool) -> Placed {
     let tolerance = if exact { 0 } else { TOLERANCE };
-    let (late, early) = (starts.saturating_sub(next), next.saturating_sub(starts));
+    let after = i128::from(starts) - i128::from(next);
+    let late = u64::try_from(after).unwrap_or(0);
+    let early = u64::try_from(-after).unwrap_or(0);
     if late > tolerance && (exact || late <= LONGEST_GAP) {
         Placed {
             silence: late,
@@ -61,7 +64,7 @@ mod tests {
 
     #[test]
     fn rounded_timestamps_leave_the_samples_as_they_are() {
-        for off in [0, 1, 47, TOLERANCE] {
+        for off in [0, 1, 47, 720] {
             assert_eq!(place(96_000, 96_000 + off, 1_024, false), AS_IS);
             assert_eq!(place(96_000, 96_000 - off, 1_024, false), AS_IS);
         }
@@ -75,13 +78,16 @@ mod tests {
         assert_eq!((past.silence, past.skip), (0, 1_000));
         let all = place(96_000, 90_000, 1_024, false);
         assert_eq!((all.silence, all.skip), (0, 1_024));
-        assert_eq!(place(0, u64::MAX, 1_024, false), AS_IS, "not believed");
+        assert_eq!(place(0, i64::MAX, 1_024, false), AS_IS, "not believed");
     }
 
     #[test]
     fn after_a_seek_the_first_samples_go_where_they_are_stamped() {
         assert_eq!(place(1_000, 1_010, 1_024, true).silence, 10);
         assert_eq!(place(1_000, 990, 1_024, true).skip, 10);
+        // Before the file's start: what the encoder added.
+        assert_eq!(place(0, -1_024, 1_024, true).skip, 1_024);
+        assert_eq!(place(0, -24, 1_024, true).skip, 24);
     }
 
     /// A track whose samples come one part in 3000 too often, as one
@@ -91,7 +97,8 @@ mod tests {
         let (mut next, mut worst) = (0_u64, 0);
         for run in 0..168_750_u64 {
             let starts = run * 1_024 * 3_000 / 3_001;
-            let placed = place(next, starts, 1_024, false);
+            let stamped = i64::try_from(starts).unwrap();
+            let placed = place(next, stamped, 1_024, false);
             next += placed.silence;
             let heard = next - placed.skip.min(next);
             worst = worst.max(heard.abs_diff(starts));

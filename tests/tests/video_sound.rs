@@ -73,7 +73,8 @@ impl Folder {
         if sound {
             command.args(["-f", "lavfi", "-i", &beep, "-c:a", "aac"]);
         }
-        command.args(["-c:v", "libx264", "-preset", "ultrafast"]);
+        // Pictures stored out of order, as most programs write them.
+        command.args(["-c:v", "libx264", "-bf", "2"]);
         let written = command.arg(&path).status();
         if written.is_ok_and(|status| status.success()) {
             return Some(path.to_str().unwrap().to_owned());
@@ -252,11 +253,11 @@ impl Rig {
     }
 
     /// Run until a beep and the flash nearest to it are less than a
-    /// picture and a slot of the canvas apart. The beep is late by what the
-    /// AAC encoder put before the sound, 23 ms here, which Media Foundation
-    /// leaves in. A loaded machine may draw a flash late, or drop a block
-    /// of a beep: the next loop is another chance. A sound that is off is
-    /// off in all of them.
+    /// picture and a slot of the canvas apart. In Matroska the beep is late
+    /// by what the AAC encoder put before the sound, 21 ms here, which Media
+    /// Foundation leaves in. A loaded machine may draw a flash late, or drop
+    /// a block of a beep: the next loop is another chance. A sound that is
+    /// off is off in all of them.
     fn wait_for_beep_with_flash(&mut self, what: &str) {
         let deadline = Instant::now() + Duration::from_secs(60);
         let (beeps, flashes) = (self.beeps.len(), lock(&self.flashes).len());

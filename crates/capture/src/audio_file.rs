@@ -8,7 +8,9 @@
 //! decoder gives before it is dropped, and a track that starts later
 //! begins with silence. The frames after it stay on the file's
 //! timestamps: a gap in the track is silence as long as itself, so the
-//! sound never leaves the picture (`timing`, ADR-0333).
+//! sound never leaves the picture (`timing`, ADR-0333). Those are moved to
+//! where the file's edit lists put the track, as the video reader moves
+//! its pictures (`video_file::edits`).
 //!
 //! COM and Media Foundation calls need `unsafe`; every block states why it
 //! is sound.
@@ -31,6 +33,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READER_FIRST_AUDIO_STREAM,
 };
 
+use crate::video_file::edits::Shifts;
 use crate::video_file::{refusal, set_position, MfRuntime};
 
 mod timing;
@@ -38,7 +41,7 @@ mod timing;
 const CHANNELS: usize = DECODED_CHANNELS as usize;
 
 /// Media Foundation's time units in one second.
-const UNITS: u64 = 10_000_000;
+const UNITS: i64 = 10_000_000;
 
 /// Opens the sound of files with Media Foundation's source reader.
 #[derive(Debug, Default, Clone, Copy)]
@@ -66,6 +69,7 @@ impl AudioFileDecoder for MediaFoundationAudioFiles {
         Ok(Box::new(MfAudio {
             path: path.to_owned(),
             reader,
+            shift: Shifts::of(path).audio,
             held: Vec::new(),
             taken: 0,
             silence: 0,
@@ -82,6 +86,8 @@ struct MfAudio {
     /// The file, opened again when its source cannot seek.
     path: PathBuf,
     reader: IMFSourceReader,
+    /// What to add to the reader's times, in its units.
+    shift: i64,
     /// Samples decoded and not given yet, from `taken` on.
     held: Vec<f32>,
     taken: usize,
@@ -160,10 +166,13 @@ fn open_reader(path: &Path) -> Result<IMFSourceReader, String> {
     Ok(reader)
 }
 
-/// The frame at `units` of Media Foundation's time.
-fn frame_of(units: i64) -> u64 {
-    let units = u64::try_from(units.max(0)).unwrap_or(0);
-    (units.saturating_mul(u64::from(DECODED_RATE)) + UNITS / 2) / UNITS
+/// The frame at `units` of Media Foundation's time, before 0 for what
+/// comes before the file's start.
+fn frame_of(units: i64) -> i64 {
+    units
+        .saturating_mul(i64::from(DECODED_RATE))
+        .saturating_add(UNITS / 2)
+        .div_euclid(UNITS)
 }
 
 /// The interleaved floats of a sample.
@@ -221,7 +230,8 @@ impl MfAudio {
             samples(&sample, &mut self.held).map_err(|error| failed(error.code(), "sample"))?;
             self.taken = 0;
             let frames = (self.held.len() / CHANNELS) as u64;
-            let placed = timing::place(self.next, frame_of(time), frames, self.sought);
+            let starts = frame_of(time.saturating_add(self.shift));
+            let placed = timing::place(self.next, starts, frames, self.sought);
             if placed.skip >= frames {
                 self.taken = self.held.len();
                 continue;
@@ -264,7 +274,8 @@ impl DecodedAudio for MfAudio {
 
     fn seek(&mut self, frame: u64) -> Result<(), String> {
         let ns = u128::from(frame) * 1_000_000_000 / u128::from(DECODED_RATE);
-        if !set_position(&self.reader, u64::try_from(ns).unwrap_or(u64::MAX)) {
+        let ns = u64::try_from(ns).unwrap_or(u64::MAX);
+        if !set_position(&self.reader, ns, self.shift) {
             // Some sources cannot seek: the file is read again from its
             // start up to the frame.
             self.reader = open_reader(&self.path)?;

@@ -193,6 +193,54 @@ fn a_gap_in_the_sound_track_does_not_move_what_comes_after() {
     }
 }
 
+/// What most programs write: pictures stored in another order than they
+/// are shown, which start two pictures into their track, and tracks that
+/// start later than the file. Only the edit lists of the file say so.
+#[test]
+fn a_track_that_starts_elsewhere_than_its_media_stays_with_the_other_one() {
+    let folder = Folder::new("sound-edits");
+    let start = |late: bool| if late { "1" } else { "0" };
+    for (name, video_late, sound_late, muxer) in [
+        ("vidéo n° 1 #été.mp4", false, false, ""),
+        ("clip.mov", false, false, ""),
+        ("fragments.mp4", false, false, "+frag_keyframe+delay_moov"),
+        ("late pictures.mp4", true, false, ""),
+        ("late sound.mp4", false, true, ""),
+        ("both late.mp4", true, true, ""),
+    ] {
+        let path = folder.0.join(name);
+        // The flash and the beep are at the third second of the file.
+        let [pictures, _] = sources(5, 30, 48_000, &[3 - u32::from(video_late)]);
+        let [_, sound] = sources(5, 30, 48_000, &[3 - u32::from(sound_late)]);
+        let mut args = vec!["-itsoffset", start(video_late), "-f", "lavfi"];
+        args.extend(["-i", &pictures, "-itsoffset", start(sound_late)]);
+        args.extend(["-f", "lavfi", "-i", &sound, "-c:v", "libx264"]);
+        args.extend(["-bf", "2", "-c:a", "aac"]);
+        if !muxer.is_empty() {
+            args.extend(["-movflags", muxer]);
+        }
+        if !ffmpeg(&args, &path) {
+            eprintln!("{name}: SKIPPED, ffmpeg cannot write it here");
+            continue;
+        }
+        let flashes = flashes(&path);
+        for from in [0, 72_000] {
+            let beeps = beeps(&path, from);
+            together(name, &flashes, &beeps);
+            let off = (beeps[0] - flashes[0]).abs();
+            assert!(off < 2.0, "{name}: {off} ms, the encoder's delay is known");
+        }
+        // A second both wait is not waited, but for the samples the encoder
+        // put before the sound.
+        let (expected, near) = if video_late && sound_late {
+            (2_000.0, 1_024.0 / 48.0 + 2.0)
+        } else {
+            (3_000.0, 2.0)
+        };
+        assert!((flashes[0] - expected).abs() < near, "{name}: {flashes:?}");
+    }
+}
+
 #[test]
 fn a_video_without_sound_says_so() {
     let folder = Folder::new("video-without-sound");

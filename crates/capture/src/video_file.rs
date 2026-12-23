@@ -58,9 +58,11 @@ use windows::Win32::System::Com::StructuredStorage::{
 use windows::Win32::System::Com::{CoDecrementMTAUsage, CoIncrementMTAUsage, CO_MTA_USAGE_COOKIE};
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
+pub(crate) mod edits;
 mod ten_bit;
 pub(crate) mod yuv;
 
+use self::edits::Shifts;
 use self::yuv::{nv12_to_bgra, Area, Nv12, YuvMatrix};
 
 /// Media Foundation's time unit, in nanoseconds.
@@ -176,6 +178,8 @@ struct MfVideoStream {
     reader: IMFSourceReader,
     info: VideoFileInfo,
     geometry: Geometry,
+    /// What to add to the reader's times, in its units (ADR-0333).
+    shift: i64,
     /// After a seek: the picture showing at this time is the next one.
     seek_to: Option<u64>,
     /// A sample read ahead while looking for the picture of a seek.
@@ -326,6 +330,8 @@ pub(crate) fn open_address(
         reader,
         info,
         geometry,
+        // Its sound is not read, so nothing is to be in time with it.
+        shift: 0,
         seek_to: None,
         ahead: None,
         _runtime: runtime,
@@ -345,6 +351,7 @@ impl MfVideoStream {
             reader,
             info,
             geometry,
+            shift: Shifts::of(path).video,
             seek_to: None,
             ahead: None,
             _runtime: runtime,
@@ -380,11 +387,17 @@ impl MfVideoStream {
                 self.geometry = geometry(&self.reader)?;
             }
             if let Some(sample) = sample {
+                let time = time.saturating_add(self.shift);
                 // SAFETY: a live sample from the reader.
                 let duration = unsafe { sample.GetSampleDuration() }.ok();
+                let duration = duration.filter(|&units| units > 0);
+                if time < 0 && time.saturating_add(duration.unwrap_or(0)) <= 0 {
+                    // Decoded for the pictures after it, never shown.
+                    continue;
+                }
                 return Ok(Some(Raw {
                     at_ns: ns(time),
-                    duration_ns: duration.filter(|&units| units > 0).map(ns),
+                    duration_ns: duration.map(ns),
                     sample,
                     geometry: self.geometry.clone(),
                 }));
@@ -436,7 +449,7 @@ impl VideoFileStream for MfVideoStream {
         // Some sources cannot seek (Matroska without the index Media
         // Foundation wants): the file is opened again and read from its
         // start up to the picture.
-        if !set_position(&self.reader, at_ns) {
+        if !set_position(&self.reader, at_ns, self.shift) {
             let Opened {
                 reader,
                 info: _,
@@ -458,10 +471,11 @@ impl VideoFileStream for MfVideoStream {
     }
 }
 
-/// Ask `reader` to go to `at_ns`; `false` when its source cannot seek
-/// there.
-pub(crate) fn set_position(reader: &IMFSourceReader, at_ns: u64) -> bool {
+/// Ask `reader`, whose times are moved by `shift` units, to go to `at_ns`;
+/// `false` when its source cannot seek there.
+pub(crate) fn set_position(reader: &IMFSourceReader, at_ns: u64, shift: i64) -> bool {
     let units = i64::try_from(at_ns / UNIT_NS).unwrap_or(i64::MAX);
+    let units = units.saturating_sub(shift).max(0);
     let position = PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {

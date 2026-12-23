@@ -17,6 +17,7 @@
   (`SoundProblem`), `services/audio_routing/scene_sound.rs`
   (`scene_sound_troubles`), `crates/audio/src/files/problems.rs`,
   `crates/capture/src/audio_file/timing.rs`,
+  `crates/capture/src/video_file/edits.rs` (`Shifts`),
   `crates/ui/src/views/production/scenes/sound_notes.rs`; tests beside
   each, `crates/capture/tests/sound_of_videos.rs`,
   `tests/tests/video_sound.rs` and
@@ -64,6 +65,12 @@ lines its sound and its pictures up by their times on the media clock.
    where they are stamped are moved there, with silence or by dropping what
    is past. Below that they follow each other without a cut, as containers
    round timestamps. A gap in the track no longer moves what follows it.
+   In MP4 and MOV files the edit list of each track says where it starts:
+   two pictures into its media when the pictures are stored out of order,
+   after the samples an AAC encoder adds, or later than the file. Media
+   Foundation follows only a part of it, so the video and the audio reader
+   both add what it leaves out (`Shifts`). A list that is more than a wait
+   and one run is left as Media Foundation reads it.
 6. **Why a file is not heard is said on the item's menu.** The engine
    keeps, for each source, the problem of the file it last tried: no
    sound, no decoder, missing or unreadable. The routing gives them by
@@ -116,12 +123,14 @@ ffmpeg.
 - `cargo test -p openrecord-capture --test sound_of_videos`: in MP4, MOV,
   Matroska (H.264 and AAC) and WMV files, read from the start and after a
   seek, each beep is less than a picture from its flash; a gap of three
-  seconds in the track moves nothing. An AAC track comes 21 to 23 ms late,
-  always the same: the 1024 samples its encoder adds, which Media
-  Foundation leaves in. The hour-long check is run by hand
-  (`-- --ignored`): on 2026-12-22 the beep of the last seconds was as far
-  from its flash as the first one, to the hundredth of a millisecond, in
-  an MP4 at 44.1 kHz and a Matroska file at 48 kHz.
+  seconds in the track moves nothing. In MP4 and MOV files with pictures
+  stored out of order, or with a track that starts later, it is less than
+  2 ms away. An AAC track in Matroska comes 21 ms late, always the same:
+  the 1024 samples its encoder adds, which Media Foundation leaves in.
+  The hour-long check is run by hand (`-- --ignored`): on 2026-12-22 the
+  beep of the last seconds was as far from its flash as the first one, to
+  the hundredth of a millisecond, in an MP4 at 44.1 kHz and a Matroska
+  file at 48 kHz.
 - `cargo test -p openrecord-tests --test video_sound`: the program canvas
   and the threaded engine on one clock: the frame that shows a flash and
   the block that holds its beep, through a loop, a pause, Next and
