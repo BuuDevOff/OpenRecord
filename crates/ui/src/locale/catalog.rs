@@ -2529,8 +2529,6 @@ keys! {
     /// The same of the audio routing.
     SystemNoticeAudioAside = "notifications.system.audio_aside",
     SystemNoticeAudioAsideBody = "notifications.system.audio_aside_body",
-    SystemNoticeScenesAside = "notifications.system.scenes_aside",
-    SystemNoticeScenesAsideBody = "notifications.system.scenes_aside_body",
     /// What the system shows once the content the viewers of a delayed
     /// stream did not see was saved.
     SystemNoticeDelayClip = "notifications.system.delay_clip",

@@ -809,8 +809,5 @@ mod recording_end;
 #[path = "scene_later_tests.rs"]
 mod scene_later;
 
-#[path = "scenes_damaged_tests.rs"]
-mod scenes_damaged;
-
 #[path = "set_aside_tests.rs"]
 mod set_aside;

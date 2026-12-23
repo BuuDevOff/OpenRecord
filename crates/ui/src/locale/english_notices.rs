@@ -118,11 +118,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::NotifyInputMissing, "No sound from {input}"),
     (Key::NotifyInputBack, "Sound back from {input}"),
-    (Key::SystemNoticeScenesAside, "Your scenes could not be read"),
-    (
-        Key::SystemNoticeScenesAsideBody,
-        "Another scene collection is open, or an empty one. The file of yours is kept as it is.",
-    ),
     (Key::SystemNoticeAudioAside, "Your audio settings could not be read"),
     (
         Key::SystemNoticeAudioAsideBody,

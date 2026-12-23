@@ -110,11 +110,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::NotifyInputMissing, "Aucun son de l’entrée {input}"),
     (Key::NotifyInputBack, "Le son de l’entrée {input} est revenu"),
-    (Key::SystemNoticeScenesAside, "Impossible de lire vos scènes"),
-    (
-        Key::SystemNoticeScenesAsideBody,
-        "Une autre collection de scènes est ouverte, ou une vide. Votre fichier est gardé tel quel.",
-    ),
     (Key::SystemNoticeAudioAside, "Impossible de lire vos réglages audio"),
     (
         Key::SystemNoticeAudioAsideBody,
