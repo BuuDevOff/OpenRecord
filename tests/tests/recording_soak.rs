@@ -1007,12 +1007,43 @@ struct Reading {
     threads: Option<u64>,
 }
 
-fn read(monitor: &SystemResourceMonitor) -> Reading {
-    Reading {
-        heap: u64::try_from(LIVE_BYTES.load(Ordering::Relaxed)).unwrap_or(0),
-        memory: monitor.sample().process_memory_bytes,
-        handles: monitor.open_handles(),
-        threads: threads(),
+/// The system's counters, and the heap they take to read: on Windows a
+/// buffer for the GPU counters of every process of the machine, which
+/// grows when others start.
+struct Monitor {
+    system: SystemResourceMonitor,
+    held: i64,
+}
+
+impl Monitor {
+    fn new() -> Self {
+        let mut monitor = Self {
+            system: SystemResourceMonitor::new(),
+            held: 0,
+        };
+        // The first sample opens the system's own counters.
+        let _ = monitor.memory();
+        monitor
+    }
+
+    /// The private memory of the process.
+    fn memory(&mut self) -> Option<u64> {
+        let before = LIVE_BYTES.load(Ordering::Relaxed);
+        let memory = self.system.sample().process_memory_bytes;
+        self.held += LIVE_BYTES.load(Ordering::Relaxed) - before;
+        memory
+    }
+
+    /// What the process holds, the monitor aside. Nothing else may be at
+    /// work meanwhile.
+    fn read(&mut self) -> Reading {
+        let heap = LIVE_BYTES.load(Ordering::Relaxed) - self.held;
+        Reading {
+            heap: u64::try_from(heap).unwrap_or(0),
+            memory: self.memory(),
+            handles: self.system.open_handles(),
+            threads: threads(),
+        }
     }
 }
 
@@ -1167,9 +1198,7 @@ fn long_run(minutes: i64) {
             output(&folder, number)
         }
     };
-    let monitor = SystemResourceMonitor::new();
-    // The first sample opens the system's own counters.
-    let _ = monitor.sample();
+    let mut monitor = Monitor::new();
     let started = Instant::now();
     rig.outputs
         .start_split_recording(
@@ -1193,7 +1222,7 @@ fn long_run(minutes: i64) {
     for second in 1..=minutes * 60 {
         if second % every == 0 {
             rig.second_at_rest(&hook);
-            readings.push(read(&monitor));
+            readings.push(monitor.read());
         } else {
             rig.second();
         }
