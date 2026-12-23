@@ -142,9 +142,10 @@ tests that read them need no GPU (section 1). `recording::program_live` also nee
 (section 7).
 
 **AMD (AMF) and Intel (Quick Sync)**: through Media Foundation's hardware
-encoders (`openrecord-encoding`), which the app does not offer yet. No test
-opens one and none has run on either: once the app offers them, what shows
-it is one recording on an AMD and one on an Intel GPU.
+encoders (`openrecord-encoding`), which the app takes when NVENC is not
+there (ADR-0324, ADR-0330). No test opens one and none has run on either:
+what shows it is one recording on an AMD and one on an Intel GPU, with
+Settings > Output naming the card's encoder.
 
 **A hardware Direct3D 11 adapter** of any vendor:
 
@@ -238,7 +239,7 @@ to 7).
 
 | Needs | Command |
 | --- | --- |
-| The operating system's credential store (writes a test entry and removes it) | `cargo test -p openrecord-storage --test os_credential_store_live -- --ignored` |
+| The operating system's credential store (writes test entries and removes them); on Windows the `credential-store` workflow runs it on a throwaway machine when that code changes | `cargo test -p openrecord-storage --test os_credential_store_live -- --ignored --test-threads=1` |
 | The network (reads the real release list over HTTPS) | `cargo test -p openrecord-updates --lib -- --ignored the_real_list_is_read_over_https` |
 
 ## Adding a test

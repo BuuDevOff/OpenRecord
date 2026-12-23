@@ -59,8 +59,8 @@ alpha, the beta or the stable of the gates in
 | NVENC H.264 | run: RTX 3090 Ti, 1080p60 to 2160p | no | – |
 | NVENC HEVC | run: 1080p60 of a nearly still screen; not under motion | no | `gpu_nvenc_hevc_motion` |
 | NVENC on another NVIDIA generation, or a laptop | untested | no | one recording; the driver's own capabilities decide what is offered |
-| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: written, but the app does not offer it yet, and no hardware encoder of Media Foundation was opened: without NVIDIA the app encodes AV1 in software | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
-| Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests; the app does not offer it yet | no | – |
+| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: without NVENC the app takes the H.264 encoder the graphics driver registers (ADR-0324, ADR-0330), but no hardware encoder of Media Foundation was ever opened; one that fails its trial gives way to Microsoft's software one | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
+| Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests, the app's own launchers included; the app takes it when neither NVENC nor a graphics card's encoder works | no | – |
 | Media Foundation, Microsoft's software HEVC | untested: needs the HEVC Video Extensions | no | – |
 | rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks.md`](../benchmarks.md#quality-at-equal-bitrates-adr-0326) |
 
@@ -72,7 +72,7 @@ alpha, the beta or the stable of the gates in
 | WASAPI microphones and line inputs | fakes: no microphone was ever opened | alpha | the owner's recording with a microphone |
 | WASAPI, one application (process loopback) | fakes | beta | `wasapi_streams_live` |
 | WASAPI output (monitoring) | fakes | beta | `wasapi_render_live`, then headphones |
-| Media Foundation AAC, stereo to 7.1 | component | no | – |
+| Media Foundation AAC: mono, stereo and 5.1; 7.1 is refused, as the encoder has no 8-channel input | component | no | – |
 | Opus (libopus, built with the program) | component: encodes in tests; no recording with it from the app's window | no | – |
 | FLAC and PCM | component, read back by FFmpeg | no | – |
 
@@ -93,7 +93,7 @@ alpha, the beta or the stable of the gates in
 |---|---|---|---|
 | Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process; the install ran on the owner's machine; no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
 | Virtual camera, Windows 10 | none: Windows 10 has no such interface | no | stated in the app |
-| Credential Manager | fakes: no write to the real store was tested | alpha | one destination saved with a key, then Go Live after a restart |
+| Credential Manager | component: keys stored, replaced, read and deleted in the real store of a CI machine made for the run (`os_credential_store_live`, the `credential-store` workflow); never from the app, nor on a user's machine | alpha | one destination saved with a key, then Go Live after a restart |
 | Video files, Media Foundation's decoders | component: files the workspace writes, and HDR10 ones (`video_file_source`, `hdr_video_file`) | no | a decoder the system lacks is refused by name |
 | Plugins in a process of their own | component: the example plugin, started and supervised by tests (`process_plugin`, `plugin_launcher`) | no | the owner's check with an installed plugin |
 | Recycle Bin, notifications, background shortcuts | fakes | no | the owner's checks |
