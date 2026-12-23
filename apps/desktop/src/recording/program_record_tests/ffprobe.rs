@@ -84,6 +84,7 @@ fn matroska_and_webm_recordings_on_the_program_play_in_ffprobe_and_ffmpeg() {
             .recorder
             .launch_in(&path, container)
             .expect("the recording starts on the program");
+        wait_for_a_picture(&path);
         std::thread::sleep(Duration::from_millis(1_200));
         let file = run.stop().expect("the recording stops");
         assert!(file.complete, "{container}: {file:?}");

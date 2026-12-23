@@ -599,6 +599,17 @@ impl openrecord_application::ports::recorder::RecordingFolder for Folder {
     }
 }
 
+/// Wait until the recording at `path` holds bytes. The muxers write
+/// nothing before the first picture, which a busy machine may encode long
+/// after the recording's clock started.
+fn wait_for_a_picture(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while std::fs::metadata(path).map_or(0, |file| file.len()) == 0 {
+        assert!(Instant::now() < deadline, "nothing was recorded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Wait up to `limit` for `done`.
 fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
@@ -626,6 +637,7 @@ fn each_recording_container_is_written_on_the_program_and_reads_back() {
             .recorder
             .launch_in(&path, container)
             .expect("the recording starts on the program");
+        wait_for_a_picture(&path);
         std::thread::sleep(Duration::from_millis(1_200));
         assert_eq!(run.ended(), None, "{container}: it runs");
         assert!(run.recorded() > Duration::ZERO);
@@ -746,7 +758,7 @@ fn a_choice_of_no_track_records_the_program_picture_alone() {
         .recorder
         .launch_selected(&path, RecordingContainer::WebM, None, &none)
         .expect("the program's picture alone goes in WebM");
-    std::thread::sleep(Duration::from_millis(800));
+    wait_for_a_picture(&path);
     let file = run.stop().expect("the recording stops");
     assert!(file.complete, "{file:?}");
     let data = std::fs::read(&path).unwrap();
@@ -919,13 +931,12 @@ fn the_replay_rides_on_a_recording_and_is_saved_after_it() {
         let rig = rig(TestProgram::new(&clock));
         rig.outputs.set_replay(Some(replay_buffer()));
         let scratch = Scratch::new(&format!("replay-{}", container.extension()));
+        let path = scratch.0.join(format!("clip.{}", container.extension()));
         let run = rig
             .recorder
-            .launch_in(
-                &scratch.0.join(format!("clip.{}", container.extension())),
-                container,
-            )
+            .launch_in(&path, container)
             .expect("the recording starts");
+        wait_for_a_picture(&path);
         std::thread::sleep(Duration::from_millis(1_500));
         let file = run.stop().expect("the recording stops");
         assert!(file.complete);
@@ -1077,7 +1088,7 @@ fn a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it() 
         .expect("the recording starts on the program");
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 1);
     assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");
-    std::thread::sleep(Duration::from_millis(1_500));
+    wait_for_a_picture(&media);
     assert_eq!(refused.load(Ordering::SeqCst), 0);
     full.store(true, Ordering::SeqCst);
     let stopped = wait_until(Duration::from_secs(30), || {
@@ -1145,8 +1156,9 @@ fn a_recording_on_the_program_splits_into_parts_named_after_the_first() {
             .recorder
             .launch_split(&first, container, split)
             .expect("the split recording starts on the program");
-        std::thread::sleep(Duration::from_millis(1_800));
+        let split = wait_until(Duration::from_secs(60), || told.lock().unwrap().len() >= 2);
         assert_eq!(run.ended(), None, "{container}: it runs");
+        assert!(split, "{container}: never split twice");
         let file = run.stop().expect("the recording stops");
         assert!(file.complete, "{container}: {file:?}");
         assert_eq!(file.path, first);

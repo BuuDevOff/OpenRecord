@@ -14,17 +14,6 @@ use openrecord_domain::ids::CanvasId;
 use super::super::program_record::canvases::{Beside, CanvasRecording};
 use super::*;
 
-/// Wait until the recording at `path` holds bytes. The muxers write
-/// nothing before the first picture, which a busy machine may encode long
-/// after the recording's clock started.
-fn wait_for_a_picture(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while std::fs::metadata(path).map_or(0, |file| file.len()) == 0 {
-        assert!(Instant::now() < deadline, "nothing was recorded");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// The Mobile canvas's pipeline, beside the program's PC canvas.
 struct MobileBeside {
     program: Arc<TestProgram>,
