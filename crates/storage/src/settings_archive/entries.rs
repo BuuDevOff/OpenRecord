@@ -281,6 +281,7 @@ mod tests {
             "plugins.json",
             "pending-settings.json",
             "preferences.json.v2",
+            "preferences.json.last-v2",
             "../preferences.json",
             "scene-collections/../preferences.json",
             "scene-collections/collection-12.json",

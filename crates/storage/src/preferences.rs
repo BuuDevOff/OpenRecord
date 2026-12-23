@@ -13,8 +13,8 @@
 //!   opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched.
 //! - **An older format** is read; the first save over it keeps the file as
-//!   `preferences.json.v<version>` (`crate::original`), which the version
-//!   of Open Record before an update still reads.
+//!   `preferences.json.last-v<version>` (`crate::original`), which the
+//!   version of Open Record before an update still reads.
 //!
 //! The composition root opens the file once; two stores over one file are
 //! not coordinated and the last writer wins. Every write syncs the disk, so

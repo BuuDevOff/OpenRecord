@@ -82,7 +82,12 @@ scene store; this section makes them the rule for new files.
    when opened, one step per version, and the original bytes are copied
    to a free `<file>.v<old version>[-n]` with `create_new` just before
    the first save overwrites the file. If the copy fails, the save
-   fails.
+   fails. The settings files other than the scenes, some of which are
+   written in the lowest version that holds their contents, keep the
+   last file of each older version instead, as
+   `<file>.last-v<old version>`, which the next one of that version
+   replaces; `<file>.v<version>[-n]` is then only a file the build could
+   not read, never replaced (`crates/storage/src/original.rs`).
 8. **Error text without paths.** No error `Display` and no log line
    holds a path, a file name the user chose, or anything read from a
    file; logs carry kinds and counts. The UI may show a path on the

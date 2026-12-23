@@ -19,7 +19,7 @@
 //!   went. If it cannot be moved, opening fails, so it is never overwritten.
 //! - **A newer format** makes opening fail and leaves the file untouched.
 //! - **An older format** is read; the first save in a later one keeps the
-//!   file as `destinations.json.v<version>` (`crate::original`).
+//!   file as `destinations.json.last-v<version>` (`crate::original`).
 //! - **One instance per file** in a process: opening a path that is already
 //!   open fails. Two processes writing the same file are not coordinated;
 //!   the last writer wins.

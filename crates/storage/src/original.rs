@@ -1,14 +1,26 @@
-//! The settings file a build found, kept before the first save replaces
-//! it with one that build, or the next one, cannot read back.
+//! The settings file a build found, kept before a save replaces it with
+//! one that build, or the next one, cannot read back.
 //!
-//! Two files are kept, next to the settings file, and never deleted by
-//! Open Record:
+//! Up to three kinds of files are kept, next to the settings file:
 //!
-//! - `<file>.v<version>[-n]`: a file in another format version. After an
-//!   update it is the one the version before still reads; after going back
-//!   to an older version it is the one the newer version left, which the
-//!   older one could not read.
-//! - `<file>.corrupt-<unix seconds>[-n]`: a file that is not valid.
+//! - `<file>.last-v<version>`: the last file in an older format version,
+//!   which this build read. After an update it is the one the version
+//!   before still reads. There is one per version: the next file kept in
+//!   that version replaces it, for some stores write the lowest version
+//!   that holds what the user set up, which goes up and down for as long
+//!   as they use the app.
+//! - `<file>.v<version>[-n]`: a file in a version this build does not
+//!   read. After going back to an older version it is the one the newer
+//!   version left. Never replaced, nor deleted by Open Record; the
+//!   scenes keep the originals they migrate under these names too.
+//! - `<file>.corrupt-<unix seconds>[-n]`: a file that is not valid. Never
+//!   replaced, nor deleted by Open Record.
+//!
+//! The names differ because the same version can be kept both ways, by
+//! two builds: only the name says which copy may be replaced.
+//!
+//! A file that was not there when its store opened is this run's own: no
+//! other version of Open Record ever read it, so nothing is kept of it.
 //!
 //! A save whose copy fails is refused: the only copy of what the user set
 //! up is never the price of a new setting.
@@ -21,15 +33,16 @@ use std::sync::{Mutex, PoisonError};
 use serde::Deserialize;
 use tracing::info;
 
-use crate::atomic::{sibling, write_new};
+use crate::atomic::{sibling, write_atomic, write_new};
 use crate::claim::{set_aside, unix_seconds};
 
 /// What the file on disk is to this build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Found {
-    /// There is none, or it was moved aside already.
+    /// There was none, or it was moved aside: one that is there now was
+    /// written by this run.
     Nothing,
-    /// This build read it, in this version.
+    /// This build read it, or saved over one it read, in this version.
     Read(u64),
     /// Its version is one this build does not read.
     OtherVersion(u64),
@@ -67,41 +80,82 @@ impl Original {
     /// each write.
     pub(crate) fn keep_before(&self, path: &Path, next: &[u8]) -> io::Result<()> {
         let mut found = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let writing = version_of(next);
-        match *found {
-            Found::Nothing => {}
+        *found = match *found {
+            Found::Nothing => Found::Nothing,
             Found::Read(version) => {
-                if writing.is_some_and(|writing| writing > version) {
-                    keep_version(path, version)?;
+                let writing = version_of(next).unwrap_or(version);
+                if writing > version {
+                    keep_last(path, writing)?;
                 }
+                Found::Read(writing)
             }
-            Found::OtherVersion(version) => keep_version(path, version)?,
-            Found::Damaged => match set_aside(path, unix_seconds()) {
-                Ok(_) => info!("a settings file that could not be read was kept aside"),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            },
-        }
-        // What is on disk from here on is this build's own.
-        *found = writing.map_or(Found::Nothing, Found::Read);
+            Found::OtherVersion(version) => {
+                if let Some(bytes) = read_if_there(path)? {
+                    keep_unread(path, version, &bytes)?;
+                }
+                Found::Nothing
+            }
+            Found::Damaged => {
+                keep_damaged(path)?;
+                Found::Nothing
+            }
+        };
         Ok(())
     }
 }
 
-/// Copy the file at `path`, in format `version`, beside itself.
-fn keep_version(path: &Path, version: u64) -> io::Result<()> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        // Deleted since it was opened: nothing is replaced.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
+/// Keep the file at `path`, before one in format `writing` replaces it,
+/// as the last of its own older version, in place of the one kept before.
+fn keep_last(path: &Path, writing: u64) -> io::Result<()> {
+    let Some(bytes) = read_if_there(path)? else {
+        return Ok(());
     };
-    write_version_copy(path, version, &bytes)?;
+    match version_of(&bytes) {
+        Some(version) if version < writing => {
+            write_atomic(&sibling(path, &format!(".last-v{version}")), &bytes)?;
+            info!(
+                version,
+                "the last settings file in an older format was kept"
+            );
+            Ok(())
+        }
+        Some(version) if version == writing => Ok(()),
+        // Another program wrote it since: no file this build knows, so it
+        // takes no other's place.
+        Some(version) => keep_unread(path, version, &bytes),
+        None => keep_damaged(path),
+    }
+}
+
+/// Move the file at `path`, which is not valid, aside for good.
+fn keep_damaged(path: &Path) -> io::Result<()> {
+    match set_aside(path, unix_seconds()) {
+        Ok(_) => info!("a settings file that could not be read was kept aside"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+
+/// Keep `bytes`, the file at `path` in a format `version` this build does
+/// not read, for good.
+fn keep_unread(path: &Path, version: u64, bytes: &[u8]) -> io::Result<()> {
+    write_version_copy(path, version, bytes)?;
     info!(
         version,
         "a settings file in another format version was kept"
     );
     Ok(())
+}
+
+/// The bytes of the file at `path`; `None` when it was deleted since it
+/// was opened, and nothing is replaced.
+fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Write `bytes`, the file at `path` in format `version`, to a free
@@ -164,21 +218,65 @@ mod tests {
         kept
     }
 
+    /// Save `next` over the file at `path`, as a store does.
+    fn save(original: &Original, path: &Path, next: &[u8]) {
+        original.keep_before(path, next).unwrap();
+        fs::write(path, next).unwrap();
+    }
+
     #[test]
-    fn an_older_file_is_copied_once_before_a_newer_one_replaces_it() {
+    fn the_last_file_of_the_older_version_is_kept_before_a_newer_one_replaces_it() {
         let dir = TempDir::new("original-older");
         let path = dir.path().join("a.json");
         fs::write(&path, file(1, "old")).unwrap();
         let original = Original::read(&file(1, "old"));
 
         // Saved in its own version, it stays readable: nothing to keep.
-        original.keep_before(&path, &file(1, "same")).unwrap();
+        save(&original, &path, &file(1, "changed since"));
         assert_eq!(copies(dir.path()), []);
 
-        original.keep_before(&path, &file(2, "new")).unwrap();
-        fs::write(&path, file(2, "new")).unwrap();
-        original.keep_before(&path, &file(2, "newer")).unwrap();
-        assert_eq!(copies(dir.path()), [("a.json.v1".into(), file(1, "old"))]);
+        // What the older version finds again is the newest it can read.
+        save(&original, &path, &file(2, "new"));
+        save(&original, &path, &file(2, "newer"));
+        assert_eq!(
+            copies(dir.path()),
+            [("a.json.last-v1".into(), file(1, "changed since"))]
+        );
+    }
+
+    #[test]
+    fn a_version_that_goes_up_and_down_keeps_one_copy_of_each() {
+        let dir = TempDir::new("original-up-and-down");
+        let path = dir.path().join("a.json");
+        fs::write(&path, file(1, "first")).unwrap();
+        for start in 0..4 {
+            let original = Original::read(&fs::read(&path).unwrap());
+            for turn in 0..4 {
+                let said = format!("{start}-{turn}");
+                save(&original, &path, &file(2, &said));
+                save(&original, &path, &file(3, &said));
+                save(&original, &path, &file(1, &said));
+            }
+        }
+        assert_eq!(
+            copies(dir.path()),
+            [
+                // Of the turn before the last, which rose from it.
+                ("a.json.last-v1".into(), file(1, "3-2")),
+                ("a.json.last-v2".into(), file(2, "3-3")),
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_is_kept_of_a_file_this_run_made() {
+        let dir = TempDir::new("original-own");
+        let path = dir.path().join("a.json");
+        let original = Original::none();
+        for version in [1, 2, 1, 3] {
+            save(&original, &path, &file(version, "own"));
+        }
+        assert_eq!(copies(dir.path()), []);
     }
 
     #[test]
@@ -187,27 +285,45 @@ mod tests {
         let path = dir.path().join("a.json");
         fs::write(sibling(&path, ".v9"), "an earlier copy").unwrap();
         fs::write(&path, file(9, "ahead")).unwrap();
-        Original::unread(Some(9))
-            .keep_before(&path, &file(2, "new"))
-            .unwrap();
-        assert_eq!(
-            copies(dir.path()),
-            [
-                ("a.json.v9".into(), b"an earlier copy".to_vec()),
-                ("a.json.v9-1".into(), file(9, "ahead")),
-            ]
-        );
+        save(&Original::unread(Some(9)), &path, &file(2, "new"));
+        let unread = [
+            ("a.json.v9".into(), b"an earlier copy".to_vec()),
+            ("a.json.v9-1".into(), file(9, "ahead")),
+        ];
+        assert_eq!(copies(dir.path()), unread);
+
+        // Nor does a later version, which reads version 9 and leaves it.
+        fs::write(&path, file(9, "read")).unwrap();
+        save(&Original::read(&file(9, "read")), &path, &file(10, "new"));
+        let mut kept = vec![("a.json.last-v9".into(), file(9, "read"))];
+        kept.extend(unread);
+        assert_eq!(copies(dir.path()), kept);
 
         let dir = TempDir::new("original-damaged");
         let path = dir.path().join("a.json");
         fs::write(&path, "not json").unwrap();
-        Original::unread(None)
-            .keep_before(&path, &file(2, "new"))
-            .unwrap();
+        save(&Original::unread(None), &path, &file(2, "new"));
         let kept = copies(dir.path());
         assert_eq!(kept.len(), 1);
         assert!(kept[0].0.starts_with("a.json.corrupt-"), "{}", kept[0].0);
         assert_eq!(kept[0].1, b"not json");
+    }
+
+    #[test]
+    fn a_file_another_program_wrote_since_takes_the_place_of_no_copy() {
+        let dir = TempDir::new("original-since");
+        let path = dir.path().join("a.json");
+        fs::write(sibling(&path, ".last-v1"), file(1, "last")).unwrap();
+        let original = Original::read(&file(1, "old"));
+        fs::write(&path, file(9, "ahead")).unwrap();
+        save(&original, &path, &file(2, "new"));
+        assert_eq!(
+            copies(dir.path()),
+            [
+                ("a.json.last-v1".into(), file(1, "last")),
+                ("a.json.v9".into(), file(9, "ahead")),
+            ]
+        );
     }
 
     #[test]

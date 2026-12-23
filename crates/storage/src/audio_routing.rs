@@ -26,7 +26,7 @@
 //! - **A newer format** makes opening fail and leaves the file untouched:
 //!   this build neither reads nor writes it.
 //! - **An older format** is read; the first save over it keeps the file as
-//!   `audio-routing.json.v<version>` (`crate::original`).
+//!   `audio-routing.json.last-v<version>` (`crate::original`).
 //! - **One instance per file** in a process.
 //!
 //! The file holds no secret: device identifiers, names and gains only.
