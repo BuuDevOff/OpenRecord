@@ -36,7 +36,11 @@ and offers, one step at a time:
   question. Nothing is deleted: it stays on disk and is not listed again
   unless the file or its journal changes.
 
-**Check again** looks at the folder again. A recording written by a
+**Check again** looks at the folder again. When the folder you chose is
+not there, for example because its drive is not connected, the notice
+says so: connect the drive, then check again. A recording that another
+program has open may not be readable: the report says so and never gives
+it up; close it there, then check again. A recording written by a
 newer version of Open Record is left alone. The file being recorded is
 never touched. The report works from the keyboard.
 
