@@ -40,7 +40,7 @@ use self::store::Kept;
 use self::window::{Opening, PanelView};
 use super::chat::ChatPanel;
 use super::library::LibraryView;
-use super::scenes::GoesOnInRail;
+use super::scenes::{GoesOnInRail, ScenesRail};
 use super::surfaces::Drawer;
 use super::{channels, drawers, mixer, ProductionView};
 use crate::components::{button, glass_panel, tab_stop, ButtonKind};
@@ -309,6 +309,9 @@ impl ProductionView {
         if kind == PanelKind::Chat {
             self.panels.chat_was_pinned = self.surfaces.is_chat_pinned();
         }
+        if kind == PanelKind::Scenes {
+            self.scenes.update(cx, ScenesRail::change_window);
+        }
         if let Some(drawer) = drawer_of(kind) {
             self.surfaces.leave(drawer);
         }
@@ -408,6 +411,9 @@ impl ProductionView {
             return;
         }
         self.panels.seen.remove(&kind);
+        if kind == PanelKind::Scenes {
+            self.scenes.update(cx, ScenesRail::change_window);
+        }
         if let Some(drawer) = drawer_of(kind) {
             let pinned = drawer == Drawer::Chat && self.panels.chat_was_pinned;
             self.surfaces.come_back(drawer, pinned);

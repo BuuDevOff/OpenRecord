@@ -132,6 +132,12 @@ pub(super) struct PanelLight {
 }
 
 impl PanelLight {
+    /// Whether the light is drawn somewhere.
+    #[cfg(test)]
+    pub(super) fn is_lit(&self) -> bool {
+        self.light.at().is_some()
+    }
+
     /// Follow the pointer to `to`, `None` once it has left the window;
     /// drawn again when the light reaches the panel.
     pub(super) fn follow(&mut self, to: Option<Point<Pixels>>, cx: &mut Context<'_, Self>) {

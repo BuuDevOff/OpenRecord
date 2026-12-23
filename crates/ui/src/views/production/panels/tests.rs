@@ -775,3 +775,60 @@ fn in_the_app_a_panel_window_reaches_settings_and_closes_with_the_main_window() 
     app.run_until_parked();
     assert!(app.windows().is_empty(), "no panel keeps the app alive");
 }
+
+#[test]
+fn the_pointer_light_does_not_stay_lit_in_the_scenes_window() {
+    let mut rig = open_with(UiServices::in_memory());
+    rig.cx.update(|_, cx| {
+        cx.set_global(Appearance {
+            settings: ThemeSettings {
+                pointer_sheen: true,
+                ..ThemeSettings::default()
+            },
+        });
+        cx.refresh_windows();
+    });
+    frames(&mut rig.cx, 2);
+    let button = detach_selector(PanelKind::Scenes);
+    let at = rig.cx.debug_bounds(button).expect("drawn").center();
+    rig.cx.simulate_mouse_move(at, None, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    let lit = |rig: &Rig| {
+        rig.view
+            .read_with(&rig.cx, |view, cx| view.scenes.read(cx).is_lit(cx))
+    };
+    assert!(lit(&rig), "the light follows the pointer in the dock");
+    click(&mut rig.cx, button);
+    assert_eq!(rig.out(), [PanelKind::Scenes]);
+    assert!(!lit(&rig));
+}
+
+/// GPUI tells a field that it lost the focus in the window it was opened
+/// in only: a name typed as the panel moves is saved then.
+#[test]
+fn a_name_being_typed_is_saved_as_the_scenes_change_window() {
+    let (mut rig, service) = canvas_menu::open_scene();
+    for (name, leaves) in [("Leaving", true), ("Returning", false)] {
+        let mut from = if leaves {
+            rig.cx.clone()
+        } else {
+            rig.panel(PanelKind::Scenes)
+        };
+        click(&mut from, "scene-row-10");
+        press(
+            &mut from,
+            crate::views::production::scenes::keys::RENAME_KEYS[0],
+        );
+        frames(&mut from, 2);
+        from.simulate_input(name);
+        if leaves {
+            rig.view.update(&mut rig.cx, |view, cx| {
+                view.detach_panel(PanelKind::Scenes, cx);
+            });
+        } else {
+            from.update(|window, _| window.remove_window());
+        }
+        frames(&mut rig.cx, 3);
+        assert_eq!(service.snapshot().scenes()[0].name, name);
+    }
+}

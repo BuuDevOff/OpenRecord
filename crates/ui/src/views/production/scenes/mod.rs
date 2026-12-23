@@ -370,6 +370,23 @@ impl ScenesRail {
         }
     }
 
+    /// The rail is about to be drawn in another window (ADR-0315): save
+    /// what is typed in a field, whose loss of the focus is told in the
+    /// window it was opened in only, close the menu, and put out the
+    /// pointer light, which follows the pointer of the main window.
+    pub(super) fn change_window(&mut self, cx: &mut Context<'_, Self>) {
+        self.commit_rename(false, cx);
+        self.menu = None;
+        self.catch_light(None, cx);
+        cx.notify();
+    }
+
+    /// Whether the pointer light is drawn on a panel of the rail.
+    #[cfg(test)]
+    pub(super) fn is_lit(&self, cx: &gpui::App) -> bool {
+        self.lights.iter().any(|light| light.read(cx).is_lit())
+    }
+
     fn service(&self) -> &Arc<openrecord_application::services::scene::SceneService> {
         &self.scenes.service
     }
