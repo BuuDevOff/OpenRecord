@@ -52,6 +52,8 @@ const DESTINATION: u64 = 7;
 /// Frames between keyframes: one second at 30 fps.
 const GOP: i64 = 30;
 const WAIT: Duration = Duration::from_secs(20);
+/// An AAC frame at 48 kHz, 21.3 ms, down.
+const AAC_FRAME_MS: i64 = 21;
 
 fn frame_ns(frame: i64) -> i64 {
     frame * 1_000_000_000 / 30
@@ -155,7 +157,6 @@ fn status(statuses: &[DestinationStatus]) -> DestinationStatus {
         .expect("the destination")
 }
 
-/// Video messages carrying frames, not the sequence header.
 /// The payload of AAC frame `index`, which it carries.
 fn sound(index: i64) -> Vec<u8> {
     let mut data = vec![0x21; 200];
@@ -198,6 +199,35 @@ fn worst_av_offset(session: &Session) -> i64 {
     worst
 }
 
+/// Where each content of another age begins: how far, in milliseconds, its
+/// first sound is from its first picture on the stream's times, and how far
+/// from it as captured. One entry per splice, the first picture excluded.
+fn splices(session: &Session) -> Vec<(i64, i64)> {
+    let shift = |sent: u32, captured_ns: i64| i64::from(sent) - captured_ns / 1_000_000;
+    let video = frames(session);
+    video
+        .windows(2)
+        .filter(|pair| frame_of(pair[1]) != frame_of(pair[0]) + 1)
+        .map(|pair| {
+            let first = pair[1];
+            let picture = shift(first.timestamp, frame_ns(frame_of(first)));
+            session
+                .of_type(8)
+                .into_iter()
+                .filter_map(|message| {
+                    let offset = shift(message.timestamp, sound_of(message)?) - picture;
+                    let after = i64::from(message.timestamp) - i64::from(first.timestamp);
+                    Some((after, offset))
+                })
+                // The sound of that content, not of the one before.
+                .filter(|(_, offset)| offset.abs() <= AAC_FRAME_MS)
+                .min_by_key(|(after, _)| after.abs())
+                .expect("a sound with the content that begins")
+        })
+        .collect()
+}
+
+/// Video messages carrying frames, not the sequence header.
 fn frames(session: &Session) -> Vec<&Message> {
     session
         .of_type(9)
@@ -475,6 +505,15 @@ fn a_delay_is_taken_raised_lowered_and_let_go_on_one_rtmp_connection() {
     println!("sound at most {offset} ms from its picture, splices included");
     // One AAC frame, 21.3 ms, and the rounding of two times to RTMP's.
     assert!(offset <= 23, "{offset} ms between sound and picture");
+    // The measure holds splices, and each content begins with its own
+    // sound: less than two AAC frames from its first picture (ADR-0213).
+    let splices = splices(&sessions[0]);
+    println!("first sound of each content (ms after its picture, offset): {splices:?}");
+    assert!(splices.len() >= 3, "{splices:?}");
+    for (after, offset) in &splices {
+        assert!(after.abs() <= 2 * AAC_FRAME_MS + 2, "{splices:?}");
+        assert!(offset.abs() <= 2, "{splices:?}");
+    }
 }
 
 #[test]
