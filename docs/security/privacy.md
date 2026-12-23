@@ -96,7 +96,9 @@ atomically, so a crash leaves the old or the new contents.
 The settings archive (Settings > Advanced, ADR-0159) copies the files
 marked "Yes" byte for byte, so whoever receives an archive can read the
 window titles, paths, device names and channel names in it. It never
-holds a secret.
+holds what the credential store keeps. It does hold the addresses of
+browser sources, network streams and network sounds as they were typed,
+and a private token in one with it; so does an exported scene file.
 
 ### The operating system's credential store
 

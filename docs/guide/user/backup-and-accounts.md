@@ -30,8 +30,16 @@ file they replace is kept beside it as a copy.
 passphrases stay in the system's credential store and are never written
 to the file. Imported on the same computer, the destinations that did not
 change since find their keys again; on another computer, add each key
-again. Plugins, crash logs and
-`oauth-providers.json` are not part of an export either.
+again. Plugins, crash logs and `oauth-providers.json` are not part of an
+export either.
+
+**What an export does hold.** The addresses you typed for browser sources,
+network streams and network sounds, whole, and a server address with
+anything you pasted into it. The address of an alert or goal overlay often
+holds a private token: whoever has it can open the overlay. The file also
+names your channels, window titles and the folders of your files. Give an
+export only to someone who may have all of that, or make a new address on
+the overlay's site afterwards.
 
 **An import can delete saved keys.** When one of your destinations is
 missing from the file, or has another name, platform, protocol or server

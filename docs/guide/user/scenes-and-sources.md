@@ -18,6 +18,11 @@ followed by the collection's name) opens the collection menu:
 - **Import collection…** and **Export collection…** read and write a
   collection file.
 
+An exported collection, and the file of **Export scenes…**, hold the
+addresses of browser sources and network streams as you typed them,
+private tokens included. Remove those sources from a copy before you share
+the file, or give it only to someone who may have the addresses.
+
 Each collection is saved in its own file in the `scene-collections`
 folder of your settings folder. The first time the app starts with a
 `scenes.json` left by an older build, that file is copied into the
