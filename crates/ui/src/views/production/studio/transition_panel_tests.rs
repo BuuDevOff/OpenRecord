@@ -468,3 +468,37 @@ fn studio_mode_speaks_french() {
     let kind = panel.read_with(&rig.cx, |panel, _| panel.kind());
     assert_eq!(kind, TransitionKind::Fade);
 }
+
+impl Rig {
+    fn stingers(&self) -> Arc<StudioStingers> {
+        self.cx.read(|cx| {
+            let services = cx.global::<UiServices>();
+            Arc::clone(services.studio.stingers.as_ref().expect("stingers"))
+        })
+    }
+}
+
+/// The cut point stops at the end of the last image, which can be a
+/// fraction of a millisecond before the length said, and of the shorter
+/// stinger of the two canvases.
+#[test]
+fn the_cut_point_stops_at_the_end_of_the_last_image() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    let choose = |canvas, num| {
+        let folder = PathBuf::from("stingers/swoosh");
+        let rate = FrameRate { num, den: 1 };
+        rig.stingers()
+            .choose(CanvasTarget::One(canvas), &folder, rate)
+            .unwrap();
+    };
+    choose(PC, 30);
+    choose(MOBILE, 60);
+    frames(&mut rig.cx, 2);
+    rig.open_settings();
+    rig.tab_to_number(Number::CutPoint);
+    assert_eq!(rig.number(Number::CutPoint), "167");
+    press(&mut rig.cx, "shift-up");
+    let stinger = |ms, cut| Transition::stinger(ms, cut).unwrap();
+    assert_eq!(rig.transitions(), [stinger(334, 166), stinger(167, 166)]);
+    assert_eq!(rig.said(Language::English), None);
+}

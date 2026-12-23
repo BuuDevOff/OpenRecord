@@ -122,8 +122,7 @@ pub(super) fn refusal(error: StudioError, language: Language) -> String {
         }
         StudioError::TransitionDuration(_) => range_text(Key::StudioNotInRange, min, max, language),
         // The settings offer no rate, folder or cut point the domain
-        // refuses, but for a cut point in the last fraction of a
-        // millisecond.
+        // refuses, but for a folder that holds fewer images than before.
         _ => Reason::of(&error).said_in(language),
     }
 }

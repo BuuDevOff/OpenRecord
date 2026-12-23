@@ -95,6 +95,19 @@ impl StingerSettings {
         u32::try_from(numerator.div_ceil(denominator)).ok()
     }
 
+    /// The latest cut point of this stinger, in whole milliseconds, when
+    /// `duration_ms` is its length as [`duration_ms`](Self::duration_ms)
+    /// says it: that one is rounded up, so it can be past the last frame.
+    #[must_use]
+    pub fn last_cut_ms(&self, duration_ms: u32) -> u32 {
+        let (num, den) = (
+            u128::from(self.frame_rate.num),
+            u128::from(self.frame_rate.den) * 1_000,
+        );
+        let frames = u128::from(duration_ms) * num / den;
+        u32::try_from(frames * den / num).unwrap_or(u32::MAX)
+    }
+
     /// The same stinger played at `frame_rate`, the cut point on the same
     /// frame: a stinger half as fast cuts twice as late. Refused as
     /// [`new`](Self::new) refuses a frame rate.
@@ -247,6 +260,26 @@ mod tests {
         let slow = settings(FrameRate { num: 1, den: 1 }, 0);
         assert_eq!(slow.transition(21), none);
         assert!(slow.transition(20).is_ok());
+    }
+
+    #[test]
+    fn the_last_cut_point_offered_is_the_last_one_taken() {
+        for rate in [
+            FrameRate::FILM,
+            FrameRate { num: 24, den: 1 },
+            FrameRate::FPS_30,
+            FrameRate::FPS_60,
+            FrameRate { num: 240, den: 1 },
+        ] {
+            for frames in 12..120 {
+                let stinger = settings(rate, 0);
+                let length = stinger.duration_ms(frames).unwrap();
+                let last = stinger.last_cut_ms(length);
+                let cutting = |ms| stinger.cutting_at(ms).transition(frames);
+                assert!(cutting(last).is_ok(), "{frames} at {rate:?}");
+                assert!(cutting(last + 1).is_err(), "{frames} at {rate:?}");
+            }
+        }
     }
 
     #[test]

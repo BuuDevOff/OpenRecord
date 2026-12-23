@@ -339,8 +339,29 @@ impl TransitionPanel {
     fn range(&self, number: Number) -> (u32, u32) {
         match number {
             Number::Duration => (Transition::MIN_MS, Transition::MAX_MS),
-            Number::CutPoint => (0, self.current().duration_ms()),
+            Number::CutPoint => (0, self.last_cut()),
         }
+    }
+
+    /// The latest cut point every stinger the chosen canvases play takes.
+    fn last_cut(&self) -> u32 {
+        let Some(stingers) = &self.stingers else {
+            return 0;
+        };
+        self.target
+            .canvases()
+            .filter(|canvas| self.plays_stinger(*canvas))
+            .filter_map(|canvas| {
+                let length = self.service.transition_for(canvas).duration_ms();
+                Some(stingers.settings(canvas)?.last_cut_ms(length))
+            })
+            .min()
+            .unwrap_or_default()
+    }
+
+    /// Whether the transition of `canvas` is a stinger, read or not.
+    fn plays_stinger(&self, canvas: StudioCanvas) -> bool {
+        self.service.transition_for(canvas).kind() == TransitionKind::Stinger
     }
 
     /// The settings are for `target` from now on.
