@@ -2329,6 +2329,37 @@ mod tests {
         }
     }
 
+    /// The kind is in the format since version 1, before any build played
+    /// it (ADR-0342).
+    #[test]
+    fn a_plugin_input_of_every_version_is_read_and_played() {
+        let plugin = openrecord_domain::plugin::PluginId::parse("org.example.tone").unwrap();
+        let mut document = default_document();
+        for kind in [
+            InputKind::of_plugin(&plugin),
+            // Kept as written, and silent.
+            InputKind::Plugin {
+                plugin: "synth".into(),
+                source: "out 1".into(),
+            },
+        ] {
+            let add = document.add_input_command("Plugin", kind);
+            add.apply(&mut document).unwrap();
+        }
+        let state = AudioRoutingState {
+            document,
+            presets: Vec::new(),
+            effect_presets: Vec::new(),
+        };
+        for version in 1..=VERSION {
+            let read = decode(&edit(&state, |v| v["version"] = version.into())).unwrap();
+            let kinds: Vec<_> = read.document.inputs.iter().map(|i| &i.kind).collect();
+            assert_eq!(kinds[1].played_plugin(), Some(plugin.clone()), "{version}");
+            assert_eq!(*kinds[2], state.document.inputs[2].kind);
+            assert!(!kinds[2].is_played());
+        }
+    }
+
     #[test]
     fn media_file_loops_round_trip_and_version_6_reads_every_file_looping() {
         // The rich state's file plays once, in the document and presets.

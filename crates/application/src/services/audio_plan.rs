@@ -58,8 +58,8 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_media_core::ChannelLayout;
 
 use crate::ports::audio::{
-    application_device, network_device, AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector,
-    StreamMode,
+    application_device, network_device, plugin_device, AudioEndpointId, AudioFlow, DeviceRef,
+    EndpointSelector, StreamMode,
 };
 use crate::ports::audio_engine::{
     audio_file_endpoint, AudioFileSource, ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey,
@@ -139,7 +139,10 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
             EndpointSelector::Device(network_device(source)),
             StreamMode::Capture,
         ),
-        _ => return None,
+        kind => (
+            EndpointSelector::Device(plugin_device(&kind.played_plugin()?)),
+            StreamMode::Capture,
+        ),
     };
     Some(SourcePlan {
         key: SourceKey(input.id.get()),
@@ -609,7 +612,7 @@ mod tests {
 
     /// The service stores a document before it sends its plan, so a
     /// chain the document accepts must never make the plan invalid: every
-    /// node of the document, reserved inputs, unconnected buses and
+    /// node of the document, silent inputs, unconnected buses and
     /// processors included, is a node of the plan's graph.
     #[test]
     fn a_chain_on_any_node_gives_a_valid_plan() {
@@ -646,13 +649,27 @@ mod tests {
     }
 
     #[test]
-    fn reserved_inputs_have_a_node_but_no_source() {
+    fn a_plugin_input_is_a_source_of_its_own() {
+        let plugin = openrecord_domain::plugin::PluginId::parse("org.example.tone").unwrap();
+        let mut document = default_document();
+        let add = document.add_input_command("Tone", InputKind::of_plugin(&plugin));
+        add.apply(&mut document).unwrap();
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources[1].mode, StreamMode::Capture);
+        assert_eq!(
+            plan.sources[1].endpoint,
+            EndpointSelector::Device(plugin_device(&plugin))
+        );
+    }
+
+    #[test]
+    fn silent_inputs_have_a_node_but_no_source() {
         let mut document = default_document();
         let add = document.add_input_command(
             "Synth",
             InputKind::Plugin {
                 plugin: "synth".into(),
-                source: "main".into(),
+                source: "a later sound".into(),
             },
         );
         add.apply(&mut document).unwrap();

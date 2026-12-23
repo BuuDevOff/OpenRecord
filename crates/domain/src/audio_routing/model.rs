@@ -114,11 +114,9 @@ pub struct DeviceRef {
 /// What an input captures.
 ///
 /// The device kinds and applications are captured by the engine, the
-/// network is received by it, and media files are played (ADR-0173,
-/// ADR-0323); a scene source is played
-/// by its scene (ADR-0274). The reserved kind (plugin) can be modelled
-/// and saved, so the editor can show it, but the engine keeps it silent
-/// until its capture exists.
+/// network and plugins are received by it, and media files are played
+/// (ADR-0173, ADR-0323, ADR-0342); a scene source is played by its scene
+/// (ADR-0274).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputKind {
@@ -150,11 +148,11 @@ pub enum InputKind {
     /// A live sound another computer or program serves on the network,
     /// while it does (ADR-0323).
     Network(NetworkSource),
-    /// Reserved: an audio source provided by a plugin.
+    /// The sound a plugin makes, while it runs (ADR-0342).
     Plugin {
         /// Plugin identifier.
         plugin: String,
-        /// Source identifier inside the plugin.
+        /// Which of its sounds: [`PLUGIN_SOUND`](super::PLUGIN_SOUND).
         source: String,
     },
 }
@@ -177,8 +175,9 @@ impl InputKind {
     }
 
     /// Whether the engine makes this kind heard today: the device kinds,
-    /// media files (ADR-0173), applications and the network (ADR-0323).
-    /// The other kinds are silent on their own.
+    /// media files (ADR-0173), applications and the network (ADR-0323),
+    /// and the sound of a plugin (ADR-0342). A scene source is silent on
+    /// its own.
     #[must_use]
     pub fn is_played(&self) -> bool {
         self.is_device()
@@ -186,6 +185,7 @@ impl InputKind {
                 self,
                 Self::MediaFile { .. } | Self::Application { .. } | Self::Network(_)
             )
+            || self.played_plugin().is_some()
     }
 }
 
@@ -201,8 +201,8 @@ pub struct Input {
     pub kind: InputKind,
     /// Linear gain trim of the device's signal (1.0 = unity), in
     /// `0..=MAX_GAIN`. It comes before everything else of the input: its
-    /// effects, its fader, its meter and its pre-fader sends. A reserved
-    /// kind keeps it without effect until its capture exists.
+    /// effects, its fader, its meter and its pre-fader sends. A
+    /// scene source keeps it without effect.
     pub trim: f32,
     /// Fader, mute and solo.
     pub strip: Strip,
@@ -212,8 +212,8 @@ pub struct Input {
     /// How much later than it was captured the input is mixed, in
     /// milliseconds, in `0..=MAX_SYNC_OFFSET_MS` (ADR-0155): it lines the
     /// input up with video that reaches the canvas late. Everything of
-    /// the input hears the delayed signal. A reserved kind keeps it
-    /// without effect until its capture exists.
+    /// the input hears the delayed signal. A scene source keeps
+    /// it without effect.
     pub sync_offset_ms: u32,
     /// Colour of its mixer strip and its box in the editor, if the user
     /// chose one (ADR-0182); `None` draws the neutral colour of an input.
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn devices_files_and_applications_are_played_the_other_kinds_are_not() {
+    fn every_kind_is_played_but_a_scene_source_and_an_unknown_plugin_sound() {
         let file = InputKind::MediaFile {
             path: "intro.wav".into(),
             looping: false,
@@ -752,11 +752,12 @@ mod tests {
             executable: "game.exe".into(),
         };
         assert!(game.is_played() && !game.is_device() && !game.is_capture());
-        let synth = InputKind::Plugin {
-            plugin: "synth".into(),
-            source: "main".into(),
+        let synth = |source: &str| InputKind::Plugin {
+            plugin: "org.example.synth".into(),
+            source: source.into(),
         };
-        assert!(!synth.is_played());
+        assert!(synth("main").is_played() && !synth("main").is_device());
+        assert!(!synth("second").is_played());
         assert!(!InputKind::SceneSource(SourceId::from_raw(1)).is_played());
     }
 

@@ -13,8 +13,9 @@
 //!   closes;
 //! - a lost stream (device removed, disabled, invalidated) waits and
 //!   retries with a backoff of 0.25, 0.5, 1, 2 then 5 s, and never more
-//!   than 1 s for an application or a network source (ADR-0323): no
-//!   notification says that one started to play;
+//!   than 1 s for an application, a network source or a plugin
+//!   (ADR-0323, ADR-0342): no notification says that one started to
+//!   play;
 //! - any endpoint that appears or becomes active retries the waiting
 //!   sources at once;
 //! - a format change of the endpoint in use reopens the stream;
@@ -25,8 +26,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use openrecord_application::ports::audio::{
-    is_application_endpoint, is_network_endpoint, AudioDeviceEvent, AudioEndpointId, AudioFlow,
-    DeviceRole, EndpointSelector, EndpointState, StreamEnd, StreamMode,
+    is_application_endpoint, is_network_endpoint, is_plugin_endpoint, AudioDeviceEvent,
+    AudioEndpointId, AudioFlow, DeviceRole, EndpointSelector, EndpointState, StreamEnd, StreamMode,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 
@@ -144,7 +145,9 @@ impl Source {
         let delay = backoff(attempt);
         match &self.selector {
             EndpointSelector::Device(device)
-                if is_application_endpoint(&device.id) || is_network_endpoint(&device.id) =>
+                if is_application_endpoint(&device.id)
+                    || is_network_endpoint(&device.id)
+                    || is_plugin_endpoint(&device.id) =>
             {
                 delay.min(APPLICATION_RETRY)
             }

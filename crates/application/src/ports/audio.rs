@@ -40,6 +40,7 @@ use crate::errors::ApplicationError;
 pub mod applications;
 pub mod endpoint_details;
 pub mod network;
+pub mod plugins;
 pub mod render;
 pub mod stream_request;
 
@@ -51,6 +52,7 @@ pub use endpoint_details::{
     BufferSize, BufferSizeError, BufferSizeRange, EndpointDetails, PhysicalDeviceId,
 };
 pub use network::{is_network_endpoint, network_device, network_source};
+pub use plugins::{is_plugin_endpoint, plugin_device, plugin_of_endpoint};
 pub use render::{
     AudioOutputSource, AudioRenderHandle, AudioRenderMetrics, PendingAudioRender, RenderBuffer,
     RenderFormat,
