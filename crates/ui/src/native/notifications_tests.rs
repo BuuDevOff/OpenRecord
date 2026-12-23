@@ -261,6 +261,42 @@ fn the_bell_says_its_name_and_shortcut_under_the_pointer() {
     assert!(cx.debug_bounds("notification-centre").is_some());
 }
 
+/// The pointer that opened the centre still rests on the bell, right
+/// above the panel's own buttons.
+#[test]
+fn the_tooltip_of_the_bell_does_not_cover_the_open_centre() {
+    let (mut cx, _) = open(None);
+    let bell = cx.debug_bounds("notifications").expect("the bell").center();
+    let away = gpui::point(px(640.0), px(600.0));
+    cx.simulate_mouse_move(bell, None, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(crate::tokens::motion::TOOLTIP_DELAY);
+    frame(&mut cx);
+    assert!(cx.debug_bounds("tooltip").is_some());
+    for round in 0..2 {
+        cx.simulate_click(bell, gpui::Modifiers::none());
+        frame(&mut cx);
+        assert!(cx.debug_bounds("notification-centre").is_some());
+        // The second time the pointer had not rested on it before.
+        cx.executor()
+            .advance_clock(crate::tokens::motion::TOOLTIP_DELAY);
+        frame(&mut cx);
+        assert!(cx.debug_bounds("tooltip").is_none(), "round {round}");
+        cx.simulate_click(bell, gpui::Modifiers::none());
+        frame(&mut cx);
+        assert!(cx.debug_bounds("notification-centre").is_none());
+        // It comes back with the next visit of the pointer.
+        cx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+        frame(&mut cx);
+        cx.simulate_mouse_move(bell, None, gpui::Modifiers::none());
+        frame(&mut cx);
+    }
+    cx.executor()
+        .advance_clock(crate::tokens::motion::TOOLTIP_DELAY);
+    frame(&mut cx);
+    assert!(cx.debug_bounds("tooltip").is_some(), "the centre is closed");
+}
+
 #[test]
 fn a_toast_leaves_on_its_own_after_its_time() {
     let (mut cx, notifications) = open(None);

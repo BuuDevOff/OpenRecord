@@ -735,10 +735,12 @@ pub(crate) fn centre_button(
     .on_click(move |_, window, cx| {
         entity.update(cx, |notifications, cx| notifications.toggle(window, cx));
     });
-    div()
-        .relative()
-        .flex_none()
-        .child(tooltip(
+    // The open centre starts where the tooltip would be, with its own
+    // buttons, and says its name itself.
+    let button = if open {
+        button
+    } else {
+        tooltip(
             button,
             "notifications-tooltip",
             hint,
@@ -746,7 +748,12 @@ pub(crate) fn centre_button(
             palette,
             window,
             cx,
-        ))
+        )
+    };
+    div()
+        .relative()
+        .flex_none()
+        .child(button)
         .when(unseen > 0, |this| {
             this.child(
                 div()
