@@ -321,6 +321,62 @@ fn a_source_smaller_than_its_crop_stays_open() {
     assert_eq!(text.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// The new pictures the pacer presents in the first second of a 60 fps
+/// canvas showing a 30 fps camera, on a clock the test moves: a frame
+/// takes `filtered` when the camera has a new picture, 2 ms otherwise.
+fn pictures_a_second_with_a_camera_filtered_in(filtered: Duration) -> u64 {
+    use crate::services::canvas_loop::{CanvasPacer, PacingConfig, PacingMode};
+
+    let interval = frame_interval(FrameRate::FPS_60);
+    let camera = frame_interval(FrameRate::FPS_30);
+    let mut pacer = CanvasPacer::new(PacingConfig {
+        rate: FrameRate::FPS_60,
+        repeat_after: Some(interval),
+        mode: PacingMode::OnArrival,
+    });
+    let mut paced = Vec::new();
+    let start = Instant::now();
+    let (mut slot, mut now, mut seen) = (start, start, None);
+    while now < start + Duration::from_secs(1) {
+        let at = now - start;
+        let mut frame = display_frame(0);
+        frame.frame = frame
+            .frame
+            .with_pts(Timestamp::from_nanos(i64::try_from(at.as_nanos()).unwrap()));
+        pacer.on_frame(frame, &mut paced);
+        let picture = at.as_nanos() / camera.as_nanos();
+        now += if seen.replace(picture) == Some(picture) {
+            Duration::from_millis(2)
+        } else {
+            filtered
+        };
+        slot = next_slot(slot, now, interval);
+        now = now.max(slot);
+    }
+    pacer.stats().frames_presented
+}
+
+#[test]
+fn a_camera_filtered_in_a_little_over_a_slot_costs_no_slot() {
+    // A chroma key of a 1080p picture (docs/benchmarks/filters.md).
+    let pictures = pictures_a_second_with_a_camera_filtered_in(Duration::from_micros(17_460));
+    assert!((59..=61).contains(&pictures), "{pictures} in a second");
+}
+
+#[test]
+fn slots_missed_whole_are_skipped_and_the_grid_is_kept() {
+    let slot = Instant::now();
+    let ms = Duration::from_millis;
+    let after = |took| next_slot(slot, slot + ms(took), ms(10)) - slot;
+    // On time, then late by less than a slot: the next slot.
+    assert_eq!(after(4), ms(10));
+    assert_eq!(after(10), ms(10));
+    assert_eq!(after(19), ms(10));
+    // Late by more: the last slot begun, none of those before it.
+    assert_eq!(after(20), ms(20));
+    assert_eq!(after(57), ms(50));
+}
+
 #[test]
 fn a_full_queue_drops_frames_and_says_so_on_the_next() {
     let f = fixture();

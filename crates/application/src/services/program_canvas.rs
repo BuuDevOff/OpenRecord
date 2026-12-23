@@ -727,12 +727,7 @@ impl Runner {
                     dropped_since_last = dropped_since_last.saturating_add(1);
                 }
             }
-            // The next slot; slots missed are skipped, not caught up.
-            let now = Instant::now();
-            slot += interval;
-            if slot <= now {
-                slot = now + interval;
-            }
+            slot = next_slot(slot, Instant::now(), interval);
             crossbeam_channel::select! {
                 recv(stop) -> _ => break,
                 default(slot.saturating_duration_since(Instant::now())) => {}
@@ -925,6 +920,21 @@ fn heard_only(collection: &SceneCollection, source: SourceId) -> bool {
     collection
         .source(source)
         .is_some_and(|found| matches!(found.kind, SourceKind::AudioFile(_)))
+}
+
+/// The slot to compose after the one at `slot`, its frame done at `now`.
+/// One already due is composed at once, so a frame that takes a little
+/// over `interval` costs no slot when the next ones take less; the slots
+/// missed whole are skipped, not caught up.
+fn next_slot(slot: Instant, now: Instant, interval: Duration) -> Instant {
+    let next = slot + interval;
+    let late = now.saturating_duration_since(next);
+    if late < interval {
+        return next;
+    }
+    // The last slot begun, still on the grid.
+    let into_slot = late.as_nanos() % interval.as_nanos().max(1);
+    now - Duration::from_nanos(u64::try_from(into_slot).unwrap_or(0))
 }
 
 /// Time from `captured` to `now` on the media clock; `None` when either
