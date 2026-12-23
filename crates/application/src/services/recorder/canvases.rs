@@ -29,6 +29,17 @@ pub(super) struct Several {
     pub(super) left_out: Option<String>,
 }
 
+/// Why the canvas `name` is left out of a recording, for `reason`, which
+/// may say so of that canvas already.
+pub(super) fn left_out(name: &str, reason: &str) -> String {
+    let start = format!("The {name} canvas is not recorded: ");
+    if reason.starts_with(&start) {
+        reason.to_owned()
+    } else {
+        start + reason
+    }
+}
+
 impl Several {
     /// Pause or resume each file; on a failure, the files already
     /// changed are changed back, so that every file keeps one timeline.
@@ -62,11 +73,11 @@ impl LaunchedRecording for Several {
         self.runs[0].1.recorded()
     }
 
+    /// That a canvas has no file matters more than what another's says.
     fn note(&self) -> Option<String> {
-        self.runs
-            .iter()
-            .find_map(|(_, run)| run.note())
-            .or_else(|| self.left_out.clone())
+        self.left_out
+            .clone()
+            .or_else(|| self.runs.iter().find_map(|(_, run)| run.note()))
     }
 
     fn is_paused(&self) -> bool {

@@ -380,7 +380,7 @@ impl RecorderService {
                 Err(error) => {
                     warn!(%error, canvas = at, "a canvas chosen could not be recorded");
                     let name = choice.canvas.as_ref().map_or("", |canvas| &canvas.name);
-                    left_out.get_or_insert(format!("The {name} canvas is not recorded: {error}"));
+                    left_out.get_or_insert(canvases::left_out(name, &error.to_string()));
                 }
             }
         }

@@ -396,6 +396,41 @@ fn a_launcher_of_its_own_picture_records_the_pc_canvas_and_says_what_it_left_out
     assert_eq!(file.bytes, 1000);
 }
 
+/// A recording that always has something to say.
+struct Noted;
+
+impl LaunchedRecording for Noted {
+    fn recorded(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn note(&self) -> Option<String> {
+        Some("1 source of the scene is not drawn.".to_owned())
+    }
+
+    fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+        Err("never stopped here".to_owned())
+    }
+}
+
+#[test]
+fn a_canvas_without_its_file_is_told_before_what_the_other_says_and_once() {
+    let said = "The Mobile canvas is not recorded: the chosen canvas no longer exists.";
+    // The launcher of a canvas may name it already.
+    assert_eq!(left_out("Mobile", said), said);
+    let reason = "the chosen canvas no longer exists.";
+    assert_eq!(left_out("Mobile", reason), said);
+    let several = |left_out| Several {
+        runs: vec![(named("PC.mp4"), Box::new(Noted) as _)],
+        left_out,
+    };
+    assert_eq!(several(Some(said.to_owned())).note().as_deref(), Some(said));
+    assert_eq!(
+        several(None).note().as_deref(),
+        Some("1 source of the scene is not drawn.")
+    );
+}
+
 #[test]
 fn a_choice_the_launcher_cannot_record_starts_nothing() {
     let (launcher, log) = Launcher::new(false);
