@@ -4222,6 +4222,9 @@ keys! {
     DelayPlanBelowMinimum = "settings.delay.plan.below_minimum",
     /// A public channel raised to the minimum; `{name}`, `{minimum}`.
     DelayPlanRaised = "settings.delay.plan.raised",
+    /// A channel a delay takes off its canvas; `{name}`, `{program}`,
+    /// `{canvas}`.
+    DelayPlanOtherCanvas = "settings.delay.plan.other_canvas",
     /// No channel to list.
     DelayPlanNoChannels = "settings.delay.plan.no_channels",
     /// The plan could not be read; `{reason}` is the port's.

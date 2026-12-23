@@ -30,6 +30,7 @@ mod draft;
 mod effects;
 mod folder;
 mod kept_live;
+mod moved;
 mod preset_keys;
 mod presets;
 mod slider;

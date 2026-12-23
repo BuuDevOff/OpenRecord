@@ -35,6 +35,7 @@ use openrecord_domain::stream::Destination;
 use super::super::page::{error_note, note};
 use super::super::SettingsView;
 use super::draft::error_key;
+use super::moved::{moved, Moved};
 use crate::components::{
     button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
     OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
@@ -65,6 +66,10 @@ pub(super) struct Listed {
     pub(super) name: String,
     /// Whether it is public, by its platform.
     pub(super) exposure: Exposure,
+    /// Whether it is on, so that Go Live streams it.
+    pub(super) on: bool,
+    /// The canvas a delay takes it off, if one does.
+    pub(super) moved: Option<Moved>,
 }
 
 impl Listed {
@@ -73,6 +78,8 @@ impl Listed {
             id: destination.id,
             name: destination.channel.clone(),
             exposure: Exposure::of_platform(&destination.platform),
+            on: destination.enabled,
+            moved: None,
         }
     }
 }
@@ -231,6 +238,31 @@ pub(super) fn plan_lines(
         .collect()
 }
 
+/// The line of each channel that streams another canvas than its own as
+/// long as `plan`, with `target` as the one delay, delays a channel that
+/// is on: Go Live then streams the program to all of them.
+pub(super) fn moved_lines(
+    plan: &DelayPlanPreferences,
+    target: StreamDelay,
+    channels: &[Listed],
+    language: Language,
+) -> Vec<String> {
+    let resolved = resolved(plan, target, channels);
+    let delayed = |channel: &Listed| {
+        channel.on
+            && resolved
+                .of(channel.id)
+                .is_some_and(|played| !played.target.is_off())
+    };
+    if !channels.iter().any(delayed) {
+        return Vec::new();
+    }
+    channels
+        .iter()
+        .filter_map(|channel| Some(channel.moved.as_ref()?.line(&channel.name, language)))
+        .collect()
+}
+
 /// What every channel of `channels` would play under `plan`, with
 /// `target` as the one delay.
 fn resolved(plan: &DelayPlanPreferences, target: StreamDelay, channels: &[Listed]) -> ResolvedPlan {
@@ -351,6 +383,11 @@ impl SettingsView {
                     note(line, palette).into_any_element()
                 }
             }))
+            .children(
+                moved_lines(&plan, target, &channels, language)
+                    .into_iter()
+                    .map(|line| note(line, palette)),
+            )
             .children(problem)
     }
 
@@ -660,15 +697,21 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async move {
                     let plan = preferences.delay_plan().map(Option::unwrap_or_default);
-                    let channels = destinations.list();
+                    let channels = destinations.list().map(|channels| {
+                        let mut moved = moved(&channels, &*destinations, &*preferences);
+                        let listed = channels.iter().map(|channel| Listed {
+                            moved: moved.remove(&channel.id),
+                            ..Listed::of(channel)
+                        });
+                        listed.collect::<Vec<_>>()
+                    });
                     plan.and_then(|plan| channels.map(|channels| (plan, channels)))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.delay.plan.busy = false;
                 match read {
-                    Ok((plan, channels)) => {
-                        let listed: Vec<Listed> = channels.iter().map(Listed::of).collect();
+                    Ok((plan, listed)) => {
                         let kept = pruned(&plan, &listed);
                         view.delay.plan.shown = Some((plan.clone(), listed));
                         view.make_plan_fields(cx);

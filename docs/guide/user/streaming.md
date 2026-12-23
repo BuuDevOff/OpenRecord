@@ -104,6 +104,12 @@ Limits in this build:
 - Each destination is streamed from the canvas its profile takes
   (**Canvas**), each canvas composed on its own pipeline and following its
   own Program. Not checked on NVENC hardware for this guide.
+- Left automatic, a destination takes the PC canvas, and Instagram, which
+  documents portrait video, the Mobile one. For TikTok or YouTube Shorts,
+  choose **Mobile** under **Canvas**.
+- With an Instant Delay set, every destination streams the first canvas
+  turned on, the PC one by default, whatever its **Canvas**: Settings >
+  Instant Delay, **Channels**, names each channel this changes.
 
 ## The chat
 

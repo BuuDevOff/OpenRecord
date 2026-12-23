@@ -16,7 +16,7 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::delay::{DelayError, StreamDelay};
 use openrecord_domain::stream::{Destination, Protocol};
 
-use super::{large_drop, plan_lines, Listed, Which, ALLOW, COVER};
+use super::{large_drop, moved_lines, plan_lines, Listed, Which, ALLOW, COVER};
 use crate::locale::{Language, Locale};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -35,11 +35,15 @@ fn listed() -> Vec<Listed> {
             id: DestinationId::from_raw(PUBLIC),
             name: "nova_plays".into(),
             exposure: Exposure::Public,
+            on: true,
+            moved: None,
         },
         Listed {
             id: DestinationId::from_raw(CUSTOM),
             name: "friends".into(),
             exposure: Exposure::Exempt,
+            on: true,
+            moved: None,
         },
     ]
 }
@@ -112,6 +116,37 @@ fn a_large_drop_is_found_and_named_and_a_rise_is_not() {
         large_drop(&after, &before, StreamDelay::OFF, &listed()),
         None
     );
+}
+
+/// A delay holds back the program, which every channel then streams: the
+/// page says which channel loses its canvas, once a delay is set.
+#[test]
+fn a_channel_that_loses_its_canvas_to_a_delay_is_told() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let destinations = Arc::new(InMemoryDestinationRepository::default());
+    destinations.upsert(channel(1, "instagram", "tall")).unwrap();
+    let (mut cx, view) = open_over(&preferences, &destinations);
+    let told = |view: &Entity<SettingsView>, cx: &VisualTestContext, target, language| {
+        let shown = view.read_with(cx, |view, _| view.delay.plan.shown.clone());
+        let (plan, channels) = shown.expect("the channels are read");
+        moved_lines(&plan, target, &channels, language)
+    };
+    assert_eq!(
+        told(&view, &cx, StreamDelay::OFF, Language::English),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        told(&view, &cx, delay(30), Language::English),
+        ["With a delay, tall streams the PC canvas instead of Mobile. To keep Mobile, set every delay to 0."]
+    );
+    assert_eq!(
+        told(&view, &cx, delay(30), Language::French),
+        ["Avec un délai, tall diffuse le canevas PC au lieu de Mobile. Pour garder Mobile, mettez tous les délais à 0."]
+    );
+    // The minimum of Competitive Protection is a delay too.
+    submit(&view, &mut cx, Which::Minimum, "120");
+    let lines = told(&view, &cx, StreamDelay::OFF, Language::English);
+    assert_eq!(lines.len(), 1, "{lines:?}");
 }
 
 #[test]

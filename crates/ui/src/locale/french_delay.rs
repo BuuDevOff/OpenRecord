@@ -317,6 +317,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{name} diffuse à {minimum}\u{a0}s\u{a0}: la protection compétitive l’a relevée au minimum.",
     ),
     (
+        Key::DelayPlanOtherCanvas,
+        "Avec un délai, {name} diffuse le canevas {program} au lieu de {canvas}. Pour garder {canvas}, mettez tous les délais à 0.",
+    ),
+    (
         Key::DelayPlanNoChannels,
         "Aucune chaîne pour l’instant. Ajoutez-en une dans Paramètres, Destinations, pour lui donner son propre délai.",
     ),

@@ -303,6 +303,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "{name} plays {minimum} s: Competitive Protection raised it to the minimum.",
     ),
     (
+        Key::DelayPlanOtherCanvas,
+        "With a delay, {name} streams the {program} canvas instead of {canvas}. To keep {canvas}, set every delay to 0.",
+    ),
+    (
         Key::DelayPlanNoChannels,
         "No channel yet. Add one in Settings, Destinations, to give it its own delay.",
     ),
