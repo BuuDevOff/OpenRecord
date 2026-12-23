@@ -95,6 +95,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayQuickChannelsSuspended,
-        "Channels suspended rather than sent anything early: {count}.",
+        "Channels suspended rather than sent anything early: {count}. End Live, then go live \
+         again to bring them back.",
     ),
 ];

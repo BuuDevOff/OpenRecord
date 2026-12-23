@@ -823,12 +823,14 @@ fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words
         [
             "Channels that stream live, without a delay: 1.",
             "Public channels below the Competitive Protection minimum: 2.",
-            "Channels suspended rather than sent anything early: 1.",
+            "Channels suspended rather than sent anything early: 1. End Live, then go live again to \
+             bring them back.",
         ]
     );
     assert_eq!(
         destination_notes(&destinations, 0, Language::French)[1],
-        "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: 1."
+        "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: 1. Arrêtez le direct, puis \
+         relancez-le pour les rétablir."
     );
 }
 

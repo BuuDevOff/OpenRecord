@@ -101,6 +101,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayQuickChannelsSuspended,
-        "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: {count}.",
+        "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: {count}. Arrêtez le \
+         direct, puis relancez-le pour les rétablir.",
     ),
 ];
