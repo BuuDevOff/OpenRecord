@@ -99,9 +99,13 @@ Scenes:
 
 - [ ] Studio mode (Ctrl+Shift+S): Transition with a fade, a wipe and a
   stinger folder, on both canvases, while recording. The file shows them.
+- [ ] A stinger whose folder is gone: choose one, close Open Record, rename
+  its folder, start again. The studio row says that a cut is drawn, and
+  why. Give the name back, choose Fade, then Stinger: it plays again.
 - [ ] One of each source you use: video file and playlist with their
   sound, text, slideshow, a web page, a network video, the chat widget,
-  the alert widget with **Test alerts**.
+  the alert widget with **Test alerts**. Speech in an MP4 stays with the
+  lips, in the preview and in the file.
 - [ ] A game in full screen, through a window source's **Full-screen
   game**. It shows, goes when you leave the game and comes back. Say which
   game, and whether its anti-cheat refused.
