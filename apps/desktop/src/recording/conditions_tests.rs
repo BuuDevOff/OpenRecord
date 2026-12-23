@@ -367,11 +367,11 @@ fn the_exit_finishes_the_files_while_the_followers_still_wait() {
         .recv_timeout(Duration::from_secs(30))
         .expect("the watch tells the engine");
     // The follower of the replay settings, waiting on a file.
-    let (written, writing) = mpsc::channel::<()>();
+    let (saved, saving) = mpsc::channel::<()>();
     let settings = crate::recording::ReplaySettingsWatch {
         stop: None,
         thread: Some(std::thread::spawn(move || {
-            let _ = writing.recv();
+            let _ = saving.recv();
         })),
     };
 
@@ -391,7 +391,7 @@ fn the_exit_finishes_the_files_while_the_followers_still_wait() {
     });
     // Neither follower answers until the files are finished.
     let done = files.recv_timeout(Duration::from_secs(30));
-    drop((release, written));
+    drop((release, saved));
     exit.join().unwrap();
     assert_eq!(
         done,
