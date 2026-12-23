@@ -1,10 +1,10 @@
 //! Go Live and the platforms' rules on streaming elsewhere at the same
-//! time, and the titles set at a start (ADR-0190, ADR-0341), over fake
-//! ports,
-//! in-memory stores and a fake transport: nothing here opens a socket.
+//! time, and the titles set once a stream runs (ADR-0190, ADR-0341,
+//! ADR-0348), over fake ports, in-memory stores and a fake transport: nothing here opens a socket.
 
 use std::sync::{Arc, Mutex};
 
+use crossbeam_channel::Receiver;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::Protocol;
@@ -17,18 +17,20 @@ use crate::ports::destinations::{CredentialStore, Secret};
 use crate::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore};
 use crate::ports::live::GoLive;
 use crate::ports::muxing::MuxingPort;
-use crate::services::destinations::{DestinationDraft, StreamKeyChange};
+use crate::services::destinations::{DestinationDraft, StreamKeyChange, UnsetTitle};
 use crate::services::program_output::fakes::{
-    streaming, FakeLauncher, KeepingMuxing, LaneTransport,
+    streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
 };
-use crate::services::program_output::ProgramLauncher;
+use crate::services::program_output::{ProgramLauncher, ProgramPipeline, ProgramRate};
 
 /// Records each call with the number of pipeline launches made before
-/// it, and answers with `answer`.
+/// it, and answers with `answer`, once `holds` lets it when it is held.
 struct FakeProvider {
     launcher: Arc<FakeLauncher>,
     calls: Mutex<Vec<(DestinationId, usize)>>,
     answer: Result<(), MetadataError>,
+    /// Each call waits for a word from here, when set.
+    holds: Option<Receiver<()>>,
 }
 
 impl ProviderMetadata for FakeProvider {
@@ -40,8 +42,49 @@ impl ProviderMetadata for FakeProvider {
     ) -> Result<(), MetadataError> {
         let launches = self.launcher.launches().len();
         self.calls.lock().unwrap().push((destination, launches));
+        if let Some(holds) = &self.holds {
+            holds
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the test lets the platform answer");
+        }
         self.answer
     }
+}
+
+/// A platform of `rig` that answers `answer`, held by `holds` if any.
+fn provider(
+    rig: &Rig,
+    answer: Result<(), MetadataError>,
+    holds: Option<Receiver<()>>,
+) -> Arc<FakeProvider> {
+    Arc::new(FakeProvider {
+        launcher: Arc::clone(&rig.launcher),
+        calls: Mutex::default(),
+        answer,
+        holds,
+    })
+}
+
+/// A publisher of the titles of `rig` through `provider`, and the
+/// channels it tells the user of.
+fn publisher(
+    rig: &Rig,
+    provider: &Arc<FakeProvider>,
+) -> (Arc<MetadataPublisher>, Arc<Mutex<Vec<UnsetTitle>>>) {
+    let told: Arc<Mutex<Vec<UnsetTitle>>> = Arc::default();
+    let hook = Arc::clone(&told);
+    let publisher = MetadataPublisher::new(
+        Arc::clone(&rig.destinations),
+        Arc::clone(provider) as Arc<dyn ProviderMetadata>,
+    )
+    .when_failed(Arc::new(move |unset| hook.lock().unwrap().push(unset)));
+    (Arc::new(publisher), told)
+}
+
+fn title(rig: &Rig, destination: DestinationId, title: &str) {
+    rig.destinations
+        .set_metadata(destination, &StreamMetadata::new(title, "").unwrap())
+        .unwrap();
 }
 
 struct Rig {
@@ -126,40 +169,145 @@ fn no_rule_of_a_platform_stops_a_start_through_the_relay() {
 }
 
 #[test]
-fn titles_are_set_before_the_pipeline_opens_and_a_failure_does_not_stop_the_stream() {
+fn titles_are_set_once_the_stream_runs_and_a_failure_does_not_stop_it() {
     for answer in [Ok(()), Err(MetadataError::SignInExpired)] {
         let rig = rig();
         let twitch = add(&rig, "twitch", None);
         let custom = add(&rig, "custom", Some("rtmp://127.0.0.1/own"));
-        rig.destinations
-            .set_metadata(twitch, &StreamMetadata::new("Night run", "509658").unwrap())
-            .unwrap();
-        rig.destinations
-            .set_metadata(custom, &StreamMetadata::new("No API", "").unwrap())
-            .unwrap();
-        let provider = Arc::new(FakeProvider {
-            launcher: Arc::clone(&rig.launcher),
-            calls: Mutex::default(),
-            answer,
-        });
-        let publisher = Arc::new(MetadataPublisher::new(
-            Arc::clone(&rig.destinations),
-            Arc::clone(&provider) as Arc<dyn ProviderMetadata>,
-        ));
+        title(&rig, twitch, "Night run");
+        title(&rig, custom, "No API");
+        let provider = provider(&rig, answer, None);
+        let (publisher, told) = publisher(&rig, &provider);
         let live = rig.live.with_metadata(publisher);
         assert_eq!(live.metadata_outcomes(), Vec::new());
 
         assert_eq!(live.start(), Ok(2));
+        wait_until("both titles", || live.metadata_outcomes().len() == 2);
 
-        // Twitch reached the port before the pipeline launched; the custom
-        // server has no API and was not sent.
-        assert_eq!(*provider.calls.lock().unwrap(), vec![(twitch, 0)]);
+        // Twitch was asked after the pipeline launched; the custom server
+        // has no API and was not sent.
+        assert_eq!(*provider.calls.lock().unwrap(), vec![(twitch, 1)]);
         assert_eq!(
             live.metadata_outcomes(),
             vec![(twitch, answer), (custom, Err(MetadataError::NoApi))]
         );
+        // The channel is named; one without an API is not told.
+        let unset = answer.err().map(|error| UnsetTitle {
+            channel: "test_channel".into(),
+            platform: PlatformId::new("twitch"),
+            error,
+        });
+        assert_eq!(*told.lock().unwrap(), Vec::from_iter(unset));
+        assert!(matches!(live.status(), LiveStatus::Live { .. }));
         live.stop().unwrap();
     }
+}
+
+/// The platform does not answer until the test lets it: the stream is
+/// live before.
+#[test]
+fn a_slow_platform_does_not_hold_the_stream() {
+    let rig = rig();
+    let twitch = add(&rig, "twitch", None);
+    title(&rig, twitch, "Night run");
+    let (answer, holds) = crossbeam_channel::unbounded();
+    let provider = provider(&rig, Ok(()), Some(holds));
+    let (publisher, _) = publisher(&rig, &provider);
+    let live = rig.live.with_metadata(publisher);
+
+    assert_eq!(live.start(), Ok(1));
+    assert_eq!(live.status(), LiveStatus::Live { destinations: 1 });
+    wait_until("the request", || !provider.calls.lock().unwrap().is_empty());
+    assert_eq!(live.metadata_outcomes(), Vec::new(), "no answer yet");
+
+    answer.send(()).unwrap();
+    wait_until("the answer", || !live.metadata_outcomes().is_empty());
+    assert_eq!(live.metadata_outcomes(), vec![(twitch, Ok(()))]);
+    live.stop().unwrap();
+}
+
+/// A program whose encoder does not open.
+struct NoEncoder;
+
+impl ProgramLauncher for NoEncoder {
+    fn setup(&self) -> Result<String, String> {
+        Ok("Test pattern.".into())
+    }
+
+    fn launch(&self, _: ProgramRate) -> Result<ProgramPipeline, String> {
+        Err("The encoder did not open.".into())
+    }
+}
+
+#[test]
+fn a_start_that_fails_sets_no_title() {
+    let rig = rig();
+    let twitch = add(&rig, "twitch", None);
+    title(&rig, twitch, "Night run");
+    let provider = provider(&rig, Err(MetadataError::Refused), None);
+    let (publisher, told) = publisher(&rig, &provider);
+    let failing = LiveService::new(
+        Arc::new(ProgramOutputs::new(
+            Arc::new(NoEncoder),
+            Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>,
+        )),
+        Arc::new(streaming(Arc::new(LaneTransport::default()))),
+        Arc::clone(&rig.destinations),
+    )
+    .with_metadata(Arc::clone(&publisher));
+    assert_eq!(
+        failing.start(),
+        Err(LiveError::Failed("The encoder did not open.".into()))
+    );
+
+    // The next stream's title goes through the same publisher: once it is
+    // answered, the failed start would have sent its own.
+    let live = rig.live.with_metadata(publisher);
+    assert_eq!(live.start(), Ok(1));
+    wait_until("the title", || !live.metadata_outcomes().is_empty());
+    assert_eq!(*provider.calls.lock().unwrap(), vec![(twitch, 1)]);
+    wait_until("the notice", || told.lock().unwrap().len() == 1);
+    assert_eq!(failing.metadata_outcomes(), Vec::new());
+    live.stop().unwrap();
+}
+
+/// The first platform answers after the stream was stopped: the next
+/// channel's title is not sent, and nothing says that the stream goes on.
+/// The titles of the stream started meanwhile come after.
+#[test]
+fn a_stream_that_was_stopped_sends_no_further_title() {
+    let rig = rig();
+    let twitch = add(&rig, "twitch", None);
+    let other = add(&rig, "twitch", None);
+    title(&rig, twitch, "First");
+    title(&rig, other, "First");
+    let (answer, holds) = crossbeam_channel::unbounded();
+    let provider = provider(&rig, Err(MetadataError::Unreachable), Some(holds));
+    let (publisher, told) = publisher(&rig, &provider);
+    let live = rig.live.with_metadata(publisher);
+    let asked = || provider.calls.lock().unwrap().len();
+
+    assert_eq!(live.start(), Ok(2));
+    wait_until("the first request", || asked() == 1);
+    live.stop().unwrap();
+    assert_eq!(live.start(), Ok(2));
+    assert_eq!(asked(), 1, "the second stream waits for its turn");
+    for _ in 0..3 {
+        answer.send(()).unwrap();
+    }
+    wait_until("the second stream's titles", || {
+        live.metadata_outcomes().len() == 2
+    });
+    let asked: Vec<_> = provider
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(channel, _)| *channel)
+        .collect();
+    assert_eq!(asked, [twitch, twitch, other]);
+    wait_until("the notices", || told.lock().unwrap().len() == 2);
+    live.stop().unwrap();
 }
 
 #[test]
@@ -167,19 +315,12 @@ fn a_start_forgets_the_last_outcomes() {
     let rig = rig();
     let twitch = add(&rig, "twitch", None);
     let destinations = Arc::clone(&rig.destinations);
-    destinations
-        .set_metadata(twitch, &StreamMetadata::new("Night run", "").unwrap())
-        .unwrap();
-    let provider = Arc::new(FakeProvider {
-        launcher: Arc::clone(&rig.launcher),
-        calls: Mutex::default(),
-        answer: Ok(()),
-    });
-    let live = rig.live.with_metadata(Arc::new(MetadataPublisher::new(
-        Arc::clone(&destinations),
-        Arc::clone(&provider) as Arc<dyn ProviderMetadata>,
-    )));
+    title(&rig, twitch, "Night run");
+    let provider = provider(&rig, Ok(()), None);
+    let (publisher, _) = publisher(&rig, &provider);
+    let live = rig.live.with_metadata(publisher);
     assert_eq!(live.start(), Ok(1));
+    wait_until("the title", || !live.metadata_outcomes().is_empty());
     assert_eq!(live.metadata_outcomes(), vec![(twitch, Ok(()))]);
     live.stop().unwrap();
 
@@ -187,7 +328,7 @@ fn a_start_forgets_the_last_outcomes() {
         .set_metadata(twitch, &StreamMetadata::default())
         .unwrap();
     assert_eq!(live.start(), Ok(1));
-    assert_eq!(provider.calls.lock().unwrap().len(), 1, "no second call");
     assert_eq!(live.metadata_outcomes(), Vec::new());
+    assert_eq!(provider.calls.lock().unwrap().len(), 1, "no second call");
     live.stop().unwrap();
 }

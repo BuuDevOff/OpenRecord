@@ -12,7 +12,7 @@ use openrecord_application::ports::destinations::{CredentialKey, CredentialKind}
 use openrecord_application::ports::oauth::{
     OAuthError, OAuthProviderConfig, OAuthTransport, RedirectConfig, TokenGrant, TokenHint,
 };
-use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_application::services::destinations::{DestinationDraft, MetadataOutcome};
 use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::Protocol;
 use openrecord_updates::oauth::{LoopbackRedirectListener, RingOAuthEntropy};
@@ -83,7 +83,7 @@ impl HttpExchange for Twitch {
 }
 
 /// The app's services with a sign-in for Twitch.
-fn services() -> UiServices {
+pub(crate) fn services() -> UiServices {
     let provider = OAuthProviderConfig {
         authorization_endpoint: "https://id.example.test/authorize".into(),
         token_endpoint: "https://id.example.test/token".into(),
@@ -134,6 +134,15 @@ fn channel(services: &UiServices, linked: bool) -> DestinationId {
     id
 }
 
+/// What `titles` come to over a stream that runs.
+fn published(titles: &MetadataPublisher) -> Vec<MetadataOutcome> {
+    let mut outcomes = Vec::new();
+    titles
+        .publish_enabled(&|| true, |outcome| outcomes.push(outcome))
+        .unwrap();
+    outcomes
+}
+
 #[test]
 fn a_linked_channels_title_is_sent_with_its_account() {
     let mut services = services();
@@ -150,7 +159,7 @@ fn a_linked_channels_title_is_sent_with_its_account() {
     )
     .expect("a sign-in is wired");
     assert!(twitch.seen.lock().unwrap().is_empty(), "nothing at startup");
-    assert_eq!(titles.publish_enabled().unwrap(), [(id, Ok(()))]);
+    assert_eq!(published(&titles), [(id, Ok(()))]);
     assert_eq!(
         *twitch.seen.lock().unwrap(),
         [
@@ -188,14 +197,21 @@ fn a_title_that_was_not_set_is_told_and_no_account_means_no_request() {
             ApiBases::all_at("https://api.example.test"),
         )
         .unwrap();
-        assert_eq!(titles.publish_enabled().unwrap(), [(id, Err(error))]);
+        assert_eq!(published(&titles), [(id, Err(error))]);
         assert_eq!(twitch.seen.lock().unwrap().len(), requests);
         let waiting = format!("{inbox:?}");
-        assert!(waiting.contains("Event(TitleNotSet(Account))"), "{waiting}");
+        assert!(waiting.contains("problem: Account"), "{waiting}");
+        // Which channel it is about, as the user named it.
+        assert!(waiting.contains(r#"channel: "sample""#), "{waiting}");
     }
 }
 
 #[test]
 fn services_without_a_sign_in_publish_nothing() {
-    assert!(publisher(&UiServices::in_memory()).is_none());
+    let unasked = Arc::new(Twitch {
+        status: 204,
+        seen: Mutex::default(),
+    });
+    let services = UiServices::in_memory();
+    assert!(publisher_over(&services, unasked, ApiBases::official()).is_none());
 }

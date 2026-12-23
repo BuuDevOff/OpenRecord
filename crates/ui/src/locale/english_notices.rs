@@ -89,6 +89,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeDelayClipFailedBody,
         "It could not be written. Check the recordings folder and the free disk space.",
     ),
+    // The window names the channel (ADR-0348).
+    (
+        Key::NotifyTitleNotSet,
+        "Title not set: {channel} ({platform})",
+    ),
+    (Key::NotifyTitleNotSetOn, "Title not set on {platform}"),
     // The General page.
     (Key::GeneralNotifications, "Notifications"),
     (Key::GeneralSystemNotices, "Show system notifications"),

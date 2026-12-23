@@ -33,6 +33,7 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 
 use super::clipboard::copy_text;
 use super::system_notices::{BackgroundEvent, Outside, Told};
+use super::title_notice::TitleNotSet;
 use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
 use crate::locale::{self, fill, shortcut_label_in, text, Key};
 use crate::services::UiServices;
@@ -272,6 +273,8 @@ enum Waiting {
     Notification(Notification),
     /// An event, said in the window's language when it is taken.
     Event(BackgroundEvent),
+    /// A channel whose title was not set, said the same way.
+    Title(TitleNotSet),
 }
 
 impl NotificationInbox {
@@ -287,6 +290,13 @@ impl NotificationInbox {
     /// blocks on the UI.
     pub fn post_event(&self, event: BackgroundEvent) {
         self.push(Waiting::Event(event));
+    }
+
+    /// Post that the title of a channel was not set (ADR-0348), as
+    /// [`Self::post_event`] posts an event: the window names the channel,
+    /// the system does not.
+    pub fn post_title_not_set(&self, title: TitleNotSet) {
+        self.push(Waiting::Title(title));
     }
 
     fn push(&self, waiting: Waiting) {
@@ -363,6 +373,7 @@ impl Notifications {
                         let notification = match waiting {
                             Waiting::Notification(notification) => notification,
                             Waiting::Event(event) => event.notification(language),
+                            Waiting::Title(title) => title.notification(language),
                         };
                         notifications.add(notification, cx);
                     }

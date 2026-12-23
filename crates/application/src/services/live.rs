@@ -71,11 +71,12 @@
 //! What the platforms say about streaming elsewhere at the same time never
 //! stops a start (ADR-0341): the views tell it before Go Live
 //! ([`simultaneous::notes`]), and the start logs which platforms it
-//! concerns. Then,
-//! with a [`MetadataPublisher`] ([`LiveService::with_metadata`]), the
-//! titles and categories of the enabled channels are set on their
-//! platforms; a failure is kept for the UI
-//! ([`LiveService::metadata_outcomes`]) and never stops the stream.
+//! concerns. With a [`MetadataPublisher`] ([`LiveService::with_metadata`]),
+//! the titles and categories of the enabled channels are set on their
+//! platforms once the stream runs, on a thread of their own (ADR-0348): a
+//! slow platform holds nothing up, and a start that fails changes no
+//! title. A failure is kept ([`LiveService::metadata_outcomes`]) and never
+//! stops the stream.
 //!
 //! # A stream that ends on its own
 //!
@@ -103,6 +104,7 @@ pub mod delay;
 mod ending;
 mod lost;
 pub mod relay;
+mod titles;
 pub mod upload;
 
 use bytes::Bytes;
@@ -121,6 +123,7 @@ use self::delay::{
 };
 pub use self::lost::{ALL_FAILED_GRACE, EVERY_CHANNEL_FAILED, STREAM_LOST};
 use self::relay::{validate_relay_url, UploadService};
+use self::titles::Titles;
 use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
 use crate::ports::instant_delay::DelayedStop;
@@ -256,8 +259,7 @@ pub struct LiveService {
     streaming: Arc<StreamingService>,
     destinations: Arc<DestinationService>,
     upload: Option<Arc<UploadService>>,
-    metadata: Option<Arc<MetadataPublisher>>,
-    metadata_outcomes: Mutex<Vec<MetadataOutcome>>,
+    titles: Titles,
     delay: Option<Arc<InstantDelay>>,
     /// The streams of the canvases other than the program's (ADR-0276).
     canvases: Option<Arc<CanvasStreams>>,
@@ -291,8 +293,7 @@ impl LiveService {
             streaming,
             destinations,
             upload: None,
-            metadata: None,
-            metadata_outcomes: Mutex::default(),
+            titles: Titles::default(),
             delay: None,
             canvases: None,
             setup: OnceLock::new(),
@@ -318,10 +319,10 @@ impl LiveService {
     }
 
     /// Set the titles and categories of the enabled channels through
-    /// `publisher` at every start (ADR-0190).
+    /// `publisher` once each stream runs (ADR-0190, ADR-0348).
     #[must_use]
     pub fn with_metadata(mut self, publisher: Arc<MetadataPublisher>) -> Self {
-        self.metadata = Some(publisher);
+        self.titles.send_through(publisher);
         self
     }
 
@@ -334,15 +335,13 @@ impl LiveService {
         self
     }
 
-    /// What setting each enabled channel's title came to at the last
-    /// start, in the user's order; empty before the first start, without
-    /// a publisher, or when no channel has a title.
+    /// What setting each enabled channel's title came to for the last
+    /// stream, in the user's order, as far as the platforms answered;
+    /// empty before the first start, after one that failed, without a
+    /// publisher, or when no channel has a title.
     #[must_use]
     pub fn metadata_outcomes(&self) -> Vec<MetadataOutcome> {
-        self.metadata_outcomes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.titles.outcomes()
     }
 
     /// Log which platforms of `enabled` have something to say about going
@@ -361,22 +360,6 @@ impl LiveService {
                 "platforms with a rule, or none known, on streaming elsewhere at the same time"
             );
         }
-    }
-
-    /// Set the enabled channels' titles, when a publisher is installed,
-    /// and keep what each came to.
-    fn publish_metadata(&self) {
-        let Some(publisher) = &self.metadata else {
-            return;
-        };
-        let outcomes = publisher.publish_enabled().unwrap_or_else(|error| {
-            warn!(%error, "the stream titles could not be read");
-            Vec::new()
-        });
-        *self
-            .metadata_outcomes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = outcomes;
     }
 
     fn setup(&self) -> &Result<String, String> {
@@ -398,6 +381,7 @@ impl LiveService {
             }
             *state = State::Starting;
         }
+        self.titles.begin();
         let started = self.go_live();
         let mut state = self.lock();
         match &started {
@@ -407,6 +391,7 @@ impl LiveService {
                     relayed: started.relayed,
                     all_failed_since: None,
                 };
+                self.titles.send(&self.state);
             }
             Err(error) => {
                 warn!(%error, "could not go live");
@@ -443,14 +428,9 @@ impl LiveService {
     }
 
     fn go_live(&self) -> Result<Started, LiveError> {
-        self.metadata_outcomes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
         // Every enabled channel, resolved or not: one that fails to
         // resolve now may be retried into the stream later.
         Self::log_terms(&self.enabled()?);
-        self.publish_metadata();
         if let Some(relay) = self.relay()? {
             return self.go_live_relayed(relay);
         }

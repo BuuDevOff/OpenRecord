@@ -51,8 +51,8 @@ mod profiles;
 
 pub use metadata::{
     metadata_api, unused_metadata_api, CategoryForm, EnabledMetadata, MetadataApi,
-    MetadataFormProblem, MetadataOutcome, MetadataPublisher, TitleFailedHook, UnusedMetadataApi,
-    APIS_READ_ON, METADATA_APIS, UNUSED_METADATA_APIS,
+    MetadataFormProblem, MetadataOutcome, MetadataPublisher, TitleFailedHook, UnsetTitle,
+    UnusedMetadataApi, APIS_READ_ON, METADATA_APIS, UNUSED_METADATA_APIS,
 };
 pub use profiles::{
     check_encoders, stream_codec, video_codec, EnabledProfile, EncoderProblem, ResolvedProfiles,

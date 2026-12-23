@@ -2201,6 +2201,10 @@ keys! {
     SystemNoticeTitleNotSet = "notifications.system.title_not_set",
     /// Its body.
     SystemNoticeTitleNotSetBody = "notifications.system.title_not_set_body",
+    /// The window's title of a channel whose title was not set.
+    NotifyTitleNotSet = "notifications.title_not_set",
+    /// The same for a channel the user left unnamed.
+    NotifyTitleNotSetOn = "notifications.title_not_set_on",
     /// Why: no broadcast, or several, to put the title on.
     SystemNoticeTitleNoBroadcastBody = "notifications.system.title_no_broadcast_body",
     /// Why: the platform refused the title or the category.

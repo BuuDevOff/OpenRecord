@@ -26,7 +26,7 @@ use openrecord_application::ports::notifications::{
     Notice, NoticeTopic, NotifyError, SystemNotifier,
 };
 use openrecord_application::services::destinations::TitleFailedHook;
-use openrecord_ui::{BackgroundEvent, NotificationInbox, TitleProblem, UiServices};
+use openrecord_ui::{BackgroundEvent, NotificationInbox, TitleNotSet, TitleProblem, UiServices};
 use tracing::{info, warn};
 
 /// Take Open Record's app user model id, the one the installer's
@@ -74,12 +74,16 @@ pub fn remux_failed_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send
     Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFailed))
 }
 
-/// Post to `inbox` that a channel's title was not set at Go Live
-/// and why (ADR-0190, ADR-0341): the stream goes on, with the title its
+/// Post to `inbox` which channel's title was not set at Go Live and why
+/// (ADR-0190, ADR-0341, ADR-0348): the stream goes on, with the title its
 /// platform has.
 pub fn title_notice(inbox: Arc<NotificationInbox>) -> TitleFailedHook {
-    Arc::new(move |error| {
-        inbox.post_event(BackgroundEvent::TitleNotSet(title_problem(error)));
+    Arc::new(move |unset| {
+        inbox.post_title_not_set(TitleNotSet {
+            channel: unset.channel,
+            platform: unset.platform,
+            problem: title_problem(unset.error),
+        });
     })
 }
 

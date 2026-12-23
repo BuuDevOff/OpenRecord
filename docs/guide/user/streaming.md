@@ -36,9 +36,10 @@ Destinations:
    destination will get. While an [Instant Delay](../instant-delay.md) is
    set, every destination gets the program instead.
 4. Optionally set a **Stream title** and a **Category** (Twitch, YouTube,
-   Kick and X). They are set on the platform when you go live, once its
-   account is connected in Settings > Accounts; the stream goes on when
-   the platform refuses them, and a notification says why. YouTube and X
+   Kick and X). They are set on the platform just after the stream
+   starts, once its account is connected in Settings > Accounts; the
+   stream goes on when the platform refuses them, and a notification says
+   which channel and why. YouTube and X
    set the title of one broadcast, the one that is live or else the only
    one waiting: open it on the platform first. With several waiting, no
    title is set.

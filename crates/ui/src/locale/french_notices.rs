@@ -84,6 +84,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeDelayClipFailedBody,
         "Il n’a pas pu être écrit. Vérifiez le dossier des enregistrements et l’espace disque.",
     ),
+    (
+        Key::NotifyTitleNotSet,
+        "Titre non défini\u{a0}: {channel} ({platform})",
+    ),
+    (Key::NotifyTitleNotSetOn, "Titre non défini sur {platform}"),
     (Key::GeneralNotifications, "Notifications"),
     (
         Key::GeneralSystemNotices,

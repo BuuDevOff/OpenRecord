@@ -200,6 +200,15 @@ fn removing_a_destination_forgets_its_metadata() {
     );
 }
 
+/// What `publisher` comes to over a stream that runs.
+fn published(publisher: &MetadataPublisher) -> Vec<MetadataOutcome> {
+    let mut outcomes = Vec::new();
+    publisher
+        .publish_enabled(&|| true, |outcome| outcomes.push(outcome))
+        .unwrap();
+    outcomes
+}
+
 #[test]
 fn only_enabled_destinations_with_metadata_are_published() {
     let f = fixture();
@@ -224,7 +233,7 @@ fn only_enabled_destinations_with_metadata_are_published() {
     let port = FakePort::answering(Ok(()));
     let publisher = MetadataPublisher::new(f.service.clone(), port.clone());
 
-    let outcomes = publisher.publish_enabled().unwrap();
+    let outcomes = published(&publisher);
 
     assert_eq!(
         outcomes,
@@ -257,7 +266,7 @@ fn a_failure_is_reported_for_its_destination_and_the_others_still_go() {
     let port = FakePort::answering(Err(MetadataError::SignInExpired));
     let publisher = MetadataPublisher::new(f.service.clone(), port.clone());
 
-    let outcomes = publisher.publish_enabled().unwrap();
+    let outcomes = published(&publisher);
 
     assert_eq!(
         outcomes,

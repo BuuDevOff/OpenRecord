@@ -583,12 +583,9 @@ fn go_live(
     )
     .with_upload(upload)
     .with_delay(delay);
-    // The channels' titles, set on their platforms at Go Live with the
-    // accounts connected in Settings (ADR-0190).
-    let live = match stream_titles::publisher(services) {
-        Some(titles) => live.with_metadata(Arc::new(titles)),
-        None => live,
-    };
+    // The channels' titles, set on their platforms once the stream runs,
+    // with the accounts connected in Settings (ADR-0190, ADR-0348).
+    let live = stream_titles::with_titles(live, services);
     let live = Arc::new(on_canvases.live(live));
     services.live = Arc::clone(&live) as _;
     live

@@ -74,6 +74,7 @@ mod canvases;
 mod encoder_place;
 mod ffprobe;
 mod split_space;
+mod titles;
 mod track_codecs;
 
 // ---------------------------------------------------------------------------

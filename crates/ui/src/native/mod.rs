@@ -11,6 +11,8 @@ pub(crate) mod plugin_watch;
 pub(crate) mod second_start;
 pub(crate) mod stream_watch;
 pub(crate) mod system_notices;
+pub(crate) mod title_notice;
 
 pub use notifications::{Notification, NotificationInbox, NotificationTone};
 pub use system_notices::{BackgroundEvent, TitleProblem};
+pub use title_notice::TitleNotSet;

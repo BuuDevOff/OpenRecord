@@ -3,8 +3,8 @@
 //! Settings > Accounts (ADR-0253) sign each request, and the HTTPS client
 //! of the sign-in sends it.
 //!
-//! Wiring it opens nothing: a request is sent at Go Live only, for an
-//! enabled channel with a saved title or category whose account is
+//! Wiring it opens nothing: a request is sent once a stream runs only
+//! (ADR-0348), for an enabled channel with a saved title or category whose account is
 //! connected. No platform is set up for sign-in in a default install, so
 //! none is contacted there. No token, title or address is logged.
 
@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 use openrecord_application::ports::destinations::Secret;
 use openrecord_application::services::destinations::MetadataPublisher;
+use openrecord_application::services::live::LiveService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
@@ -25,17 +26,33 @@ use tracing::info;
 
 use crate::notices::title_notice;
 
-/// What sets the titles of the channels of `services` at Go Live, telling
-/// the window's inbox when one was not set; `None` without a sign-in.
-pub(crate) fn publisher(services: &UiServices) -> Option<MetadataPublisher> {
-    publisher_over(
+/// `live`, setting the titles of the channels of `services` once each
+/// stream runs and telling the window's inbox which one was not set; as
+/// it is without a sign-in.
+pub(crate) fn with_titles(live: LiveService, services: &UiServices) -> LiveService {
+    with_titles_over(
+        live,
         services,
         Arc::new(HttpsExchange::default()),
         ApiBases::official(),
     )
 }
 
-/// [`publisher`] sending through `exchange` to the APIs at `bases`.
+/// [`with_titles`] sending through `exchange` to the APIs at `bases`.
+pub(crate) fn with_titles_over(
+    live: LiveService,
+    services: &UiServices,
+    exchange: Arc<dyn HttpExchange>,
+    bases: ApiBases,
+) -> LiveService {
+    match publisher_over(services, exchange, bases) {
+        Some(titles) => live.with_metadata(Arc::new(titles)),
+        None => live,
+    }
+}
+
+/// What sets the titles of the channels of `services`, sending through
+/// `exchange` to the APIs at `bases`; `None` without a sign-in.
 fn publisher_over(
     services: &UiServices,
     exchange: Arc<dyn HttpExchange>,
@@ -101,4 +118,4 @@ impl HttpExchange for HttpsExchange {
 
 #[cfg(test)]
 #[path = "stream_titles_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -4,8 +4,8 @@
 //! Each destination may keep a [`StreamMetadata`]: the title and category
 //! its stream should carry. The service saves it with the destination
 //! and forgets it with it. [`MetadataPublisher`] hands the metadata of the
-//! enabled destinations to the [`ProviderMetadata`] port when a stream
-//! starts, on the platforms of [`METADATA_APIS`] only; a failure is
+//! enabled destinations to the [`ProviderMetadata`] port once a stream
+//! runs, on the platforms of [`METADATA_APIS`] only; a failure is
 //! reported per destination and never stops the stream.
 //!
 //! # The platforms
@@ -288,6 +288,8 @@ pub struct EnabledMetadata {
     pub destination: DestinationId,
     /// Its platform.
     pub platform: PlatformId,
+    /// Its channel, as the user named it; may be empty.
+    pub channel: String,
     /// Its saved title and category, not empty.
     pub metadata: StreamMetadata,
 }
@@ -351,6 +353,7 @@ impl DestinationService {
                 enabled.push(EnabledMetadata {
                     destination: destination.id,
                     platform: destination.platform,
+                    channel: destination.channel,
                     metadata,
                 });
             }
@@ -362,15 +365,26 @@ impl DestinationService {
 /// What setting one destination's title came to.
 pub type MetadataOutcome = (DestinationId, Result<(), MetadataError>);
 
-/// Told why a title was not set.
-pub type TitleFailedHook = Arc<dyn Fn(MetadataError) + Send + Sync>;
+/// A channel whose title was not set, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsetTitle {
+    /// The channel, as the user named it; may be empty.
+    pub channel: String,
+    /// Its platform.
+    pub platform: PlatformId,
+    /// Why.
+    pub error: MetadataError,
+}
+
+/// Told of a title that was not set.
+pub type TitleFailedHook = Arc<dyn Fn(UnsetTitle) + Send + Sync>;
 
 /// Sets the titles and categories of the enabled destinations on their
 /// platforms; see the module documentation.
 pub struct MetadataPublisher {
     destinations: Arc<DestinationService>,
     port: Arc<dyn ProviderMetadata>,
-    /// Called once per publishing that left a title unset.
+    /// Called for each title left unset while the stream runs.
     failed: Option<TitleFailedHook>,
 }
 
@@ -391,9 +405,8 @@ impl MetadataPublisher {
         }
     }
 
-    /// Call `hook` after each publishing that left a channel's title
-    /// unset on a platform that has an API for it, with the first reason,
-    /// so the user is told.
+    /// Call `hook` for each channel whose title was not set on a platform
+    /// that has an API for it, so the user is told which one and why.
     #[must_use]
     pub fn when_failed(mut self, hook: TitleFailedHook) -> Self {
         self.failed = Some(hook);
@@ -401,40 +414,49 @@ impl MetadataPublisher {
     }
 
     /// Set the metadata of every enabled destination that has some, one
-    /// after the other, and say what each came to. A platform without an
-    /// API answers [`MetadataError::NoApi`] and metadata not in its API's
-    /// form [`MetadataError::Invalid`], both without calling the port.
-    /// Blocks on the port's network calls.
+    /// after the other while `on_air` says that their stream runs, and
+    /// give `done` what each came to. A platform without an API answers
+    /// [`MetadataError::NoApi`] and metadata not in its API's form
+    /// [`MetadataError::Invalid`], both without calling the port. Blocks
+    /// on the port's network calls.
     ///
     /// # Errors
     ///
     /// A storage failure reading the destinations; nothing is sent then.
-    pub fn publish_enabled(&self) -> Result<Vec<MetadataOutcome>, DestinationError> {
-        let enabled = self.destinations.enabled_metadata()?;
-        let outcomes: Vec<MetadataOutcome> = enabled
-            .into_iter()
-            .map(|entry| {
-                let result = self.publish(&entry);
-                if let Err(error) = &result {
-                    warn!(
-                        destination = entry.destination.get(),
-                        platform = %entry.platform,
-                        %error,
-                        "the stream title could not be set"
-                    );
-                }
-                (entry.destination, result)
-            })
-            .collect();
-        // A platform without an API said so in the form already.
-        let unset = outcomes
-            .iter()
-            .filter_map(|(_, result)| result.err())
-            .find(|error| *error != MetadataError::NoApi);
-        if let (Some(failed), Some(error)) = (&self.failed, unset) {
-            failed(error);
+    pub fn publish_enabled(
+        &self,
+        on_air: &dyn Fn() -> bool,
+        mut done: impl FnMut(MetadataOutcome),
+    ) -> Result<(), DestinationError> {
+        for entry in self.destinations.enabled_metadata()? {
+            if !on_air() {
+                break;
+            }
+            let result = self.publish(&entry);
+            done((entry.destination, result));
+            let Err(error) = result else {
+                continue;
+            };
+            warn!(
+                destination = entry.destination.get(),
+                platform = %entry.platform,
+                %error,
+                "the stream title could not be set"
+            );
+            // A platform without an API said so in the form already, and
+            // what the user reads says that the stream goes on.
+            if error == MetadataError::NoApi || !on_air() {
+                continue;
+            }
+            if let Some(failed) = &self.failed {
+                failed(UnsetTitle {
+                    channel: entry.channel,
+                    platform: entry.platform,
+                    error,
+                });
+            }
         }
-        Ok(outcomes)
+        Ok(())
     }
 
     fn publish(&self, entry: &EnabledMetadata) -> Result<(), MetadataError> {
