@@ -165,7 +165,7 @@ impl SettingsView {
                 BackgroundShortcuts::get(cx)
                     .read(cx)
                     .save_error()
-                    .map(|sentence| sentence.said())
+                    .map(Sentence::said)
             })
             .flatten()
             .map(|said| error_note("hotkeys-background-error", said, palette));

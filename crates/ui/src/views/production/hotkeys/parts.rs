@@ -74,11 +74,7 @@ pub(super) fn all() -> Vec<PartShortcut> {
         near_fields: true,
         ..shortcut
     };
-    let nudge = |id, action, keys| PartShortcut {
-        part: Part::Preview,
-        ..scenes(id, action, keys)
-    };
-    vec![
+    [
         near_fields(scenes(
             rail::Undo::name_for_type(),
             Key::HotkeysUndo,
@@ -145,6 +141,22 @@ pub(super) fn all() -> Vec<PartShortcut> {
             Key::HotkeysInspect,
             inspector::INSPECT_KEYS,
         )),
+    ]
+    .into_iter()
+    .chain(nudges())
+    .collect()
+}
+
+/// The shortcuts of the preview, which move the selected item.
+fn nudges() -> [PartShortcut; 8] {
+    let nudge = |id, action, keys| PartShortcut {
+        id,
+        action,
+        part: Part::Preview,
+        keys,
+        near_fields: false,
+    };
+    [
         nudge(
             stage::NudgeLeft::name_for_type(),
             Key::HotkeysNudgeLeft,
