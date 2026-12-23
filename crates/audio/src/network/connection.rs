@@ -7,7 +7,7 @@
 //! silent, and when its sound is not wanted any more; the next resolve
 //! makes a new one.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -101,8 +101,12 @@ impl Connection {
     /// Connect, ask and read until there is nothing more, or no use.
     fn run(&self, source: &NetworkSource, clock: &dyn MediaClock) -> Result<(), Trouble> {
         let server = connect(source)?;
+        let server = Server {
+            stream: server,
+            sound: Arc::clone(&self.sound),
+        };
         let (mut body, wav) = ask(server, source)?;
-        body.server().set_read_timeout(Some(READ))?;
+        body.server().stream.set_read_timeout(Some(READ))?;
         let frames = (wav.sample_rate / PIECES).max(1);
         self.sound.comes_in(format_of(&wav, frames));
 
@@ -110,9 +114,7 @@ impl Connection {
         let mut bytes = vec![0_u8; frames as usize * wav.block_align];
         let mut samples = vec![0.0_f32; frames as usize * usize::from(wav.channels)];
         while self.sound.wanted() {
-            if !self.fill(&mut body, &mut bytes)? {
-                break;
-            }
+            fill(&mut body, &mut bytes)?;
             let now = now_ns(clock);
             let place = timeline.place(frames, now).ok_or(Trouble::NotLive)?;
             decode(wav.sample, &bytes, &mut samples);
@@ -129,43 +131,68 @@ impl Connection {
         Ok(())
     }
 
-    /// Fill `piece`; `false` when the connection is not wanted any more.
-    fn fill(&self, body: &mut Body<TcpStream>, piece: &mut [u8]) -> Result<bool, Trouble> {
-        let mut filled = 0;
-        let mut last = Instant::now();
-        while filled < piece.len() {
-            match body.read(&mut piece[filled..]) {
-                Ok(0) => return Err(Trouble::Gone),
-                Ok(read) => {
-                    filled += read;
-                    last = Instant::now();
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    if last.elapsed() >= SILENT {
-                        return Err(Trouble::Gone);
-                    }
-                    if !self.sound.wanted() {
-                        return Ok(false);
-                    }
-                }
-                Err(_) => return Err(Trouble::Gone),
-            }
-        }
-        Ok(true)
-    }
-
     /// The thread is done: tell the streams still open.
     fn end(&self, trouble: Option<Trouble>) {
         *self.trouble() = trouble.map(|trouble| (trouble, Instant::now()));
         self.sound.end();
     }
+}
+
+/// The server, read while its sound is wanted: once it is not, the next
+/// read fails, however slowly the bytes come and whatever they are.
+#[derive(Debug)]
+struct Server<S> {
+    stream: S,
+    sound: Arc<FanOut>,
+}
+
+impl<S: Read> Read for Server<S> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if !self.sound.wanted() {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        self.stream.read(out)
+    }
+}
+
+impl<S: Write> Write for Server<S> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Fill `piece` from `body`, or say that the server is gone: it went,
+/// fell silent, or its sound is not wanted any more ([`Server`]).
+fn fill<S: Read>(body: &mut Body<Server<S>>, piece: &mut [u8]) -> Result<(), Trouble> {
+    let mut filled = 0;
+    let mut last = Instant::now();
+    while filled < piece.len() {
+        match body.read(&mut piece[filled..]) {
+            Ok(0) => return Err(Trouble::Gone),
+            Ok(read) => {
+                filled += read;
+                last = Instant::now();
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                if last.elapsed() >= SILENT {
+                    return Err(Trouble::Gone);
+                }
+            }
+            Err(_) => return Err(Trouble::Gone),
+        }
+    }
+    Ok(())
 }
 
 /// A connection to the server of `source`: the first of its addresses
@@ -193,3 +220,7 @@ fn format_of(wav: &WavFormat, frames: u32) -> StreamFormat {
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;
