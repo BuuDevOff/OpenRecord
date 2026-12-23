@@ -7,6 +7,9 @@ goes out, and nothing dropped in silence.
 - **Read at** `4fd3d107` on `main`, 2026-12-23, with `TASK.md` as it stood
   there. It replaces the review read at `f02cd3ca` (198 open boxes), which
   stays in Git (`git show bc692764:docs/progress/release-review.md`).
+- **Since then:** `92b7b8ae` ticked 2.6c.2, 2.6d and their two parents,
+  which leaves 114 boxes, and `932a42ce` lets a `ci` run of `main` finish.
+  The counts and rows below are those of `4fd3d107`.
 - **How it was read:** the rows rest on the notes of `TASK.md`, the commits
   made since those notes and the decision records. The code behind each box
   was not read again; that is what "a second reading" waits for.
@@ -62,11 +65,16 @@ GitHub's private vulnerability reporting is off, so the link of
   `dc825184` (2026-12-21, run 50914024962).
 - The last two that finished, `1034a4cc` and `97e1c255`, stopped at a
   Clippy lint on the three systems, before any test. `0bb000e1` and
-  `9ffec336` follow those lints. Whether the tests pass on the runners at
-  `4fd3d107` is not known.
+  `9ffec336` follow those lints.
+- **The last run that reached the tests** is 51093168010, on `9e4e2502`
+  (2026-12-22, 15:16 UTC). It failed: on the three systems on the check
+  that no text bypasses the catalogue, and on macOS on the keys named in
+  the delay's menu and on lossless tracks recorded sample for sample. The
+  three are followed in `db90ac2f`, `edd7f0c3` and `1eb2dfba`. Whether the
+  tests pass on the runners at `4fd3d107` is not known.
 - `release.yml` starts from a green `ci` run of `main`, so nothing can be
-  released until one finishes. Either the pushes pause for one run, or
-  `ci.yml` stops cancelling runs of `main`: the owner's choice, one line.
+  released until one passes. Since `932a42ce` a push no longer cancels the
+  run in progress on `main`.
 - `cargo-deny`, with cargo-audit beside it, passes. `credential-store`
   passed once (run 51110085398) and `desktop-session` three times
   (51195606437, 51207638929, 51212238962), on hosted Windows machines.
@@ -210,10 +218,10 @@ tested without a device, a platform or a window unless a row says so.
 | 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox | one recording on an AMD and one on an Intel card | the owner's machine |
 | Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, … | rav1e's rate controls are decoded in ffmpeg (`dde0af0f`); an encode on NVENC with saved settings | the owner's machine |
 | 7.4b Opus, FLAC and PCM, and AAC off Windows | Opus, and a codec per track in Settings, have landed (`2de78d41`, `3450d461`, `e6cd0083`); AAC off Windows is after V1 | a second reading |
-| 7.5j Recordings into MP4, MOV, MKV or WebM | MKV and WebM of the program are read by ffprobe (`8925600b`), and the Linux runner passed the playback checks (`3981fd60`); a file finished in the running app | the owner's machine |
+| 7.5j Recordings into MP4, MOV, MKV or WebM | MKV and WebM of the program are read by ffprobe (`8925600b`), and the Linux runner passed the playback checks (`3981fd60`, run 51093168010); a file finished in the running app | the owner's machine |
 | Implement independent recording/stream encoder profiles, shared encoded … | a recording and a stream on two encoders of the NVIDIA card | the owner's machine |
 | Implement output lifecycle, flush, cancellation, reconnect and error … | a stream whose every channel failed ends (`49055a2e`), and its stop no longer waits for a recording's disk (`f76c8c6c`) | a second reading |
-| 7.8b Seeking, A/V sync, metadata and playback tests | the pass on the Linux runner, its last clause, is made (`3981fd60`) | a second reading |
+| 7.8b Seeking, A/V sync, metadata and playback tests | the pass on the Linux runner, its last clause, is made (`3981fd60`: `playback_ffprobe` 6 of 6 and `playback_markers` 5 of 5 in run 51093168010, which failed on another test) | a second reading |
 | 7.9d Owner verification of the in-app installation (ADR-0033) | the permission prompt, and the camera seen in another application | the owner's machine |
 | 7.9g Feed the virtual camera from the program output once the scene … | the camera's canvas filters and mixes fades (`0bb49c0c`, `f2b1af2e`); another application watching it | the owner's machine |
 
@@ -260,7 +268,7 @@ tested without a device, a platform or a window unless a row says so.
 | Box | What is left | Waits for |
 |---|---|---|
 | Complete professional README with actual capabilities, screenshots, … | the eight screenshots | the owner's machine |
-| Publish alpha, beta and stable only when their respective acceptance gates pass | the gates below | a published release |
+| Publish alpha, beta and stable only when their respective acceptance gates pass | the [gates above](#release-gates) | a published release |
 
 ### 17. Instant Delay Engine
 

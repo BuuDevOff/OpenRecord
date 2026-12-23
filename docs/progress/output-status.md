@@ -26,7 +26,7 @@ application watching the camera, or a real account.
 | 7.5 Containers | fragmented MP4, MP4, MOV, MKV and WebM, each checked before the start; every part of a split recording is converted | ADR-0070, ADR-0264, `8925600b`, `ede11541` | a file finished in the running app |
 | 7.6 One encode shared, or one of its own | a channel that asks for something else gets its own encoder | ADR-0262, ADR-0321, `72d37a4d` | two encoders on the NVIDIA card |
 | 7.7 End of an output | a stream ends, saying why, when every channel failed for a minute or when its capture or encoder failed; lost frames are said | `49055a2e`, `95dca753`, `8496a0ac` | nothing on Windows |
-| 7.8 Files checked | ffprobe and ffmpeg on Windows and on the Linux runner | `3981fd60` | nothing on Windows |
+| 7.8 Files checked | ffprobe and ffmpeg on Windows and on the Linux runner | `3981fd60` (run 51093168010, which failed on another test) | nothing on Windows |
 | 7.9 Virtual camera | draws the Program with its filters and transitions; the installer ships the component | ADR-0273, `0bb49c0c`, `f2b1af2e` | another application watching it |
 
 ## 8 Recording and Smart Recovery

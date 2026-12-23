@@ -138,7 +138,9 @@ It stands at the top of `docs/owner-checks.md`.
   program recordings in MKV and WebM through ffprobe and ffmpeg
   (`8925600b`), NVENC clips, VP8 and VP9 in every container
   (`72f1270f`). The playback checks passed on the Linux CI runner with
-  its own ffmpeg (`3981fd60`).
+  its own ffmpeg (`3981fd60`: `playback_ffprobe` 6 of 6,
+  `playback_markers` 5 of 5, in run 51093168010, which failed on another
+  test).
   - Not run: a disk that really fills up, a split or a second canvas on
     a hardware encoder.
 - **Library and recovery.** An index of recordings (`b6364855`,
@@ -316,12 +318,23 @@ It stands at the top of `docs/owner-checks.md`.
   once in `docs/owner-checks.md`.
 - **CI is not green.** No `ci` run on `main` has passed since `dc825184`
   (run 50914024962). Of the last 400, read on 2026-12-23 at 01:05 UTC,
-  372 were cancelled by the next push, 27 failed and one was running. The
-  last two that finished stopped at a lint, on the three systems: `1034a4cc` in the interface and
-  `97e1c255` in the alerts service (runs 51197950313 and 51200961536),
-  followed in `0bb000e1` and `9ffec336`. Whether `4fd3d107` passes the
-  tests on a runner is not known. The `cargo-deny` workflow, which runs
-  cargo-audit too, passed on the runs read that day.
+  372 were cancelled by the next push, 27 failed and one was running.
+  The last two that finished stopped at a lint, on the three systems:
+  `1034a4cc` in the interface and `97e1c255` in the alerts service (runs
+  51197950313 and 51200961536), followed in `0bb000e1` and `9ffec336`.
+  The last run that reached the tests, 51093168010 on `9e4e2502`
+  (2026-12-22), failed: one test of the interface's texts on the three
+  systems, and on macOS two more, on the delay menu's keys and on
+  lossless tracks; `db90ac2f`, `edd7f0c3` and `1eb2dfba` follow them.
+  Whether `4fd3d107` passes the tests on a runner is not known. Since
+  `932a42ce` a push no longer cancels the run in progress on `main`. The
+  `cargo-deny` workflow, which runs cargo-audit too, passed on the runs
+  read that day.
+- **The virtual camera's component is installed on the owner's
+  machine.** Its library is in Program Files and its key in the
+  registry, both read on 2026-12-23; the library is dated 2026-12-22.
+  The steps of its installation were not watched by a session, and no
+  application has shown the camera.
 - No full gate was run for this entry.
 
 ### 2026-12-22 — Cross-section rounds 2 to 7, design round 4 and UI round 5
@@ -7672,9 +7685,9 @@ each ran while other lanes still had uncommitted work in the tree.
 State at `4fd3d107` (2026-12-23). This part is rewritten each time, not
 added to.
 
-1. **Get one `ci` run through.** Nothing can be released, and no test is
-   confirmed on the three systems, until `main` stays still for one run or
-   `ci.yml` stops cancelling its runs.
+1. **Get one `ci` run green.** Nothing can be released, and no test is
+   confirmed on the three systems, until one passes. Since `932a42ce` a
+   run of `main` goes on to its end: read it and repair what it finds.
 2. **The owner's checks**, in the order of `docs/owner-checks.md`: the
    display and window recorded with NVENC, a microphone, a platform.
 3. **What still needs code**, from `docs/progress/release-review.md`.
@@ -7684,8 +7697,9 @@ added to.
    `docs/owner-checks.md`.
 
 Known to stop some work here: no signing certificate, no platform
-account, no AMD or Intel graphics card, no camera, capture card or HDR
-display opened by a session, and no Linux or macOS desktop.
+account, no Intel graphics card (the AMD graphics of this processor were
+never used to encode), no camera, capture card or HDR display opened by a
+session, and no Linux or macOS desktop.
 
 ---
 
