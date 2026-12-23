@@ -28,11 +28,11 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
-    AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
-    DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences,
-    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
-    PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    is_valid_auto_remux, is_valid_keep_days, is_valid_language_tag, is_valid_recordings_folder,
+    is_valid_reserve_mib, AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode,
+    BackgroundHotkeys, DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences,
+    DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -226,6 +226,9 @@ pub struct InMemoryPreferencesStore {
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
     delay_folder: Mutex<Option<PathBuf>>,
+    copies_folder: Mutex<Option<PathBuf>>,
+    reserve_mib: Mutex<Option<u32>>,
+    keep_days: Mutex<Option<u32>>,
     delay_plan: Mutex<Option<DelayPlanPreferences>>,
     delay_policy: Mutex<Option<DelayPolicyPreferences>>,
     delay_effects: Mutex<Option<DelayEffectsPreferences>>,
@@ -362,6 +365,48 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
+        Ok(())
+    }
+
+    fn repaired_copies_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(self.copies_folder.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_repaired_copies_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        if folder.is_some_and(|folder| !is_valid_recordings_folder(folder)) {
+            return Err(ApplicationError::Adapter(
+                "the folder of repaired copies is not an absolute path".into(),
+            ));
+        }
+        *self.copies_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
+        Ok(())
+    }
+
+    fn emergency_reserve_mib(&self) -> Result<Option<u32>, ApplicationError> {
+        Ok(*self.reserve_mib.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_emergency_reserve_mib(&self, mib: Option<u32>) -> Result<(), ApplicationError> {
+        if mib.is_some_and(|mib| !is_valid_reserve_mib(mib)) {
+            return Err(ApplicationError::Adapter(
+                "the size of the emergency reserve is out of bounds".into(),
+            ));
+        }
+        *self.reserve_mib.lock().map_err(|_| poisoned())? = mib;
+        Ok(())
+    }
+
+    fn keep_days(&self) -> Result<Option<u32>, ApplicationError> {
+        Ok(*self.keep_days.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_keep_days(&self, days: Option<u32>) -> Result<(), ApplicationError> {
+        if days.is_some_and(|days| !is_valid_keep_days(days)) {
+            return Err(ApplicationError::Adapter(
+                "how long working files are kept is out of bounds".into(),
+            ));
+        }
+        *self.keep_days.lock().map_err(|_| poisoned())? = days;
         Ok(())
     }
 

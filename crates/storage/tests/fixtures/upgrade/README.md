@@ -50,6 +50,7 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v25.json` | 25 | the code of `24c7389b`, unchanged until version 26: version 24's file opened and given the shortcut `ctrl-alt-1` for its preset and `delay_policy` (Balanced, hybrid, 512 MiB, 8 GiB) through the port; saving it again with that code gives the same bytes |
 | preferences | `v26.json` | 26 | version 25's file with `protected` false for destination 3, written into the text where the code of `09c1942f` writes it, unchanged until version 27 |
 | preferences | `v27.json` | 27 | the code of `bfa6bc25`, unchanged until version 28: version 26's file opened and given `delay_effects` (scene 5 as the filler, one replay at most, 50 % slow motion) through the port |
+| preferences | `v28.json` | 28 | the code of `dfe95180`, unchanged until version 29: version 27's file opened and given `delay_live` (input 2 kept live for destination 3, its warning answered) and `gradual` and `save_skipped` true through the port |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |

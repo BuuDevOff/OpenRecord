@@ -68,7 +68,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
     "v14.json", "v15.json", "v16.json", "v17.json", "v18.json", "v19.json", "v20.json",
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
-    "v26.json", "v27.json",
+    "v26.json", "v27.json", "v28.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -458,6 +458,13 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let policy = v27.delay_policy().unwrap().expect("a policy");
     assert!(!policy.gradual && !policy.save_skipped);
     assert_eq!(v27.delay_live().unwrap(), None);
+    // Before version 29, copies next to their recording, the default
+    // reserve, and nothing removed by age.
+    let v28 = open("preferences/v28.json");
+    assert!(v28.delay_live().unwrap().is_some());
+    assert_eq!(v28.repaired_copies_folder().unwrap(), None);
+    assert_eq!(v28.emergency_reserve_mib().unwrap(), None);
+    assert_eq!(v28.keep_days().unwrap(), None);
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

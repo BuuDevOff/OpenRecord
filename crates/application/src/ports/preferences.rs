@@ -40,8 +40,14 @@ mod delay_live;
 mod delay_plan;
 mod delay_policy;
 mod startup;
+mod upkeep;
 
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
+
+pub use upkeep::{
+    default_reserve_mib, is_valid_keep_days, is_valid_reserve_mib, reserve_bytes_of,
+    DEFAULT_KEEP_DAYS, MAX_KEEP_DAYS, MAX_RESERVE_MIB, MIN_KEEP_DAYS, MIN_RESERVE_MIB,
+};
 
 pub use delay_effects::{
     DelayEffectsPreferences, DelayFiller, MAX_CATCH_UP, MAX_REPLAYS, MAX_SLOW_MOTION, MIN_CATCH_UP,
@@ -119,7 +125,8 @@ impl AppearancePreferences {
 /// The free-space levels of Record (ADR-0084), in whole GiB: a note under
 /// Record below `warn_below_gib`, and a stop before the disk is full below
 /// `stop_below_gib`. The time terms of the thresholds (ten minutes and one
-/// minute of writing) and the 256 MiB reserve are not settings.
+/// minute of writing) are not settings; the size of the reserve is another
+/// one ([`PreferencesStore::emergency_reserve_mib`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DiskSpaceLimits {
     /// Record says space is low below this many GiB.
@@ -1040,6 +1047,59 @@ pub trait PreferencesStore: Send + Sync {
         let _ = folder;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the delay folder",
+        ))
+    }
+
+    /// The folder chosen for repaired copies (ADR-0344), or `None` when
+    /// none was chosen and a copy goes next to its recording. Never a
+    /// relative path. A store that does not keep it reads as `None`.
+    fn repaired_copies_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `folder` for repaired copies, or go back to next to each
+    /// recording with `None`. Fails without changing anything when the
+    /// folder is not [valid](is_valid_recordings_folder) (an absolute
+    /// path), or when the store does not keep it.
+    fn save_repaired_copies_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        let _ = folder;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the folder of repaired copies",
+        ))
+    }
+
+    /// The size chosen for the emergency reserve, in MiB (ADR-0344), or
+    /// `None` for the default. Always [valid](is_valid_reserve_mib). A
+    /// store that does not keep it reads as `None`.
+    fn emergency_reserve_mib(&self) -> Result<Option<u32>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `mib` as the size of the emergency reserve, or go back to the
+    /// default with `None`. Fails without changing anything when it is not
+    /// [valid](is_valid_reserve_mib), or when the store does not keep it.
+    fn save_emergency_reserve_mib(&self, mib: Option<u32>) -> Result<(), ApplicationError> {
+        let _ = mib;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the size of the emergency reserve",
+        ))
+    }
+
+    /// How many days Open Record keeps the working files it made for
+    /// itself (ADR-0344), or `None`, the default, when it removes none by
+    /// age. Always [valid](is_valid_keep_days). A store that does not keep
+    /// it reads as `None`.
+    fn keep_days(&self) -> Result<Option<u32>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep working files `days` days, or stop removing them by age with
+    /// `None`. Fails without changing anything when it is not
+    /// [valid](is_valid_keep_days), or when the store does not keep it.
+    fn save_keep_days(&self, days: Option<u32>) -> Result<(), ApplicationError> {
+        let _ = days;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep how long working files are kept",
         ))
     }
 
