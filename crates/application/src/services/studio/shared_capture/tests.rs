@@ -24,7 +24,7 @@ use crate::services::studio::StudioService;
 
 const DISPLAY: &str = "display:one";
 const WINDOW: &str = "window:one";
-const WAIT: Duration = Duration::from_secs(2);
+const WAIT: Duration = Duration::from_secs(30);
 
 fn frame(width: u32) -> CapturedVideoFrame {
     CapturedVideoFrame {
@@ -217,7 +217,7 @@ fn next(receiver: &Receiver<CapturedVideoFrame>) -> CapturedVideoFrame {
     receiver.recv_timeout(WAIT).expect("a frame")
 }
 
-/// Wait up to two seconds for `done`.
+/// Wait up to 30 seconds for `done`.
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done() {

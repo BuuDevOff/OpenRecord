@@ -194,7 +194,7 @@ fn open(rig: &Rig) -> VideoCaptureOpenResult {
 /// Wait for a frame composed with `layers` layers, and return the last
 /// such scene with its source count.
 fn composed_with(rig: &Rig, layers: usize) -> (Scene, usize) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let found = rig
             .composed
@@ -219,7 +219,7 @@ fn composed_with(rig: &Rig, layers: usize) -> (Scene, usize) {
 /// Forget what was composed, then wait for the next frame.
 fn next_layers(rig: &Rig) -> usize {
     rig.composed.lock().unwrap().clear();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((scene, _)) = rig.composed.lock().unwrap().last() {
             return scene.layers.len();

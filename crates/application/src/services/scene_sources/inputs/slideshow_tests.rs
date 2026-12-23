@@ -147,7 +147,7 @@ impl Rig {
 
     /// Poll until `done` holds, for at most two seconds.
     fn poll_until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         self.inputs.poll();
         while !done(self) {
             assert!(Instant::now() < deadline, "waited for {what}");

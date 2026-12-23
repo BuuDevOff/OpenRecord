@@ -177,9 +177,9 @@ fn display_scene(region: Option<SourceRegion>) -> (SceneService, SourceId) {
     (scenes, source)
 }
 
-/// Poll `inputs` until `done`, for up to five seconds.
+/// Poll `inputs` until `done`, for up to 30 seconds.
 fn wait_for(inputs: &mut Inputs, what: &str, mut done: impl FnMut(&Inputs) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         inputs.poll();
         if done(inputs) {

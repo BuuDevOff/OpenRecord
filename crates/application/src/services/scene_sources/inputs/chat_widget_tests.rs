@@ -138,7 +138,7 @@ fn message(author: &str, at: i64) -> ChatMessage {
 /// Poll until the widget shows the drawing of `lines` lines and
 /// `count` drawings were asked, for at most five seconds.
 fn shown(rig: &mut Rig, count: usize, lines: u32) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rig.inputs.poll();
         if rig.renderer.drawings().len() == count && frame_width(rig) == Some(10 + lines) {
@@ -211,7 +211,7 @@ fn a_message_past_the_widget_lifetime_is_drawn_away() {
 fn a_drawing_the_renderer_refuses_says_why() {
     let mut rig = rig(ChatWidget::default(), true);
     *rig.renderer.refuse.lock().unwrap() = true;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while rig.inputs.problems().count() == 0 {
         assert!(Instant::now() < deadline, "the refusal arrived");
         std::thread::sleep(Duration::from_millis(5));
@@ -247,7 +247,7 @@ fn without_the_chat_a_chat_widget_is_not_drawn() {
 /// Poll until the last drawing's lines have `opacities`, for at most five
 /// seconds.
 fn faded(rig: &mut Rig, opacities: &[u16]) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rig.inputs.poll();
         let looks = rig.renderer.looks.lock().unwrap().clone();

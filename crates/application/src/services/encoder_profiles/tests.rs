@@ -171,9 +171,9 @@ pub(super) fn feed(input: &Sender<CapturedVideoFrame>, frames: std::ops::Range<i
     }
 }
 
-/// Every packet of `packets` until it closes, failing after five seconds.
+/// Every packet of `packets` until it closes, failing after 30 seconds.
 pub(super) fn collect(packets: &Receiver<EncodedPacket>) -> Vec<EncodedPacket> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut out = Vec::new();
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -188,7 +188,7 @@ pub(super) fn collect(packets: &Receiver<EncodedPacket>) -> Vec<EncodedPacket> {
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(1));

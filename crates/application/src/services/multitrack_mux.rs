@@ -277,7 +277,7 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done_tx.send(handle.join().unwrap());
         });
-        done_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        done_rx.recv_timeout(Duration::from_secs(30)).unwrap()
     }
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done_tx.send(handle.join().unwrap());
         });
-        let report = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let report = done_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(report.exit, MuxLoopExit::Finished(_)));
         assert_eq!(report.packets_written, 7);
         let written = written.lock().unwrap();

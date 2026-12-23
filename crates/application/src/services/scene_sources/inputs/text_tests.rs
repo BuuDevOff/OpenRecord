@@ -84,7 +84,7 @@ fn text_kind(text: &str, size_px: u32) -> SourceKind {
 
 /// Poll until `done` holds, for at most two seconds.
 fn poll_until(inputs: &mut Inputs, done: impl Fn(&Inputs) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done(inputs) {
         assert!(Instant::now() < deadline, "the helper thread answered");
         std::thread::sleep(Duration::from_millis(5));

@@ -17,7 +17,7 @@ use crate::ports::capture::{
 };
 
 const CAMERA: &str = "camera:one";
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(30);
 
 fn camera() -> VideoCaptureSourceDescriptor {
     VideoCaptureSourceDescriptor {

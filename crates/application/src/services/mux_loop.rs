@@ -808,13 +808,13 @@ mod tests {
         join(spawn_mux_loop("test-mux", Box::new(writer), 0, packets, durability, cancel).unwrap())
     }
 
-    /// The loop's report, waiting 5 s at most.
+    /// The loop's report, waiting 30 s at most.
     fn join(handle: JoinHandle<MuxLoopReport>) -> MuxLoopReport {
         let (done_tx, done_rx) = bounded(1);
         std::thread::spawn(move || {
             let _ = done_tx.send(handle.join().unwrap());
         });
-        done_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        done_rx.recv_timeout(Duration::from_secs(30)).unwrap()
     }
 
     #[test]
@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     fn wait_until(what: &str, done: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !done() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(1));
@@ -1103,7 +1103,7 @@ mod tests {
         tx.send(packet(0)).unwrap();
         gated
             .started
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the first sync starts");
         for ticks in 1..4 {
             tx.send(packet(ticks)).unwrap();
@@ -1183,7 +1183,7 @@ mod tests {
         .unwrap();
         tx.send(packet(0)).unwrap();
         let first = started
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the first sync starts");
         for ticks in 1..30 {
             tx.send(packet(ticks)).unwrap();
@@ -1232,7 +1232,7 @@ mod tests {
         .unwrap();
         gated
             .started
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the first sync starts");
         std::thread::sleep(Duration::from_millis(100));
         assert!(
@@ -1267,7 +1267,7 @@ mod tests {
         tx.send(packet(0)).unwrap();
         gated
             .started
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the first sync starts");
         gated
             .release

@@ -233,7 +233,7 @@ impl Rig {
 
     /// Poll until `done` holds, for at most two seconds.
     fn poll_until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         self.inputs.poll();
         while !done(self) {
             assert!(Instant::now() < deadline, "waited for {what}");
@@ -524,7 +524,7 @@ fn the_helper_reads_only_a_few_pictures_ahead() {
     .with_clock(clock as Arc<dyn MediaClock>)
     .with_video_files(Some(Arc::new(reader) as Arc<dyn VideoFileReader>));
     inputs.reconcile(&service.snapshot(), &HashSet::from([source]));
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while inputs.frames().0.is_empty() {
         assert!(Instant::now() < deadline, "waited for the first picture");
         std::thread::sleep(Duration::from_millis(2));

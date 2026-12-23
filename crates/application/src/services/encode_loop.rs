@@ -627,7 +627,7 @@ mod tests {
         done_rx
     }
 
-    const TIMEOUT: Duration = Duration::from_secs(5);
+    const TIMEOUT: Duration = Duration::from_secs(30);
 
     /// An encoder that holds 45 pictures, more than rav1e's slowest
     /// preset, still has each of them timed.

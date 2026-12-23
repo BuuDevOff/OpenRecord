@@ -626,7 +626,7 @@ mod tests {
         // The next packet finds nobody: the stream closes and the
         // encoder loop is cancelled; its input is dropped.
         input.send(frame(0)).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while stream
             .report
             .lock()

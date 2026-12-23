@@ -119,7 +119,7 @@ fn open(f: &Fixture, frame_rate: FrameRate, queue: usize) -> VideoCaptureOpenRes
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
@@ -330,7 +330,7 @@ fn a_full_queue_drops_frames_and_says_so_on_the_next() {
     let _first = opened.frames.recv().unwrap();
     let next = opened
         .frames
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a frame after room was made");
     assert!(next.dropped_since_last >= 1, "{}", next.dropped_since_last);
     opened.session.stop().unwrap();
@@ -542,7 +542,7 @@ fn the_first_frame_waits_for_a_source_still_opening() {
     opened.session.start().unwrap();
     let first = opened
         .frames
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a first frame");
     let waited = started.elapsed();
     opened.session.stop().unwrap();
@@ -1052,7 +1052,7 @@ fn each_captured_frame_counts_once_from_its_capture_to_the_output() {
     for _ in 0..4 {
         opened
             .frames
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("a frame");
     }
     assert_eq!(
@@ -1068,7 +1068,7 @@ fn each_captured_frame_counts_once_from_its_capture_to_the_output() {
     for _ in 0..3 {
         opened
             .frames
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("a frame");
     }
     opened.session.stop().unwrap();

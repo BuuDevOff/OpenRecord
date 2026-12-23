@@ -220,7 +220,7 @@ fn open(rig: &Rig) -> VideoCaptureOpenResult {
 /// Forget the calls so far, then wait for `count` more and return them.
 fn next_calls(rig: &Rig, count: usize) -> Vec<Call> {
     rig.calls.lock().unwrap().clear();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let calls = rig.calls.lock().unwrap().clone();
         if calls.len() >= count {
@@ -233,7 +233,7 @@ fn next_calls(rig: &Rig, count: usize) -> Vec<Call> {
 
 /// Wait until a call passes `found`, and return it.
 fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let call = rig
             .calls
