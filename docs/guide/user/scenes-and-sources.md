@@ -49,7 +49,10 @@ Go Live and the virtual camera show.
 The Add button of the source tree opens **Add to the scene**: the kinds
 of source, then, under **Scene**, the other scenes of the collection,
 which can be placed in the current one as a **Nested scene** (a scene
-cannot contain itself, and scenes nest only so deep).
+cannot contain itself, and scenes nest only so deep). A source that needs
+a choice (a display, a window, a file, an address) opens its menu as soon
+as it is added, and a text or a network stream opens the field to type in;
+Esc leaves it for later.
 
 What each kind does in this build:
 

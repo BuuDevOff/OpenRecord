@@ -15,6 +15,9 @@
 
 #[cfg(all(test, debug_assertions))]
 mod accessible_names_tests;
+mod adding;
+#[cfg(test)]
+mod adding_tests;
 mod browser_settings;
 #[cfg(all(test, debug_assertions))]
 mod browser_settings_tests;
@@ -720,15 +723,17 @@ impl ScenesRail {
         })
     }
 
-    fn add_source(&mut self, tag: SourceKindTag, cx: &mut Context<'_, Self>) {
-        let Some(host) = self.active else {
-            return;
-        };
+    fn add_source(
+        &mut self,
+        tag: SourceKindTag,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<SceneItemId> {
+        let host = self.active?;
         self.pane = Pane::Sources;
         let result = self.service().add_source(host, tag.default_kind(), None);
-        if let Some((_, item)) = self.apply(result, cx) {
-            self.selection.select_only(item);
-        }
+        let (_, item) = self.apply(result, cx)?;
+        self.selection.select_only(item);
+        Some(item)
     }
 
     fn nest_scene(&mut self, nested: SceneId, cx: &mut Context<'_, Self>) {
@@ -1216,8 +1221,10 @@ impl ScenesRail {
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
             Command::AddSource(tag) => {
-                self.add_source(tag, cx);
                 self.pending_focus = Some(self.focus.sources.clone());
+                if let Some(item) = self.add_source(tag, cx) {
+                    self.ask_what_it_shows(item, tag, window, cx);
+                }
             }
             Command::NestScene(scene) => {
                 self.nest_scene(scene, cx);
