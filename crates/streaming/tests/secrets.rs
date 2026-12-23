@@ -14,7 +14,9 @@ use std::time::Duration;
 use openrecord_application::ports::destinations::Secret;
 use openrecord_application::ports::streaming::{AbortSignal, PublishTransport, StreamFailure};
 use openrecord_domain::stream::Protocol;
-use openrecord_streaming::{Endpoint, RtmpTransport, TlsTrust};
+use openrecord_streaming::{
+    Endpoint, RtmpTransport, SrtConfig, SrtTransport, TlsTrust, WhipConfig, WhipTransport,
+};
 use tracing_subscriber::fmt::MakeWriter;
 
 use support::certs::TestCa;
@@ -24,6 +26,8 @@ use support::{annex_b_frame, closed_port, config, h264_layout, target, video, KE
 /// A path segment that must stay private too: some services put a token
 /// in the application path.
 const PRIVATE_PATH: &str = "private-app-path";
+/// The passphrase of an SRT server.
+const PASSPHRASE: &str = "a-private-passphrase";
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -158,6 +162,52 @@ fn failures(transport: &RtmpTransport, path: &str) {
     ));
     assert_eq!(error.failure, StreamFailure::InvalidServerUrl);
     assert_private(&format!("{error} {error:?}"), "an invalid URL");
+}
+
+/// SRT and WHIP calls that nobody answers, with a key, a passphrase and a
+/// private path: what they log, print and return says the server only.
+fn other_protocols() {
+    let (_closed, port) = closed_port();
+    let whip = WhipTransport::new(WhipConfig::default());
+    let url = format!("http://127.0.0.1:{port}/{PRIVATE_PATH}");
+    let mut target_ = target(Protocol::Whip, &url, Some(KEY));
+    let layout = h264_layout(false);
+    let error = whip
+        .connect(&target_, &layout, &AbortSignal::new())
+        .unwrap_err();
+    assert_private(&format!("{error} {error:?} {whip:?}"), "a WHIP refusal");
+
+    // A socket nobody reads, so that the call goes out and waits.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let srt = SrtTransport::new(SrtConfig {
+        connect_timeout: Duration::from_millis(300),
+        ..SrtConfig::default()
+    });
+    target_ = target(Protocol::Srt, &format!("srt://127.0.0.1:{port}"), Some(KEY));
+    target_.srt_passphrase = Some(Secret::new(PASSPHRASE));
+    let error = srt
+        .connect(&target_, &layout, &AbortSignal::new())
+        .unwrap_err();
+    let shown = format!("{error} {error:?} {srt:?} {target_:?}");
+    assert_private(&shown, "an SRT call without an answer");
+    assert!(!shown.contains(PASSPHRASE), "{shown}");
+}
+
+#[test]
+fn the_calls_over_srt_and_whip_log_no_key_passphrase_or_path() {
+    let _ = logs();
+    other_protocols();
+    // The protocol crates' own events, which the app turns off, are not
+    // looked at.
+    let text: String = captured_text()
+        .lines()
+        .filter(|line| line.contains("openrecord_streaming"))
+        .fold(String::new(), |all, line| all + line + "\n");
+    assert!(text.contains("whip connecting"), "no WHIP event: {text}");
+    assert!(text.contains("srt connecting"), "no SRT event: {text}");
+    assert_private(&text, "the logs");
+    assert!(!text.contains(PASSPHRASE), "{text}");
 }
 
 #[test]
