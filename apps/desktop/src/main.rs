@@ -202,8 +202,8 @@ use openrecord_storage::{
 };
 use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
-    AudioServices, Persistence, SavedFile, ScenePersistence, SceneServices, UiServices,
-    UpdateServices,
+    AudioServices, MediaServices, NotificationInbox, Persistence, SavedFile, ScenePersistence,
+    SceneServices, UiServices, UpdateServices,
 };
 use openrecord_updates::{installed_by_setup, DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
@@ -307,19 +307,7 @@ fn main() {
         &remux_jobs,
         canvases.as_deref(),
     );
-    services.media = media;
-    // A replay is only in memory until its file is complete: the exit
-    // waits for a save in progress.
-    let saves;
-    (services.media, saves) = saves::counted(services.media);
-    // What the viewers of a delayed stream did not see, saved when the
-    // user asks, and waited for as a replay is (ADR-0300).
-    let clips = Arc::new(delay_clips::DelayClips::new(
-        replays,
-        saves.in_flight(),
-        notices::delay_clip_notice(Arc::clone(&inbox)),
-    ));
-    run.finish_at_exit("saves", saves);
+    let clips = counted_saves(&mut services, media, replays, &run, &inbox);
     // A replay length or memory cap saved in Settings reaches the replay
     // buffer within a second, whatever runs (ADR-0149).
     let replay_settings = program.follow_replay_settings(
@@ -365,6 +353,31 @@ fn main() {
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     info!("openrecord desktop exiting");
+}
+
+/// Give `services` the outputs of `media`, their saves counted. Returned is
+/// what saves the clips of a delayed stream through `replays`, each end
+/// said in `inbox`. The exit of `run` waits for both.
+fn counted_saves(
+    services: &mut UiServices,
+    media: MediaServices,
+    replays: Arc<recording::ReplaySaver>,
+    run: &lifecycle::Run,
+    inbox: &Arc<NotificationInbox>,
+) -> Arc<delay_clips::DelayClips> {
+    // A replay is only in memory until its file is complete: the exit
+    // waits for a save in progress.
+    let saves;
+    (services.media, saves) = saves::counted(media);
+    // What the viewers of a delayed stream did not see, saved when the
+    // user asks, and waited for as a replay is (ADR-0300).
+    let clips = Arc::new(delay_clips::DelayClips::new(
+        replays,
+        saves.in_flight(),
+        notices::delay_clip_notice(Arc::clone(inbox)),
+    ));
+    run.finish_at_exit("saves", saves);
+    clips
 }
 
 /// Open the log, then take the id Windows knows the program by, which
