@@ -64,11 +64,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheDelayNeedsMoreThanItsLimitOnDisk,
-        "Le délai demande {needed}\u{a0}Go sur le disque, plus que sa limite de {most}\u{a0}Go\u{a0}: choisissez un délai plus court ou relevez la limite sur la page Instant Delay des paramètres.",
+        "Le délai demande {needed}\u{a0}Go sur le disque, plus que sa limite de {most}\u{a0}Go\u{a0}: choisissez un délai plus court ou relevez la limite sur la page Délai instantané des paramètres.",
     ),
     (
         Key::ServiceTheDelayNeedsMoreThanItsLimitOfMemory,
-        "Le délai demande {needed}\u{a0}Mo de mémoire, plus que sa limite de {most}\u{a0}Mo\u{a0}: choisissez un délai plus court, relevez la limite ou gardez-le sur le disque sur la page Instant Delay des paramètres.",
+        "Le délai demande {needed}\u{a0}Mo de mémoire, plus que sa limite de {most}\u{a0}Mo\u{a0}: choisissez un délai plus court, relevez la limite ou gardez-le sur le disque sur la page Délai instantané des paramètres.",
     ),
     (
         Key::ServiceDisplayCaptureIsNotAvailableOn,
@@ -475,7 +475,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceEachDestinationHasItsOwnDelay,
-        "Chaque destination a son propre délai\u{a0}: changez-les dans Paramètres, Instant Delay.",
+        "Chaque destination a son propre délai\u{a0}: changez-les dans Paramètres > Délai instantané.",
     ),
     (
         Key::ServiceTheDelaySettingCouldNotBe,
@@ -512,8 +512,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceNoFolderCanHoldTheDelay,
-        "Aucun dossier ne peut contenir le délai\u{a0}: choisissez-en un sur la page Instant \
-         Delay des paramètres.",
+        "Aucun dossier ne peut contenir le délai\u{a0}: choisissez-en un sur la page Délai \
+         instantané des paramètres.",
     ),
     (
         Key::ServiceTheFolderForTheDelayCould,
@@ -522,8 +522,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceTheDelayNeedsGbOnDisk,
         "Le délai demande {needed}\u{a0}Go sur le disque et {available}\u{a0}Go sont \
-         libres\u{a0}: choisissez un délai plus court ou un autre dossier sur la page Instant \
-         Delay des paramètres.",
+         libres\u{a0}: choisissez un délai plus court ou un autre dossier sur la page Délai \
+         instantané des paramètres.",
     ),
     (
         Key::ServiceTheDelayIsTooLongFor,

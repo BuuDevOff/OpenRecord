@@ -384,3 +384,15 @@ fn a_refusal_stands_in_french_inside_a_french_line() {
         "{record}"
     );
 }
+
+/// Settings names the page "Délai instantané", so what sends the user there
+/// says the same.
+#[test]
+fn french_names_the_delay_as_its_page_does() {
+    let page = super::text(Key::CategoryInstantDelay, Language::French);
+    assert_eq!(page, "Délai instantané");
+    for key in Key::ALL {
+        let french = super::text(*key, Language::French);
+        assert!(!french.contains("Instant Delay"), "{key:?}: {french}");
+    }
+}

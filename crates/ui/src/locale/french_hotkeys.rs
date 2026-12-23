@@ -65,9 +65,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysDelayOn,
-        "Activer le dernier Instant Delay utilisé",
+        "Activer le dernier délai instantané utilisé",
     ),
-    (Key::HotkeysDelayOff, "Désactiver Instant Delay"),
+    (Key::HotkeysDelayOff, "Désactiver le délai instantané"),
     (
         Key::HotkeysDelayIncrease,
         "Augmenter le délai jusqu’au préréglage intégré suivant",
@@ -86,7 +86,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::HotkeysDelayReturn,
-        "Quitter Instant Delay et revenir au direct",
+        "Quitter le délai instantané et revenir au direct",
     ),
     (
         Key::HotkeysUndo,
@@ -216,7 +216,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::HotkeysTakenByPreset,
         "{keys} applique votre préréglage de délai «\u{a0}{name}\u{a0}». Choisissez d’autres \
-         touches, ou changez-le d’abord sur la page Instant Delay.",
+         touches, ou changez-le d’abord sur la page Délai instantané.",
     ),
     // Shortcuts that work in the background.
     (Key::HotkeysRegistering, "Déclaration auprès du système…"),
