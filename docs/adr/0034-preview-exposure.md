@@ -127,19 +127,31 @@ These cases are known misses. All of them err towards drawing.
 - **One display asleep.** `GUID_SESSION_DISPLAY_STATUS` describes the
   session's displays as a whole. One monitor of several turned off is not
   detected.
-- **Z order changed without a counted event.** One case was seen live: a
-  window raised in Z order by `SetWindowPos` from the background, without
-  being shown, moved, resized or activated. It produced no event the
-  tracker counted, and it was noticed only at an unrelated event 2.3 s
-  later. The tracker now also counts `EVENT_OBJECT_REORDER` reported on
-  the desktop window, whatever its object id. Whether Windows sends that
-  event for this case is not verified. Raising a window by clicking it
-  activates it, and activation is an event.
 - **Our own windows.** Windows of our own process never count as cover.
 - **Win+D.** The shell's desktop window is ignored, so "show desktop" is
   seen only through the windows it minimises or hides.
 - **Linux and macOS.** Both answer `Unknown`, so only GPUI's own
   visibility applies.
+
+## Checked on a real desktop
+
+`crates/platform/tests/exposure_live.rs` does to a real Windows session
+what the other tests do with fakes. It takes the desktop over and locks
+it, so it only runs on a machine made for the run
+(`.github/workflows/desktop-session.yml`), again whenever the tracker
+changes. On Windows Server 2025, 2026-12-22 (run 51195606437):
+
+- **A window of another process raised in Z order alone**, by
+  `SetWindowPos` without being shown, moved, resized or activated: seen
+  15 times out of 15, 3.0 ms after at the median and 3.1 ms at most.
+  Windows reports it as `EVENT_OBJECT_REORDER` on the desktop window. An
+  earlier version of the tracker did not count that event, and once
+  noticed such a window only 2.3 s later, at an unrelated one.
+- **The display turned off** (`SC_MONITORPOWER`): `DisplayOff` after
+  36 ms, `Visible` 9 ms after it was turned on again.
+- **The session locked** (`LockWorkStation`): `SessionLocked` after
+  154 ms. Nothing there can unlock it again: the unlock notification is
+  covered by a unit test only.
 
 ## Options considered
 

@@ -277,9 +277,8 @@ unsafe extern "system" fn on_event(
     }
     // SAFETY: takes no arguments and returns the desktop window's handle.
     let desktop = unsafe { GetDesktopWindow() };
-    // A change in the Z order of top-level windows may be reported on their
-    // parent, the desktop, whatever the object id: keep it (not verified
-    // live, ADR-0034).
+    // A window raised or lowered and nothing else is reported on its
+    // parent, the desktop (`tests/exposure_live.rs`, ADR-0034).
     let desktop_reorder = event == EVENT_OBJECT_REORDER && window == desktop;
     // Carets, cursors, scroll bars and other parts of windows move all the
     // time and never change what covers a window.

@@ -101,5 +101,6 @@ touched.
 - Not verified on a loaded machine or with a real encoder: whether the
   steps relieve a real load, and whether the readings of a real monitor
   and real meters cross the policy's limits as the fakes do, are not
-  measured. The display-off and locked-session answers are tested with
-  fakes only, as in ADR-0034.
+  measured. The display-off and locked-session answers come from the
+  exposure tracker, checked on a real desktop since (ADR-0034); that the
+  Program view stops for them is tested with a fake one.

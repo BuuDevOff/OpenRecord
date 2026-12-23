@@ -189,6 +189,12 @@ cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::live
 opens the first one's media source. Linux (PipeWire portal) and macOS
 (ScreenCaptureKit) capture: none yet.
 
+Whether a window can be seen, with another raised over it, the display
+off and the session locked (`crates/platform/tests/exposure_live.rs`),
+is never run by hand: it takes the desktop over and leaves it locked.
+`.github/workflows/desktop-session.yml` runs it on a throwaway Windows
+machine when the exposure tracker changes, or from the Actions page.
+
 ## 8. Long runs, soak and benchmarks
 
 No device: these only take long. Run them in release, one at a time, on
