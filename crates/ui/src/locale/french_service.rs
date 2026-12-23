@@ -150,6 +150,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheEncoderCouldNotStart,
+        "L’encodeur n’a pas pu démarrer.",
+    ),
+    (
+        Key::ServiceOneEncoderMoreCouldNotStart,
         "L’encodeur n’a pas pu démarrer\u{a0}: fermez les autres applications qui enregistrent \
          ou diffusent, ou éteignez un canevas dont vous n’avez pas besoin, puis réessayez.",
     ),

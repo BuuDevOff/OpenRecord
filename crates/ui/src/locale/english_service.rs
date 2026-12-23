@@ -275,6 +275,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheEncoderCouldNotStart,
+        "The encoder could not start.",
+    ),
+    (
+        Key::ServiceOneEncoderMoreCouldNotStart,
         "The encoder could not start: close other apps that record or stream, or turn off a \
          canvas you do not need, then try again.",
     ),

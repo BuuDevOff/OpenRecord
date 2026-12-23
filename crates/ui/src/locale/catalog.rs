@@ -694,6 +694,7 @@ keys! {
     ServiceTheFileCouldNotBeCreated = "service.the_file_could_not_be_created",
     ServiceTheDisplayCaptureFailed = "service.the_display_capture_failed",
     ServiceTheEncoderCouldNotStart = "service.the_encoder_could_not_start",
+    ServiceOneEncoderMoreCouldNotStart = "service.one_encoder_more_could_not_start",
     ServiceTheEncoderCouldNotOpen = "service.the_encoder_could_not_open",
     ServiceTheFileCouldNotBeWritten = "service.the_file_could_not_be_written",
     ServiceTheThreadsCouldNotStart = "service.the_threads_could_not_start",

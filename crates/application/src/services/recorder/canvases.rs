@@ -14,7 +14,7 @@ use std::time::Duration;
 use openrecord_domain::scene::SceneCollection;
 use tracing::warn;
 
-use crate::ports::recorder::{LaunchedRecording, RecordedFile, SceneOnAir};
+use crate::ports::recorder::{LaunchedRecording, RecordedFile, SceneOnAir, ENCODER_NOT_STARTED};
 use crate::services::scene::SceneService;
 
 /// Name of the thread that stops a canvas's file beside the first's.
@@ -29,10 +29,21 @@ pub(super) struct Several {
     pub(super) left_out: Option<String>,
 }
 
+/// What is said of a canvas beside the first whose encoder did not open: the
+/// card may not give one encoder more, and the note has room for what to do.
+const ONE_ENCODER_MORE: &str =
+    "The encoder could not start: close other apps that record or stream, or turn off a canvas \
+     you do not need, then try again.";
+
 /// Why the canvas `name` is left out of a recording, for `reason`, which
 /// may say so of that canvas already.
 pub(super) fn left_out(name: &str, reason: &str) -> String {
     let start = format!("The {name} canvas is not recorded: ");
+    let reason = if reason == ENCODER_NOT_STARTED {
+        ONE_ENCODER_MORE
+    } else {
+        reason
+    };
     if reason.starts_with(&start) {
         reason.to_owned()
     } else {

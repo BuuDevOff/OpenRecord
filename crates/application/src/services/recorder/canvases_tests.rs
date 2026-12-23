@@ -460,6 +460,9 @@ fn a_canvas_without_its_file_is_told_before_what_the_other_says_and_once() {
     assert_eq!(left_out("Mobile", said), said);
     let reason = "the chosen canvas no longer exists.";
     assert_eq!(left_out("Mobile", reason), said);
+    // One encoder more than the card gives: the note says what to do.
+    let refused = left_out("Mobile", ENCODER_NOT_STARTED);
+    assert!(refused.contains("turn off a canvas"), "{refused}");
     let several = |left_out| Several {
         runs: vec![(named("PC.mp4"), Box::new(Noted) as _)],
         left_out,

@@ -29,6 +29,10 @@ pub use selection::{
     RecordedCanvases, RecordedTracks, RecordingSelection, SelectionProblem,
 };
 
+/// What a launcher says of an encoder that did not open. Short: it is shown
+/// in the status line, behind what could not start.
+pub const ENCODER_NOT_STARTED: &str = "The encoder could not start.";
+
 /// What one recording left on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedFile {

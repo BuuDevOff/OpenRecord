@@ -79,9 +79,7 @@ const CREATE_FAILED: &str = "The file could not be created.";
 /// Capture did not start.
 const CAPTURE_FAILED: &str = "The display capture failed.";
 /// The encoder did not open.
-const ENCODER_FAILED: &str =
-    "The encoder could not start: close other apps that record or stream, or turn off a canvas \
-     you do not need, then try again.";
+const ENCODER_FAILED: &str = openrecord_application::ports::recorder::ENCODER_NOT_STARTED;
 /// The muxer did not start.
 const MUX_FAILED: &str = "The file could not be written.";
 /// A pipeline thread did not start.
