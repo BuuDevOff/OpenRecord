@@ -40,6 +40,7 @@ use crate::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingFolder,
 };
 use crate::ports::resources::{FreeSpace, OutputMeters, OutputSnapshot};
+use crate::ports::volume_space::SpaceLevel;
 use crate::services::disk_space_guard::{SpaceAction, StartDecision};
 use crate::services::disk_space_monitor::DiskSpaceMonitor;
 
@@ -275,7 +276,16 @@ impl SpaceWatchedRecorder {
                             rate = measured;
                         }
                         last = now;
-                        lock(&monitor).poll(rate)
+                        let mut monitor = lock(&monitor);
+                        let action = monitor.poll(rate);
+                        // Room again: the line under Record is no
+                        // longer true.
+                        if action == Ok(SpaceAction::Continue)
+                            && monitor.status().level == SpaceLevel::Ample
+                        {
+                            lock(&shared).note = None;
+                        }
+                        action
                     };
                     match action {
                         Ok(SpaceAction::Continue) => {}
@@ -403,7 +413,10 @@ impl Recorder for SpaceWatchedRecorder {
             } => RecorderStatus::Recording {
                 path,
                 recorded,
-                note: shared.note.map(str::to_owned).or(note),
+                // What the recording lacks, such as its sound, comes
+                // first: nothing else says it, while the transport bar
+                // shows the free space and its level (ADR-0162).
+                note: note.or_else(|| shared.note.map(str::to_owned)),
                 paused,
             },
             RecorderStatus::Ready {
@@ -788,6 +801,42 @@ mod tests {
             rig.recorder.status(),
             RecorderStatus::Ready { problem: None, .. }
         ));
+    }
+
+    #[test]
+    fn the_low_space_line_goes_once_there_is_room_again() {
+        let rig = rig(3 * GIB);
+        rig.recorder.start().expect("it starts, warned");
+        assert_eq!(note(&rig.recorder).as_deref(), Some(SPACE_LOW));
+        rig.probe.set(Ok(free(200 * GIB)));
+        wait_until("the line to go", || note(&rig.recorder).is_none());
+        // Low again, said again.
+        rig.probe.set(Ok(free(3 * GIB)));
+        wait_until("the line to come back", || {
+            note(&rig.recorder).as_deref() == Some(SPACE_LOW)
+        });
+        rig.recorder.stop().expect("it stops");
+    }
+
+    #[test]
+    fn low_space_does_not_hide_that_a_recording_has_no_sound() {
+        let rig = rig(3 * GIB);
+        rig.recorder.start().expect("it starts, warned");
+        let silent = "Recording without sound: audio did not start.";
+        *lock(&rig.inner.says) = Some(RecorderStatus::Recording {
+            path: file().path,
+            recorded: Duration::from_secs(1),
+            note: Some(silent.into()),
+            paused: false,
+        });
+        assert_eq!(note(&rig.recorder).as_deref(), Some(silent));
+        assert_eq!(
+            rig.recorder.free_space().map(|space| space.level),
+            Some(SpaceLevel::Low),
+            "the transport bar still shows that space is low"
+        );
+        *lock(&rig.inner.says) = None;
+        rig.recorder.stop().expect("it stops");
     }
 
     #[test]
