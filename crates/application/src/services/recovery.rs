@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use crate::cancellation::CancellationToken;
 use crate::ports::recovery::{
-    display_name, plain_bytes, plain_duration, Content, Discarded, LostTail, ProgressReport,
-    RecoveryError, RecoveryPort, RecoveryProgress, RecoveryScan, RepairExtent, RepairOutput,
-    SessionScan, SessionStatus, Validation,
+    display_name, plain_bytes, plain_duration, Content, Discarded, JournalFinding, LostTail,
+    ProgressReport, RecoveryError, RecoveryPort, RecoveryProgress, RecoveryScan, RepairExtent,
+    RepairOutput, SessionScan, SessionStatus, UnrecoverableReason, Validation,
 };
 
 /// Scans, repairs, validates and, on request, discards.
@@ -338,7 +338,9 @@ pub struct SessionReport {
     /// Whether the user should look at it: a recording that was not
     /// stopped cleanly (it has a journal and is not clean), or one that
     /// can be repaired. Never a recording in progress, nor one the user
-    /// dismissed (ADR-0126).
+    /// dismissed (ADR-0126), nor one stopped cleanly whose file is no
+    /// longer there: the user moved, renamed or deleted it, and only its
+    /// journal stayed.
     pub needs_attention: bool,
 }
 
@@ -350,6 +352,7 @@ impl SessionReport {
         let repairable = status.is_repairable();
         let needs_attention = status != SessionStatus::InProgress
             && !scan.dismissal.is_dismissed()
+            && !taken_away(&scan)
             && ((scan.journal.is_some() && status != SessionStatus::Clean)
                 || status == SessionStatus::Recoverable);
         let names: Vec<String> = scan
@@ -382,6 +385,19 @@ impl SessionReport {
             scan,
         }
     }
+}
+
+/// Whether `scan` is a recording stopped cleanly, as its journal says,
+/// whose file is not there any more.
+fn taken_away(scan: &SessionScan) -> bool {
+    scan.status == SessionStatus::Unrecoverable(UnrecoverableReason::MediaMissing)
+        && matches!(
+            scan.journal_finding,
+            JournalFinding::Valid {
+                finalized: true,
+                ..
+            }
+        )
 }
 
 impl fmt::Display for SessionReport {
@@ -478,8 +494,8 @@ mod tests {
     use super::*;
     use crate::cancellation::cancellation_pair;
     use crate::ports::recovery::{
-        Dismissal, Fingerprints, JournalFinding, LostBasis, RecoveryPhase, RecoveryProblem,
-        StopReason, TrackContent, TrackKind, UnrecoverableReason, ValidationMismatch,
+        Dismissal, Fingerprints, LostBasis, RecoveryPhase, RecoveryProblem, StopReason,
+        TrackContent, TrackKind, ValidationMismatch,
     };
 
     const DIR: &str = "/home/someone/Private Videos";
@@ -911,6 +927,29 @@ Unfinished repair files of no recording were left alone: \"gone.recovered.mp4.or
             assert!(!text.contains('/') && !text.contains('\\'), "{text}");
         }
     }
+    #[test]
+    fn a_finished_recording_the_user_moved_needs_no_attention() {
+        let missing = SessionStatus::Unrecoverable(UnrecoverableReason::MediaMissing);
+        let mut moved = session("moved.mp4", missing, true);
+        moved.journal_finding = JournalFinding::Valid {
+            finalized: true,
+            damaged_record: false,
+        };
+        // Its journal never got its last record: the file of a recording
+        // cut short is gone, which the user is told.
+        let lost = session("lost.mp4", missing, true);
+        let (service, _) = service(FakePort {
+            scan: Some(scan_of(vec![moved, lost])),
+            ..FakePort::default()
+        });
+        let report = service.scan(Path::new(DIR), &[]).unwrap();
+        let attention: Vec<String> = report
+            .attention()
+            .map(|session| session.scan.media_name())
+            .collect();
+        assert_eq!(attention, ["lost.mp4"]);
+    }
+
     #[test]
     fn a_dismissed_recording_is_reported_as_such_and_needs_no_attention() {
         let empty = SessionStatus::Unrecoverable(UnrecoverableReason::Empty);

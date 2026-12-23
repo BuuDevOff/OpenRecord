@@ -336,6 +336,10 @@ impl LaunchedRecording for TrackedRun {
 mod startup_tests;
 
 #[cfg(test)]
+#[path = "recovery_moved_tests.rs"]
+mod moved_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::mpsc;
 
