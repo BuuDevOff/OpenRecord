@@ -28,7 +28,8 @@ read -r -d '' rules <<'JSON' || true
       "cargo check / fmt / clippy (ubuntu-latest)",
       "cargo check / fmt / clippy (windows-latest)",
       "cargo check / fmt / clippy (macos-latest)",
-      "cargo-deny (licenses, advisories, sources)"
+      "cargo-deny (licenses, advisories, sources)",
+      "cargo-audit (RustSec advisories)"
     ]
   },
   "enforce_admins": true,

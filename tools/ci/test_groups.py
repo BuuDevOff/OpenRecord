@@ -1,10 +1,10 @@
-"""The test groups of the ci workflow miss no crate, and the workflow and
+"""The test groups of the ci workflow miss no crate, and the workflows and
 the branch protection use the same names. Its lints name the warnings of
 every crate (ADR-0347).
 
     python3 -m unittest discover -s tools/ci
 
-Only the standard library, so the two files are read as text.
+Only the standard library, so the files are read as text.
 """
 
 from __future__ import annotations
@@ -24,12 +24,13 @@ import groups
 from groups import GROUPS, ROOT, problems
 
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+AUDITS = (ROOT / ".github/workflows/deny.yml").read_text(encoding="utf-8")
 PROTECTION = (ROOT / "tools/github/protect-main.sh").read_text(encoding="utf-8")
 
 
-def jobs() -> dict[str, str]:
+def jobs(workflow: str = WORKFLOW) -> dict[str, str]:
     """The text of each job of the workflow, by its id."""
-    parts = re.split(r"^  ([\w-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
+    parts = re.split(r"^  ([\w-]+):\n", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
@@ -80,14 +81,15 @@ class Workflow(unittest.TestCase):
         last = everything.pop("result")
         self.assertEqual(listed(last, "needs"), list(everything))
 
-    def test_the_protected_names_are_reported_by_the_workflow(self):
+    def test_the_protected_names_are_reported_by_the_workflows(self):
         names = [jobs()["result"].split("name: ", 1)[1].split("\n", 1)[0]]
         check = jobs()["check"]
         pattern = check.split("name: ", 1)[1].split("\n", 1)[0]
         names += [pattern.replace("${{ matrix.os }}", os) for os in listed(check, "os")]
+        names += [job.split("name: ", 1)[1].split("\n", 1)[0] for job in jobs(AUDITS).values()]
         contexts = PROTECTION.split('"contexts": [', 1)[1].split("]", 1)[0]
         required = re.findall(r'"(.+)"', contexts)
-        self.assertEqual(sorted(n for n in required if "cargo-deny" not in n), sorted(names))
+        self.assertEqual(sorted(required), sorted(names))
 
 
 class Lints(unittest.TestCase):
