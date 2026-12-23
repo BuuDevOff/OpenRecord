@@ -158,6 +158,7 @@ pub(crate) fn panel_bar(
         .id("panel-bar")
         .flex_none()
         .h(px(PANEL_BAR_HEIGHT))
+        .bg(palette.window_plate)
         .flex()
         .items_center()
         .child(
