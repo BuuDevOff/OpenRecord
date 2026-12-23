@@ -625,15 +625,22 @@ fn a_request_that_comes_a_byte_at_a_time_holds_neither_the_deadline_nor_a_cancel
 
 #[test]
 fn the_listener_takes_a_fixed_port_and_the_localhost_name() {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
-    let redirect = RedirectConfig {
-        host: RedirectHost::Localhost,
-        port: Some(port),
-        path: "/cb".into(),
-    };
-    let mut pending = LoopbackRedirectListener.open(&redirect).unwrap();
+    // A port that was free a moment ago: another test may have taken it
+    // since, so more than one is tried.
+    let (port, redirect, mut pending) = (0..20)
+        .find_map(|_| {
+            let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = free.local_addr().unwrap().port();
+            drop(free);
+            let redirect = RedirectConfig {
+                host: RedirectHost::Localhost,
+                port: Some(port),
+                path: "/cb".into(),
+            };
+            let pending = LoopbackRedirectListener.open(&redirect).ok()?;
+            Some((port, redirect, pending))
+        })
+        .expect("a free port is listened on");
     assert_eq!(
         pending.redirect_uri(),
         format!("http://localhost:{port}/cb")
