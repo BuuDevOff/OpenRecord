@@ -193,7 +193,8 @@ pub(in crate::recording) fn program_with(
     scenes.set_active(scene).unwrap();
     let colour = SourceKind::Color {
         rgba: SCENE_RGBA,
-        size: Size::new(640, 360),
+        // The whole stage, whatever the size of the canvas.
+        size: Size::new(1920, 1080),
     };
     scenes.add_source(scene, colour, None).unwrap();
     let store = Arc::new(InMemoryPreferencesStore::default());

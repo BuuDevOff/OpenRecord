@@ -13,7 +13,6 @@ use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer};
 use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuSceneCompositor;
-use openrecord_domain::canvas::Size;
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
 };
@@ -37,7 +36,7 @@ fn halves(frame: &VideoFrame) -> (u8, u8) {
 fn the_recorded_program_shows_a_page_over_the_scene_with_its_transparency() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let scene = SceneSource {
-        scenes: page_over_green(Size::new(WIDTH, HEIGHT)),
+        scenes: page_over_green(),
         images: Arc::new(ImageFileLoader::new()),
         reconnects: None,
         widgets: None,

@@ -130,8 +130,9 @@ pub(crate) fn page(size: Size) -> SourceKind {
     })
 }
 
-/// A scene of a green picture with a browser source of `size` over it.
-pub(crate) fn page_over_green(size: Size) -> Arc<SceneService> {
+/// A scene of a green picture with a browser source over it, each as large
+/// as the stage.
+pub(crate) fn page_over_green() -> Arc<SceneService> {
     let scenes = Arc::new(SceneService::in_memory());
     let scene = scenes.add_scene(Some("Main")).unwrap();
     scenes.set_active(scene).unwrap();
@@ -140,13 +141,15 @@ pub(crate) fn page_over_green(size: Size) -> Arc<SceneService> {
         size: Size::new(1920, 1080),
     };
     scenes.add_source(scene, green, None).unwrap();
-    scenes.add_source(scene, page(size), None).unwrap();
+    scenes
+        .add_source(scene, page(Size::new(1920, 1080)), None)
+        .unwrap();
     scenes
 }
 
 #[test]
 fn the_app_preview_draws_a_page_over_the_scene_with_its_transparency() {
-    let scenes = page_over_green(Size::new(1920, 1080));
+    let scenes = page_over_green();
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let preview = crate::program_preview(
         Arc::clone(&scenes),

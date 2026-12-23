@@ -58,7 +58,9 @@ fn a_word_goes_on_in_the_next_run() {
         run("Kappa"),
         run("!!"),
     ];
-    let Some((rows, _)) = wrapped(&runs, 75.0, 20) else {
+    // Wider than each word and narrower than two of them, in Arial and in
+    // the larger DejaVu Sans.
+    let Some((rows, _)) = wrapped(&runs, 88.0, 20) else {
         return;
     };
     assert_eq!(rows, ["nova: ", "hello ", "Kappa!!"].map(str::to_owned));
