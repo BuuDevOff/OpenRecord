@@ -128,7 +128,8 @@ own delay, the one you choose here ends the hold too: a channel set to more
 keeps its own.
 A channel you stop and start again meanwhile stays held back too. Pressed
 while the stream plays out what waits, it ends the stream at once, and what
-waited is not shown.
+waited is not shown. On a stream without a delay it needs room for the delay
+you saved, or for 30 seconds when that does not fit.
 
 ## Changing the delay while live
 

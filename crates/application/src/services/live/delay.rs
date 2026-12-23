@@ -1135,7 +1135,7 @@ impl InstantDelayControl for InstantDelay {
                 drop(phase);
                 self.change(command, confirmed)
             }
-            (_, DelayCommand::EmergencyProtection) => refused(NOTHING_TO_HOLD),
+            (Phase::Idle, DelayCommand::EmergencyProtection) => refused(NOTHING_TO_HOLD),
             // The delay it starts with asked again changes nothing.
             (Phase::Starting(saved), DelayCommand::Target(target))
                 if saved.armed().unwrap_or(StreamDelay::OFF) == target =>

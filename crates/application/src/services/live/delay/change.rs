@@ -23,7 +23,7 @@ use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl, LoweringChoice,
 };
 use crate::ports::packet_store::DelaySizing;
-use crate::ports::preferences::{is_large_drop, DelayPlanPreferences, DelayPreferences};
+use crate::ports::preferences::is_large_drop;
 use crate::services::delay_controller::{DelayMailbox, Lowering, StopChoice, TargetCommand};
 use crate::services::delay_multistream::ResolvedPlan;
 use crate::services::streaming::LiveLane;
@@ -210,13 +210,16 @@ impl InstantDelay {
         confirmed: bool,
     ) -> Result<(), DelayCommandError> {
         let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
+        if command == DelayCommand::EmergencyProtection {
+            return self.hold_back();
+        }
         let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
         let mut plan = self.plan_settings().map_err(DelayCommandError::Refused)?;
         let each = plan.per_destination;
         let target = match command {
-            DelayCommand::EmergencyProtection => return self.hold_back(&settings, &plan),
             DelayCommand::Target(target) => target,
-            DelayCommand::ReturnToLive => {
+            // Judged above.
+            DelayCommand::EmergencyProtection | DelayCommand::ReturnToLive => {
                 plan.per_destination = false;
                 StreamDelay::OFF
             }
@@ -300,13 +303,14 @@ impl InstantDelay {
     /// [`EMERGENCY_DELAY_SECONDS`]; the settings do not change.
     ///
     /// Once a delay runs the storage it has is enough, so the disk is not
-    /// waited for: only a stream that has none yet makes some first.
-    fn hold_back(
-        &self,
-        settings: &DelayPreferences,
-        plan: &DelayPlanPreferences,
-    ) -> Result<(), DelayCommandError> {
+    /// waited for: only a stream that has none yet makes some first, for
+    /// [`EMERGENCY_DELAY_SECONDS`] when the saved delay does not fit. The
+    /// settings only say how long, so ones that cannot be read refuse
+    /// nothing.
+    fn hold_back(&self) -> Result<(), DelayCommandError> {
         let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
+        let settings = self.settings().unwrap_or_default();
+        let plan = self.plan_settings().unwrap_or_default();
         let mut phase = lock(&self.phase);
         let Phase::Live(stream) = &mut *phase else {
             // It ended just now.
@@ -318,14 +322,18 @@ impl InstantDelay {
         }
         let mut resolved = lock(&self.plan)
             .clone()
-            .unwrap_or_else(|| plan::resolve(settings, plan, &lock(&self.streamed)));
+            .unwrap_or_else(|| plan::resolve(&settings, &plan, &lock(&self.streamed)));
+        let shortest =
+            StreamDelay::from_seconds(EMERGENCY_DELAY_SECONDS).unwrap_or(StreamDelay::MAX);
         let over = [stream.target, settings.target]
             .into_iter()
             .find(|delay| !delay.is_off())
-            .or_else(|| StreamDelay::from_seconds(EMERGENCY_DELAY_SECONDS).ok())
-            .unwrap_or(StreamDelay::MAX);
-        let over = match &stream.running {
-            Some(running) => over.min(running.sized),
+            .unwrap_or(shortest);
+        let over = match &mut stream.running {
+            Some(running) => {
+                running.moved(self.hook.move_progress());
+                over.min(running.sized)
+            }
             None => over,
         };
         for planned in &mut resolved.delays {
@@ -333,11 +341,28 @@ impl InstantDelay {
                 planned.target = over;
             }
         }
-        let longest = plan::longest(&resolved);
-        let need = self.storage_needed(stream, longest)?;
-        if let Some(need) = need {
+        let mut longest = plan::longest(&resolved);
+        let need = if stream.running.is_some() {
+            // The channels that play from the store hold whatever it has
+            // room for, a raise it could not make included.
+            None
+        } else {
+            self.storage_needed(stream, longest)?
+        };
+        if let Some(mut need) = need {
             drop(phase);
-            let made = self.make_storage(&need)?;
+            let made = match self.make_storage(&need) {
+                Err(_) if longest > shortest => {
+                    warn!("no storage for the saved delay: the emergency takes a shorter one");
+                    longest = shortest;
+                    need.sizing.delay = shortest;
+                    for planned in &mut resolved.delays {
+                        planned.target = planned.target.min(shortest);
+                    }
+                    self.make_storage(&need)?
+                }
+                made => made?,
+            };
             phase = lock(&self.phase);
             let Phase::Live(stream) = &mut *phase else {
                 // It ended meanwhile: nothing leaves any more.

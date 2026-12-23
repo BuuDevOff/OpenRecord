@@ -14,8 +14,8 @@ use openrecord_media_core::{ManualMediaClock, Timestamp};
 use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
-    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, NOTHING_TO_HOLD,
-    PER_DESTINATION, SET_BEFORE_LIVE,
+    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_DELAY_SECONDS,
+    NOTHING_TO_HOLD, PER_DESTINATION, SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
@@ -33,6 +33,8 @@ use crate::services::delay_multistream::Exposure;
 use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
 use crate::services::packet_store::hook::{MoveProgress, StoreTap};
 
+mod emergency;
+
 /// Storage in memory that counts checks and media, and refuses when told.
 #[derive(Debug, Default)]
 struct CountingStorage {
@@ -40,6 +42,8 @@ struct CountingStorage {
     checked: Mutex<Vec<DelaySizing>>,
     opened_for: Mutex<Vec<DelaySizing>>,
     refuse: Mutex<Option<String>>,
+    /// The longest delay there is room for.
+    most: Mutex<Option<StreamDelay>>,
     /// The next medium made takes no write.
     unwritable: AtomicBool,
     during_check: Mutex<Option<During>>,
@@ -60,6 +64,14 @@ impl DelayStorage for CountingStorage {
         let during = self.during_check.lock().unwrap().take();
         if let Some(During(act)) = during {
             act();
+        }
+        if self
+            .most
+            .lock()
+            .unwrap()
+            .is_some_and(|most| sizing.delay > most)
+        {
+            return Err("The disk has no room for this delay.".to_owned());
         }
         self.refuse.lock().unwrap().clone().map_or(Ok(()), Err)
     }
