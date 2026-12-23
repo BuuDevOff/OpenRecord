@@ -197,8 +197,10 @@ none of the debug variables is set: an empty value counts as unset.
   `apps/desktop/src/recording/plan.rs`): NVENC, on an NVIDIA GPU with
   driver 570 or newer (`MINIMUM_DRIVER` in `crates/nvenc/src/library.rs`);
   the H.264 encoder the graphics driver gives to Media Foundation (AMD,
-  Intel and others); Windows' own software H.264 encoder; software AV1,
-  which alone makes the picture smaller (640×360 for a 1920×1080 canvas).
+  Intel and others); Windows' own software H.264 encoder; software AV1.
+  Only AV1 makes a scene's canvas smaller (1920×1080 becomes 640×360).
+  Without a scene, the display is recorded at 1920×1080 with the first
+  two, 1280×720 with software H.264 and 640×360 with AV1.
   An NVIDIA GPU is therefore not needed. For software H.264 on a machine
   with a GPU, look at its driver first. AV1 means no H.264 encoder of
   Media Foundation could be used either, as on a Windows N edition
