@@ -28,7 +28,8 @@
   `youtube`, `kick` and `json` modules (`HttpProviderMetadata`);
   `crates/ui/src/views/settings/destinations/stream_metadata.rs` (the
   Title section of the destination form).
-- **Supersedes / superseded by:** none.
+- **Supersedes / superseded by:** decision 4 is changed by ADR-0348 (proposed): the
+  titles are sent once the stream runs.
 
 ## Context
 
