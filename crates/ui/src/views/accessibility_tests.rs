@@ -11,10 +11,16 @@ use std::sync::Arc;
 
 use gpui::{px, size, TestAppContext, VisualTestContext};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::ports::preferences::{
+    DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
+    DelayProfile,
+};
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::delay_live_audio::KeptLive;
 use openrecord_application::services::destinations::DestinationDraft;
 use openrecord_domain::audio_routing::{default_document, AudioRoutingState, InputKind};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::Protocol;
 
 use super::a11y_audit::{frame, press, tree, walk_tab_stops, Tree, Walk};
@@ -64,6 +70,61 @@ pub(super) fn populated() -> UiServices {
             .expect("the channel is added");
     }
     services
+}
+
+/// [`populated`] with Instant Delay set so that its page draws every
+/// section `profile` has: a preset, a delay of its own for each channel,
+/// and a source kept live, whose warning is still to be answered.
+pub(super) fn delayed(profile: DelayProfile) -> UiServices {
+    let services = populated();
+    let mut settings = DelayPreferences {
+        target: StreamDelay::from_seconds(90).expect("a delay"),
+        ..DelayPreferences::DEFAULT
+    };
+    settings
+        .add_preset("Ranked", StreamDelay::from_seconds(120).expect("a delay"))
+        .expect("a preset");
+    let routing = services.audio.routing.as_ref().expect("a routing");
+    let kept = routing.document().inputs.last().expect("an input").id;
+    let store = &services.preferences;
+    store.save_delay_preferences(&settings).expect("in memory");
+    store
+        .save_delay_policy(DelayPolicyPreferences {
+            profile,
+            ..DelayPolicyPreferences::DEFAULT
+        })
+        .expect("in memory");
+    store
+        .save_delay_plan(&DelayPlanPreferences {
+            per_destination: true,
+            ..DelayPlanPreferences::DEFAULT
+        })
+        .expect("in memory");
+    store
+        .save_delay_live(&DelayLivePreferences {
+            kept: vec![KeptLive::Input(kept)],
+            ..DelayLivePreferences::default()
+        })
+        .expect("in memory");
+    services
+}
+
+/// Open the page of `category` from the tab bar, with the keyboard.
+pub(super) fn open_settings_page(cx: &mut VisualTestContext, category: SettingsCategory) {
+    tab_to(cx, TAB_BAR);
+    press(cx, "right");
+    press(cx, "enter");
+    tab_to(cx, RAIL);
+    let down = SettingsCategory::ALL
+        .into_iter()
+        .position(|known| known == category)
+        .expect("a category");
+    for _ in 0..down {
+        press(cx, "down");
+    }
+    for _ in 0..4 {
+        frame(cx);
+    }
 }
 
 /// The shell at 1440 x 900 over `services`, with a screen reader
@@ -199,6 +260,30 @@ fn every_settings_page_over_channels_and_a_routing_has_named_stops() {
     let mut cx = open_over(populated());
     let problems = walk_every_settings_page(&mut cx);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_instant_delay_page_has_named_stops_in_every_profile() {
+    let mut stops = Vec::new();
+    for profile in [
+        DelayProfile::Competitive,
+        DelayProfile::Balanced,
+        DelayProfile::Cinematic,
+    ] {
+        let mut cx = open_over(delayed(profile));
+        open_settings_page(&mut cx, SettingsCategory::InstantDelay);
+        let problems = walk(&mut cx, &format!("Instant Delay, {profile:?}"));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        let drawn = tree(&mut cx).nodes;
+        // The sources kept live are offered, but never in Competitive.
+        assert_eq!(
+            drawn.iter().any(|n| n.element.contains("delay-live-input")),
+            profile != DelayProfile::Competitive,
+            "{profile:?}"
+        );
+        stops.push(drawn.len());
+    }
+    assert!(stops[0] < stops[1] && stops[1] < stops[2], "{stops:?}");
 }
 
 #[test]

@@ -11,10 +11,11 @@
 use std::collections::HashSet;
 
 use gpui::{px, size, TestAppContext, VisualTestContext};
+use openrecord_application::ports::preferences::DelayProfile;
 use openrecord_domain::source::SourceKindTag;
 
 use super::a11y_audit::{frame, press, tree};
-use super::accessibility_tests::{populated, tab_to, RAIL, TAB_BAR};
+use super::accessibility_tests::{delayed, open_settings_page, populated, tab_to, RAIL, TAB_BAR};
 use super::settings::SettingsCategory;
 use super::Shell;
 use crate::locale::{asked, choose, text, Key, Language, LanguageChoice};
@@ -122,6 +123,28 @@ fn a_kept_french_reaches_every_page_the_app_opens() {
     left.extend(every_settings_page(&mut cx));
     assert!(left.is_empty(), "{}", left.join("\n"));
     speak(&mut cx, Language::English);
+}
+
+#[test]
+fn the_instant_delay_page_speaks_french_in_every_profile() {
+    for profile in [
+        DelayProfile::Competitive,
+        DelayProfile::Balanced,
+        DelayProfile::Cinematic,
+    ] {
+        let services = delayed(profile);
+        services
+            .preferences
+            .save_interface_language(Some("fr"))
+            .expect("kept in memory");
+        let mut cx = open(services);
+        open_settings_page(&mut cx, SettingsCategory::InstantDelay);
+        let left = english_left(&mut cx, &format!("Instant Delay, {profile:?}"));
+        let unnamed = tree(&mut cx).unnamed_controls();
+        speak(&mut cx, Language::English);
+        assert!(left.is_empty(), "{}", left.join("\n"));
+        assert_eq!(unnamed, Vec::<String>::new(), "{profile:?}");
+    }
 }
 
 #[test]
