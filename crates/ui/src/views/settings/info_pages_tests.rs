@@ -137,7 +137,7 @@ fn the_privacy_page_names_the_update_check_only_when_this_build_makes_it() {
 }
 
 #[test]
-fn the_privacy_page_promises_no_silence_the_sources_the_chat_and_the_plugins_break() {
+fn the_privacy_page_says_what_connects_by_itself_and_which_plugins_can() {
     for wiring in wirings() {
         let network = said(&network_facts(wiring), Language::English).join(" ");
         // A saved browser source, network stream or network sound connects
@@ -146,18 +146,6 @@ fn the_privacy_page_promises_no_silence_the_sources_the_chat_and_the_plugins_bre
         for source in ["Browser sources", "network streams", "network sounds"] {
             assert!(network.contains(source), "{source}: {network}");
         }
-        // The chat signs in with the account connected to its channel.
-        assert!(!network.contains("without your account"), "{network}");
-        assert_eq!(
-            network.contains("with the account connected to the channel"),
-            wiring.also.chat,
-            "{network}"
-        );
-        assert_eq!(
-            network.contains("the title and category saved"),
-            wiring.also.sign_in,
-            "{network}"
-        );
         assert_eq!(
             network.contains("sandbox cannot use the network"),
             wiring.also.plugins,

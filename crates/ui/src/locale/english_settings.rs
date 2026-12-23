@@ -115,6 +115,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          server.",
     ),
     (
+        Key::PrivacySources,
+        "Browser sources, network streams and network sounds connect by themselves to the \
+         address they were given, when Open Record starts too: a picture while something \
+         shows it, a sound while it is in the audio routing. Scenes you import can hold some.",
+    ),
+    (
         Key::PrivacyChat,
         "Opening the chat connects to the chat servers of the channels you turned on, \
          without your account; emote pictures are read from the platform only once you turn \
@@ -139,8 +145,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyPlugins,
-        "A plugin you turn on runs as a program with your rights: it can use the \
-         network, and Open Record does not control what it sends.",
+        "A plugin you turn on that runs as a program has your rights: it can use the \
+         network, and Open Record does not control what it sends. One that runs in the \
+         sandbox cannot use the network.",
     ),
     (
         Key::PrivacyDestinationsSaved,

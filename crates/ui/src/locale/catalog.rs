@@ -1489,8 +1489,7 @@ keys! {
     /// Sources that connect to their address by themselves (ADR-0304,
     /// ADR-0313, ADR-0323).
     PrivacySources = "settings.privacy.sources",
-    /// A sign-in contacts its platform (ADR-0253), and Go Live sets its
-    /// titles (ADR-0190).
+    /// A sign-in contacts its platform (ADR-0253).
     PrivacySignIn = "settings.privacy.sign_in",
     /// A plugin's network use is its own (ADR-0256).
     PrivacyPlugins = "settings.privacy.plugins",

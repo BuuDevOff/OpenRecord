@@ -73,8 +73,13 @@ on it:
 - Streams go only to the channels you turn on, or to your relay alone
   while it is on, once you press Go Live, and a stream key only to its
   own server.
-- What the chat, a platform sign-in, the titles set at Go Live and a
-  plugin you turn on contact.
+- Browser sources, network streams and network sounds connect by
+  themselves to the address you gave them, at a start too, while they are
+  in use: a picture while something shows it, a sound while it is in the
+  audio routing. Scenes you import can hold some.
+- What the chat, a platform sign-in and the titles set at Go Live contact.
+- What a plugin you turn on can contact: one that runs as a program can
+  use the network, one in the sandbox cannot.
 - The update check asks GitHub for the list of releases, with no
   account, token or identifier.
 - Where each kind of data is kept: destinations, sign-ins, the relay,

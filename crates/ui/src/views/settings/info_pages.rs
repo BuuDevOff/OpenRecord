@@ -217,6 +217,7 @@ pub(super) fn network_facts(wiring: Wiring) -> Vec<Key> {
         facts.push(Key::PrivacyInstaller);
     }
     facts.push(Key::PrivacyStreams);
+    facts.push(Key::PrivacySources);
     // With a sign-in set up, the chat is joined and the titles are set
     // with the account connected to each channel.
     let chat = if wiring.also.sign_in {

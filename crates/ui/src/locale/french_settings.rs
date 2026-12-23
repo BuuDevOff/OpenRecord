@@ -134,9 +134,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PrivacyChat,
         "L’ouverture du chat établit une connexion aux serveurs de chat des chaînes que \
-         vous avez activées, avec le compte connecté à la chaîne s’il y en a un\u{a0}; les \
-         images des emotes et les avatars ne sont lus auprès de la plateforme qu’une fois \
-         que vous les activez.",
+         vous avez activées, sans votre compte\u{a0}; les images des emotes ne sont lues \
+         auprès de la plateforme qu’une fois que vous les activez.",
     ),
     (
         Key::PrivacyChatSignedIn,
