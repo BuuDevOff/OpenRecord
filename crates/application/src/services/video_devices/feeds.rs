@@ -367,6 +367,30 @@ impl VideoDeviceCatalog for VideoDeviceFeeds {
     }
 }
 
+/// A catalog that remembers the modes last read through it: a device may
+/// come back with others than it had.
+#[derive(Debug)]
+struct Remembering {
+    catalog: Arc<dyn VideoDeviceCatalog>,
+    read: Mutex<Option<Arc<[VideoDeviceMode]>>>,
+}
+
+impl VideoDeviceCatalog for Remembering {
+    fn backend_id(&self) -> &'static str {
+        self.catalog.backend_id()
+    }
+
+    fn devices(&self) -> Result<Vec<VideoDeviceInfo>, VideoDeviceError> {
+        self.catalog.devices()
+    }
+
+    fn modes(&self, id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError> {
+        let modes = self.catalog.modes(id)?;
+        *lock(&self.read) = Some(Arc::from(modes.as_slice()));
+        Ok(modes)
+    }
+}
+
 /// The thread of one session.
 struct Runner {
     catalog: Arc<dyn VideoDeviceCatalog>,
@@ -636,7 +660,15 @@ impl Runner {
         if matches!(self.link.state(), LinkState::Idle) {
             self.start(&poll);
         } else {
-            for action in follow_poll(&mut self.link, &poll, self.catalog.as_ref()) {
+            let catalog = Remembering {
+                catalog: Arc::clone(&self.catalog),
+                read: Mutex::default(),
+            };
+            let actions = follow_poll(&mut self.link, &poll, &catalog);
+            if let Some(modes) = lock(&catalog.read).take() {
+                self.modes = modes;
+            }
+            for action in actions {
                 self.act(action);
             }
         }

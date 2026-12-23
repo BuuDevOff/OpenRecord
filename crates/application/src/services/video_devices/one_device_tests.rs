@@ -238,3 +238,26 @@ fn a_view_told_to_try_again_while_another_has_the_device_tries_once_it_is_free()
     assert_eq!(rig.opened().last(), Some(&LARGE()));
     drop(second);
 }
+
+#[test]
+fn the_modes_told_are_those_of_the_device_as_it_came_back() {
+    let rig = Rig::new();
+    let id = VideoDeviceId::new(CAMERA);
+    let mut feed = rig.view(None);
+    wait_for(&mut feed, "a frame", pictured);
+    rig.catalog.unplug();
+    rig.capture.device().fail = Some(VideoDeviceError::NotFound);
+    wait_for(&mut feed, "the unplug", |feed| {
+        feed.problem() == Some(DeviceProblem::NotConnected)
+    });
+    // On a slower port it offers only its small mode.
+    *rig.catalog.modes.lock().unwrap() = Ok(vec![SMALL()]);
+    rig.catalog.plug();
+    wait_for(&mut feed, "the replug", pictured);
+    assert_eq!(rig.opened(), [LARGE(), SMALL()]);
+    assert_eq!(rig.feeds.modes(&id), Ok(vec![SMALL()]));
+    // The mode every choice runs in now: nothing to say.
+    let mut chosen = rig.view(Some(choice(1920, 1080)));
+    wait_for(&mut chosen, "the same picture", pictured);
+    assert_eq!(chosen.other_format(), None);
+}
