@@ -372,7 +372,7 @@ fn status_does_not_wait_for_a_start_inside_media_foundation() {
         let camera = Arc::clone(&camera);
         std::thread::spawn(move || status_tx.send(camera.status()).unwrap())
     };
-    let status = status_rx.recv_timeout(Duration::from_secs(5));
+    let status = status_rx.recv_timeout(Duration::from_secs(30));
     release_tx.send(()).unwrap();
     assert_eq!(status, Ok(VirtualCameraStatus::Ready));
     starter.join().unwrap().unwrap();

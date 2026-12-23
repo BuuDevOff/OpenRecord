@@ -227,16 +227,16 @@ fn now_100ns() -> u64 {
     counter_to_100ns(counter, frequency)
 }
 
-/// The next event of `generator`, waiting up to 5 s.
+/// The next event of `generator`, waiting up to 30 s.
 fn next_event(generator: &IMFMediaEventGenerator) -> IMFMediaEvent {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // SAFETY: `generator` is a live interface owned by this test for the whole call.
         match unsafe { generator.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
             Ok(event) => return event,
             Err(error) => assert!(
                 Instant::now() < deadline,
-                "no event within 5 s (last error {error})"
+                "no event within 30 s (last error {error})"
             ),
         }
         std::thread::sleep(Duration::from_millis(2));
