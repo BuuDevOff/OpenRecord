@@ -6,6 +6,7 @@
 //! competing reader streams another file from the same disk, as a game
 //! loading its data.
 
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,6 +19,7 @@ use openrecord_application::ports::resources::ResourceMonitor as _;
 use openrecord_platform::SystemResourceMonitor;
 use serde_json::{json, Value};
 
+use crate::overlapped::{self, BlockWrite};
 use crate::system;
 
 /// Sector size the offsets, lengths and buffers are aligned to.
@@ -36,8 +38,8 @@ const FPS: u64 = 60;
 const GOP_FRAMES: u64 = 120;
 /// Audio bits per second, one packet per frame.
 const AUDIO_BITS: u64 = 160_000;
-/// Block buffers of the writer when an I/O thread writes them: the open
-/// block and three spare (the 4 MiB of write blocks of the
+/// Block buffers of the writer when an I/O thread writes them, or when
+/// their writes are overlapped: the open block and three spare (the 4 MiB of write blocks of the
 /// specification's § 4.3).
 const WRITE_BUFFERS: usize = 4;
 /// A slot being written.
@@ -64,11 +66,13 @@ pub struct Variant {
     pub thread: bool,
     /// The file's handle has a low I/O priority hint.
     pub low: bool,
+    /// The writer starts overlapped writes and goes on.
+    pub overlapped: bool,
 }
 
 impl Variant {
     /// `none`, `cached` or `unbuffered`, then `+thread` and `+low` in any
-    /// order.
+    /// order, or `+overlapped` alone.
     pub fn parse(name: &str) -> Option<Self> {
         let mut parts = name.split('+');
         let io = match parts.next()? {
@@ -81,15 +85,22 @@ impl Variant {
             io,
             thread: false,
             low: false,
+            overlapped: false,
         };
         for part in parts {
             match part {
                 "thread" => variant.thread = true,
                 "low" => variant.low = true,
+                "overlapped" => variant.overlapped = true,
                 _ => return None,
             }
         }
-        (io != Io::None || !(variant.thread || variant.low)).then_some(variant)
+        let plain = !(variant.thread || variant.low);
+        let known = match io {
+            Io::None => plain && !variant.overlapped,
+            Io::Cached | Io::Unbuffered => plain || !variant.overlapped,
+        };
+        known.then_some(variant)
     }
 
     /// The name [`Self::parse`] reads.
@@ -105,6 +116,9 @@ impl Variant {
         }
         if self.low {
             name.push_str("+low");
+        }
+        if self.overlapped {
+            name.push_str("+overlapped");
         }
         name
     }
@@ -239,6 +253,9 @@ struct Shared {
 struct Writes {
     first_lap: Vec<f64>,
     steady: Vec<f64>,
+    /// How long the calls that start overlapped writes took, of the later
+    /// laps.
+    submit: Vec<f64>,
     failures: u64,
 }
 
@@ -249,8 +266,15 @@ impl Writes {
         shared.written[index].store(WRITING, Ordering::SeqCst);
         let started = Instant::now();
         let result = system::write_all_at(file, slot * BLOCK as u64, block);
+        self.wrote(shared, blocks, sequence, started, result.is_ok());
+    }
+
+    /// Block `sequence`, whose write began at `started`, is written, or
+    /// failed.
+    fn wrote(&mut self, shared: &Shared, blocks: u64, sequence: u64, started: Instant, ok: bool) {
         let took = micros(started.elapsed());
-        if result.is_ok() {
+        let index = usize::try_from(sequence % blocks).unwrap_or(0);
+        if ok {
             shared.written[index].store(sequence + 1, Ordering::SeqCst);
         } else {
             self.failures += 1;
@@ -266,8 +290,85 @@ impl Writes {
         json!({
             "first_lap": stats(&mut self.first_lap),
             "steady": stats(&mut self.steady),
+            "submit": stats(&mut self.submit),
             "failures": self.failures,
         })
+    }
+}
+
+/// The overlapped writes of the writer: those the disk still does, in the
+/// order they were started, and the buffers to fill meanwhile.
+struct InFlight {
+    file: Arc<File>,
+    running: VecDeque<(u64, Instant, BlockWrite)>,
+    spare: Vec<Aligned>,
+    writes: Writes,
+}
+
+impl InFlight {
+    fn new(file: File) -> Self {
+        Self {
+            file: Arc::new(file),
+            running: VecDeque::with_capacity(WRITE_BUFFERS),
+            spare: (1..WRITE_BUFFERS).map(|_| Aligned::new(BLOCK)).collect(),
+            writes: Writes::default(),
+        }
+    }
+
+    /// Take back the buffers of the writes that ended, the oldest first;
+    /// wait for the oldest when `wait`.
+    fn collect(&mut self, shared: &Shared, blocks: u64, mut wait: bool) {
+        while let Some((sequence, started, write)) = self.running.front_mut() {
+            let Some(result) = write.result(wait) else {
+                return;
+            };
+            wait = false;
+            let (sequence, started) = (*sequence, *started);
+            self.writes
+                .wrote(shared, blocks, sequence, started, result.is_ok());
+            let ended = self.running.pop_front();
+            self.spare
+                .extend(ended.and_then(|(_, _, write)| write.into_block()));
+        }
+    }
+
+    /// Start writing the block `full` and give an empty one; counts in
+    /// `stalls` a wait for one.
+    fn seal(
+        &mut self,
+        shared: &Shared,
+        blocks: u64,
+        sequence: u64,
+        full: Aligned,
+        stalls: &mut u64,
+    ) -> Aligned {
+        let slot = sequence % blocks;
+        let index = usize::try_from(slot).unwrap_or(0);
+        shared.written[index].store(WRITING, Ordering::SeqCst);
+        let started = Instant::now();
+        if let Ok(write) = BlockWrite::start(&self.file, slot * BLOCK as u64, full) {
+            self.running.push_back((sequence, started, write));
+        } else {
+            self.writes.failures += 1;
+            self.spare.push(Aligned::new(BLOCK));
+        }
+        if sequence >= blocks {
+            self.writes.submit.push(micros(started.elapsed()));
+        }
+        self.collect(shared, blocks, false);
+        if self.spare.is_empty() {
+            *stalls += 1;
+            self.collect(shared, blocks, true);
+        }
+        self.spare.pop().expect("a write that ended gives one back")
+    }
+
+    /// Wait for every write.
+    fn finish(mut self, shared: &Shared, blocks: u64) -> Writes {
+        while !self.running.is_empty() {
+            self.collect(shared, blocks, true);
+        }
+        self.writes
     }
 }
 
@@ -282,6 +383,8 @@ enum Sink {
         to_io: SyncSender<(u64, Aligned)>,
         free: Receiver<Aligned>,
     },
+    /// Written by the writer itself, without waiting for the disk.
+    Overlapped(InFlight),
 }
 
 /// The store's writer: copies packets into the open block and seals it
@@ -332,6 +435,11 @@ impl Writer {
                     .send((sequence, full))
                     .expect("the I/O thread takes blocks");
             }
+            Sink::Overlapped(in_flight) => {
+                let full = std::mem::replace(&mut self.open, Aligned::new(0));
+                self.open =
+                    in_flight.seal(&self.shared, self.blocks, sequence, full, &mut self.stalls);
+            }
         }
         self.sequence += 1;
         self.fill = 0;
@@ -350,6 +458,9 @@ fn write_frames(mut store: Writer, mbps: u64, frames: u64, start: Instant) -> Va
         sleep_until(deadline);
         let began = Instant::now();
         let bytes = usize::try_from(frame_bytes(mbps, frame)).unwrap_or(0);
+        if let Sink::Overlapped(in_flight) = &mut store.sink {
+            in_flight.collect(&store.shared, store.blocks, false);
+        }
         store.append(bytes);
         let done = Instant::now();
         if done.duration_since(deadline) > period {
@@ -362,6 +473,7 @@ fn write_frames(mut store: Writer, mbps: u64, frames: u64, start: Instant) -> Va
     let blocks = store.sequence;
     let block_log = match store.sink {
         Sink::Direct(_, log) => Some(log.report()),
+        Sink::Overlapped(in_flight) => Some(in_flight.finish(&store.shared, store.blocks).report()),
         Sink::Discard | Sink::Thread { .. } => None,
     };
     json!({
@@ -573,6 +685,11 @@ pub fn trial(variant: Variant, options: &Options) -> Result<Value, String> {
     let mut io = None;
     let sink = match (&file, variant.thread) {
         (None, _) => Sink::Discard,
+        (Some(_), _) if variant.overlapped => {
+            let file = overlapped::open(&path, variant.io == Io::Unbuffered)
+                .map_err(|error| format!("no overlapped I/O: {:?}", error.kind()))?;
+            Sink::Overlapped(InFlight::new(file))
+        }
         (Some(file), false) => Sink::Direct(Arc::clone(file), Writes::default()),
         (Some(file), true) => {
             let (to_io, blocks_in) = mpsc::sync_channel(WRITE_BUFFERS);

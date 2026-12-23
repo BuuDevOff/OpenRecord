@@ -1,7 +1,7 @@
 //! The Instant Delay ring file I/O benchmark (`TASK.md` 17.3b, ADR-0242):
 //! cached against unbuffered writes, the writer's own thread against an
-//! I/O thread, and a low I/O priority hint, each measured for block write
-//! and read times, the frame times of the writer and of an idle 60 Hz
+//! I/O thread and overlapped writes, and a low I/O priority hint, each
+//! measured for block write and read times, the frame times of the writer and of an idle 60 Hz
 //! loop, the system file cache, and a competing reader's throughput.
 //! Results and method: `docs/benchmarks/delay-ring-io.md`.
 //!
@@ -23,13 +23,15 @@
 //!
 //! A variant is `none` (no file: the floor), `cached` or `unbuffered`,
 //! then `+thread` (an I/O thread writes the blocks) and `+low` (low I/O
-//! priority hint on the file). `matrix` makes its own folder inside DIR
+//! priority hint on the file), or `+overlapped` (the writer starts
+//! overlapped writes and looks at each frame which ended). `matrix` makes its own folder inside DIR
 //! and deletes it with every file in it at the end; with `--compete` it
 //! first writes a 1 GiB file there for the competing reader. Nothing
 //! written names a user, a path or a device.
 
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod overlapped;
 mod system;
 mod workload;
 
@@ -92,7 +94,7 @@ fn single(args: &[String]) -> Result<(), String> {
     let folder = flag(args, "--folder").ok_or("--folder is needed")?;
     let variant = flag(args, "--variant")
         .and_then(Variant::parse)
-        .ok_or("--variant takes none, cached or unbuffered, then +thread or +low")?;
+        .ok_or("--variant takes none, cached or unbuffered, then +thread, +low or +overlapped")?;
     let options = options(args, PathBuf::from(folder))?;
     let result = workload::trial(variant, &options)?;
     println!("{result}");
@@ -215,11 +217,15 @@ fn matrix(args: &[String]) -> Result<(), String> {
 }
 
 /// The metrics of the table: a name and where the value is in a result.
-const METRICS: [(&str, &str); 20] = [
+const METRICS: [(&str, &str); 21] = [
     ("block write p50 (µs), later laps", "/write/steady/p50"),
     ("block write p99 (µs), later laps", "/write/steady/p99"),
     ("block write max (µs), later laps", "/write/steady/max"),
     ("block write p99 (µs), first lap", "/write/first_lap/p99"),
+    (
+        "overlapped write call p99 (µs), later laps",
+        "/write/submit/p99",
+    ),
     ("writer frame work p50 (µs)", "/writer/work_us/p50"),
     ("writer frame work p99 (µs)", "/writer/work_us/p99"),
     ("writer frame work p99.9 (µs)", "/writer/work_us/p999"),

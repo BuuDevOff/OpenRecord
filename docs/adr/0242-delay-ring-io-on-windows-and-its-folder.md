@@ -75,9 +75,12 @@ cached until 17.3c.
   seek), not the pipeline's: measured, the writer's frame p99 fell from
   6.8 ms to 0.08 ms. It is the first change if the controller's
   measurements (17.5) show cursors waiting on block writes.
-- Overlapped I/O is not measured: it needs FFI the storage crate
-  forbids, and its gain over a blocking write on the writer's thread is
-  bounded by what the I/O thread variant shows.
+- Overlapped writes were measured after the rest (run F of the benchmark)
+  and change nothing here: on the ring's first lap, the whole time a
+  delay is being built, the system does the write inside the call that starts it, so
+  the writer's frame p99 stayed at a blocking write's (10.9 ms against
+  9.4 ms) where the I/O thread's was 1.0 ms. They also need FFI the storage
+  crate forbids.
 - A low I/O priority hint on the handle starved the ring behind a
   competing reader (block writes p99 0.59 to 0.81 s, the cursor ahead of
   the writer in two trials) and gave that reader nothing measurable.
@@ -139,7 +142,8 @@ default in GPUI's test window.
 
 Not verified: the real `RingFile` and packet store under the benchmark
 (the harness repeats their I/O); frame times of the app or a game; an
-idle machine (other builds shared it); overlapped I/O; a low priority on
+idle machine (other builds shared it); overlapped I/O on a hard disk or
+beside a competing reader; a low priority on
 a cached handle or without competition; a volume that actually refuses
 unbuffered writes (simulated through the probe); the section on a real
 screen and through the real folder dialog; the composition root's

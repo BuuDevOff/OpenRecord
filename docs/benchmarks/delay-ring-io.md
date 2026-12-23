@@ -1,4 +1,4 @@
-# Delay ring file I/O on Windows: cached, unbuffered, I/O thread, low priority
+# Delay ring file I/O on Windows: cached, unbuffered, I/O thread, overlapped, low priority
 
 `TASK.md` 17.3b, ADR-0242. Measured on 2026-12-22 with the
 `delay_ring_io` example of `openrecord-tests`. Every figure below comes
@@ -10,7 +10,7 @@ per trial). Nothing here is compared with other software.
 
 - AMD Ryzen 7 7800X3D (8 cores, 16 threads), 64 GB, Windows 11 Pro
   10.0.26300, rustc 1.100.1, release build.
-- **NVMe disk** (runs A, B, C, E): Crucial T700 2 TB (CT2000T700SSD3,
+- **NVMe disk** (runs A, B, C, E, F): Crucial T700 2 TB (CT2000T700SSD3,
   PCIe NVMe), NTFS, 4 KiB clusters, 512-byte logical and 4 KiB physical
   sectors. It holds the system volume, the per-user cache folder (the
   ring's default folder) and the repository.
@@ -60,8 +60,11 @@ Beside the writer, three threads run on the same 60 Hz clock:
 Variants: `none` (no file: the blocks are dropped; the floor), `cached`
 (through the system cache), `unbuffered` (`FILE_FLAG_NO_BUFFERING`),
 `+thread` (an I/O thread writes the blocks; the writer hands them over
-with a pool of four buffers) and `+low` (the file's handle gets
-`IoPriorityHintLow` through `SetFileInformationByHandle`). Each trial
+with a pool of four buffers), `+overlapped` (the writer starts the write
+of a block on a handle opened with `FILE_FLAG_OVERLAPPED`, goes on with
+the same pool of four buffers and looks at each frame which writes ended)
+and `+low` (the file's handle gets `IoPriorityHintLow` through
+`SetFileInformationByHandle`). Each trial
 runs in a new process; variants alternate in order from trial to trial;
 two seconds pass between trials. The system file cache is
 `PERFORMANCE_INFORMATION::SystemCache` (standby list plus the cache's
@@ -87,6 +90,7 @@ delay_ring_io matrix --folder DIR --trials 5 --compete --variants cached,unbuffe
 delay_ring_io matrix --folder DIR --trials 5 --mbps 800 --ring-mib 2048 --delay 5 --variants none,cached,unbuffered
 delay_ring_io matrix --folder DIR --trials 3 --mbps 800 --ring-mib 8192 --seconds 90 --delay 5 --variants cached,unbuffered
 delay_ring_io matrix --folder D:\ --trials 3 --variants cached,unbuffered,unbuffered+thread,cached+thread
+delay_ring_io matrix --folder DIR --trials 5 --variants unbuffered,unbuffered+thread,unbuffered+overlapped,cached+overlapped
 ```
 
 `--out FILE` writes the JSON lines to a file; the table goes to the
@@ -235,6 +239,41 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
 | system cache growth after delete (MiB) | -44 [-181–708] | 144 [-879–494] | -276 [-394–1412] | 1459 [-3301–2399] |
 | system CPU mean (%) | 58 [25–89] | 59 [39–72] | 54 [32–58] | 63 [47–79] |
 
+## F. NVMe, overlapped writes, 100 Mbit/s, 256 MiB ring, 10 s delay, 5 trials
+
+[`f-nvme-overlapped.jsonl`](delay-ring-io-2026-12-22/f-nvme-overlapped.jsonl).
+Run on 2026-12-23, after the others, on the same machine and NVMe disk,
+with a debug build of the harness and a machine far busier than in runs
+A to E (2 to 20 `rustc` processes, mean system CPU 64 % to 100 %): compare
+its columns with each other, not with the other runs.
+
+| metric | unbuffered | unbuffered+thread | unbuffered+overlapped | cached+overlapped |
+|---|---|---|---|---|
+| block write p50 (µs), later laps | 4252 [3174–6773] | 3799 [569–7041] | 16606 [16492–16724] | 404 [358–425] |
+| block write p99 (µs), later laps | 10218 [4863–19864] | 8927 [4279–23799] | 17096 [16963–33335] | 2224 [1296–8356] |
+| block write max (µs), later laps | 20096 [13277–21976] | 9237 [4590–25310] | 33385 [17288–36372] | 3548 [1575–66204] |
+| block write p99 (µs), first lap | 16655 [7356–28871] | 7462 [6260–28454] | 17151 [5604–25520] | 3412 [2170–56788] |
+| overlapped write call p99 (µs), later laps | - | - | 671 [216–3367] | 2223 [1295–8354] |
+| writer frame work p50 (µs) | 16 [15–18] | 16 [15–18] | 18 [16–20] | 17 [13–19] |
+| writer frame work p99 (µs) | 9394 [6678–16279] | 1006 [260–1255] | 10882 [3036–13991] | 1717 [1668–2438] |
+| writer frame work p99.9 (µs) | 22682 [11201–36755] | 3311 [2139–5853] | 31811 [8719–262680] | 6277 [5630–87645] |
+| writer frame work max (µs) | 36598 [15752–104957] | 6287 [3783–10027] | 56843 [25490–537515] | 10633 [6501–103940] |
+| writer frames over 16.7 ms | 24 [0–137] | 17 [2–98] | 20 [8–73] | 29 [5–1401] |
+| writer stalls on buffers | 0 [0–0] | 0 [0–0] | 0 [0–0] | 0 [0–0] |
+| idle 60 Hz loop late p99 (µs) | 10779 [1181–39705] | 16917 [12056–28389] | 20833 [15668–26991] | 19837 [11495–23726] |
+| idle 60 Hz loop late p99.9 (µs) | 38411 [5707–52750] | 42689 [31556–59730] | 33902 [23020–40006] | 26594 [23472–37877] |
+| idle 60 Hz loop late max (µs) | 45874 [6000–55076] | 47317 [36106–76394] | 34610 [26396–40788] | 39061 [26028–51246] |
+| cursor block read p50 (µs) | 397 [372–424] | 386 [370–402] | 395 [382–629] | 303 [278–348] |
+| cursor block read p99 (µs) | 8540 [3817–28580] | 9668 [5368–14875] | 5201 [2291–27056] | 3598 [2240–8124] |
+| system cache peak growth (MiB) | 752 [340–1111] | 746 [380–1047] | 154 [-276–1727] | 1090 [-1008–2072] |
+| system cache growth after delete (MiB) | 865 [347–1140] | 468 [-660–1047] | -1653 [-3651–1789] | 24 [-3863–1845] |
+| system CPU mean (%) | 92 [64–100] | 97 [81–100] | 100 [93–100] | 95 [94–100] |
+
+With overlapped writes the block write time runs until the writer sees
+that the write ended, which it looks for once a frame, every 16.7 ms: it
+is an upper figure. "Overlapped write call" is the time of the call that
+starts one.
+
 ## What the figures say
 
 - **Cached writes are copies into memory.** Through the cache a 1 MiB
@@ -263,6 +302,16 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
 - **An I/O thread** takes the block write off the writer: frame work p99
   falls from 6.8 ms to 0.08 ms unbuffered on NVMe (from 29.5 ms to
   0.13 ms on the hard disk). The block writes themselves take as long.
+- **Overlapped writes** (run F) free the writer only once the ring has
+  been written once: on later laps the call that starts an unbuffered
+  write takes about 0.07 ms (p99 0.7 ms), but on the first lap, where each
+  block extends the file's written part, the writer finds the write
+  already ended when the call returns (block write p50 5.8 ms, well
+  under the 16.7 ms between two looks): the system did it inside the call.
+  Over the run the writer's frame work p99 is no better than with blocking
+  writes (10.9 ms against 9.4 ms), where the I/O thread's is 1.0 ms. The
+  first lap is the whole time a delay is being built. Through the cache an
+  overlapped write is a copy done inside the call (0.4 ms).
 - **Low I/O priority** (an unbuffered handle with a competing reader;
   not measured cached nor without a competitor): block writes p50 88 to
   111 ms and p99 0.59 to 0.81 s, reads p99 0.78 to 1.03 s, the cursor
@@ -288,9 +337,10 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
 - **No I/O thread now.** It would shorten the store's lock hold and a
   cursor's wait at a seek, not the pipeline's; it is the first change if
   17.5's measurements show cursors waiting on block writes.
-- **No overlapped I/O.** Not measured: it needs unsafe FFI, which
-  `openrecord-storage` forbids, and what it could gain over a blocking
-  write on the writer's thread is what the I/O thread variant measured.
+- **No overlapped I/O.** Run F: it does not keep the writer from waiting
+  during the first lap, which an I/O thread does, and it needs unsafe FFI,
+  which `openrecord-storage` forbids. If the writer must not wait, the I/O
+  thread is the better change.
 - **No low I/O priority.** It starved the ring and helped nobody here.
 
 ## Not measured
@@ -302,5 +352,6 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
   (ADR-0223): unbuffered, that read goes to the disk on the writer's
   thread unless the block is still in the ring's read cache.
 - Frame times of the app or of a game (the idle loop is a proxy),
-  overlapped I/O, a low priority on a cached handle or without a
+  overlapped I/O on a hard disk or with a competing reader, overlapped
+  reads, a low priority on a cached handle or without a
   competitor, an idle machine, other disks, Linux and macOS (17.3c).
