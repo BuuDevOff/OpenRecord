@@ -354,10 +354,17 @@ impl RecordingChoice {
 }
 
 /// The scene on air, whose name `{scene}` puts in a recording's file
-/// names (TASK.md 8.1f). Asked once per start.
+/// names (TASK.md 8.1f). Asked once per file at each start.
 pub trait SceneOnAir: Send + Sync {
     /// The name of the scene on air, or `None` when there is none.
     fn scene_on_air(&self) -> Option<String>;
+
+    /// The name of the scene on air on the canvas of `mode`, which its
+    /// file is named after: the two canvases may show different scenes
+    /// (ADR-0194). The scene on air when they cannot.
+    fn scene_on_air_on(&self, _mode: CanvasMode) -> Option<String> {
+        self.scene_on_air()
+    }
 }
 
 /// Told of each later file of a split recording (ADR-0176), with its

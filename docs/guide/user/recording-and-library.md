@@ -74,7 +74,7 @@ covered by tests.
     notification says when the copy is done or could not be made.
 - **File names.** A **File name pattern** with `{date}`, `{time}`,
   `{canvas}`, `{scene}` and `{counter}`. `{scene}` is the scene on air
-  when the recording starts. A name that is taken gets a number; no file
+  on the canvas recorded when the recording starts. A name that is taken gets a number; no file
   is overwritten.
 - **File splitting.** **New file after, in minutes** and **New file
   after, in MB**: once a file reaches a limit, the recording goes on in a

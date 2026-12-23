@@ -258,6 +258,46 @@ impl SceneOnAir for OnAir {
     }
 }
 
+/// A scene on air per canvas, as studio mode has.
+struct EachItsOwn;
+
+impl SceneOnAir for EachItsOwn {
+    fn scene_on_air(&self) -> Option<String> {
+        self.scene_on_air_on(CanvasMode::Pc)
+    }
+
+    fn scene_on_air_on(&self, mode: CanvasMode) -> Option<String> {
+        let tall = mode == CanvasMode::Mobile;
+        Some(if tall { "Tall" } else { "Wide" }.to_owned())
+    }
+}
+
+#[test]
+fn each_file_is_named_after_the_scene_on_air_on_its_canvas() {
+    let (launcher, log) = Launcher::new(true);
+    let folder = Folder {
+        pattern: "{scene} {time}",
+        ..Folder::of(RecordedCanvases::Both)
+    };
+    let recorder = service(launcher, folder).with_scene(Arc::new(EachItsOwn));
+    recorder.start().unwrap();
+    let files: Vec<PathBuf> = log
+        .lock()
+        .unwrap()
+        .launched
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            named("Wide 14-05-09 PC.mp4"),
+            named("Tall 14-05-09 Mobile.mp4")
+        ]
+    );
+    recorder.stop().unwrap();
+}
+
 #[test]
 fn both_canvases_make_two_files_named_by_canvas_from_one_start() {
     let (launcher, log) = Launcher::new(true);

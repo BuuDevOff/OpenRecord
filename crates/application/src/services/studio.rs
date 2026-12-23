@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::channel::mpsc;
 use futures::StreamExt;
+use openrecord_domain::canvas::CanvasMode;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::studio::{
@@ -520,6 +521,10 @@ const _: () = {
 /// the active scene; the studio itself is not changed.
 impl SceneOnAir for StudioService {
     fn scene_on_air(&self) -> Option<String> {
+        self.scene_on_air_on(CanvasMode::Pc)
+    }
+
+    fn scene_on_air_on(&self, mode: CanvasMode) -> Option<String> {
         let opened = self.scenes.opened();
         let collection = self.scenes.snapshot();
         let fallback = self.scenes.active();
@@ -528,7 +533,7 @@ impl SceneOnAir for StudioService {
             (state.studio, state.opened != opened)
         };
         studio.reconcile(kept(&collection, switched, fallback), fallback);
-        let program = studio.program(StudioCanvas::Pc)?;
+        let program = studio.program(StudioCanvas::of_mode(mode))?;
         collection.scene(program).map(|scene| scene.name.clone())
     }
 }

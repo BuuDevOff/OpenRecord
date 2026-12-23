@@ -17,6 +17,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::ApplicationError;
 use openrecord_capture::ImageFileLoader;
+use openrecord_domain::canvas::CanvasMode;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
 use openrecord_media_core::{MediaClock, SystemMediaClock};
@@ -127,6 +128,14 @@ fn a_recording_names_the_scene_on_air_on_the_pc_canvas() {
     assert_eq!(on_air.scene_on_air().as_deref(), Some("Intro"));
     studio.transition(CanvasTarget::Both).unwrap();
     assert_eq!(on_air.scene_on_air().as_deref(), Some("Gameplay"));
+
+    // The Mobile canvas on another scene: its file is named after it.
+    let tall = CanvasTarget::One(StudioCanvas::Mobile);
+    studio.pick_scene(tall, intro).unwrap();
+    studio.transition(tall).unwrap();
+    let named = |mode| on_air.scene_on_air_on(mode);
+    assert_eq!(named(CanvasMode::Pc).as_deref(), Some("Gameplay"));
+    assert_eq!(named(CanvasMode::Mobile).as_deref(), Some("Intro"));
 
     // No shared studio: the active scene.
     scenes.set_active(intro).unwrap();

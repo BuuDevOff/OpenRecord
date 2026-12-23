@@ -333,7 +333,6 @@ impl RecorderService {
             .recorded_canvases()
             .map_err(RecorderError::Failed)?;
         let tracks = self.folder.recorded_tracks();
-        let scene = self.scene.as_ref().and_then(|scene| scene.scene_on_air());
         let mut template = self.folder.file_name_template();
         if canvases.len() > 1 {
             template = template.with_canvas();
@@ -373,6 +372,7 @@ impl RecorderService {
         for (at, choice) in choices.iter().enumerate() {
             let mut fields = name_fields(time);
             fields.canvas = choice.canvas.as_ref().map(|canvas| canvas.name.as_str());
+            let scene = self.scene_of(choice);
             fields.scene = scene.as_deref();
             match self.launch_one(&directory, &template, &fields, container, split, choice) {
                 Ok(run) => runs.push(run),
@@ -389,6 +389,15 @@ impl RecorderService {
         }
         let path = runs[0].0.clone();
         Ok((path, Box::new(canvases::Several { runs, left_out })))
+    }
+
+    /// The name of the scene on air on the canvas `choice` records.
+    fn scene_of(&self, choice: &RecordingChoice) -> Option<String> {
+        let scene = self.scene.as_ref()?;
+        match &choice.canvas {
+            Some(canvas) => scene.scene_on_air_on(canvas.mode),
+            None => scene.scene_on_air(),
+        }
     }
 
     /// Launch `choice` into the first free name `template` gives.

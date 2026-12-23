@@ -401,6 +401,18 @@ fn the_scene_on_air_is_the_pc_program() {
     assert_eq!(name(&empty), None);
 }
 
+/// Each canvas has a Program of its own: the file of the Mobile canvas is
+/// named after the Mobile one.
+#[test]
+fn the_scene_on_air_on_each_canvas_is_that_canvas_s_program() {
+    let show = show();
+    let studio = &show.studio;
+    let on = |mode| SceneOnAir::scene_on_air_on(studio, mode);
+    studio.set_program(MOBILE.into(), show.other).unwrap();
+    assert_eq!(on(CanvasMode::Pc).as_deref(), Some("Live"));
+    assert_eq!(on(CanvasMode::Mobile).as_deref(), Some("Other"));
+}
+
 #[test]
 fn a_refused_command_keeps_the_state_and_its_repair_for_later() {
     let show = show();

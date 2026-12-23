@@ -2,8 +2,8 @@
 //! Program of the one studio the studio row drives, and the studio kept
 //! between runs.
 //!
-//! - [`scene_on_air`]: a recording's `{scene}` names the PC canvas's
-//!   Program, which Record and Go Live compose, in studio mode or not.
+//! - [`scene_on_air`]: a recording's `{scene}` names the Program of the
+//!   canvas each file records, in studio mode or not.
 //! - [`with_mobile_program`]: the Mobile canvas's Program drawn beside the
 //!   PC one (ADR-0291).
 //! - [`with_kept_studio`]: studio mode, each canvas's Program, Preview,
@@ -98,9 +98,9 @@ pub(crate) fn with_mobile_program(
     services
 }
 
-/// What a recording's `{scene}` names (TASK.md 8.1f): the PC canvas's
-/// Program of the studio the studio row drives, which Record and Go Live
-/// compose; the active scene of `services` without a shared studio.
+/// What a recording's `{scene}` names (TASK.md 8.1f): the Program, on the
+/// canvas each file records, of the studio the studio row drives; the
+/// active scene of `services` without a shared studio.
 pub(crate) fn scene_on_air(services: &UiServices) -> Arc<dyn SceneOnAir> {
     on_air_of(
         services.studio.shared(&services.scenes.service),
