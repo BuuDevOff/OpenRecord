@@ -469,8 +469,8 @@ impl Walk<'_> {
                     .begin(path, started_ns, started_ns.saturating_add(into_ns));
                 let next = self.playlist.item_at(playing.position.saturating_add(1));
                 if let (Some(length), Some(next)) = (info.duration_ns, next) {
-                    let ends_ns = started_ns.saturating_add(length.max(SHORTEST_NS));
-                    self.passes.expect(&self.playlist.files[next], ends_ns);
+                    let next_ns = started_ns.saturating_add(length.max(SHORTEST_NS));
+                    self.passes.expect(&self.playlist.files[next], next_ns);
                 }
             }
             self.behind.catch_up(stream.as_mut(), &picture, started_ns);
