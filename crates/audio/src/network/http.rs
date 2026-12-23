@@ -187,6 +187,11 @@ impl<R> Body<R> {
     pub fn server(&self) -> &R {
         self.reader.get_ref()
     }
+
+    /// The same, to change how it is read.
+    pub fn server_mut(&mut self) -> &mut R {
+        self.reader.get_mut()
+    }
 }
 
 fn malformed() -> io::Error {

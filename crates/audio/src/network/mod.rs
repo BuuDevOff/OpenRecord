@@ -29,6 +29,7 @@ use openrecord_media_core::MediaClock;
 
 mod connection;
 pub mod http;
+mod timed_read;
 pub mod timeline;
 
 use connection::Connection;

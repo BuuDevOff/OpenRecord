@@ -17,6 +17,7 @@ use openrecord_domain::audio_routing::NetworkSource;
 use openrecord_media_core::MediaClock;
 
 use super::http::{ask, Body, Trouble};
+use super::timed_read::TimedRead;
 use super::timeline::Timeline;
 use super::BACKEND;
 use crate::control::now_ns;
@@ -106,7 +107,7 @@ impl Connection {
             sound: Arc::clone(&self.sound),
         };
         let (mut body, wav) = ask(server, source)?;
-        body.server().stream.set_read_timeout(Some(READ))?;
+        body.server_mut().stream.set_limit(READ);
         let frames = (wav.sample_rate / PIECES).max(1);
         self.sound.comes_in(format_of(&wav, frames));
 
@@ -197,12 +198,11 @@ fn fill<S: Read>(body: &mut Body<Server<S>>, piece: &mut [u8]) -> Result<(), Tro
 
 /// A connection to the server of `source`: the first of its addresses
 /// that accepts.
-fn connect(source: &NetworkSource) -> Result<TcpStream, Trouble> {
+fn connect(source: &NetworkSource) -> Result<TimedRead, Trouble> {
     for address in (source.host(), source.port()).to_socket_addrs()? {
         if let Ok(server) = TcpStream::connect_timeout(&address, ANSWER) {
-            server.set_read_timeout(Some(ANSWER))?;
             server.set_write_timeout(Some(ANSWER))?;
-            return Ok(server);
+            return Ok(TimedRead::new(server, ANSWER));
         }
     }
     Err(Trouble::Gone)
