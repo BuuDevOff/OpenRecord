@@ -13,6 +13,53 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Recordings can be in VP9, in MKV or WebM, where Windows has an encoder
+  for it: Settings > Recording offers it under the recording format. The
+  picture is 1280×720 at 30 fps at most. Such a recording does not fill
+  the replay buffer and is not converted to classic MP4; streams keep
+  their codec.
+- Settings > Advanced chooses the graphics card that draws and encodes,
+  on a computer with several, and how many threads a software encoder may
+  use. A card that is gone gives way to the automatic one, and Record
+  says so. Not tried on a computer with two cards.
+- Settings > Video chooses the colour of each canvas (Rec. 709 or 601, in
+  limited or full range), and says when the canvases need much of the
+  free memory in the software encoder.
+- Instant Delay can keep chosen inputs and buses live past the delay, for
+  the channels you pick, after a question that names what viewers would
+  hear at once. Its page also says whether a lower delay is reached little
+  by little, and whether a channel fills or stops when its delayed content
+  cannot be used.
+- Emergency protection holds every channel back from the moment it is
+  asked until a delay is set or you return to live, and ends a stream that
+  was playing out what it held.
+- A plugin can be an input of the audio routing: Settings > Audio offers
+  the installed plugins that make sound, WebAssembly ones included, and
+  says how often one was late.
+- A plugin can be installed from one `.orplugin` file. Settings > Plugins
+  and the Marketplace say which plugins have an update and which the
+  registry withdrew, and look again when you ask.
+- Settings > Hotkeys also changes the shortcuts of the scenes rail and of
+  the preview, and lists one to show each of the first nine scenes, in the
+  background too; those have no key until you give one.
+- A source just added asks at once what it shows, and an import names the
+  sources whose files are not on this computer.
+- Notifications say when a recording stopped on its own and why, when an
+  input went silent in a recording or a stream and when it is back, when a
+  stream started without sound, and when the software encoder does not
+  keep up.
+- A channel that failed says why and what to do under its row.
+- At startup, a settings, channels or routing file that could not be read
+  is named, with what to set again; the old file is kept.
+- The chat says when a sign-in stopped working and why a chat dropped,
+  offers Try again, and keeps the messages you scrolled back to in place
+  while new ones arrive.
+- The chat and alert widgets have an inner margin, wrap long messages, and
+  their menus say which platform gives which alert.
+- A window that this version of Windows does not allow to be captured says
+  so.
+- The bell and the window buttons have tooltips.
+
 - Instant Delay can be changed while the stream runs: raise it, skip or
   catch up, return to live, finish what waits, or stop and keep it as a
   file. Each channel can have a delay of its own, and Competitive
@@ -756,6 +803,21 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- `preferences.json` moves to formats 28 to 31 (the sources kept live, how
+  a delay goes down and what a fault does; three settings no page offers
+  yet; the graphics card and the threads; the codec of recordings), and a
+  plugin whose component makes sound needs a manifest of format 3. Earlier
+  builds refuse these files as newer.
+- Before a save rewrites a settings file of an older format, the scenes
+  apart, the file is kept beside it as `<file>.last-v<format>`, one for each format; a file
+  that could not be read keeps a name of its own and is never replaced.
+- Titles and categories are sent once the stream runs, not before it
+  starts, and the notice of one that was not set names the channel.
+- An audio change that cannot be saved is used all the same, and the mixer
+  and Settings > Audio say that it is not saved and why.
+- Settings > Privacy names what connects by itself: web pages, network
+  videos and network sounds, the chat's sign-in, and the titles at Go
+  Live.
 - The settings files move forward again: `preferences.json` to formats
   24 to 27 (a delay per channel, its storage and shortcuts, Competitive
   Protection, what plays meanwhile), the scenes file to formats 12 to 17
@@ -880,6 +942,55 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- A scene kept only its top left part on a canvas, a projector or a
+  virtual camera smaller than the stage; the whole stage is drawn now.
+- A moment marked "Never replay" could come back in the replays that fill
+  a delay, and a scene of another collection could be shown instead of the
+  one chosen.
+- On a computer without NVENC, a delayed stream had no clip, and its slate
+  could be in another encoder's format.
+- A stream whose channel is on WHIP goes live while recording, and one
+  whose own encoder does not open no longer takes the others with it.
+- Switching off or removing a live destination in Settings left it on the
+  air.
+- A YouTube title could go to a broadcast scheduled for another day.
+- The software AV1 encoder could spoil the seconds after a picture that
+  stayed still for long, at a fixed or variable bitrate.
+- A picture that took a little over its time to compose cost two; a 60 fps
+  program could be left with 30 new pictures a second.
+- Videos: the sound of many MP4 and MOV files came 45 ms before its
+  picture, and that of MKV files with AAC 21 to 23 ms after. A video replaced while its
+  source was hidden is read again.
+- A screenshot in studio mode shows the Program, not the scene being
+  prepared.
+- With a recording on two canvases, `{scene}` names the scene of each.
+- A recording of the display, started with nothing in the scene, says that
+  a source added since is not in it.
+- A refused start says its own reason, and the low space line goes away
+  once there is room.
+- Exporting stems could close Open Record on a track named with an accent
+  or an emoji. The export now says which tracks it leaves out.
+- Finishing a recording of many hours as classic MP4 or MOV took long.
+- A finished recording that was moved or deleted in the file manager is no
+  longer reported at the next start.
+- A camera that refuses the format on air no longer makes the picture go
+  every few seconds, and a scene that asks for one camera in two formats
+  always gives it the format of the source added first.
+- The last change of a display could be missing from the preview under
+  load.
+- Removed chat messages also leave the alerts, no YouTube message or alert
+  is lost when a request fails, and bytes from Twitch or a network sound
+  are no longer lost on Windows.
+- A microphone monitored on the default device is recorded a second time
+  by Desktop Audio: the mixer now says so.
+- Menus, the effects editor and the pickers fit in a panel's own window
+  and scroll to the entry the arrows reach; a name being typed is kept as
+  the panel changes window.
+- The window froze while a recording paused beside a stream, or while an
+  audio device opened with the Instant Delay page shown.
+- In French, the reasons given by the recovery report, the folders, the
+  routing, the relay and the audio devices are in French.
+- A projector nobody can see stops drawing.
 - Displays, regions and windows were missing from Record and Go Live with
   NVENC and from the virtual camera, while the preview showed them. The
   repair is tested on the software renderer, not on NVENC yet.
@@ -1010,6 +1121,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Security
 
+- What is installed is the very plugin package that was shown: another one
+  signed with the same key and the same fields is refused.
+- A key pasted in a server address, and the requests of the HTTPS client,
+  stay out of the log at every level.
+- The profile of a web page source, its cookies included, is removed when
+  Open Record closes, and the copies a check of the settings left in the
+  temporary folder at the next start.
+- The plugin templates keep the publisher's signing key out of the
+  plugin's folder.
+- A damaged MP4 can no longer ask the stem export for gigabytes, and a
+  local program can no longer hold a platform sign-in open.
 - Every line of the log goes through the same redaction as the crash
   logs: keys, tokens, URL paths, the user's folder and name.
 - On Windows, plugin and web page processes run with a restricted token
