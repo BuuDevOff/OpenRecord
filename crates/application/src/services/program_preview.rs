@@ -138,6 +138,17 @@ struct Shared {
     subscribers: Vec<mpsc::Sender<()>>,
 }
 
+impl Shared {
+    /// `sizes`, in the allocation of the frame before when they are the
+    /// same.
+    fn kept_sizes(&self, sizes: HashMap<SourceId, Size>) -> Arc<HashMap<SourceId, Size>> {
+        match &self.drawn {
+            Some(drawn) if *drawn.sizes == sizes => Arc::clone(&drawn.sizes),
+            _ => Arc::new(sizes),
+        }
+    }
+}
+
 struct Worker {
     stop: Sender<()>,
     thread: JoinHandle<()>,
@@ -669,6 +680,7 @@ impl Inner {
             .as_ref()
             .map(|program| ProgramTrack::new(program.canvas, &program.studio));
         let mut drawn: Option<Drawn> = None;
+        let mut laid = Vec::new();
         let mut tick = Instant::now();
         loop {
             // Take the changes so far; the next one wakes this thread.
@@ -699,19 +711,31 @@ impl Inner {
                 studio,
             };
             if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
+                // Anything but new pictures of the sources, which alone
+                // may wait for a renderer under load.
+                let at_once = !asked.is_empty()
+                    || drawn.is_none_or(|last| {
+                        last != Drawn {
+                            generation: last.generation,
+                            ..wanted
+                        }
+                    });
                 let frame = Frame {
+                    at_once,
                     size: wanted.size,
                     revision: wanted.revision,
                     asked: &asked,
                     collection: &collection.scenes,
                 };
                 inputs.follow_collection(collection.opened);
-                self.draw(&mut inputs, &mut masks, &frame, shot);
-                drawn = Some(Drawn {
-                    generation: inputs.generation(),
-                    masks: masks.generation(),
-                    ..wanted
-                });
+                // A frame put off is asked again at the next tick.
+                if self.draw(&mut inputs, &mut masks, &frame, shot, &mut laid) {
+                    drawn = Some(Drawn {
+                        generation: inputs.generation(),
+                        masks: masks.generation(),
+                        ..wanted
+                    });
+                }
             }
             let now = Instant::now();
             if tick <= now {
@@ -747,9 +771,19 @@ impl Inner {
         (shot, collection)
     }
 
-    /// Draw what `shot` shows at the size of `frame` and publish it.
-    fn draw(&self, inputs: &mut Inputs, masks: &mut Masks, frame: &Frame<'_>, shot: Shot) {
+    /// Draw what `shot` shows at the size of `frame` and publish it, or
+    /// say `false` when the renderer puts it off. `laid` keeps the scenes
+    /// of the last frame drawn as they were laid out.
+    fn draw(
+        &self,
+        inputs: &mut Inputs,
+        masks: &mut Masks,
+        frame: &Frame<'_>,
+        shot: Shot,
+        laid: &mut Vec<(SceneId, Scene)>,
+    ) -> bool {
         let Frame {
+            at_once,
             size,
             revision,
             asked,
@@ -771,8 +805,8 @@ impl Inner {
             .chain(active)
             .collect();
         let Prepared {
-            mut scenes,
-            mut frames,
+            scenes: built,
+            frames,
             sizes,
             not_drawn,
         } = self.prepare(
@@ -782,6 +816,13 @@ impl Inner {
             scale,
             &mut problem,
         );
+        let plain = scenes_of(&built);
+        // A fade or a wipe has a renderer of its own, which is not asked.
+        if shot.mix.is_none() && !self.renderer.admits(at_once || *laid != plain) {
+            return false;
+        }
+        *laid = plain;
+        let (mut scenes, mut frames) = self.all_filtered(built, frames, &mut problem);
         // The scene shown, and before it the outgoing one of a mix; a
         // shown scene that could not be laid out is drawn empty.
         let mut outgoing = None;
@@ -822,11 +863,7 @@ impl Inner {
         let mut shared = self.shared();
         let published = bgra.is_some();
         if let Some(bgra) = bgra {
-            // The same sizes keep the same allocation.
-            let sizes = match &shared.drawn {
-                Some(drawn) if *drawn.sizes == sizes => Arc::clone(&drawn.sizes),
-                _ => Arc::new(sizes),
-            };
+            let sizes = shared.kept_sizes(sizes);
             shared.sequence += 1;
             shared.drawn = Some(DrawnFrame {
                 frame: Arc::new(PreviewFrame {
@@ -847,6 +884,7 @@ impl Inner {
             wake_subscribers(&mut shared.subscribers);
             self.timings.published(inputs);
         }
+        true
     }
 }
 
@@ -924,11 +962,7 @@ impl Inner {
                 &|path| mask_indices.get(path).copied(),
             );
             skipped.append(&mut built.skipped);
-            // Each scene's filtered copies follow the sources the scenes
-            // before it name, which keep their indices.
-            let scene;
-            (scene, sources) = self.filtered(built, sources, problem);
-            prepared.scenes.push((*id, scene));
+            prepared.scenes.push((*id, built));
         }
         prepared.not_drawn = reasons(inputs, &skipped);
         prepared.frames = sources;
@@ -967,6 +1001,24 @@ impl Inner {
         }
     }
 
+    /// The scenes of `built`, each [`filtered`](Self::filtered), and the
+    /// sources they name: each scene's filtered copies follow the sources
+    /// the scenes before it name, which keep their indices.
+    fn all_filtered(
+        &self,
+        built: Vec<(SceneId, EffectScene)>,
+        mut sources: Vec<VideoFrame>,
+        problem: &mut Option<String>,
+    ) -> (Vec<(SceneId, Scene)>, Vec<VideoFrame>) {
+        let mut scenes = Vec::with_capacity(built.len());
+        for (id, built) in built {
+            let scene;
+            (scene, sources) = self.filtered(built, sources, problem);
+            scenes.push((id, scene));
+        }
+        (scenes, sources)
+    }
+
     /// The scene of `built` and the sources it names: its layers pointed
     /// at filtered copies of `sources` when a layer has a chain and the
     /// preview has a filterer. When filtering fails the scene is drawn
@@ -991,9 +1043,20 @@ impl Inner {
     }
 }
 
+/// The scenes of `built` as laid out, before their filters.
+fn scenes_of(built: &[(SceneId, EffectScene)]) -> Vec<(SceneId, Scene)> {
+    built
+        .iter()
+        .map(|(id, built)| (*id, built.scene.clone()))
+        .collect()
+}
+
 /// What one preview frame is drawn for.
 #[derive(Clone, Copy)]
 struct Frame<'a> {
+    /// Whether anything but the sources' pictures changed since the last
+    /// frame drawn: it is drawn at once.
+    at_once: bool,
     /// The size of the preview.
     size: Size,
     /// The revision of the scenes read before drawing.
@@ -1010,8 +1073,8 @@ struct Frame<'a> {
 /// from.
 #[derive(Default)]
 struct Prepared {
-    /// Each scene laid out, in the order asked.
-    scenes: Vec<(SceneId, Scene)>,
+    /// Each scene laid out, in the order asked, its filters not run yet.
+    scenes: Vec<(SceneId, EffectScene)>,
     /// The sources their layers name.
     frames: Vec<VideoFrame>,
     /// The size of every source they show.

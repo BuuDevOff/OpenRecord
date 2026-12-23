@@ -94,6 +94,16 @@ port the loop already calls.
    program canvas, whose captures share its device, the tries fail and the
    pipeline ends with that device, as ADR-0060 decides.
 
+7. **The preview asks before it draws** (added 2026-12-23, proposed: the
+   owner has not read it yet). A request skipped by point 3 was
+   recorded as drawn, so the last change of a source that then stayed
+   still was never shown, and its filters had run for nothing.
+   `PreviewRenderer::admits`, asked once the scene is laid out and before
+   it is filtered, says whether the frame is due; one put off is asked
+   about again at every tick. The rules of point 3 hold, an edited scene
+   or a changed layout being drawn at once. A frame put off copies and
+   publishes nothing. A caller that does not ask is answered as before.
+
 ## Options considered
 
 - **Throttle inside the preview loop** (longer tick interval). Cleaner,
@@ -115,7 +125,7 @@ port the loop already calls.
   while its render takes most of the interval; recordings and streams are
   not affected by the throttle.
 - A skipped request costs one copy of the preview frame, and the preview
-  publishes that frame again.
+  publishes that frame again (no longer, since point 7).
 - Nothing sets the pressure or feeds the gauge yet: the recording
   pipeline that would is on another branch.
 

@@ -234,6 +234,17 @@ pub trait ImageFolderReader: Send + Sync {
 
 /// Draws a scene of layers into BGRA rows.
 pub trait PreviewRenderer: Send + Sync {
+    /// Whether to draw a frame now, asked before the work it needs is done
+    /// (filters, a copy). A renderer that draws less often than it is
+    /// asked, under load, may refuse: the caller then keeps the frame it
+    /// shows and asks again at its next tick. A frame that `changed` its
+    /// scene or its size since the last one drawn is never refused. Yes is
+    /// said to the [`render`](Self::render) that follows, which draws.
+    fn admits(&self, changed: bool) -> bool {
+        let _ = changed;
+        true
+    }
+
     /// Draw `scene`, whose layers name `sources` (CPU BGRA8 or RGBA8
     /// frames) by index, onto a `width` × `height` canvas. Returns opaque
     /// BGRA8 rows, `width * 4` bytes each.

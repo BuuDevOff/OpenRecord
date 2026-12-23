@@ -17,7 +17,9 @@
 //! - [`ThrottledPreviewRenderer`] applies it to any [`PreviewRenderer`]:
 //!   a request it skips returns the frame drawn last, so the preview keeps
 //!   its picture. A changed scene or size is always drawn, so an edit
-//!   shows at once.
+//!   shows at once. A caller that asks first
+//!   ([`PreviewRenderer::admits`]) is told instead, before it filters the
+//!   sources, and asks again: the last change of a source is drawn too.
 //! - [`PressureGauge`] turns the running totals of a pipeline that writes
 //!   files (frames delivered and frames lost, as `lost_frames` in the
 //!   telemetry counts them) into a [`PreviewPressure`].
@@ -292,6 +294,8 @@ struct LastDrawn {
 
 struct State {
     throttle: PreviewThrottle,
+    /// Whether the next request was admitted before it came.
+    admitted: bool,
     last: Option<LastDrawn>,
 }
 
@@ -335,6 +339,7 @@ impl ThrottledPreviewRenderer {
             pressure,
             state: Mutex::new(State {
                 throttle: PreviewThrottle::new(config),
+                admitted: false,
                 last: None,
             }),
         }
@@ -359,6 +364,13 @@ impl ThrottledPreviewRenderer {
 }
 
 impl PreviewRenderer for ThrottledPreviewRenderer {
+    fn admits(&self, changed: bool) -> bool {
+        let now = since_epoch(self.clock.as_ref());
+        let mut state = self.state();
+        state.admitted = state.throttle.admit(now, self.pressure.get(), changed);
+        state.admitted
+    }
+
     fn render(
         &self,
         scene: &Scene,
@@ -368,7 +380,8 @@ impl PreviewRenderer for ThrottledPreviewRenderer {
     ) -> Result<Vec<u8>, CompositorError> {
         let pressure = self.pressure.get();
         let start = since_epoch(self.clock.as_ref());
-        {
+        let asked = std::mem::take(&mut self.state().admitted);
+        if !asked {
             let mut state = self.state();
             let unchanged = state.last.as_ref().is_some_and(|last| {
                 last.width == width && last.height == height && last.scene == *scene
@@ -383,9 +396,9 @@ impl PreviewRenderer for ThrottledPreviewRenderer {
         let end = since_epoch(self.clock.as_ref());
         let mut state = self.state();
         state.throttle.record_render(end.saturating_sub(start), end);
-        // Keep the frame only while requests may be skipped: at full rate
-        // nothing is copied.
-        state.last = (state.throttle.stride(pressure) > 1).then(|| LastDrawn {
+        // Keep the frame only while requests may be skipped: at full rate,
+        // and for a caller that asks first, nothing is copied.
+        state.last = (!asked && state.throttle.stride(pressure) > 1).then(|| LastDrawn {
             scene: scene.clone(),
             width,
             height,
@@ -770,6 +783,35 @@ mod tests {
         rig.pressure.set(PreviewPressure::Normal);
         let frames: Vec<u8> = (12..15).map(|tick| rig.request(&scene, tick)).collect();
         assert_eq!(frames, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn a_caller_that_asks_first_is_refused_until_the_next_frame_is_due() {
+        let rig = rig(ms(1));
+        rig.pressure.set(PreviewPressure::Critical);
+        let scene = scene(1);
+        let asks = |tick: u32, changed: bool| {
+            rig.clock
+                .set(openrecord_media_core::Timestamp::from_nanos(
+                    i64::try_from((INTERVAL * tick).as_nanos()).unwrap(),
+                ))
+                .unwrap();
+            let admitted = rig.throttled.admits(changed);
+            if admitted {
+                rig.throttled.render(&scene, &[], 4, 2).unwrap();
+            }
+            admitted
+        };
+        let admitted: Vec<bool> = (0..9).map(|tick| asks(tick, false)).collect();
+        let every_fourth: Vec<bool> = (0..9).map(|tick| tick % 4 == 0).collect();
+        assert_eq!(admitted, every_fourth);
+        // An edit is drawn at once.
+        assert!(asks(9, true));
+        // Each yes drew one frame, counted once, and none was kept.
+        assert_eq!(rig.fake.calls.load(Ordering::Relaxed), 4);
+        let stats = rig.throttled.stats();
+        assert_eq!((stats.requests, stats.drawn, stats.skipped), (10, 4, 6));
+        assert!(rig.throttled.state().last.is_none());
     }
 
     #[test]

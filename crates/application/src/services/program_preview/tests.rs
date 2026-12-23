@@ -21,6 +21,7 @@ use crate::ports::compositor::{CompositorError, Scene};
 
 mod devices;
 mod effects;
+mod load;
 mod media;
 mod only;
 mod program;

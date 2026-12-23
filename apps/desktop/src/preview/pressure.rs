@@ -137,9 +137,21 @@ impl UnderLoad {
     ) -> Self {
         Self { inner, load, clock }
     }
+
+    /// Bring the pressure up to date.
+    fn read_load(&self) {
+        let nanos = self.clock.now().as_nanos().unwrap_or(0);
+        self.load
+            .update(Duration::from_nanos(u64::try_from(nanos).unwrap_or(0)));
+    }
 }
 
 impl PreviewRenderer for UnderLoad {
+    fn admits(&self, changed: bool) -> bool {
+        self.read_load();
+        self.inner.admits(changed)
+    }
+
     fn render(
         &self,
         scene: &Scene,
@@ -147,9 +159,7 @@ impl PreviewRenderer for UnderLoad {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError> {
-        let nanos = self.clock.now().as_nanos().unwrap_or(0);
-        self.load
-            .update(Duration::from_nanos(u64::try_from(nanos).unwrap_or(0)));
+        self.read_load();
         self.inner.render(scene, sources, width, height)
     }
 }
