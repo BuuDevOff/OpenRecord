@@ -350,6 +350,25 @@ fn what_is_read_back_stays_while_a_fast_chat_goes_on() {
     assert!(rig.cx.debug_bounds("chat-newest").is_none());
 }
 
+/// A word without a space wraps inside its row, and pushes nothing out.
+#[test]
+fn a_very_long_message_stays_inside_the_panel() {
+    let mut rig = open();
+    rig.chat
+        .receive(message("twitch", "a", &"\u{1F600}W".repeat(250)));
+    rig.chat
+        .receive(message("twitch", "b", &"many words ".repeat(45)));
+    rig.chat.receive(message("twitch", "c", "short"));
+    open_chat(&mut rig);
+    let list = rig.cx.debug_bounds("chat-messages").expect("the list");
+    let short = rig.cx.debug_bounds("chat-row-2").expect("drawn");
+    for row in ["chat-row-0", "chat-row-1"] {
+        let row = rig.cx.debug_bounds(row).expect("drawn");
+        assert!(row.right() <= list.right(), "{row:?} in {list:?}");
+        assert!(row.size.height > short.size.height * 3.0, "{row:?} wraps");
+    }
+}
+
 /// The platform refuses a message after the panel said it was sent, and
 /// the account's sign-in stops working: both are said, and the chat is
 /// joined again with the button.

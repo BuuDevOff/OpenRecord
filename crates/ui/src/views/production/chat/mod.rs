@@ -636,10 +636,13 @@ impl ChatPanel {
             );
         } else {
             content = content.child(row.segments.iter().enumerate().fold(
-                div().flex().flex_wrap().items_baseline(),
+                div().max_w_full().flex().flex_wrap().items_baseline(),
                 |line, (at, segment)| {
                     line.child(match segment {
-                        Segment::Text(text) => div().child(text.clone()).into_any_element(),
+                        // No wider than the row, or it is cut and not wrapped.
+                        Segment::Text(text) => {
+                            div().max_w_full().child(text.clone()).into_any_element()
+                        }
                         Segment::Emote { code, image } => self
                             .pictures
                             .emote(index, at, code, image.as_ref(), palette.accent_text)
