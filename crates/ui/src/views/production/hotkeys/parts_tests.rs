@@ -4,11 +4,16 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(not(target_os = "macos"))]
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
-use super::custom::{canonical, parse, Refusal, ShortcutTable};
+#[cfg(not(target_os = "macos"))]
+use super::custom::Refusal;
+use super::custom::{canonical, parse, ShortcutTable};
 use super::parts::{all, listed, Part, DUPLICATE};
-use crate::locale::{shortcut_label, Key};
+use crate::locale::shortcut_label;
+#[cfg(not(target_os = "macos"))]
+use crate::locale::Key;
 use crate::views::production::scenes::keys as rail;
 use crate::views::production::stage::keys as stage;
 
