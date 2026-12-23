@@ -11,14 +11,16 @@ use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
 use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::scene::SceneService;
-use openrecord_domain::alert::{AlertKindTag, AlertPhrases};
+use openrecord_domain::alert::{AlertEvent, AlertKind, AlertKindTag, AlertPhrases};
+use openrecord_domain::chat::UnixMillis;
 use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::platform::PlatformId;
 use openrecord_domain::source::{AlertWidget, ChatWidget, SourceKind, SourceKindTag};
 
 use super::menus::{Command, MenuLine};
 use super::widget_settings::{alert_phrases, alert_widget_lines, chat_widget_lines};
 use super::{demo, ScenesRail};
-use crate::locale::Language;
+use crate::locale::{self, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -265,4 +267,34 @@ fn the_alert_sentences_follow_the_language() {
     assert_eq!(french.follow, "{name} suit la chaîne");
     assert_eq!(french.test_name, "Spectateur test");
     assert_eq!(alert_phrases(Language::English), AlertPhrases::english());
+}
+
+/// The language chosen in the settings is that of a platform's alert too,
+/// which no menu queues.
+#[test]
+fn the_alerts_drawn_and_the_menus_answer_are_in_the_language_chosen() {
+    let mut rig = Rig::new();
+    rig.cx
+        .update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::French), cx));
+    rig.run(Command::TestAlert(rig.alert, AlertKindTag::Raid));
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("Rien n’affiche ce widget. Affichez-le dans l’aperçu, puis testez-le.")
+    );
+    let drawn = rig.alerts.watch(rig.alert, &AlertWidget::default());
+    let follow = AlertEvent::new(
+        PlatformId::new("twitch"),
+        AlertKind::Follow,
+        "ada",
+        UnixMillis::from_millis(0),
+    );
+    assert_eq!(rig.alerts.receive(&follow), 1);
+    let headline = || {
+        let (card, _) = drawn.shown(rig.alerts.clock()).expect("the alert");
+        card.headline
+    };
+    assert_eq!(headline(), "ada suit la chaîne");
+    rig.cx
+        .update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::English), cx));
+    assert_eq!(headline(), "ada followed");
 }
