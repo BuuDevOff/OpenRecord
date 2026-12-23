@@ -193,11 +193,11 @@ impl AlertService {
             state.lanes.insert(source, lane);
         }
         for (source, mut lane) in lanes {
-            if !lane.drawers.is_empty() {
+            if lane.drawers.is_empty() {
+                changed = true;
+            } else {
                 lane.listed = false;
                 state.lanes.insert(source, lane);
-            } else {
-                changed = true;
             }
         }
         if changed {

@@ -383,8 +383,7 @@ fn a_trust_file_that_cannot_be_read_is_said_as_such() {
 fn a_plugin_whose_files_are_lost_is_shown_and_can_be_uninstalled() {
     let mut rig = Rig::new(&[]);
     rig.host.lose_files(PluginId::parse(NOTES).unwrap());
-    rig.view
-        .update(&mut rig.cx, |view, cx| view.read_plugins(cx));
+    rig.view.update(&mut rig.cx, SettingsView::read_plugins);
     rig.cx.run_until_parked();
     assert_eq!(rig.listed(), []);
     assert!(rig.drawn("plugin-org.example.notes"));
