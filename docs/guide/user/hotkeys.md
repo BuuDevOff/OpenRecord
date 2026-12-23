@@ -61,7 +61,10 @@ guide with another program holding the keys.
 
 ## The scenes rail
 
-While the scenes rail has the focus:
+While the scenes rail has the focus. Every key below but Esc can be
+changed on the Hotkeys page, as in the Production tab, and the change is
+followed wherever the shortcut works: in the rail, on the preview, in its
+menus and in the transform editor.
 
 | Keys | Action |
 |------|--------|
@@ -76,13 +79,17 @@ While the scenes rail has the focus:
 | Ctrl+L | Lock or unlock the focused source |
 | Ctrl+F | Fit the focused source to the canvas |
 | Ctrl+R | Reset the focused source's position, size, rotation and crop |
+| Ctrl+E | Open or close the transform editor |
+| Alt+Enter | Open the source inspector of the selected item |
 
-Duplicate has no shortcut on Windows (Ctrl+D means delete there); use
-the menu.
+Duplicate has no keys on Windows (Ctrl+D means delete there) until you
+give it some on the Hotkeys page.
 
 ## The preview
 
-After a click on the preview canvas:
+After a click on the preview canvas. The eight keys that move the
+selected item have rows of their own on the Hotkeys page; the others
+follow the scenes rail's rows, except Esc:
 
 | Keys | Action |
 |------|--------|
@@ -97,10 +104,9 @@ After a click on the preview canvas:
 | Ctrl+F | Fit the selected item to the canvas |
 | Ctrl+R | Reset the selected item's position, size, rotation and crop |
 
-Two more keys are not listed on the Hotkeys page: **Ctrl+E** opens or
-closes the transform editor (the item menu shows it beside **Edit
-transform…**), and **Alt+Enter** opens the source inspector of the
-selected item ([Scenes and sources](scenes-and-sources.md#arranging-items-on-the-canvas)).
+**Ctrl+E** (the item menu shows it beside **Edit transform…**) and
+**Alt+Enter** work here too
+([Scenes and sources](scenes-and-sources.md#arranging-items-on-the-canvas)).
 
 ## Text fields, sliders and Settings
 
@@ -113,5 +119,6 @@ selected item ([Scenes and sources](scenes-and-sources.md#arranging-items-on-the
   Enter opens it; Up and Down change page in the list; Tab and Shift+Tab
   move between controls.
 
-Only the Production tab's shortcuts can be changed; the keys of the
-scenes rail, the preview and the controls are listed only.
+The keys of these controls, the mixer's, Esc and the keys that move
+through a list cannot be changed. Those of the scenes rail and of the
+preview work only while Open Record is in front.

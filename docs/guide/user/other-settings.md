@@ -62,6 +62,15 @@ canvas and, while a Mobile canvas is on, the Mobile one beside it.
   again.
 - **Settings backup**: see
   [Settings backup and accounts](backup-and-accounts.md#settings-backup).
+- **Graphics card and threads**: the card that composes and encodes your
+  recordings and streams, on a computer with several, and how many
+  threads a software encoder may use. Both are **Automatic** until you
+  choose. A change is used by the next recording or stream that starts;
+  what is running is left alone. A card that is no longer in the computer
+  stays chosen, the automatic choice is used until it is back, and the
+  page and Record say so. The preview and the virtual camera stay on the
+  card of the main display. Not checked for this guide on a computer with
+  two graphics cards.
 - **Adaptive resources**: see
   [Streaming](streaming.md#adaptive-resources).
 - Where your settings folder is, and where the logs go: to standard
