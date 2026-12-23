@@ -74,7 +74,7 @@ pub(super) struct Panels {
     /// The chat was pinned when it left.
     chat_was_pinned: bool,
     /// The chat's window opened with the app, and the user has not asked
-    /// for the chats yet.
+    /// for the chats yet, in it or back in the dock.
     chat_waits: bool,
     /// The main window closed: every window goes, and what is kept stays.
     main_closed: bool,
@@ -119,6 +119,17 @@ impl Panels {
     /// second: the resource figures, or each channel's state.
     pub(super) fn needs_sampling(&self) -> bool {
         self.is_seen(PanelKind::Performance) || self.is_seen(PanelKind::Channels)
+    }
+
+    /// Whether the chat is shown without its chats joined, until the user
+    /// asks.
+    pub(super) fn chat_waits(&self) -> bool {
+        self.chat_waits
+    }
+
+    /// The user opened the chat, which joins its chats.
+    pub(super) fn chat_opened(&mut self) {
+        self.chat_waits = false;
     }
 
     /// The button that opens `kind` in its own window; it draws nothing
@@ -401,9 +412,6 @@ impl ProductionView {
             let pinned = drawer == Drawer::Chat && self.panels.chat_was_pinned;
             self.surfaces.come_back(drawer, pinned);
         }
-        if kind == PanelKind::Chat && std::mem::take(&mut self.panels.chat_waits) {
-            self.chat.update(cx, ChatPanel::opened);
-        }
         if self.panels.kept.close(kind) {
             self.save_panels_soon(cx);
         }
@@ -634,8 +642,8 @@ fn window_closed(production: &WeakEntity<ProductionView>, id: WindowId, cx: &mut
 }
 
 /// Over a chat whose window opened with the app: its chats are not joined
-/// until the user asks (ADR-0255).
-fn join_strip(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+/// until the user asks (ADR-0255), even once it is back in the dock.
+pub(super) fn join_strip(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     let language = locale::language(cx);
     let label = text(Key::PanelWindowChatJoin, language);
     let join = button(

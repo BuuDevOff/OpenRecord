@@ -11,6 +11,7 @@ use openrecord_application::ports::panel_windows::PanelKind;
 use super::actions::{CHAT, CLOSE};
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
+use super::panels::join_strip;
 use super::surfaces::Drawer;
 use super::transport::reachable;
 use super::ProductionView;
@@ -114,6 +115,7 @@ pub(super) fn chat(
                 .child(pin)
                 .child(hide),
         )
+        .children(view.panels.chat_waits().then(|| join_strip(palette, cx)))
         .child(view.chat.clone())
 }
 

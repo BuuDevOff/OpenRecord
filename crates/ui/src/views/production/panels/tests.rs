@@ -670,6 +670,43 @@ fn a_chat_window_opened_with_the_app_joins_nothing_until_asked() {
     assert!(chat.debug_bounds("panel-chat-join").is_none());
 }
 
+/// Its display unplugged is not the user asking for the chats, and neither
+/// is closing the window.
+#[test]
+fn a_chat_that_waits_still_joins_nothing_back_in_its_dock() {
+    for unplugged in [true, false] {
+        let (services, provider) = with_chat(&left_out(&[PanelKind::Chat]));
+        let mut rig = open_with(services);
+        if unplugged {
+            rig.cx.simulate_display_removed(DisplayId::new(1));
+        } else {
+            rig.panel(PanelKind::Chat)
+                .update(|window, _| window.remove_window());
+        }
+        frames(&mut rig.cx, 30);
+        assert_eq!(rig.out(), []);
+        assert!(rig.cx.debug_bounds("chat-drawer").is_some());
+        assert_eq!(provider.0.load(Ordering::SeqCst), 0, "{unplugged}");
+        // The dock offers to join them, as the window did.
+        click(&mut rig.cx, "panel-chat-join");
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+        assert!(rig.cx.debug_bounds("panel-chat-join").is_none());
+    }
+}
+
+#[test]
+fn opening_the_drawer_of_a_chat_that_waits_joins_it() {
+    let (services, provider) = with_chat(&left_out(&[PanelKind::Chat]));
+    let mut rig = open_with(services);
+    rig.bring_back(PanelKind::Chat);
+    // Hidden, then opened: the user's own act (ADR-0255).
+    rig.drawer(PanelKind::Chat);
+    assert_eq!(provider.0.load(Ordering::SeqCst), 0);
+    rig.drawer(PanelKind::Chat);
+    assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+    assert!(rig.cx.debug_bounds("panel-chat-join").is_none());
+}
+
 #[test]
 fn a_waiting_chat_window_is_joined_from_the_keyboard() {
     let (services, provider) = with_chat(&left_out(&[PanelKind::Chat]));

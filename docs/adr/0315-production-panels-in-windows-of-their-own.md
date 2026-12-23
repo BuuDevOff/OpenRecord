@@ -54,6 +54,8 @@ that opens windows for this on 2026-12-22, on the user's click only.
    behind the main one, which keeps the focus. One whose display is gone
    stays in its dock. A chat window opened that way joins no chat: it
    says so and has a button that does, since starting contacts no server.
+   Back in its dock, for whatever reason, it still waits: until that
+   button is pressed or the user opens the chat drawer.
 6. **The main window's end is theirs.** GPUI tells of a closed window
    before it counts the ones left; the panels' windows are removed at
    that point, so on Windows and Linux the app quits as before.

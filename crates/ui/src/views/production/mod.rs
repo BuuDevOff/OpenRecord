@@ -889,6 +889,7 @@ impl ProductionView {
         }
         // The chat reads its messages and destinations as it opens.
         if drawer == Drawer::Chat && self.surfaces.is_open(Drawer::Chat) {
+            self.panels.chat_opened();
             self.chat.update(cx, ChatPanel::opened);
         }
         self.request_redraw(cx);
