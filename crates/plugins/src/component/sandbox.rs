@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostError;
+use openrecord_domain::plugin::Capability;
 use thiserror::Error;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Type};
 use wasmtime::component::{Component, Instance, Linker, TypedFunc, Val};
@@ -35,6 +36,14 @@ const TYPES: &str = "types";
 
 /// The functions the world exports, both without parameter or result.
 const EXPORTS: [&str; 2] = ["init", "tick"];
+
+/// The function a component that holds `audio-source` exports besides, of
+/// the world `sound-source` (ADR-0342).
+const MAKE_SOUND: &str = "make-sound";
+
+/// What [`MAKE_SOUND`] returns: samples per second, channels, and the
+/// samples interleaved.
+pub(super) type MadeSound = (u32, u32, Vec<f32>);
 
 /// The names of `refusal`, in the world's order.
 const REFUSALS: [&str; 4] = ["not-granted", "over-quota", "invalid", "failed"];
@@ -125,7 +134,8 @@ pub(super) fn engine() -> wasmtime::Result<Engine> {
 
 /// Compile `bytes` and check that it follows the world within what `gate`
 /// holds: every import is an interface held, with the functions of the
-/// world, and `init` and `tick` are exported. Runs none of its code.
+/// world, and `init` and `tick` are exported, with `make-sound` for
+/// `audio-source`. Runs none of its code.
 pub(super) fn compile(
     engine: &Engine,
     bytes: &[u8],
@@ -174,6 +184,12 @@ pub(super) fn compile(
                 if !function.async_()
                     && function.params().len() == 0
                     && function.results().len() == 0 => {}
+            _ => return Err(ComponentError::WrongShape),
+        }
+    }
+    if gate.permits(Capability::AudioSource) {
+        match ty.get_export(engine, MAKE_SOUND).map(|export| export.ty) {
+            Some(ComponentItem::ComponentFunc(function)) if makes_sound(&function) => {}
             _ => return Err(ComponentError::WrongShape),
         }
     }
@@ -251,6 +267,22 @@ impl Function {
             && function.params().len() == self.strings
             && function.params().all(|(_, ty)| ty == Type::String)
     }
+}
+
+/// Whether `function` is `func(ms: u32) -> tuple<u32, u32, list<f32>>`.
+fn makes_sound(function: &ComponentFunc) -> bool {
+    let mut results = function.results();
+    let returns = match results.next() {
+        Some(Type::Tuple(made)) => matches!(
+            made.types().collect::<Vec<_>>().as_slice(),
+            [Type::U32, Type::U32, Type::List(samples)] if samples.ty() == Type::Float32
+        ),
+        _ => false,
+    };
+    returns
+        && results.next().is_none()
+        && !function.async_()
+        && function.params().map(|(_, ty)| ty).eq([Type::U32])
 }
 
 fn is_refusal(ty: Option<Type>) -> bool {
@@ -331,6 +363,8 @@ pub(super) struct Sandbox<H: Host> {
     store: Store<Guest<H>>,
     init: TypedFunc<(), ()>,
     tick: TypedFunc<(), ()>,
+    /// Only for a component that holds `audio-source`.
+    make_sound: Option<TypedFunc<(u32,), (MadeSound,)>>,
 }
 
 impl<H: Host> Sandbox<H> {
@@ -380,7 +414,17 @@ impl<H: Host> Sandbox<H> {
         })?;
         let init = instance.get_typed_func(&mut store, EXPORTS[0])?;
         let tick = instance.get_typed_func(&mut store, EXPORTS[1])?;
-        Ok(Self { store, init, tick })
+        let make_sound = if gate.permits(Capability::AudioSource) {
+            Some(instance.get_typed_func(&mut store, MAKE_SOUND)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            store,
+            init,
+            tick,
+            make_sound,
+        })
     }
 
     pub(super) fn init(&mut self) -> wasmtime::Result<()> {
@@ -391,6 +435,15 @@ impl<H: Host> Sandbox<H> {
     pub(super) fn tick(&mut self) -> wasmtime::Result<()> {
         let tick = self.tick;
         within_budget(&mut self.store, |store| tick.call(store, ()))
+    }
+
+    /// The next `ms` milliseconds of the component's sound. What it hands
+    /// over is bounded by [`CALL_BYTES`], as in its own calls.
+    pub(super) fn make_sound(&mut self, ms: u32) -> wasmtime::Result<MadeSound> {
+        let make = self
+            .make_sound
+            .ok_or_else(|| wasmtime::format_err!("it makes no sound"))?;
+        within_budget(&mut self.store, |store| make.call(store, (ms,))).map(|(made,)| made)
     }
 
     pub(super) fn host(&mut self) -> &mut H {

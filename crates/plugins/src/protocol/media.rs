@@ -15,6 +15,7 @@
 //! nobody looks at.
 
 use std::io::{self, Read};
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,13 @@ pub const MAX_CHANNELS: u8 = 8;
 
 /// Largest encoded packet: 8 MiB.
 pub const MAX_PACKET_BYTES: u32 = 8 * 1024 * 1024;
+
+/// How much sound an audio source is asked for at a time, in
+/// milliseconds (ADR-0342).
+pub const SOUND_BLOCK_MS: u32 = 20;
+
+/// Sample rates an audio source may give its sound at.
+pub const SOUND_RATES: RangeInclusive<u32> = 8_000..=192_000;
 
 /// Bytes of one sample: a 32-bit little-endian float.
 pub const SAMPLE_BYTES: u32 = 4;
@@ -95,6 +103,19 @@ pub fn is_block(channels: u8, bytes: u32) -> bool {
     }
     let frame = u32::from(channels) * SAMPLE_BYTES;
     bytes.is_multiple_of(frame) && bytes / frame <= MAX_BLOCK_SAMPLES
+}
+
+/// The size in bytes of `ms` milliseconds of sound at `sample_rate`, if
+/// an audio source may give them: a rate of [`SOUND_RATES`] that makes a
+/// whole number of samples of them, and a block within the limits.
+#[must_use]
+pub fn sound_bytes(sample_rate: u32, channels: u8, ms: u32) -> Option<u32> {
+    let samples = sample_rate.checked_mul(ms)?;
+    if !SOUND_RATES.contains(&sample_rate) || !samples.is_multiple_of(1_000) {
+        return None;
+    }
+    let bytes = (samples / 1_000).checked_mul(u32::from(channels) * SAMPLE_BYTES)?;
+    is_block(channels, bytes).then_some(bytes)
 }
 
 /// Read the `bytes` that follow a frame.
@@ -182,6 +203,30 @@ mod tests {
             (1, (MAX_BLOCK_SAMPLES + 1) * 4),
         ] {
             assert!(!is_block(channels, bytes), "{channels} channels, {bytes}");
+        }
+    }
+
+    #[test]
+    fn a_sources_block_is_whole_and_within_its_limits() {
+        assert_eq!(sound_bytes(48_000, 2, 20), Some(960 * 2 * 4));
+        assert_eq!(sound_bytes(44_100, 1, 20), Some(882 * 4));
+        assert_eq!(sound_bytes(192_000, 8, 20), Some(3_840 * 8 * 4));
+        for (rate, channels, ms) in [
+            (7_999, 1, 20),
+            (192_001, 1, 20),
+            // 220.5 samples.
+            (11_025, 1, 20),
+            (48_000, 0, 20),
+            (48_000, 9, 20),
+            (48_000, 2, 0),
+            (48_000, 2, 1_000),
+            (u32::MAX, 2, u32::MAX),
+        ] {
+            assert_eq!(
+                sound_bytes(rate, channels, ms),
+                None,
+                "{rate} {channels} {ms}"
+            );
         }
     }
 

@@ -31,7 +31,9 @@ use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, Pr
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
-use crate::compatibility::{check_host_api, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API};
+use crate::compatibility::{
+    check_host_api, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API, SOUND_HOST_API,
+};
 use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
@@ -187,6 +189,8 @@ impl Supervisor {
             draws: known && self.gate.permits(Capability::VideoSource),
             processes: known && self.gate.permits(Capability::AudioEffect),
             receives: known && self.gate.permits(Capability::StreamOutput),
+            sounds: self.manifest.host_api.min() >= SOUND_HOST_API
+                && self.gate.permits(Capability::AudioSource),
         }
     }
 
@@ -442,7 +446,8 @@ impl Supervisor {
                 | PluginMessage::Goodbye {}
                 | PluginMessage::VideoFrame { .. }
                 | PluginMessage::NoFrame { .. }
-                | PluginMessage::AudioBlock { .. } => {
+                | PluginMessage::AudioBlock { .. }
+                | PluginMessage::SoundBlock { .. } => {
                     return self.fault(Some(session), Fault::Protocol);
                 }
             }

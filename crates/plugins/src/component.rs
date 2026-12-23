@@ -18,13 +18,15 @@
 //! - ending it stops its code within one tick, wherever it is.
 //!
 //! The component's `init` runs once it is welcomed, then `tick` after
-//! each heartbeat is answered. While the component waits for the answer
+//! each heartbeat is answered, and `make-sound` each time Open Record asks
+//! a sound source for its next block (ADR-0342). While the component waits for the answer
 //! to a request, its heartbeats are answered for it.
 
 mod budget;
 mod pipe;
 mod sandbox;
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -46,9 +48,10 @@ use self::sandbox::{compile, engine, Host, Sandbox};
 pub use self::sandbox::{ComponentError, MAX_COMPONENT_BYTES};
 use crate::gate::CapabilityGate;
 use crate::package::CheckedPackage;
+use crate::protocol::media::samples_to_bytes;
 use crate::protocol::{
-    is_key, read_frame, write_frame, Call, HostMessage, Outcome, PluginMessage, ProtocolError,
-    Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    is_key, read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
+    ProtocolError, Refusal, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use crate::runtime::STORE_FOLDER;
 
@@ -142,6 +145,7 @@ impl PluginLauncher for ComponentLauncher {
                 writer: to_host,
                 next_request: 0,
                 ticks_due: false,
+                sounds_due: VecDeque::new(),
             },
             running,
         };
@@ -282,23 +286,29 @@ impl Task {
 fn serve(mut sandbox: Sandbox<ComponentHost>) -> wasmtime::Result<()> {
     sandbox.init()?;
     loop {
-        // One that came while the component waited for an answer.
-        if !std::mem::take(&mut sandbox.host().link.ticks_due) {
+        // What came while the component ran or waited for an answer comes
+        // first, its sound before its tick: it has a time to be ready by.
+        if let Some((seq, ms)) = sandbox.host().link.sounds_due.pop_front() {
+            let (sample_rate, channels, samples) = sandbox.make_sound(ms)?;
+            let link = &mut sandbox.host().link;
+            link.sound(seq, sample_rate, channels, &samples)?;
+        } else if std::mem::take(&mut sandbox.host().link.ticks_due) {
+            sandbox.tick()?;
+        } else {
             match sandbox.host().link.receive()? {
-                FromHost::Ping => {}
+                FromHost::Due => {}
                 FromHost::Reply { .. } => return Err(wasmtime::format_err!("out of turn")),
                 FromHost::Closed => return Ok(()),
             }
         }
-        sandbox.host().link.ticks_due = false;
-        sandbox.tick()?;
     }
 }
 
 /// What the host sent that the component's side does not settle alone.
 enum FromHost {
-    /// A heartbeat, answered already.
-    Ping,
+    /// A heartbeat, answered already, or sound to make: noted in the
+    /// link, for the component's next turn.
+    Due,
     Reply {
         id: u64,
         outcome: Outcome,
@@ -314,6 +324,10 @@ struct Link {
     next_request: u64,
     /// A heartbeat came while the component waited for an answer.
     ticks_due: bool,
+    /// The blocks of sound to make, oldest first. Open Record asks for no
+    /// more than [`MAX_SOUNDS`](crate::media::MAX_SOUNDS) before the first
+    /// is answered.
+    sounds_due: VecDeque<(u64, u32)>,
 }
 
 impl Link {
@@ -328,16 +342,40 @@ impl Link {
             None => Ok(FromHost::Closed),
             Some(HostMessage::Ping { seq }) => {
                 self.send(&PluginMessage::Pong { seq })?;
-                Ok(FromHost::Ping)
+                self.ticks_due = true;
+                Ok(FromHost::Due)
+            }
+            Some(HostMessage::MakeSound { seq, ms }) => {
+                self.sounds_due.push_back((seq, ms));
+                Ok(FromHost::Due)
             }
             Some(HostMessage::Reply { id, outcome }) => Ok(FromHost::Reply { id, outcome }),
             Some(HostMessage::Shutdown {}) => {
                 self.send(&PluginMessage::Goodbye {})?;
                 Ok(FromHost::Closed)
             }
-            // A second hello, or media: a component provides none.
+            // A second hello, or media a component does not handle.
             Some(_) => Err(ProtocolError::Malformed),
         }
+    }
+
+    /// Answer `seq` with what the component made. Its size is checked by
+    /// the host, as a program's is.
+    fn sound(
+        &mut self,
+        seq: u64,
+        sample_rate: u32,
+        channels: u32,
+        samples: &[f32],
+    ) -> Result<(), ProtocolError> {
+        let payload = samples_to_bytes(samples);
+        let message = PluginMessage::SoundBlock {
+            seq,
+            sample_rate,
+            channels: u8::try_from(channels).unwrap_or(u8::MAX),
+            bytes: u32::try_from(payload.len()).unwrap_or(u32::MAX),
+        };
+        write_frame_with(&mut self.writer, &message, &payload)
     }
 
     /// Ask the host and wait for its answer. An error when the component
@@ -353,7 +391,7 @@ impl Link {
         }
         loop {
             match self.receive()? {
-                FromHost::Ping => self.ticks_due = true,
+                FromHost::Due => {}
                 FromHost::Reply { id, outcome } if id == asked => return Ok(outcome),
                 FromHost::Reply { .. } => return Err(wasmtime::format_err!("another's answer")),
                 FromHost::Closed => return Err(wasmtime::format_err!("asked to stop")),

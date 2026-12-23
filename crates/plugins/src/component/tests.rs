@@ -17,6 +17,9 @@ use crate::quota::Quotas;
 use crate::scratch::Scratch;
 use crate::supervisor::{Activity, CallHandler, Supervisor};
 
+#[path = "tests/sound.rs"]
+mod sound;
+
 /// How long a test waits before it fails: long, so a busy machine does
 /// not fail it.
 const PATIENCE: Duration = Duration::from_secs(120);

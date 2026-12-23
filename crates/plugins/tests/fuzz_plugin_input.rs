@@ -129,6 +129,12 @@ fn plugin_stream() -> Vec<u8> {
         },
         PluginMessage::NoFrame { seq: 2 },
         PluginMessage::AudioBlock { seq: 3, bytes: 8 },
+        PluginMessage::SoundBlock {
+            seq: 4,
+            sample_rate: 48_000,
+            channels: 2,
+            bytes: 7_680,
+        },
         PluginMessage::Goodbye {},
     ];
     let mut bytes = Vec::new();
@@ -244,7 +250,7 @@ fn read_all<M: serde::de::DeserializeOwned>(input: &[u8]) -> Vec<M> {
 #[test]
 fn fuzz_plugin_messages_read_by_the_host() {
     let seed = plugin_stream();
-    assert_eq!(read_all::<PluginMessage>(&seed).len(), 10);
+    assert_eq!(read_all::<PluginMessage>(&seed).len(), 11);
     harness::check_with(
         "plugin messages",
         vec![seed],

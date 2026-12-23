@@ -112,6 +112,16 @@ pub enum HostMessage {
         /// The bytes that follow.
         bytes: u32,
     },
+    /// Give the next `ms` milliseconds of the plugin's sound: it answers
+    /// [`PluginMessage::SoundBlock`] with the same `seq`, in order. Asked
+    /// ahead of time, only while its sound is an input of the routing.
+    /// Needs `audio-source` and host API 0.1.2 (ADR-0342).
+    MakeSound {
+        /// Grows with each media message.
+        seq: u64,
+        /// Milliseconds of sound asked for.
+        ms: u32,
+    },
     /// A stream starts: its packets follow until
     /// [`HostMessage::StreamEnd`]. Needs `stream-output`.
     StreamStart {
@@ -156,6 +166,7 @@ impl HostMessage {
             | Self::Reply { .. }
             | Self::Shutdown {}
             | Self::DrawFrame { .. }
+            | Self::MakeSound { .. }
             | Self::StreamStart { .. }
             | Self::StreamEnd {} => Some(0),
         }
@@ -220,6 +231,19 @@ pub enum PluginMessage {
         /// The request's `seq`.
         seq: u64,
         /// The bytes that follow.
+        bytes: u32,
+    },
+    /// The answer to [`HostMessage::MakeSound`]: the samples follow the
+    /// frame, 32-bit little-endian floats, the channels interleaved.
+    SoundBlock {
+        /// The request's `seq`.
+        seq: u64,
+        /// Samples per second, 8,000 to 192,000.
+        sample_rate: u32,
+        /// Channels, 1 to 8.
+        channels: u8,
+        /// The bytes that follow: exactly the milliseconds asked for, or
+        /// 0 when they are silent.
         bytes: u32,
     },
 }

@@ -9,6 +9,7 @@ const ALL: Roles = Roles {
     draws: true,
     processes: true,
     receives: true,
+    sounds: true,
 };
 
 const LONG: Duration = Duration::from_secs(30);

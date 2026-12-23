@@ -31,6 +31,8 @@
 //!   not change;
 //! - [`Event::Audio`] hands over a block of sound, answered with
 //!   [`PluginSession::audio`], within the few milliseconds a block lasts;
+//! - [`Event::MakeSound`] asks an audio source for its next milliseconds
+//!   of sound, answered with [`PluginSession::sound`] (ADR-0342);
 //! - [`Event::StreamStart`], [`Event::Packet`] and [`Event::StreamEnd`]
 //!   hand over the encoded stream, and are not answered.
 
@@ -40,7 +42,8 @@ use std::io::{Read, Write};
 use thiserror::Error;
 
 use crate::protocol::media::{
-    picture_bytes, read_payload, samples_from_bytes, samples_to_bytes, StreamAudio, StreamVideo,
+    picture_bytes, read_payload, samples_from_bytes, samples_to_bytes, sound_bytes, StreamAudio,
+    StreamVideo,
 };
 use crate::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
@@ -97,6 +100,15 @@ pub struct Block {
     pub samples: Vec<f32>,
 }
 
+/// Sound asked for, to answer with [`PluginSession::sound`].
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "the host waits for an answer, and stops a plugin that gives none"]
+pub struct SoundWanted {
+    seq: u64,
+    /// How much, in milliseconds.
+    pub ms: u32,
+}
+
 /// One encoded packet of the stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
@@ -126,6 +138,8 @@ pub enum Event {
     Draw(Draw),
     /// The host hands over a block of sound. Needs `audio-effect`.
     Audio(Block),
+    /// The host asks for the plugin's own sound. Needs `audio-source`.
+    MakeSound(SoundWanted),
     /// A stream starts. Needs `stream-output`.
     StreamStart {
         /// The video track.
@@ -296,6 +310,42 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(())
     }
 
+    /// Answer `wanted` with the next samples of the plugin's sound at
+    /// `sample_rate`, its channels interleaved: exactly the milliseconds
+    /// asked for, or none when they are silent. The rate has to make a
+    /// whole number of samples of them (44,100 and 48,000 do for 20 ms).
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the request makes a second answer to it a compile error"
+    )]
+    pub fn sound(
+        &mut self,
+        wanted: SoundWanted,
+        sample_rate: u32,
+        channels: u8,
+        samples: &[f32],
+    ) -> Result<(), SdkError> {
+        let payload = samples_to_bytes(samples);
+        let bytes = sound_bytes(sample_rate, channels, wanted.ms)
+            .and_then(|whole| {
+                [0, whole]
+                    .into_iter()
+                    .find(|&n| n as usize == payload.len())
+            })
+            .ok_or(SdkError::WrongSize)?;
+        write_frame_with(
+            &mut self.output,
+            &PluginMessage::SoundBlock {
+                seq: wanted.seq,
+                sample_rate,
+                channels,
+                bytes,
+            },
+            &payload,
+        )?;
+        Ok(())
+    }
+
     /// Send a log line; the host keeps it only in developer mode.
     pub fn log(&mut self, text: &str) -> Result<(), SdkError> {
         write_frame(
@@ -337,6 +387,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         let payload = read_payload(&mut self.input, bytes)?;
         Ok(match message {
             HostMessage::DrawFrame { seq, time_us } => Event::Draw(Draw { seq, time_us }),
+            HostMessage::MakeSound { seq, ms } => Event::MakeSound(SoundWanted { seq, ms }),
             HostMessage::ProcessAudio {
                 seq,
                 sample_rate,
@@ -617,6 +668,49 @@ mod tests {
             read_payload(&mut written, 8),
             Ok(samples_to_bytes(&[0.5, -0.5]))
         );
+    }
+
+    #[test]
+    fn an_audio_source_answers_with_the_sound_asked_for() {
+        let input = frames(&[
+            hello(PROTOCOL_VERSION),
+            HostMessage::MakeSound { seq: 4, ms: 1 },
+            HostMessage::MakeSound { seq: 5, ms: 1 },
+        ]);
+        let mut output = Vec::new();
+        let mut session = PluginSession::connect(input, &mut output, "a.b", "1.0.0").unwrap();
+        let mut wanted = || match session.next_event() {
+            Ok(Event::MakeSound(wanted)) => wanted,
+            other => panic!("{other:?}"),
+        };
+        let (first, second) = (wanted(), wanted());
+        assert_eq!(first.ms, 1);
+        session.sound(first, 8_000, 1, &[0.5; 8]).unwrap();
+        // Half of what was asked for is not sent.
+        assert_eq!(
+            session.sound(second, 8_000, 1, &[0.5; 4]),
+            Err(SdkError::WrongSize)
+        );
+        let mut written = Cursor::new(output);
+        let mut next = || read_frame::<_, PluginMessage>(&mut written).unwrap();
+        assert!(matches!(next(), Some(PluginMessage::Welcome { .. })));
+        assert_eq!(
+            next(),
+            Some(PluginMessage::SoundBlock {
+                seq: 4,
+                sample_rate: 8_000,
+                channels: 1,
+                bytes: 32
+            })
+        );
+        assert_eq!(
+            read_payload(&mut written, 32),
+            Ok(samples_to_bytes(&[0.5; 8]))
+        );
+        assert!(matches!(
+            read_frame::<_, PluginMessage>(&mut written),
+            Ok(None)
+        ));
     }
 
     #[test]

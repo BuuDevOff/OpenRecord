@@ -15,6 +15,9 @@
 //! of another size, is refused by its reader thread before a byte of it
 //! is read, and stops the plugin.
 //!
+//! [`PluginMedia::want_sound`] asks a sound source for its next block, and
+//! [`PluginMedia::take_sound`] takes it when it is due (ADR-0342).
+//!
 //! Nothing here is for the audio thread: it takes a lock. An effect on
 //! that thread goes through a thread of its own.
 
@@ -33,6 +36,10 @@ use crate::protocol::media::{
     MAX_PACKET_BYTES, SAMPLE_BYTES,
 };
 use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
+
+mod sound;
+
+pub use self::sound::{Sound, MAX_SOUNDS};
 
 /// Blocks of sound a plugin may have to answer before the next is
 /// refused.
@@ -75,6 +82,10 @@ pub enum Shown {
 }
 
 /// The kinds of media a plugin may take part in.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a plugin may hold any of them, each on its own"
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Roles {
     /// Draws pictures or shows a text: holds `video-source`.
@@ -83,6 +94,8 @@ pub(crate) struct Roles {
     pub processes: bool,
     /// Receives streams: holds `stream-output`.
     pub receives: bool,
+    /// Gives sound of its own: holds `audio-source`.
+    pub sounds: bool,
 }
 
 /// What the writer thread sends to the plugin.
@@ -163,6 +176,14 @@ struct State {
     blocks: VecDeque<(u64, u32, Instant)>,
     /// The blocks answered and not taken yet.
     answered: VecDeque<(u64, Vec<f32>)>,
+    /// The blocks of its own sound asked for and not given yet, oldest
+    /// first, with their milliseconds.
+    sounds: VecDeque<(u64, u32, Instant)>,
+    /// The blocks given and not taken yet.
+    given: VecDeque<(u64, Sound)>,
+    /// The blocks that had not come when they were due. Kept over the
+    /// plugin's processes.
+    missed: u64,
 }
 
 /// One plugin's media, shared by its supervisor, its reader thread and
@@ -434,7 +455,8 @@ impl PluginMedia {
         let state = self.state();
         let block = state.blocks.front().map(|(_, _, at)| *at);
         let drawing = state.drawing.map(|(_, at)| at);
-        block.into_iter().chain(drawing).min()
+        let sound = state.sounds.front().map(|(_, _, at)| *at);
+        block.into_iter().chain(drawing).chain(sound).min()
     }
 
     /// The bytes that follow `message`, when it answers what was asked
@@ -466,6 +488,12 @@ impl PluginMedia {
             {
                 Ok(bytes)
             }
+            PluginMessage::SoundBlock {
+                seq,
+                sample_rate,
+                channels,
+                bytes,
+            } => sound::payload_of(&state, seq, sample_rate, channels, bytes),
             _ => Err(ProtocolError::Malformed),
         }
     }
@@ -517,6 +545,12 @@ impl PluginMedia {
                 drop(state);
                 self.answered.notify_all();
             }
+            PluginMessage::SoundBlock {
+                seq,
+                sample_rate,
+                channels,
+                ..
+            } => sound::deliver(&mut state, seq, sample_rate, channels, &payload),
             _ => {}
         }
     }
@@ -532,6 +566,8 @@ fn clear(state: &mut State) {
     state.drawing = None;
     state.blocks.clear();
     state.answered.clear();
+    state.sounds.clear();
+    state.given.clear();
 }
 
 fn send(outbound: &SyncSender<Outbound>, message: Outbound) -> Result<(), MediaError> {

@@ -85,8 +85,9 @@ pub const MANIFEST_FILE_NAME: &str = "openrecord-plugin.json";
 pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 
 /// The newest manifest format version this build reads, format 1 included.
-/// Format 2 adds the `stream-output` capability (ADR-0306).
-pub const MANIFEST_VERSION: u64 = 2;
+/// Format 2 adds the `stream-output` capability (ADR-0306), format 3
+/// `audio-source` in a component (ADR-0342).
+pub const MANIFEST_VERSION: u64 = 3;
 
 /// Largest manifest, in bytes (ADR-0064).
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -459,7 +460,7 @@ pub fn decode(bytes: &[u8]) -> Result<ManifestFile, ManifestFileError> {
     let license = string(top.required(Field::top("license"))?, Field::top("license"))?;
     let kind = kind(top.required(Field::top("kind"))?)?;
     let host_api = VersionRange::compatible_with(version_field(&mut top, Field::top("host_api"))?);
-    let capabilities = capabilities(top.required(Field::top("capabilities"))?, version)?;
+    let capabilities = capabilities(top.required(Field::top("capabilities"))?, kind, version)?;
     let limits = match top.take("limits") {
         Some(value) => limits(value)?,
         None => PluginLimits::DEFAULT,
@@ -566,24 +567,33 @@ fn kind(value: Json) -> Result<PluginKind, ManifestFileError> {
         .ok_or(ManifestFileError::UnknownKind)
 }
 
-fn capabilities(value: Json, format: u64) -> Result<Vec<Capability>, ManifestFileError> {
+fn capabilities(
+    value: Json,
+    kind: PluginKind,
+    format: u64,
+) -> Result<Vec<Capability>, ManifestFileError> {
     let Json::Array(items) = value else {
         return Err(ManifestFileError::WrongType(Field::top("capabilities")));
     };
     items
         .into_iter()
         .enumerate()
-        .map(|(index, item)| capability(item, index, format))
+        .map(|(index, item)| capability(item, index, kind, format))
         .collect()
 }
 
-fn capability(value: Json, index: usize, format: u64) -> Result<Capability, ManifestFileError> {
+fn capability(
+    value: Json,
+    index: usize,
+    kind: PluginKind,
+    format: u64,
+) -> Result<Capability, ManifestFileError> {
     let at = Field::item("capabilities[]", index);
     match value {
         Json::String(name) => wire::NAMED_CAPABILITIES
             .into_iter()
             .find(|&capability| wire::capability_name(capability) == Some(name.as_str()))
-            .filter(|&capability| wire::capability_format(capability) <= format)
+            .filter(|&capability| wire::capability_format(kind, capability) <= format)
             .ok_or(ManifestFileError::UnknownCapability(at)),
         Json::Object(fields) => {
             let mut object = Object::new(fields, at);
@@ -772,7 +782,7 @@ pub fn encode(manifest: &PluginManifest, entry: &Entry, files: &[PackageFile]) -
     let format = manifest
         .capabilities
         .iter()
-        .map(|&capability| wire::capability_format(capability))
+        .map(|&capability| wire::capability_format(manifest.kind, capability))
         .max()
         .unwrap_or(1);
     let mut out = json!({

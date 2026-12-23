@@ -64,7 +64,8 @@ impl HostInterface {
 
     /// The interface whose functions `capability` lets a component call,
     /// if any: the media capabilities have none, a media plugin speaks
-    /// the media protocol instead.
+    /// the media protocol instead, and a component that provides sound is
+    /// asked for it through a function it exports (ADR-0342).
     #[must_use]
     pub const fn of(capability: Capability) -> Option<Self> {
         match capability {
@@ -420,9 +421,11 @@ mod tests {
             .collect();
         assert_eq!(with_interface.len(), 8);
         for capability in ALL {
+            // An audio source is asked for its sound: it calls nothing.
             assert_eq!(
-                HostInterface::of(capability).is_none(),
-                !capability.allowed_for(PluginKind::Component),
+                HostInterface::of(capability).is_some(),
+                capability.allowed_for(PluginKind::Component)
+                    && capability != Capability::AudioSource,
                 "{capability:?}"
             );
         }

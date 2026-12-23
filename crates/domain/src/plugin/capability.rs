@@ -47,7 +47,8 @@ pub enum Capability {
     },
     /// Provide a video source (media plugins only).
     VideoSource,
-    /// Provide an audio source (media plugins only).
+    /// Provide an audio source. Both kinds since host API 0.1.2
+    /// (ADR-0342).
     AudioSource,
     /// Process an audio track (media plugins only).
     AudioEffect,
@@ -79,16 +80,14 @@ impl Capability {
     }
 
     /// Whether a plugin of `kind` may ask for this capability: the media
-    /// capabilities are for media plugins only, the others for both kinds.
+    /// capabilities are for media plugins only, but for an audio source,
+    /// which is small enough for a component (ADR-0342); the others are
+    /// for both kinds.
     #[must_use]
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         let media_only = matches!(
             self,
-            Self::VideoSource
-                | Self::AudioSource
-                | Self::AudioEffect
-                | Self::VideoFilter
-                | Self::StreamOutput
+            Self::VideoSource | Self::AudioEffect | Self::VideoFilter | Self::StreamOutput
         );
         !media_only || kind == PluginKind::MediaProcess
     }
@@ -154,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn media_capabilities_are_for_media_plugins_only() {
+    fn media_capabilities_but_an_audio_source_are_for_media_plugins_only() {
         for capability in ALL {
             assert!(
                 capability.allowed_for(PluginKind::MediaProcess),
@@ -169,7 +168,6 @@ mod tests {
             for_components,
             vec![
                 Capability::VideoSource,
-                Capability::AudioSource,
                 Capability::AudioEffect,
                 Capability::VideoFilter,
                 Capability::StreamOutput,

@@ -208,7 +208,8 @@ fn start_reader(
                     Ok(Some(
                         message @ (PluginMessage::VideoFrame { .. }
                         | PluginMessage::NoFrame { .. }
-                        | PluginMessage::AudioBlock { .. }),
+                        | PluginMessage::AudioBlock { .. }
+                        | PluginMessage::SoundBlock { .. }),
                     )) => match media
                         .payload_of(&message)
                         .and_then(|bytes| read_payload(&mut reader, bytes))

@@ -348,7 +348,7 @@ fn the_envelope_is_checked_first() {
         Err(ManifestFileError::UnsupportedVersion { version: 0 })
     );
     // A newer manifest is refused as newer, whatever else it holds.
-    for version in [3, u64::MAX] {
+    for version in [MANIFEST_VERSION + 1, u64::MAX] {
         assert_eq!(
             edited(component(), |m| {
                 set(m, "/version", json!(version));
@@ -899,6 +899,33 @@ fn every_error_but_a_newer_format_is_an_invalid_package_for_the_port() {
 }
 
 #[test]
+fn a_component_that_provides_sound_needs_a_manifest_of_format_3() {
+    let asks = |version: u64| {
+        edited(component(), |m| {
+            set(m, "/version", json!(version));
+            set(m, "/capabilities", json!(["audio-source"]));
+        })
+    };
+    for older in [1, 2] {
+        assert_eq!(
+            asks(older),
+            Err(ManifestFileError::UnknownCapability(item(
+                "capabilities[]",
+                0
+            )))
+        );
+    }
+    let file = asks(3).unwrap();
+    assert_eq!(file.manifest().capabilities, [Capability::AudioSource]);
+    let bytes = encode(file.manifest(), file.entry(), file.files());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["version"],
+        json!(3)
+    );
+    assert_eq!(decode(&bytes).unwrap(), file);
+}
+
+#[test]
 fn a_capability_of_format_2_needs_a_manifest_of_format_2() {
     let asks = |version: u64| {
         edited(media(), |m| {
@@ -926,4 +953,5 @@ fn a_capability_of_format_2_needs_a_manifest_of_format_2() {
     };
     assert_eq!(version(vec![Capability::StreamOutput]), json!(2));
     assert_eq!(version(vec![Capability::VideoSource]), json!(1));
+    assert_eq!(version(vec![Capability::AudioSource]), json!(1));
 }

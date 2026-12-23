@@ -21,6 +21,11 @@ mod world {
     wasmtime::component::bindgen!({ path: "wit", world: "plugin" });
 }
 
+#[allow(missing_docs, unreachable_pub, clippy::all, clippy::pedantic)]
+mod sound_world {
+    wasmtime::component::bindgen!({ path: "wit", world: "sound-source" });
+}
+
 /// What the plugin did through the generated interfaces.
 #[derive(Default)]
 struct Generated {
@@ -71,6 +76,46 @@ const LOGGING: &str = r#"(component
   (func (export "init") (canon lift (core func $main "init")))
   (func (export "tick") (canon lift (core func $main "tick"))))"#;
 
+fn manifest(capabilities: Vec<Capability>) -> PluginManifest {
+    PluginManifest {
+        id: PluginId::parse("org.example.world").unwrap(),
+        name: "World".into(),
+        version: PluginVersion::new(1, 0, 0),
+        publisher: "Example".into(),
+        license: "MIT".into(),
+        kind: PluginKind::Component,
+        host_api: VersionRange::compatible_with(HOST_API_VERSION),
+        capabilities,
+        limits: PluginLimits::DEFAULT,
+    }
+}
+
+#[test]
+fn the_example_sound_source_follows_the_published_interface() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("component-sound-world-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let bytes = wat::parse_str(include_str!("../components/tone.wat")).unwrap();
+    let file = folder.join("plugin.wasm");
+    std::fs::write(&file, &bytes).unwrap();
+    assert_eq!(
+        check(&file, &manifest(vec![Capability::AudioSource])),
+        Ok(())
+    );
+    let engine = Engine::default();
+    let component = Component::from_binary(&engine, &bytes).unwrap();
+    let mut store = Store::new(&engine, ());
+    let plugin =
+        sound_world::SoundSource::instantiate(&mut store, &component, &Linker::new(&engine))
+            .unwrap();
+    plugin.call_init(&mut store).unwrap();
+    for _ in 0..2 {
+        let (rate, channels, samples) = plugin.call_make_sound(&mut store, 20).unwrap();
+        assert_eq!((rate, channels, samples.len()), (44_100, 1, 882));
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn a_component_the_app_accepts_runs_in_a_host_made_from_the_published_interface() {
     let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -85,17 +130,10 @@ fn a_component_the_app_accepts_runs_in_a_host_made_from_the_published_interface(
         let bytes = wat::parse_str(text).unwrap();
         let file = folder.join("plugin.wasm");
         std::fs::write(&file, &bytes).unwrap();
-        let manifest = PluginManifest {
-            id: PluginId::parse("org.example.world").unwrap(),
-            name: "World".into(),
-            version: PluginVersion::new(1, 0, 0),
-            publisher: "Example".into(),
-            license: "MIT".into(),
-            kind: PluginKind::Component,
-            host_api: VersionRange::compatible_with(HOST_API_VERSION),
-            capabilities: vec![Capability::Notify, Capability::Storage { quota_bytes: 64 }],
-            limits: PluginLimits::DEFAULT,
-        };
+        let manifest = manifest(vec![
+            Capability::Notify,
+            Capability::Storage { quota_bytes: 64 },
+        ]);
         assert_eq!(check(&file, &manifest), Ok(()));
         let component = Component::from_binary(&engine, &bytes).unwrap();
         let plugin = world::Plugin::instantiate(&mut store, &component, &linker).unwrap();

@@ -38,12 +38,14 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
     })
 }
 
-/// The manifest format that first named `capability`. A manifest names
-/// only those of its own format, so an older build is told that the
-/// format is newer rather than meeting a name it does not know.
-pub(super) const fn capability_format(capability: Capability) -> u64 {
-    match capability {
-        Capability::StreamOutput => 2,
+/// The manifest format that first let a plugin of `kind` ask for
+/// `capability`. A manifest asks only for those of its own format, so an
+/// older build is told that the format is newer rather than meeting what
+/// it refuses.
+pub(super) const fn capability_format(kind: PluginKind, capability: Capability) -> u64 {
+    match (kind, capability) {
+        (_, Capability::StreamOutput) => 2,
+        (PluginKind::Component, Capability::AudioSource) => 3,
         _ => 1,
     }
 }

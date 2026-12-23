@@ -54,3 +54,18 @@ world plugin {
   /// no clock: this is its only sense of time.
   export tick: func();
 }
+
+/// What a component that holds the capability `audio-source` follows
+/// (manifest format 3, host API 0.1.2, ADR-0342).
+world sound-source {
+  include plugin;
+
+  /// Give the next `ms` milliseconds of the plugin's sound: samples per
+  /// second (8,000 to 192,000, a whole number of samples in `ms`),
+  /// channels (1 to 8) and the samples, interleaved, from -1.0 to 1.0 at
+  /// full scale. No samples means silence. Asked 50 times a second or so,
+  /// ahead of time, and only while the sound is an input of the user's
+  /// audio routing. A block that is not ready when it is due is replaced
+  /// by silence.
+  export make-sound: func(ms: u32) -> tuple<u32, u32, list<f32>>;
+}

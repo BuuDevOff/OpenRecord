@@ -72,7 +72,7 @@ fn each_refusal_has_its_own_reason_and_changes_nothing() {
     fs::write(damaged.join("bin/notes"), b"changed").unwrap();
     // The whole manifest of a later format is not known: only its
     // envelope and its signature are read.
-    let later = br#"{"format": "openrecord.plugin", "version": 3, "new": []}"#;
+    let later = br#"{"format": "openrecord.plugin", "version": 1000, "new": []}"#;
     let newer = rig.scratch.path().join("newer");
     write_package(&newer, later, &[], Some(&publisher())).unwrap();
     let before = listing(&rig.data());
