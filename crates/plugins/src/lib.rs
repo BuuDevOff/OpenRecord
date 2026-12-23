@@ -63,6 +63,7 @@ pub mod runtime;
 mod scratch;
 pub mod sdk;
 pub mod signature;
+mod sounds;
 pub mod supervisor;
 pub mod trust;
 

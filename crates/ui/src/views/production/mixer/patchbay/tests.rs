@@ -21,9 +21,10 @@ use openrecord_domain::audio_routing::node_editor::{
     auto_layout, snap_point, Camera, Item, Size, ZOOM_STEP,
 };
 use openrecord_domain::audio_routing::{
-    default_document, AudioRoutingState, BusKind, ChannelLayout, GroupId, NodeRef, Point,
-    ProcessorKind, RoutingDocument, TapPoint,
+    default_document, AudioRoutingState, BusKind, ChannelLayout, GroupId, InputKind, NodeRef,
+    Point, ProcessorKind, RoutingDocument, TapPoint,
 };
+use openrecord_domain::plugin::PluginId;
 
 use super::super::panel::METER_PERIOD;
 use super::paint::{MINIMAP, MINIMAP_MARGIN};
@@ -600,6 +601,21 @@ fn an_idle_view_is_not_redrawn() {
     rig.focus();
     rig.key("+");
     assert!(rig.stats().paints > paints);
+}
+
+/// A plugin's sound is a node like the others (ADR-0342).
+#[gpui::test]
+fn the_link_of_a_plugins_input_lights_up_too() {
+    let plugin = PluginId::parse("org.example.tone").expect("an identifier");
+    let mut document = document();
+    document.inputs[0].kind = InputKind::of_plugin(&plugin);
+    let source = MeterTarget::Source(SourceKey(document.inputs[0].id.get()));
+    let mut rig = open(document);
+    rig.meters.set(&[(source, -12.0)]);
+    rig.view
+        .update(&mut rig.cx, |v, cx| v.set_metering(true, cx));
+    rig.ticks(3);
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
 }
 
 #[gpui::test]

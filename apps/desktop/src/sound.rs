@@ -60,6 +60,7 @@ use openrecord_application::services::multi_canvas::MAX_STREAMS_BESIDE;
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::device_settings::EngineDeviceSettings;
+use openrecord_audio::plugin_sound::PluginSoundBackend;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_domain::audio_routing::limits::MAX_DEVICE_OUTPUTS;
 use openrecord_domain::audio_routing::{
@@ -349,7 +350,16 @@ impl AppAudio {
         let max_taps = parts.config.max_taps;
         parts.config.max_taps = engine_taps(max_taps);
         let playback = Arc::new(BackendPlaybackDevices::new(Arc::clone(&parts.devices)));
-        let inputs = Arc::new(BackendInputOffers::new(Arc::clone(&parts.devices)));
+        // The plugins are heard behind the device port (ADR-0342). They
+        // open after the engine: until then none runs.
+        let plugins = crate::plugin_sounds::shared();
+        let inputs = BackendInputOffers::new(Arc::clone(&parts.devices));
+        let inputs = Arc::new(inputs.with_plugins(Arc::clone(&plugins)));
+        parts.devices = Arc::new(PluginSoundBackend::new(
+            parts.devices,
+            plugins,
+            Arc::clone(&parts.clock),
+        ));
         // Reads nothing until the engine runs and the page asks.
         let settings = routing.as_ref().map(|routing| {
             Arc::new(EngineDeviceSettings::new(

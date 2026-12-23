@@ -3,14 +3,17 @@
 //! over a real routing service and a fixed list of devices.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio::AudioDeviceError;
 use openrecord_application::ports::audio_inputs::AudioInputOffers;
+use openrecord_application::ports::plugin_sounds::PluginSoundState;
 use openrecord_domain::audio_routing::{
     default_document, NetworkSource, NetworkSourceError, NodeRef,
 };
+use openrecord_domain::plugin::PluginId;
 
 use super::super::SettingsCategory;
 use super::*;
@@ -36,6 +39,12 @@ fn game() -> InputKind {
 #[derive(Default)]
 struct Listed {
     asked: AtomicUsize,
+    /// Where the plugins that provide sound stand.
+    plugins: Mutex<Vec<PluginSoundSource>>,
+}
+
+fn tone() -> PluginId {
+    PluginId::parse("org.example.tone").expect("an identifier")
 }
 
 impl AudioInputOffers for Listed {
@@ -53,7 +62,12 @@ impl AudioInputOffers for Listed {
             ],
             applications: vec![offer(Some("A Game"), game())],
             applications_refused: None,
+            plugins: vec![offer(Some("A Tone"), InputKind::of_plugin(&tone()))],
         })
+    }
+
+    fn plugins(&self) -> Vec<PluginSoundSource> {
+        self.plugins.lock().expect("no test panicked").clone()
     }
 }
 
@@ -72,9 +86,11 @@ fn every_kind_of_source_is_named_in_both_languages() {
         InputKind::Network(
             NetworkSource::parse("http://192.0.2.7:8000/live.wav").expect("a source"),
         ),
+        InputKind::of_plugin(&tone()),
+        // One this build cannot play.
         InputKind::Plugin {
-            plugin: "synth".into(),
-            source: "main".into(),
+            plugin: "org.example.tone".into(),
+            source: "second".into(),
         },
     ];
     let words =
@@ -229,6 +245,41 @@ fn a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page()
         assert!(view.audio_inputs.offers.is_none());
     });
     assert_eq!(listed.asked.load(Ordering::SeqCst), 1);
+}
+
+/// A plugin that provides sound is offered, added, and its row says where
+/// it stands from then on, read with the devices of the page.
+#[test]
+fn a_plugin_is_added_from_the_page_which_says_how_it_goes() {
+    let (view, mut cx, routing, listed) = audio_page();
+    let said =
+        |cx: &VisualTestContext| view.read_with(cx, |view, _| view.audio_inputs.plugins.clone());
+    let read_again = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(super::super::audio_devices::DEVICE_POLL);
+        cx.run_until_parked();
+    };
+    press_on(&view, &mut cx, "audio-sources-list", 0);
+    // Two devices, the game, then the plugin.
+    press_on(&view, &mut cx, "audio-source-add", 3);
+    let input = routing.document().inputs[1].clone();
+    assert_eq!(input.name, "A Tone");
+    assert_eq!(input.kind, InputKind::of_plugin(&tone()));
+
+    // Not listed: it was removed since.
+    read_again(&mut cx);
+    assert_eq!(said(&cx), Some(Vec::new()));
+    let source = |state, late| PluginSoundSource {
+        plugin: tone(),
+        name: "A Tone".into(),
+        state,
+        late,
+    };
+    for (state, late) in [(PluginSoundState::Running, 3), (PluginSoundState::Off, 3)] {
+        *listed.plugins.lock().expect("no test panicked") = vec![source(state, late)];
+        read_again(&mut cx);
+        assert_eq!(said(&cx), Some(vec![source(state, late)]));
+    }
 }
 
 /// A sound of the network: what is wrong is said under the field, then

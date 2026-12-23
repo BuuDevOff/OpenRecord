@@ -24,6 +24,7 @@ mod audio_codecs;
 mod audio_devices;
 mod audio_inputs;
 mod audio_network;
+mod audio_plugins;
 mod audio_settings;
 mod backup;
 mod category;

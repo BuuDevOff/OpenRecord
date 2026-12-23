@@ -2,7 +2,8 @@
 //! every input of the routing with what it captures and how much later
 //! it is mixed, and the microphones, playback devices and applications
 //! the user can add; and a source from the network
-//! ([`audio_network`](super::audio_network)).
+//! ([`audio_network`](super::audio_network)); and the installed plugins
+//! that provide sound ([`audio_plugins`](super::audio_plugins)).
 //!
 //! What can be added is listed when the user asks, on the background
 //! executor, through [`AudioInputOffers`], which opens nothing. An added
@@ -17,6 +18,7 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString};
 use openrecord_application::ports::audio_inputs::{InputOffer, InputOffers};
+use openrecord_application::ports::plugin_sounds::PluginSoundSource;
 use openrecord_application::services::audio_routing::{
     same_capture, AudioRoutingError, AudioRoutingService, EditOutcome,
 };
@@ -24,6 +26,7 @@ use openrecord_domain::audio_routing::limits::MAX_SYNC_OFFSET_MS;
 use openrecord_domain::audio_routing::{DeviceRef, Input, InputId, InputKind, RoutingDocument};
 
 use super::audio_network::NetworkForm;
+use super::audio_plugins;
 use super::audio_settings::{control_row, edit_problem, AudioProblem};
 use super::page::{error_note, note};
 use super::status_pages::routing_service;
@@ -47,6 +50,9 @@ pub(super) struct InputsSection {
     offers: Option<Result<InputOffers, String>>,
     /// A list or an edit runs.
     busy: bool,
+    /// The plugins that provide sound, as last read for the inputs that
+    /// play one; `None` until read.
+    pub(super) plugins: Option<Vec<PluginSoundSource>>,
     /// Why the last edit was not applied.
     problem: Option<AudioProblem>,
     /// The form of a source from the network, while it is open.
@@ -119,8 +125,9 @@ pub(super) fn kind_words(kind: &InputKind, language: Language) -> String {
         InputKind::MediaFile { .. } | InputKind::SceneSource(_) => {
             text(Key::AudioSourceFile, language).to_owned()
         }
-        // Reserved kinds: a plugin's sound has no capture yet.
-        _ => text(Key::AudioSourceSilent, language).to_owned(),
+        // A plugin's sound, or one this build does not know.
+        _ => audio_plugins::words(kind, None, language)
+            .unwrap_or_else(|| text(Key::AudioSourceSilent, language).to_owned()),
     }
 }
 
@@ -240,7 +247,8 @@ impl SettingsView {
             let controls = self.input_controls(input, palette, cx);
             panel = panel.child(control_row(
                 input.name.clone(),
-                kind_words(&input.kind, language),
+                audio_plugins::words(&input.kind, self.audio_inputs.plugins.as_deref(), language)
+                    .unwrap_or_else(|| kind_words(&input.kind, language)),
                 Some(controls),
                 palette,
             ));
@@ -376,6 +384,7 @@ impl SettingsView {
         for (title, group) in [
             (Key::AudioSourcesDevices, &offers.devices),
             (Key::AudioSourcesApplications, &offers.applications),
+            (Key::AudioSourcesPlugins, &offers.plugins),
         ] {
             rows.push(
                 div()
@@ -416,6 +425,9 @@ impl SettingsView {
                     }
                     (None, Key::AudioSourcesApplications) => {
                         text(Key::AudioSourcesNoApplication, language).to_owned()
+                    }
+                    (_, Key::AudioSourcesPlugins) => {
+                        text(Key::AudioSourcesNoPlugin, language).to_owned()
                     }
                     _ => text(Key::AudioSourcesNoDevice, language).to_owned(),
                 };

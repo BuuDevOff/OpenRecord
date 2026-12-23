@@ -158,11 +158,17 @@ pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, Runnin
         openrecord_storage::config_dir().as_deref(),
         !mode.loads_plugins(),
     );
-    // The scenes that show a plugin find it from now on (ADR-0306).
+    show_and_hear(&running);
+    (services, running)
+}
+
+/// From now on the scenes that show a plugin find it (ADR-0306), and the
+/// audio engine the ones whose sound the routing plays (ADR-0342).
+fn show_and_hear(running: &RunningPlugins) {
     if let Some(runtime) = &running.runtime {
         crate::plugin_pictures::follow(runtime);
+        crate::plugin_sounds::follow(runtime);
     }
-    (services, running)
 }
 
 #[cfg(test)]
@@ -171,6 +177,9 @@ mod component_tests;
 #[cfg(test)]
 #[path = "plugins_install_tests.rs"]
 mod install_tests;
+#[cfg(test)]
+#[path = "plugins_sound_tests.rs"]
+mod sound_tests;
 #[cfg(test)]
 #[path = "plugins_tests.rs"]
 mod tests;

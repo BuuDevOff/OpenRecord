@@ -26,6 +26,7 @@ use openrecord_domain::audio_routing::{
     EffectPreset, InputKind, MonitorMode, NodeRef, RoutingCommand, RoutingDocument, Strip,
     TapPoint,
 };
+use openrecord_domain::plugin::PluginId;
 
 use super::effects::{Stop, BAD_NAME};
 use super::fader;
@@ -1553,6 +1554,26 @@ fn with_microphone() -> RoutingDocument {
     let connect = document.connect_command(mic, master, TapPoint::PostFader);
     connect.apply(&mut document).expect("a connection");
     document
+}
+
+/// A plugin's sound is mixed as any other input (ADR-0342).
+#[test]
+fn the_input_of_a_plugin_has_a_strip_like_the_others() {
+    let plugin = PluginId::parse("org.example.tone").expect("an identifier");
+    let mut document = with_microphone();
+    document.inputs[1].name = "Tone".into();
+    document.inputs[1].kind = InputKind::of_plugin(&plugin);
+    let mut rig = open(document);
+    let node = NodeRef::Input(rig.routing.document().inputs[1].id);
+    let index = index_of(&rig, node);
+    let name = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[index].name.clone());
+    assert_eq!(name.as_ref(), "Tone");
+    assert!(rig.cx.debug_bounds("mixer-monitor-1").is_some());
+    focus_fader(&mut rig, index);
+    press(&mut rig.cx, "up");
+    assert!((db(strip_of(&rig, node).gain) - 1.0).abs() < 1e-3);
 }
 
 fn monitor_of(rig: &Rig, index: usize) -> MonitorMode {

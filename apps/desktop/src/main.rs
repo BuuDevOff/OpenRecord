@@ -129,6 +129,7 @@ mod notices;
 mod one_instance;
 mod opus_outputs;
 mod plugin_pictures;
+mod plugin_sounds;
 mod plugins;
 mod preview;
 mod preview_media;

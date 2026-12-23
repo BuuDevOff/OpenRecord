@@ -35,6 +35,7 @@ use openrecord_application::services::audio_plan::monitoring::{
     FeedbackReason, MutedMonitorFeed, PathLatency,
 };
 
+use super::audio_plugins;
 use super::page::{error_note, note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header, segmented, OnChange};
@@ -353,12 +354,16 @@ impl SettingsView {
         if self.audio_devices.polling {
             return;
         }
-        let Some((devices, choice)) = cx.try_global::<UiServices>().map(|services| {
-            (
-                std::sync::Arc::clone(&services.audio_devices),
-                monitor_device::ChoiceReader::of(services).map(std::sync::Arc::new),
-            )
-        }) else {
+        let Some((devices, offers, routing, choice)) =
+            cx.try_global::<UiServices>().map(|services| {
+                (
+                    std::sync::Arc::clone(&services.audio_devices),
+                    std::sync::Arc::clone(&services.audio_inputs),
+                    services.audio.routing.clone(),
+                    monitor_device::ChoiceReader::of(services).map(std::sync::Arc::new),
+                )
+            })
+        else {
             return;
         };
         self.audio_devices.polling = true;
@@ -366,12 +371,14 @@ impl SettingsView {
         cx.spawn(async move |this, cx| loop {
             let source = std::sync::Arc::clone(&devices);
             let reader = choice.clone();
-            let (report, choice_now) = cx
+            let (offers, routing) = (std::sync::Arc::clone(&offers), routing.clone());
+            let (report, choice_now, plugins) = cx
                 .background_executor()
                 .spawn(async move {
                     (
                         read_report(source.as_ref()),
                         reader.map(|reader| reader.read()),
+                        audio_plugins::read(routing.as_deref(), offers.as_ref()),
                     )
                 })
                 .await;
@@ -383,6 +390,10 @@ impl SettingsView {
                     }
                     if view.audio_devices.report.as_ref() != Some(&report) {
                         view.audio_devices.report = Some(report);
+                        cx.notify();
+                    }
+                    if view.audio_inputs.plugins.as_ref() != Some(&plugins) {
+                        view.audio_inputs.plugins = Some(plugins);
                         cx.notify();
                     }
                     let monitor = &mut view.audio_devices.monitor;

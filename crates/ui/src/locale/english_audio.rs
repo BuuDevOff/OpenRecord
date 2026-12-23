@@ -350,6 +350,33 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The live sound at {address}, while it is served",
     ),
     (Key::AudioSourceNetworkName, "Network"),
+    (Key::AudioSourcesPlugins, "Plugins that provide sound"),
+    (
+        Key::AudioSourcesNoPlugin,
+        "No other installed plugin provides sound. Install one in Settings > Plugins.",
+    ),
+    (Key::AudioSourcePluginUnread, "The sound of a plugin"),
+    (Key::AudioSourcePlugin, "The sound of the plugin {name}"),
+    (
+        Key::AudioSourcePluginStarting,
+        "The sound of the plugin {name}, which is starting",
+    ),
+    (
+        Key::AudioSourcePluginOff,
+        "Silent: the plugin {name} is not running. Turn it on in Settings > Plugins.",
+    ),
+    (
+        Key::AudioSourcePluginStopped,
+        "Silent: the plugin {name} stopped unexpectedly. Settings > Plugins says whether it starts again.",
+    ),
+    (
+        Key::AudioSourcePluginMissing,
+        "Silent: no installed plugin provides the sound of {plugin}.",
+    ),
+    (
+        Key::AudioSourcePluginLate,
+        "Late {count} times since Open Record started: silence was played instead.",
+    ),
     (Key::AudioNetworkAdd, "Add a sound from the network"),
     (Key::AudioNetworkClose, "Close the network sound"),
     (

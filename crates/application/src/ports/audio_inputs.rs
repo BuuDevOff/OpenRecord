@@ -1,10 +1,12 @@
 //! What Settings > Audio offers to add as an input of the routing
 //! (TASK.md 6.2, ADR-0323): the microphones, the playback devices and the
-//! applications this computer has now.
+//! applications this computer has now, and the plugins that provide
+//! sound (ADR-0342).
 
 use openrecord_domain::audio_routing::InputKind;
 
 use crate::ports::audio::AudioDeviceError;
+use crate::ports::plugin_sounds::PluginSoundSource;
 
 /// Something that can become an input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,8 @@ pub struct InputOffers {
     pub applications: Vec<InputOffer>,
     /// Why no application can be captured here, when none can.
     pub applications_refused: Option<String>,
+    /// The installed plugins that provide sound, on or off.
+    pub plugins: Vec<InputOffer>,
 }
 
 /// Lists what can become an input. Reads properties only and opens
@@ -41,6 +45,11 @@ pub trait AudioInputOffers: Send + Sync {
     /// that captures no application is no error
     /// ([`InputOffers::applications_refused`]).
     fn offers(&self) -> Result<InputOffers, AudioDeviceError>;
+
+    /// The installed plugins that provide sound, and where each stands.
+    fn plugins(&self) -> Vec<PluginSoundSource> {
+        Vec::new()
+    }
 }
 
 /// No inputs to offer: a build or a test without an audio backend.

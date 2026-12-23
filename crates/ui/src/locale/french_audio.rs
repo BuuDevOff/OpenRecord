@@ -403,6 +403,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le son en direct de {address}, tant qu’il est servi",
     ),
     (Key::AudioSourceNetworkName, "Réseau"),
+    (
+        Key::AudioSourcesPlugins,
+        "Extensions qui fournissent du son",
+    ),
+    (
+        Key::AudioSourcesNoPlugin,
+        "Aucune autre extension installée ne fournit de son. Installez-en une dans Paramètres > Extensions.",
+    ),
+    (Key::AudioSourcePluginUnread, "Le son d’une extension"),
+    (Key::AudioSourcePlugin, "Le son de l’extension {name}"),
+    (
+        Key::AudioSourcePluginStarting,
+        "Le son de l’extension {name}, qui démarre",
+    ),
+    (
+        Key::AudioSourcePluginOff,
+        "Muette\u{a0}: l’extension {name} n’est pas en marche. Activez-la dans Paramètres > Extensions.",
+    ),
+    (
+        Key::AudioSourcePluginStopped,
+        "Muette\u{a0}: l’extension {name} s’est arrêtée de façon inattendue. Paramètres > Extensions indique si elle redémarre.",
+    ),
+    (
+        Key::AudioSourcePluginMissing,
+        "Muette\u{a0}: aucune extension installée ne fournit le son de {plugin}.",
+    ),
+    (
+        Key::AudioSourcePluginLate,
+        "En retard {count} fois depuis le démarrage d’Open Record\u{a0}: du silence a été joué à la place.",
+    ),
     (Key::AudioNetworkAdd, "Ajouter un son du réseau"),
     (Key::AudioNetworkClose, "Fermer le son du réseau"),
     (

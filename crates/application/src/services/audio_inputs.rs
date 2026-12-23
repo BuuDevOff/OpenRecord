@@ -1,4 +1,5 @@
-//! What a device backend offers as inputs of the routing (ADR-0323).
+//! What a device backend and the plugins offer as inputs of the routing
+//! (ADR-0323, ADR-0342).
 
 use std::sync::Arc;
 
@@ -6,19 +7,32 @@ use openrecord_domain::audio_routing::{DeviceRef, InputKind};
 
 use crate::ports::audio::{AudioDeviceBackend, AudioDeviceError, AudioFlow, EndpointState};
 use crate::ports::audio_inputs::{AudioInputOffers, InputOffer, InputOffers};
+use crate::ports::plugin_sounds::{NoPluginSounds, PluginSoundSource, PluginSounds};
 
-/// The active endpoints and the running applications of a backend. Reads
-/// properties and audio sessions only.
+/// The active endpoints and the running applications of a backend, and
+/// the plugins that provide sound. Reads properties, audio sessions and
+/// the plugins' manifests only.
 #[derive(Debug, Clone)]
 pub struct BackendInputOffers {
     backend: Arc<dyn AudioDeviceBackend>,
+    plugins: Arc<dyn PluginSounds>,
 }
 
 impl BackendInputOffers {
     /// The inputs `backend` can capture.
     #[must_use]
     pub fn new(backend: Arc<dyn AudioDeviceBackend>) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            plugins: NoPluginSounds::shared(),
+        }
+    }
+
+    /// These, and the sounds of `plugins`.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginSounds>) -> Self {
+        self.plugins = plugins;
+        self
     }
 }
 
@@ -74,7 +88,20 @@ impl AudioInputOffers for BackendInputOffers {
             devices,
             applications,
             applications_refused,
+            plugins: self
+                .plugins
+                .sources()
+                .into_iter()
+                .map(|source| InputOffer {
+                    kind: InputKind::of_plugin(&source.plugin),
+                    name: Some(source.name),
+                })
+                .collect(),
         })
+    }
+
+    fn plugins(&self) -> Vec<PluginSoundSource> {
+        self.plugins.sources()
     }
 }
 

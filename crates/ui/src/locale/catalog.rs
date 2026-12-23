@@ -1730,6 +1730,10 @@ keys! {
     AudioSourcesNoApplication = "settings.audio.sources.no_application",
     /// No application can be captured here, for `{reason}`.
     AudioSourcesRefused = "settings.audio.sources.refused",
+    /// The heading of the plugins that can be added.
+    AudioSourcesPlugins = "settings.audio.sources.plugins",
+    /// No other installed plugin provides sound.
+    AudioSourcesNoPlugin = "settings.audio.sources.no_plugin",
     /// The button that adds a source.
     AudioSourceAdd = "settings.audio.source.add",
     /// The same for a screen reader, with `{source}`.
@@ -1754,6 +1758,21 @@ keys! {
     AudioSourceNetwork = "settings.audio.source.network",
     /// The name of a new input on a sound of the network.
     AudioSourceNetworkName = "settings.audio.source.network_name",
+    /// What an input captures: a plugin that is not known yet.
+    AudioSourcePluginUnread = "settings.audio.source.plugin_unread",
+    /// What an input captures: the plugin `{name}`, which runs.
+    AudioSourcePlugin = "settings.audio.source.plugin",
+    /// The plugin `{name}` is starting.
+    AudioSourcePluginStarting = "settings.audio.source.plugin_starting",
+    /// The plugin `{name}` is off.
+    AudioSourcePluginOff = "settings.audio.source.plugin_off",
+    /// The plugin `{name}` stopped by a fault.
+    AudioSourcePluginStopped = "settings.audio.source.plugin_stopped",
+    /// The plugin whose identifier is `{plugin}` is not installed, or
+    /// provides no sound any more.
+    AudioSourcePluginMissing = "settings.audio.source.plugin_missing",
+    /// How many moments, `{count}`, a plugin was late for.
+    AudioSourcePluginLate = "settings.audio.source.plugin_late",
     /// The button that opens the form of a source from the network.
     AudioNetworkAdd = "settings.audio.network.add",
     /// The button that closes it.
