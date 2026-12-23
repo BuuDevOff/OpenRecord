@@ -42,13 +42,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > Hotkeys also changes the shortcuts of the scenes rail and of
   the preview, and lists one to show each of the first nine scenes, in the
   background too; those have no key until you give one.
+- The menu of an item copies it, with the selection it is in, and its
+  filters: they are pasted into another scene, or onto another source.
 - A source just added asks at once what it shows, and an import names the
   sources whose files are not on this computer.
 - Notifications say when a recording stopped on its own and why, when the
   device of an input is missing during a recording or a stream and when its
   sound is back, when a stream started without sound, and when the software encoder does not
   keep up.
-- A channel that failed says why and what to do under its row.
+- A channel that failed says why and what to do under its row, and so does
+  a Retry that is refused.
 - At startup, a settings, channels or routing file that could not be read
   is named, with what to set again; the old file is kept.
 - The chat says when a sign-in stopped working and why a chat dropped,
@@ -952,7 +955,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A stream whose channel is on WHIP goes live while recording, and one
   whose own encoder does not open no longer takes the others with it.
 - Switching off or removing a live destination in Settings left it on the
-  air.
+  air, and so did a switch made while the stream was starting. Through a
+  relay, Open Record says that the channel is stopped at the relay.
 - A YouTube title could go to a broadcast scheduled for another day.
 - The software AV1 encoder could spoil the seconds after a picture that
   stayed still for long, at a fixed or variable bitrate.
