@@ -12,7 +12,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsUnavailable,
-        "Les extensions ne sont pas disponibles dans cette version.",
+        "Les extensions ne peuvent pas être utilisées\u{a0}: le dossier data, dans votre dossier de paramètres, n’a pas pu être ouvert ou lu. Open Record réessaiera à son prochain démarrage.",
     ),
     (Key::PluginsInstalled, "Extensions installées"),
     (Key::PluginsReading, "Lecture des extensions installées…"),

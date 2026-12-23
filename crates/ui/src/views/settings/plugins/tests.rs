@@ -119,13 +119,18 @@ fn the_page_lists_each_installed_plugin() {
 }
 
 #[test]
-fn a_build_without_plugins_lists_nothing_and_reads_nothing() {
+fn a_plugins_folder_that_did_not_open_is_not_said_to_hold_no_plugin() {
     let (view, mut cx) = page(UiServices::in_memory());
     view.read_with(&cx, |view, _| {
         assert_eq!(view.plugins.listing, Listing::NotRead);
     });
     cx.update(Window::simulate_next_frame);
     assert!(cx.debug_bounds("plugin-org.example.off").is_none());
+    assert!(cx.debug_bounds("plugins-not-read").is_some());
+    // The line under the title says what is wrong, not that this version
+    // of Open Record has no plugins.
+    assert!(text(Key::PluginsUnavailable, Language::English).contains("could not be opened"));
+    assert!(text(Key::PluginsUnavailable, Language::French).contains("n’a pas pu être ouvert"));
 }
 
 #[test]

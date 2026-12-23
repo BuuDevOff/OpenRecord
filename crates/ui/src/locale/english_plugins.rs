@@ -33,7 +33,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsUnavailable,
-        "Plugins are not available in this build.",
+        "Plugins cannot be used: the data folder, in your settings folder, could not be opened or read. Open Record tries again the next time it starts.",
     ),
     (Key::PluginsInstalled, "Installed plugins"),
     (Key::PluginsReading, "Reading the installed plugins…"),

@@ -99,7 +99,8 @@ a moment; after 4 stops in 10 minutes it is turned off, and you can turn
 it on again on this page.
 
 The plugins and their data live in the `data` folder of your settings
-folder.
+folder. When that folder or its `plugins.json` cannot be read, the page
+says so, no plugin runs, and Open Record leaves the files as they are.
 
 ## The Marketplace tab
 

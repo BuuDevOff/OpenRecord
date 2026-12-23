@@ -1206,7 +1206,8 @@ keys! {
     CategoryPlugins = "settings.category.plugins",
     /// What the Plugins page covers.
     CategoryPluginsSummary = "settings.category.plugins_summary",
-    /// The line under the title of a build without a plugin catalog.
+    /// The line under the title when there is no plugin catalog: the
+    /// plugins' data folder could not be opened or read at the start.
     PluginsUnavailable = "settings.plugins.unavailable",
     /// The title of the list of installed plugins.
     PluginsInstalled = "settings.plugins.installed",

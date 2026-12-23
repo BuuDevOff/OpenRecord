@@ -6,8 +6,9 @@
 //! background executor each time the page is opened, and again while it
 //! is shown whenever a plugin's state changes (the catalog's events'
 //! revision, read every [`REFRESH_PERIOD`]): reading it hashes nothing
-//! but touches the disk. A build without a catalog says so in one line
-//! under the title.
+//! but touches the disk. Without a catalog, because the plugins' data
+//! folder could not be opened or read at the start, a line under the title
+//! says so.
 //!
 //! Each plugin that is off has Turn on…, which shows the permission
 //! prompt in its row first (`consent.rs`, ADR-0256): what it will be able
@@ -62,6 +63,18 @@ pub(super) enum Listing {
     Read(Vec<InstalledPlugin>),
     /// The catalog could not read them.
     Failed,
+}
+
+/// The line that says what is installed could not be read.
+fn not_read(language: Language, palette: &Palette) -> gpui::Stateful<Div> {
+    let said = error_note(
+        "plugins-not-read",
+        text(Key::PluginsNotRead, language),
+        palette,
+    );
+    #[cfg(test)]
+    let said = said.debug_selector(|| "plugins-not-read".to_owned());
+    said
 }
 
 /// The permission prompt shown before a plugin is turned on.
@@ -282,17 +295,13 @@ impl SettingsView {
         }
         let listing = self.plugins.listing.clone();
         let installed = match &listing {
-            Listing::NotRead if !has_catalog => {
-                installed.child(note(text(Key::PluginsNone, language), palette))
-            }
+            // Without a catalog nobody knows what is installed: the page
+            // never says that nothing is.
+            Listing::NotRead if !has_catalog => installed.child(not_read(language, palette)),
             Listing::NotRead | Listing::Reading => {
                 installed.child(note(text(Key::PluginsReading, language), palette))
             }
-            Listing::Failed => installed.child(error_note(
-                "plugins-not-read",
-                text(Key::PluginsNotRead, language),
-                palette,
-            )),
+            Listing::Failed => installed.child(not_read(language, palette)),
             Listing::Read(plugins) if plugins.is_empty() && self.plugins.unreadable.is_empty() => {
                 installed.child(note(text(Key::PluginsNone, language), palette))
             }

@@ -51,6 +51,26 @@ fn without_a_config_directory_there_is_no_plugin_catalog() {
 }
 
 #[test]
+fn a_damaged_plugin_list_is_left_as_it_is_and_opens_no_catalog() {
+    let config = config_dir("damaged");
+    let list = config.join(DATA_DIR).join("plugins.json");
+    std::fs::create_dir_all(config.join(DATA_DIR)).unwrap();
+    // Cut short, and one a later version wrote.
+    for damaged in [
+        r#"{"format":"openrecord.plugins","version":1,"plu"#,
+        r#"{"format":"openrecord.plugins","version":2,"plugins":[]}"#,
+    ] {
+        std::fs::write(&list, damaged).unwrap();
+        let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
+        // The page then says the folder could not be read.
+        assert!(services.plugins.is_none());
+        assert!(running.runtime().is_none());
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), damaged);
+    }
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
 fn a_launch_with_no_plugin_turned_on_starts_nothing() {
     let config = config_dir("none");
     let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);

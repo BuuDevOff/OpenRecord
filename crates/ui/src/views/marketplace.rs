@@ -49,7 +49,8 @@ pub(super) enum MarketplaceEvent {
 /// Why nothing can be browsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Standing {
-    /// This build has no plugin host.
+    /// The plugin host could not be opened, so nothing is known of the
+    /// plugins or of a registry.
     NoPlugins,
     /// No registry is set up.
     NoRegistry,
@@ -78,7 +79,7 @@ impl Standing {
     /// The panel's title and its lines.
     const fn lines(self) -> (Key, &'static [Key]) {
         match self {
-            Self::NoPlugins => (Key::MarketplaceNoRegistry, &[Key::PluginsUnavailable]),
+            Self::NoPlugins => (Key::PluginsNotRead, &[Key::PluginsUnavailable]),
             Self::NoRegistry => (
                 Key::MarketplaceNoRegistry,
                 &[Key::MarketplaceNoRegistryBody, Key::MarketplaceFromFile],
@@ -282,6 +283,11 @@ mod tests {
         assert_eq!(Standing::of(None), Standing::NoPlugins);
         let mut services = UiServices::in_memory();
         assert_eq!(Standing::of(Some(&services)), Standing::NoPlugins);
+        // Nothing is known then: not "no registry is set up".
+        assert_ne!(
+            Standing::NoPlugins.lines().0,
+            Standing::NoRegistry.lines().0
+        );
         let host = Arc::new(InMemoryPluginHost::default());
         services.plugins = Some(Arc::new(PluginCatalog::new(
             host.clone(),
