@@ -122,7 +122,11 @@ its own (rav1e, VP9) only at its stop. No text said what to do.
 - The estimate is of the encoders alone, not of the pictures waiting for
   them or of the scene. On other processors rav1e and Microsoft's encoder
   may hold more with more threads; that was not measured.
-- What a VP9 recording needs (ADR-0343) is not in the estimate, and the
-  advice names the settings of the encoder in use.
+- The encoder is known once Production has asked for Record's status,
+  right after the window opens. Before that nothing is said, and nothing
+  is probed for it.
+- What a VP9 recording needs (ADR-0343) is not in the estimate. When VP9
+  does not keep up beside a graphics card's encoder, the bar counts the
+  pictures lost but no notification says it.
 - rav1e's overflow in a build whose rav1e has the checks off was measured
   on the test build with those checks off, not on the installed app.
