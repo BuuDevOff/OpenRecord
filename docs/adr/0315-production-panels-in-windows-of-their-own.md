@@ -65,6 +65,9 @@ that opens windows for this on 2026-12-22, on the user's click only.
    language (its title included) and the tab's shortcuts, custom keys
    too. The source inspector, the transform
    editor and Settings open over the main window, which comes forward.
+   The PC canvas opens its menu over itself wherever the scenes are; a
+   command that goes on in the rail (a name, a question, the display
+   picker) brings the scenes' window forward, or unfolds the rail.
 9. **What a panel shows keeps running while it is seen**, whatever the
    main window shows: the once-a-second sampling for the Performance
    panel and the channels, the meters for the mixer. It stops once nothing

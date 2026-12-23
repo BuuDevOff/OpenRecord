@@ -112,6 +112,12 @@ const TEXT_FIELD_BYTES: usize = openrecord_domain::scene::limits::MAX_TEXT_CHARS
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScenePicked(pub SceneId);
 
+/// A command of the canvas's menu goes on in the rail: the rail must be
+/// shown first, wherever it is, then given it with
+/// [`ScenesRail::go_on`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GoesOnInRail(Command);
+
 /// Which panel the keyboard works in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
@@ -241,6 +247,8 @@ pub struct ScenesRail {
     focus: RailFocus,
     /// Focus to move, once the element holding it is drawn.
     pending_focus: Option<FocusHandle>,
+    /// Focus to move in the main window, for the menu the canvas opened.
+    canvas_focus: Option<FocusHandle>,
     /// The focused handle while the keyboard moved the focus last.
     visible_focus: Option<FocusHandle>,
     /// The delayed save; replacing it restarts the delay.
@@ -276,6 +284,7 @@ impl fmt::Debug for ScenesRail {
 }
 
 impl EventEmitter<ScenePicked> for ScenesRail {}
+impl EventEmitter<GoesOnInRail> for ScenesRail {}
 
 impl ScenesRail {
     /// The rail of the scene collection in [`UiServices`].
@@ -326,6 +335,7 @@ impl ScenesRail {
             notice: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
+            canvas_focus: None,
             visible_focus: None,
             save_task: None,
             detach: None,
@@ -1025,7 +1035,7 @@ impl ScenesRail {
         self.removal = None;
         let highlighted = match anchor {
             MenuAnchor::Element => first_available(&self.menu_lines(kind)),
-            MenuAnchor::Pointer(_) => None,
+            MenuAnchor::Pointer(_) | MenuAnchor::Canvas(_) => None,
         };
         self.menu = Some(OpenMenu {
             kind,
@@ -1033,7 +1043,7 @@ impl ScenesRail {
             highlighted,
             return_focus,
         });
-        self.pending_focus = Some(self.focus.menu.clone());
+        self.focus_from(anchor, self.focus.menu.clone());
         self.list_displays(kind, cx);
         self.refresh_targets_for(kind, cx);
         cx.notify();
@@ -1120,10 +1130,28 @@ impl ScenesRail {
         );
     }
 
+    /// Run what the canvas's menu asked for, in the `window` the rail is
+    /// drawn in now.
+    pub(super) fn go_on(
+        &mut self,
+        GoesOnInRail(command): GoesOnInRail,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.run_command(command, window, cx);
+    }
+
     /// Run a menu command, closing the menu first.
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let return_focus = self.menu.take().map(|open| open.return_focus);
-        self.pending_focus = return_focus;
+        if let Some(open) = self.menu.take() {
+            let canvas = matches!(open.anchor, MenuAnchor::Canvas(_));
+            if canvas && command.goes_on_in_the_rail() {
+                cx.emit(GoesOnInRail(command));
+                cx.notify();
+                return;
+            }
+            self.focus_from(open.anchor, open.return_focus);
+        }
         match command {
             Command::RenameScene(scene) => {
                 self.pane = Pane::Scenes;

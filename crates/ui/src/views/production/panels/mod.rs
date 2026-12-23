@@ -40,6 +40,7 @@ use self::store::Kept;
 use self::window::{Opening, PanelView};
 use super::chat::ChatPanel;
 use super::library::LibraryView;
+use super::scenes::GoesOnInRail;
 use super::surfaces::Drawer;
 use super::{channels, drawers, mixer, ProductionView};
 use crate::components::{button, glass_panel, tab_stop, ButtonKind};
@@ -493,6 +494,41 @@ impl ProductionView {
         };
         self.light = light;
         content.flex_1().min_h(px(0.0)).into_any_element()
+    }
+
+    /// A command of the canvas's menu goes on in the scenes rail: bring
+    /// its window to the front, or unfold it in this one, and run it there.
+    pub(super) fn go_on_in_rail(&mut self, asked: GoesOnInRail, cx: &mut Context<'_, Self>) {
+        let rail = self.scenes.clone();
+        match self.panels.out.get(&PanelKind::Scenes) {
+            Some(Slot::Opening) => {}
+            Some(Slot::Open(window)) => {
+                let window = *window;
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        rail.update(cx, |rail, cx| rail.go_on(asked, window, cx));
+                    });
+                });
+            }
+            None => {
+                self.change_layout(
+                    |layout| {
+                        layout.preview_only = false;
+                        layout.collapsed.left_rail = false;
+                    },
+                    cx,
+                );
+                let Some(main) = self.panels.main else {
+                    return;
+                };
+                cx.defer(move |cx| {
+                    let _ = main.update(cx, |_, window, cx| {
+                        rail.update(cx, |rail, cx| rail.go_on(asked, window, cx));
+                    });
+                });
+            }
+        }
     }
 
     /// The user asks for the chats of a chat window that opened with the

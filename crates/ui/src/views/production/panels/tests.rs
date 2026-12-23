@@ -34,6 +34,8 @@ use crate::views::production::sampling::SAMPLE_PERIOD;
 use crate::views::production::TabView;
 use crate::views::Shell;
 
+mod canvas_menu;
+
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
 

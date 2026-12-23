@@ -93,7 +93,7 @@ use self::panels::Panels;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
-use self::scenes::{ScenePicked, ScenesRail};
+use self::scenes::{GoesOnInRail, ScenePicked, ScenesRail};
 use self::stage::PreviewStage;
 use self::stats::StatsPanel;
 use self::studio::StudioBar;
@@ -343,6 +343,9 @@ impl ProductionView {
         let picks = cx.subscribe(&scenes, |view: &mut Self, _, picked: &ScenePicked, cx| {
             view.studio.update(cx, |bar, cx| bar.picked(picked.0, cx));
         });
+        let asks = cx.subscribe(&scenes, |view: &mut Self, _, asked: &GoesOnInRail, cx| {
+            view.go_on_in_rail(*asked, cx);
+        });
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
@@ -403,7 +406,7 @@ impl ProductionView {
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance, language, exposure, picks],
+            subscriptions: vec![appearance, language, exposure, picks, asks],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]
@@ -986,6 +989,10 @@ impl Render for ProductionView {
         let settings = cx.global::<Appearance>().settings;
         let palette = settings.palette();
         let lit = self.light.begin(&settings, cx);
+        // After the claim on the focus above, which the menu then takes.
+        let canvas_menu = self
+            .scenes
+            .update(cx, |rail, cx| rail.canvas_menu(&palette, window, cx));
         self.with_shortcuts(div().size_full(), cx)
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
@@ -1029,6 +1036,7 @@ impl Render for ProductionView {
             .children(lit.then(|| light::tracker(cx.weak_entity())))
             .children(inspector::overlay(&self.inspector, cx))
             .children(transform::overlay(&self.transform, cx))
+            .children(canvas_menu)
             .child(Exposed::probe(&self.exposed))
     }
 }

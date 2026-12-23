@@ -8,7 +8,7 @@
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, Anchor, AnyElement, Context, Div, FocusHandle,
-    KeyDownEvent, Pixels, Point, SharedString,
+    KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window,
 };
 use openrecord_application::services::scene::EditLabel;
 use openrecord_domain::alert::AlertKindTag;
@@ -66,6 +66,8 @@ pub(super) enum MenuKind {
 pub(super) enum MenuAnchor {
     /// At the pointer, for a right click.
     Pointer(Point<Pixels>),
+    /// At this point of the main window, from the PC canvas.
+    Canvas(Point<Pixels>),
     /// Under the row or the button it belongs to.
     Element,
 }
@@ -178,6 +180,21 @@ pub(super) enum Command {
     /// Show the scene of the menu, or the Preview, fullscreen on display
     /// number `usize` of the list shown (ADR-0334).
     Project(usize),
+}
+
+impl Command {
+    /// Whether the rail asks for more once the command runs: a field, a
+    /// question or the display picker.
+    pub(super) fn goes_on_in_the_rail(self) -> bool {
+        matches!(
+            self,
+            Self::RenameItem(_)
+                | Self::EditText(_)
+                | Self::EditPageField(..)
+                | Self::RemoveItems
+                | Self::ChooseArea(_)
+        )
+    }
 }
 
 /// How the Transform section places an item on the canvas (ADR-0029).
@@ -641,7 +658,7 @@ impl ScenesRail {
             }
             None => MenuKind::Canvas,
         };
-        self.open_menu(kind, MenuAnchor::Pointer(position), return_focus, cx);
+        self.open_menu(kind, MenuAnchor::Canvas(position), return_focus, cx);
     }
 
     /// The open menu of `kind` anchored to its element, ready to place
@@ -688,16 +705,53 @@ impl ScenesRail {
         let MenuAnchor::Pointer(position) = open.anchor else {
             return None;
         };
+        Some(self.menu_at(open, position, palette, cx))
+    }
+
+    fn menu_at(
+        &self,
+        open: &OpenMenu,
+        position: Point<Pixels>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let panel = self.menu_panel(open, palette, cx);
+        deferred(
+            anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                .child(panel),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    /// The menu opened from the PC canvas. The Production view draws it,
+    /// over the canvas: the rail may be folded, or in a window of its own
+    /// (ADR-0315). The focus the menu asks for moves in `window`.
+    pub(in crate::views::production) fn canvas_menu(
+        &mut self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        if let Some(focus) = self.canvas_focus.take() {
+            // Deferred, as in the rail: the menu is drawn by this frame.
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        let open = self.menu.as_ref()?;
+        let MenuAnchor::Canvas(position) = open.anchor else {
+            return None;
+        };
+        let menu = self.menu_at(open, position, palette, cx);
         Some(
-            deferred(
-                anchored()
-                    .position(position)
-                    .snap_to_window_with_margin(px(WINDOW_MARGIN))
-                    .child(panel),
-            )
-            .with_priority(1)
-            .into_any_element(),
+            div()
+                // The rail's keys, Escape first, before the tab's.
+                .key_context(keys::KEY_CONTEXT)
+                .on_action(cx.listener(Self::on_cancel))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(menu)
+                .into_any_element(),
         )
     }
 
@@ -848,11 +902,19 @@ impl ScenesRail {
         }
     }
 
+    /// Move the focus to `focus` in the window the menu at `anchor` is in.
+    pub(super) fn focus_from(&mut self, anchor: MenuAnchor, focus: FocusHandle) {
+        match anchor {
+            MenuAnchor::Canvas(_) => self.canvas_focus = Some(focus),
+            MenuAnchor::Element | MenuAnchor::Pointer(_) => self.pending_focus = Some(focus),
+        }
+    }
+
     /// Close the menu; give the focus back to its opener when `refocus`.
     pub(super) fn close_menu(&mut self, refocus: bool, cx: &mut Context<'_, Self>) {
         if let Some(open) = self.menu.take() {
             if refocus {
-                self.pending_focus = Some(open.return_focus);
+                self.focus_from(open.anchor, open.return_focus);
             }
             cx.notify();
         }
