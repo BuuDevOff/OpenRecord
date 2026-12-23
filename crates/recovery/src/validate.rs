@@ -248,6 +248,29 @@ fn ends_with_a_fragment(walk: &Walk) -> bool {
     walk.stop == Stop::EndOfFile && !walk.has_index && walk.last().end == walk.len
 }
 
+/// Whether the system would let go of the file at `path` now. Opens it for
+/// removal, which fails while another program holds it without sharing
+/// that, and removes nothing.
+#[cfg(windows)]
+fn can_be_removed(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    File::options()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_ALL)
+        .open(path)
+        .map(drop)
+}
+
+/// Elsewhere an open file can be removed: only its folder can refuse,
+/// which it does for the first of the two files.
+#[cfg(not(windows))]
+fn can_be_removed(path: &Path) -> io::Result<()> {
+    fs::symlink_metadata(path).map(drop)
+}
+
 /// Refuse `checked` unless it is a regular file in the recording's folder,
 /// named as one of its copies.
 fn check_is_copy(session: &SessionScan, checked: &Path) -> Result<(), RecoveryError> {
@@ -653,13 +676,27 @@ pub(crate) fn discard(
     if !record.in_place {
         targets.push(session.media.clone());
     }
-    let result = targets.into_iter().try_for_each(|path| {
-        fs::remove_file(&path).map_err(|error| RecoveryError::io(&path, &error))?;
+    // Asked before anything goes: a recording a player holds open stays,
+    // and so must its journal.
+    for path in &targets {
+        can_be_removed(path).map_err(|error| RecoveryError::io(path, &error))?;
+    }
+    for path in targets {
+        if let Err(error) = fs::remove_file(&path) {
+            // The validation still stands for what is left, so the user
+            // can try again.
+            if !removed.is_empty() {
+                registry.with(|validated| {
+                    if let Some(record) = validated.get_mut(&session.media) {
+                        record.journal = None;
+                    }
+                });
+            }
+            return Err(RecoveryError::io(&path, &error));
+        }
         removed.push(path);
-        Ok(())
-    });
+    }
     registry.with(|validated| validated.remove(&session.media));
-    result?;
     sync_parent(&session.media).map_err(|error| RecoveryError::io(&session.media, &error))?;
     Ok(Discarded {
         removed,

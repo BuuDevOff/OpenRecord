@@ -9,8 +9,9 @@
 //!   sound in step with the picture. The packets are synthetic and never
 //!   decoded. Without ffprobe the test says `SKIPPED` for that part only.
 //! - A recording moved since the launch is said to be gone.
-//! - A file another program holds open is not given up (Windows; elsewhere
-//!   an open file can be read).
+//! - A file another program holds open is not given up, and its original
+//!   can still be removed once that program closed it (Windows; elsewhere
+//!   an open file can be read and removed).
 
 mod support;
 
@@ -316,4 +317,52 @@ fn a_recording_another_program_holds_is_repaired_once_it_is_closed() {
         listed(&service)[0].step,
         RecoveryStep::Repaired(_)
     ));
+}
+
+#[cfg(windows)]
+#[test]
+fn an_original_another_program_holds_stays_whole_and_goes_once_it_is_closed() {
+    use openrecord_application::ports::startup_recovery::ConfirmedRemoval;
+
+    const FILE_SHARE_READ_WRITE: u32 = 0x3;
+
+    let folder = fresh_dir("after-crash-held-original");
+    crashed_mp4(&folder, "take.mp4", 60);
+    let service = next_launch(&folder);
+    let key = listed(&service)[0].key;
+    // A player reads it: the repair can too, but it cannot be removed.
+    let player = held(&folder.join("take.mp4"), FILE_SHARE_READ_WRITE);
+    service.repair(key).unwrap();
+    let RecoveryStep::Repaired(copy) = listed(&service).remove(0).step else {
+        panic!("not repaired");
+    };
+    let removal = ConfirmedRemoval {
+        key,
+        copy: copy.name.clone(),
+        partial: copy.is_partial(),
+    };
+    service.remove_original(&removal).unwrap();
+    let RecoveryStep::RemoveFailed { reason, .. } = listed(&service).remove(0).step else {
+        panic!("removed while it is open");
+    };
+    assert_eq!(
+        reason,
+        "\"take.mp4\" is open in another program; close it there, then try again"
+    );
+    let journal = folder.join("take.mp4.orjournal");
+    assert!(folder.join("take.mp4").is_file());
+    assert!(
+        journal.is_file(),
+        "a recording that stays keeps its journal"
+    );
+
+    // Closed, the same button does it.
+    drop(player);
+    service.remove_original(&removal).unwrap();
+    assert!(matches!(
+        listed(&service)[0].step,
+        RecoveryStep::Removed { .. }
+    ));
+    assert!(!folder.join("take.mp4").exists() && !journal.exists());
+    assert!(folder.join(&copy.name).is_file(), "the copy stays");
 }
