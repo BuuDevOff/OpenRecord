@@ -2,6 +2,7 @@
 //! input and output (ADR-0215): handshake, heartbeats, gated calls,
 //! quotas, and crash containment with restarts and a back-off.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::thread;
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
-use openrecord_plugins::compatibility::{CompatibilityError, MEDIA_HOST_API};
+use openrecord_plugins::compatibility::{CompatibilityError, MEDIA_HOST_API, SOUND_HOST_API};
 use openrecord_plugins::gate::GateError;
 use openrecord_plugins::lifecycle::{DisabledBy, Fault, PluginState, RestartPolicy};
 use openrecord_plugins::media::{MediaError, Shown};
@@ -495,4 +496,57 @@ fn a_plugin_that_answers_heartbeats_but_never_draws_is_unresponsive() {
         crashed_by(supervisor) == Some(Fault::Unresponsive)
     });
     assert!(supervisor.activity().heartbeats > 2);
+}
+
+/// A program that holds `audio-source`, built for `host_api`.
+fn sounding(host_api: PluginVersion) -> Supervisor {
+    let capabilities = [Capability::AudioSource];
+    let mut manifest = manifest(&capabilities);
+    manifest.host_api = VersionRange::compatible_with(host_api);
+    Supervisor::new(manifest, &capabilities, launch("steady"))
+        .unwrap()
+        .with_quotas(quick(defaults(&capabilities)))
+        .with_policy(quick_policy())
+}
+
+/// The sound of a program crosses its pipes, block after block (ADR-0342).
+#[test]
+fn a_program_gives_the_sound_it_is_asked_for_and_none_once_it_stopped() {
+    let mut supervisor = sounding(SOUND_HOST_API);
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.activity().heartbeats >= 1
+    });
+    let asked = [(); 4].map(|()| media.want_sound(20).unwrap());
+    for number in asked {
+        let sound = Cell::new(None);
+        poll_until(&mut supervisor, &mut recorder, |_| {
+            let came = media.take_sound(number).unwrap();
+            let done = came.is_some();
+            sound.set(came);
+            done
+        });
+        let sound = sound.take().unwrap();
+        assert_eq!((sound.sample_rate, sound.channels), (8_000, 1));
+        assert_eq!(sound.samples, [0.5; 160]);
+    }
+    assert_eq!(supervisor.activity().faults, 0);
+
+    supervisor.disable().unwrap();
+    assert_eq!(media.want_sound(20), Err(MediaError::NotRunning));
+}
+
+#[test]
+fn a_program_built_before_sound_is_never_asked_for_it() {
+    let mut supervisor = sounding(MEDIA_HOST_API);
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.activity().heartbeats >= 2
+    });
+    assert_eq!(media.want_sound(20), Err(MediaError::NotTaken));
+    assert_eq!(supervisor.activity().faults, 0);
 }

@@ -9,7 +9,7 @@
 //!
 //! | Mode | What it does after the hello |
 //! |---|---|
-//! | `steady` | welcomes, asks to notify and to store 5 bytes, logs a line, answers every heartbeat, says goodbye on shutdown |
+//! | `steady` | welcomes, asks to notify and to store 5 bytes, logs a line, answers every heartbeat, picture and block of sound asked for, says goodbye on shutdown |
 //! | `crash` | welcomes, then exits with status 3 |
 //! | `hang` | welcomes, then reads and never answers |
 //! | `silent` | never welcomes |
@@ -26,6 +26,7 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use openrecord_plugins::manifest::{decode, MANIFEST_FILE_NAME};
+use openrecord_plugins::protocol::media::samples_to_bytes;
 use openrecord_plugins::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
 };
@@ -129,6 +130,19 @@ fn picture(seq: u64, width: u32) -> PluginMessage {
     }
 }
 
+/// Answer `seq` with `ms` milliseconds of sound: one channel at 8 kHz,
+/// every sample at half of full scale.
+fn sound(output: &mut impl Write, seq: u64, ms: u32) -> bool {
+    let payload = samples_to_bytes(&vec![0.5; ms as usize * 8]);
+    let block = PluginMessage::SoundBlock {
+        seq,
+        sample_rate: 8_000,
+        channels: 1,
+        bytes: ms * 8 * 4,
+    };
+    write_frame_with(output, &block, &payload).is_ok()
+}
+
 /// Ask for two calls, log a line, then answer the host until shutdown.
 fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCode {
     let requests = [
@@ -177,6 +191,12 @@ fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCod
                     return ExitCode::FAILURE;
                 }
                 continue;
+            }
+            Ok(Some(HostMessage::MakeSound { seq, ms })) => {
+                if sound(output, seq, ms) {
+                    continue;
+                }
+                return ExitCode::FAILURE;
             }
             Ok(Some(HostMessage::Shutdown {})) => {
                 let _ = write_frame(output, &PluginMessage::Goodbye {});

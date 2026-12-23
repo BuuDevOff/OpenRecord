@@ -19,6 +19,8 @@
   `apps/desktop/src/plugin_sounds.rs`.
 - **Tests:** `apps/desktop/src/plugins_sound_tests.rs`,
   `crates/audio/tests/plugin_input.rs`,
+  `crates/audio/src/plugin_sound/feed_tests.rs`,
+  `crates/plugins/tests/process_plugin.rs`,
   `crates/plugins/src/component/tests/sound.rs`,
   `crates/plugins/src/media/sound_tests.rs`.
 - **Supersedes / superseded by:** amends decision 2 of ADR-0064 for one
@@ -114,5 +116,6 @@ computer's clock has no clock of its own to be corrected against.
   shared by the network input and this one.
 - **Not verified:** nothing was heard by ear or on a real device. The
   shipped app's test runs a component through the real host into the
-  real engine over fake devices; a program that makes sound was tried
-  through the SDK and the protocol only, not started as a process.
+  real engine over fake devices; a program that makes sound is started
+  and gives its blocks (`crates/plugins/tests/process_plugin.rs`), which
+  no test then plays in the engine.
