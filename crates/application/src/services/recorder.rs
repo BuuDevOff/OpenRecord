@@ -7,8 +7,9 @@
 //! name is taken; `TASK.md` 8.1f) with the extension of the container the
 //! folder chose (ADR-0123), and leaves the pipeline to the composition
 //! root's [`RecordingLauncher`], asked for that container. The lock is never held while
-//! the launcher opens or drains a pipeline, so the status stays readable
-//! during both.
+//! the launcher opens or drains a pipeline, nor while the recording pauses
+//! or resumes, which waits for a stream joining it, so the status stays
+//! readable during all of them.
 //!
 //! A recording that ends on its own, on a full disk or a failed encoder
 //! ([`LaunchedRecording::ended`]), is stopped as soon as the status sees
@@ -34,8 +35,9 @@
 //! name).
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use openrecord_domain::naming::{FileNameTemplate, NameFields};
 use tracing::{info, warn};
@@ -111,6 +113,14 @@ enum State {
         path: PathBuf,
         run: Box<dyn LaunchedRecording>,
     },
+    /// The recording is pausing or resuming, out of the lock: what the
+    /// status says of it until then.
+    Pausing {
+        path: PathBuf,
+        recorded: Duration,
+        note: Option<String>,
+        paused: bool,
+    },
     Stopping {
         path: PathBuf,
     },
@@ -130,6 +140,29 @@ pub struct RecorderService {
     /// Shared with the thread that stops a recording that ended on its
     /// own.
     state: Arc<Mutex<State>>,
+    /// Told when a recording has paused or resumed.
+    pause_done: Condvar,
+}
+
+/// A recording taken out of the state to pause or resume it: put back
+/// when dropped, so a panic while it pauses does not lose it.
+struct Pausing<'a> {
+    recorder: &'a RecorderService,
+    path: PathBuf,
+    /// `None` only once dropped.
+    run: Option<Box<dyn LaunchedRecording>>,
+}
+
+impl Drop for Pausing<'_> {
+    fn drop(&mut self) {
+        if let Some(run) = self.run.take() {
+            *self.recorder.lock() = State::Recording {
+                path: std::mem::take(&mut self.path),
+                run,
+            };
+            self.recorder.pause_done.notify_all();
+        }
+    }
 }
 
 impl std::fmt::Debug for RecorderService {
@@ -155,6 +188,7 @@ impl RecorderService {
                 last: None,
                 problem: None,
             })),
+            pause_done: Condvar::new(),
         }
     }
 
@@ -196,6 +230,13 @@ impl RecorderService {
         lock(&self.state)
     }
 
+    /// The state once no recording is pausing or resuming.
+    fn lock_settled(&self) -> MutexGuard<'_, State> {
+        self.pause_done
+            .wait_while(self.lock(), |state| matches!(state, State::Pausing { .. }))
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Stop the running recording in `state`, which ended on its own for
     /// `reason`, on a thread of its own: `state` reads `Stopping` until
     /// it is done. When no thread can start, it stays `Recording`, and
@@ -235,19 +276,40 @@ impl RecorderService {
         }
     }
 
-    /// Pause or resume the running recording. Quick, so done under the
-    /// lock: a stop cannot take the recording away halfway.
+    /// Pause or resume the running recording. Done out of the lock, as it
+    /// can wait for a stream joining the recording; a stop, or another
+    /// pause, waits for it, so none takes the recording away halfway.
     fn set_paused(&self, paused: bool) -> Result<(), RecorderError> {
-        let mut state = self.lock();
-        let run = match &mut *state {
-            State::Recording { run, .. } => run,
-            State::Idle { .. } => return Err(RecorderError::NotRecording),
-            State::Starting { .. } | State::Stopping { .. } => return Err(RecorderError::Busy),
+        let mut pausing = {
+            let mut state = self.lock_settled();
+            let during = match &*state {
+                State::Recording { run, .. } if run.is_paused() == paused => return Ok(()),
+                State::Recording { path, run } => State::Pausing {
+                    path: path.clone(),
+                    recorded: run.recorded(),
+                    note: run.note(),
+                    paused: !paused,
+                },
+                State::Idle { .. } => return Err(RecorderError::NotRecording),
+                State::Starting { .. } | State::Pausing { .. } | State::Stopping { .. } => {
+                    return Err(RecorderError::Busy)
+                }
+            };
+            let State::Recording { path, run } = std::mem::replace(&mut *state, during) else {
+                unreachable!("checked above while holding the lock");
+            };
+            Pausing {
+                recorder: self,
+                path,
+                run: Some(run),
+            }
         };
-        if run.is_paused() == paused {
-            return Ok(());
-        }
-        let done = if paused { run.pause() } else { run.resume() };
+        let done = match pausing.run.as_mut() {
+            Some(run) if paused => run.pause(),
+            Some(run) => run.resume(),
+            None => unreachable!("taken only when dropped"),
+        };
+        drop(pausing);
         match done {
             Ok(()) => {
                 info!(paused, "recording paused or resumed");
@@ -384,6 +446,17 @@ impl Recorder for RecorderService {
                 note: run.note(),
                 paused: run.is_paused(),
             },
+            State::Pausing {
+                path,
+                recorded,
+                note,
+                paused,
+            } => RecorderStatus::Recording {
+                path: path.clone(),
+                recorded: *recorded,
+                note: note.clone(),
+                paused: *paused,
+            },
             State::Stopping { path } => RecorderStatus::Stopping { path: path.clone() },
         }
     }
@@ -436,11 +509,13 @@ impl Recorder for RecorderService {
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
         let run = {
-            let mut state = self.lock();
+            let mut state = self.lock_settled();
             match &*state {
                 State::Recording { .. } => {}
                 State::Idle { .. } => return Err(RecorderError::NotRecording),
-                State::Starting { .. } | State::Stopping { .. } => return Err(RecorderError::Busy),
+                State::Starting { .. } | State::Pausing { .. } | State::Stopping { .. } => {
+                    return Err(RecorderError::Busy)
+                }
             }
             let placeholder = State::Stopping {
                 path: PathBuf::new(),
@@ -513,7 +588,6 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::*;
     use crate::ports::recorder::{CANNOT_PAUSE, ONLY_FRAGMENTED_MP4};
@@ -553,6 +627,8 @@ mod tests {
         ended: Ended,
         /// When set, `stop` waits for a message before returning.
         stop_gate: Option<Gate>,
+        /// When set, `pause` says it is waiting, then waits for a message.
+        pause_gate: Option<(mpsc::Sender<()>, Gate)>,
     }
 
     /// Why the recordings of a launcher ended on their own.
@@ -575,6 +651,10 @@ mod tests {
         }
 
         fn pause(&mut self) -> Result<(), String> {
+            if let Some((waiting, gate)) = &self.pause_gate {
+                waiting.send(()).unwrap();
+                gate.lock().unwrap().recv().unwrap();
+            }
             let paused = self.paused.as_mut().ok_or(CANNOT_PAUSE)?;
             *paused = true;
             Ok(())
@@ -624,6 +704,9 @@ mod tests {
         ended: Ended,
         /// When set, the `stop` of its recordings waits for a message.
         stop_gate: Option<Gate>,
+        /// When set, the `pause` of its recordings says it is waiting,
+        /// then waits for a message.
+        pause_gate: Option<(mpsc::Sender<()>, Gate)>,
     }
 
     impl Launcher {
@@ -640,6 +723,7 @@ mod tests {
                 gate: None,
                 ended: Ended::default(),
                 stop_gate: None,
+                pause_gate: None,
             }
         }
     }
@@ -668,6 +752,7 @@ mod tests {
                 paused: self.pausable.then_some(false),
                 ended: Arc::clone(&self.ended),
                 stop_gate: self.stop_gate.clone(),
+                pause_gate: self.pause_gate.clone(),
             }))
         }
     }
@@ -801,6 +886,55 @@ mod tests {
         assert!(!paused(&recorder));
         recorder.stop().unwrap();
         assert_eq!(recorder.resume(), Err(RecorderError::NotRecording));
+    }
+
+    /// A recorder whose recording runs and whose pause waits, what says
+    /// that it does, and what lets it go.
+    fn pausing_slowly() -> (Arc<RecorderService>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (waiting, waits) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let recorder = Arc::new(recorder(Launcher {
+            pause_gate: Some((waiting, Arc::new(Mutex::new(gate)))),
+            ..Launcher::ready()
+        }));
+        recorder.start().unwrap();
+        (recorder, waits, release)
+    }
+
+    #[test]
+    fn the_status_does_not_wait_for_a_pause_and_a_stop_does() {
+        let (recorder, waits, release) = pausing_slowly();
+        let theirs = Arc::clone(&recorder);
+        let pause = thread::spawn(move || theirs.pause());
+        waits.recv().unwrap();
+
+        let (say, said) = mpsc::channel();
+        let theirs = Arc::clone(&recorder);
+        let status = thread::spawn(move || say.send(theirs.status()));
+        let during = said.recv_timeout(Duration::from_secs(30));
+        let theirs = Arc::clone(&recorder);
+        let stop = thread::spawn(move || theirs.stop());
+        release.send(()).unwrap();
+        assert_eq!(pause.join().unwrap(), Ok(()));
+        status.join().unwrap().unwrap();
+        assert!(stop.join().unwrap().unwrap().complete);
+        assert!(
+            matches!(during, Ok(RecorderStatus::Recording { paused: false, .. })),
+            "the status waited for the pause: {during:?}"
+        );
+    }
+
+    #[test]
+    fn a_pause_that_panics_leaves_the_recording_running() {
+        let (recorder, _waits, release) = pausing_slowly();
+        drop(release);
+        let theirs = Arc::clone(&recorder);
+        assert!(thread::spawn(move || theirs.pause()).join().is_err());
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Recording { paused: false, .. }
+        ));
+        assert!(recorder.stop().unwrap().complete);
     }
 
     #[test]
