@@ -17,6 +17,7 @@
 //! set is saved as no choice. Record and Go Live do not read the saved set
 //! yet, and the page says so.
 
+mod memory;
 mod view;
 
 use std::collections::HashSet;
@@ -481,6 +482,8 @@ pub(super) struct CanvasSection {
     fields: Vec<CanvasFields>,
     /// The line under the section.
     notice: Option<CanvasNotice>,
+    /// The computer's memory, where its processor encodes (ADR-0349).
+    memory: memory::MemoryReading,
 }
 
 impl CanvasSection {

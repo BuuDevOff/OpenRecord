@@ -29,6 +29,7 @@ use super::program_facts::ProgramFacts;
 use super::{video_setting_refusals, SettingRefusal};
 use crate::ports::encoding::{RateControlMode, RateControlModeKind, VideoEncoderConfig};
 use crate::services::program_output::ProgramRate;
+use crate::services::software_encoding::SoftwareEncoding;
 
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,13 @@ pub trait OutputEncoderSource: Send + Sync {
     /// not used, for the Output page (ADR-0330); `None` while it is not
     /// known, or where nothing records. Never waits.
     fn encoder_choice(&self) -> Option<EncoderChoice> {
+        None
+    }
+
+    /// How Record and Go Live encode on the processor (ADR-0349); `None`
+    /// where an encoder of a graphics card is used, or while it is not
+    /// known. Never waits.
+    fn software_encoding(&self) -> Option<SoftwareEncoding> {
         None
     }
 }

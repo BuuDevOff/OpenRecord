@@ -372,7 +372,19 @@ impl SettingsView {
                     .into_any_element()
             }
         });
-        panel.child(buttons.child(reset)).children(notice)
+        let memory = self.memory_warning(&set, language, cx).map(|said| {
+            div()
+                .id("video-memory")
+                .debug_selector(|| "video-memory".to_owned())
+                .role(Role::Status)
+                .text_size(px(font_size::BODY))
+                .text_color(palette.text)
+                .child(said)
+        });
+        panel
+            .children(memory)
+            .child(buttons.child(reset))
+            .children(notice)
     }
 
     /// The setup choice and its caption.

@@ -33,6 +33,7 @@ use openrecord_application::services::encoder_settings::program_facts::ProgramFa
 use openrecord_application::services::encoder_settings::refusal_error;
 use openrecord_application::services::program_output::{ProgramPlan, ProgramRate};
 use openrecord_application::services::recording::RecordingPlan;
+use openrecord_application::services::software_encoding::SoftwareEncoding;
 use openrecord_encoding::Rav1eBackend;
 use tracing::warn;
 
@@ -284,5 +285,9 @@ impl OutputEncoderSource for ProgramEncoder {
 
     fn encoder_choice(&self) -> Option<EncoderChoice> {
         self.program.choice_now()
+    }
+
+    fn software_encoding(&self) -> Option<SoftwareEncoding> {
+        self.program.software_encoding_now()
     }
 }

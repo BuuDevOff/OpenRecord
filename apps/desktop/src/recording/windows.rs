@@ -102,6 +102,7 @@ mod scene_inputs_tests;
 #[cfg(test)]
 mod scene_shape_tests;
 mod slate;
+mod software_load;
 mod software_scene;
 #[cfg(test)]
 pub(super) mod software_scene_tests;

@@ -4817,6 +4817,20 @@ keys! {
     /// The monitoring device was not changed: `{error}`.
     MonitorDeviceNotChanged = "settings.audio.monitor_device.not_changed",
 
+    // Encoding on the processor (ADR-0349).
+    /// The canvases need `{needed}` GB of the `{free}` GB free.
+    SoftwareLargeMemory = "settings.video.software.large_memory",
+    /// The same where a smaller canvas needs no less.
+    SoftwareLargeMemorySmall = "settings.video.software.large_memory_small",
+    /// The encoder leaves out `{percent}` percent of the pictures.
+    SoftwareBehind = "notice.software.behind",
+    /// What to change: a faster preset first.
+    SoftwareBehindFasterPreset = "notice.software.behind.faster_preset",
+    /// What to change: the size or the rate of the canvas.
+    SoftwareBehindSmallerPicture = "notice.software.behind.smaller_picture",
+    /// What to change where the picture is small already.
+    SoftwareBehindLessWork = "notice.software.behind.less_work",
+
     // The adaptive resource policy (ADR-0220, ADR-0266).
     /// The section's title in Settings > Advanced.
     AdaptiveSection = "settings.advanced.adaptive.section",
