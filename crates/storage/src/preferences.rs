@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 30:
+//! Format, version 31:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 30,
+//!   "version": 31,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -162,9 +162,16 @@
 //!   "processing": {
 //!     "graphics_card": { "vendor_id": 4318, "device_id": 9860, "copy": 0 },
 //!     "software_threads": 4
-//!   }
+//!   },
+//!   "recording_codec": "vp9"
 //! }
 //! ```
+//!
+//! `recording_codec` is the video codec chosen for recordings alone
+//! (ADR-0343): `"vp9"`, or `null` for the one of the encoder Record and Go
+//! Live share. It is kept whatever `recording_container` is, and applies
+//! where that container takes it. Another name makes the file corrupt.
+//! Version 30 is the same without it, which then reads as `null`.
 //!
 //! `processing` holds the choices of Settings > Advanced about the outputs
 //! (ADR-0345): the graphics card that composes and encodes, by its PCI
@@ -325,7 +332,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 30. Every field is read
+//! versions are read and rewritten as version 31. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -379,7 +386,7 @@ use openrecord_application::ports::preferences::{
     UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
-    RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
+    RecordedCanvases, RecordedTracks, RecordingCodec, RecordingContainer, RecordingSelection,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
 use openrecord_application::services::encoder_settings::output::OutputVideoSettings;
@@ -403,6 +410,7 @@ mod delay_plan;
 mod delay_policy;
 mod output_video;
 mod processing;
+mod recording_codec;
 mod upkeep;
 
 use delay_effects::{decode_delay_effects, encode_delay_effects, StoredDelayEffects};
@@ -411,12 +419,13 @@ use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
 use delay_policy::{decode_delay_policy, encode_delay_policy, StoredDelayPolicy};
 use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
 use processing::{decode_processing, encode_processing, StoredProcessing};
+use recording_codec::{decode_recording_codec, encode_recording_codec};
 use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 30;
+const VERSION: u64 = 31;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -507,6 +516,7 @@ struct Saved {
     canvas_set: Option<CanvasSet>,
     audio_routing_mode: Option<AudioRoutingMode>,
     recording_container: Option<RecordingContainer>,
+    recording_codec: RecordingCodec,
     replay: Option<ReplayPreferences>,
     auto_remux: AutoRemux,
     display: Option<DisplaySettings>,
@@ -542,6 +552,7 @@ impl Default for Saved {
             canvas_set: None,
             audio_routing_mode: None,
             recording_container: None,
+            recording_codec: RecordingCodec::Usual,
             replay: None,
             auto_remux: AutoRemux::Off,
             display: None,
@@ -791,6 +802,19 @@ impl PreferencesStore for JsonPreferencesStore {
         let mut current = self.lock();
         let next = Saved {
             recording_container: container,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
+    fn recording_codec(&self) -> Result<RecordingCodec, ApplicationError> {
+        Ok(self.lock().recording_codec)
+    }
+
+    fn save_recording_codec(&self, codec: RecordingCodec) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            recording_codec: codec,
             ..current.clone()
         };
         self.write(&mut current, next)
@@ -1249,7 +1273,8 @@ struct Envelope {
 /// versions 1 to 23 no `delay_plan`, versions 1 to 24 no
 /// `delay_policy`, versions 1 to 26 no `delay_effects`, versions 1 to
 /// 27 no `delay_live`, versions 1 to 28 no `upkeep`,
-/// versions 1 to 29 no `processing`.
+/// versions 1 to 29 no `processing`, versions 1 to 30 no
+/// `recording_codec`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1343,6 +1368,9 @@ struct File {
     /// Missing before version 30: both automatic.
     #[serde(default)]
     processing: Option<StoredProcessing>,
+    /// Missing before version 31: the usual codec.
+    #[serde(default)]
+    recording_codec: Option<String>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1597,6 +1625,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         delay_live: decode_delay_live(file.delay_live)?,
         upkeep: decode_upkeep(file.upkeep)?,
         processing: decode_processing(file.processing)?,
+        recording_codec: decode_recording_codec(file.recording_codec.as_deref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -2055,6 +2084,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         delay_live: saved.delay_live.as_ref().map(encode_delay_live),
         upkeep: encode_upkeep(&saved.upkeep)?,
         processing: encode_processing(saved.processing),
+        recording_codec: encode_recording_codec(saved.recording_codec),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -2110,7 +2140,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 30";
+    const CURRENT_VERSION: &str = "\"version\": 31";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

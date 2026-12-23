@@ -18,9 +18,11 @@ use thiserror::Error;
 
 use crate::services::recording::SplitLimits;
 
+mod codec;
 mod container;
 mod selection;
 
+pub use codec::RecordingCodec;
 pub use container::{NotCrashSafe, RecordingContainer};
 pub use selection::{
     check_tracks, default_canvases, kept_codecs, recorded_canvases, RecordedCanvas,

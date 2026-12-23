@@ -27,7 +27,7 @@ use openrecord_domain::naming::FileNameTemplate;
 
 use crate::errors::ApplicationError;
 use crate::ports::muxing::Container;
-use crate::ports::recorder::{RecordingContainer, RecordingSelection};
+use crate::ports::recorder::{RecordingCodec, RecordingContainer, RecordingSelection};
 use crate::ports::virtual_camera::CameraName;
 use crate::services::encoder_settings::output::OutputVideoSettings;
 use crate::services::recording::SplitLimits;
@@ -767,6 +767,19 @@ pub trait PreferencesStore: Send + Sync {
         container: Option<RecordingContainer>,
     ) -> Result<(), ApplicationError> {
         let _ = container;
+        Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
+
+    /// The video codec of the recordings (ADR-0343): the usual one until
+    /// the user chooses another, and for a store that does not keep it.
+    fn recording_codec(&self) -> Result<RecordingCodec, ApplicationError> {
+        Ok(RecordingCodec::default())
+    }
+
+    /// Keep `codec` for the next recordings. A store that does not keep it
+    /// refuses, changing nothing.
+    fn save_recording_codec(&self, codec: RecordingCodec) -> Result<(), ApplicationError> {
+        let _ = codec;
         Err(ApplicationError::NotImplemented(NOT_KEPT))
     }
 

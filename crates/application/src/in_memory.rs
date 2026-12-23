@@ -37,7 +37,8 @@ use crate::ports::preferences::{
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
-    RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingContainer, RecordingSelection,
+    RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingCodec, RecordingContainer,
+    RecordingSelection,
 };
 use crate::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
@@ -215,6 +216,7 @@ pub struct InMemoryPreferencesStore {
     disk_space_limits: Mutex<Option<DiskSpaceLimits>>,
     canvas_set: Mutex<Option<CanvasSet>>,
     recording_container: Mutex<Option<RecordingContainer>>,
+    recording_codec: Mutex<RecordingCodec>,
     replay: Mutex<Option<ReplayPreferences>>,
     file_splitting: Mutex<Option<FileSplitting>>,
     recording_selection: Mutex<Option<RecordingSelection>>,
@@ -503,6 +505,15 @@ impl PreferencesStore for InMemoryPreferencesStore {
         container: Option<RecordingContainer>,
     ) -> Result<(), ApplicationError> {
         *self.recording_container.lock().map_err(|_| poisoned())? = container;
+        Ok(())
+    }
+
+    fn recording_codec(&self) -> Result<RecordingCodec, ApplicationError> {
+        Ok(*self.recording_codec.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_recording_codec(&self, codec: RecordingCodec) -> Result<(), ApplicationError> {
+        *self.recording_codec.lock().map_err(|_| poisoned())? = codec;
         Ok(())
     }
 
