@@ -128,11 +128,18 @@ impl ConditionWatch {
     pub fn arm(&self) -> Arm {
         Arm(self.wake.clone())
     }
+
+    /// Ask the thread to stop, without waiting for it: it can be telling
+    /// an engine that waits on its audio device. Dropping the watch
+    /// waits.
+    pub fn ask_stop(&self) {
+        let _ = self.wake.send(Wake::Stop);
+    }
 }
 
 impl Drop for ConditionWatch {
     fn drop(&mut self) {
-        let _ = self.wake.send(Wake::Stop);
+        self.ask_stop();
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
                 warn!("the routing conditions' thread panicked");

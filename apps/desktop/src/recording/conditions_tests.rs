@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use openrecord_application::in_memory::NoAudioMeters;
+use openrecord_application::in_memory::{NoAudioMeters, UnavailableVirtualCamera};
 use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointInfo};
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
@@ -278,5 +278,124 @@ fn nothing_is_read_before_a_start_and_a_recording_that_ends_on_its_own_is_follow
     assert!(
         heard.recv_timeout(Duration::from_millis(50)).is_err(),
         "a dropped watch tells nothing more"
+    );
+}
+
+/// An engine whose audio device does not answer: `set_condition` says it
+/// is waiting, then waits until the test lets it go.
+struct HungEngine {
+    waiting: Mutex<mpsc::Sender<()>>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl AudioEnginePort for HungEngine {
+    fn apply(&self, _plan: MixPlan) -> Result<(), AudioEngineError> {
+        Ok(())
+    }
+
+    fn open_tap(
+        &self,
+        _tap: TapId,
+        _config: TapConfig,
+    ) -> Result<AudioTapStream, AudioEngineError> {
+        Err(AudioEngineError::Stopped)
+    }
+
+    fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        Arc::new(NoAudioMeters)
+    }
+
+    fn metrics(&self) -> AudioEngineMetrics {
+        AudioEngineMetrics::default()
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        Ok(Vec::new())
+    }
+
+    fn set_condition(&self, _condition: RoutingCondition, _active: bool) {
+        let _ = self.waiting.lock().unwrap().send(());
+        let _ = self.release.lock().unwrap().recv();
+    }
+}
+
+/// Says that it was dropped.
+struct Said(mpsc::Sender<()>);
+
+impl Drop for Said {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
+struct Exits;
+
+impl crate::lifecycle::CancelledAtExit for Exits {
+    fn cancel_at_exit(&self, _wait: Duration) -> bool {
+        true
+    }
+}
+
+impl crate::lifecycle::ReleasedAtExit for Exits {
+    fn release_at_exit(&self) {}
+}
+
+#[test]
+fn the_exit_finishes_the_files_while_the_followers_still_wait() {
+    let (waiting, waits) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let hung: Arc<dyn AudioEnginePort> = Arc::new(HungEngine {
+        waiting: Mutex::new(waiting),
+        release: Mutex::new(released),
+    });
+    let record = Arc::new(Record {
+        status: Mutex::new(ready()),
+        reads: AtomicUsize::new(0),
+    });
+    let live = Arc::new(Live(Mutex::new(LiveStatus::Ready { problem: None })));
+    let watch = follow_conditions_awake(
+        Arc::clone(&record) as _,
+        Arc::clone(&live) as _,
+        Box::new(move || Some(Arc::clone(&hung))),
+        Arc::new(InMemoryKeepAwake::default()),
+        Duration::from_millis(5),
+    );
+    ArmedRecorder::new(Arc::clone(&record) as _, watch.arm())
+        .start()
+        .unwrap();
+    waits
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the watch tells the engine");
+    // The follower of the replay settings, waiting on a file.
+    let (written, writing) = mpsc::channel::<()>();
+    let settings = crate::recording::ReplaySettingsWatch {
+        stop: None,
+        thread: Some(std::thread::spawn(move || {
+            let _ = writing.recv();
+        })),
+    };
+
+    let (finished, files) = mpsc::channel();
+    let exit = std::thread::spawn(move || {
+        let run = crate::lifecycle::Run::begin(None, Vec::new(), false);
+        run.finish_at_exit("files", Said(finished));
+        crate::end_followers(&run, settings, watch);
+        run.exit(
+            live,
+            Arc::new(Exits),
+            Arc::new(UnavailableVirtualCamera::new("none")),
+            record,
+            None,
+            Arc::new(Exits),
+        );
+    });
+    // Neither follower answers until the files are finished.
+    let done = files.recv_timeout(Duration::from_secs(30));
+    drop((release, written));
+    exit.join().unwrap();
+    assert_eq!(
+        done,
+        Ok(()),
+        "a follower kept the files from being finished"
     );
 }

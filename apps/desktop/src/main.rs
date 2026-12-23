@@ -352,7 +352,7 @@ fn main() {
     alone.window_closed();
     // The adaptive policy's thread first, then the followers, in order.
     end_adaptive(&run, adaptive);
-    drop((replay_settings, conditions));
+    end_followers(&run, replay_settings, conditions);
     // Skipped when the operating system ends the process instead; in four
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
@@ -1423,6 +1423,21 @@ fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
         adaptive.ask_stop();
         run.end_at_exit("adaptive policy", adaptive);
     }
+}
+
+/// Follow the replay settings and the routing conditions no more. The
+/// first can wait on a settings file being written, the second on an
+/// audio device that does not answer as it opens, so the exit of `run`
+/// joins their threads last, within its budget: neither keeps the
+/// recording from being finished.
+fn end_followers(
+    run: &lifecycle::Run,
+    replay_settings: recording::ReplaySettingsWatch,
+    conditions: recording::ConditionWatch,
+) {
+    conditions.ask_stop();
+    run.end_at_exit("replay settings", replay_settings);
+    run.end_at_exit("routing conditions", conditions);
 }
 
 /// `services` with the saved audio routing on a normal start beside a
