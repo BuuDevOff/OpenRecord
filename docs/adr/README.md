@@ -258,6 +258,7 @@ supersede an earlier one; we never edit history.
 | [0345](0345-changeable-keys-of-the-rail-and-preview-and-a-chosen-card-and-threads.md) | Changeable keys of the rail and the preview, and a chosen graphics card and threads | Proposed |
 | [0347](0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md) | The ci workflow runs lints and groups of tests side by side | Proposed |
 | [0348](0348-a-streams-titles-are-sent-once-it-runs.md) | A stream's titles are sent once it runs, and the notice names the channel | Proposed |
+| [0349](0349-the-software-encoders-at-their-limits.md) | The software encoders at their limits | Proposed |
 | [0346](0346-plugins-in-one-file-and-the-registrys-news.md) | Plugins in one file, and the registry's news | Proposed |
 
 ## Writing a new ADR
