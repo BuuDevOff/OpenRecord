@@ -66,9 +66,9 @@ Recording and files:
   own graphics: record it with NVENC and say what the file shows. No
   test passes a frame between two graphics cards.
 - [ ] Settings > Advanced: choose the AMD graphics and record, then the
-  NVIDIA card and record again. Settings > Output names an
-  encoder of the card chosen, and both files play. Only made-up cards were
-  tried. (ADR-0345)
+  NVIDIA card and record again. Settings > Output names the encoder of the
+  card chosen, or says why that card gives none and which one is used
+  instead. Both files play. Only made-up cards were tried. (ADR-0345)
 - [ ] Settings > Recording: VP9, at 1280×720 and 30 fps, for ten minutes
   into MKV or WebM. The file plays with its sound; say how long it
   took to finish and whether pictures are missing. (ADR-0343)
