@@ -63,7 +63,7 @@ impl ScenesRail {
                         fill(
                             Key::ScenesImportFailed,
                             current(),
-                            &[("reason", plain_error(&error.to_string()))],
+                            &[("reason", plain_error(&error.to_string(), current()))],
                         )
                         .into(),
                     ));
@@ -110,7 +110,7 @@ impl ScenesRail {
                         fill(
                             Key::ScenesExportFailed,
                             current(),
-                            &[("reason", plain_error(&error.to_string()))],
+                            &[("reason", plain_error(&error.to_string(), current()))],
                         )
                         .into(),
                     )
@@ -144,10 +144,29 @@ mod tests {
     #[test]
     fn file_errors_lose_the_adapter_prefix() {
         assert_eq!(
-            plain_error("adapter failure: the file is not JSON"),
+            plain_error("adapter failure: the file is not JSON", Language::English),
             "the file is not JSON"
         );
-        assert_eq!(plain_error("operation cancelled"), "operation cancelled");
+        assert_eq!(
+            plain_error("operation cancelled", Language::English),
+            "operation cancelled"
+        );
+    }
+
+    /// What no page knows of a file comes down to a French sentence, not
+    /// to the adapter's English inside one.
+    #[test]
+    fn a_file_error_nobody_knows_is_still_said_in_french() {
+        let error = "adapter failure: the file is not JSON";
+        let said = fill(
+            Key::ScenesImportFailed,
+            Language::French,
+            &[("reason", plain_error(error, Language::French))],
+        );
+        assert!(
+            !said.contains("JSON") && !said.contains("adapter"),
+            "{said}"
+        );
     }
 
     #[test]

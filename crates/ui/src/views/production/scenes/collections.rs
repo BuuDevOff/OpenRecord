@@ -97,7 +97,7 @@ pub(super) fn describe_collection(error: &CollectionError, language: Language) -
         CollectionError::Library(error) => fill(
             Key::CollectionNotChanged,
             language,
-            &[("reason", plain_error(&error.to_string()))],
+            &[("reason", plain_error(&error.to_string(), language))],
         ),
     }
 }
@@ -306,7 +306,7 @@ impl ScenesRail {
                             fill(
                                 Key::CollectionNotListed,
                                 current(),
-                                &[("reason", plain_error(&error.to_string()))],
+                                &[("reason", plain_error(&error.to_string(), current()))],
                             )
                             .into(),
                         ));
@@ -569,7 +569,7 @@ impl ScenesRail {
                             fill(
                                 Key::CollectionImportFailed,
                                 language,
-                                &[("reason", plain_error(&error.to_string()))],
+                                &[("reason", plain_error(&error.to_string(), language))],
                             )
                         })?;
                         let key = library.add(document).map_err(|error| {

@@ -206,11 +206,14 @@ fn translated_within(said: &str, language: Language, depth: usize) -> Option<Str
     })
 }
 
-/// What `said`, a failure an adapter wrote, comes down to; `None` when
-/// that is not known, so that its own words are kept.
+/// What `said`, a failure an adapter wrote, comes down to: always known
+/// for an application error, which names itself, so that its English never
+/// stands in another language's sentence. `None` for other words nothing
+/// is known of, which are kept.
 fn cause(said: &str, language: Language) -> Option<String> {
-    let cause = ErrorCause::of_text(said);
-    (cause != ErrorCause::Other).then(|| text(cause_key(cause), language).to_owned())
+    let cause = ErrorCause::of_failure(said)
+        .or_else(|| Some(ErrorCause::of_text(said)).filter(|cause| *cause != ErrorCause::Other))?;
+    Some(text(cause_key(cause), language).to_owned())
 }
 
 #[cfg(test)]
@@ -282,6 +285,25 @@ mod tests {
         assert_eq!(
             french("cannot start the installer: xyz").as_deref(),
             Some("le programme d’installation n’a pas pu démarrer\u{a0}: xyz")
+        );
+    }
+
+    #[test]
+    fn an_adapter_s_failure_is_never_left_in_english() {
+        let known = "adapter failure: cannot access preferences.json: denied (os error 1)";
+        let said = cause_words(known, Language::French).expect("a cause");
+        assert!(!said.contains("adapter"), "{said}");
+        assert_eq!(
+            cause_words("adapter failure: something nobody wrote", Language::French).as_deref(),
+            Some("le système ou un fichier l’a refusé")
+        );
+        assert_eq!(
+            french("storage failed: adapter failure: something nobody wrote").as_deref(),
+            Some("l’enregistrement a échoué\u{a0}: le système ou un fichier l’a refusé")
+        );
+        assert_eq!(
+            cause_words("something nobody wrote", Language::French),
+            None
         );
     }
 

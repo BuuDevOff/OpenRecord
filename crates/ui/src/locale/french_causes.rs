@@ -39,8 +39,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CauseOffline, "le réseau n’a pas répondu"),
     (Key::CauseCancelled, "l’opération a été annulée"),
     (Key::CauseNotAvailable, "cette version ne sait pas le faire"),
-    (
-        Key::CauseOther,
-        "le système ou un fichier l’a refusé, le journal en dit plus",
-    ),
+    (Key::CauseOther, "le système ou un fichier l’a refusé"),
 ];

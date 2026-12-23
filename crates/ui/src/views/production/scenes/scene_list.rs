@@ -21,7 +21,7 @@ use crate::components::{
     button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, tab_stop, tooltip,
     ButtonKind, IconName, FIELD_HEIGHT, RING_ROOM,
 };
-use crate::locale::{say, say_with, Key};
+use crate::locale::{current, say, say_with, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::layout::{header_meta, panel_header};
@@ -47,9 +47,14 @@ pub(super) fn count_label(count: usize, one: Key, many: Key) -> String {
     say_with(key, &[("count", &count.to_string())])
 }
 
-/// `ApplicationError` text without its "adapter failure: " prefix.
-pub(super) fn plain_error(text: &str) -> &str {
-    text.strip_prefix("adapter failure: ").unwrap_or(text)
+/// `ApplicationError` text for a sentence of `language`: English shows it
+/// without its "adapter failure: " prefix, and the other languages find
+/// what it comes down to by that prefix (ADR-0294).
+pub(super) fn plain_error(text: &str, language: Language) -> &str {
+    match language {
+        Language::English => text.strip_prefix("adapter failure: ").unwrap_or(text),
+        Language::French => text,
+    }
 }
 
 impl ScenesRail {
@@ -95,7 +100,10 @@ impl ScenesRail {
         }
         if let SaveState::Failed(reason) = &self.save {
             panel = panel.child(error_line(
-                say_with(Key::RailNotSaved, &[("reason", plain_error(reason))]),
+                say_with(
+                    Key::RailNotSaved,
+                    &[("reason", plain_error(reason, current()))],
+                ),
                 palette,
             ));
         }

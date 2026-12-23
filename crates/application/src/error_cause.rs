@@ -113,6 +113,21 @@ impl ErrorCause {
             .map_or(Self::Other, |(_, cause)| *cause)
     }
 
+    /// The cause of the [`ApplicationError`] whose text is `text`, the same
+    /// as [`ApplicationError::cause`] gives: for a port that carries the
+    /// failure as text. `None` for a text no such error writes; an adapter's
+    /// words nothing here knows are [`Self::Other`].
+    #[must_use]
+    pub fn of_failure(text: &str) -> Option<Self> {
+        if let Some(said) = text.strip_prefix(ADAPTER) {
+            return Some(Self::of_text(said));
+        }
+        FAILURES
+            .iter()
+            .find(|(start, _)| text.starts_with(start))
+            .map(|(_, cause)| *cause)
+    }
+
     /// The cause the system's error number `code` names, if it is one of
     /// those a user can act on.
     const fn of_system_error(code: i32) -> Option<Self> {
@@ -138,6 +153,21 @@ impl ErrorCause {
         }
     }
 }
+
+/// What [`ApplicationError::Adapter`] writes before the adapter's words.
+const ADAPTER: &str = "adapter failure: ";
+
+/// What the other variants of [`ApplicationError`] write first.
+const FAILURES: [(&str, ErrorCause); 5] = [
+    ("entity not found: ", ErrorCause::Missing),
+    ("invariant violated: ", ErrorCause::NotValid),
+    ("invalid state transition: ", ErrorCause::NotValid),
+    ("operation cancelled", ErrorCause::Cancelled),
+    (
+        "not implemented on this platform: ",
+        ErrorCause::NotAvailable,
+    ),
+];
 
 /// The number in "(os error 5)", which `std::io::Error` writes after what
 /// the system said.
@@ -238,6 +268,23 @@ mod tests {
         assert_eq!(system_error("Accès refusé. (os error 5)"), Some(5));
         assert_eq!(system_error("no number (os error x)"), None);
         assert_eq!(system_error("nothing"), None);
+    }
+
+    #[test]
+    fn the_text_of_a_failure_names_the_cause_the_failure_has() {
+        for error in [
+            ApplicationError::Domain(DomainError::NotFound("scene 3".to_owned())),
+            ApplicationError::Domain(DomainError::InvariantViolated("two".to_owned())),
+            ApplicationError::Domain(DomainError::InvalidStateTransition("off".to_owned())),
+            ApplicationError::Adapter("the disk is full".to_owned()),
+            ApplicationError::Adapter("something nobody wrote".to_owned()),
+            ApplicationError::Cancelled,
+            ApplicationError::NotImplemented("sound"),
+        ] {
+            let text = error.to_string();
+            assert_eq!(ErrorCause::of_failure(&text), Some(error.cause()), "{text}");
+        }
+        assert_eq!(ErrorCause::of_failure("the disk is full"), None);
     }
 
     #[test]
