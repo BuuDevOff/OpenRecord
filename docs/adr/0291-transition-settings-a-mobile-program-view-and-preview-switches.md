@@ -69,7 +69,8 @@ Constraints:
    be played changes nothing and the reason is shown. Another rate keeps
    the cut on the same image. Of two reads for a canvas that overlap, the
    last one asked wins, unless it is refused. Leaving and coming back to
-   Stinger reads nothing. The cut point is offered up to the end of the last
+   Stinger reads nothing, but for a kept stinger that is not read yet,
+   which is read then. The cut point is offered up to the end of the last
    image, and of the shorter stinger when both canvases are set at once.
 4. **Kept in `studio.json`, version 2.** Each canvas gains the direction
    of its wipe, its stinger (folder, rate, cut point) and its preview

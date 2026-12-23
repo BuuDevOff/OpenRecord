@@ -509,8 +509,41 @@ impl Rig {
     }
 }
 
+/// Stinger picked while the one of the last run is not read, still being
+/// read or its drive just back: it is read and used, the folder is not
+/// asked for again.
+#[test]
+fn a_stinger_kept_and_not_read_is_read_when_it_is_picked() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.keep_stinger("stingers/swoosh", CanvasTarget::Both);
+    assert_eq!(rig.trouble(), None, "a fade is on air as chosen");
+    rig.open_settings();
+    press(&mut rig.cx, "end");
+    assert_eq!(
+        rig.transitions(),
+        [Transition::stinger(334, 100).unwrap(); 2]
+    );
+    assert_eq!(rig.said(Language::English), None);
+    assert_eq!(rig.loader.asked().len(), 1);
+    assert_eq!(rig.dialogs.opened(), []);
+
+    // PC's alone: it is read, and a folder is asked for Mobile.
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.keep_stinger("stingers/swoosh", CanvasTarget::One(PC));
+    rig.open_settings();
+    press(&mut rig.cx, "end");
+    assert_eq!(
+        rig.transitions(),
+        [Transition::stinger(334, 100).unwrap(), Transition::DEFAULT]
+    );
+    let (said, problem) = rig.said(Language::English).expect("it asks for a folder");
+    assert!(said.starts_with("Choose the folder"), "{said}");
+    assert!(!problem);
+}
+
 /// A stinger the start could not read is a cut on air: the row says so
-/// with the settings closed, for either canvas.
+/// with the settings closed, for either canvas, and picking it again tries
+/// its folder again, at the rate then chosen.
 #[test]
 fn a_stinger_drawn_as_a_cut_is_said_on_the_row() {
     let mut rig = open(SIZES[0].0, SIZES[0].1);
@@ -528,6 +561,19 @@ fn a_stinger_drawn_as_a_cut_is_said_on_the_row() {
     rig.open_settings();
     assert_eq!(rig.trouble(), None);
     assert_eq!(rig.said(Language::English), Some((why.to_owned(), true)));
+
+    let read = rig.loader.asked().len();
+    press(&mut rig.cx, "end");
+    assert_eq!(rig.loader.asked().len(), read + 1);
+    assert_eq!(
+        rig.said(Language::English).map(|(said, _)| said).as_deref(),
+        Some("The stinger was not used: The stinger folder holds no image.")
+    );
+    rig.tab_to(|panel| panel.focus.rate.clone(), "the rate");
+    press(&mut rig.cx, "end");
+    let asked = rig.loader.asked().last().cloned();
+    let folder = PathBuf::from("stingers/empty");
+    assert_eq!(asked, Some((folder, FrameRate { num: 60, den: 1 })));
 
     // Another kind everywhere: nothing is drawn as a cut any more.
     rig.studio.set_transition(Transition::DEFAULT);

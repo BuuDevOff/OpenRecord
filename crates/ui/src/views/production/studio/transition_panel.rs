@@ -10,8 +10,9 @@
 //! [`StudioStingers`], whose reads block on the disk and run on the
 //! background executor while the panel says so. A folder that cannot be
 //! played leaves the transition as it was. Choosing Stinger before any
-//! folder changes nothing yet: the panel asks for the folder. While the
-//! panel is closed, the row says that a stinger is drawn as a cut, and why.
+//! folder changes nothing yet: the panel asks for the folder; when the
+//! folder of the last run is not read, it reads it again. While the panel
+//! is closed, the row says that a stinger is drawn as a cut, and why.
 //!
 //! The controls are Tab stops: the arrow keys move in a choice and step a
 //! number, Enter takes a typed number and so does leaving its field,
@@ -383,11 +384,20 @@ impl TransitionPanel {
         }
         self.start_over();
         if kind == TransitionKind::Stinger {
-            let every = self
-                .stingers
-                .as_ref()
-                .is_some_and(|stingers| stingers.play(self.target));
-            self.wants_stinger = !every;
+            let Some(stingers) = self.stingers.clone() else {
+                return;
+            };
+            self.wants_stinger = !stingers.play(self.target);
+            if self.wants_stinger {
+                // Chosen in the last run and not read, or not yet: its
+                // drive may be back.
+                self.read_again(
+                    |canvas| !stingers.is_ready(canvas),
+                    |stinger| Ok(stinger.clone()),
+                    cx,
+                );
+                return;
+            }
         } else {
             let Remembered { ms, direction } = self.remembered[canvas_index(self.first())];
             self.use_timed(kind, ms, direction, cx);
@@ -456,7 +466,14 @@ impl TransitionPanel {
                 self.use_timed(self.kind(), ms, direction, cx);
                 self.sync(cx);
             }
-            Number::CutPoint => self.read_again(|stinger| Ok(stinger.cutting_at(ms)), cx),
+            Number::CutPoint => {
+                let service = Arc::clone(&self.service);
+                self.read_again(
+                    |canvas| service.transition_for(canvas).kind() == TransitionKind::Stinger,
+                    |stinger| Ok(stinger.cutting_at(ms)),
+                    cx,
+                );
+            }
         }
     }
 
@@ -574,13 +591,21 @@ impl TransitionPanel {
             return;
         };
         self.rate = index;
-        self.read_again(|stinger| stinger.at_rate(rate(fps)), cx);
+        let service = Arc::clone(&self.service);
+        // One shown and not read yet is not its canvas's transition.
+        let wanted = self.wants_stinger;
+        self.read_again(
+            |canvas| wanted || service.transition_for(canvas).kind() == TransitionKind::Stinger,
+            |stinger| stinger.at_rate(rate(fps)),
+            cx,
+        );
     }
 
     /// Read again, as `change` makes them, the stingers of the chosen
-    /// canvases that play one, each canvas its own.
+    /// canvases `which` picks, each canvas its own.
     fn read_again(
         &mut self,
+        which: impl Fn(StudioCanvas) -> bool,
         change: impl Fn(&StingerSettings) -> Result<StingerSettings, StudioError>,
         cx: &mut Context<'_, Self>,
     ) {
@@ -589,7 +614,7 @@ impl TransitionPanel {
         };
         let mut jobs: Vec<(CanvasTarget, StingerSettings)> = Vec::new();
         for canvas in self.target.canvases() {
-            if self.service.transition_for(canvas).kind() != TransitionKind::Stinger {
+            if !which(canvas) {
                 continue;
             }
             let changed = stingers.settings(canvas).map(|stinger| change(&stinger));
@@ -630,7 +655,13 @@ impl TransitionPanel {
             let _ = this.update(cx, |panel, cx| {
                 panel.reading = false;
                 match result {
-                    Ok(()) => panel.wants_stinger = false,
+                    // A chosen canvas may still have no folder.
+                    Ok(()) => {
+                        panel.wants_stinger &= panel
+                            .target
+                            .canvases()
+                            .any(|canvas| !panel.plays_stinger(canvas));
+                    }
                     Err(error) => {
                         let said = stinger_refusal(&error, locale::language(cx));
                         panel.notice = Some(said.into());

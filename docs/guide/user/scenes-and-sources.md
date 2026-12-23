@@ -229,6 +229,8 @@ number, and Escape puts it back or closes the settings.
 
 A stinger is read again at each start. If its folder is gone, the change
 is drawn as a cut and the studio row says why; the folder stays chosen.
+Once the folder is back, choose another kind and then **Stinger** again
+to read it.
 
 ### Turning a preview off
 
