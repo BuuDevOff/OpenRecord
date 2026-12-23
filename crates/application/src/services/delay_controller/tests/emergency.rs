@@ -111,3 +111,42 @@ fn a_command_before_the_stream_holds_from_its_first_frame() {
     rig.set(5);
     assert!(rig.run_until(3 * S, |rig| rig.output() == OutputState::Delayed));
 }
+
+#[test]
+fn a_channel_stopped_and_started_again_while_held_back_is_held_still() {
+    for stop in [
+        StopChoice::Finish,
+        StopChoice::SaveRemaining,
+        StopChoice::Now,
+    ] {
+        let mut rig = playing(5);
+        rig.post(TargetCommand::hold_back(delay(5)));
+        rig.run(S);
+        rig.mailbox.post_stop(stop);
+        rig.run(S);
+        assert_eq!(rig.output(), OutputState::Armed, "{stop:?}");
+        let sent = rig.lane().log.len();
+        rig.ctl.went_live_unseen(rig.now);
+        // Six times the delay: what was captured since is old enough.
+        rig.run(30 * S);
+        assert_eq!(rig.output(), OutputState::ProtectedFallback, "{stop:?}");
+        assert_eq!(captured_since(&rig, sent), Vec::<i64>::new(), "{stop:?}");
+        rig.set(5);
+        assert!(rig.run_until(8 * S, |rig| rig.output() == OutputState::Delayed));
+    }
+}
+
+#[test]
+fn a_command_while_the_output_finishes_stops_it_with_nothing_more_shown() {
+    let mut rig = playing(20);
+    rig.mailbox.post_stop(StopChoice::Finish);
+    rig.run(2 * S);
+    assert_eq!(rig.output(), OutputState::Stopping);
+    let sent = rig.lane().log.len();
+    rig.post(TargetCommand::hold_back(delay(20)));
+    rig.run(30 * S);
+    let left = captured_since(&rig, sent);
+    assert!(left.is_empty(), "{} packets left", left.len());
+    assert_eq!(rig.output(), OutputState::Armed);
+    assert!(!rig.events.contains(&DelayEvent::Finished), "cut short");
+}

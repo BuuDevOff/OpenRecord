@@ -1178,6 +1178,53 @@ fn a_channel_started_again_during_an_emergency_is_held_back_too() {
     assert_eq!(rig.live.stop(), Ok(()));
 }
 
+/// The menu of one channel, "Play what waits, then stop" and "Stop now and
+/// save what waits", then started again: still in the emergency.
+#[test]
+fn a_channel_that_finished_during_an_emergency_is_held_back_when_started_again() {
+    for stop in [DelayedStop::Finish, DelayedStop::SaveRemaining] {
+        let rig = rig(MemoryStorage::default());
+        let public = rig.add_public();
+        rig.set_delay(1);
+        assert_eq!(rig.live.start(), Ok(2));
+        rig.wait_live();
+        rig.build(1);
+        assert_eq!(
+            rig.delay.command(DelayCommand::EmergencyProtection, false),
+            Ok(())
+        );
+        let output_of = |id: DestinationId| {
+            let shown = rig.delay.destinations();
+            shown.iter().find(|d| d.destination == id).unwrap().output
+        };
+        rig.feed_until("the channel to hold", || {
+            output_of(public) == OutputState::ProtectedFallback
+        });
+        assert_eq!(rig.live.stop_delayed(stop, Some(public)), Ok(()));
+        let status_of = |id: DestinationId| {
+            let _ = rig.live.status();
+            let statuses = rig.streaming.statuses();
+            statuses
+                .iter()
+                .find(|s| s.destination == id)
+                .unwrap()
+                .status
+        };
+        wait_until("the channel to stop", || {
+            status_of(public) == LinkStatus::Stopped
+        });
+        assert_eq!(rig.live.start_destination(public), Ok(()));
+        rig.wait_live();
+        for _ in 0..10 {
+            rig.feed(30);
+            std::thread::sleep(Duration::from_millis(6));
+            assert_ne!(output_of(public), OutputState::Delayed, "{stop:?}");
+        }
+        assert!(rig.delay.holds_back());
+        assert_eq!(rig.live.stop(), Ok(()));
+    }
+}
+
 #[test]
 fn emergency_protection_that_cannot_store_anything_says_so_and_is_not_shown_on() {
     let rig = rig(MemoryStorage {

@@ -421,7 +421,7 @@ pub struct DelayController<S: DelaySource, L> {
     public_from_ns: i64,
     retained: Option<StreamDelay>,
     /// Emergency protection: the delayed content does not resume until the
-    /// next target.
+    /// next target, not even once the output stopped and went live again.
     holding: bool,
     events: Vec<DelayEvent>,
 }
@@ -807,7 +807,14 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
 
     fn apply_target(&mut self, now_ns: i64, command: TargetCommand) {
         if self.finish_ns.is_some() {
-            self.events.push(DelayEvent::Ignored(command));
+            if command.hold {
+                // What waits is not to be seen: as a finish asked while
+                // held back.
+                self.holding = true;
+                self.stop_now(now_ns, false);
+            } else {
+                self.events.push(DelayEvent::Ignored(command));
+            }
             return;
         }
         let from = self.target;
@@ -1983,7 +1990,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             }
         }
         self.live = false;
-        self.holding = false;
+        // `holding` stays: only the next target ends an emergency, and the
+        // output may be started again before.
         self.mode = Mode::Idle;
         self.ahead = None;
         self.replay_ahead = None;
