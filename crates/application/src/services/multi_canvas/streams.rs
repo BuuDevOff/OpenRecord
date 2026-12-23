@@ -22,7 +22,9 @@
 //!   some ([`CanvasOutputs::stream_codecs`]);
 //! - a WHIP destination turned on since a recording started, whose
 //!   pipeline makes no Opus sound for it (ADR-0312), is streamed from an
-//!   encoder of its own the same way: that pipeline opens now, with it;
+//!   encoder of its own the same way: that pipeline opens now, with it.
+//!   When it cannot, that destination alone fails, on its canvas's shared
+//!   encoder;
 //! - a destination whose profile names a canvas that is gone or turned
 //!   off fails alone as not configured: it is never moved to another
 //!   canvas, by a retry either ([`CanvasStreams::connect_again`]);
@@ -206,8 +208,27 @@ impl CanvasStreams {
             let mut ids = destinations_of(session);
             let mut placed = take_in_order(&mut targets, &ids);
             let name = set.get(run.canvas).map_or("", |canvas| canvas.name());
+            // Its canvas's shared encoder can take its destinations: the
+            // program's, or the session after it.
+            let spare = for_sound(session) && (run.canvas == primary || has_shared(run));
+            let leave = |placed: Vec<Placed>, here: &mut Vec<Placed>, waiting: &mut Vec<_>| {
+                warn!(
+                    canvas = run.canvas.get(),
+                    destinations = placed.len(),
+                    "no encoder of their own, with their sound: they stay on the shared one"
+                );
+                if run.canvas == primary {
+                    here.extend(placed);
+                } else {
+                    waiting.extend(placed.into_iter().map(|entry| (run.canvas, entry)));
+                }
+            };
             let outputs = match self.outputs_of(run.canvas, session.profile.as_ref()) {
                 Ok(outputs) => outputs,
+                Err(_) if spare => {
+                    leave(placed, &mut here, &mut waiting);
+                    continue;
+                }
                 Err(CanvasRefusal::NotComposed) => {
                     info!(
                         canvas = run.canvas.get(),
@@ -223,15 +244,26 @@ impl CanvasStreams {
                     return Err(format!("The {name} canvas cannot stream: {refusal}."));
                 }
             };
-            // One of the primary canvas waits on the program instead.
-            let joining = take_waiting(&mut waiting, run.canvas);
-            ids.extend(joining.iter().map(|(_, (id, _))| *id));
-            placed.extend(joining);
-            placed.sort_by_key(|(at, _)| *at);
-            let group: Vec<ResolvedTarget> = placed.into_iter().map(|(_, entry)| entry).collect();
+            // One of the primary canvas waits on the program instead, and
+            // one of a canvas with a shared encoder on that one.
+            if !spare {
+                let joining = take_waiting(&mut waiting, run.canvas);
+                ids.extend(joining.iter().map(|(_, (id, _))| *id));
+                placed.extend(joining);
+                placed.sort_by_key(|(at, _)| *at);
+            }
+            let (places, mut group): (Vec<usize>, Vec<ResolvedTarget>) = placed.into_iter().unzip();
             let count = group.len();
             let slot = state.running.len();
-            if let Err(reason) = self.start_canvas(slot, &outputs, group, profiles) {
+            if let Err(reason) = self.start_canvas(slot, &outputs, &mut group, profiles) {
+                if spare && !group.is_empty() {
+                    leave(
+                        places.into_iter().zip(group).collect(),
+                        &mut here,
+                        &mut waiting,
+                    );
+                    continue;
+                }
                 stop_all(&mut state);
                 return Err(format!("The {name} canvas cannot stream: {reason}."));
             }
@@ -284,26 +316,27 @@ impl CanvasStreams {
 
     /// Stream `group` from `outputs` through the service of `slot`, at
     /// the lowest bitrate the group asks for, each destination's codec
-    /// checked against the canvas's encoder.
+    /// checked against the canvas's encoder. The group is emptied, unless
+    /// the pipeline did not open for it.
     fn start_canvas(
         &self,
         slot: usize,
         outputs: &ProgramOutputs,
-        group: Vec<ResolvedTarget>,
+        group: &mut Vec<ResolvedTarget>,
         profiles: &StreamProfiles,
     ) -> Result<(), String> {
         let streaming = self
             .services
             .get(slot)
             .ok_or_else(|| TOO_MANY_STREAMS.to_owned())?;
-        let max_kbps = profiles.bitrate_cap(&group);
+        let max_kbps = profiles.bitrate_cap(group);
         let gate = |target: &PublishTarget, layout: &StreamLayout| {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
         };
         outputs
             .start_stream_routed(max_kbps, |layout, audio| {
-                streaming.start_routed(group, layout, &audio, &gate)
+                streaming.start_routed(std::mem::take(group), layout, &audio, &gate)
             })
             .map(|_| ())
             .map_err(|error| {
@@ -502,6 +535,9 @@ impl CanvasStreams {
     }
 }
 
+/// A destination with its place in the user's order.
+type Placed = (usize, ResolvedTarget);
+
 /// Destinations split by canvas, each with its place in the user's
 /// order.
 struct Routed {
@@ -554,7 +590,7 @@ fn route(
             }
         }
     }
-    let encodes = encodes_of(&placed, profiles, set, canvases);
+    let encodes = encodes_of(&placed, profiles, set, primary, canvases);
     for ((canvas, at, target), encode) in placed.into_iter().zip(encodes) {
         if canvas == primary && encode.is_none() {
             routed.here.push((at, target));
@@ -576,6 +612,7 @@ fn encodes_of(
     placed: &[(CanvasId, usize, ResolvedTarget)],
     profiles: &StreamProfiles,
     set: &CanvasSet,
+    primary: CanvasId,
     canvases: &dyn CanvasOutputs,
 ) -> Vec<Option<StreamEncode>> {
     let mut encodes = vec![None; placed.len()];
@@ -614,10 +651,13 @@ fn encodes_of(
             .as_ref()
             .and_then(|outputs| outputs.planned_stream(None).video_kbps);
         for (at, encode) in members.into_iter().zip(sessions(&asking, shared_kbps)) {
+            // Not where a stream joins no recording ([`CanvasStreams::outputs_of`]):
+            // the pipeline opened beside it has the sound.
             let no_sound = encode.is_none()
-                && shared
-                    .as_ref()
-                    .is_some_and(|outputs| needs_opus(&placed[at].2, outputs));
+                && shared.as_ref().is_some_and(|outputs| {
+                    needs_opus(&placed[at].2, outputs)
+                        && (canvas == primary || outputs.takes_a_stream())
+                });
             encodes[at] = encode.or_else(|| no_sound.then(StreamEncode::default));
         }
     }
@@ -633,6 +673,20 @@ fn needs_opus((destination, target): &ResolvedTarget, outputs: &ProgramOutputs) 
         && outputs.lacks_sound_in(AudioCodec::Opus, *destination)
 }
 
+/// Whether `session` differs from its canvas's shared encoder by nothing: it
+/// is there for its sound.
+fn for_sound(session: &OwnSession) -> bool {
+    session
+        .profile
+        .as_ref()
+        .is_some_and(StreamEncode::is_shared)
+}
+
+/// Whether the shared encoder of `run`'s canvas has destinations.
+fn has_shared(run: &CanvasRun<OwnEncode>) -> bool {
+    run.sessions.iter().any(|session| session.profile.is_none())
+}
+
 /// The encode of its own a stream asks for; `None` is its canvas's shared
 /// one.
 type OwnEncode = Option<StreamEncode>;
@@ -641,12 +695,14 @@ type OwnEncode = Option<StreamEncode>;
 type OwnSession = EncoderSession<OwnEncode>;
 
 /// The streams of `planned`: every canvas's sessions, its shared encoder
-/// first, so that a destination waiting for its key waits there.
+/// first, so that a destination waiting for its key waits there, but for a
+/// session there for its sound, whose destinations it takes when that one
+/// cannot start.
 fn streams_of(planned: &CanvasPlan<OwnEncode>) -> Vec<(&CanvasRun<OwnEncode>, &OwnSession)> {
     let mut streams = Vec::new();
     for run in &planned.runs {
         let mut sessions: Vec<_> = run.sessions.iter().collect();
-        sessions.sort_by_key(|session| session.profile.is_some());
+        sessions.sort_by_key(|session| (!for_sound(session), session.profile.is_some()));
         streams.extend(sessions.into_iter().map(|session| (run, session)));
     }
     streams

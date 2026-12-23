@@ -2,6 +2,7 @@
 //! one per canvas, and a fake transport: nothing here opens a socket.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas};
 use openrecord_domain::ids::{AudioTrackId, CanvasId, DestinationId};
@@ -45,6 +46,8 @@ type Made = Arc<Mutex<Vec<(CanvasId, Arc<FakeLauncher>)>>>;
 #[derive(Clone, Copy)]
 enum Second {
     Composed,
+    /// Composed, with one AAC track.
+    Sounding,
     NotComposed,
     Unavailable,
 }
@@ -80,6 +83,15 @@ fn with_rate(switches: bool) -> FakeLauncher {
 /// A rig that makes encodes of their own for the streams that ask for
 /// one, `apart` when it does.
 fn rig_of(primary: FakeLauncher, second: Second, apart: bool) -> Rig {
+    rig_making(primary, second, apart.then_some(FakeLauncher::new))
+}
+
+/// A rig whose encodes of their own `apart` launches, when there are some.
+fn rig_making(
+    primary: FakeLauncher,
+    second: Second,
+    apart: Option<fn(VideoCodec) -> FakeLauncher>,
+) -> Rig {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let primary = Arc::new(primary);
     let switches = primary.switches;
@@ -98,6 +110,11 @@ fn rig_of(primary: FakeLauncher, second: Second, apart: bool) -> Rig {
         Arc::new(move |canvas: &ConfiguredCanvas| {
             let launcher = match second {
                 Second::Composed => with_rate(switches),
+                Second::Sounding => {
+                    let mut launcher = FakeLauncher::with_audio(sound(None));
+                    launcher.switches = switches;
+                    launcher
+                }
                 Second::Unavailable => FakeLauncher::unavailable("The canvas shows no scene."),
                 Second::NotComposed => return None,
             };
@@ -110,11 +127,11 @@ fn rig_of(primary: FakeLauncher, second: Second, apart: bool) -> Rig {
     );
     let streams_apart: Apart = Arc::default();
     let seen = Arc::clone(&streams_apart);
-    let pipelines = Arc::new(if apart {
+    let pipelines = Arc::new(if let Some(launch) = apart {
         pipelines.with_stream_launchers(Arc::new(
             move |canvas: &ConfiguredCanvas, encode: &StreamEncode| {
                 let codec = encode.codec.unwrap_or(VideoCodec::H264);
-                let launcher = Arc::new(FakeLauncher::new(codec));
+                let launcher = Arc::new(launch(codec));
                 seen.lock()
                     .unwrap()
                     .push((canvas.id(), *encode, Arc::clone(&launcher)));
@@ -634,22 +651,95 @@ fn record(outputs: &ProgramOutputs) {
         .unwrap();
 }
 
+/// A server that takes WHIP, turned on.
+fn whip(rig: &Rig) -> DestinationId {
+    rig.destinations
+        .add(
+            &DestinationDraft {
+                platform: PlatformId::custom(),
+                channel: "whip".into(),
+                protocol: Protocol::Whip,
+                ingest_url: Some("https://127.0.0.1/whip".into()),
+                enabled: true,
+            },
+            Some(Secret::new("test-token".to_owned())),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_whip_destination_whose_own_encoder_does_not_open_fails_alone() {
+    let refuse = |_| FakeLauncher::unavailable("The encoder could not start.");
+    let sounding = FakeLauncher::with_audio(sound(None));
+    let rig = rig_making(sounding, Second::Composed, Some(refuse));
+    let other = add(&rig, "other", None, None);
+    record(&rig.primary_outputs);
+    let late = whip(&rig);
+    let (targets, profiles) = resolved(&rig);
+    // It is left to the recording's encoder, as the other channel, and its
+    // transport refuses it there.
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!((ids(&split.here), split.elsewhere), (vec![other, late], 0));
+    assert!(split.here.iter().all(|(_, target)| target.is_ok()));
+    assert!(!rig.streams.holds(late));
+    rig.primary_outputs.stop_recording().unwrap();
+}
+
+#[test]
+fn on_another_canvas_too_it_leaves_the_other_destinations_live() {
+    let refuse = |_| FakeLauncher::unavailable("The encoder could not start.");
+    let rig = rig_making(
+        FakeLauncher::new(VideoCodec::H264),
+        Second::Sounding,
+        Some(refuse),
+    );
+    let other = add(&rig, "other", Some(mobile()), None);
+    let outputs = rig.canvases.outputs(mobile()).unwrap();
+    record(&outputs);
+    let late = whip(&rig);
+    ask(&rig, late, |profile| {
+        profile.canvas = CanvasChoice::Canvas(mobile());
+    });
+    let (targets, profiles) = resolved(&rig);
+    // The recording's encoder takes the stream's rate at a picture.
+    let capture = Arc::clone(&launcher_of(&rig, mobile()).capture);
+    let split = std::thread::scope(|scope| {
+        let start = scope.spawn(|| rig.streams.start(targets, &profiles));
+        while !start.is_finished() {
+            capture.feed(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        start.join().unwrap().unwrap()
+    });
+    assert_eq!((split.here.len(), split.elsewhere), (0, 2));
+    assert_eq!(rig.streams.canvas_of(late), Some(mobile()));
+    wait_live(&rig, &[other]);
+    assert_eq!(rig.streams.stop(), 1);
+    assert!(outputs.is_recording(), "the recording goes on");
+    outputs.stop_recording().unwrap();
+}
+
+#[test]
+fn a_whip_destination_shares_the_encoder_opened_beside_a_fixed_rate_recording() {
+    let rig = rig_of(with_rate(false), Second::Sounding, true);
+    let other = add(&rig, "other", Some(mobile()), None);
+    let outputs = rig.canvases.outputs(mobile()).unwrap();
+    record(&outputs);
+    let late = whip(&rig);
+    ask(&rig, late, |profile| {
+        profile.canvas = CanvasChoice::Canvas(mobile());
+    });
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!((split.here.len(), split.elsewhere), (0, 2));
+    assert!(rig.streams.holds(other) && rig.streams.holds(late));
+    assert_eq!(rig.apart.lock().unwrap().len(), 1, "one encoder for both");
+    assert_eq!(rig.streams.stop(), 1);
+    outputs.stop_recording().unwrap();
+}
+
 #[test]
 fn a_whip_destination_turned_on_during_a_recording_gets_a_pipeline_with_its_sound() {
-    let whip = |rig: &Rig| {
-        rig.destinations
-            .add(
-                &DestinationDraft {
-                    platform: PlatformId::custom(),
-                    channel: "whip".into(),
-                    protocol: Protocol::Whip,
-                    ingest_url: Some("https://127.0.0.1/whip".into()),
-                    enabled: true,
-                },
-                Some(Secret::new("test-token".to_owned())),
-            )
-            .unwrap()
-    };
     // The recording started before the destination was on: AAC only.
     let rig = rig_of(
         FakeLauncher::with_audio(sound(None)),
