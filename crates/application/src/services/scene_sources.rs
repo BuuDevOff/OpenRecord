@@ -5,6 +5,7 @@
 
 pub(crate) mod inputs;
 pub(crate) mod layers;
+pub(crate) mod stage;
 
 use std::collections::HashMap;
 use std::time::Duration;

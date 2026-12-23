@@ -66,6 +66,8 @@ mod program_tests;
 #[cfg(test)]
 mod reconnect_tests;
 #[cfg(test)]
+mod stage_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
@@ -110,6 +112,7 @@ use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
+use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons};
 use crate::services::studio::CollectionOnAir;
 
@@ -221,6 +224,8 @@ pub struct ProgramCanvas {
     /// The pages of browser sources (ADR-0313); without them they are not
     /// drawn.
     browsers: Option<Arc<BrowserPages>>,
+    /// How the scenes are laid out and drawn on the canvas.
+    layout: Layout,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
     /// Makes a composer that mixes fades and wipes (ADR-0260); without
@@ -256,10 +261,12 @@ impl ProgramCanvas {
         config: CanvasConfig,
         clock: Arc<dyn MediaClock>,
     ) -> Self {
+        let size = Size::new(config.canvas.width, config.canvas.height);
         Self {
             scenes,
             ports,
             config,
+            layout: Layout::in_pixels_of(size),
             clock,
             text: None,
             chat: None,
@@ -299,6 +306,17 @@ impl ProgramCanvas {
         self
     }
 
+    /// The same canvas, showing the scenes as the user arranged them on
+    /// the stage, whatever its size: drawn larger or smaller, and never cut
+    /// to the pixels it has. To be asked before
+    /// [`with_chat`](Self::with_chat).
+    #[must_use]
+    pub fn laid_out_as_on_the_stage(mut self) -> Self {
+        let canvas = self.config.canvas;
+        self.layout = Layout::of_stage(Size::new(canvas.width, canvas.height));
+        self
+    }
+
     /// The same canvas, drawing text sources with `text` (ADR-0139).
     #[must_use]
     pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
@@ -318,7 +336,7 @@ impl ProgramCanvas {
             chat,
             renderer,
             wall: system_wall_clock(),
-            canvas: Size::new(self.config.canvas.width, self.config.canvas.height),
+            canvas: self.layout.size,
         });
         self
     }
@@ -488,6 +506,7 @@ impl VideoCapturePort for ProgramCanvas {
             scenes: Arc::clone(&self.scenes),
             ports: self.ports.clone(),
             config: self.config,
+            layout: self.layout,
             frame_rate: config.frame_rate,
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
@@ -536,6 +555,7 @@ struct Runner {
     scenes: Arc<SceneService>,
     ports: CanvasPorts,
     config: CanvasConfig,
+    layout: Layout,
     frame_rate: FrameRate,
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
@@ -833,7 +853,10 @@ impl Runner {
             *lock(&self.shown) = CanvasShown::default();
             return (background, 0);
         };
-        let canvas = Size::new(self.config.canvas.width, self.config.canvas.height);
+        let Layout {
+            size: canvas,
+            scale,
+        } = self.layout;
         let list = openrecord_domain::scene::render_list_with_effects(
             collection,
             active,
@@ -866,12 +889,14 @@ impl Runner {
         } = effects::effect_scene(
             &list,
             &layer_effects,
+            scale,
             self.config.background,
             &|source| infos.get(&source).copied(),
             &|path| mask_indices.get(path).copied(),
         );
         let outgoing = other.and_then(|other| {
             other.outgoing(
+                scale,
                 self.config.background,
                 &|source| infos.get(&source).copied(),
                 &|path| mask_indices.get(path).copied(),

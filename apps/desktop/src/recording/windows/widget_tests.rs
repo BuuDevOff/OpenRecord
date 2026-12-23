@@ -28,6 +28,10 @@ use super::{camera, with_scene_inputs, DisplayBackend, SceneSource};
 use crate::widgets::tests::{arrive, showing, Shown};
 
 const SIZE: Size = Size::new(320, 180);
+/// The stage the widgets are placed on, six times the canvas: a text of
+/// 120 pixels there has 20 on the canvas.
+const STAGE: Size = Size::new(1920, 1080);
+const TEXT: u32 = 120;
 
 /// The scenes of `services` as the app hands them to the program and to
 /// the camera.
@@ -112,7 +116,7 @@ fn draws(canvas: &dyn VideoCapturePort, what: &str, arrives: impl FnOnce()) {
 #[test]
 fn the_programs_canvas_draws_the_chat_and_the_test_alerts_of_the_views() {
     for shown in Shown::BOTH {
-        let (services, widget) = showing(shown, SIZE, 24);
+        let (services, widget) = showing(shown, STAGE, TEXT);
         // The menu names the widgets of the scenes before it tests one.
         list_alert_widgets(&services);
         let canvas = canvas(&source(&services));
@@ -132,7 +136,7 @@ fn the_virtual_camera_draws_the_chat_and_the_test_alerts_of_the_views() {
         frame_rate: FrameRate::FPS_30,
     };
     for shown in Shown::BOTH {
-        let (services, widget) = showing(shown, SIZE, 24);
+        let (services, widget) = showing(shown, STAGE, TEXT);
         list_alert_widgets(&services);
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let make = camera::camera_canvas(AdapterPreference::Warp, source(&services), clock, None);
@@ -146,7 +150,7 @@ fn the_virtual_camera_draws_the_chat_and_the_test_alerts_of_the_views() {
 #[test]
 fn a_canvas_without_the_views_says_the_widgets_are_not_drawn() {
     for shown in Shown::BOTH {
-        let (services, _) = showing(shown, SIZE, 24);
+        let (services, _) = showing(shown, STAGE, TEXT);
         let canvas = canvas(&SceneSource {
             widgets: None,
             ..source(&services)

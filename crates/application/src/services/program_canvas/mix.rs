@@ -136,11 +136,12 @@ impl Other {
         }
     }
 
-    /// The outgoing scene of a fade or a wipe over `background`, its
-    /// sources found by `frame_of` and its masks by `mask_of`; `None` for
+    /// The outgoing scene of a fade or a wipe on a canvas `scale` times
+    /// the size it was laid out on, over `background`, its sources found by `frame_of` and its masks by `mask_of`; `None` for
     /// a stinger's other scene, which is not drawn.
     pub(super) fn outgoing(
         self,
+        scale: f64,
         background: [u8; 3],
         frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
         mask_of: &dyn Fn(&str) -> Option<usize>,
@@ -148,7 +149,14 @@ impl Other {
         if !self.mixed {
             return None;
         }
-        let laid = effects::effect_scene(&self.list, &self.effects, background, frame_of, mask_of);
+        let laid = effects::effect_scene(
+            &self.list,
+            &self.effects,
+            scale,
+            background,
+            frame_of,
+            mask_of,
+        );
         Some(Outgoing {
             scene: laid.scene,
             chains: laid.chains,

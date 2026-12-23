@@ -36,8 +36,9 @@ frame rate or audio, and the form no longer offered the last two
    (ADR-0180), and read back once per frame. The device is made at the
    first start that composes a scene, never by a probe or a status. With no
    scene on air, the program still captures the primary display.
-2. **Composed whole, encoded small.** A scene is laid out in the pixels of
-   its canvas, so it is composed at the canvas's own size and the finished
+2. **Composed whole, encoded small.** A scene is laid out on the stage
+   (amended 2026-12-23, see ADR-0291: before, in the pixels of its
+   canvas), and is composed at the canvas's own size; the finished
    frame is averaged down: to the canvas's own shape within the pixels of
    640×360 (360×640 for a 9:16 canvas), its sides even, one frame of every
    few so that at most 30 per second are encoded, in the canvas's own

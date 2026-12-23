@@ -526,7 +526,8 @@ pub struct SceneSource {
 /// source captured by `display`'s region port on `device` (ADR-0196),
 /// and the sources asked for through the reconnects of `scene` opened
 /// again (ADR-0197). Every canvas recorded, streamed or fed to the
-/// virtual camera passes here.
+/// virtual camera passes here, and shows its scenes as they are arranged
+/// on the stage, whatever its size.
 fn with_scene_inputs(
     canvas: ProgramCanvas,
     scene: &SceneSource,
@@ -540,7 +541,7 @@ fn with_scene_inputs(
         scene.reconnects.clone(),
         scene.widgets.clone(),
     )
-    .apply(canvas)
+    .apply(canvas.laid_out_as_on_the_stage())
 }
 
 /// The program canvas on the device of an encoder that reads textures: the
@@ -629,7 +630,7 @@ fn device_canvas(
 /// Video (ADR-0130), in the pixel format of the video path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SceneShape {
-    /// The canvas composed: the scene is laid out in its pixels.
+    /// The canvas composed, the layout of the stage drawn at its size.
     canvas: CanvasFormat,
     frame_rate: FrameRate,
     /// Width and height of the encoded picture: the canvas's, smaller on

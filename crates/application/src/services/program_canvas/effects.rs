@@ -24,7 +24,8 @@ pub(super) struct EffectScene {
     pub skipped: Vec<(SourceId, Skipped)>,
 }
 
-/// The layers of `list` at the canvas size over `background`, each with
+/// The layers of `list` drawn on a canvas `scale` times the size the list
+/// was made for, over `background`, each with
 /// the blend mode, opacity and filter chain of `effects`, one per render layer of
 /// `list` in order. `frame_of` finds a source's frame, and `mask_of` the
 /// index among the sources of a mask image by its path; a mask without
@@ -33,6 +34,7 @@ pub(super) struct EffectScene {
 pub(super) fn effect_scene(
     list: &RenderList,
     effects: &[LayerEffects],
+    scale: f64,
     background: [u8; 3],
     frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
     mask_of: &dyn Fn(&str) -> Option<usize>,
@@ -54,7 +56,7 @@ pub(super) fn effect_scene(
             undrawn_sources: Vec::new(),
             truncated: false,
         };
-        let (drawn, mut why) = preview_scene(&single, 1.0, background, frame_of);
+        let (drawn, mut why) = preview_scene(&single, scale, background, frame_of);
         skipped.append(&mut why);
         let effects = effects.get(index).unwrap_or(&plain);
         for mut port_layer in drawn.layers {
@@ -168,6 +170,7 @@ mod tests {
         let built = effect_scene(
             &list(vec![layer(1), layer(2), layer(3)]),
             &effects,
+            1.0,
             [0, 0, 0],
             &frame,
             &no_mask,
@@ -201,6 +204,7 @@ mod tests {
         let built = effect_scene(
             &list(vec![layer(1), layer(3)]),
             &effects,
+            1.0,
             [0, 0, 0],
             &frame,
             &no_mask,
@@ -223,6 +227,7 @@ mod tests {
         let built = effect_scene(
             &list(vec![layer(1), layer(3)]),
             &effects,
+            1.0,
             [1, 2, 3],
             &frame,
             &no_mask,
@@ -248,6 +253,7 @@ mod tests {
         let built = effect_scene(
             &list(vec![layer(1)]),
             &effects,
+            1.0,
             [0, 0, 0],
             &frame,
             &|path| (path == "mask.png").then_some(9),

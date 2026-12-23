@@ -141,7 +141,12 @@ Constraints:
   only shows the scene.
 - The Mobile Program view and the Mobile canvas of the stage are laid out on 1080 × 1920 whatever size
   Settings > Video gives the Mobile canvas, as the PC views are on
-  1920 × 1080.
+  1920 × 1080. **Amended 2026-12-23:** what is recorded, streamed, shown on
+  a projector or fed to the virtual camera draws that same layout at the
+  size of its canvas. Before, it was laid out in the canvas's own pixels, so
+  a 1280 × 720 canvas or camera kept the top left part of the stage only.
+  On a canvas of another shape than the stage's, the whole stage is drawn
+  from the top left corner; the stage does not show what is left beside it.
 
 ## Verification
 

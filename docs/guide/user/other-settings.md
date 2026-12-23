@@ -35,7 +35,10 @@ the system's credential store.
 only**, **PC and Mobile** or **Custom**, each with its **Width**,
 **Height** (128 to 8192 px, even) and **Frame rate** (1 to 240, such as
 30 or 59.94). In Custom you can **Add canvas**, turn canvases on and off
-and remove them; **Apply** saves, **Use defaults** goes back.
+and remove them; **Apply** saves, **Use defaults** goes back. Another size
+does not move your sources: what you arranged on the preview is drawn
+larger or smaller. A canvas that is not 16:9 or 9:16 has room left on the
+right or at the bottom, which the preview does not show.
 
 **Colour** is what a canvas is recorded and streamed in, always in SDR:
 **Rec. 709**, the one players and platforms expect, or **Rec. 601**, each in

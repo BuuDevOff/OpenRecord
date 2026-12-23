@@ -11,6 +11,7 @@ use openrecord_domain::studio::StudioCanvas;
 
 use super::program::Shot;
 use super::{PreviewConfig, ProgramPreviewService};
+use crate::services::scene_sources::stage::Layout;
 use crate::services::studio::{CollectionOnAir, StudioService};
 
 /// The scene a preview shows instead of the active one.
@@ -87,13 +88,14 @@ impl ProgramPreviewService {
         self
     }
 
-    /// The same preview, its scenes laid out on a canvas of `size` and
-    /// drawn at most that large. A running preview is stopped first.
+    /// The same preview, of a canvas of `size` and drawn at most that
+    /// large, its scenes laid out as that canvas records them. A running
+    /// preview is stopped first.
     #[must_use]
     pub fn with_canvas(mut self, size: Size) -> Self {
         let inner = self.inner_mut();
         inner.config = PreviewConfig {
-            canvas: size,
+            canvas: Layout::of_stage(size).size,
             max_size: size,
             ..inner.config
         };

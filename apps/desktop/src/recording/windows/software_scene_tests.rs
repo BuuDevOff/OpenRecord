@@ -121,17 +121,13 @@ pub(in crate::recording) fn program_with_sound(
     Arc::new(program)
 }
 
-#[test]
-fn a_scene_is_laid_out_on_its_canvas_and_encoded_small() {
+/// The picture rav1e reads of the white corner on the canvas at `at` of
+/// `set`, and the shape it was drawn in.
+fn corner_on(set: &CanvasSet, at: usize) -> (SceneShape, VideoFrame) {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let program = program(white_corner(), &clock, &CanvasSet::standard());
-    let mobile = CanvasSet::standard().canvases()[1].id();
-    let shape = SceneShape::of_canvas(VideoPath::SoftwareAv1, program.canvases.as_deref(), mobile);
-    assert_eq!((shape.canvas.width, shape.canvas.height), (1080, 1920));
-    assert_eq!(
-        (shape.encoded, shape.frame_rate),
-        ((360, 640), FrameRate::FPS_30)
-    );
+    let program = program(white_corner(), &clock, set);
+    let id = set.canvases()[at].id();
+    let shape = SceneShape::of_canvas(VideoPath::SoftwareAv1, program.canvases.as_deref(), id);
 
     let prepared = program.prepared.get().unwrap();
     let device = prepared.composer().expect("WARP ships with Windows");
@@ -161,24 +157,58 @@ fn a_scene_is_laid_out_on_its_canvas_and_encoded_small() {
         }
     };
     opened.session.stop().unwrap();
+    (shape, frame)
+}
+
+/// Whether `frame` is white over its first 180 × 320 pixels, and black
+/// over the rest.
+fn assert_corner(frame: &VideoFrame, size: (u32, u32)) {
     let VideoFrame::Cpu {
         width,
         height,
         stride,
         data,
         ..
-    } = &frame
+    } = frame
     else {
         panic!("rav1e reads frames on the CPU");
     };
-    assert_eq!((*width, *height), (360, 640));
+    assert_eq!((*width, *height), size);
     let luma = |x: u32, y: u32| data[(y * stride + x) as usize];
-    // The quarter the rectangle covers on its canvas, and the rest.
     for (x, y) in [(0, 0), (178, 0), (0, 318), (178, 318)] {
         assert!(luma(x, y) > 230, "white at {x},{y}: {}", luma(x, y));
     }
-    for (x, y) in [(181, 0), (0, 321), (181, 321), (359, 639)] {
+    for (x, y) in [(181, 0), (0, 321), (181, 321), (size.0 - 1, size.1 - 1)] {
         assert_eq!(luma(x, y), 16, "black at {x},{y}");
+    }
+}
+
+#[test]
+fn a_scene_is_laid_out_on_its_canvas_and_encoded_small() {
+    let (shape, frame) = corner_on(&CanvasSet::standard(), 1);
+    assert_eq!((shape.canvas.width, shape.canvas.height), (1080, 1920));
+    assert_eq!(
+        (shape.encoded, shape.frame_rate),
+        ((360, 640), FrameRate::FPS_30)
+    );
+    // The quarter the rectangle covers on its canvas.
+    assert_corner(&frame, (360, 640));
+}
+
+/// The stage shows the same picture whatever the size of the canvas: a
+/// smaller one records all of it, and not its top left part.
+#[test]
+fn a_canvas_of_another_size_records_the_whole_layout_of_the_stage() {
+    let mut set = CanvasSet::standard();
+    for (at, size) in [(0, Size::new(1280, 720)), (1, Size::new(720, 1280))] {
+        let id = set.canvases()[at].id();
+        set.set_size(id, size).unwrap();
+    }
+    for (at, canvas, encoded) in [(0, (1280, 720), (640, 360)), (1, (720, 1280), (360, 640))] {
+        let (shape, frame) = corner_on(&set, at);
+        assert_eq!((shape.canvas.width, shape.canvas.height), canvas);
+        // 540 × 960 pixels of the stage, as at its own size.
+        assert_corner(&frame, encoded);
     }
 }
 
