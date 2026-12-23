@@ -100,8 +100,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyUpdatesNever,
-        "Cette version ne cherche jamais de mises à jour\u{a0}; elle n’ouvre donc aucune \
-         connexion d’elle-même.",
+        "Cette version ne cherche jamais de mises à jour.",
     ),
     (
         Key::PrivacyUpdatesAtStartup,
@@ -126,10 +125,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          lancé\u{a0}; une clé de stream n’est envoyée qu’à son propre serveur.",
     ),
     (
+        Key::PrivacySources,
+        "Les sources navigateur, les flux réseau et les sons du réseau se connectent \
+         d’eux-mêmes à l’adresse qui leur a été donnée, y compris au démarrage \
+         d’Open Record\u{a0}: une image tant que quelque chose l’affiche, un son tant qu’il \
+         est dans le routage audio. Des scènes que vous importez peuvent en contenir.",
+    ),
+    (
         Key::PrivacyChat,
         "L’ouverture du chat établit une connexion aux serveurs de chat des chaînes que \
-         vous avez activées, sans votre compte\u{a0}; les images des emotes ne sont lues \
-         auprès de la plateforme qu’une fois que vous les activez.",
+         vous avez activées, avec le compte connecté à la chaîne s’il y en a un\u{a0}; les \
+         images des emotes et les avatars ne sont lus auprès de la plateforme qu’une fois \
+         que vous les activez.",
     ),
     (
         Key::PrivacyChatSignedIn,
@@ -152,9 +159,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyPlugins,
-        "Un plugin que vous activez s’exécute comme un programme, avec vos \
+        "Un plugin que vous activez et qui s’exécute comme un programme a vos \
          droits\u{a0}: il peut utiliser le réseau, et Open Record ne contrôle pas ce \
-         qu’il envoie.",
+         qu’il envoie. Un plugin qui s’exécute dans le bac à sable ne peut pas utiliser \
+         le réseau.",
     ),
     (
         Key::PrivacyDestinationsSaved,

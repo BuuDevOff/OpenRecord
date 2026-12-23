@@ -92,7 +92,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyUpdatesNever,
-        "This build never looks for updates, so it opens no connection on its own.",
+        "This build never looks for updates.",
     ),
     (
         Key::PrivacyUpdatesAtStartup,
