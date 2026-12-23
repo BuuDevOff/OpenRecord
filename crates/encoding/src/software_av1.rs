@@ -47,7 +47,9 @@ const UNCAPPED_QUANTIZER: usize = 255;
 /// spend its bitrate (a still or black scene) at a finer quantizer than
 /// the last, below the finest there is, until its 64-bit logarithm
 /// overflows: a debug build panics after 1 to 11 seconds, a release build
-/// goes on from a wrapped value. The floor holds the aim where it is. It
+/// goes on from a wrapped value, and was measured to write the seconds
+/// after the next scene change at a hundredth of their bitrate, their
+/// picture unreadable. The floor holds the aim where it is. It
 /// is also what the frames after a cut are first encoded at, before the
 /// rate control has seen them, so it is no finer than the eye needs
 /// (ADR-0349).

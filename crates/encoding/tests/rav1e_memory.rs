@@ -81,8 +81,7 @@ fn config(width: u32, height: u32) -> VideoEncoderConfig {
         height,
         frame_rate: FrameRate::FPS_30,
         color_space: ColorSpace::BT709_SDR,
-        // Not a bitrate: rav1e's rate control overflows, which a debug
-        // build reports, on pictures this easy.
+        // What a recording is encoded with unless another is chosen.
         rate_control: RateControlMode::ConstantQuality { quality: 30 },
         gop: GopConfig {
             keyframe_interval_frames: GOP,
