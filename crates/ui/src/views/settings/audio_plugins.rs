@@ -52,7 +52,7 @@ pub(super) fn words(
     };
     let mut said = fill(key, language, &[("name", &source.name)]);
     if source.late > 0 {
-        said.push(' ');
+        said.push_str(if said.ends_with('.') { " " } else { ". " });
         said.push_str(&fill(
             Key::AudioSourcePluginLate,
             language,

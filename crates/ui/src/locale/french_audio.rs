@@ -431,7 +431,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioSourcePluginLate,
-        "En retard {count} fois depuis le démarrage d’Open Record\u{a0}: du silence a été joué à la place.",
+        "Morceaux de son arrivés trop tard depuis le démarrage d’Open Record, remplacés par du silence\u{a0}: {count}.",
     ),
     (Key::AudioNetworkAdd, "Ajouter un son du réseau"),
     (Key::AudioNetworkClose, "Fermer le son du réseau"),

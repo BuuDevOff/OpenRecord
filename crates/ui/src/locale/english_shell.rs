@@ -265,7 +265,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesMeansOpening, "The device is being opened."),
     (Key::AudioDevicesMeansPresent, "The device is there and its sound comes in."),
     (Key::AudioDevicesMeansReconnecting, "The device is still there but its sound stopped; it is being opened again."),
-    (Key::AudioDevicesMeansGone, "The device is unplugged, disabled or removed; it is used again as soon as it comes back."),
+    (Key::AudioDevicesMeansGone, "What it plays is not there: a device unplugged or disabled, an application or a network sound that stopped, or a plugin that is off. It is heard again as soon as it comes back."),
     (Key::AudioDevicesInputState, "{name}: {state}"),
     (Key::AudioDevicesBufferDefault, "Buffer: {size}, the device's default."),
     (Key::AudioDevicesBuffer, "Buffer: {size}."),

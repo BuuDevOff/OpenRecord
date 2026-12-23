@@ -38,8 +38,17 @@ fn an_input_says_where_its_plugin_stands_in_both_languages() {
         // Removed: only its identifier is known.
         let removed = words(&kind, Some(&[]), language).expect("a plugin");
         assert!(removed.contains("org.example.tone"), "{removed}");
-        let late = words(&kind, Some(&source(PluginSoundState::Running, 7)), language);
-        assert!(late.expect("a plugin").contains(" 7 "));
+        // As right for one piece as for many.
+        for count in [1, 7] {
+            let late = words(
+                &kind,
+                Some(&source(PluginSoundState::Running, count)),
+                language,
+            );
+            let late = late.expect("a plugin");
+            assert!(late.contains("A Tone. "), "{late}");
+            assert!(late.ends_with(&format!(": {count}.")), "{late}");
+        }
         seen.push(words(&kind, None, language).expect("a plugin"));
     }
 }

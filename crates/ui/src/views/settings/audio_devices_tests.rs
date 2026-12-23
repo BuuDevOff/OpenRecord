@@ -165,7 +165,12 @@ fn an_input_says_its_state_its_buffer_and_its_path_to_the_monitor() {
             "Not monitored.",
         ]
     );
-    assert_eq!(state_words(report.inputs[2].state, EN).0, "Disconnected");
+    let (gone, meaning) = state_words(report.inputs[2].state, EN);
+    assert_eq!(gone, "Disconnected");
+    // It may be a plugin that is off (ADR-0342): nothing was unplugged.
+    for what in ["device", "application", "network", "plugin"] {
+        assert!(meaning.contains(what), "{meaning}");
+    }
     assert_eq!(
         state_words(InputDeviceState::Reconnecting, EN).0,
         "Reconnecting"
@@ -562,7 +567,11 @@ fn the_panel_is_said_in_french() {
             "50,0 ms jusqu’au retour\u{a0}: entrée 10,0 ms, traitement 30,0 ms, sortie 10,0 ms.",
         ]
     );
-    assert_eq!(state_words(InputDeviceState::Gone, fr).0, "Déconnecté");
+    let (gone, meaning) = state_words(InputDeviceState::Gone, fr);
+    assert_eq!(gone, "Déconnecté");
+    for what in ["périphérique", "application", "réseau", "extension"] {
+        assert!(meaning.contains(what), "{meaning}");
+    }
     assert_eq!(
         refusal_lines(&report, fr)[2],
         "Mic partage un mixage avec elle, le retour ne l’entend donc pas non plus par ce mixage."

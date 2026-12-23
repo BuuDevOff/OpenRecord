@@ -280,7 +280,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesMeansOpening, "Le périphérique est en cours d’ouverture."),
     (Key::AudioDevicesMeansPresent, "Le périphérique est là et son son arrive."),
     (Key::AudioDevicesMeansReconnecting, "Le périphérique est toujours là mais son son s’est arrêté\u{a0}; il est rouvert."),
-    (Key::AudioDevicesMeansGone, "Le périphérique est débranché, désactivé ou retiré\u{a0}; il est utilisé de nouveau dès son retour."),
+    (Key::AudioDevicesMeansGone, "Ce qu’elle joue n’est pas là\u{a0}: un périphérique débranché ou désactivé, une application ou un son du réseau arrêté, ou une extension désactivée. Elle est entendue de nouveau dès son retour."),
     (Key::AudioDevicesInputState, "{name}\u{a0}: {state}"),
     (Key::AudioDevicesBufferDefault, "Tampon\u{a0}: {size}, la valeur par défaut du périphérique."),
     (Key::AudioDevicesBuffer, "Tampon\u{a0}: {size}."),

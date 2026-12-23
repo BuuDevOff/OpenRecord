@@ -375,7 +375,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioSourcePluginLate,
-        "Late {count} times since Open Record started: silence was played instead.",
+        "Pieces of its sound that came too late since Open Record started, heard as silence: {count}.",
     ),
     (Key::AudioNetworkAdd, "Add a sound from the network"),
     (Key::AudioNetworkClose, "Close the network sound"),
