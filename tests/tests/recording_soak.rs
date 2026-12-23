@@ -13,7 +13,8 @@
 //! - The long run records [`MINUTES`] simulated minutes in parts of one
 //!   minute, saves the replay between two readings, and reads the live
 //!   heap (counted by the allocator), the private memory, the handles and
-//!   the threads of the process [`READINGS`] times. Once the replay's
+//!   the threads of the process [`READINGS`] times, each time once the
+//!   file and the replay have what was fed. Once the replay's
 //!   memory has wrapped, none may go above what the first minutes held by
 //!   more than a small slack. The ignored variant simulates
 //!   `OPENRECORD_SOAK_SIMULATED_MINUTES` (240 by default).
@@ -55,7 +56,10 @@ use openrecord_application::ports::encoding::{
     EncoderError, EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset,
     RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::{Container, MuxingPort, SyncWrite};
+use openrecord_application::ports::muxing::{
+    Checkpoint, Container, ContainerWriter, DataSync, MuxError, MuxSink, MuxSummary, MuxingPort,
+    SyncWrite, TrackConfig, TrackIndex,
+};
 use openrecord_application::ports::packet_store::{
     MediumError, PacketMedium, PacketMediumSource, StoreNeeds,
 };
@@ -164,9 +168,10 @@ const PACKET_QUEUE: usize = 64;
 /// The replay's memory: small enough for it to wrap within a few minutes.
 const REPLAY_BYTES: u64 = ReplaySettings::MIN_BYTES;
 
-/// Live heap allowed above the warm readings: the packets and blocks that
-/// happen to be in the queues when it is read.
-const HEAP_SLACK: u64 = 256 * 1024;
+/// Live heap allowed above the warm readings, which are taken with nothing
+/// on its way: five sound packets of 24 KB each, as how many play after the
+/// newest video packet depends on where their edges fall.
+const HEAP_SLACK: u64 = 128 * 1024;
 /// What the recording's own list keeps of each part it closed.
 const BYTES_PER_PART: u64 = 512;
 /// Private memory allowed above the warm readings: what the system's
@@ -449,11 +454,136 @@ impl VideoEncoder for LateEncoder {
     }
 }
 
+/// What went through the stages behind the video encoder.
+#[derive(Debug, Default)]
+struct Passed {
+    /// Samples per channel the sound encoders took, every track together,
+    /// counted once the packets they made are.
+    samples: AtomicI64,
+    /// Packets the sound encoders made.
+    sound: AtomicI64,
+    /// Packets written into containers.
+    written: AtomicI64,
+}
+
+/// One of the app's own sound encoders, counted.
+struct CountedEncoder {
+    inner: Box<dyn AudioEncoder + Send>,
+    passed: Arc<Passed>,
+    /// Samples taken since the last packets were counted.
+    taken: i64,
+}
+
+impl std::fmt::Debug for CountedEncoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CountedEncoder").finish_non_exhaustive()
+    }
+}
+
+impl CountedEncoder {
+    /// Count the packets among `made`, then the samples behind them.
+    fn count(&mut self, made: usize) {
+        let made = i64::try_from(made).unwrap();
+        self.passed.sound.fetch_add(made, Ordering::SeqCst);
+        let taken = std::mem::take(&mut self.taken);
+        self.passed.samples.fetch_add(taken, Ordering::SeqCst);
+    }
+}
+
+impl AudioEncoder for CountedEncoder {
+    fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
+        self.inner.feed(frame)?;
+        self.taken += i64::from(frame.samples_per_channel);
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        let before = out.len();
+        self.inner.drain(out)?;
+        self.count(out.len() - before);
+        Ok(())
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        let before = out.len();
+        self.inner.flush(out)?;
+        self.count(out.len() - before);
+        Ok(())
+    }
+
+    fn config(&self) -> &AudioEncoderConfig {
+        self.inner.config()
+    }
+
+    fn codec_config(&self) -> Option<Bytes> {
+        self.inner.codec_config()
+    }
+
+    fn delay_samples(&self) -> u32 {
+        self.inner.delay_samples()
+    }
+}
+
+/// The app's own containers, counting what is written.
+struct CountedMuxer {
+    inner: Muxer,
+    passed: Arc<Passed>,
+}
+
+impl MuxingPort for CountedMuxer {
+    fn supported_containers(&self) -> Vec<Container> {
+        self.inner.supported_containers()
+    }
+
+    fn open(
+        &self,
+        container: Container,
+        tracks: Vec<TrackConfig>,
+        sink: MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        Ok(Box::new(CountedWriter {
+            inner: self.inner.open(container, tracks, sink)?,
+            passed: Arc::clone(&self.passed),
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct CountedWriter {
+    inner: Box<dyn ContainerWriter>,
+    passed: Arc<Passed>,
+}
+
+impl ContainerWriter for CountedWriter {
+    fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
+        self.inner.write_packet(track, packet)?;
+        self.passed.written.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        self.inner.finish()
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        self.inner.checkpoint()
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        self.inner.sync()
+    }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        self.inner.sync_handle()
+    }
+}
+
 /// [`LateEncoder`]s for the video, the app's own encoders for the sound.
 struct Encoding {
     audio: AudioCodecRegistry,
     packets: Arc<Packets>,
     fed: Arc<AtomicI64>,
+    passed: Arc<Passed>,
 }
 
 #[async_trait]
@@ -482,7 +612,11 @@ impl EncodingPort for Encoding {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-        self.audio.open_audio_encoder(backend, config).await
+        Ok(Box::new(CountedEncoder {
+            inner: self.audio.open_audio_encoder(backend, config).await?,
+            passed: Arc::clone(&self.passed),
+            taken: 0,
+        }))
     }
 }
 
@@ -696,6 +830,7 @@ struct Rig {
     fed: Arc<AtomicI64>,
     pictures: Arc<Pictures>,
     packets: Arc<Packets>,
+    passed: Arc<Passed>,
     outputs: ProgramOutputs,
 }
 
@@ -707,12 +842,14 @@ impl Rig {
         let fed = Arc::new(AtomicI64::new(0));
         let pictures = Arc::new(Pictures::default());
         let packets = Arc::new(Packets::default());
+        let passed = Arc::new(Passed::default());
         let launcher = Launcher {
             capture: Arc::clone(&capture),
             encoding: Arc::new(Encoding {
                 audio: AudioCodecRegistry::new(),
                 packets: Arc::clone(&packets),
                 fed: Arc::clone(&fed),
+                passed: Arc::clone(&passed),
             }),
             engine: with_sound.then(|| Arc::clone(&engine)),
             clock: Arc::clone(&clock),
@@ -720,7 +857,10 @@ impl Rig {
         };
         let outputs = ProgramOutputs::new(
             Arc::new(launcher),
-            Arc::new(Muxer::default()) as Arc<dyn MuxingPort>,
+            Arc::new(CountedMuxer {
+                inner: Muxer::default(),
+                passed: Arc::clone(&passed),
+            }) as Arc<dyn MuxingPort>,
         );
         Self {
             capture,
@@ -729,21 +869,71 @@ impl Rig {
             fed,
             pictures,
             packets,
+            passed,
             outputs,
         }
     }
 
     /// Record one simulated second, and wait until the encoders have
-    /// taken it: the canvas keeps the newest picture until the next one.
+    /// taken it.
     fn second(&self) {
         self.engine.feed(BLOCKS_PER_SECOND);
         for _ in 0..FPS {
             self.capture.feed();
         }
         self.clock.advance(Duration::from_secs(1));
+        self.taken();
+    }
+
+    /// [`Self::second`], and wait until nothing fed is on its way. The last
+    /// picture comes once all the rest is through: the pipeline keeps the
+    /// sound that comes after the pictures it plays with until the next one
+    /// (ADR-0340), up to a second of it here when the sound encoders are
+    /// late.
+    fn second_at_rest(&self, store: &StoreHook) {
+        self.engine.feed(BLOCKS_PER_SECOND);
+        for _ in 1..FPS {
+            self.capture.feed();
+        }
+        self.clock.advance(Duration::from_secs(1));
+        self.settle(store);
+        self.capture.feed();
+        self.settle(store);
+    }
+
+    /// Wait until the video encoder has taken the pictures sent and the
+    /// pipeline the sound.
+    fn taken(&self) {
         let sent = self.capture.next.load(Ordering::SeqCst);
-        wait_until("the encoders to take a second", || {
-            self.fed.load(Ordering::SeqCst) >= sent - 1 && self.engine.drained()
+        wait_until("the encoders to take what was fed", || {
+            self.fed.load(Ordering::SeqCst) >= sent && self.engine.drained()
+        });
+    }
+
+    /// Wait until nothing fed so far is on its way: the sound encoders took
+    /// the sound of every picture the video encoder took, and each packet
+    /// made is in the file and in the replay's store, or was refused by the
+    /// store. What a late writer leaves in the queues is bounded, but not
+    /// what the readings are for.
+    fn settle(&self, store: &StoreHook) {
+        self.taken();
+        let pictures = self.fed.load(Ordering::SeqCst);
+        let tracks = i64::try_from(self.engine.taps.lock().unwrap().len()).unwrap();
+        let samples = tracks * pictures * i64::from(RATE) / FPS;
+        wait_until("the sound to be encoded", || {
+            self.passed.samples.load(Ordering::SeqCst) >= samples
+        });
+        let made = pictures - i64::try_from(HELD_PICTURES).unwrap()
+            + self.passed.sound.load(Ordering::SeqCst);
+        wait_until("the file to have every packet", || {
+            self.passed.written.load(Ordering::SeqCst) >= made
+        });
+        let written = self.passed.written.load(Ordering::SeqCst);
+        assert_eq!(written, made, "each packet written once");
+        wait_until("the replay to have every packet", || {
+            let status = store.status();
+            let stored = status.store.map_or(0, |store| store.packets);
+            i64::try_from(stored + status.dropped).unwrap() >= made
         });
     }
 
@@ -964,7 +1154,7 @@ fn long_run(minutes: i64) {
     let replay = Arc::new(ReplayBuffer::new(
         ReplaySettings::new(5, REPLAY_BYTES).unwrap(),
     ));
-    rig.outputs.set_store_hook(Some(hook));
+    rig.outputs.set_store_hook(Some(Arc::clone(&hook)));
     rig.outputs.set_replay(Some(Arc::clone(&replay)));
     let next = {
         let folder = folder.0.clone();
@@ -1001,7 +1191,12 @@ fn long_run(minutes: i64) {
     let every = minutes * 60 / READINGS;
     let mut readings = Vec::new();
     for second in 1..=minutes * 60 {
-        rig.second();
+        if second % every == 0 {
+            rig.second_at_rest(&hook);
+            readings.push(read(&monitor));
+        } else {
+            rig.second();
+        }
         if second % every == every / 2 {
             let clip = folder.0.join("replay.mkv");
             let summary = rig
@@ -1012,10 +1207,10 @@ fn long_run(minutes: i64) {
                 .expect("no panic")
                 .expect("saved");
             assert!(summary.samples >= 150, "five seconds: {summary:?}");
+            // The clip's packets are not the recording's.
+            let clip_packets = i64::try_from(summary.samples).unwrap();
+            rig.passed.written.fetch_sub(clip_packets, Ordering::SeqCst);
             std::fs::remove_file(&clip).unwrap();
-        }
-        if second % every == 0 {
-            readings.push(read(&monitor));
         }
     }
     let ran = started.elapsed();
