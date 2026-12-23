@@ -3602,6 +3602,7 @@ keys! {
     WidgetTextColor = "production.widget.text_color",
     WidgetBackground = "production.widget.background",
     WidgetOpacityValue = "production.widget.opacity_value",
+    WidgetMarginValue = "production.widget.margin_value",
     WidgetColorWhite = "production.widget.color_white",
     WidgetColorBlack = "production.widget.color_black",
     WidgetColorViolet = "production.widget.color_violet",

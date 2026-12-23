@@ -1,6 +1,6 @@
 //! The editor of the chat widget (ADR-0232) and of the alert widget
 //! (ADR-0239) in their item's menu: font, colours, opacity, background,
-//! spacing, badges, animation, how long a message or an alert stays,
+//! spacing, inner margin, badges, animation, how long a message or an alert stays,
 //! filters (links, and platforms in [`platforms`]), and a size for a
 //! landscape or a portrait canvas; a chat widget may also have a place of
 //! its own on canvases taller than wide (ADR-0305). Like a text
@@ -87,6 +87,9 @@ const OPACITIES: [u8; 4] = [100, 85, 70, 50];
 
 /// Spaces between two messages, in pixels.
 const SPACINGS: [u32; 4] = [0, 4, 8, 16];
+
+/// Margins between a widget's edges and what it draws, in pixels.
+const MARGINS: [u32; 6] = [0, 8, 16, 24, 32, 48];
 
 /// How long a message stays: until pushed out, or seconds.
 const LIFETIMES: [Option<u32>; 5] = [None, Some(10), Some(30), Some(60), Some(300)];
@@ -187,6 +190,7 @@ pub(super) enum ChatWidgetEdit {
     Background(u32),
     Opacity(u8),
     Spacing(u32),
+    Margin(u32),
     Badges(bool),
     Animation(ChatAnimation),
     Lifetime(Option<u32>),
@@ -210,6 +214,7 @@ pub(super) enum AlertWidgetEdit {
     Accent(u32),
     Background(u32),
     Opacity(u8),
+    Margin(u32),
     Animation(AlertAnimation),
     ShownSecs(u32),
     GapSecs(u32),
@@ -321,6 +326,7 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
     let (background, next_background) = step_named(&BACKGROUNDS, widget.background_rgba);
     let (_, next_opacity) = step(&OPACITIES, widget.opacity_percent);
     let (_, next_spacing) = step(&SPACINGS, widget.spacing_px);
+    let (_, next_margin) = step(&MARGINS, widget.padding_px);
     let (animation, next_animation) = step_named(&CHAT_ANIMATIONS, widget.animation);
     let (portrait, next_portrait) = step_named(&PORTRAIT_PLACES, widget.portrait);
     let (_, next_lifetime) = step(&LIFETIMES, widget.lifetime_secs);
@@ -359,6 +365,11 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
             Key::ChatWidgetSpacingValue,
             &[("px", &widget.spacing_px.to_string())],
             command(ChatWidgetEdit::Spacing(next_spacing)),
+        ),
+        valued(
+            Key::WidgetMarginValue,
+            &[("px", &widget.padding_px.to_string())],
+            command(ChatWidgetEdit::Margin(next_margin)),
         ),
         setting(
             Key::ChatWidgetBadges,
@@ -414,6 +425,7 @@ pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<
     let (accent, next_accent) = step_named(&ACCENTS, widget.accent_rgba);
     let (background, next_background) = step_named(&BACKGROUNDS, widget.background_rgba);
     let (_, next_opacity) = step(&OPACITIES, widget.opacity_percent);
+    let (_, next_margin) = step(&MARGINS, widget.padding_px);
     let (animation, next_animation) = step_named(&ANIMATIONS, widget.animation);
     let (_, next_shown) = step(&SHOWN_SECS, widget.shown_secs);
     let (_, next_gap) = step(&GAP_SECS, widget.gap_secs);
@@ -446,6 +458,11 @@ pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<
             Key::WidgetOpacityValue,
             &[("percent", &widget.opacity_percent.to_string())],
             command(AlertWidgetEdit::Opacity(next_opacity)),
+        ),
+        valued(
+            Key::WidgetMarginValue,
+            &[("px", &widget.padding_px.to_string())],
+            command(AlertWidgetEdit::Margin(next_margin)),
         ),
         setting(
             Key::AlertWidgetAnimation,
@@ -525,6 +542,7 @@ pub(super) fn edited_chat_widget(kind: &SourceKind, edit: ChatWidgetEdit) -> Opt
         ChatWidgetEdit::Background(rgba) => edited.background_rgba = rgba,
         ChatWidgetEdit::Opacity(percent) => edited.opacity_percent = percent,
         ChatWidgetEdit::Spacing(px) => edited.spacing_px = px,
+        ChatWidgetEdit::Margin(px) => edited.padding_px = px,
         ChatWidgetEdit::Badges(on) => edited.badges = on,
         ChatWidgetEdit::Animation(animation) => edited.animation = animation,
         ChatWidgetEdit::Lifetime(secs) => edited.lifetime_secs = secs,
@@ -553,6 +571,7 @@ pub(super) fn edited_alert_widget(kind: &SourceKind, edit: AlertWidgetEdit) -> O
         AlertWidgetEdit::Accent(rgba) => edited.accent_rgba = rgba,
         AlertWidgetEdit::Background(rgba) => edited.background_rgba = rgba,
         AlertWidgetEdit::Opacity(percent) => edited.opacity_percent = percent,
+        AlertWidgetEdit::Margin(px) => edited.padding_px = px,
         AlertWidgetEdit::Animation(animation) => edited.animation = animation,
         AlertWidgetEdit::ShownSecs(secs) => edited.shown_secs = secs,
         AlertWidgetEdit::GapSecs(secs) => edited.gap_secs = secs,
@@ -740,6 +759,7 @@ mod tests {
                 "Background [Dim]",
                 "Opacity: 100 %",
                 "Spacing: 8 px",
+                "Inner margin: 16 px",
                 "Platform badges [Shown]",
                 "Animation [None]",
                 "Messages stay until newer ones push them out",
@@ -765,7 +785,7 @@ mod tests {
         let lines = alert_widget_lines(source, &alert());
         let shown = labels(&lines);
         assert_eq!(
-            shown[..16],
+            shown[..17],
             [
                 "Font [Sans-serif]",
                 "(Text size: 40 px)",
@@ -775,6 +795,7 @@ mod tests {
                 "Accent color [Violet]",
                 "Background [Dark]",
                 "Opacity: 100 %",
+                "Inner margin: 24 px",
                 "Animation [Fade]",
                 "Each alert stays: 5 s",
                 "Gap between alerts: 1 s",
@@ -785,11 +806,11 @@ mod tests {
                 "Subscriptions [Shown]",
             ]
         );
-        assert_eq!(shown[22], "Size for a portrait canvas");
-        assert_eq!(shown[23], "# Test alerts");
+        assert_eq!(shown[23], "Size for a portrait canvas");
+        assert_eq!(shown[24], "# Test alerts");
         // A test alert goes on air: the menu says so before one is sent.
         assert_eq!(
-            shown[24],
+            shown[25],
             "(On this widget only. A recording or a stream shows it.)"
         );
         assert!(shown.contains(&"Test: Raids".to_owned()));
@@ -882,6 +903,17 @@ mod tests {
                 ..alert()
             };
             assert_eq!(widget.problem(), None);
+        }
+        for margin in MARGINS {
+            let chat = ChatWidget {
+                padding_px: margin,
+                ..chat()
+            };
+            let alert = AlertWidget {
+                padding_px: margin,
+                ..alert()
+            };
+            assert_eq!((chat.problem(), alert.problem()), (None, None), "{margin}");
         }
         for lifetime in LIFETIMES {
             for count in MESSAGE_COUNTS {

@@ -27,6 +27,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WidgetTextColor, "Couleur du texte"),
     (Key::WidgetBackground, "Fond"),
     (Key::WidgetOpacityValue, "Opacité\u{a0}: {percent}\u{a0}%"),
+    (
+        Key::WidgetMarginValue,
+        "Marge intérieure\u{a0}: {px}\u{a0}px",
+    ),
     (Key::WidgetColorWhite, "Blanc"),
     (Key::WidgetColorBlack, "Noir"),
     (Key::WidgetColorViolet, "Violet"),

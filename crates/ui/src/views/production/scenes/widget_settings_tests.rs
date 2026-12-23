@@ -141,9 +141,10 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
         matches!(command, Command::ChatWidget(..))
     });
     // Font, larger, smaller, colour, names, background, opacity, spacing,
-    // badges, animation, lifetime, count, links, all platforms, five
-    // platforms, the two sizes and the place on a mobile canvas.
-    assert_eq!(edits.len(), 22);
+    // inner margin, badges, animation, lifetime, count, links, all
+    // platforms, five platforms, the two sizes and the place on a mobile
+    // canvas.
+    assert_eq!(edits.len(), 23);
     let mut steps = 0;
     for command in edits {
         let depth_before = rig.service.undo_depth();
@@ -158,8 +159,8 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
     }
     // "All platforms" changes nothing while every platform is shown;
     // the five platforms are then chosen one by one.
-    assert_eq!(steps, 20);
-    assert_eq!(rig.service.undo_depth(), depth + 20);
+    assert_eq!(steps, 21);
+    assert_eq!(rig.service.undo_depth(), depth + 21);
     let after = chat(&rig.service, rig.chat);
     assert_ne!(after.font, before.font);
     assert_ne!(after.text_rgba, before.text_rgba);
@@ -167,6 +168,7 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
     assert_ne!(after.background_rgba, before.background_rgba);
     assert_ne!(after.opacity_percent, before.opacity_percent);
     assert_ne!(after.spacing_px, before.spacing_px);
+    assert_ne!(after.padding_px, before.padding_px);
     assert_ne!(after.badges, before.badges);
     assert_ne!(after.animation, before.animation);
     assert_ne!(after.lifetime_secs, before.lifetime_secs);
@@ -201,6 +203,7 @@ fn each_alert_widget_entry_changes_one_setting_as_one_undo_step() {
     let after = alert(&rig.service, rig.alert);
     assert_ne!(after.animation, before.animation);
     assert_ne!(after.accent_rgba, before.accent_rgba);
+    assert_ne!(after.padding_px, before.padding_px);
     assert_ne!(after.shown_secs, before.shown_secs);
     assert_ne!(after.gap_secs, before.gap_secs);
     assert_ne!(after.max_per_minute, before.max_per_minute);
