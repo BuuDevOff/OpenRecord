@@ -53,6 +53,36 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-23 — Sound after the computer slept, a shortcut held down
+
+Two defects found by reading the code, each reproduced by a test before
+the fix.
+
+- 🟡 **Sound after a sleep.** Every audio encoder refused a sound block
+  over 10 s after the one before it and ended; the recording went on
+  without sound and without a word. `PcmTimeline` now jumps over a longer
+  gap at the edge of a packet, with a few packets of silence around it,
+  and the packets after it carry their own time, as the picture's already
+  did. The stem export writes the time slept as silence, for MP4, MOV and
+  Matroska.
+  - Evidence (Windows): `long_gap.rs` feeds PCM, FLAC, Opus and Media
+    Foundation AAC eight hours apart (all four ended there before);
+    `slept.rs` records through the app's launcher while its clock jumps an
+    hour: every track ends within 0.1 s of the picture and holds its tone
+    at full level afterwards; `stems.rs` exports two gaps from four
+    containers.
+  - Not run: a real sleep, where devices, the capture and the graphics
+    card go away too; a stream across one. A gap over a day still ends the
+    sound, and a sound track that ends early is still not reported.
+- ✅ **A shortcut held down.** GPUI runs a binding for every repeat of a
+  key: held for 40 repeats, Record started 21 recordings. `HeldShortcut`
+  lets one press through until a key is released (or none came for 1.2 s,
+  as macOS sends no release with Command). The keys of Instant Delay and
+  of the scenes still repeat.
+- **Instant Delay, 8 hours in real time** (`delay_long_session`): 28 800 s
+  with no fault, no violation, nothing played early and no overrun of the
+  store. The 24-hour session was cut short and proves nothing.
+
 ### 2026-12-23 — The rounds up to `bcc56c22`
 
 What followed the rounds up to `4fd3d107`, on `v1/waves` (the same line as

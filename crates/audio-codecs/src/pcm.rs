@@ -7,14 +7,26 @@
 //! [`PcmSample`]: [`I24`] and `f32` too), fills a gap before a frame
 //! with silence and drops the part of a frame that overlaps what was
 //! already taken, counting each.
+//!
+//! A gap longer than [`MAX_GAP_SECONDS`] is not a few lost blocks: the
+//! computer slept. Hours of silence would fill the memory and hold the
+//! sound back while they are encoded, so the stream jumps instead: a few
+//! packets of silence bring the encoder to the edge of a packet and lead
+//! into the sound that follows, and [`PcmTimeline::packet_time`] gives the
+//! packets after the jump their own time. The video leaves the same time
+//! out, and the containers keep the time of each packet.
 
 use std::fmt;
 
 use openrecord_media_core::{AudioFrame, SampleFormat};
 
-/// Longest gap filled with silence, in seconds. A longer jump means the
-/// clock or the source is broken, not that a few blocks were lost.
+/// Longest gap filled with silence, in seconds; the stream jumps over a
+/// longer one.
 const MAX_GAP_SECONDS: i64 = 10;
+/// Longest gap jumped over, in seconds: a day, which the 32-bit sample
+/// durations of an MP4 file still hold at 48 kHz. A longer one means the
+/// clock or the source is broken.
+const MAX_JUMP_SECONDS: i64 = 24 * 3_600;
 
 /// A frame [`PcmTimeline`] cannot take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +45,15 @@ impl std::error::Error for PcmError {}
 pub struct PcmTimeline {
     sample_rate: u32,
     channels: u8,
+    /// Samples per channel of one packet, and the encoder's delay: packet
+    /// `k` holds the samples from `k * packet - delay` on.
+    packet: i64,
+    delay: i64,
     start: Option<i64>,
     next: i64,
+    /// Every jump: the first packet after it, and all the time left out
+    /// so far. At least [`MAX_GAP_SECONDS`] apart, so few.
+    jumps: Vec<(i64, i64)>,
     clipped: u64,
     silence: u64,
     dropped: u64,
@@ -123,12 +142,77 @@ impl PcmTimeline {
         Self {
             sample_rate,
             channels,
+            packet: 1,
+            delay: 0,
             start: None,
             next: 0,
+            jumps: Vec::new(),
             clipped: 0,
             silence: 0,
             dropped: 0,
         }
+    }
+
+    /// The same timeline for an encoder whose packets hold `samples`
+    /// samples per channel, the first `delay` of them its own delay. To be
+    /// set before the first frame.
+    #[must_use]
+    pub fn with_packets(mut self, samples: u32, delay: u32) -> Self {
+        self.packet = i64::from(samples.max(1));
+        self.delay = i64::from(delay);
+        self
+    }
+
+    /// Time of the first sample packet `index` decodes to, in
+    /// `1/sample_rate` ticks.
+    #[must_use]
+    pub fn packet_time(&self, index: i64) -> i64 {
+        let left_out = self
+            .jumps
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= index)
+            .map_or(0, |(_, left_out)| *left_out);
+        self.start.unwrap_or(0) - self.delay + index * self.packet + left_out
+    }
+
+    /// Samples per channel given to the encoder so far, silence included.
+    #[must_use]
+    pub fn taken(&self) -> i64 {
+        self.start
+            .map_or(0, |start| self.next - start - self.left_out())
+    }
+
+    /// The time jumped over so far, in samples.
+    fn left_out(&self) -> i64 {
+        self.jumps.last().map_or(0, |(_, left_out)| *left_out)
+    }
+
+    /// The silence that stands for a gap of `gap` samples before the next
+    /// one: all of it, or what a jump over it needs.
+    fn silence_for(&mut self, gap: i64) -> Result<i64, PcmError> {
+        let rate = i64::from(self.sample_rate);
+        if gap > MAX_JUMP_SECONDS * rate {
+            return Err(PcmError(format!(
+                "frame starts {gap} samples after the previous one ended"
+            )));
+        }
+        // To the edge of a packet and one packet more, so that the sound
+        // before the gap is whole; then one packet of silence before the
+        // sound that follows, which a decoder that starts there fades in.
+        let taken = self.taken() + self.delay;
+        let before = (self.packet - taken % self.packet) % self.packet + self.packet;
+        let silence = before + self.packet;
+        if gap <= MAX_GAP_SECONDS * rate || gap <= silence {
+            return Ok(gap);
+        }
+        let first = (taken + before) / self.packet;
+        self.jumps.push((first, self.left_out() + gap - silence));
+        tracing::warn!(
+            seconds = gap / rate.max(1),
+            "the sound stopped for a while (the computer slept?) and goes on"
+        );
+        Ok(silence)
     }
 
     /// Time of the first sample taken, in `1/sample_rate` ticks.
@@ -215,13 +299,8 @@ impl PcmTimeline {
         let mut skip = 0_usize;
         let mut appended = 0_u64;
         if at > self.next {
-            let gap = at - self.next;
-            if gap > MAX_GAP_SECONDS * i64::from(self.sample_rate) {
-                return Err(PcmError(format!(
-                    "frame starts {gap} samples after the previous one ended"
-                )));
-            }
-            let gap_len = usize::try_from(gap).unwrap_or(0);
+            let silence = self.silence_for(at.saturating_sub(self.next))?;
+            let gap_len = usize::try_from(silence).unwrap_or(0);
             out.resize(out.len() + gap_len * channels, S::default());
             let gap = gap_len as u64;
             self.silence += gap;
@@ -341,6 +420,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_gap_is_jumped_over_at_the_edge_of_a_packet() {
+        // Packets of 1000 samples, 100 of them the encoder's delay.
+        let mut timeline = PcmTimeline::new(48_000, 1).with_packets(1_000, 100);
+        let mut out = Vec::new();
+        let mut push = |timeline: &mut PcmTimeline, at: i64| {
+            timeline
+                .push(&frame(at, &[0.5; 480], ChannelLayout::Mono), &mut out)
+                .unwrap()
+        };
+        assert_eq!(push(&mut timeline, 5_000), 480);
+        assert_eq!(timeline.packet_time(0), 4_900);
+        let hour = 48_000 * 3_600;
+        // 580 of packet 0 taken: 420 to its edge, packet 1 silent, and
+        // packet 2 silent in front of the sound.
+        assert_eq!(push(&mut timeline, 5_480 + hour), 2_420 + 480);
+        assert_eq!(timeline.silence_inserted(), 2_420);
+        assert_eq!(timeline.packet_time(1), 5_900);
+        assert_eq!(timeline.packet_time(3), 5_480 + hour);
+        assert_eq!(timeline.packet_time(2), 4_480 + hour);
+        assert_eq!(timeline.taken(), 480 + 2_420 + 480);
+        assert_eq!(timeline.next(), Some(5_480 + hour + 480));
+        // A second one adds up.
+        push(&mut timeline, 5_960 + 3 * hour);
+        assert_eq!(timeline.packet_time(2), 4_480 + hour);
+        let after = timeline.taken() - 480 + 100;
+        assert_eq!(after % 1_000, 0);
+        assert_eq!(timeline.packet_time(after / 1_000), 5_960 + 3 * hour);
+    }
+
+    #[test]
     fn integer_and_planar_frames_are_read() {
         let mut timeline = PcmTimeline::new(48_000, 2);
         let mut out = Vec::new();
@@ -412,7 +521,7 @@ mod tests {
             .unwrap();
         assert!(timeline
             .push(
-                &frame(48_000 * 11, &[0.0, 0.0], ChannelLayout::Stereo),
+                &frame(48_000 * 86_402, &[0.0, 0.0], ChannelLayout::Stereo),
                 &mut out
             )
             .is_err());

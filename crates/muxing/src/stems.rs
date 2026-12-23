@@ -14,8 +14,9 @@
 //! - it ends with the track: a decoder that gives fewer samples than the
 //!   container declares is followed by silence, and samples past the
 //!   declared end are left out;
-//! - time a fragmented MP4 leaves out between two fragments (a repaired
-//!   copy past damage, ADR-0073) is silence, so what follows stays in time.
+//! - time a track leaves out between two packets (a repaired copy past
+//!   damage, ADR-0073, or a computer that slept while it recorded) is
+//!   silence, so what follows stays in time.
 //!
 //! The recording is only read. On an error or a cancellation the files
 //! written so far and the folder are removed. Nothing here logs a path or

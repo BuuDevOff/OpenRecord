@@ -118,6 +118,31 @@ struct Trak {
     ticks: u64,
     /// Each gap: the packet after it and the ticks it lies between.
     gaps: Vec<(usize, u64, u64)>,
+    /// Ticks the packet before lasts.
+    packet_ticks: Option<u32>,
+}
+
+impl Trak {
+    /// Count `packets` more packets from `first` on, each said to last
+    /// `duration` ticks. One that lasts over a second longer than the one
+    /// before it is followed by time the track leaves out: its duration
+    /// reaches to the next packet.
+    fn last(&mut self, first: usize, packets: u32, duration: u32) {
+        if let Some(own) = self.packet_ticks {
+            if self.timescale > 0 && duration.saturating_sub(own) > self.timescale {
+                for index in 0..packets as usize {
+                    let from = self.ticks.saturating_add(u64::from(own));
+                    self.ticks = self.ticks.saturating_add(u64::from(duration));
+                    self.gaps.push((first + index + 1, from, self.ticks));
+                }
+                return;
+            }
+        }
+        self.packet_ticks = Some(duration);
+        self.ticks = self
+            .ticks
+            .saturating_add(u64::from(packets) * u64::from(duration));
+    }
 }
 
 /// A descriptor header in an `esds` (ISO/IEC 14496-1 §8.3.3): its tag,
@@ -306,13 +331,18 @@ fn sample_tables(stbl: &[u8], track: &mut Trak, bytes_left: &mut u64) -> Result<
         }
     };
     let stts = need(stbl, *b"stts")?;
-    let mut ticks = 0_u64;
     let mut covered = 0_u64;
     for run in 0..u32_at(stts, 4)? as usize {
         let samples = u32_at(stts, 8 + run * 8)?;
         let delta = u32_at(stts, 12 + run * 8)?;
+        let first = usize::try_from(covered).map_err(|_| malformed())?;
         covered += u64::from(samples);
-        ticks = ticks.saturating_add(u64::from(samples) * u64::from(delta));
+        // Before the packets are listed: a table of made-up counts must
+        // not list as many gaps.
+        if covered > count as u64 {
+            return Err(malformed());
+        }
+        track.last(first, samples, delta);
     }
     if covered != count as u64 {
         return Err(malformed());
@@ -360,7 +390,6 @@ fn sample_tables(stbl: &[u8], track: &mut Trak, bytes_left: &mut u64) -> Result<
         return Err(malformed());
     }
     track.first_dts = Some(0);
-    track.ticks = ticks;
     Ok(())
 }
 
@@ -457,7 +486,8 @@ fn track_fragment(
                 size,
             });
             data_at = data_at.checked_add(u64::from(size)).ok_or_else(malformed)?;
-            track.ticks = track.ticks.saturating_add(u64::from(duration));
+            let index = track.track.packets.len() - 1;
+            track.last(index, 1, duration);
         }
     }
     Ok(())
@@ -512,6 +542,7 @@ fn movie(moov: &[u8], bytes_left: &mut u64) -> Result<(u32, Vec<Trak>), StemErro
             },
             ticks: 0,
             gaps: Vec::new(),
+            packet_ticks: None,
         };
         sample_tables(stbl, &mut track, bytes_left)?;
         tracks.push(track);

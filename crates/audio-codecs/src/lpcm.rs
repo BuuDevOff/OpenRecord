@@ -181,7 +181,8 @@ impl PcmEncoder {
         Ok(Self {
             config,
             format,
-            timeline: PcmTimeline::new(config.sample_rate, config.channels),
+            timeline: PcmTimeline::new(config.sample_rate, config.channels)
+                .with_packets(PCM_PACKET_SAMPLES, 0),
             buffer: BytesMut::new(),
             s16: Vec::new(),
             s24: Vec::new(),
@@ -211,9 +212,8 @@ impl PcmEncoder {
     }
 
     fn cut(&mut self, len: usize) {
-        let start = self.timeline.start().unwrap_or(0);
         let at = Timestamp::new(
-            start + self.packets * i64::from(PCM_PACKET_SAMPLES),
+            self.timeline.packet_time(self.packets),
             self.config.sample_rate,
         );
         self.packets += 1;

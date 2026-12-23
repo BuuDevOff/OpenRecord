@@ -434,6 +434,8 @@ impl MfAacEncoder {
         let delay = measured_delay(&config)?;
         let mut encoder = Self::open_raw(config)?;
         encoder.delay = delay;
+        encoder.timeline = PcmTimeline::new(config.sample_rate, config.channels)
+            .with_packets(AAC_FRAME_SAMPLES, delay);
         Ok(encoder)
     }
 
@@ -477,7 +479,8 @@ impl MfAacEncoder {
                 config,
                 asc: Bytes::copy_from_slice(config_record),
                 delay: 0,
-                timeline: PcmTimeline::new(config.sample_rate, config.channels),
+                timeline: PcmTimeline::new(config.sample_rate, config.channels)
+                    .with_packets(AAC_FRAME_SAMPLES, 0),
                 scratch: Vec::new(),
                 packets: 0,
                 pending: Vec::new(),
@@ -503,9 +506,8 @@ impl MfAacEncoder {
             if data.is_empty() {
                 continue;
             }
-            let start = self.timeline.start().unwrap_or(0);
             let at = Timestamp::new(
-                start - i64::from(self.delay) + self.packets * i64::from(AAC_FRAME_SAMPLES),
+                self.timeline.packet_time(self.packets),
                 self.config.sample_rate,
             );
             self.packets += 1;
@@ -537,7 +539,8 @@ impl AudioEncoder for MfAacEncoder {
             return Ok(());
         }
         let count = i64::try_from(count).unwrap_or(i64::MAX);
-        let start = self.timeline.next().unwrap_or(0) - count;
+        // Its place in what the encoder took: without the time jumped over.
+        let start = self.timeline.start().unwrap_or(0) + self.timeline.taken() - count;
         let rate = self.config.sample_rate;
         // Every input sample needs a time and a non-zero duration.
         let bytes: Vec<u8> = self.scratch.iter().flat_map(|s| s.to_le_bytes()).collect();

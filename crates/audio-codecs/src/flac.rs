@@ -235,7 +235,8 @@ impl FlacEncoder {
             config,
             depth,
             block: block_samples as usize,
-            timeline: PcmTimeline::new(config.sample_rate, config.channels),
+            timeline: PcmTimeline::new(config.sample_rate, config.channels)
+                .with_packets(block_samples, 0),
             s16: Vec::new(),
             s24: Vec::new(),
             samples: Vec::new(),
@@ -298,10 +299,8 @@ impl FlacEncoder {
             self.frames,
             &mut self.work,
         );
-        let start = self.timeline.start().unwrap_or(0);
-        let block = i64::try_from(self.block).unwrap_or(i64::MAX);
         let index = i64::try_from(self.frames).unwrap_or(i64::MAX);
-        let at = Timestamp::new(start + index * block, self.config.sample_rate);
+        let at = Timestamp::new(self.timeline.packet_time(index), self.config.sample_rate);
         let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
         self.min_frame = if self.frames == 0 {
             size

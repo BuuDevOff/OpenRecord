@@ -230,7 +230,8 @@ impl OpusEncoder {
                 6 => &ORDER_5_1,
                 _ => &ORDER_7_1,
             },
-            timeline: PcmTimeline::new(config.sample_rate, config.channels),
+            timeline: PcmTimeline::new(config.sample_rate, config.channels)
+                .with_packets(OPUS_FRAME_SAMPLES, u32::from(pre_skip)),
             session,
             record: opus_head(config.channels, pre_skip, surround.as_ref()),
             config,
@@ -246,8 +247,7 @@ impl OpusEncoder {
 
     /// Time of the first sample a decoder outputs for packet `index`.
     fn packet_time(&self, index: i64) -> i64 {
-        self.timeline.start().unwrap_or(0) - i64::from(self.pre_skip)
-            + index * i64::from(OPUS_FRAME_SAMPLES)
+        self.timeline.packet_time(index)
     }
 
     /// Input values of one packet, every channel counted.
@@ -298,11 +298,11 @@ impl OpusEncoder {
     /// Encode what is left and the encoder delay after it, filled up with
     /// silence to whole packets, the end mark before the last one.
     fn encode_rest(&mut self) -> Result<(), EncoderError> {
-        let (Some(start), Some(end)) = (self.timeline.start(), self.timeline.next()) else {
+        let Some(end) = self.timeline.next() else {
             return Ok(());
         };
         let frame = i64::from(OPUS_FRAME_SAMPLES);
-        let total = end - start + i64::from(self.pre_skip);
+        let total = self.timeline.taken() + i64::from(self.pre_skip);
         let packets = (total + frame - 1) / frame;
         let block = self.block_len();
         let left = usize::try_from(packets - self.packets).unwrap_or(0) * block;

@@ -868,6 +868,64 @@ fn time_a_repaired_copy_left_out_is_silence_and_the_rest_stays_in_time() {
     assert!(silent[0] > 0 && *silent.last().unwrap() < 599, "{silent:?}");
 }
 
+/// The computer slept while it recorded: the packets jump forward, and a
+/// container says so in the time of a block or in how long a packet lasts.
+#[test]
+fn time_left_out_while_the_computer_slept_is_silence() {
+    let dir = Scratch::new("slept");
+    let mut sound = fake_aac(1, "Mic");
+    // 100 packets, twice 15 s apart in their middle. A whole number of
+    // milliseconds, which Matroska keeps.
+    let slept = 15 * i64::from(RATE);
+    for (k, packet) in sound.packets.iter_mut().enumerate() {
+        packet.data = Bytes::from(vec![u8::try_from(k + 1).unwrap(); 8]);
+        let naps = i64::from(k >= 40) + i64::from(k >= 70);
+        packet.pts = Timestamp::new(packet.pts.ticks + naps * slept, RATE);
+        packet.dts = packet.pts;
+    }
+    for container in [
+        Container::FMp4,
+        Container::Mp4,
+        Container::Mov,
+        Container::Mkv,
+    ] {
+        let label = format!("{container:?}");
+        let source = write(container, &dir.0, &label, true, &[sound.clone()]);
+        let exporter = FileStemExporter::new(Arc::new(Tagged));
+        let plan = exporter.plan(&source).expect("plan");
+        let (_keep, cancel) = cancellation_pair();
+        let done = exporter
+            .export(&plan, &mut |_| {}, &cancel)
+            .expect("export");
+        let samples: Vec<i16> = Wav::read(&done.files[0])
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|sample| i16::from_le_bytes(*sample))
+            .collect();
+        let whole = 100 * 1024 + 2 * usize::try_from(slept).unwrap();
+        assert!(
+            samples.len().abs_diff(whole) <= 48,
+            "{label}: {} of {whole} samples",
+            samples.len()
+        );
+        for k in 0..100_usize {
+            let naps = usize::from(k >= 40) + usize::from(k >= 70);
+            let middle = k * 1024 + 512 + naps * usize::try_from(slept).unwrap();
+            assert_eq!(
+                usize::try_from(samples[middle]).unwrap(),
+                k + 1,
+                "{label}: packet {k}"
+            );
+        }
+        for nap in [40 * 1024 + 48, 70 * 1024 + 48 + 15 * RATE as usize] {
+            let quiet = &samples[nap..nap + 15 * RATE as usize - 96];
+            assert!(quiet.iter().all(|&sample| sample == 0), "{label}");
+        }
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn aac_is_refused_by_name_off_windows() {

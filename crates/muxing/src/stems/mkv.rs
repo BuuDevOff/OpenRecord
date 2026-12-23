@@ -5,7 +5,8 @@
 //! A track starts on the segment's timeline at its first block's time
 //! less its `CodecDelay` (the encoder priming the writer adds to every
 //! block time, ADR-0070). Matroska stores times in milliseconds, so a
-//! track's start is known to the millisecond only.
+//! track's start is known to the millisecond only. A block over a second
+//! later than the ones before it reach follows time the track leaves out.
 //!
 //! A WebM file holds Opus or Vorbis, which no decoder here reads: its
 //! tracks are listed and refused by name.
@@ -14,7 +15,7 @@ use std::io::{Read, Seek};
 
 use openrecord_application::ports::remux::stems::{StemCodec, StemError, StemSample};
 
-use super::{rescale, AudioTrack, Packet, AAC_FRAME};
+use super::{rescale, AudioTrack, Gap, Packet, AAC_FRAME};
 use crate::matroska_scan::{scan_matroska_reader, MatroskaReadError, MatroskaTrack};
 
 /// Largest element read whole (the `Tracks`, a cluster's `Timestamp`).
@@ -93,15 +94,34 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                     })
                 })
                 .collect::<Result<_, StemError>>()?;
-            let media_frames = match &codec {
-                StemCodec::Aac { .. } => packets.len() as u64 * AAC_FRAME,
+            let rate = i128::from(sample_rate);
+            let length = |packet: &Packet| match &codec {
+                StemCodec::Aac { .. } => AAC_FRAME,
                 StemCodec::Pcm { sample, .. } => {
-                    let bytes: u64 = packets.iter().map(|packet| u64::from(packet.size)).sum();
-                    bytes / (u64::from(sample.bytes()) * u64::from(channels.max(1)))
+                    u64::from(packet.size)
+                        / (u64::from(sample.bytes()) * u64::from(channels.max(1)))
                 }
                 _ => 0,
             };
-            let rate = i128::from(sample_rate);
+            let mut gaps = Vec::new();
+            let mut media_frames = 0_u64;
+            let first = blocks.first().map_or(0, |block| block.time);
+            for (index, (block, packet)) in blocks.iter().zip(&packets).enumerate() {
+                let since = i128::from(block.time) - i128::from(first);
+                let at = rescale(since.saturating_mul(scale), 1_000_000_000, rate);
+                let at = u64::try_from(at).unwrap_or(0);
+                // Not for a codec whose packets have no known length here:
+                // it is not exported.
+                if length(packet) > 0 && at.saturating_sub(media_frames) > u64::from(sample_rate) {
+                    gaps.push(Gap {
+                        packet: index,
+                        from: media_frames,
+                        to: at,
+                    });
+                    media_frames = at;
+                }
+                media_frames = media_frames.saturating_add(length(packet));
+            }
             let start = blocks.first().map_or(0, |block| {
                 let nanos = i128::from(block.time) * scale - i128::from(track.codec_delay_ns);
                 rescale(nanos, 1_000_000_000, rate)
@@ -112,7 +132,7 @@ pub(super) fn audio_tracks<R: Read + Seek>(
                 sample_rate,
                 channels,
                 packets,
-                gaps: Vec::new(),
+                gaps,
                 media_frames,
                 start: i64::try_from(start).map_err(|_| StemError::SourceUnsupported)?,
             })

@@ -950,6 +950,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The sound of a recording, a stream and the replay buffer was lost for
+  good when the computer slept for more than ten seconds. It goes on with
+  the picture now, and exported tracks keep the time slept as silence.
+- Holding the shortcut of Record started and stopped the recording over
+  and over. Record, studio mode, the studio commands and the panels act
+  once per press.
 - A scene kept only its top left part on a canvas, a projector or a
   virtual camera smaller than the stage; the whole stage is drawn now.
 - A moment marked "Never replay" could come back in the replays that fill
