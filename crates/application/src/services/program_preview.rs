@@ -60,6 +60,7 @@ use crate::ports::chat::ChatWidgetRenderer;
 use crate::ports::compositor::{
     Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
 };
+use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
@@ -170,6 +171,9 @@ struct Inner {
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// Sessions of cameras and capture cards.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// Reads the network (ADR-0304); without it network sources are
+    /// reported as not drawn.
+    network: Option<Arc<dyn NetworkVideoReader>>,
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
@@ -227,6 +231,7 @@ impl ProgramPreviewService {
                 videos: None,
                 regions: None,
                 devices: None,
+                network: None,
                 plugins: None,
                 browsers: None,
                 reconnects: None,
@@ -371,6 +376,14 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_video_devices(mut self, devices: &Arc<VideoDeviceFeeds>) -> Self {
         self.inner_mut().devices = Some(Arc::clone(devices));
+        self
+    }
+
+    /// The same preview, showing network sources through `network`
+    /// (ADR-0304). A running preview is stopped first.
+    #[must_use]
+    pub fn with_network_videos(mut self, network: Arc<dyn NetworkVideoReader>) -> Self {
+        self.inner_mut().network = Some(network);
         self
     }
 
@@ -613,6 +626,7 @@ impl Inner {
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(devices)
+        .with_network_videos(self.network.clone())
         .with_plugins(self.plugins.clone())
         .with_browser_pages(self.browsers.clone());
         if let Some(clock) = &self.sound_clock {

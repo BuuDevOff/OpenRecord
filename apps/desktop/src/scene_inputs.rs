@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::capture::RegionCapturePort;
+use openrecord_application::ports::network_video::NetworkVideoReader;
 use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
@@ -55,6 +56,8 @@ pub(crate) struct SceneInputs {
     /// The chat and the alerts the widgets draw (ADR-0331); `None`: they
     /// are said to be not drawn.
     pub(crate) widgets: Option<Widgets>,
+    /// Network streams (ADR-0304); `None` where this build reads none.
+    pub(crate) network: Option<Arc<dyn NetworkVideoReader>>,
     /// What the plugins show (ADR-0306), once the plugin host is open.
     pub(crate) plugins: Arc<dyn PluginPictures>,
 }
@@ -79,6 +82,7 @@ impl SceneInputs {
             pages: crate::browser_pages::pages(),
             reconnects,
             widgets,
+            network: network_videos(),
             plugins: crate::plugin_pictures::shared(),
         }
     }
@@ -94,6 +98,7 @@ impl SceneInputs {
             pages,
             reconnects,
             widgets,
+            network,
             plugins,
         } = self;
         let view = view
@@ -102,6 +107,7 @@ impl SceneInputs {
             .pages(pages)
             .plugins(plugins);
         let view = given(view, videos, V::videos);
+        let view = given(view, network, V::network);
         let view = given(view, regions, V::regions);
         let view = given(view, devices, V::devices);
         let view = given(view, reconnects, V::reconnects);
@@ -128,6 +134,7 @@ pub(crate) trait SceneView: Sized {
     fn pages(self, pages: Arc<BrowserPages>) -> Self;
     fn reconnects(self, reconnects: Arc<SourceReconnects>) -> Self;
     fn widgets(self, widgets: Widgets) -> Self;
+    fn network(self, network: Arc<dyn NetworkVideoReader>) -> Self;
     fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self;
 }
 
@@ -168,6 +175,10 @@ macro_rules! scene_view {
                 widgets.$with_widgets(self)
             }
 
+            fn network(self, network: Arc<dyn NetworkVideoReader>) -> Self {
+                self.with_network_videos(network)
+            }
+
             fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self {
                 self.with_plugins(plugins)
             }
@@ -196,6 +207,22 @@ fn video_files() -> Option<Arc<dyn VideoFileReader>> {
 /// No video file reader outside Windows yet: such a source says so.
 #[cfg(not(windows))]
 fn video_files() -> Option<Arc<dyn VideoFileReader>> {
+    None
+}
+
+/// The reader of network streams of this system: Media Foundation. It
+/// connects to nothing until a running canvas shows a network source.
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
+fn network_videos() -> Option<Arc<dyn NetworkVideoReader>> {
+    Some(Arc::new(
+        openrecord_capture::network_video::MediaFoundationNetworkVideos::new(),
+    ))
+}
+
+/// No reader of the network outside Windows yet: such a source says so.
+#[cfg(not(windows))]
+fn network_videos() -> Option<Arc<dyn NetworkVideoReader>> {
     None
 }
 

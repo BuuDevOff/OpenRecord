@@ -22,7 +22,8 @@
 //! images of a slideshow folder (ADR-0165). [`region`] crops captured frames to a region of their
 //! source (ADR-0107). On Windows, `video_file` reads the video files of
 //! video file sources with Media Foundation (ADR-0193), and `audio_file`
-//! the sound of files for the audio engine (ADR-0304); like `windows`,
+//! the sound of files for the audio engine (ADR-0304), and
+//! `network_video` the videos of the network (ADR-0304); like `windows`,
 //! they may use `unsafe` for their COM calls.
 
 #![deny(unsafe_code)]
@@ -46,6 +47,8 @@ pub mod macos;
 
 #[cfg(target_os = "windows")]
 pub mod audio_file;
+#[cfg(target_os = "windows")]
+pub mod network_video;
 #[cfg(target_os = "windows")]
 pub mod video_file;
 #[cfg(target_os = "windows")]

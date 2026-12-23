@@ -88,7 +88,7 @@ const EFFECT_PRESETS: &[Fixture] = fixtures!("effect-preset":
 
 const SCENES: &[Fixture] = fixtures!("scenes":
     "v1.json", "v2.json", "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
-    "v9.json", "v10.json", "v11.json", "v12.json", "v13.json", "v14.json", "v15.json",
+    "v9.json", "v10.json", "v11.json", "v12.json", "v13.json", "v14.json", "v15.json", "v16.json",
 );
 
 const DESTINATIONS: &[Fixture] = fixtures!("destinations": "v1.json", "v2.json", "v3.json");

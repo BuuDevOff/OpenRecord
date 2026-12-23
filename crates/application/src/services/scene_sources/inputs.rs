@@ -57,6 +57,7 @@ use self::alert_widget::{AlertFeed, AlertPorts};
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::edits::{Held, HeldRule};
+use self::network::NetworkFeed;
 use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
 use self::plugin::PluginFeed;
@@ -72,6 +73,7 @@ use crate::ports::capture::{
     CaptureRegion, PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
     VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::{PluginPictures, PluginSourceProblem};
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
@@ -153,6 +155,8 @@ enum State {
     Device(Box<DeviceInput>),
     /// What a plugin shows.
     Plugin(Box<PluginFeed>),
+    /// A video of the network.
+    Network(Box<NetworkFeed>),
     /// A web page, through its shared process.
     Browser(Box<PageFeed>),
     /// Not drawn, and why.
@@ -201,6 +205,9 @@ pub(crate) struct Inputs {
     /// Opens cameras and capture cards; without them they are reported
     /// as not drawn.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// Reads the network; without it network sources are reported as not
+    /// drawn.
+    network: Option<Arc<dyn NetworkVideoReader>>,
     /// What the plugins show, if this view has them.
     plugins: Option<Arc<dyn PluginPictures>>,
     /// Opens the pages of browser sources; without them they are reported
@@ -242,6 +249,7 @@ impl Inputs {
             videos: None,
             regions: None,
             devices: None,
+            network: None,
             plugins: None,
             browsers: None,
             resume: HashMap::new(),
@@ -318,6 +326,17 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_video_devices(mut self, devices: Option<Arc<VideoDeviceFeeds>>) -> Self {
         self.devices = devices;
+        self
+    }
+
+    /// The same inputs, showing network sources through `network`
+    /// (ADR-0304).
+    #[must_use]
+    pub(crate) fn with_network_videos(
+        mut self,
+        network: Option<Arc<dyn NetworkVideoReader>>,
+    ) -> Self {
+        self.network = network;
         self
     }
 
@@ -418,6 +437,7 @@ impl Inputs {
                     videos: None,
                     regions: self.regions.as_ref(),
                     devices: None,
+                    network: None,
                     plugins: None,
                     browsers: None,
                     resume: None,
@@ -522,6 +542,7 @@ impl Inputs {
                 videos: self.videos.as_ref(),
                 regions: self.regions.as_ref(),
                 devices: self.devices.as_deref(),
+                network: self.network.as_ref(),
                 plugins: self.plugins.as_ref(),
                 browsers: self.browsers.as_deref(),
                 resume: self.resume.get(id),
@@ -645,6 +666,7 @@ struct Opening<'a> {
     videos: Option<&'a Arc<dyn VideoFileReader>>,
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
     devices: Option<&'a VideoDeviceFeeds>,
+    network: Option<&'a Arc<dyn NetworkVideoReader>>,
     plugins: Option<&'a Arc<dyn PluginPictures>>,
     browsers: Option<&'a BrowserPages>,
     /// Where a video that does not restart goes on from.
@@ -715,6 +737,13 @@ impl Input {
                 None => State::Problem(NO_DEVICES.into()),
             },
             SourceKind::Plugin { plugin } => open_plugin(plugin.as_ref(), opening),
+            SourceKind::Network(network) => match (&network.address, opening.network) {
+                (None, _) => State::Problem(network::NO_ADDRESS.into()),
+                (Some(_), None) => State::Problem(network::NOT_PLAYED.into()),
+                (Some(address), Some(reader)) => {
+                    State::Network(Box::new(NetworkFeed::open(address, reader)))
+                }
+            },
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
                     let text = Arc::clone(text);
@@ -776,6 +805,13 @@ impl Input {
             }
             State::Alert(feed) => feed.poll(&mut self.frame),
             State::Plugin(feed) => feed.poll(now, &mut self.frame),
+            State::Network(feed) => {
+                let changed = feed.poll(now);
+                if changed {
+                    self.frame = feed.frame().cloned();
+                }
+                changed
+            }
             State::Slideshow(player) => {
                 let changed = player.poll(now);
                 if changed {
@@ -1145,6 +1181,7 @@ mod device;
 mod drawer;
 mod edits;
 mod ending;
+mod network;
 mod newest;
 mod playlist;
 mod plugin;

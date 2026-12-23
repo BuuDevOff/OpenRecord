@@ -96,6 +96,7 @@ use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Layer, LayerFilter, Rect, Scene, SceneComposer,
     SceneFilterer,
 };
+use crate::ports::network_video::NetworkVideoReader;
 use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
@@ -211,6 +212,9 @@ pub struct ProgramCanvas {
     /// Sessions of cameras and capture cards (ADR-0271); without them
     /// such a source is not drawn.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// Reads the network (ADR-0304); without it network sources are
+    /// reported as not drawn.
+    network: Option<Arc<dyn NetworkVideoReader>>,
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
@@ -268,6 +272,7 @@ impl ProgramCanvas {
             reconnects: None,
             regions: None,
             devices: None,
+            network: None,
             plugins: None,
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
@@ -370,6 +375,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_video_devices(mut self, devices: &VideoDeviceFeeds) -> Self {
         self.devices = Some(Arc::new(devices.on_air()));
+        self
+    }
+
+    /// The same canvas, showing network sources through `network`
+    /// (ADR-0304).
+    #[must_use]
+    pub fn with_network_videos(mut self, network: Arc<dyn NetworkVideoReader>) -> Self {
+        self.network = Some(network);
         self
     }
 
@@ -487,6 +500,7 @@ impl VideoCapturePort for ProgramCanvas {
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             regions: self.regions.clone(),
             devices: self.devices.clone(),
+            network: self.network.clone(),
             plugins: self.plugins.clone(),
             browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
@@ -535,6 +549,7 @@ struct Runner {
     reconnects: Option<Mutex<ReconnectCursor>>,
     regions: Option<Arc<dyn RegionCapturePort>>,
     devices: Option<Arc<VideoDeviceFeeds>>,
+    network: Option<Arc<dyn NetworkVideoReader>>,
     plugins: Option<Arc<dyn PluginPictures>>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
@@ -626,6 +641,7 @@ impl Runner {
         .with_sounds(SoundBoard::pen(self.scenes.sounds(), self.sound_rank))
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
+        .with_network_videos(self.network.clone())
         .with_plugins(self.plugins.clone())
         .with_browser_pages(self.browsers.clone())
         .with_gpu_frames()

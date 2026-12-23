@@ -9,9 +9,10 @@
 //! planned for the first compositor; other kinds are added with their
 //! render path and a schema version bump: the slideshow (ADR-0165) and
 //! the video file (ADR-0193), the chat widget (ADR-0232) and the alert
-//! widget (ADR-0239), the media playlist and the audio file (ADR-0274)
-//! and the browser source (ADR-0313) came that way, and game, network
-//! and plugin are still to come.
+//! widget (ADR-0239), the media playlist and the audio file (ADR-0274),
+//! the browser source (ADR-0313), the plugin (ADR-0306) and the network
+//! source (ADR-0304) came that way. A game is followed by a window source
+//! (ADR-0076).
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
@@ -24,6 +25,7 @@ pub mod browser;
 pub mod chat_widget;
 pub mod edited;
 pub mod media_playlist;
+pub mod network;
 pub mod region;
 pub mod slideshow;
 pub mod video_file;
@@ -37,6 +39,7 @@ pub use chat_widget::{
 };
 pub use edited::PlaylistPlace;
 pub use media_playlist::{MediaPlaylist, PlaylistCue, PlaylistOrder};
+pub use network::{network_address, NetworkProblem, NetworkSource};
 pub use region::{RegionProblem, SourceRegion};
 pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
 pub use video_file::{Playhead, VideoFile};
@@ -126,6 +129,8 @@ pub enum SourceKind {
     /// A sound file played by the audio engine while its scene is shown;
     /// it has no picture (ADR-0274).
     AudioFile(AudioFile),
+    /// A video read from an address of the network (ADR-0304).
+    Network(NetworkSource),
     /// What an installed plugin shows: the pictures it draws, or a text
     /// (ADR-0306).
     Plugin {
@@ -179,6 +184,8 @@ pub enum SourceKindTag {
     MediaPlaylist,
     /// [`SourceKind::AudioFile`].
     AudioFile,
+    /// [`SourceKind::Network`].
+    Network,
     /// [`SourceKind::Plugin`].
     Plugin,
     /// [`SourceKind::Browser`].
@@ -239,7 +246,7 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
@@ -248,6 +255,7 @@ impl SourceKindTag {
         Self::VideoFile,
         Self::MediaPlaylist,
         Self::AudioFile,
+        Self::Network,
         Self::Color,
         Self::Text,
         Self::Browser,
@@ -273,6 +281,7 @@ impl SourceKindTag {
             Self::AlertWidget => "Alert widget",
             Self::MediaPlaylist => "Media playlist",
             Self::AudioFile => "Audio file",
+            Self::Network => "Network stream",
             Self::Plugin => "Plugin",
             Self::Browser => "Browser",
         }
@@ -320,6 +329,7 @@ impl SourceKindTag {
             Self::AlertWidget => SourceKind::AlertWidget(AlertWidget::default()),
             Self::MediaPlaylist => SourceKind::MediaPlaylist(MediaPlaylist::default()),
             Self::AudioFile => SourceKind::AudioFile(AudioFile::default()),
+            Self::Network => SourceKind::Network(NetworkSource::default()),
             Self::Plugin => SourceKind::Plugin { plugin: None },
             Self::Browser => SourceKind::Browser(BrowserSource::default()),
         }
@@ -343,6 +353,7 @@ impl SourceKind {
             Self::AlertWidget(_) => SourceKindTag::AlertWidget,
             Self::MediaPlaylist(_) => SourceKindTag::MediaPlaylist,
             Self::AudioFile(_) => SourceKindTag::AudioFile,
+            Self::Network(_) => SourceKindTag::Network,
             Self::Plugin { .. } => SourceKindTag::Plugin,
             Self::Browser(_) => SourceKindTag::Browser,
         }
@@ -365,6 +376,7 @@ impl SourceKind {
             | Self::AlertWidget(_)
             | Self::MediaPlaylist(_)
             | Self::AudioFile(_)
+            | Self::Network(_)
             | Self::Browser(_) => None,
         }
     }
@@ -434,6 +446,7 @@ mod tests {
                 "Video file",
                 "Media playlist",
                 "Audio file",
+                "Network stream",
                 "Color",
                 "Text",
                 "Browser",

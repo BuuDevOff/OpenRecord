@@ -1658,6 +1658,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Cette vidéo dépasse 3840 × 2160.",
     ),
     (
+        Key::ServiceConnectingToTheAddress,
+        "Connexion à l’adresse.",
+    ),
+    (
+        Key::ServiceTheAddressCouldNotBeOpened,
+        "L’adresse n’a pas pu être ouverte.",
+    ),
+    (
+        Key::ServiceTheStreamEnded,
+        "Le flux s’est terminé.",
+    ),
+    (
+        Key::ServiceTypeTheAddressOfTheStream,
+        "Saisissez l’adresse du flux.",
+    ),
+    (
+        Key::ServiceNetworkStreamsAreNotPlayedIn,
+        "Les flux réseau ne sont pas lus dans cette version.",
+    ),
+    (
+        Key::ServiceWindowsCannotReadWhatThis,
+        "Windows ne sait pas lire ce que cette adresse envoie.",
+    ),
+    (
         Key::ServiceChooseTheSlideshowImages,
         "Choisissez les images du diaporama.",
     ),

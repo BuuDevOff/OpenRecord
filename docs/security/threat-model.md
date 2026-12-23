@@ -75,7 +75,7 @@ only uses.
    folder (updates).
 4. **Open Record and the network.** Ingest servers and the relay (RTMP,
    RTMPS, SRT, WHIP), GitHub (update check and installer), platform OAuth
-   and API endpoints, chat servers.
+   and API endpoints, chat servers, the addresses of network sources.
 5. **Open Record and other local processes.** The OAuth loopback
    listener, plugin processes over standard input and output, the virtual
    camera's shared memory and its writer mutex, the elevated camera setup
@@ -99,6 +99,9 @@ missing.
 | Recording a window the system protects (`WDA_MONITOR`, `WDA_EXCLUDEFROMCAPTURE`, hardware DRM). | I | Open Record records what the capture API delivers (black or nothing) and never works around it; `crates/capture/tests/protected_content_policy.rs` fails the test run on any name of a known way around it. The Windows 11 capture border is left on. | None known. |
 | Window titles and file paths are user content and leak through logs. | I | Capture, image and video errors do not repeat a path or a title (`crates/capture/src/still_image.rs`, `image_folder.rs` module comments); window keys hold the executable and class, never the title (ADR-0140). | Window titles are saved as source labels in the scene files ([`privacy.md`](privacy.md)). |
 | A hostile image, video or stinger file crashes or takes over the process. | T, D, E | Images: the `image` crate with five formats only, size and pixel limits before decoding (`crates/capture/src/still_image.rs`: `MAX_FILE_BYTES`, `MAX_SIDE`, `MAX_PIXELS`). Video files: Media Foundation (`crates/capture/src/video_file.rs`). | Media Foundation decodes in Open Record's process with the system's codecs. Fuzzing of parsers is a separate open item of section 13. |
+
+| A network source reaches an address the user did not name, or a hostile server attacks the decoder. | I, T, D | Only the address typed is opened, when a view or an output shows its source, with no cookie, token or header of Open Record's (`crates/capture/src/network_video.rs`, ADR-0304). `network_address` (`crates/domain/src/source/network.rs`) accepts `http` and `https` only, so no local file or other scheme reaches Media Foundation. | Plain `http` is accepted: whoever is on the way can read and change the pictures. The server sees the user's IP address, and Media Foundation's client names itself. The stream is decoded in Open Record's process with the system's codecs. |
+| The private part of a stream's address leaks. | I | Never logged nor in an error; the menu and the source list show its server only; a name and a password in an address are refused. | The address is kept as typed in the scene files and their exports, a token in it included. |
 
 ### 5.2 Credentials (stream keys, passphrases, tokens)
 

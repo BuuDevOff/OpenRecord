@@ -1,0 +1,430 @@
+{
+  "format": "openrecord.scenes",
+  "version": 16,
+  "next_id": 100,
+  "active_scene": 2,
+  "collection": {
+    "name": "Show zq-marker",
+    "sources": [
+      {
+        "id": 10,
+        "name": "Screen zq-marker",
+        "kind": {
+          "type": "display",
+          "target": {
+            "key": "display:\\\\.\\DISPLAY1",
+            "label": "Dell U2720Q zq-marker"
+          },
+          "cursor": false
+        },
+        "region": null
+      },
+      {
+        "id": 11,
+        "name": "Window",
+        "kind": {
+          "type": "window",
+          "target": null,
+          "cursor": true
+        },
+        "region": null
+      },
+      {
+        "id": 12,
+        "name": "Camera",
+        "kind": {
+          "type": "video_device",
+          "device": {
+            "key": "usb#vid_046d&pid_085e",
+            "label": "Brio \"4K\" zq-marker"
+          },
+          "mode": {
+            "width": 1280,
+            "height": 720,
+            "fps_num": 30000,
+            "fps_den": 1001
+          }
+        },
+        "region": null
+      },
+      {
+        "id": 13,
+        "name": "Logo",
+        "kind": {
+          "type": "image",
+          "file": "C:\\Users\\Nova\\Pictures\\logo é zq-marker.png"
+        },
+        "region": null
+      },
+      {
+        "id": 14,
+        "name": "No image",
+        "kind": {
+          "type": "image",
+          "file": null
+        },
+        "region": null
+      },
+      {
+        "id": 15,
+        "name": "Backdrop",
+        "kind": {
+          "type": "color",
+          "rgba": "#112233ab",
+          "width": 640,
+          "height": 360
+        },
+        "region": null
+      },
+      {
+        "id": 16,
+        "name": "Caption",
+        "kind": {
+          "type": "text",
+          "text": "Line one\nLine \"two\" é 😀 zq-marker",
+          "size_px": 48,
+          "rgba": "#ffffffff",
+          "align": "center",
+          "outline": {
+            "width_px": 4,
+            "rgba": "#000000c0"
+          }
+        },
+        "region": null
+      }
+    ],
+    "scenes": [
+      {
+        "id": 1,
+        "name": "Main",
+        "items": [
+          {
+            "id": 20,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 960.0,
+                "y": 540.0
+              },
+              "alignment": "center",
+              "scale": {
+                "x": -1.5,
+                "y": 0.25
+              },
+              "rotation_deg": 30.0,
+              "crop": {
+                "left": 1,
+                "top": 2,
+                "right": 3,
+                "bottom": 4
+              },
+              "bounds": {
+                "width": 800.5,
+                "height": 450.0,
+                "fit": "contain",
+                "align": "bottom_right"
+              }
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "source",
+              "source": 15
+            }
+          },
+          {
+            "id": 21,
+            "name": "Overlay copy zq-marker",
+            "visible": false,
+            "locked": true,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 100,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": null
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "scene",
+              "scene": 2
+            }
+          },
+          {
+            "id": 22,
+            "name": "Lower third",
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 100.0,
+                "y": 900.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": -2.0,
+                "y": 2.0
+              },
+              "rotation_deg": -12.5,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": null
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "group",
+              "items": [
+                {
+                  "id": 23,
+                  "name": null,
+                  "visible": true,
+                  "locked": false,
+                  "transform": {
+                    "position": {
+                      "x": -0.0,
+                      "y": 12.75
+                    },
+                    "alignment": "top_left",
+                    "scale": {
+                      "x": 1.0,
+                      "y": 1.0
+                    },
+                    "rotation_deg": -0.0,
+                    "crop": {
+                      "left": 0,
+                      "top": 0,
+                      "right": 0,
+                      "bottom": 0
+                    },
+                    "bounds": null
+                  },
+                  "blend": "normal",
+                  "scale_filter": "automatic",
+                  "filters": [],
+                  "content": {
+                    "type": "source",
+                    "source": 10
+                  }
+                },
+                {
+                  "id": 24,
+                  "name": null,
+                  "visible": true,
+                  "locked": true,
+                  "transform": {
+                    "position": {
+                      "x": 0.0,
+                      "y": 0.0
+                    },
+                    "alignment": "top_left",
+                    "scale": {
+                      "x": 1.0,
+                      "y": 1.0
+                    },
+                    "rotation_deg": 0.0,
+                    "crop": {
+                      "left": 0,
+                      "top": 0,
+                      "right": 0,
+                      "bottom": 0
+                    },
+                    "bounds": {
+                      "width": 1.0,
+                      "height": 16384.0,
+                      "fit": "cover",
+                      "align": "top"
+                    }
+                  },
+                  "blend": "normal",
+                  "scale_filter": "automatic",
+                  "filters": [],
+                  "content": {
+                    "type": "source",
+                    "source": 16
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": 25,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_right",
+              "scale": {
+                "x": 0.1,
+                "y": 0.1
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": {
+                "width": 200.0,
+                "height": 100.0,
+                "fit": "stretch",
+                "align": "left"
+              }
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "source",
+              "source": 13
+            }
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Overlay zq-marker",
+        "items": [
+          {
+            "id": 30,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": {
+                "width": 320.0,
+                "height": 180.0,
+                "fit": "width",
+                "align": "center"
+              }
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "source",
+              "source": 12
+            }
+          },
+          {
+            "id": 31,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": {
+                "width": 320.0,
+                "height": 180.0,
+                "fit": "height",
+                "align": "bottom_left"
+              }
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "source",
+              "source": 11
+            }
+          },
+          {
+            "id": 32,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": null
+            },
+            "blend": "normal",
+            "scale_filter": "automatic",
+            "filters": [],
+            "content": {
+              "type": "source",
+              "source": 14
+            }
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "name": "Empty",
+        "items": []
+      }
+    ]
+  }
+}

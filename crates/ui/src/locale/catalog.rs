@@ -895,6 +895,12 @@ keys! {
     ServiceThePlaylistCouldNotBeOpened = "service.the_playlist_could_not_be_opened",
     ServiceThisVideoHasNoPicture = "service.this_video_has_no_picture",
     ServiceThisVideoIsLargerThan3840 = "service.this_video_is_larger_than3840",
+    ServiceConnectingToTheAddress = "service.connecting_to_the_address",
+    ServiceTheAddressCouldNotBeOpened = "service.the_address_could_not_be_opened",
+    ServiceTheStreamEnded = "service.the_stream_ended",
+    ServiceTypeTheAddressOfTheStream = "service.type_the_address_of_the_stream",
+    ServiceNetworkStreamsAreNotPlayedIn = "service.network_streams_are_not_played_in",
+    ServiceWindowsCannotReadWhatThis = "service.windows_cannot_read_what_this",
     ServiceChooseTheSlideshowImages = "service.choose_the_slideshow_images",
     ServiceSlideshowFoldersAreNotReadIn = "service.slideshow_folders_are_not_read_in",
     ServiceTheSlideshowFolderHoldsNoImage = "service.the_slideshow_folder_holds_no_image",
@@ -3210,6 +3216,15 @@ keys! {
     PickerTop = "production.rail.picker_top",
     PickerWidth = "production.rail.picker_width",
     PickerHeight = "production.rail.picker_height",
+    // Production: network sources (ADR-0304).
+    SourceKindNetwork = "production.scenes.source_kind_network",
+    NetworkNoAddress = "production.scenes.network_no_address",
+    NetworkHow = "production.scenes.network_how",
+    NetworkType = "production.scenes.network_type",
+    /// The accessible name of the field.
+    NetworkField = "production.scenes.network_field",
+    /// Why an address is refused.
+    NetworkRefused = "production.scenes.network_refused",
     // Production: the source inspector (ADR-0207).
     InspectorColorCorrection = "production.inspector.color_correction",
     InspectorChroma = "production.inspector.chroma",

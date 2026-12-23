@@ -321,6 +321,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Heard through the mixer while its scene is shown. WAV, MP3, AAC and FLAC files.",
     ),
     (Key::MediaChooseAudio, "Choose audio file…"),
+    // Network sources.
+    (Key::SourceKindNetwork, "Network stream"),
+    (Key::NetworkNoAddress, "No address typed."),
+    (
+        Key::NetworkHow,
+        "The pictures of an http or https address, without its sound.",
+    ),
+    (Key::NetworkType, "Type the address…"),
+    (Key::NetworkField, "Address of the stream"),
+    (
+        Key::NetworkRefused,
+        "Type an address that starts with http:// or https://, without a name or a password.",
+    ),
     (Key::MediaSoundNone, "This file has no sound."),
     (
         Key::MediaSoundFormat,

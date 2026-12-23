@@ -25,6 +25,7 @@ pub mod library_index;
 pub mod live;
 pub mod live_audio;
 pub mod muxing;
+pub mod network_video;
 pub mod notifications;
 pub mod oauth;
 pub mod packet_store;

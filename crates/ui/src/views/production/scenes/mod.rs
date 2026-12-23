@@ -35,6 +35,9 @@ mod media_settings;
 mod media_settings_tests;
 mod menus;
 mod model;
+mod network_settings;
+#[cfg(test)]
+mod network_settings_tests;
 mod plugin_settings;
 mod projector_menu;
 mod scale_filter;
@@ -803,10 +806,14 @@ impl ScenesRail {
             RenameTarget::Scene(_) => Key::RailSceneName,
             RenameTarget::Item(..) => Key::RailSourceName,
             RenameTarget::Collection => Key::RailCollectionName,
+            RenameTarget::Text(scene, item) if self.is_network(scene, item) => Key::NetworkField,
             RenameTarget::Text(..) => Key::RailSourceText,
             RenameTarget::Page(_, _, field) => field.label(),
         };
         let (placeholder, limit) = match target {
+            RenameTarget::Text(scene, item) if self.is_network(scene, item) => {
+                (Key::NetworkField, TEXT_FIELD_BYTES)
+            }
             RenameTarget::Text(..) => (Key::RailText, TEXT_FIELD_BYTES),
             RenameTarget::Page(_, _, field) => (field.label(), field.bytes()),
             _ => (Key::RailName, NAME_FIELD_BYTES),

@@ -15,8 +15,8 @@ use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{
-    AlertWidgetProblem, BrowserProblem, CaptureTarget, ChatWidgetProblem, Slides, Slideshow,
-    Source, SourceKind, SourceRegion, VideoModeChoice,
+    network_address, AlertWidgetProblem, BrowserProblem, CaptureTarget, ChatWidgetProblem,
+    NetworkProblem, Slides, Slideshow, Source, SourceKind, SourceRegion, VideoModeChoice,
 };
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
@@ -136,6 +136,8 @@ pub enum SourceProblem {
     ChatWidget(ChatWidgetProblem),
     /// The settings of an alert widget are out of range (ADR-0239).
     AlertWidget(AlertWidgetProblem),
+    /// The address of a network source cannot be read.
+    NetworkAddress(NetworkProblem),
     /// The settings of a browser source are out of range (ADR-0313).
     Browser(BrowserProblem),
 }
@@ -190,6 +192,7 @@ impl fmt::Display for SourceProblem {
                     "the chat widget's filter lists more than 64 platforms or a malformed one"
                 }
             },
+            Self::NetworkAddress(problem) => return problem.fmt(f),
             Self::AlertWidget(problem) => match problem {
                 AlertWidgetProblem::Size => {
                     "the alert widget is not between 1 and 4096 pixels on each side"
@@ -508,6 +511,10 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),
         SourceKind::AudioFile(audio) => audio.file.as_deref().map_or(Ok(()), image_path),
+        SourceKind::Network(network) => match network.address.as_deref().map(network_address) {
+            Some(Err(problem)) => Err(SourceProblem::NetworkAddress(problem)),
+            Some(Ok(_)) | None => Ok(()),
+        },
         SourceKind::MediaPlaylist(playlist) => {
             if playlist.files.len() > MAX_PLAYLIST_FILES {
                 Err(SourceProblem::PlaylistCount)

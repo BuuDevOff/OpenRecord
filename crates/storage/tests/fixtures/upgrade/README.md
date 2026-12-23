@@ -61,6 +61,7 @@ with that version's encoder. Nothing of today's code took part.
 | scenes | `v13.json` | 13 | the code of `80b2da44`, unchanged until version 14, given its `rich_document()` |
 | scenes | `v14.json` | 14 | the code of `7cbff052`, unchanged until version 15, given its `rich_document()` |
 | scenes | `v15.json` | 15 | the code of `049a9084`, unchanged until version 16, given its `rich_document()` |
+| scenes | `v16.json` | 16 | the code of `b359141f`, unchanged until version 17, given its `rich_document()` |
 | destinations | `v1.json` to `v3.json` | 1 to 3 | `cf5898ed`, `82d9abf6`, `bf676ad0` |
 | workspace | `v1.json`, `v2.json` | 1, 2 | `53120744`, `a106ca0b` |
 | settings-export | `v1-with-oldest-files.json` | 1 | assembled, see below |

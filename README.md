@@ -84,7 +84,8 @@ tried" means nobody has done it by hand in the app's window yet.
   rename, remove, import, export), nested scenes, groups, visibility, lock,
   reorder and undo/redo. Displays, windows, cameras and capture cards,
   images, slideshows, video files, playlists, colors and text are drawn in
-  the preview; audio files are heard. Items are moved, resized, rotated and
+  the preview, as are network streams (`http` and `https`); audio files are
+  heard. Items are moved, resized, rotated and
   snapped on the PC canvas, or by numbers, and the source inspector sets
   their blend mode and filters. No camera has been tried.
 - **Studio mode.** A Preview and a Program side by side, with Swap and

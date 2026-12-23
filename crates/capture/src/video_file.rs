@@ -42,11 +42,12 @@ use windows::Win32::Media::MediaFoundation::{
     MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_MP4V,
     MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoFormat_RGB32,
     MFVideoFormat_VP80, MFVideoFormat_VP90, MFVideoFormat_WMV3, MFVideoTransferMatrix_BT601,
-    MFVideoTransferMatrix_BT709, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE, MF_E_INVALIDSTREAMNUMBER,
-    MF_E_NO_MORE_TYPES, MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE,
-    MF_E_UNSUPPORTED_FORMAT, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
-    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
-    MF_PD_DURATION, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
+    MFVideoTransferMatrix_BT709, MFSTARTUP_FULL, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE,
+    MF_E_INVALIDSTREAMNUMBER, MF_E_NO_MORE_TYPES, MF_E_TOPO_CODEC_NOT_FOUND,
+    MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_UNSUPPORTED_FORMAT, MF_MT_DEFAULT_STRIDE,
+    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX, MF_PD_DURATION,
+    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
     MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_CURRENT_TYPE_INDEX,
     MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
@@ -98,14 +99,23 @@ pub(crate) struct MfRuntime {
 
 impl MfRuntime {
     pub(crate) fn acquire() -> Result<Self, String> {
+        Self::start(MFSTARTUP_LITE)
+    }
+
+    /// A share of Media Foundation with its network sources.
+    pub(crate) fn acquire_network() -> Result<Self, String> {
+        Self::start(MFSTARTUP_FULL)
+    }
+
+    fn start(flags: u32) -> Result<Self, String> {
         // SAFETY: no arguments; balanced by `CoDecrementMTAUsage` in drop.
         let cookie = unsafe { CoIncrementMTAUsage() }.map_err(|error| {
             warn!(code = %error.code(), "joining the COM MTA for a video file failed");
             "The video could not be opened.".to_owned()
         })?;
-        // SAFETY: the SDK version constant and the lite flag (no sockets);
-        // balanced by `MFShutdown` in drop.
-        if let Err(error) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
+        // SAFETY: the SDK version constant and one of its two flags (the
+        // lite one starts no sockets); balanced by `MFShutdown` in drop.
+        if let Err(error) = unsafe { MFStartup(MF_VERSION, flags) } {
             // SAFETY: the cookie just returned, released once.
             let _ = unsafe { CoDecrementMTAUsage(cookie) };
             warn!(code = %error.code(), "starting Media Foundation for a video file failed");
@@ -240,6 +250,12 @@ struct Opened {
 
 /// Open `path` and set its video track's output.
 fn open_reader(path: &Path) -> Result<Opened, String> {
+    open_url(&HSTRING::from(path.as_os_str()), open_refusal)
+}
+
+/// Open the file or the address `url` and set its video track's output;
+/// `refused` says why it does not open.
+fn open_url(url: &HSTRING, refused: fn(HRESULT) -> String) -> Result<Opened, String> {
     let mut attributes: Option<IMFAttributes> = None;
     // SAFETY: the out pointer is a local; one attribute.
     unsafe { MFCreateAttributes(&raw mut attributes, 1) }
@@ -250,10 +266,9 @@ fn open_reader(path: &Path) -> Result<Opened, String> {
     // of (10-bit video).
     unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1) }
         .map_err(|_| "The video could not be opened.".to_owned())?;
-    let url = HSTRING::from(path.as_os_str());
-    // SAFETY: `url` is a NUL-terminated path; the attributes are live.
-    let reader = unsafe { MFCreateSourceReaderFromURL(&url, &attributes) }
-        .map_err(|error| open_refusal(error.code()))?;
+    // SAFETY: `url` is NUL-terminated; the attributes are live.
+    let reader = unsafe { MFCreateSourceReaderFromURL(url, &attributes) }
+        .map_err(|error| refused(error.code()))?;
     let stream = stream_index();
     // SAFETY: the reader is live; the stream constants are valid for every
     // reader.
@@ -291,6 +306,30 @@ fn open_reader(path: &Path) -> Result<Opened, String> {
         info,
         geometry,
     })
+}
+
+/// Open the video at the network address `address`, read from what the
+/// server sends now; `refused` says why it does not open.
+pub(crate) fn open_address(
+    address: &str,
+    refused: fn(HRESULT) -> String,
+) -> Result<Box<dyn VideoFileStream>, String> {
+    let runtime = MfRuntime::acquire_network()?;
+    let Opened {
+        reader,
+        info,
+        geometry,
+    } = open_url(&HSTRING::from(address), refused)?;
+    Ok(Box::new(MfVideoStream {
+        // Never opened again: a stream of the network is not sought.
+        path: PathBuf::new(),
+        reader,
+        info,
+        geometry,
+        seek_to: None,
+        ahead: None,
+        _runtime: runtime,
+    }))
 }
 
 impl MfVideoStream {

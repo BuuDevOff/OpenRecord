@@ -22,7 +22,8 @@ use openrecord_domain::scene::{
     Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
 };
 use openrecord_domain::source::{
-    CaptureTarget, SourceKind, SourceRegion, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
+    CaptureTarget, NetworkSource, SourceKind, SourceRegion, TextAlign, TextOutline,
+    DEFAULT_COLOR_RGBA,
 };
 
 use super::device_settings::{device_lines, DeviceModes};
@@ -240,6 +241,9 @@ pub(super) fn settings_lines(
         SourceKind::MediaPlaylist(playlist) => {
             lines.extend(super::media_settings::playlist_lines(id, playlist));
         }
+        SourceKind::Network(network) => {
+            lines.extend(super::network_settings::network_lines(item.id, network));
+        }
         SourceKind::AudioFile(audio) => {
             lines.extend(super::media_settings::audio_file_lines(id, audio));
         }
@@ -437,6 +441,7 @@ pub(super) fn item_text(
     };
     match &collection.source(source)?.kind {
         SourceKind::Text { text, .. } => Some(text.clone()),
+        SourceKind::Network(network) => Some(network.address.clone().unwrap_or_default()),
         _ => None,
     }
 }
@@ -701,6 +706,16 @@ impl ScenesRail {
         }
     }
 
+    /// Whether `item` shows a network source, whose address is typed
+    /// where a text source's text is.
+    pub(super) fn is_network(&self, scene: SceneId, item: SceneItemId) -> bool {
+        let source = match self.snapshot.item(scene, item).map(|found| &found.content) {
+            Some(ItemContent::Source(source)) => self.snapshot.source(*source),
+            _ => None,
+        };
+        source.is_some_and(|source| matches!(source.kind, SourceKind::Network(_)))
+    }
+
     /// Show `text` in the text source `item` of `scene` shows.
     pub(super) fn set_item_text(
         &mut self,
@@ -715,22 +730,24 @@ impl ScenesRail {
         else {
             return Ok(());
         };
-        let Some(SourceKind::Text {
-            size_px,
-            rgba,
-            align,
-            outline,
-            ..
-        }) = self.source_kind(source)
-        else {
-            return Ok(());
-        };
-        let kind = SourceKind::Text {
-            text,
-            size_px,
-            rgba,
-            align,
-            outline,
+        let kind = match self.source_kind(source) {
+            Some(SourceKind::Text {
+                size_px,
+                rgba,
+                align,
+                outline,
+                ..
+            }) => SourceKind::Text {
+                text,
+                size_px,
+                rgba,
+                align,
+                outline,
+            },
+            Some(SourceKind::Network(_)) => SourceKind::Network(NetworkSource {
+                address: super::network_settings::typed_address(&text),
+            }),
+            _ => return Ok(()),
         };
         self.service().set_source_kind(source, kind, None)
     }

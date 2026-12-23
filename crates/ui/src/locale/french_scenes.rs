@@ -377,6 +377,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV, MP3, AAC et FLAC.",
     ),
     (Key::MediaChooseAudio, "Choisir un fichier audio…"),
+    // Les sources de réseau.
+    (Key::SourceKindNetwork, "Flux réseau"),
+    (Key::NetworkNoAddress, "Aucune adresse saisie."),
+    (
+        Key::NetworkHow,
+        "Les images d’une adresse http ou https, sans leur son.",
+    ),
+    (Key::NetworkType, "Saisir l’adresse…"),
+    (Key::NetworkField, "Adresse du flux"),
+    (
+        Key::NetworkRefused,
+        "Saisissez une adresse qui commence par http:// ou https://, sans nom ni mot de passe.",
+    ),
     (Key::MediaSoundNone, "Ce fichier n’a pas de son."),
     (
         Key::MediaSoundFormat,

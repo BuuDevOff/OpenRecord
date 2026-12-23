@@ -54,6 +54,7 @@ What each kind does in this build:
 | **Video file** | Preview, Record, Go Live, with its sound | **Choose video…**, **Pause** or **Play**, **At the end** and **When shown** (**Restart** or **Resume**). Read through Windows Media Foundation. Its sound plays through an input of its own in the mixer, in time with the picture. |
 | **Media playlist** | Preview, Record, Go Live, with its sound | **Add videos…**, **Play** or **Pause**, **Previous**, **At the end**, **Order** (**In order** or **Shuffled**), **When shown**, and commands that move or remove the video playing. |
 | **Audio file** | Heard, not drawn | **Choose audio file…**, **At the end** and **When shown** (**Restart** or **Play on**). Each audio file source gets an input in the mixer, sent to the Master bus, and is heard while the active scene shows it. |
+| **Network stream** | Preview, Record, Go Live, the virtual camera; picture only | **Type the address…** opens a field on the source's row for an `http` or `https` address: a live MPEG transport stream or fragmented MP4, or a video file. Its menu and the source list show the server only. A stream that ends is opened again by itself. HLS, DASH, RTSP, SRT and RTMP are not read. |
 | **Color** | Preview, Record, Go Live | A solid colour of a chosen size. |
 | **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
 | **Browser** | Preview, Record, Go Live; Windows only | A web page drawn as a transparent layer, such as an alert or goal overlay. See below. |

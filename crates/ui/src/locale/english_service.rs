@@ -1696,6 +1696,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "This video is larger than 3840 × 2160.",
     ),
     (
+        Key::ServiceConnectingToTheAddress,
+        "Connecting to the address.",
+    ),
+    (
+        Key::ServiceTheAddressCouldNotBeOpened,
+        "The address could not be opened.",
+    ),
+    (
+        Key::ServiceTheStreamEnded,
+        "The stream ended.",
+    ),
+    (
+        Key::ServiceTypeTheAddressOfTheStream,
+        "Type the address of the stream.",
+    ),
+    (
+        Key::ServiceNetworkStreamsAreNotPlayedIn,
+        "Network streams are not played in this build.",
+    ),
+    (
+        Key::ServiceWindowsCannotReadWhatThis,
+        "Windows cannot read what this address sends.",
+    ),
+    (
         Key::ServiceChooseTheSlideshowImages,
         "Choose the slideshow's images.",
     ),

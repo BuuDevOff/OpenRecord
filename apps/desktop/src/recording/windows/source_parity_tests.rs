@@ -8,7 +8,9 @@
 //! no picture, why.
 //!
 //! The program and the camera compose on WARP, the previews and the camera
-//! of a computer without a graphics device on the CPU. No device is listed or opened (the cameras are a stand-in's), no
+//! of a computer without a graphics device on the CPU. The one address read
+//! is a port of this computer that nothing serves. No device is listed or
+//! opened (the cameras are a stand-in's), no
 //! plugin runs, no display or window is captured (those named are not
 //! there), and nothing is encoded.
 
@@ -42,8 +44,8 @@ use openrecord_domain::chat::{ChatAuthor, ChatMessage, Segment, UnixMillis};
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::source::{
-    CaptureTarget, MediaPlaylist, Slides, Slideshow, SourceKind, SourceKindTag, SourceRegion,
-    VideoFile,
+    CaptureTarget, MediaPlaylist, NetworkSource, Slides, Slideshow, SourceKind, SourceKindTag,
+    SourceRegion, VideoFile,
 };
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
@@ -93,6 +95,8 @@ fn shows(tag: SourceKindTag) -> Shows {
         // No alert is waiting.
         SourceKindTag::AlertWidget => Shows::Blank,
         SourceKindTag::AudioFile => Shows::Heard,
+        // Nothing listens at the address: it was asked.
+        SourceKindTag::Network => Shows::Absent("The address could not be opened."),
         // No plugin host is open: the plugins of the app were asked.
         SourceKindTag::Plugin => Shows::Absent(PluginSourceProblem::NotRunning.reason()),
     }
@@ -252,6 +256,13 @@ fn sources(
                 ..MediaPlaylist::default()
             });
             vec![("media playlist", playlist, None)]
+        }
+        SourceKindTag::Network => {
+            // The discard port of this computer, which nothing serves.
+            let network = SourceKind::Network(NetworkSource {
+                address: Some("http://127.0.0.1:9/live".to_owned()),
+            });
+            vec![("network stream", network, None)]
         }
         SourceKindTag::AudioFile
         | SourceKindTag::Color

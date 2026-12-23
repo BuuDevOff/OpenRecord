@@ -45,6 +45,7 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::AlertWidget => Key::SourceKindAlertWidget,
         SourceKindTag::MediaPlaylist => Key::SourceKindMediaPlaylist,
         SourceKindTag::AudioFile => Key::SourceKindAudioFile,
+        SourceKindTag::Network => Key::SourceKindNetwork,
         SourceKindTag::Plugin => Key::SourceKindPlugin,
         SourceKindTag::Browser => Key::SourceKindBrowser,
     };
@@ -318,6 +319,7 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::Browser(BrowserSource { page, .. }) => page
             .as_ref()
             .map_or_else(not_chosen, |page| page.short_name().to_owned()),
+        SourceKind::Network(network) => network.server().map_or_else(not_chosen, str::to_owned),
         SourceKind::MediaPlaylist(playlist) => match playlist.len() {
             0 => not_chosen(),
             count => fill(

@@ -1,4 +1,4 @@
-//! On-disk format of the scene collection, version 16 (ADR-0026,
+//! On-disk format of the scene collection, version 17 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
 //! ADR-0313).
@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 16,
+//!   "version": 17,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -72,7 +72,8 @@
 //!   `looping`, `restart_on_activate`), and `plugin` (`plugin`, a target
 //!   whose key is the plugin's identifier), and `browser` (`page` `null`,
 //!   `{ "type": "address", "address" }` or `{ "type": "file", "file"
-//!   }`, `width`, `height`, `fps`, `css`). A target is `{ "key", "label"
+//!   }`, `width`, `height`, `fps`, `css`). Since version 17 also
+//!   `network` (`address`, or `null`) (ADR-0304). A target is `{ "key", "label"
 //!   }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
@@ -140,9 +141,9 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{
     AlertAnimation, AlertWidget, AudioFile, BrowserPage, BrowserSource, CaptureTarget,
-    ChatAnimation, ChatFont, ChatWidget, ChatWidgetFilter, MediaPlaylist, PlaylistCue,
-    PlaylistOrder, PortraitPlace, SlideTransition, Slides, Slideshow, SlideshowEnd, Source,
-    SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
+    ChatAnimation, ChatFont, ChatWidget, ChatWidgetFilter, MediaPlaylist, NetworkSource,
+    PlaylistCue, PlaylistOrder, PortraitPlace, SlideTransition, Slides, Slideshow, SlideshowEnd,
+    Source, SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -155,7 +156,7 @@ mod scale_filter;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 16;
+pub(super) const VERSION: u64 = 17;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -178,7 +179,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16, V16_TO_V17,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -472,6 +473,19 @@ fn v15_to_v16(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 16 to 17: nothing to change, since version 16 had no
+/// network source (ADR-0304).
+pub(super) const V16_TO_V17: Migration = Migration {
+    from: 16,
+    apply: v16_to_v17,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v16_to_v17(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -595,6 +609,10 @@ enum KindV1 {
         looping: bool,
         restart_on_activate: bool,
         paused: bool,
+    },
+    /// Since version 17.
+    Network {
+        address: Option<String>,
     },
     /// Since version 9.
     ChatWidget(ChatWidgetV9),
@@ -1359,6 +1377,9 @@ impl From<&SourceKind> for KindV1 {
                     rgba: format_rgba(line.rgba),
                 }),
             },
+            SourceKind::Network(network) => Self::Network {
+                address: network.address.clone(),
+            },
             SourceKind::Slideshow(show) => Self::Slideshow {
                 slides: match &show.slides {
                     Slides::Files(files) => SlidesV5::Files {
@@ -1649,6 +1670,7 @@ impl SourceV1 {
                     })
                     .transpose()?,
             },
+            KindV1::Network { address } => SourceKind::Network(NetworkSource { address }),
             KindV1::Slideshow {
                 slides,
                 slide_ms,
@@ -1891,6 +1913,8 @@ mod chat_widget_tests;
 mod effects_tests;
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod network_tests;
 #[cfg(test)]
 mod plugin_tests;
 #[cfg(test)]

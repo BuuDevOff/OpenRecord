@@ -218,6 +218,7 @@ impl Input {
             State::Playlist(player) => player.problem(),
             State::Device(device) => device.problem(),
             State::Plugin(feed) => feed.problem(),
+            State::Network(feed) => feed.problem(),
             State::Browser(feed) => feed.problem().map(PageProblem::reason),
             State::Ready | State::Waiting(_) | State::Live(_) => None,
         }

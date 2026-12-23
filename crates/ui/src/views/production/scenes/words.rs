@@ -73,6 +73,7 @@ pub(in crate::views::production) fn refusal_key(error: &SceneError) -> Key {
         SceneError::InvalidSource(SourceProblem::TextControlCharacter) => {
             Key::RailRefusedTextControl
         }
+        SceneError::InvalidSource(SourceProblem::NetworkAddress(_)) => Key::NetworkRefused,
         SceneError::InvalidSource(_) => Key::RailRefusedSource,
         SceneError::InvalidEffect(_) => Key::RailRefusedEffect,
         SceneError::TooMany(_) => Key::RailRefusedTooMany,

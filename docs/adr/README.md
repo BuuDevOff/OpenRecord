@@ -231,6 +231,7 @@ supersede an earlier one; we never edit history.
 | [0301](0301-delay-clips-replays-skips-and-content-at-another-speed.md) | Clips, chosen replays, marked skips and content at another speed in Instant Delay | proposed |
 | [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | proposed |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
+| [0304](0304-the-sound-of-the-scenes-and-sources-of-the-network.md) | The sound of the scenes, and sources of the network | proposed |
 | [0305](0305-chat-written-to-its-alerts-and-the-widgets-motion.md) | Chats written to, their alerts, and the chat widget's motion and tall-canvas layout | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
 | [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
