@@ -33,7 +33,7 @@ rounds.
 | 11.3 Components, contrast, focus | text and outlines measured over 517 backdrops; every Production button is a Tab stop | `af41a0b7`, `4dcb5185`, `b7737b88` | the notifications bell and the window buttons have no tooltip |
 | 11.4, 11.5 Workspace and panels | six panels open in windows of their own and come back | ADR-0315, `3520b82c`, `61ff8dac` | two displays |
 | 11.6 Transport bar | frames lost and encoder load are measured | `7bdb4749` | nothing on Windows |
-| 11.7 Settings | every category has a page; the start-up scan switch is followed | `2689af5d`, ADR-0249 | two pages say "Coming later": Advanced for threads and a choice of GPU, Privacy for crash reports and data retention |
+| 11.7 Settings | every category has a page; the start-up scan switch is followed | `2689af5d`, ADR-0249 | five pages say "Coming later": Advanced (threads, a choice of GPU), Privacy (crash reports, data retention), Hotkeys (keys of the scenes rail and the preview), Recovery (a folder for repaired copies, the size of the reserve) and Plugins (sound and destinations, packages in one file, news of updates) |
 | 11.8 Appearance | scale from 80 to 150 %, motion, layouts | ADR-0095, ADR-0161 | a look on screen |
 | 11.9 Marketplace and plugins | installed, updated, taken back and removed in Settings; a signed registry is browsed | ADR-0290, ADR-0320, `b6aae00e`, `1298f6e3` | no public registry exists |
 | 11.10 Sizes and keyboard | every page laid out at four sizes and four scales; mixer controls no longer overlap | `d5ef097d` | a real display |
