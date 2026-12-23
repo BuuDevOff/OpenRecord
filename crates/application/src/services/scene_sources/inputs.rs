@@ -737,13 +737,7 @@ impl Input {
                 None => State::Problem(NO_DEVICES.into()),
             },
             SourceKind::Plugin { plugin } => open_plugin(plugin.as_ref(), opening),
-            SourceKind::Network(network) => match (&network.address, opening.network) {
-                (None, _) => State::Problem(network::NO_ADDRESS.into()),
-                (Some(_), None) => State::Problem(network::NOT_PLAYED.into()),
-                (Some(address), Some(reader)) => {
-                    State::Network(Box::new(NetworkFeed::open(address, reader)))
-                }
-            },
+            SourceKind::Network(network) => open_network(network.address.as_deref(), opening),
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
                     let text = Arc::clone(text);
@@ -949,6 +943,17 @@ fn open_plugin(target: Option<&CaptureTarget>, opening: &Opening<'_>) -> State {
     match feed {
         Ok(feed) => State::Plugin(Box::new(feed)),
         Err(problem) => State::Problem(problem.reason().into()),
+    }
+}
+
+/// Read the network video at `address`, or say why it cannot be.
+fn open_network(address: Option<&str>, opening: &Opening<'_>) -> State {
+    match (address, opening.network) {
+        (None, _) => State::Problem(network::NO_ADDRESS.into()),
+        (Some(_), None) => State::Problem(network::NOT_PLAYED.into()),
+        (Some(address), Some(reader)) => {
+            State::Network(Box::new(NetworkFeed::open(address, reader)))
+        }
     }
 }
 

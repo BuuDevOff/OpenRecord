@@ -144,8 +144,7 @@ fn an_address_is_typed_on_the_row_and_shown_without_its_token() {
         rail.rename.as_ref().and_then(|rename| rename.error.clone())
     });
     assert!(error.unwrap().contains("http://"));
-    rig.rail
-        .update(&mut rig.cx, |rail, cx| rail.cancel_rename(cx));
+    rig.rail.update(&mut rig.cx, ScenesRail::cancel_rename);
     assert!(rig.network().unwrap().ends_with("token=secret"));
     // Emptied, it reads nothing.
     type_in(&mut rig, "");
