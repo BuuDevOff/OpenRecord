@@ -115,6 +115,35 @@ struct Run {
     count: u32,
 }
 
+/// Check that every one of `runs` lies in one of `mdats`, the payloads of
+/// the file's `mdat` boxes as (start, end) in file order. The runs may be
+/// in any order; each box is found by halves, as a day of recording holds
+/// tens of thousands of both.
+fn check_in_mdats(runs: &[Run], mdats: &[(u64, u64)]) -> Result<()> {
+    for run in runs {
+        // Boxes do not overlap: only the last one that starts at or before
+        // the run can hold it.
+        let after = mdats.partition_point(|(start, _)| {
+            #[cfg(test)]
+            MDATS_LOOKED_AT.set(MDATS_LOOKED_AT.get() + 1);
+            *start <= run.source
+        });
+        let holds = after
+            .checked_sub(1)
+            .is_some_and(|last| run.source + run.len <= mdats[last].1);
+        if !holds {
+            return Err(DefragmentError::Malformed("samples outside every mdat"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many `mdat` boxes [`check_in_mdats`] looked at on this thread.
+    static MDATS_LOOKED_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// `trex` defaults of a track.
 #[derive(Debug, Clone, Copy, Default)]
 struct Defaults {
@@ -776,15 +805,7 @@ pub fn plan_defragment<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
     if fragments == 0 {
         return Err(DefragmentError::Unsupported("a file without fragments"));
     }
-    for run in &runs {
-        let end = run.source + run.len;
-        if !mdats
-            .iter()
-            .any(|(start, stop)| *start <= run.source && end <= *stop)
-        {
-            return Err(DefragmentError::Malformed("samples outside every mdat"));
-        }
-    }
+    check_in_mdats(&runs, &mdats)?;
     build(&ftyp, &movie, runs, file_len)
 }
 

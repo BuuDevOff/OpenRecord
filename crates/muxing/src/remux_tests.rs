@@ -530,6 +530,82 @@ fn a_duration_past_32_bits_moves_a_header_to_version_1() {
     assert_eq!(long[long.len() - 4..], [0x55, 0xC4, 0, 0]);
 }
 
+/// The runs and `mdat` payloads of a recording of `fragments` fragments
+/// with a picture and six sound tracks, a run of `len` bytes each.
+fn recording_of(fragments: u64, len: u64) -> (Vec<Run>, Vec<(u64, u64)>) {
+    const TRACKS: u64 = 7;
+    let (mut runs, mut mdats) = (Vec::new(), Vec::new());
+    let mut at = 1_000;
+    for _ in 0..fragments {
+        // The moof, then the header of the mdat.
+        let start = at + 900 + 8;
+        at = start + TRACKS * len;
+        mdats.push((start, at));
+        runs.extend((0..TRACKS).map(|track| Run {
+            track: usize::try_from(track).unwrap(),
+            source: start + track * len,
+            len,
+            count: 1,
+        }));
+    }
+    (runs, mdats)
+}
+
+/// The `mdat` of each run is found by halves: a day costs a few more looks
+/// a run than an hour, not 24 times as many.
+#[test]
+fn the_runs_of_a_day_are_found_in_their_mdats_without_looking_at_them_all() {
+    for hours in [1, 24] {
+        // A fragment every two seconds, past 4 GiB in a day.
+        let (mut runs, mdats) = recording_of(hours * 1_800, 20_000);
+        // One look for each halving, and one at what is left.
+        let most = u64::from(mdats.len().ilog2()) + 2;
+        MDATS_LOOKED_AT.set(0);
+        check_in_mdats(&runs, &mdats).unwrap();
+        let looks = MDATS_LOOKED_AT.get();
+        let runs_count = u64::try_from(runs.len()).unwrap();
+        assert_eq!(runs_count, hours * 1_800 * 7);
+        assert!(
+            looks <= runs_count * most,
+            "{hours} h: {looks} looks for {runs_count} runs"
+        );
+        // In any order, as another program may have written them.
+        runs.reverse();
+        check_in_mdats(&runs, &mdats).unwrap();
+    }
+}
+
+#[test]
+fn a_run_outside_every_mdat_is_refused() {
+    let (runs, mdats) = recording_of(3, 100);
+    let (start, stop) = mdats[1];
+    let check = |source: u64, len: u64| {
+        let run = Run {
+            source,
+            len,
+            ..runs[0]
+        };
+        check_in_mdats(&[run], &mdats)
+    };
+    assert_eq!(check(start, stop - start), Ok(()));
+    assert_eq!(check(stop, 0), Ok(()));
+    let outside = Err(DefragmentError::Malformed("samples outside every mdat"));
+    // Before the first, one byte before or past its box, in a moof, across
+    // two boxes, after the last.
+    for (source, len) in [
+        (0, 1),
+        (start - 1, 2),
+        (start, stop - start + 1),
+        (stop + 1, 1),
+        (start, mdats[2].1 - start),
+        (mdats[2].1, 1),
+    ] {
+        assert_eq!(check(source, len), outside, "{source}, {len} bytes");
+    }
+    assert_eq!(check_in_mdats(&runs, &[]), outside);
+    assert_eq!(check_in_mdats(&[], &[]), Ok(()));
+}
+
 /// ffprobe counts the same packets, with the same duration, in the
 /// remuxed file as in the classic writer's, when it is on the PATH.
 #[test]

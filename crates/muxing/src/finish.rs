@@ -33,8 +33,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::{
-    children, find, movie_box, read_fragment, read_movie, read_payload, read_top, u32_at, Chunks,
-    DefragmentError, Movie, Result, Run, Track, FRAGMENT_BRANDS, MAX_FRAGMENT_BOX, MAX_MOVIE_BOX,
+    check_in_mdats, children, find, movie_box, read_fragment, read_movie, read_payload, read_top,
+    u32_at, Chunks, DefragmentError, Movie, Result, Run, Track, FRAGMENT_BRANDS, MAX_FRAGMENT_BOX,
+    MAX_MOVIE_BOX,
 };
 use crate::audio_entry::write_quicktime_sound;
 use crate::boxes::{write_box, write_full_box, Put};
@@ -219,15 +220,7 @@ fn fragments<F: Read + Seek>(
     if fragments == 0 {
         return Err(DefragmentError::Unsupported("a file without fragments"));
     }
-    for run in &runs {
-        let stop = run.source + run.len;
-        if !mdats
-            .iter()
-            .any(|(start, mdat_end)| *start <= run.source && stop <= *mdat_end)
-        {
-            return Err(DefragmentError::Malformed("samples outside every mdat"));
-        }
-    }
+    check_in_mdats(&runs, &mdats)?;
     Ok(Fragments { end, runs, tracks })
 }
 
