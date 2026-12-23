@@ -109,9 +109,9 @@ fn app_canvas(scenes: Arc<SceneService>, clock: &Arc<dyn MediaClock>) -> Program
     with_scene_inputs(canvas, &scene, DisplayBackend::of_system(), clock, None)
 }
 
-/// What `canvas` shows once its first frame is sent: the sources still
-/// opening are said not drawn from then on.
-fn shown_after_first_frame(canvas: &ProgramCanvas) -> CanvasShown {
+/// What `canvas` shows once its first frame is sent, from when on the
+/// sources still opening are said not drawn, and `settled` accepts it.
+fn shown_once(canvas: &ProgramCanvas, settled: impl Fn(&CanvasShown) -> bool) -> CanvasShown {
     let config = VideoCaptureConfig {
         frame_rate: FrameRate::FPS_30,
         frame_queue_capacity: 64,
@@ -124,11 +124,10 @@ fn shown_after_first_frame(canvas: &ProgramCanvas) -> CanvasShown {
         .recv_timeout(Duration::from_secs(10))
         .expect("a first frame");
     assert_eq!(first.frame.size(), (CANVAS.width, CANVAS.height));
-    // The text is rasterized and the slide decoded on the canvas thread:
-    // wait until both are drawn, or the frames say why not.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // The text is rasterized and the slide decoded on threads of their own.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut shown = canvas.shown();
-    while shown.layers < 2 && Instant::now() < deadline {
+    while !settled(&shown) && Instant::now() < deadline {
         let _ = opened.frames.recv_timeout(Duration::from_millis(100));
         shown = canvas.shown();
     }
@@ -148,7 +147,7 @@ fn the_program_canvas_draws_text_and_a_slideshow_folder() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
 
     let canvas = app_canvas(scenes_with_text_and_slideshow(&scratch.0), &clock);
-    let shown = shown_after_first_frame(&canvas);
+    let shown = shown_once(&canvas, |shown| shown.layers == 2);
     assert_eq!(shown.not_drawn, Vec::new(), "every source is drawn");
     assert_eq!(shown.layers, 2, "{shown:?}");
 
@@ -161,9 +160,19 @@ fn the_program_canvas_draws_text_and_a_slideshow_folder() {
         CONFIG,
         clock,
     );
-    let shown = shown_after_first_frame(&bare);
+    let reasons = [
+        "Text is not drawn yet.",
+        "Slideshow folders are not read in this build.",
+    ];
+    let refused = |shown: &CanvasShown| {
+        shown.not_drawn.len() == 2
+            && reasons
+                .iter()
+                .all(|reason| shown.not_drawn.iter().any(|entry| entry.reason == *reason))
+    };
+    let shown = shown_once(&bare, refused);
     assert_eq!(shown.layers, 0, "{shown:?}");
-    assert_eq!(shown.not_drawn.len(), 2, "{shown:?}");
+    assert!(refused(&shown), "{shown:?}");
 }
 
 /// The reason the canvas gives for its one source once it gives one.
