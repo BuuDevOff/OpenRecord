@@ -553,7 +553,7 @@ impl SettingsView {
         };
         let about = div()
             .flex_1()
-            .min_w_0()
+            .min_w(px(200.0))
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -563,6 +563,8 @@ impl SettingsView {
                     .child(channel.name.clone()),
             )
             .child(note(text(about_cover, language), palette));
+        #[cfg(test)]
+        let about = about.debug_selector(|| "delay-plan-about".to_owned());
         let mut row = div()
             .flex()
             .flex_wrap()

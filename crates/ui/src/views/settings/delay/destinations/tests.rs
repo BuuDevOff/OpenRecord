@@ -162,6 +162,16 @@ fn open_over(
     preferences: &Arc<InMemoryPreferencesStore>,
     destinations: &Arc<InMemoryDestinationRepository>,
 ) -> (VisualTestContext, Entity<SettingsView>) {
+    open_in(preferences, destinations, "en-US", 1280.0)
+}
+
+/// The same in the language of `tag`, in a window `width` wide.
+fn open_in(
+    preferences: &Arc<InMemoryPreferencesStore>,
+    destinations: &Arc<InMemoryDestinationRepository>,
+    tag: &str,
+    width: f32,
+) -> (VisualTestContext, Entity<SettingsView>) {
     destinations
         .upsert(channel(PUBLIC, "youtube", "nova_plays"))
         .unwrap();
@@ -177,8 +187,8 @@ fn open_over(
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
-    app.set_global(Locale::from_system_tags(["en-US"]));
-    let window = app.open_window(size(px(1280.0), px(900.0)), |_, cx| {
+    app.set_global(Locale::from_system_tags([tag]));
+    let window = app.open_window(size(px(width), px(900.0)), |_, cx| {
         SettingsView::new(WeakEntity::new_invalid(), cx)
     });
     let view = window.root(&mut app).expect("the window's root");
@@ -351,6 +361,23 @@ fn each_channel_can_be_covered_or_left_out_by_the_user() {
     frame(&mut cx);
     assert_eq!(saved(&preferences).protected(public), Some(false));
     assert_eq!(raised(&saved(&preferences)), Vec::<String>::new());
+}
+
+#[test]
+fn a_channel_keeps_room_for_its_name_beside_its_switches() {
+    // The minimum window, and French, whose words are the longest.
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let plan = DelayPlanPreferences {
+        per_destination: true,
+        ..DelayPlanPreferences::DEFAULT
+    };
+    preferences.save_delay_plan(&plan).unwrap();
+    for width in [960.0, 1100.0, 1280.0, 1440.0] {
+        let destinations = Arc::new(InMemoryDestinationRepository::default());
+        let (mut cx, _view) = open_in(&preferences, &destinations, "fr-FR", width);
+        let about = cx.debug_bounds("delay-plan-about").expect("a channel");
+        assert!(about.size.width >= px(180.0), "{width}: {about:?}");
+    }
 }
 
 #[test]
