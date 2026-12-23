@@ -7,19 +7,18 @@ later change can find out why things are the way they are.
 ## The index
 
 [`docs/adr/README.md`](../adr/README.md) lists every ADR with its number,
-title and status. On 2026-12-22 it held 206 ADRs, from ADR-0001 to
-ADR-0276: 22 accepted and 184 proposed. Numbers are not contiguous:
-gaps are numbers that were set aside and never used, or are held by work
-in progress.
+title and status. The owner accepted every one written until 2026-12-22;
+later ones start as proposed. Numbers are not contiguous: gaps are
+numbers that were set aside and never used, or are held by work in
+progress.
 
 Statuses:
 
 - **proposed**: written and usually implemented, waiting for the
-  owner's review. Most ADRs are here: code follows them, but they can
-  still change.
-- **accepted**: the owner agreed. An accepted ADR is not rewritten: a
-  later ADR amends or supersedes it, and the earlier one gets a line
-  pointing to it.
+  owner's review. Code follows it, but it can still change.
+- **accepted**: the owner agreed. Most ADRs are here. An accepted ADR is
+  not rewritten: a later ADR amends or supersedes it, and the earlier one
+  gets a line pointing to it.
 - **superseded by ADR-XXXX** or **deprecated**: kept for history.
 
 Good first reads: [ADR-0002](../adr/0002-hexagonal-architecture.md)
@@ -44,9 +43,11 @@ adapter, a file format or a format version, a threading or durability
 choice, a security boundary, or anything a later change would need the
 reason for.
 
-A small change inside an existing decision does not need a new ADR; a
-line added to the ADR it follows (what was built, where, how it is
-tested) keeps it current. That is allowed while the ADR is proposed.
+A small change that stays inside an existing decision does not need a new
+ADR. While the ADR it follows is still proposed, a line added there (what
+was built, where, how it is tested) keeps it current. Check the status
+first: an accepted ADR is not edited, and a change to what it decided
+needs a new ADR that amends it.
 
 ## Writing one
 
