@@ -227,8 +227,19 @@ Rules:
 Tests that need hardware, a person, an outside service or a long time
 are marked `#[ignore = "<why, and how to run it>"]`: live desktop
 capture, NVENC and the other hardware encoders, real WASAPI devices,
-writes to the real credential store, soak tests and benchmarks. CI never
-runs them. Run one by its target, in release when its reason says so:
+writes to the real credential store, soak tests and benchmarks. The `ci`
+workflow never runs them. Two workflows of their own run a few of them on
+Windows machines made for the run, when a push to `main` changes the code
+they check, or by hand from the Actions page:
+
+| Workflow | Ignored tests | Runs when these change |
+| --- | --- | --- |
+| [`credential-store.yml`](../../.github/workflows/credential-store.yml) | `os_credential_store_live` (`openrecord-storage`) | `crates/storage/src/credentials.rs`, the test |
+| [`desktop-session.yml`](../../.github/workflows/desktop-session.yml) | `exposure_live` (`openrecord-platform`) | `crates/platform/src/exposure/`, the test |
+
+A pull request does not run them: look at these workflows after the
+merge. Run an ignored test by its target, in release when its reason says
+so:
 
 ```sh
 cargo test --release -p <crate> --test <file> -- --ignored --nocapture
