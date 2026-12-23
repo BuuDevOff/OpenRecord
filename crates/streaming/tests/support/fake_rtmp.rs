@@ -384,6 +384,10 @@ impl Shared {
 // Connection
 // ---------------------------------------------------------------------------
 
+/// Between two looks at a connection that has nothing. Never a read with a
+/// time limit: Windows loses what comes as the limit runs out.
+const NAP: Duration = Duration::from_millis(2);
+
 enum Io {
     Plain(TcpStream),
     Tls(Box<StreamOwned<ServerConnection, TcpStream>>),
@@ -391,10 +395,16 @@ enum Io {
 
 impl Io {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
+        self.tcp().set_nonblocking(true)?;
+        let read = match self {
             Self::Plain(tcp) => tcp.read(buf),
             Self::Tls(tls) => tls.read(buf),
+        };
+        self.tcp().set_nonblocking(false)?;
+        if matches!(&read, Err(error) if error.kind() == ErrorKind::WouldBlock) {
+            std::thread::sleep(NAP);
         }
+        read
     }
 
     fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
@@ -667,9 +677,7 @@ impl Conn<'_> {
 }
 
 fn serve(tcp: TcpStream, tls: Option<Arc<ServerConfig>>, behavior: &Behavior, shared: &Shared) {
-    tcp.set_nonblocking(false).unwrap();
-    tcp.set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
+    tcp.set_nonblocking(true).unwrap();
     tcp.set_nodelay(true).unwrap();
     // The first byte, before TLS: 0x16 for a TLS handshake, 3 for RTMP.
     let mut first = [0_u8; 1];
@@ -684,10 +692,12 @@ fn serve(tcp: TcpStream, tls: Option<Arc<ServerConfig>>, behavior: &Behavior, sh
                 if shared.stopped() || Instant::now() > deadline {
                     return;
                 }
+                std::thread::sleep(NAP);
             }
             _ => return,
         }
     }
+    tcp.set_nonblocking(false).unwrap();
     let io = match tls {
         None => Io::Plain(tcp),
         Some(config) => {
