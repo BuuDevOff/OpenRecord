@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -93,6 +93,8 @@ mod opus;
 mod late_whip;
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;
+/// An encoder that does not keep up (ADR-0349).
+mod slow_encoder;
 /// Record on the H.264 program Go Live streams from, with sound.
 mod shared_program;
 
@@ -253,9 +255,9 @@ struct PacedSession {
     descriptor: VideoCaptureSourceDescriptor,
     sender: Option<Sender<CapturedVideoFrame>>,
     stop: Arc<AtomicBool>,
-    producer: Option<JoinHandle<(u64, u64)>>,
-    delivered: u64,
-    dropped: u64,
+    producer: Option<JoinHandle<()>>,
+    /// Frames delivered and dropped so far.
+    counts: Arc<[AtomicU64; 2]>,
 }
 
 impl VideoCaptureSession for PacedSession {
@@ -264,9 +266,9 @@ impl VideoCaptureSession for PacedSession {
         let source = self.descriptor.id.clone();
         let clock = Arc::clone(&self.clock);
         let stop = Arc::clone(&self.stop);
+        let counts = Arc::clone(&self.counts);
         self.producer = Some(std::thread::spawn(move || {
             let start = clock.now().as_nanos().unwrap();
-            let (mut sent, mut dropped) = (0, 0);
             for index in 0.. {
                 let at = start
                     + FrameRate::FPS_30
@@ -276,7 +278,7 @@ impl VideoCaptureSession for PacedSession {
                         .ticks;
                 loop {
                     if stop.load(Ordering::Acquire) {
-                        return (sent, dropped);
+                        return;
                     }
                     let wait = at - clock.now().as_nanos().unwrap();
                     if wait <= 0 {
@@ -293,13 +295,13 @@ impl VideoCaptureSession for PacedSession {
                     source: source.clone(),
                     dropped_since_last: 0,
                 };
-                match sender.try_send(captured) {
-                    Ok(()) => sent += 1,
-                    Err(TrySendError::Full(_)) => dropped += 1,
+                let count = match sender.try_send(captured) {
+                    Ok(()) => &counts[0],
+                    Err(TrySendError::Full(_)) => &counts[1],
                     Err(TrySendError::Disconnected(_)) => break,
-                }
+                };
+                count.fetch_add(1, Ordering::Relaxed);
             }
-            (sent, dropped)
         }));
         Ok(())
     }
@@ -307,7 +309,7 @@ impl VideoCaptureSession for PacedSession {
     fn stop(&mut self) -> Result<(), CaptureError> {
         self.stop.store(true, Ordering::Release);
         if let Some(producer) = self.producer.take() {
-            (self.delivered, self.dropped) = producer.join().unwrap_or((0, 0));
+            let _ = producer.join();
         }
         Ok(())
     }
@@ -318,8 +320,8 @@ impl VideoCaptureSession for PacedSession {
 
     fn metrics(&self) -> VideoCaptureMetricsSnapshot {
         VideoCaptureMetricsSnapshot {
-            frames_delivered: self.delivered,
-            frames_dropped: self.dropped,
+            frames_delivered: self.counts[0].load(Ordering::Relaxed),
+            frames_dropped: self.counts[1].load(Ordering::Relaxed),
             ..VideoCaptureMetricsSnapshot::default()
         }
     }
@@ -352,8 +354,7 @@ impl VideoCapturePort for PacedSource {
                 sender: Some(frames_tx),
                 stop: Arc::new(AtomicBool::new(false)),
                 producer: None,
-                delivered: 0,
-                dropped: 0,
+                counts: Arc::default(),
             }),
             frames: frames_rx,
             events: events_rx,
@@ -505,7 +506,7 @@ fn engine_parts(backend: &FakeDeviceBackend, clock: &Arc<dyn MediaClock>) -> Eng
     }
 }
 
-fn recorder(launcher: AvLauncher<PatternVideo>, dir: &Path) -> RecorderService {
+fn recorder<V: VideoSide + 'static>(launcher: AvLauncher<V>, dir: &Path) -> RecorderService {
     RecorderService::new(
         Arc::new(launcher),
         folder_service(

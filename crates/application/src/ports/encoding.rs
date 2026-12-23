@@ -11,7 +11,9 @@
 //! real-time path.
 
 use async_trait::async_trait;
-use bytes::Bytes;
+/// The bytes of a packet and of a codec configuration record, named here
+/// for encoders written outside this crate.
+pub use bytes::Bytes;
 use openrecord_media_core::{
     AudioFrame, ColorSpace, FrameRate, FrameStorage, PixelFormat, Timestamp, VideoFrame,
 };

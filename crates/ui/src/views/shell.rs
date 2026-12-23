@@ -227,6 +227,8 @@ impl Shell {
         second_start::watch(window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).
         crate::adaptive::follow(cx);
+        // A software encoder that does not keep up (ADR-0349).
+        crate::keep_up::follow(cx);
         // Background events are told to the system too while the window
         // is not in front (ADR-0247).
         notifications.update(cx, |notifications, cx| {

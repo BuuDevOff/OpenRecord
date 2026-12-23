@@ -20,6 +20,7 @@ mod assets;
 mod backdrop;
 mod components;
 mod exposure;
+mod keep_up;
 mod locale;
 pub mod media;
 mod native;
