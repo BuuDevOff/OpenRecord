@@ -213,7 +213,8 @@ pub fn launcher(
         Arc::clone(&program.outputs),
         Arc::new(own),
     )
-    .with_valve(valve);
+    .with_valve(valve)
+    .with_codec_choice(program.windows.preferences());
     #[cfg(test)]
     let recorder = match &program.volume {
         Some(volume) => recorder.with_volume(volume()),

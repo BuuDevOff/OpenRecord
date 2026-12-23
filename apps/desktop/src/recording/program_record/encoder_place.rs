@@ -125,7 +125,7 @@ impl ProgramRecorder {
 
 /// Whether a stream runs on `outputs`, read without waiting for a start
 /// or a stop that holds them.
-fn is_live(outputs: &ProgramOutputs) -> bool {
+pub(super) fn is_live(outputs: &ProgramOutputs) -> bool {
     outputs.stream_health().is_some()
 }
 

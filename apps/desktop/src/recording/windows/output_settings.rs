@@ -290,4 +290,8 @@ impl OutputEncoderSource for ProgramEncoder {
     fn software_encoding(&self) -> Option<SoftwareEncoding> {
         self.program.software_encoding_now()
     }
+
+    fn records_vp9(&self) -> Option<bool> {
+        self.program.vp9_offered()
+    }
 }

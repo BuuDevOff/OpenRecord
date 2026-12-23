@@ -100,13 +100,13 @@ impl PublishConnection for SinkConnection {
 }
 
 /// A stream to one custom destination the sink stands for.
-struct Live {
+pub(in crate::recording) struct Live {
     service: StreamingService,
     video: Arc<AtomicU64>,
 }
 
 impl Live {
-    fn new() -> Self {
+    pub(in crate::recording) fn new() -> Self {
         let sink = Sink::default();
         let video = Arc::clone(&sink.video);
         Self {
@@ -115,7 +115,7 @@ impl Live {
         }
     }
 
-    fn start(&self, outputs: &ProgramOutputs) {
+    pub(in crate::recording) fn start(&self, outputs: &ProgramOutputs) {
         let id = DestinationId::from_raw(1);
         let target: (DestinationId, Result<PublishTarget, DestinationError>) = (
             id,
@@ -133,7 +133,7 @@ impl Live {
             .expect("the stream starts");
     }
 
-    fn sent(&self) -> u64 {
+    pub(in crate::recording) fn sent(&self) -> u64 {
         self.video.load(Ordering::Relaxed)
     }
 }

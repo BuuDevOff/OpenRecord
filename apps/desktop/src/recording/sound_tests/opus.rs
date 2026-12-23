@@ -17,7 +17,9 @@ use crate::recording::finish::FinishingLauncher;
 
 /// Record the first two tracks of `routing`, both in Opus, through one
 /// undoable edit, as the Audio page does.
-fn choose_opus(routing: &openrecord_application::services::audio_routing::AudioRoutingService) {
+pub(super) fn choose_opus(
+    routing: &openrecord_application::services::audio_routing::AudioRoutingService,
+) {
     routing
         .edit_with(|draft| {
             let mut routes = draft.routes.clone();
@@ -32,7 +34,7 @@ fn choose_opus(routing: &openrecord_application::services::audio_routing::AudioR
 }
 
 /// The app's encoders on a system without an AAC one.
-fn encoders() -> AudioEncoders {
+pub(super) fn encoders() -> AudioEncoders {
     AudioEncoders {
         port: Arc::new(AudioCodecRegistry::new()),
         aac: None,
@@ -55,7 +57,7 @@ fn record_a_second(recorder: &RecorderService) -> (RecordedFile, Option<String>)
     (recorder.stop().expect("the recording stops"), note)
 }
 
-fn tools_present() -> bool {
+pub(super) fn tools_present() -> bool {
     let runs = |tool: &str| {
         Command::new(tool)
             .arg("-version")

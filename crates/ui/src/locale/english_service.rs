@@ -361,6 +361,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Recording on the stream's encoder: the file gets the streamed packets.",
     ),
     (
+        Key::ServiceRecordingInVp9OnAnEncoder,
+        "Recording in VP9 on an encoder of its own.",
+    ),
+    (
+        Key::ServiceVp9HasNoWorkingEncoderOn,
+        "VP9 has no working encoder on this computer: recording in the usual codec.",
+    ),
+    (
+        Key::ServiceNoVp9EncoderWorksHere,
+        "No VP9 encoder works here.",
+    ),
+    (
         Key::ServiceNoSceneIsOnAirOn,
         "Nothing is on air on this canvas: add a source to its scene first.",
     ),

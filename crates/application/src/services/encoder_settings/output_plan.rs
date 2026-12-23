@@ -61,6 +61,13 @@ pub trait OutputEncoderSource: Send + Sync {
     fn software_encoding(&self) -> Option<SoftwareEncoding> {
         None
     }
+
+    /// Whether this computer has an encoder for recordings in VP9
+    /// (ADR-0343); `None` while it is not known. Never waits: the first
+    /// call may start looking for one.
+    fn records_vp9(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// No encoder is named: the in-memory services, and systems that record

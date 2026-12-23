@@ -235,17 +235,11 @@ impl VideoPath {
     /// encoded at 360×640), its sides even (ADR-0321).
     #[must_use]
     pub fn encoded_size(self, (width, height): (u32, u32)) -> (u32, u32) {
-        let (most_wide, most_high) = self.size();
-        let budget = f64::from(most_wide) * f64::from(most_high);
-        let pixels = f64::from(width) * f64::from(height);
-        if !self.encodes_small() || pixels <= budget {
-            return (width, height);
+        if self.encodes_small() {
+            within_pixels((width, height), self.size())
+        } else {
+            (width, height)
         }
-        let scale = (budget / pixels).sqrt();
-        // Rounded sides of at most the canvas's: no value is cut.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let even = |side: u32| ((f64::from(side) * scale / 2.0).round().max(8.0) as u32) * 2;
-        (even(width), even(height))
     }
 
     /// The rate a scene canvas of `rate` is composed and encoded at: its
@@ -338,6 +332,22 @@ impl VideoPath {
         };
         (BackendId::new(backend), config)
     }
+}
+
+/// `width` × `height` when it has no more pixels than `most`, else its
+/// shape within as many pixels, its sides even.
+#[must_use]
+pub fn within_pixels((width, height): (u32, u32), most: (u32, u32)) -> (u32, u32) {
+    let budget = f64::from(most.0) * f64::from(most.1);
+    let pixels = f64::from(width) * f64::from(height);
+    if pixels <= budget {
+        return (width, height);
+    }
+    let scale = (budget / pixels).sqrt();
+    // Rounded sides of at most the canvas's: no value is cut.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let even = |side: u32| ((f64::from(side) * scale / 2.0).round().max(8.0) as u32) * 2;
+    (even(width), even(height))
 }
 
 /// The plan of recording `id` of `source` along `path`: a constant 30 fps

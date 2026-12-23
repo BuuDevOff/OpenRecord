@@ -88,6 +88,8 @@ const RECORD_FOR: Duration = Duration::from_secs(3);
 mod finish;
 /// Tracks recorded in Opus (ADR-0310).
 mod opus;
+/// Recordings in VP9 (ADR-0343).
+mod vp9;
 
 /// A WHIP channel turned on during a recording goes live with its sound.
 mod late_whip;

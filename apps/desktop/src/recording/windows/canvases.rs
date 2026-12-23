@@ -132,6 +132,7 @@ impl WindowsProgram {
         beside.program.clone_from(&self.program);
         beside.canvas_id = Some(canvas.id());
         beside.shared_capture.clone_from(&self.shared_capture);
+        beside.vp9.clone_from(&self.vp9);
         info!(
             canvas = canvas.id().get(),
             "a canvas is composed beside the program"

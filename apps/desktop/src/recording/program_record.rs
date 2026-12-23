@@ -37,6 +37,7 @@ use std::time::Duration;
 
 use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
     RecordingContainer, RecordingLauncher, SplitRequest,
@@ -61,6 +62,7 @@ use crate::sound::NoSound;
 use encoder_place::{on_stream_note, ProgramEncode};
 
 pub(super) mod canvases;
+pub(super) mod chosen_codec;
 pub(super) mod encoder_place;
 
 /// Why a recording on the program did not start, when nothing more
@@ -110,6 +112,22 @@ pub trait ProgramSide: Send + Sync {
     fn encoder_note(&self) -> Option<String> {
         None
     }
+
+    /// What starts a recording of its picture in VP9 on an encoder of its
+    /// own (ADR-0343), its files written through `valve`; `None` when
+    /// there is no encoder for it. Asked at a start: it looks for one.
+    fn vp9_launcher(
+        self: Arc<Self>,
+        _valve: Option<SpaceValve>,
+    ) -> Option<Arc<dyn RecordingLauncher>> {
+        None
+    }
+
+    /// What such a recording captures, or why it cannot; `None` when a
+    /// start found no encoder for it. Looks for none.
+    fn vp9_setup(&self) -> Option<Result<String, String>> {
+        None
+    }
 }
 
 impl ProgramSide for WindowsProgram {
@@ -148,6 +166,17 @@ impl ProgramSide for WindowsProgram {
     fn encoder_note(&self) -> Option<String> {
         self.fallback_note()
     }
+
+    fn vp9_launcher(
+        self: Arc<Self>,
+        valve: Option<SpaceValve>,
+    ) -> Option<Arc<dyn RecordingLauncher>> {
+        self.records_in_vp9(valve)
+    }
+
+    fn vp9_setup(&self) -> Option<Result<String, String>> {
+        (!self.lacks_vp9()).then(|| WindowsProgram::vp9_setup(self))
+    }
 }
 
 /// The Record launcher: on the program pipeline when it runs NVENC,
@@ -166,6 +195,9 @@ pub struct ProgramRecorder {
     /// The canvases composed beside the program, which record a canvas
     /// other than its own (ADR-0276); `None`: the PC canvas alone.
     canvases: Option<Arc<dyn canvases::CanvasRecording>>,
+    /// Where the codec chosen for recordings is read at each start
+    /// (ADR-0343); `None`: the program's, always.
+    codecs: Option<Arc<dyn PreferencesStore>>,
     /// Tests: the volume each recording's file and journal are written
     /// on, around the files the launch created, the later parts of a
     /// split recording's included.
@@ -195,6 +227,7 @@ impl ProgramRecorder {
             sessions: AtomicU64::new(0),
             valve: None,
             canvases: None,
+            codecs: None,
             #[cfg(test)]
             volume: None,
         }
@@ -258,6 +291,9 @@ fn has_extension(path: &Path, container: RecordingContainer) -> bool {
 
 impl RecordingLauncher for ProgramRecorder {
     fn setup(&self) -> Result<String, String> {
+        if let Some(vp9) = self.vp9_setup() {
+            return vp9;
+        }
         if self.program.records() {
             self.program.setup()
         } else {
@@ -274,12 +310,15 @@ impl RecordingLauncher for ProgramRecorder {
         path: &Path,
         container: RecordingContainer,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        let placement = self.placement(container, true);
-        if let Some(own) = self.launch_own(&placement, |own| own.launch_in(path, container)) {
-            return own;
-        }
-        let on = self.on_program();
-        self.launch_with(&on, path, container, None, &RecordedTracks::All)
+        let all = RecordedTracks::All;
+        self.in_chosen_codec(None, (path, container, None, &all), || {
+            let placement = self.placement(container, true);
+            if let Some(own) = self.launch_own(&placement, |own| own.launch_in(path, container)) {
+                return own;
+            }
+            let on = self.on_program();
+            self.launch_with(&on, path, container, None, &all)
+        })
     }
 
     /// The program splits as the application's recordings do; a pipeline
@@ -294,14 +333,17 @@ impl RecordingLauncher for ProgramRecorder {
         container: RecordingContainer,
         split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        let placement = self.placement(container, true);
-        if let Some(own) = self.launch_own(&placement, |own| {
-            own.launch_split(path, container, split.clone())
-        }) {
-            return own;
-        }
-        let on = self.on_program();
-        self.launch_with(&on, path, container, Some(split), &RecordedTracks::All)
+        let all = RecordedTracks::All;
+        self.in_chosen_codec(None, (path, container, Some(&split), &all), || {
+            let placement = self.placement(container, true);
+            if let Some(own) = self.launch_own(&placement, |own| {
+                own.launch_split(path, container, split.clone())
+            }) {
+                return own;
+            }
+            let on = self.on_program();
+            self.launch_with(&on, path, container, Some(split.clone()), &all)
+        })
     }
 
     /// The chosen canvas with the chosen tracks (ADR-0191): the program's
@@ -317,23 +359,27 @@ impl RecordingLauncher for ProgramRecorder {
         split: Option<SplitRequest>,
         choice: &RecordingChoice,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        if let Some(beside) = self.canvas_beside(choice)? {
-            return self.launch_with(&beside, path, container, split, &choice.tracks);
-        }
-        let placement = self.placement(container, true);
-        // The program's canvas, whatever its mode, is that launcher's own
-        // picture.
-        let tracks = RecordingChoice {
-            canvas: None,
-            tracks: choice.tracks.clone(),
-        };
-        if let Some(own) = self.launch_own(&placement, |own| {
-            own.launch_selected(path, container, split.clone(), &tracks)
-        }) {
-            return own;
-        }
-        let on = self.on_program();
-        self.launch_with(&on, path, container, split, &choice.tracks)
+        let beside = self.canvas_beside(choice)?;
+        let asked = (path, container, split.as_ref(), &choice.tracks);
+        self.in_chosen_codec(beside.as_ref(), asked, || {
+            if let Some(beside) = &beside {
+                return self.launch_with(beside, path, container, split.clone(), &choice.tracks);
+            }
+            let placement = self.placement(container, true);
+            // The program's canvas, whatever its mode, is that launcher's
+            // own picture.
+            let tracks = RecordingChoice {
+                canvas: None,
+                tracks: choice.tracks.clone(),
+            };
+            if let Some(own) = self.launch_own(&placement, |own| {
+                own.launch_selected(path, container, split.clone(), &tracks)
+            }) {
+                return own;
+            }
+            let on = self.on_program();
+            self.launch_with(&on, path, container, split.clone(), &choice.tracks)
+        })
     }
 }
 

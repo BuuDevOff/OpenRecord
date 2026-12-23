@@ -236,6 +236,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Enregistrement sur l’encodeur du stream\u{a0}: le fichier reçoit les paquets diffusés.",
     ),
     (
+        Key::ServiceRecordingInVp9OnAnEncoder,
+        "Enregistrement en VP9 sur son propre encodeur.",
+    ),
+    (
+        Key::ServiceVp9HasNoWorkingEncoderOn,
+        "Aucun encodeur VP9 ne fonctionne sur cet ordinateur\u{a0}: enregistrement dans le codec habituel.",
+    ),
+    (
+        Key::ServiceNoVp9EncoderWorksHere,
+        "Aucun encodeur VP9 ne marche ici.",
+    ),
+    (
         Key::ServiceNoSceneIsOnAirOn,
         "Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une source à sa scène.",
     ),

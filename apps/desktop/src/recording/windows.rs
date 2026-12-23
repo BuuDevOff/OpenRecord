@@ -120,6 +120,9 @@ mod transfer_log_tests;
 #[cfg(test)]
 mod transition_canvas_tests;
 mod transitions;
+mod vp9_recording;
+#[cfg(test)]
+mod vp9_recording_tests;
 #[cfg(test)]
 mod widget_tests;
 
@@ -797,6 +800,8 @@ pub struct WindowsProgram {
     /// What the encoder of a stream with an encode of its own differs by
     /// (ADR-0321); `None` for a canvas's shared program.
     encode: Option<StreamEncode>,
+    /// Whether this computer has a VP9 encoder for recordings (ADR-0343).
+    vp9: vp9_recording::Listing,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -833,6 +838,7 @@ impl WindowsProgram {
             canvas_id: None,
             shared_capture: None,
             encode: None,
+            vp9: vp9_recording::Listing::default(),
         }
     }
 
@@ -1041,9 +1047,18 @@ impl WindowsProgram {
     /// The scene in use composed on `prepared`'s path, its canvas and its
     /// shape; `None` when the primary display is captured instead.
     fn compose(&self, prepared: &Prepared) -> Option<(Assembly, Arc<ProgramCanvas>, SceneShape)> {
+        self.compose_at(prepared, || self.scene_shape(prepared.path))
+    }
+
+    /// [`compose`](Self::compose) at the shape `shape` gives.
+    fn compose_at(
+        &self,
+        prepared: &Prepared,
+        shape: impl FnOnce() -> SceneShape,
+    ) -> Option<(Assembly, Arc<ProgramCanvas>, SceneShape)> {
         let scene = self.scene_in_use(prepared)?;
         let device = prepared.composer()?;
-        let shape = self.scene_shape(prepared.path);
+        let shape = shape();
         let capture = (
             prepared.display,
             self.capture_port(prepared.display, device),
