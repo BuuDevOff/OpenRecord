@@ -169,6 +169,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’état de la chaîne n’a pas été enregistré\u{a0}: {error}. Il est revenu comme avant.",
     ),
     (
+        Key::PanelNotRetried,
+        "Réessayer n’a pas reconnecté la chaîne. {error}",
+    ),
+    (
         Key::DestRemovedNotFollowed,
         "La destination est retirée. {error}",
     ),

@@ -75,8 +75,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Copiez de nouveau le serveur et la clé de stream depuis la plateforme dans Paramètres > Destinations, puis appuyez sur Réessayer sur la ligne de la chaîne.",
     ),
     (
+        Key::StreamDoSetup,
+        "Dans Paramètres > Destinations, vérifiez le serveur et la clé de stream de la chaîne. Si elle diffuse un canevas à elle, vérifiez dans Paramètres > Vidéo que ce canevas est allumé. Appuyez ensuite sur Réessayer sur la ligne de la chaîne.",
+    ),
+    (
         Key::StreamDoCodec,
-        "Dans Paramètres > Destinations, donnez un autre codec ou un autre protocole à la chaîne. WHIP demande aussi 0 image B dans Paramètres > Sortie. Terminez ensuite le stream et repassez en direct.",
+        "Dans Paramètres > Destinations, donnez un autre codec ou un autre protocole à la chaîne. En WHIP, réglez les images B sur 0 dans Paramètres > Sortie et, si vous avez allumé la chaîne pendant un enregistrement, arrêtez-le. Terminez ensuite le stream et repassez en direct.",
     ),
     (
         Key::StreamDoAddress,

@@ -665,6 +665,7 @@ impl GoLive for FakeLive {
             .lock()
             .expect("the retry lock")
             .push(destination);
+        self.inside(destination)?;
         self.stream.set(destination, LinkStatus::Connecting, None);
         Ok(())
     }
@@ -1045,6 +1046,37 @@ fn a_retry_connects_only_the_failed_channel_and_stops_nothing() {
     assert_eq!(live.stops.load(Ordering::SeqCst), 0);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
     assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn a_retry_the_stream_refuses_says_why_until_the_next_press() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    live.stream.set(ids[0], live_at(6_000), Some(30));
+    let failed = LinkStatus::Failed {
+        reason: StreamFailure::NotConfigured,
+    };
+    live.stream.set(ids[1], failed, None);
+    // Its canvas was turned on after the stream started.
+    live.outside.lock().unwrap().push(ids[1]);
+    sample(&mut cx);
+    let press = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.run_retry(&[ids[1]], cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            let errors = view.channels.errors().map(|error| error.to_string());
+            errors.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        press(&mut cx),
+        ["Retry did not connect the channel. That channel is not part of this stream; it joins at the next Go Live."]
+    );
+    live.outside.lock().unwrap().clear();
+    assert_eq!(press(&mut cx), Vec::<String>::new());
+    assert_eq!(live.retried(), [ids[1], ids[1]]);
 }
 
 #[test]

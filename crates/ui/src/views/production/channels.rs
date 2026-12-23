@@ -404,8 +404,9 @@ impl ChannelList {
         self.reshow();
     }
 
-    /// The switch was saved and the running stream did not follow it, for
-    /// the reason `refused` says; it is shown until the next switch.
+    /// The switch was saved and the running stream did not follow it, or a
+    /// Retry was refused, for the reason `refused` says; it is shown until
+    /// the next switch or Retry.
     pub fn not_followed(&mut self, refused: Option<Sentence>) {
         if refused.is_some() {
             self.save_error = refused;
@@ -486,6 +487,7 @@ impl ChannelList {
             ready.push(RELAY_DESTINATION);
         }
         if !ready.is_empty() {
+            self.save_error = None;
             self.retrying.extend_from_slice(&ready);
             self.reshow();
         }

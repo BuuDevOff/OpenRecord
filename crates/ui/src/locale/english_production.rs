@@ -75,8 +75,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Copy the server and the stream key again from the platform into Settings > Destinations, then press Retry on the channel's row.",
     ),
     (
+        Key::StreamDoSetup,
+        "In Settings > Destinations, check the channel's server and stream key. If it streams a canvas of its own, check in Settings > Video that this canvas is on. Then press Retry on the channel's row.",
+    ),
+    (
         Key::StreamDoCodec,
-        "In Settings > Destinations, give the channel another codec or protocol. WHIP also needs B-frames at 0 in Settings > Output. Then end the stream and go live again.",
+        "In Settings > Destinations, give the channel another codec or protocol. Over WHIP, set B-frames to 0 in Settings > Output, and if you turned the channel on while recording, stop the recording. Then end the stream and go live again.",
     ),
     (
         Key::StreamDoAddress,

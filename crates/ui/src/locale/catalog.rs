@@ -2152,6 +2152,7 @@ keys! {
     /// What to do about a channel that failed, whole sentences after the
     /// `StreamWhy*` one.
     StreamDoKey = "production.stream.do.key",
+    StreamDoSetup = "production.stream.do.setup",
     StreamDoCodec = "production.stream.do.codec",
     StreamDoAddress = "production.stream.do.address",
     StreamDoServer = "production.stream.do.server",
@@ -2253,6 +2254,8 @@ keys! {
     /// The switch of a channel is saved, and the running stream did not
     /// take it: `{error}` is a sentence.
     PanelSwitchNotFollowed = "production.panels.switch_not_followed",
+    /// A Retry the running stream refused: `{error}` is a sentence.
+    PanelNotRetried = "production.panels.not_retried",
     /// A destination removed while live that the stream still goes to:
     /// `{error}` is a sentence.
     DestRemovedNotFollowed = "settings.destinations.removed_not_followed",

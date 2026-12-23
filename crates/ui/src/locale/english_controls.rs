@@ -133,6 +133,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The channel's switch was not saved: {error}. It is back as it was.",
     ),
     (
+        Key::PanelNotRetried,
+        "Retry did not connect the channel. {error}",
+    ),
+    (
         Key::DestRemovedNotFollowed,
         "The destination is removed. {error}",
     ),

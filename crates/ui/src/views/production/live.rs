@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
 use openrecord_application::ports::live::upload::UploadWarning;
-use openrecord_application::ports::live::{GoLive, LiveHealth, LiveStatus};
+use openrecord_application::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
@@ -49,7 +49,7 @@ use super::controls::{elapsed, GoLiveControl, LiveAction};
 use super::stream_health::{with_health, HealthWatch};
 use super::stream_status::{summary, CongestionWatch, LiveSummary};
 use super::ProductionView;
-use crate::locale::{self, fill, Key, Language};
+use crate::locale::{self, fill, Key, Language, Reason, Sentence};
 use crate::services::UiServices;
 
 /// The Go Live control as the view knows it.
@@ -449,16 +449,23 @@ impl ProductionView {
         let stream = Arc::clone(&services.stream_status);
         let retried = ready.clone();
         cx.spawn(async move |this, cx| {
-            let (status, statuses) = cx
+            let (status, statuses, refused) = cx
                 .background_executor()
                 .spawn(async move {
+                    let mut refused = None;
                     for id in &retried {
-                        // A refusal shows in the channel's status.
                         if let Err(error) = live.retry(*id) {
                             tracing::info!(%error, destination = id.get(), "go live: retry");
+                            // The others show in the channel's status.
+                            if matches!(error, LiveError::Failed(_)) {
+                                refused = Some(
+                                    Sentence::new(Key::PanelNotRetried)
+                                        .with_reason("error", Reason::of(&error)),
+                                );
+                            }
                         }
                     }
-                    (live.status(), stream.statuses())
+                    (live.status(), stream.statuses(), refused)
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -467,6 +474,7 @@ impl ProductionView {
                 view.live.apply_destinations(&statuses);
                 let offered = view.live.retry_offered();
                 view.channels.finish_retry(&ready, statuses, offered);
+                view.channels.not_followed(refused);
                 view.request_redraw(cx);
             })
             .ok();

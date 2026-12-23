@@ -8,7 +8,9 @@ use super::{text, Key, Language};
 /// What the user can do about `failure`, in whole sentences.
 pub(crate) fn stream_advice(failure: StreamFailure, language: Language) -> &'static str {
     let key = match failure {
-        StreamFailure::NotConfigured | StreamFailure::Rejected => Key::StreamDoKey,
+        // Its canvas turned off reads the same as a missing key.
+        StreamFailure::NotConfigured => Key::StreamDoSetup,
+        StreamFailure::Rejected => Key::StreamDoKey,
         StreamFailure::UnsupportedProtocol | StreamFailure::UnsupportedCodec => Key::StreamDoCodec,
         StreamFailure::InvalidServerUrl | StreamFailure::HostNotFound => Key::StreamDoAddress,
         StreamFailure::ConnectionRefused
@@ -41,5 +43,23 @@ mod tests {
             assert!(lost.contains("stream"), "{lost}");
         }
         assert!(stream_advice(StreamFailure::ConnectionLost, Language::English).contains("key"));
+        // A channel whose canvas is off, and a WHIP one turned on during a
+        // recording that goes out with a delay, need more than their key or
+        // their codec looked at.
+        for (failure, english, french) in [
+            (
+                StreamFailure::NotConfigured,
+                "this canvas is on",
+                "ce canevas est allumé",
+            ),
+            (
+                StreamFailure::UnsupportedCodec,
+                "stop the recording",
+                "pendant un enregistrement, arrêtez-le",
+            ),
+        ] {
+            assert!(stream_advice(failure, Language::English).contains(english));
+            assert!(stream_advice(failure, Language::French).contains(french));
+        }
     }
 }
