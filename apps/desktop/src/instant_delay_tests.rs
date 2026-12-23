@@ -401,11 +401,14 @@ fn a_delay_raised_while_live_moves_to_a_larger_ring_file_and_loses_nothing() {
         let readout = delay.readout();
         readout.state.output == OutputState::Delayed && readout.current.as_secs() >= 4
     });
-    wait_until("the frames 4 s old", || {
+    // The delay lies between the 4 s asked and one group of frames more,
+    // by when the scheduler saw the keyframe: the clock stands at frame
+    // 269, so the frames 5 s old are due whatever it did.
+    wait_until("the frames 5 s old", || {
         sent.lock()
             .unwrap()
             .last()
-            .is_some_and(|frame| *frame >= 145)
+            .is_some_and(|frame| *frame >= 119)
     });
     delay.end();
     assert_eq!(folder.files(), Vec::<String>::new(), "a ring file stayed");
