@@ -421,6 +421,10 @@ impl StudioStingers {
                     }
                     drop(state);
                     self.studio.touch();
+                    if target == CanvasTarget::Both {
+                        // The other canvas's is the one that just failed.
+                        break;
+                    }
                 }
             }
         }

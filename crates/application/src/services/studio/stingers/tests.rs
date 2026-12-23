@@ -338,3 +338,17 @@ fn a_folder_refused_meanwhile_does_not_drop_the_stinger_being_read() {
     assert!(stingers.is_ready(PC) && stingers.is_ready(MOBILE));
     assert_eq!(stingers.chosen(), kept);
 }
+
+/// A folder both canvases share and that is gone, on a slow network drive
+/// for instance, is tried once.
+#[test]
+fn a_shared_folder_that_is_gone_is_tried_once() {
+    let (_, loader, stingers) = stingers();
+    let mut kept = CanvasStingers::default();
+    let gone = StingerSettings::new("gone", FrameRate::FPS_30, 150).unwrap();
+    kept.set(CanvasTarget::Both, Some(&gone));
+    stingers.keep(&kept);
+    assert_eq!(stingers.read_kept(), 0);
+    assert_eq!(loader.asked.lock().unwrap().len(), 1);
+    assert!(stingers.problem(PC).is_some() && stingers.problem(MOBILE).is_some());
+}
