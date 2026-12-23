@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures::executor::block_on;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
+    BackendId, BackendKind, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
     VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
@@ -20,6 +20,7 @@ use openrecord_application::services::program_output::{
 };
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_compositor::D3d11Compositor;
+use openrecord_encoding::media_foundation::{VENDOR_AMD, VENDOR_INTEL};
 use openrecord_encoding::{MediaFoundationBackend, MF_SOFTWARE_BACKEND_ID};
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, BACKEND};
 use openrecord_media_core::{ColorSpace, FrameStorage, PixelFormat, Timestamp, VideoFrame};
@@ -195,6 +196,10 @@ fn frames_of_another_device_or_on_the_cpu_are_refused() {
 /// textures, records five seconds of a scene, and carries a stream that
 /// joins and leaves. Nothing of the screen is captured and the stream
 /// goes nowhere.
+///
+/// The app takes the default card first, so on a computer that has an
+/// NVIDIA card too, `OPENRECORD_TEST_CARD=amd` (or `intel`) names the one
+/// to try; the test then fails unless that maker's encoder held.
 #[test]
 #[ignore = "opens the graphics card's encoder; run by hand on an AMD or Intel computer: \
             cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program"]
@@ -207,7 +212,14 @@ fn a_graphics_card_encodes_the_program() {
         return;
     };
     let mut passed = Vec::new();
-    let found = super::media_foundation::h264_device(&mut passed);
+    let asked = card_asked_for();
+    let found = match asked {
+        Some((vendors, _)) => super::media_foundation::h264_on_a_card(
+            |card| vendors.iter().any(|&id| u32::from(id) == card.vendor_id),
+            &mut passed,
+        ),
+        None => super::media_foundation::h264_device(&mut passed),
+    };
     println!("found: {found:?}\npassed over: {passed:?}");
     let (path, device, controls) = found.expect("an H.264 encoder");
     program.prepared.keep(super::Prepared {
@@ -258,4 +270,16 @@ fn a_graphics_card_encodes_the_program() {
         matches!(choice.encoder, EncoderInUse::HardwareH264(_)),
         "the card's encoder did not hold: {choice:?}"
     );
+    if let Some((_, maker)) = asked {
+        assert_eq!(choice.encoder, EncoderInUse::HardwareH264(maker));
+    }
+}
+
+/// The maker `OPENRECORD_TEST_CARD` names; `None` when it is not set.
+fn card_asked_for() -> Option<(&'static [u16], BackendKind)> {
+    match std::env::var("OPENRECORD_TEST_CARD").ok()?.as_str() {
+        "amd" => Some((&VENDOR_AMD, BackendKind::HardwareAmd)),
+        "intel" => Some((&[VENDOR_INTEL], BackendKind::HardwareIntel)),
+        other => panic!("OPENRECORD_TEST_CARD is amd or intel, not {other}"),
+    }
 }

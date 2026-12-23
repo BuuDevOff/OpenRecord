@@ -60,11 +60,20 @@ type Candidate = (VideoPath, EncoderControls);
 pub(super) fn h264_device(
     passed: &mut Vec<PassedOver>,
 ) -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
-    let adapters = enumerate_adapters().unwrap_or_else(|error| {
+    h264_on_a_card(|_| true, passed).or_else(|| microsofts(AdapterPreference::Default, passed))
+}
+
+/// The hardware half of [`h264_device`], among the cards `wanted` keeps.
+pub(super) fn h264_on_a_card(
+    wanted: impl Fn(&AdapterInfo) -> bool,
+    passed: &mut Vec<PassedOver>,
+) -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
+    let mut adapters = enumerate_adapters().unwrap_or_else(|error| {
         info!(%error, "the graphics adapters are not listed");
         Vec::new()
     });
-    let hardware = first_card(
+    adapters.retain(wanted);
+    let (device, controls) = first_card(
         &adapters,
         |adapter| candidate(adapter.luid, true),
         |adapter| {
@@ -73,11 +82,8 @@ pub(super) fn h264_device(
                 .ok()
         },
         passed,
-    );
-    if let Some((device, controls)) = hardware {
-        return Some((HARDWARE, device, controls));
-    }
-    microsofts(AdapterPreference::Default, passed)
+    )?;
+    Some((HARDWARE, device, controls))
 }
 
 /// Microsoft's encoder and the device its scenes are composed on: that of

@@ -201,10 +201,14 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
 - [ ] The Recycle Bin, with a file made for it on the system drive, on a
   USB drive and on a network share; only the first goes to the bin:
   `$env:OPENRECORD_RECYCLE_CHECK='<file>'; cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`
-- [ ] **On a computer with an AMD or Intel card and no NVIDIA one** (or say
-  in the release notes that they were not tried), then one recording in
-  the app:
-  `cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`
+- [ ] **An AMD or Intel encoder** (or say in the release notes that none was
+  tried). `TASK.md` 7.1c.2 and 7.2b wait for this run. The owner's computer
+  has an AMD graphics chip beside its NVIDIA card, so it can be made there;
+  `OPENRECORD_TEST_CARD` keeps the NVIDIA card from being taken instead.
+  Keep what it prints:
+  `$env:OPENRECORD_TEST_CARD='amd'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`
+  Then one recording in the app on a computer with an AMD or Intel card
+  and no NVIDIA one.
 - [ ] **On Windows 10 22H2** (or take it out of the release notes): one
   start, one recording, one Go Live.
 

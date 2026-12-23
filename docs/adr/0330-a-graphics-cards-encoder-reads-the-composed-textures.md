@@ -147,6 +147,8 @@ its encoder's failure says nothing of the program's H.264 one.
   texture on the card are untested: Microsoft's encoder is not Direct3D 11
   aware. On a computer with an AMD or Intel card:
   `cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`.
+  Beside an NVIDIA card, `OPENRECORD_TEST_CARD=amd` (or `intel`) names the
+  card to try.
 - A computer with two graphics cards of one vendor.
 - HEVC on a graphics card through Media Foundation, which a stream may ask
   for.
