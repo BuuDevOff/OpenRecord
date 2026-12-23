@@ -46,7 +46,43 @@ one machine. What was never tried on real devices, a platform or on
 screen is said in each entry, and `docs/owner-checks.md` lists it in
 order. `docs/progress/release-review.md` accounts for every open box.
 
+Every test passes on CI on the three systems since `20867992`; see the
+entry below.
+
 ## Entries
+
+### 2026-12-23 — The first green CI run on the three systems
+
+- **CI.** Run 51239945938 on `20867992`, started by hand on the branch
+  that follows `main`, passed: rustfmt, Clippy with `-D warnings` and
+  every test, in fifteen minutes. It is the first since `dc825184`.
+  Counted in its logs:
+
+  | System | Passed | Failed | Ignored |
+  | --- | --- | --- | --- |
+  | Windows | 8217 | 0 | 82 |
+  | Linux | 7631 | 0 | 22 |
+  | macOS | 7598 | 0 | 22 |
+
+  The two runs before it on `main`, 51236318475 (`8bf93eb9`) and
+  51238976247 (`7251caf9`), passed every test too and stopped at a lint.
+  The ignored tests need a device, a GPU encoder, a desktop or hours;
+  Linux and macOS prove that the code builds and passes there, not that
+  the app runs on a desktop.
+- **One test is not settled.** The soak of a split recording
+  (`tests/tests/recording_soak.rs`) failed once on Windows, on
+  `5bd3178d`: nine readings of the live heap between 4.7 and 4.9 MB, and
+  the last at 5.6 MB. It passed in the runs after it; its cause is being
+  looked for.
+- **Instant Delay in real time.** A session of two hours passed on a
+  computer kept busy by builds: 553,285 packets, 222 changes of the
+  delay, no fault, nothing early, memory unchanged. Two earlier sessions
+  were refused; `TASK.md` 17.11b says why and what the test measures
+  since. Sessions of 8 and 24 hours are running.
+- **Decisions.** The owner accepted the 35 records written since
+  `d65bfc61` (`6a047248`).
+- **Boxes.** 380 of 438 are ticked. 38 of the others wait for the owner,
+  a device, an account or a release.
 
 ### 2026-12-23 — The cross-section rounds up to `4fd3d107`
 
