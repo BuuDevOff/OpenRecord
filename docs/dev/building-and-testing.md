@@ -90,11 +90,17 @@ Windows, Linux and macOS:
 
 ```sh
 cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo run -p xtask --locked -- check-architecture   # Linux runner only
-cargo test --workspace --no-fail-fast
+cargo test --locked --no-fail-fast -p ...           # four groups of crates
 ```
+
+The lints and the tests are separate jobs that run side by side, and the
+tests of each system are cut into four groups of crates, listed in
+[`tools/ci/groups.py`](../../tools/ci/groups.py)
+([ADR-0347](../adr/0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md)).
+`python3 tools/ci/groups.py packages sound` prints the `-p` arguments of
+one group. CI compiles without debug information.
 
 [`deny.yml`](../../.github/workflows/deny.yml) runs `cargo deny check`
 (licences, advisories, sources, bans; the policy is
@@ -113,7 +119,8 @@ Three things catch people who only build on Windows:
   changed: `rustfmt --edition 2021 <file> …`, then
   `rustfmt --edition 2021 --check <file> …`.
 - **New crates.** A new workspace crate fails `check-architecture` until
-  it is given a layer in `xtask/src/architecture.rs`.
+  it is given a layer in `xtask/src/architecture.rs`, and every test job
+  until it is in a group of `tools/ci/groups.py`.
 
 A change is done when the gate passes and its evidence is written down
 ([Evidence](#evidence)).

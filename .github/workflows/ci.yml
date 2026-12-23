@@ -1,6 +1,9 @@
 name: ci
 
 # Build, lint and test on Windows, Linux and macOS (TASK.md section 14).
+# Lints and tests run side by side, the tests in groups of crates
+# (tools/ci/groups.py), so a failure in one hides nothing of the
+# others and the whole answer comes sooner (ADR-0347).
 # Third-party actions are pinned to full commit SHAs, with the release they
 # correspond to in a comment. When bumping one, check the release notes
 # and update the SHA and the comment together.
@@ -22,10 +25,20 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Nobody debugs these programs: no debug information, which is most of
+  # what the compiler and the linker write, and no incremental files.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  # The linker of the Rust toolchain: there are hundreds of test programs
+  # to link. The programs we release are linked with Microsoft's.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+
 jobs:
   check:
     name: cargo check / fmt / clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -43,71 +56,117 @@ jobs:
           toolchain: 1.100.1
           components: rustfmt, clippy
 
-      # GPUI's Linux back-end links against fontconfig, Wayland, XCB and
-      # xkbcommon. Mirrors zed-industries/gpui .github/actions/linux-deps,
-      # minus the runtime Vulkan driver: this job builds and tests, it does
-      # not open windows.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
-        run: |
-          for attempt in 1 2 3; do
-            if sudo apt-get update; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "apt-get update failed after $attempt attempts" >&2
-              exit 1
-            fi
-            echo "apt-get update failed (attempt $attempt), retrying in 30s..."
-            sleep 30
-          done
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            cmake \
-            libfontconfig-dev \
-            libwayland-dev \
-            libx11-xcb-dev \
-            libxcb-randr0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config
-          # ffprobe validates the files our muxers write (ADR-0010).
-          sudo apt-get install -y --no-install-recommends ffmpeg
+        run: bash tools/ci/linux-deps.sh
 
-      - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # What the test job below says of its cache holds for this one.
+      - name: Restore the built dependencies
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          path: target/debug/build
+          key: ${{ runner.os }}-check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
-      # Fails when Cargo.lock does not match the manifests (ADR-0325).
-      - name: cargo check
-        run: cargo check --workspace --all-targets --locked
-
+      # Clippy reports everything `cargo check` does. `--locked` fails when
+      # Cargo.lock does not match the manifests (ADR-0325). The steps from
+      # here on run even when one before them failed, to tell all at once.
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        id: clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Layer rules of ADR-0002 / ADR-0004. Dependency metadata does not
       # depend on the host OS, so one runner is enough.
       - name: Architecture boundaries
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo run -p xtask --locked -- check-architecture
 
       # What a version, a tag and a changelog make the release workflow do
       # (ADR-0035). No tool to install, and the same on every system.
       - name: Release plan
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: python3 -m unittest discover -s tools/release
 
+      # Every crate is in one test group, and every group in this file.
+      - name: Test groups
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 -m unittest discover -s tools/ci
+
+      - name: Keep the dependencies only
+        id: prune
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.clippy.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf target/debug/build/{openrecord*,xtask}
+          du -sh target/debug/build
+
+      - name: Save the built dependencies
+        if: ${{ !cancelled() && steps.prune.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  test:
+    name: cargo test (${{ matrix.os }}, ${{ matrix.group }})
+    runs-on: ${{ matrix.os }}
+    # A run on main is never cancelled, so a test that hangs must not hold
+    # the ones behind it for the six hours a job may last.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The groups of tools/ci/groups.py.
+        group: [interface, sound, media, pipeline]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same toolchain as rust-toolchain.toml.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: 1.100.1
+
+      # ffprobe validates the files our muxers write (ADR-0010).
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: bash tools/ci/linux-deps.sh ffmpeg
+
+      # The crates.io crates as this group builds them, without ours, which
+      # every commit rebuilds. Saved by runs on main only, which every
+      # branch can read: GitHub keeps 10 GB for the repository and drops
+      # what was used least recently. A new Cargo.lock starts from nothing,
+      # so that what it no longer names does not pile up.
+      - name: Restore the built dependencies
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/build
+          key: ${{ runner.os }}-test-${{ matrix.group }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'tools/ci/groups.py') }}
+
+      # Fails when a crate of the workspace is in no group.
+      - name: Crates of this group
+        id: group
+        shell: bash
+        run: |
+          packages=$("$(command -v python3 || command -v python)" tools/ci/groups.py packages ${{ matrix.group }})
+          echo "$packages"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+      - name: Build the tests
+        id: build
+        run: cargo test --locked --no-run ${{ steps.group.outputs.packages }}
+
       - name: cargo test
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --no-fail-fast ${{ steps.group.outputs.packages }}
         env:
           # Container tests must decode their output with ffprobe on Linux,
           # where ffmpeg is installed above; elsewhere they report the
@@ -116,3 +175,36 @@ jobs:
           # The RTMP receiver tests publish to `ffmpeg -listen 1` and decode
           # the result with ffprobe (ADR-0023); elsewhere they are skipped.
           OPENRECORD_REQUIRE_FFMPEG: ${{ runner.os == 'Linux' && '1' || '0' }}
+
+      # Also when a test failed: the dependencies are the same.
+      - name: Keep the dependencies only
+        id: prune
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf target/debug/build/{openrecord*,xtask}
+          du -sh target/debug/build
+
+      - name: Save the built dependencies
+        if: ${{ !cancelled() && steps.prune.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # One name for branch protection (tools/github/protect-main.sh) that
+  # stays the same when the groups change. It runs even when a job above
+  # failed, since a skipped check counts as a passed one.
+  result:
+    name: ci (every job)
+    needs: [check, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success" ]

@@ -18,11 +18,13 @@ repository=${GH_REPO:-BuuDevOff/OpenRecord}
 endpoint="repos/$repository/branches/main/protection"
 
 # The names the jobs report, as in .github/workflows/ci.yml and deny.yml.
+# The first one passes only when every job of ci.yml did, tests included.
 read -r -d '' rules <<'JSON' || true
 {
   "required_status_checks": {
     "strict": false,
     "contexts": [
+      "ci (every job)",
       "cargo check / fmt / clippy (ubuntu-latest)",
       "cargo check / fmt / clippy (windows-latest)",
       "cargo check / fmt / clippy (macos-latest)",

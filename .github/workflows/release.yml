@@ -129,7 +129,7 @@ jobs:
           toolchain: 1.100.1
 
       # GPUI's Linux back-end links against fontconfig, Wayland, XCB and
-      # xkbcommon (the same list as ci.yml, without ffmpeg).
+      # xkbcommon (the list of tools/ci/linux-deps.sh).
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -156,8 +156,8 @@ jobs:
             libxkbcommon-x11-dev \
             pkg-config
 
-      # Downloaded crates only: ci.yml caches a debug `target`, and a
-      # release build starts from a clean one.
+      # Downloaded crates only: ci.yml caches debug builds, and a
+      # release build starts from a clean `target`.
       - name: Cache cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

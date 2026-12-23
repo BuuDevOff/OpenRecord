@@ -287,8 +287,7 @@ folder unless Settings > Recording names another.
 
 ```sh
 cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo run -p xtask --locked -- check-architecture
 cargo test --workspace --no-fail-fast
 ```

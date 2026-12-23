@@ -257,6 +257,7 @@ supersede an earlier one; we never edit history.
 | [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | proposed |
 | [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | Proposed |
 | [0342](0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md) | The sound of a plugin as an input of the routing | Proposed |
+| [0347](0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md) | The ci workflow runs lints and groups of tests side by side | Proposed |
 
 ## Writing a new ADR
 
