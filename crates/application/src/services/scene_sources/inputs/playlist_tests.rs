@@ -500,8 +500,12 @@ fn a_list_edited_while_hidden_goes_on_with_the_file_it_was_playing() {
         },
         Some(FakeReader::default()),
     );
-    // In the second file of the second pass.
-    rig.expect_at(1_700, 22);
+    // In the second file of the second pass. The first pass, which a slow
+    // helper is still delivering, has the same picture.
+    rig.at_ms(1_700);
+    rig.poll_until("the second pass", |rig| {
+        rig.shade() == Some(22) && rig.playing().is_some_and(|now| now.position == 3)
+    });
     rig.hide();
     // A list that ends has no second pass: it goes on in its only one.
     let mut settings = rig.settings();
