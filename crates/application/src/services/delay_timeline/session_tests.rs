@@ -25,7 +25,9 @@
 //!
 //! Each frame rate of the specification runs a simulated 24 h at 44.1 and
 //! 48 kHz with video in nanoseconds (as the canvas stamps it) and audio
-//! in samples (as the AAC encoder does). Random sessions cover other time
+//! in samples (as the encoders do): AAC frames, and at 48 kHz the 20 ms
+//! frames of Opus too, the one thing the timeline knows of a codec. What
+//! is said of AAC frames here holds for them as well. Random sessions cover other time
 //! bases (the frame rate's own, 90 kHz, milliseconds, nanosecond audio),
 //! B-frames and origins. The generator is a xorshift64* written here;
 //! every failure names its configuration and seed.
@@ -61,6 +63,10 @@ const RATES: [FrameRate; 9] = [
     FrameRate { num: 60, den: 1 },
     FrameRate { num: 120, den: 1 },
 ];
+
+/// Samples in the audio frames a stream carries: AAC, and the 20 ms of Opus.
+const AAC: u32 = AAC_FRAME_SAMPLES;
+const OPUS: u32 = 960;
 
 /// xorshift64* (Vigna, 2016).
 struct Rng(u64);
@@ -107,6 +113,8 @@ struct Config {
     video_hz: u32,
     sample_rate: u32,
     audio_hz: u32,
+    /// Samples in one audio frame.
+    frame_samples: u32,
     b_frames: bool,
 }
 
@@ -151,7 +159,7 @@ impl Store {
             audio_origin: origin(config.audio_hz, rng),
             frame_num: i128::from(rate.den) * i128::from(config.video_hz),
             frame_den: i128::from(rate.num),
-            aac_num: 1_024 * i128::from(config.audio_hz),
+            aac_num: i128::from(config.frame_samples) * i128::from(config.audio_hz),
             aac_den: i128::from(config.sample_rate),
             salt: rng.next(),
         }
@@ -161,7 +169,12 @@ impl Store {
         TimelineLayout {
             epoch: EPOCH,
             video: TrackTiming::video(self.config.video_hz, self.config.rate).unwrap(),
-            audio: vec![TrackTiming::aac(self.config.audio_hz, self.config.sample_rate).unwrap()],
+            audio: vec![TrackTiming::new(
+                self.config.audio_hz,
+                self.config.frame_samples,
+                self.config.sample_rate,
+            )
+            .unwrap()],
         }
     }
 
@@ -486,7 +499,7 @@ impl Session<'_> {
         if let Some(shift) = self.check.video_shift {
             let audio_shift = i128::from(dts - stored.dts);
             let offset = (audio_shift * video_hz - i128::from(shift) * audio_hz).abs() * rate;
-            if offset >= 1_024 * audio_hz * video_hz {
+            if offset >= i128::from(store.config.frame_samples) * audio_hz * video_hz {
                 self.fail("A/V offset of a whole AAC frame");
             }
         }
@@ -580,12 +593,13 @@ fn run(config: Config, seed: u64, seconds: i64) -> u64 {
 }
 
 fn day(rate: FrameRate) {
-    for sample_rate in [44_100, 48_000] {
+    for (sample_rate, frame_samples) in [(44_100, AAC), (48_000, AAC), (48_000, OPUS)] {
         let config = Config {
             rate,
             video_hz: 1_000_000_000,
             sample_rate,
             audio_hz: sample_rate,
+            frame_samples,
             b_frames: false,
         };
         let splices = run(
@@ -657,6 +671,7 @@ fn random_sessions_hold_every_property() {
             video_hz,
             sample_rate,
             audio_hz,
+            frame_samples: AAC,
             b_frames: pick.below(3) == 0,
         };
         let splices = run(config, seed, 600);
