@@ -1,6 +1,7 @@
 //! Streaming-destination domain types and connection lifecycle
 //! (TASK.md 2.7b.2, 9.2).
 
+use std::fmt;
 use std::time::Duration;
 
 use crate::errors::DomainError;
@@ -10,8 +11,11 @@ use crate::platform::PlatformId;
 pub mod delay;
 pub mod metadata;
 pub mod profile;
+mod server_url;
 pub mod simultaneous;
 pub mod srt;
+
+pub use server_url::ServerOrigin;
 
 /// Supported transport protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,8 +50,10 @@ impl Protocol {
 
 /// A channel the user configured to stream to. Credentials (stream keys,
 /// tokens) are **not** part of it: they live in the credential store, keyed
-/// by the destination's identifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// by the destination's identifier. A key the user pasted into the server
+/// URL is in it all the same, so `Debug` shows only the URL's origin
+/// ([`ServerOrigin`]).
+#[derive(Clone, PartialEq, Eq)]
 pub struct Destination {
     /// Identifier.
     pub id: DestinationId,
@@ -63,6 +69,19 @@ pub struct Destination {
     pub ingest_url: Option<String>,
     /// Whether the destination goes live with the next stream.
     pub enabled: bool,
+}
+
+impl fmt::Debug for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Destination")
+            .field("id", &self.id)
+            .field("platform", &self.platform)
+            .field("channel", &self.channel)
+            .field("protocol", &self.protocol)
+            .field("ingest_url", &self.ingest_url.as_deref().map(ServerOrigin))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 /// Bounded exponential backoff between reconnection attempts.
@@ -233,6 +252,22 @@ mod tests {
     use super::*;
     use DestinationCommand as C;
     use DestinationState as S;
+
+    #[test]
+    fn a_key_pasted_into_the_server_url_is_not_printed() {
+        let destination = Destination {
+            id: DestinationId::from_raw(1),
+            platform: PlatformId::new("custom"),
+            channel: "nova_plays".into(),
+            protocol: Protocol::Rtmp,
+            ingest_url: Some("rtmp://relay.example.com/app/pasted_key_123".into()),
+            enabled: true,
+        };
+        let printed = format!("{:?}", Some(&destination));
+        assert!(!printed.contains("pasted_key_123"), "{printed}");
+        assert!(printed.contains("rtmp://relay.example.com/<redacted>"));
+        assert!(printed.contains("nova_plays"));
+    }
 
     #[test]
     fn protocol_schemes_are_lower_case_and_whip_is_https() {

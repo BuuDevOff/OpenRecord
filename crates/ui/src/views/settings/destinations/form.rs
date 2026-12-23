@@ -12,6 +12,8 @@
 //!   for a caller:
 //!   <https://github.com/Haivision/srt/blob/master/docs/apps/srt-live-transmit.md>.
 
+use std::fmt;
+
 use openrecord_application::ports::destinations::Secret;
 use openrecord_application::services::destinations::{
     validate_srt_passphrase, DestinationDraft, PassphraseProblem, MAX_SRT_PASSPHRASE_BYTES,
@@ -20,7 +22,7 @@ use openrecord_application::services::destinations::{
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, PlatformInfo};
 use openrecord_domain::stream::profile::DestinationProfile;
-use openrecord_domain::stream::{Destination, Protocol};
+use openrecord_domain::stream::{Destination, Protocol, ServerOrigin};
 
 use super::stream_metadata::MetadataChoices;
 use super::stream_profile::StreamChoices;
@@ -271,8 +273,9 @@ impl FieldErrors {
 }
 
 /// What a valid form saves. The key is not part of it: the caller moves
-/// it out of its field only once validation passed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// it out of its field only once validation passed. `Debug` shows only the
+/// origin of the server address, which may hold a pasted key.
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::views::settings) struct Valid {
     /// The channel name, trimmed.
     pub channel: String,
@@ -287,6 +290,19 @@ pub(in crate::views::settings) struct Valid {
     /// Whether the saved SRT passphrase is to be deleted: asked for, and
     /// no new one typed.
     pub passphrase_removed: bool,
+}
+
+impl fmt::Debug for Valid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Valid")
+            .field("channel", &self.channel)
+            .field("protocol", &self.protocol)
+            .field("ingest_url", &self.ingest_url.as_deref().map(ServerOrigin))
+            .field("key_given", &self.key_given)
+            .field("passphrase_given", &self.passphrase_given)
+            .field("passphrase_removed", &self.passphrase_removed)
+            .finish()
+    }
 }
 
 impl Valid {
@@ -1400,6 +1416,18 @@ mod tests {
     }
 
     // ----- Secrets -----
+
+    #[test]
+    fn a_valid_form_prints_no_key_pasted_into_the_address() {
+        let url = format!("rtmp://relay.example.com/app/{MARKER}");
+        let valid = FormModel::add(&CUSTOM)
+            .validate("mine", &url, "", &[])
+            .unwrap();
+        assert_eq!(valid.ingest_url.as_deref(), Some(url.as_str()));
+        let printed = format!("{valid:?}");
+        assert!(!printed.contains(MARKER), "{printed}");
+        assert!(printed.contains("rtmp://relay.example.com/<redacted>"));
+    }
 
     /// A passphrase no test message may print.
     const PASSPHRASE: &str = "kiwi-7d1e-passphrase";

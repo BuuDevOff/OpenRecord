@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, AuthMethod, PlatformId, PlatformInfo};
-use openrecord_domain::stream::{Destination, Protocol};
+use openrecord_domain::stream::{Destination, Protocol, ServerOrigin};
 use openrecord_domain::DomainError;
 use thiserror::Error;
 use tracing::warn;
@@ -77,8 +77,9 @@ pub const MIN_SRT_PASSPHRASE_BYTES: usize = 10;
 /// and the SRT library of this build take (`SRTO_PASSPHRASE`).
 pub const MAX_SRT_PASSPHRASE_BYTES: usize = 79;
 
-/// What the user entered for a destination, before it is checked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the user entered for a destination, before it is checked. `Debug`
+/// shows only the origin of the server URL, which may hold a pasted key.
+#[derive(Clone, PartialEq, Eq)]
 pub struct DestinationDraft {
     /// Catalog entry of the platform.
     pub platform: PlatformId,
@@ -91,6 +92,18 @@ pub struct DestinationDraft {
     pub ingest_url: Option<String>,
     /// Whether the destination goes live with the next stream.
     pub enabled: bool,
+}
+
+impl fmt::Debug for DestinationDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DestinationDraft")
+            .field("platform", &self.platform)
+            .field("channel", &self.channel)
+            .field("protocol", &self.protocol)
+            .field("ingest_url", &self.ingest_url.as_deref().map(ServerOrigin))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 /// What [`DestinationService::update`] does with the stored stream key.
@@ -153,22 +166,6 @@ impl fmt::Debug for PublishTarget {
             .field("stream_key", &self.stream_key)
             .field("srt_passphrase", &self.srt_passphrase)
             .finish()
-    }
-}
-
-/// Prints `scheme://host[:port]` of a server URL, and `/<redacted>` in
-/// place of a path or query, which may hold a pasted key.
-struct ServerOrigin<'a>(&'a str);
-
-impl fmt::Debug for ServerOrigin<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some((scheme, rest)) = self.0.split_once("://") else {
-            return f.write_str("<redacted>");
-        };
-        match rest.find(['/', '?']) {
-            Some(end) => write!(f, "{scheme}://{}/<redacted>", &rest[..end]),
-            None => write!(f, "{scheme}://{rest}"),
-        }
     }
 }
 
@@ -386,8 +383,9 @@ fn protocol_name(protocol: Protocol) -> &'static str {
     }
 }
 
-/// The fields of a destination after they passed validation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The fields of a destination after they passed validation. `Debug`
+/// shows only the origin of the server URL, which may hold a pasted key.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CheckedDestination {
     /// Catalog entry of the platform.
     pub platform: PlatformId,
@@ -400,6 +398,18 @@ pub struct CheckedDestination {
     pub ingest_url: Option<String>,
     /// Whether the destination goes live with the next stream.
     pub enabled: bool,
+}
+
+impl fmt::Debug for CheckedDestination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CheckedDestination")
+            .field("platform", &self.platform)
+            .field("channel", &self.channel)
+            .field("protocol", &self.protocol)
+            .field("ingest_url", &self.ingest_url.as_deref().map(ServerOrigin))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 impl CheckedDestination {
@@ -2392,6 +2402,38 @@ mod tests {
             assert!(!text.contains("pasted_key_123"), "{text}");
             assert!(text.contains(origin), "{text}");
         }
+    }
+
+    #[test]
+    fn a_draft_and_a_checked_destination_print_no_key_pasted_into_the_url() {
+        // A draft is printed before anything refused its password.
+        for (url, origin) in [
+            (
+                "rtmp://relay.example.com/app/pasted_key_123",
+                "rtmp://relay.example.com/<redacted>",
+            ),
+            (
+                "rtmp://me:pasted_key_123@relay.example.com",
+                "rtmp://<redacted>",
+            ),
+        ] {
+            let text = format!("{:?}", draft("custom", Protocol::Rtmp, Some(url)));
+            assert!(!text.contains("pasted_key_123"), "{text}");
+            assert!(text.contains(origin), "{text}");
+        }
+        let checked = CheckedDestination {
+            platform: PlatformId::new("custom"),
+            channel: "mine".into(),
+            protocol: Protocol::Rtmp,
+            ingest_url: Some("rtmp://relay.example.com/app/pasted_key_123".into()),
+            enabled: true,
+        };
+        let text = format!("{checked:?}");
+        assert!(!text.contains("pasted_key_123"), "{text}");
+        assert!(
+            text.contains("rtmp://relay.example.com/<redacted>"),
+            "{text}"
+        );
     }
 
     #[test]
