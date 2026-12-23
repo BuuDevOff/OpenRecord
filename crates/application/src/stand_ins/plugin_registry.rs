@@ -22,6 +22,7 @@ struct State {
     shelf: Option<RegistryShelf>,
     answer: Option<Result<RegistryShelf, PluginRegistryError>>,
     package: Option<Result<PathBuf, PluginRegistryError>>,
+    withdrawn: Vec<(PluginId, PluginVersion)>,
     calls: RegistryCalls,
 }
 
@@ -51,6 +52,12 @@ impl InMemoryPluginRegistry {
         self.state().package = Some(package);
     }
 
+    /// Have the last index accepted withdraw version `version` of `id`.
+    /// Nothing is turned off: that is the host's.
+    pub fn withdraw(&self, id: &PluginId, version: PluginVersion) {
+        self.state().withdrawn.push((id.clone(), version));
+    }
+
     /// What was asked so far.
     #[must_use]
     pub fn calls(&self) -> RegistryCalls {
@@ -61,6 +68,13 @@ impl InMemoryPluginRegistry {
 impl PluginRegistryPort for InMemoryPluginRegistry {
     fn shelf(&self) -> Option<RegistryShelf> {
         self.state().shelf.clone()
+    }
+
+    fn is_withdrawn(&self, id: &PluginId, version: PluginVersion) -> bool {
+        self.state()
+            .withdrawn
+            .iter()
+            .any(|(withdrawn, at)| withdrawn == id && *at == version)
     }
 
     fn refresh(&self) -> Result<Vec<PluginId>, PluginRegistryError> {
@@ -111,6 +125,10 @@ mod tests {
         );
         let calls = registry.calls();
         assert_eq!(calls.refreshes, 3);
-        assert_eq!(calls.downloads, [(id, version)]);
+        assert_eq!(calls.downloads, [(id.clone(), version)]);
+        assert!(!port.is_withdrawn(&id, version));
+        registry.withdraw(&id, version);
+        assert!(port.is_withdrawn(&id, version));
+        assert!(!port.is_withdrawn(&id, PluginVersion::new(1, 0, 1)));
     }
 }

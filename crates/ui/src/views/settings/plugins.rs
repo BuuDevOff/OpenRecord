@@ -17,15 +17,21 @@
 //! on has Turn off. Both act on the background executor, then the list
 //! is read again; a refusal is said in the page. The page also installs a
 //! plugin from its files, and updates, takes back and uninstalls one
-//! (`manage.rs`, ADR-0290).
+//! (`manage.rs`, ADR-0290), and says which plugins the registry updated or
+//! withdrew (`news.rs`, ADR-0346).
 
 mod consent;
 mod manage;
 mod manage_panels;
 #[cfg(test)]
 mod manage_tests;
+mod news;
+#[cfg(test)]
+mod news_tests;
 #[cfg(test)]
 mod tests;
+
+pub(in crate::views) use self::news::news_text;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,6 +39,7 @@ use std::time::Duration;
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString};
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError, PluginStatus};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
+use openrecord_application::services::plugin_news;
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind};
 
 use super::page::{column, error_note, fact_list, note, page_header, page_note, said};
@@ -104,6 +111,10 @@ pub(super) struct PluginsPage {
     /// The installed plugins whose files could not be read, as of the last
     /// read.
     pub(super) unreadable: Vec<PluginId>,
+    /// What the registry says of them, as of the last read.
+    news: news::News,
+    /// What was read may have changed while the page was hidden.
+    pub(super) stale: bool,
     /// Numbers the reads, so an older read finishing late is dropped.
     read: u64,
     /// The permission prompt shown, if any.
@@ -121,11 +132,7 @@ pub(super) struct PluginsPage {
 }
 
 /// What the page lists as coming later.
-const LATER: &[Key] = &[
-    Key::PluginsLaterRegistry,
-    Key::PluginsLaterArchive,
-    Key::PluginsLaterMedia,
-];
+const LATER: &[Key] = &[Key::PluginsLaterMedia];
 
 /// The catalog of the services, if the build has one.
 fn catalog(cx: &Context<'_, SettingsView>) -> Option<Arc<PluginCatalog>> {
@@ -139,6 +146,8 @@ impl SettingsView {
         let Some(catalog) = catalog(cx) else {
             return;
         };
+        let registry = news::registry(cx);
+        self.plugins.stale = false;
         self.plugins.read += 1;
         let read = self.plugins.read;
         self.plugins.seen = catalog.events().revision();
@@ -146,9 +155,15 @@ impl SettingsView {
             self.plugins.listing = Listing::Reading;
         }
         cx.spawn(async move |this, cx| {
-            let (result, unreadable) = cx
+            let (result, unreadable, said) = cx
                 .background_executor()
-                .spawn(async move { (catalog.installed(), catalog.unreadable()) })
+                .spawn(async move {
+                    let installed = catalog.installed();
+                    let said = installed.as_deref().ok().and_then(|installed| {
+                        registry.and_then(|registry| plugin_news::news(&*registry, installed))
+                    });
+                    (installed, catalog.unreadable(), said)
+                })
                 .await;
             this.update(cx, |view, cx| {
                 if view.plugins.read == read {
@@ -157,6 +172,7 @@ impl SettingsView {
                         Err(_) => Listing::Failed,
                     };
                     view.plugins.unreadable = unreadable;
+                    view.plugins.news.said = said;
                     cx.notify();
                 }
             })
@@ -248,7 +264,7 @@ impl SettingsView {
         let trust = catalog.as_ref().map(|catalog| catalog.trust());
         let has_catalog = catalog.is_some();
         if let Some(catalog) = catalog {
-            if self.plugins.listing == Listing::NotRead {
+            if self.plugins.listing == Listing::NotRead || self.plugins.stale {
                 self.read_plugins(cx);
             }
             self.watch_plugins(catalog, cx);
@@ -262,7 +278,9 @@ impl SettingsView {
             page = page.child(page_note(text(Key::PluginsUnavailable, language), palette));
         }
         if let Some(trust) = trust {
-            page = page.child(self.install_panel(trust, palette, language, cx));
+            page = page
+                .child(self.install_panel(trust, palette, language, cx))
+                .children(self.news_panel(palette, language, cx));
         }
         let mut installed = glass_panel(palette)
             .child(section_header(

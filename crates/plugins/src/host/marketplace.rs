@@ -25,6 +25,15 @@ impl PackageHost {
         self.lock().index.as_ref().map(|index| shelf_of(index, now))
     }
 
+    /// Whether the last index accepted withdraws version `version` of `id`.
+    #[must_use]
+    pub fn is_withdrawn(&self, id: &PluginId, version: PluginVersion) -> bool {
+        self.lock()
+            .index
+            .as_ref()
+            .is_some_and(|index| index.is_revoked(id, version))
+    }
+
     /// Download version `version` of `id` from `source` into a folder of
     /// staging, in place of the one before it, and give that folder. The
     /// last index accepted must not have expired and must list it, not
@@ -129,6 +138,10 @@ impl<S: RegistrySource> HostRegistry<S> {
 impl<S: RegistrySource + Send + Sync> PluginRegistryPort for HostRegistry<S> {
     fn shelf(&self) -> Option<RegistryShelf> {
         self.host.shelf()
+    }
+
+    fn is_withdrawn(&self, id: &PluginId, version: PluginVersion) -> bool {
+        self.host.is_withdrawn(id, version)
     }
 
     fn refresh(&self) -> Result<Vec<PluginId>, PluginRegistryError> {

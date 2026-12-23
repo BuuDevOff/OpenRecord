@@ -191,8 +191,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneUninstalled, "{name} est désinstallée. Les données qu’elle a enregistrées sont gardées."),
     (Key::PluginsDoneUninstalledData, "{name} est désinstallée et les données qu’elle a enregistrées sont supprimées."),
     (Key::PluginsNotUninstalled, "{name} n’a pas pu être retirée entièrement\u{a0}: {reason}"),
-    (Key::PluginsLaterRegistry, "Être averti d’une mise à jour ou du retrait d’une extension sans actualiser la liste du registre."),
-    (Key::PluginsLaterArchive, "Installer une extension tenue dans un seul fichier."),
+    (Key::PluginsNewsTitle, "Nouvelles de votre registre"),
+    (Key::PluginsNewsNone, "La dernière liste lue ne propose aucune mise à jour pour vos extensions et n’en retire aucune."),
+    (Key::PluginsNewsUpdate, "{name} {version} est disponible. Vous avez la version {from}."),
+    (Key::PluginsNewsWithdrawn, "Le registre a retiré {name} {version}. Open Record l’a désactivée, et cette version ne peut plus être activée."),
+    (Key::PluginsNewsCheck, "Rechercher des mises à jour"),
     (
         Key::SearchWordsPlugins,
         "Extensions, plugins, modules, autorisations, éditeur, installer, mettre à jour, désinstaller",

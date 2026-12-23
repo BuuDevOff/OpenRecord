@@ -81,6 +81,7 @@ use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
 pub(crate) use delay::DelaySettingsSaved;
+pub(super) use plugins::news_text;
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
@@ -302,6 +303,8 @@ impl SettingsView {
         self.sync_hotkey_capture(None, cx);
         self.search.forget();
         self.audio_inputs.forget();
+        // The Marketplace may read the registry's list meanwhile.
+        self.plugins.stale = true;
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();
         cx.notify();

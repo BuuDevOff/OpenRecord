@@ -101,6 +101,11 @@ pub trait PluginRegistryPort: Send + Sync {
     /// The last index accepted, from memory; `None` before the first.
     fn shelf(&self) -> Option<RegistryShelf>;
 
+    /// Whether the last index accepted withdraws version `version` of `id`,
+    /// from memory; false before the first. The shelf leaves such versions
+    /// out.
+    fn is_withdrawn(&self, id: &PluginId, version: PluginVersion) -> bool;
+
     /// Read the registry's index again and accept it if it verifies.
     /// Installed plugins whose version it withdraws are stopped and turned
     /// off; their identifiers are returned.

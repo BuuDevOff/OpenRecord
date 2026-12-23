@@ -8,7 +8,8 @@
 //! when the user presses the button that says so. Installing downloads the
 //! package, then hands its folder to Settings > Plugins, which checks it,
 //! shows who made it and what it asks for, and installs it only when the
-//! user allows it (ADR-0290).
+//! user allows it (ADR-0290). What the list last read says of the plugins
+//! installed comes first (`news.rs`, ADR-0346).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,10 +19,11 @@ use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role,
     SharedString, Stateful, Subscription, Window,
 };
-use openrecord_application::ports::plugin_host::InstalledPlugin;
+use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginHostError};
 use openrecord_application::ports::plugin_registry::{
     PluginCategory, PluginRegistryError, PluginRegistryPort, RegistryListing, RegistryShelf,
 };
+use openrecord_application::services::plugin_news::{news, RegistryNews};
 use openrecord_application::services::plugin_shelf::{browse, standing, Standing};
 
 use super::{MarketplaceEvent, MarketplaceView, BUTTON_BORDER};
@@ -68,6 +70,8 @@ pub(in crate::views) struct RegistryBrowser {
     /// The last list accepted.
     shelf: Option<Arc<RegistryShelf>>,
     installed: Vec<InstalledPlugin>,
+    /// What the last list says of the plugins installed.
+    pub(super) news: Option<RegistryNews>,
     task: Option<Task>,
     failed: Option<PluginRegistryError>,
 }
@@ -107,6 +111,7 @@ impl RegistryBrowser {
             row_focus: Vec::new(),
             shelf: None,
             installed: Vec::new(),
+            news: None,
             task: None,
             failed: None,
         })
@@ -114,7 +119,7 @@ impl RegistryBrowser {
 }
 
 /// Why the registry did not answer, in `language`.
-fn why(error: PluginRegistryError, language: Language) -> &'static str {
+pub(in crate::views) fn why(error: PluginRegistryError, language: Language) -> &'static str {
     let key = match error {
         PluginRegistryError::Offline => Key::MarketplaceWhyOffline,
         PluginRegistryError::NotSetUp => Key::MarketplaceWhyNotSetUp,
@@ -141,7 +146,7 @@ fn category_name(category: PluginCategory, language: Language) -> &'static str {
 }
 
 /// `words` on a line of its own, in `color`.
-fn line(words: impl Into<SharedString>, color: gpui::Hsla) -> Div {
+pub(super) fn line(words: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .text_size(px(font_size::BODY))
         .line_height(px(line_height::BODY))
@@ -190,6 +195,7 @@ impl MarketplaceView {
             return;
         };
         browse.shelf = browse.registry.shelf().map(Arc::new);
+        let registry = Arc::clone(&browse.registry);
         cx.notify();
         let Some(catalog) = cx.global::<UiServices>().plugins.clone() else {
             return;
@@ -197,11 +203,16 @@ impl MarketplaceView {
         cx.spawn(async move |this, cx| {
             let installed = cx
                 .background_executor()
-                .spawn(async move { catalog.installed() })
+                .spawn(async move {
+                    let installed = catalog.installed()?;
+                    let said = news(&*registry, &installed);
+                    Ok::<_, PluginHostError>((installed, said))
+                })
                 .await;
             this.update(cx, |view, cx| {
-                if let (Some(browse), Ok(installed)) = (&mut view.browse, installed) {
+                if let (Some(browse), Ok((installed, said))) = (&mut view.browse, installed) {
                     browse.installed = installed;
+                    browse.news = said;
                     cx.notify();
                 }
             })
@@ -469,6 +480,7 @@ impl MarketplaceView {
                     .into_any_element(),
             );
         };
+        panel = panel.children(browsing.news_lines(language, palette));
         panel = panel.child(Self::category_bar(browsing, language, palette, window, cx));
         if offered.expired {
             panel = panel.child(line(say(Key::MarketplaceExpired), palette.text_muted));

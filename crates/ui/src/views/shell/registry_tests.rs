@@ -276,6 +276,55 @@ fn an_older_version_installed_is_offered_its_update() {
 }
 
 #[test]
+fn the_tab_says_which_installed_plugins_have_an_update_or_were_withdrawn() {
+    let v = |minor| PluginVersion::new(1, minor, 0);
+    let mut rig = Rig::open(
+        Some(shelf(false)),
+        &[
+            manifest("org.a.clock", "Clock", v(1)),
+            manifest("org.a.reverb", "Reverb", v(2)),
+        ],
+    );
+    assert_eq!(rig.registry.calls().refreshes, 0, "opening reads nothing");
+    assert!(rig.drawn("marketplace-news-org.a.clock"));
+    assert!(!rig.drawn("marketplace-news-org.a.reverb"), "current");
+    let tree = rig.tree();
+    assert!(
+        tree.contains("Clock 1.2.0 is available. You have version 1.1.0."),
+        "{tree}"
+    );
+    // Withdrawn by the list the user reads now.
+    let reverb = PluginId::parse("org.a.reverb").expect("an identifier");
+    rig.registry.withdraw(&reverb, v(2));
+    rig.registry.answer_refresh(Ok(shelf(false)));
+    rig.click("marketplace-refresh");
+    assert!(rig.drawn("marketplace-news-org.a.reverb"));
+    assert!(rig.tree().contains("The registry withdrew Reverb 1.2.0."));
+
+    // Settings says the same, though its page was read before.
+    rig.click("marketplace-open-plugins");
+    assert!(rig.drawn("plugins-news-org.a.reverb"));
+    assert!(rig.drawn("plugins-news-org.a.clock"));
+    rig.shell.update(&mut rig.cx, |shell, cx| {
+        shell.select_tab(Tab::Marketplace, cx);
+    });
+    rig.registry.withdraw(
+        &PluginId::parse("org.a.clock").expect("an identifier"),
+        v(1),
+    );
+    rig.shell.update(&mut rig.cx, |shell, cx| {
+        shell.select_tab(Tab::Settings, cx);
+    });
+    rig.frame();
+    let tree = rig.tree();
+    assert!(
+        tree.contains("The registry withdrew Clock 1.1.0."),
+        "{tree}"
+    );
+    assert_eq!(rig.registry.calls().refreshes, 1);
+}
+
+#[test]
 fn nothing_is_installed_from_a_list_out_of_date_or_a_download_that_failed() {
     let mut rig = Rig::open(Some(shelf(true)), &[]);
     rig.click("marketplace-get-org.a.notes");

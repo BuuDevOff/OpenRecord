@@ -45,18 +45,18 @@ pub(super) const CONFIRM_FOCUS: &str = "plugin-question-confirm";
 const BOX: f32 = 18.0;
 
 /// A button of these panels.
-struct Spec {
+pub(super) struct Spec {
     /// Its element identifier, also its selector in tests.
-    id: SharedString,
-    label: SharedString,
-    kind: ButtonKind,
-    enabled: bool,
+    pub(super) id: SharedString,
+    pub(super) label: SharedString,
+    pub(super) kind: ButtonKind,
+    pub(super) enabled: bool,
     /// Its focus name and number.
-    focus: (&'static str, u64),
+    pub(super) focus: (&'static str, u64),
 }
 
 /// `words` on a line of its own, in `color`.
-fn line(words: impl Into<SharedString>, color: gpui::Hsla) -> Div {
+pub(super) fn line(words: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .text_size(px(font_size::BODY))
         .text_color(color)
@@ -257,7 +257,7 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let question = self.plugins.manage.question.clone()?;
-        let asked_here = question.row().is_some_and(|row| row.id == *id);
+        let asked_here = question.row().is_some_and(|row| row.id == *id && !row.news);
         asked_here.then(|| self.question_panel(&question, palette, language, cx))
     }
 
@@ -392,7 +392,7 @@ impl SettingsView {
     }
 
     /// `question`, with Cancel and its confirm button.
-    fn question_panel(
+    pub(super) fn question_panel(
         &mut self,
         question: &Question,
         palette: &Palette,
@@ -560,7 +560,7 @@ impl SettingsView {
     }
 
     /// The button `spec`, which runs `click` when it is enabled.
-    fn manage_button(
+    pub(super) fn manage_button(
         &mut self,
         spec: Spec,
         palette: &Palette,

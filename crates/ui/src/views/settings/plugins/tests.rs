@@ -43,7 +43,7 @@ pub(super) fn plugin(
 }
 
 /// The Plugins page with `services`, drawn once its first read is done.
-fn page(services: UiServices) -> (Entity<SettingsView>, VisualTestContext) {
+pub(super) fn page(services: UiServices) -> (Entity<SettingsView>, VisualTestContext) {
     let mut app = TestAppContext::single();
     app.set_global(services);
     app.set_global(Appearance {

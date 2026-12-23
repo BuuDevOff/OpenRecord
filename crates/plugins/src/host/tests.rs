@@ -1,4 +1,8 @@
 mod inspect;
+<<<<<<< C:/Users/mafia/AppData/Local/Temp/claude/s/546594217376/scratchpad/wf/plugin-files/tree/crates/plugins/src/host/tests.rs
+mod news;
+=======
+>>>>>>> C:\Users\mafia\AppData\Local\Temp\tmpouod07d2/n
 mod one_file;
 
 use std::sync::Arc;

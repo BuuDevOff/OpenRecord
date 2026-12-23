@@ -178,6 +178,9 @@ mod component_tests;
 #[path = "plugins_install_tests.rs"]
 mod install_tests;
 #[cfg(test)]
+#[path = "plugins_one_file_tests.rs"]
+mod one_file_tests;
+#[cfg(test)]
 #[path = "plugins_sound_tests.rs"]
 mod sound_tests;
 #[cfg(test)]

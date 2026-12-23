@@ -187,8 +187,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsNotInstalled, "Nothing was installed: {reason}"),
     (Key::PluginsNotInstalledOther, "Nothing was installed: this file is for {other}, not for {name}."),
     (Key::PluginsWhyPackageUntrusted, "it is not signed with a key you trust, or its signature does not match. The publishers you trust are listed in plugin-trust.json, in your settings folder."),
+<<<<<<< C:/Users/mafia/AppData/Local/Temp/claude/s/546594217376/scratchpad/wf/plugin-files/tree/crates/ui/src/locale/english_plugins.rs
+    (Key::PluginsWhyPackageDamaged, "a file in it is missing, was added, or was changed after it was signed."),
+    (Key::PluginsWhyPackageInvalid, "this is not an Open Record plugin. Choose a file whose name ends in .orplugin, or openrecord-plugin.json in the plugin’s folder."),
+=======
     Key::PluginsWhyPackageDamaged,
     Key::PluginsWhyPackageInvalid,
+>>>>>>> C:\Users\mafia\AppData\Local\Temp\tmpt03wntsw/n
     (Key::PluginsUpdateButton, "Update from a file…"),
     (Key::PluginsRollBackButton, "Go back to {version}…"),
     (Key::PluginsRollBackTitle, "Go back to {name} {version}?"),
@@ -209,8 +214,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneUninstalled, "{name} is uninstalled. The data it saved is kept."),
     (Key::PluginsDoneUninstalledData, "{name} is uninstalled and the data it saved is deleted."),
     (Key::PluginsNotUninstalled, "{name} could not be removed entirely: {reason}"),
-    (Key::PluginsLaterRegistry, "Being told that a plugin has an update or was withdrawn without refreshing the registry’s list."),
-    (Key::PluginsLaterArchive, "Installing a plugin packed in a single file."),
+    (Key::PluginsNewsTitle, "News from your registry"),
+    (Key::PluginsNewsNone, "The list last read has no update for your plugins and withdraws none of them."),
+    (Key::PluginsNewsUpdate, "{name} {version} is available. You have version {from}."),
+    (Key::PluginsNewsWithdrawn, "The registry withdrew {name} {version}. Open Record turned it off, and this version cannot be turned on again."),
+    (Key::PluginsNewsCheck, "Check for updates"),
     (
         Key::SearchWordsPlugins,
         "Extensions, add-ons, permissions, publisher, install, update, roll back, uninstall",

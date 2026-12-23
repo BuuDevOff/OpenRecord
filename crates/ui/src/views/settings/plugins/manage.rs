@@ -8,7 +8,8 @@
 //! written, and shown before the user allows it. Going back and
 //! uninstalling ask first too. Every call runs on the background
 //! executor, one at a time, then the list is read again. Paths are never
-//! logged or shown.
+//! logged or shown. Asking the registry for its list, or for the package of
+//! an update, runs the same way (`news.rs`, ADR-0346).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use openrecord_domain::plugin::{ConsentPrompt, PluginId, PluginVersion};
 use super::manage_panels::{
     CANCEL_FOCUS, CHECK_FOCUS, INSTALL_FOCUS, ROLL_BACK_FOCUS, UNINSTALL_FOCUS, UPDATE_FOCUS,
 };
+use super::news::{NEWS_CHECK_FOCUS, NEWS_UPDATE_FOCUS};
 use super::{catalog, PluginsPage, TURN_FOCUS};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
@@ -38,6 +40,9 @@ pub(super) struct Row {
     pub(super) id: PluginId,
     /// The plugin's name.
     pub(super) name: String,
+    /// Whether the action started from the registry's news of the plugin
+    /// (`news.rs`), where its question is then asked.
+    pub(super) news: bool,
 }
 
 impl Row {
@@ -47,6 +52,7 @@ impl Row {
             index,
             id: plugin.manifest.id.clone(),
             name: plugin.manifest.name.clone(),
+            news: false,
         }
     }
 
@@ -57,6 +63,7 @@ impl Row {
             index,
             id: id.clone(),
             name: id.to_string(),
+            news: false,
         }
     }
 }
@@ -74,6 +81,10 @@ pub(super) enum Task {
     RollingBack(PluginId),
     /// A plugin is being uninstalled.
     Uninstalling(PluginId),
+    /// The registry's list is being read.
+    Refreshing,
+    /// The update of a plugin is being downloaded.
+    Downloading(Row),
 }
 
 /// What the page asks before it changes what is installed.
@@ -121,6 +132,7 @@ impl Question {
     const fn asked_by(&self) -> &'static str {
         match self {
             Self::Install { row: None, .. } => INSTALL_FOCUS,
+            Self::Install { row: Some(row), .. } if row.news => NEWS_UPDATE_FOCUS,
             Self::Install { row: Some(_), .. } => UPDATE_FOCUS,
             Self::RollBack { .. } => ROLL_BACK_FOCUS,
             Self::Uninstall { .. } => UNINSTALL_FOCUS,
@@ -275,6 +287,7 @@ impl PluginsPage {
     pub(super) fn clear_questions(&mut self) {
         self.asking = None;
         self.refused = None;
+        self.news.failed = None;
         self.manage.question = None;
         self.manage.outcome = None;
     }
@@ -333,7 +346,12 @@ impl SettingsView {
 
     /// Check `package` where it is, writing nothing, then ask about it or
     /// say why it is refused.
-    fn check_package(&mut self, package: PathBuf, row: Option<Row>, cx: &mut Context<'_, Self>) {
+    pub(super) fn check_package(
+        &mut self,
+        package: PathBuf,
+        row: Option<Row>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let only = row.as_ref().map(|row| row.id.clone());
         self.manage_plugin(
             Task::Checking(row.clone()),
@@ -417,6 +435,7 @@ impl SettingsView {
         // asked it may go with the version or the plugin: the focus moves
         // to one that stays.
         let (name, index) = match &question {
+            Question::Install { row: Some(row), .. } if row.news => (NEWS_CHECK_FOCUS, 0),
             Question::Install { row, .. } => {
                 (question.asked_by(), row.as_ref().map_or(0, |row| row.index))
             }
@@ -501,7 +520,7 @@ impl SettingsView {
 
     /// Run `work` on the background executor as `task`, then `done` with
     /// what it gave, then read the list again.
-    fn manage_plugin<T: Send + 'static>(
+    pub(super) fn manage_plugin<T: Send + 'static>(
         &mut self,
         task: Task,
         work: impl FnOnce(&PluginCatalog) -> T + Send + 'static,

@@ -1490,10 +1490,17 @@ keys! {
     PluginsDoneUninstalledData = "settings.plugins.done.uninstalled_data",
     /// A plugin not removed, or not entirely, `{reason}` why.
     PluginsNotUninstalled = "settings.plugins.not_uninstalled",
-    /// Coming later: news of updates and withdrawals from the registry.
-    PluginsLaterRegistry = "settings.plugins.later.registry",
-    /// Coming later: packages in one file.
-    PluginsLaterArchive = "settings.plugins.later.archive",
+    // What the registry says of the plugins installed (ADR-0346).
+    /// The title of the panel.
+    PluginsNewsTitle = "settings.plugins.news.title",
+    /// Nothing new in the last list read.
+    PluginsNewsNone = "settings.plugins.news.none",
+    /// A newer version, `{version}`, of an installed plugin.
+    PluginsNewsUpdate = "settings.plugins.news.update",
+    /// An installed version the registry withdrew.
+    PluginsNewsWithdrawn = "settings.plugins.news.withdrawn",
+    /// The button that reads the registry's list.
+    PluginsNewsCheck = "settings.plugins.news.check",
     /// Search words for the Plugins page.
     SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.

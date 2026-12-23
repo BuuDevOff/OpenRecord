@@ -10,6 +10,7 @@
 //! where installed ones are updated, taken back and uninstalled.
 
 mod browse;
+mod news;
 
 use std::path::PathBuf;
 
@@ -17,6 +18,7 @@ use gpui::{
     div, prelude::*, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Window,
 };
 
+pub(super) use self::browse::why;
 use self::browse::RegistryBrowser;
 use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind, RING_ROOM};
 use crate::locale::{self, text, Key, Language};
