@@ -58,6 +58,95 @@ fn a_recording_without_sound_says_why_in_french() {
     }
 }
 
+/// After a crash, the recovery report says why a step failed and what a
+/// damaged recording holds: in French to a French user.
+#[test]
+fn what_the_recovery_report_finds_is_said_in_french() {
+    use std::io::ErrorKind;
+
+    use openrecord_application::ports::recovery::{
+        Defect, RecoveryError, RecoveryProblem, SessionStatus, UnrecoverableReason,
+    };
+
+    let name = || "clip.mp4".to_owned();
+    let lost = SessionStatus::Unrecoverable(UnrecoverableReason::NoCompleteFragment);
+    for error in [
+        RecoveryError::DirectoryUnreadable {
+            name: name(),
+            kind: ErrorKind::PermissionDenied,
+        },
+        RecoveryError::NotRepairable {
+            name: name(),
+            status: lost,
+        },
+        RecoveryError::NothingConfirmed { name: name() },
+        RecoveryError::ChangedSinceScan { name: name() },
+        RecoveryError::InsufficientSpace {
+            needed: 5_000_000_000,
+            available: 12_000_000,
+        },
+        RecoveryError::FreeSpaceUnknown {
+            name: name(),
+            kind: ErrorKind::PermissionDenied,
+        },
+        RecoveryError::NoOutputName { name: name() },
+        RecoveryError::Cancelled,
+        RecoveryError::NotAnOutput { name: name() },
+        RecoveryError::CopyCheckFailed { name: name() },
+        RecoveryError::NotValidated { name: name() },
+        RecoveryError::ChangedSinceValidation { name: name() },
+        RecoveryError::RecentlyModified { name: name() },
+        RecoveryError::NotDismissable {
+            name: name(),
+            status: SessionStatus::Recoverable,
+        },
+        RecoveryError::DismissUnsupported,
+        RecoveryError::Io {
+            name: name(),
+            kind: ErrorKind::PermissionDenied,
+        },
+    ] {
+        let said = french(&error.to_string());
+        assert!(!said.contains("permission denied"), "{said}");
+        assert!(!said.contains("recovered"), "{said}");
+    }
+    let duration = Duration::from_secs(4);
+    for problem in [
+        RecoveryProblem::Damaged {
+            fragment: 3,
+            defect: Defect::Checksum,
+            bytes: 9_000,
+        },
+        RecoveryProblem::Unwritten { bytes: 9_000 },
+        RecoveryProblem::TimelineGap {
+            track_id: 1,
+            fragment: 3,
+            gap: duration,
+        },
+        RecoveryProblem::TimelineOverlap {
+            track_id: 1,
+            fragment: 3,
+            overlap: duration,
+        },
+        RecoveryProblem::MoreTimelineChanges { count: 7 },
+    ] {
+        let said = french(&problem.to_string());
+        assert!(!said.contains("checksum"), "{said}");
+    }
+    for defect in [
+        Defect::BoxSize,
+        Defect::UnexpectedBox,
+        Defect::TooLarge,
+        Defect::OutOfSequence,
+        Defect::UnknownTrack,
+        Defect::MalformedHeader,
+        Defect::DataLayout,
+        Defect::Checksum,
+    ] {
+        french(&defect.to_string());
+    }
+}
+
 /// The status line of the Record control names why the folder cannot take
 /// a recording: every reason is said in French, inside its sentence too.
 #[test]

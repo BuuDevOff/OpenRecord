@@ -56,6 +56,25 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceTheOriginalCanOnlyBeRemoved,
     Key::ServiceTheQuestionNoLongerMatchesThe,
     Key::ServiceItIsBeingRecorded,
+    Key::ServiceRecoveryNothingConfirmed,
+    Key::ServiceRecoveryNoSpace,
+    Key::ServiceRecoveryFreeSpaceUnknown,
+    Key::ServiceRecoveryNoCopyName,
+    Key::ServiceRecoveryCancelled,
+    Key::ServiceRecoveryCopyRemoved,
+    Key::ServiceRecoveryDismissUnsupported,
+    Key::ServiceRecoveryIsWhole,
+    Key::ServiceRecoveryIsPart,
+    Key::ServiceRecoveryIsLost,
+    Key::ServiceRecoveryIsNewer,
+    Key::ServiceRecoveryBoxSize,
+    Key::ServiceRecoveryUnexpectedBox,
+    Key::ServiceRecoveryHeaderTooLarge,
+    Key::ServiceRecoveryOutOfSequence,
+    Key::ServiceRecoveryUnknownTrack,
+    Key::ServiceRecoveryMalformedHeader,
+    Key::ServiceRecoveryDataLayout,
+    Key::ServiceRecoveryChecksum,
     Key::ServiceOnlyACompleteRecordingCanBe,
     Key::ServiceThisRecordingWasAlreadyKeptAs,
     Key::ServiceOnlyARecordingNothingCanBe,
@@ -1056,6 +1075,134 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheFragmentIndexAtTheEnd,
         "The fragment index at the end of the file is damaged; its {size} are not used. Every \
          fragment before it is complete.",
+    ),
+    (
+        Key::ServiceRecoveryNotRepairable,
+        "\"{name}\" cannot be repaired or validated: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryNothingConfirmed,
+        "nothing in \"{name}\" is confirmed as saved to disk; repair every complete fragment instead",
+    ),
+    (
+        Key::ServiceRecoveryChangedSinceScan,
+        "\"{name}\" changed since it was checked; scan the folder again",
+    ),
+    (
+        Key::ServiceRecoveryNoSpace,
+        "not enough free space: the copy needs {size} with its safety margin, {free} are free",
+    ),
+    (
+        Key::ServiceRecoveryFreeSpaceUnknown,
+        "the free space of the folder \"{name}\" could not be read ({reason})",
+    ),
+    (
+        Key::ServiceRecoveryNoCopyName,
+        "every name for a repaired copy of \"{name}\" is already taken",
+    ),
+    (
+        Key::ServiceRecoveryCancelled,
+        "the operation was cancelled",
+    ),
+    (
+        Key::ServiceRecoveryNotACopy,
+        "\"{name}\" is not a repaired copy of this recording",
+    ),
+    (
+        Key::ServiceRecoveryCopyRemoved,
+        "the copy \"{name}\" did not check out after it was written and was removed",
+    ),
+    (
+        Key::ServiceRecoveryNotValidated,
+        "\"{name}\" has no passing validation in this session; validate it first",
+    ),
+    (
+        Key::ServiceRecoveryChangedSinceCheck,
+        "\"{name}\" changed since it was validated; validate it again",
+    ),
+    (
+        Key::ServiceRecoveryMayStillRecord,
+        "\"{name}\" changed a few seconds ago and may still be recording; nothing was removed",
+    ),
+    (
+        Key::ServiceRecoveryNotDismissable,
+        "\"{name}\" cannot be dismissed: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryDismissUnsupported,
+        "recordings cannot be dismissed here",
+    ),
+    (
+        Key::ServiceRecoveryFileFailed,
+        "\"{name}\" could not be read, written or removed ({reason})",
+    ),
+    (
+        Key::ServiceRecoveryIsWhole,
+        "it is complete but was not stopped cleanly",
+    ),
+    (
+        Key::ServiceRecoveryIsPart,
+        "part of it can be recovered",
+    ),
+    (
+        Key::ServiceRecoveryIsLost,
+        "nothing can be recovered: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryIsNewer,
+        "it was recorded by a newer version of Open Record (journal version {version})",
+    ),
+    (
+        Key::ServiceRecoveryDamaged,
+        "Fragment {fragment} is damaged ({reason}); it and everything after it, {size}, cannot be used.",
+    ),
+    (
+        Key::ServiceRecoveryBlank,
+        "The file holds blank space where the next fragment should start; the last {size} cannot be used.",
+    ),
+    (
+        Key::ServiceRecoveryTrackSkips,
+        "Track {track} skips {duration} at fragment {fragment}.",
+    ),
+    (
+        Key::ServiceRecoveryTrackGoesBack,
+        "Track {track} goes back {duration} at fragment {fragment}.",
+    ),
+    (
+        Key::ServiceRecoveryMoreJumps,
+        "The timeline jumps {count} more times.",
+    ),
+    (
+        Key::ServiceRecoveryBoxSize,
+        "a box has an impossible size",
+    ),
+    (
+        Key::ServiceRecoveryUnexpectedBox,
+        "it holds a box that does not belong there",
+    ),
+    (
+        Key::ServiceRecoveryHeaderTooLarge,
+        "its header is far larger than any recording writes",
+    ),
+    (
+        Key::ServiceRecoveryOutOfSequence,
+        "its number does not follow the previous fragment",
+    ),
+    (
+        Key::ServiceRecoveryUnknownTrack,
+        "it names a track the file does not declare",
+    ),
+    (
+        Key::ServiceRecoveryMalformedHeader,
+        "its header is malformed",
+    ),
+    (
+        Key::ServiceRecoveryDataLayout,
+        "its sample data does not match its header",
+    ),
+    (
+        Key::ServiceRecoveryChecksum,
+        "its content does not match the checksum its journal recorded",
     ),
     // The preview, scenes and sources.
     (

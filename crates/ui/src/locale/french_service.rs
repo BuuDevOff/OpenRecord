@@ -978,6 +978,134 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’index des fragments à la fin du fichier est endommagé\u{a0}; ses {size} ne servent \
          pas. Chaque fragment avant lui est complet.",
     ),
+    (
+        Key::ServiceRecoveryNotRepairable,
+        "«\u{a0}{name}\u{a0}» ne peut pas être réparé ni validé\u{a0}: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryNothingConfirmed,
+        "rien dans «\u{a0}{name}\u{a0}» n’est confirmé comme écrit sur le disque\u{a0}; réparez plutôt tous les fragments complets",
+    ),
+    (
+        Key::ServiceRecoveryChangedSinceScan,
+        "«\u{a0}{name}\u{a0}» a changé depuis la vérification\u{a0}; vérifiez à nouveau le dossier",
+    ),
+    (
+        Key::ServiceRecoveryNoSpace,
+        "pas assez d’espace libre\u{a0}: la copie demande {size} avec sa marge de sécurité, {free} sont libres",
+    ),
+    (
+        Key::ServiceRecoveryFreeSpaceUnknown,
+        "l’espace libre du dossier «\u{a0}{name}\u{a0}» n’a pas pu être lu ({reason})",
+    ),
+    (
+        Key::ServiceRecoveryNoCopyName,
+        "tous les noms pour une copie réparée de «\u{a0}{name}\u{a0}» sont déjà pris",
+    ),
+    (
+        Key::ServiceRecoveryCancelled,
+        "l’opération a été annulée",
+    ),
+    (
+        Key::ServiceRecoveryNotACopy,
+        "«\u{a0}{name}\u{a0}» n’est pas une copie réparée de cet enregistrement",
+    ),
+    (
+        Key::ServiceRecoveryCopyRemoved,
+        "la copie «\u{a0}{name}\u{a0}» n’était pas bonne une fois écrite et a été supprimée",
+    ),
+    (
+        Key::ServiceRecoveryNotValidated,
+        "«\u{a0}{name}\u{a0}» n’a pas été validé pendant cette session\u{a0}; validez-le d’abord",
+    ),
+    (
+        Key::ServiceRecoveryChangedSinceCheck,
+        "«\u{a0}{name}\u{a0}» a changé depuis sa validation\u{a0}; validez-le à nouveau",
+    ),
+    (
+        Key::ServiceRecoveryMayStillRecord,
+        "«\u{a0}{name}\u{a0}» a changé il y a quelques secondes et s’enregistre peut-être encore\u{a0}; rien n’a été supprimé",
+    ),
+    (
+        Key::ServiceRecoveryNotDismissable,
+        "«\u{a0}{name}\u{a0}» ne peut pas être écarté\u{a0}: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryDismissUnsupported,
+        "les enregistrements ne peuvent pas être écartés ici",
+    ),
+    (
+        Key::ServiceRecoveryFileFailed,
+        "«\u{a0}{name}\u{a0}» n’a pas pu être lu, écrit ou supprimé ({reason})",
+    ),
+    (
+        Key::ServiceRecoveryIsWhole,
+        "il est complet mais n’a pas été arrêté proprement",
+    ),
+    (
+        Key::ServiceRecoveryIsPart,
+        "une partie peut être récupérée",
+    ),
+    (
+        Key::ServiceRecoveryIsLost,
+        "rien ne peut être récupéré\u{a0}: {reason}",
+    ),
+    (
+        Key::ServiceRecoveryIsNewer,
+        "il a été enregistré par une version plus récente d’Open Record (version {version} du journal)",
+    ),
+    (
+        Key::ServiceRecoveryDamaged,
+        "Le fragment {fragment} est endommagé ({reason})\u{a0}; lui et tout ce qui suit, {size}, ne peuvent pas servir.",
+    ),
+    (
+        Key::ServiceRecoveryBlank,
+        "Le fichier contient du vide là où le fragment suivant devrait commencer\u{a0}; les derniers {size} ne peuvent pas servir.",
+    ),
+    (
+        Key::ServiceRecoveryTrackSkips,
+        "La piste {track} saute {duration} au fragment {fragment}.",
+    ),
+    (
+        Key::ServiceRecoveryTrackGoesBack,
+        "La piste {track} recule de {duration} au fragment {fragment}.",
+    ),
+    (
+        Key::ServiceRecoveryMoreJumps,
+        "La ligne de temps saute encore {count} fois.",
+    ),
+    (
+        Key::ServiceRecoveryBoxSize,
+        "un bloc a une taille impossible",
+    ),
+    (
+        Key::ServiceRecoveryUnexpectedBox,
+        "il contient un bloc qui n’a rien à y faire",
+    ),
+    (
+        Key::ServiceRecoveryHeaderTooLarge,
+        "son en-tête est bien plus grand que ce qu’un enregistrement écrit",
+    ),
+    (
+        Key::ServiceRecoveryOutOfSequence,
+        "son numéro ne suit pas celui du fragment précédent",
+    ),
+    (
+        Key::ServiceRecoveryUnknownTrack,
+        "il nomme une piste que le fichier ne déclare pas",
+    ),
+    (
+        Key::ServiceRecoveryMalformedHeader,
+        "son en-tête est mal formé",
+    ),
+    (
+        Key::ServiceRecoveryDataLayout,
+        "ses données ne correspondent pas à son en-tête",
+    ),
+    (
+        Key::ServiceRecoveryChecksum,
+        "son contenu ne correspond pas à la somme de contrôle notée dans son journal",
+    ),
     // The preview, scenes and sources.
     (
         Key::ServiceTheGraphicsDeviceWasResetThe,
