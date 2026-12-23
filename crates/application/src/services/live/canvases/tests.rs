@@ -12,7 +12,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile};
 use openrecord_domain::stream::Protocol;
 
-use super::super::delay::{InstantDelay, CHANGE_WHILE_STARTING};
+use super::super::delay::{InstantDelay, CHANGE_WHILE_STARTING, SET_BEFORE_LIVE};
 use super::super::relay::UploadService;
 use super::super::{LiveService, NOT_IN_STREAM};
 use crate::in_memory::{
@@ -546,6 +546,26 @@ fn a_delay_set_during_the_start_reaches_no_canvas_and_the_control_refuses_it() {
     assert_eq!(rig.live.start(), Ok(2));
     assert_eq!(rig.delay.readout().target, half_a_minute);
     assert!(!rig.streams.holds(vertical));
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn one_channel_beside_the_program_keeps_the_whole_stream_from_a_delay() {
+    let refused = Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()));
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let beside = add(&rig, "beside", Some(mobile()));
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc, beside]);
+    // Held back for no channel, the program's included, and never shown
+    // as held.
+    for command in [
+        DelayCommand::EmergencyProtection,
+        DelayCommand::Target(StreamDelay::from_seconds(30).unwrap()),
+    ] {
+        assert_eq!(rig.delay.command(command, false), refused);
+    }
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
     assert_eq!(rig.live.stop(), Ok(()));
 }
 

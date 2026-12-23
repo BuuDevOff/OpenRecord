@@ -85,8 +85,9 @@ Limits in this build:
 - SRT carries H.264 or HEVC video and AAC audio, not AV1.
 - WHIP carries H.264 video, and its sound is encoded in Opus. A WHIP
   destination turned on while you record goes live from an encoder of its
-  own, and that stream cannot take an Instant Delay once it runs. With a
-  delay already set, the channel has no sound to stream until the recording
+  own. While it is part of the stream, no channel can be given an Instant
+  Delay or the emergency protection: set the delay before Go Live. With a
+  delay already set, the WHIP channel has no sound until the recording
   stops: Go Live says "Codec not accepted" for it. It says the same when
   **B-frames** is not 0 in Settings > Output: WHIP shows pictures in the
   order they arrive. Under an Instant Delay, the emergency picture plays
