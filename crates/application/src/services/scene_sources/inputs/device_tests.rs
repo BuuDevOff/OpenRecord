@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::source::{CaptureTarget, SourceKind};
+use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 use openrecord_media_core::{FrameRate, VideoFrame};
 
 use super::{InputPorts, Inputs, CHOOSE_DEVICE, NO_DEVICES};
@@ -162,4 +162,41 @@ fn without_a_device_or_without_device_capture_nothing_opens() {
 
     assert_eq!(feeds.open_sessions(), 0);
     assert_eq!(capture.device().opened.len(), 0);
+}
+
+/// Two items of one scene ask for one camera in two formats: the source
+/// added first gets its own, however often the scene is opened.
+#[test]
+fn the_first_source_of_a_scene_gets_its_format_every_time() {
+    let scenes = SceneService::in_memory();
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let small = VideoModeChoice {
+        width: 640,
+        height: 480,
+        frame_rate: FrameRate::FPS_30,
+    };
+    let [first, second] = [Some(small), None].map(|mode| {
+        let device = Some(CaptureTarget {
+            key: CAMERA.into(),
+            label: "Camera".into(),
+        });
+        let kind = SourceKind::VideoDevice { device, mode };
+        scenes.add_source(scene, kind, None).unwrap().0
+    });
+    // A set of its own each time: its order is drawn at random.
+    for _ in 0..24 {
+        let catalog = FakeCatalog::with_camera();
+        let capture = Arc::new(FakeCapture::default());
+        let feeds = Arc::new(feeds_of(&catalog, &capture));
+        let mut inputs = inputs(Some(&feeds));
+        inputs.reconcile(&scenes.snapshot(), &HashSet::from([first, second]));
+        wait_for(&mut inputs, "both pictures", |inputs| {
+            drawn(inputs, first) && drawn(inputs, second)
+        });
+        assert_eq!(
+            inputs.other_formats().into_iter().collect::<Vec<_>>(),
+            [(second, small)]
+        );
+    }
 }

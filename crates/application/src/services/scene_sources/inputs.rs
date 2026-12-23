@@ -525,10 +525,15 @@ impl Inputs {
         });
         self.forget_places(collection);
         changed |= self.entries.len() != before;
-        for id in needed {
-            if self.entries.contains_key(id) {
-                continue;
-            }
+        // In the order they were added, not in the set's, which changes from
+        // one time to the next: of two sources that want one device in two
+        // formats, the first to ask has it (ADR-0296).
+        let mut missing: Vec<&SourceId> = needed
+            .iter()
+            .filter(|id| !self.entries.contains_key(id))
+            .collect();
+        missing.sort_unstable();
+        for id in missing {
             let Some(source) = collection.source(*id) else {
                 continue;
             };
