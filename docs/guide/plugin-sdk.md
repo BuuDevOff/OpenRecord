@@ -94,6 +94,15 @@ Never print to standard output: it carries the protocol. Standard error
 is dropped. The process starts with an empty environment, in its data
 folder (`<data>/plugin-data/<id>/`).
 
+Write files in that folder only. On Windows the process has fewer rights
+than the user: it can read what the user can and use the network, but
+Windows refuses it every write to the user's other files, settings and
+registry, and administrator rights
+([ADR-0269](../adr/0269-plugin-processes-in-a-job-object.md)). So a
+plugin cannot save to the user's Videos folder, for example. Nothing in
+Open Record says so when it happens: check the errors your own calls
+return.
+
 ## Protocol 1 for other languages
 
 Each message is a frame: a 4-byte little-endian length from 1 to

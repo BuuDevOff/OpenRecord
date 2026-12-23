@@ -174,8 +174,9 @@ cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and
    put in a job object of its own and resumed. The job holds the manifest's memory limit, a
    hard cap of 50 % of the machine's processor time, ends the plugin and
    its children when Open Record ends (a crash included), and lets the
-   process inherit only its two pipes. Elsewhere the standard library
-   starts it, without those limits.
+   process inherit only its two pipes. The process has fewer rights than
+   the user ([Security](#security)). Elsewhere the standard library
+   starts it, without those limits and with the user's rights.
 4. **While running**: a notification from a plugin is shown in the
    window under the plugin's name; a store is written to
    `store/<key>` in the plugin's data folder; log lines are dropped
@@ -199,10 +200,14 @@ machine, since no window was opened for these tests.
 ## Security
 
 A component plugin runs in a sandbox and reaches only what it was
-granted. Any other plugin runs as a program with the user's rights: the job object limits
-memory and processor time and ties the plugin's life to Open Record's,
-but it is not a sandbox, and the user is told so in the permission
-prompt. Unsigned packages are refused; a publisher key signs only
+granted. Any other plugin is a program, not a sandbox, and the user is
+told so in the permission prompt. On Windows its job object limits memory
+and processor time and ties its life to Open Record's, and its process
+has a lowered token (`crates/platform/src/plugin_launcher/rights.rs`): no
+administrator, almost no privilege, low integrity. It writes in its own
+data folder and nowhere else among the user's files, settings and
+registry, but reads what the user can read and uses the network. On Linux
+and macOS it has the user's rights. Unsigned packages are refused; a publisher key signs only
 identifiers under its prefix; the host checks files and signature again
 at every start. See [Security model](security.md#plugins) and the
 threat model's plugin section.

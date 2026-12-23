@@ -101,7 +101,11 @@ connect only to 127.0.0.1.
 ## Plugins
 
 - A plugin is a separate process speaking a strict, size-capped protocol
-  ([Plugins](plugins.md#protocol-1)); a malformed frame stops it, a
+  ([Plugins](plugins.md#protocol-1)), or a WebAssembly component that
+  Open Record runs in a sandbox and that reaches only the interfaces its
+  granted capabilities justify
+  ([ADR-0311](../adr/0311-component-plugins-in-a-wasmtime-sandbox.md)).
+  Both pass the same checks: a malformed frame stops the plugin, a
   malformed call is refused.
 - Packages are signed with Ed25519; unsigned packages are refused, a
   publisher key signs only identifiers under its prefix, and files and
@@ -113,11 +117,15 @@ connect only to 127.0.0.1.
   it is turned on
   ([ADR-0256](../adr/0256-plugins-run-in-the-app-after-a-permission-prompt.md));
   the host refuses calls outside them and enforces quotas.
-- On Windows each plugin runs in a job object with a memory limit, a
-  processor cap and only its pipes inherited, and ends with Open Record
+- On Windows each plugin process runs in a job object with a memory
+  limit, a processor cap and only its pipes inherited, and ends with Open
+  Record. It has fewer rights than the user: no administrator, almost no
+  privilege and low integrity, so Windows refuses it every write to the
+  user's files, settings and registry outside its own data folder
   ([ADR-0269](../adr/0269-plugin-processes-in-a-job-object.md)). It is
-  still a program with the user's rights, not a sandbox: ADR-0064's
-  sandbox is not built.
+  not a sandbox: it still reads what the user can read and uses the
+  network. On Linux and macOS a plugin process has the user's rights and
+  none of these limits.
 - No plugin starts on a safe start.
 
 The threat model's plugin, sign-in and chat sections (5.4, 5.6, 5.7)
