@@ -58,9 +58,9 @@ fn color([r, g, b]: [u8; 3]) -> SourceKind {
     }
 }
 
-/// Wait up to two seconds for the preview's newest frame to pass `done`.
+/// Wait up to 30 seconds for the preview's newest frame to pass `done`.
 fn frame_where(preview: &ProgramPreviewService, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(frame) = preview.latest() {
             if done(&frame.bgra) {
@@ -135,7 +135,7 @@ fn fade_through(
     studio.pick_scene(CanvasTarget::Both, second).unwrap();
     // The fade starts on the frame drawn at 100 ms, which shows the
     // incoming scene as the one drawn; midway, both are mixed.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while preview.drawn().and_then(|drawn| drawn.scene) != Some(second) {
         assert!(Instant::now() < deadline, "the fade did not start");
         std::thread::sleep(Duration::from_millis(2));

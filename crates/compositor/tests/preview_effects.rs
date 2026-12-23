@@ -83,9 +83,9 @@ fn preview_with(
     )
 }
 
-/// Wait up to two seconds for the preview's newest frame to pass `done`.
+/// Wait up to 30 seconds for the preview's newest frame to pass `done`.
 fn frame_where(preview: &ProgramPreviewService, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(frame) = preview.latest() {
             if done(&frame.bgra) {

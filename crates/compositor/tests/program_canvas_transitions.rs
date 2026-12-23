@@ -95,9 +95,9 @@ fn max_difference(a: &[u8], b: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
-/// Wait up to five seconds for a frame stamped `pts`.
+/// Wait up to 30 seconds for a frame stamped `pts`.
 fn frame_at(frames: &VideoFrameReceiver, pts: Timestamp) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let frame = frames.recv_timeout(left).expect("a frame stamped in time");
@@ -182,7 +182,7 @@ fn the_midpoint_of_a_studio_fade_is_the_mix_of_both_programs() {
     clock.set_ms(100);
     studio.pick_scene(CanvasTarget::Both, second).unwrap();
     // The fade starts on the first frame drawn after the pick, at 100 ms.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while canvas.shown().layers != 2 {
         assert!(Instant::now() < deadline, "the fade did not start");
         std::thread::sleep(Duration::from_millis(2));

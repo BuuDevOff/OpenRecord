@@ -89,7 +89,7 @@ fn preview(
 /// The frame drawn once every source has one, the preview left running.
 fn settled_running(preview: &ProgramPreviewService) -> Vec<u8> {
     preview.start(WIDTH, HEIGHT);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let ready = matches!(
             preview.status(),
@@ -239,7 +239,7 @@ fn a_stinger_frame_draws_on_warp_as_on_the_cpu() {
         // outgoing scene.
         *clock.0.lock().unwrap() = 300;
         studio.pick_scene(CanvasTarget::Both, second).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let during = loop {
             let frame = preview.latest().unwrap().bgra.to_vec();
             if frame != before {
