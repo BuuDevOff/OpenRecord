@@ -23,12 +23,6 @@ is Ctrl+Shift+J.
 
 ## 1. What blocks a release today
 
-- [ ] **Let one CI run finish.** No `ci` run on `main` has passed since
-  `dc825184` (2026-12-21): nearly every run is cancelled by the next push,
-  and a release starts only from a green one. Either stop pushing for
-  about 20 minutes, or keep the runs of `main`: in
-  `.github/workflows/ci.yml`, change `cancel-in-progress: true` to
-  `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - [ ] **Record a display, then a window, ten seconds each, and play both
   files.** The picture is there. Until `6c3a8b7b` displays and windows
   were missing from Record and Go Live with NVENC and from the virtual
@@ -58,9 +52,19 @@ Recording and files:
 - [ ] Record a scene with a display and a colour, then one whose only
   window is closed. The first shows the scene from its first picture; the
   second is black and the line under Record says that no source is drawn.
-- [ ] Record into MKV, MP4 and MOV, then with a track in Opus, FLAC and
-  PCM (Settings > Audio), and split a recording by one minute (Settings >
-  Recording). Every file plays with its sound in your player.
+- [ ] Record into MKV, MP4 and MOV, then into MKV with a track in Opus,
+  one in FLAC and one in PCM (Settings > Audio), and split a recording
+  by one minute (Settings > Recording). Every file plays with its sound
+  in your player.
+- [ ] Several NVENC encoders at once: choose a constant bitrate
+  (Settings > Output), PC and Mobile (Settings > Video) and Both
+  (Settings > Recording > Canvases and tracks), then record while you
+  stream to a test destination whose Stream section asks for another
+  bitrate. Two files and the stream are whole, at the bitrates chosen;
+  say if a start was refused.
+- [ ] With a display plugged into the motherboard, on the processor's
+  own graphics: record it with NVENC. The picture is there. No test
+  passes a frame between two graphics cards.
 - [ ] Record a screen that does not move for a minute with 5 B-frames
   (Settings > Output). The recording goes on. (`1c09d891`)
 - [ ] Press Win+Ctrl+Shift+B while a preview shows, then Record. It
@@ -86,6 +90,8 @@ Sound:
   (ADR-0323)
 - [ ] Listen to each effect on your voice, and check that a clap lines up
   with the picture; if not, set the source's delay. (ADR-0155)
+- [ ] Unplug the headset or the microphone while recording, then plug it
+  back. The recording goes on; say whether its sound comes back.
 - [ ] Leave a recording with real devices running for an hour. The sound
   is still in time at the end.
 
@@ -113,15 +119,19 @@ Window and settings:
   and a black desktop. The text stays readable and nothing overlaps.
 - [ ] In French (Settings > General > Language): the pages read naturally.
   The French was not read by a native speaker.
-- [ ] Pull the chat and the mixer out into windows of their own, move them
-  to another display, close the app and start it again. (ADR-0315)
+- [ ] Pull the chat and the mixer out into windows of their own, move
+  them to another display, at another Windows scale if you have one,
+  close the app and start it again. (ADR-0315)
 - [ ] With Narrator, reach Record, a scene, a mixer strip and Settings
   from the keyboard alone.
 - [ ] Settings > Advanced: export, import, then reset, restarting after
   each. The old files are kept beside the new ones and after the reset the
   stream keys are gone from Credential Manager. (ADR-0159)
-- [ ] Turn on system notifications and one background shortcut, put
-  another window in front: the toast shows and the shortcut works.
+- [ ] Turn on **In background** for one shortcut (Settings > Hotkeys),
+  put another window in front and press it. It works.
+- [ ] A plugin: build, sign and install the `widget` template as its
+  [README](../templates/plugins/README.md) says, turn it on and add it
+  to a scene as a Plugin source. Its text counts up.
 - [ ] Start `openrecord --safe-mode` once: a strip above the tabs says
   so, and the saved scenes are back at the next normal start.
 
@@ -132,9 +142,13 @@ Virtual camera and installer:
   of ADR-0033: the permission prompt, the camera in the Camera app and in
   one meeting application, a rename, the removal. The install has run on
   this machine; no application has shown the camera yet.
-- [ ] The installer, from the artifacts of a `release` run started by hand
-  (`gh workflow run release.yml`, which publishes nothing): install,
-  start, uninstall. Its whole life is checked in CI only.
+- [ ] The installer, from the artifacts of a `release` run started by
+  hand (`gh workflow run release.yml`, which publishes nothing):
+  install, start, turn on system notifications (Settings > General), put
+  another window in front and let a recording be converted (Settings >
+  Recording): the toast shows. Then uninstall. Only an installed copy
+  can show a toast (ADR-0247); the installer's whole life is checked in
+  CI only.
 - [ ] The [eight pictures of the README](assets/screenshots/README.md),
   about 20 minutes.
 
@@ -174,13 +188,14 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
 - [ ] The sound devices; the second turns on the microphone's light, the
   third plays half a second of silence:
   `cargo test -p openrecord-audio-devices --test wasapi_details_live -- --ignored`,
-  `--test wasapi_streams_live`, `--test wasapi_render_live`
+  `cargo test -p openrecord-audio-devices --test wasapi_streams_live -- --ignored`,
+  `cargo test -p openrecord-audio-devices --test wasapi_render_live -- --ignored`
 - [ ] A web page through the system's WebView2, without a window:
   `cargo test -p openrecord-platform --test browser_source -- --ignored --nocapture`
 - [ ] The compositor on the graphics card against its reference:
-  `cargo test --release -p openrecord-compositor --test d3d11_scene_filters --test d3d11_preview_blend --test d3d11_blend --test d3d11_stinger --test d3d11_preview_effects --test d3d11_preview_transitions --test d3d11_hdr_parity --test kept_filter_copies`
-- [ ] Two graphics cards (the processor's own and the NVIDIA one):
-  `cargo test -p openrecord-gpu --test d3d11_bridge`
+  `cargo test --release -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_transitions --test d3d11_preview_parity --test scene_composer`.
+  Blend modes, filters, stingers and HDR have tests on the software
+  renderer only: judge them by eye in the app.
 - [ ] HEVC under motion:
   `cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1 gpu_nvenc_hevc_motion`
 - [ ] The Recycle Bin, with a file made for it on the system drive, on a
@@ -203,6 +218,9 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
   minutes): steps 3 to 8 of
   [the owner's runs](benchmarks.md#the-owners-runs-adr-0326). No
   comparison with OBS exists until then.
+- [ ] The time a frame takes to compose on the graphics card, transitions
+  included:
+  `cargo test --release -p openrecord-compositor --test d3d11_measure --test d3d11_preview_measure -- --ignored --nocapture --test-threads=1`
 - [ ] The quality of NVENC on a clip of yours:
   `tools\bench\owner-run.ps1 quality -Clip <a video>`
 - [ ] Instant Delay with a game, B1 to B13:
@@ -243,8 +261,9 @@ to accept or to send back (the [index](adr/README.md) links them):
 - [ ] Instant Delay: ADR-0300 (changed while live), ADR-0301 (clips and
   replays), ADR-0302 (profiles and storage).
 - [ ] Encoding: ADR-0310 (Opus), ADR-0321 (scenes without NVENC),
-  ADR-0324 and ADR-0330 (Media Foundation and the graphics card's
-  encoder), ADR-0340 (sound starts and ends with the picture).
+  ADR-0324 (Media Foundation reaches the AMD and Intel encoders, without
+  AMD's own kit) and ADR-0330 (the graphics card's encoder), ADR-0340
+  (sound starts and ends with the picture).
 - [ ] Scenes and capture: ADR-0284 (mirrored items), ADR-0291
   (transitions, Mobile Program), ADR-0293 (scale filters), ADR-0295
   (sources stay on air), ADR-0296 (camera formats), ADR-0303 (HDR),
