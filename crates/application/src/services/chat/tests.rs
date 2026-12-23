@@ -832,6 +832,32 @@ fn a_message_that_did_not_reach_the_chat_is_told_until_the_next_one() {
 }
 
 #[test]
+fn a_chat_whose_sign_in_stopped_working_takes_no_message_until_joined_anew() {
+    let chat = Arc::new(ChatService::default());
+    let twitch = FakeProvider::writable("twitch");
+    let nova = [destination(1, "twitch")];
+    chat.join(&twitch, "channel-1").expect("joined");
+    let can_send = || {
+        chat.sync_joined_destinations(&nova);
+        chat.targets()[0].target.can_send
+    };
+    twitch.channel.deliver(ChatEvent::SignedIn(true));
+    assert!(can_send() && !chat.channels()[0].signed_out);
+    let revision = chat.revision();
+    twitch.channel.deliver(ChatEvent::SignedIn(false));
+    assert_ne!(chat.revision(), revision, "the panel says so");
+    assert!(chat.channels()[0].signed_out && !can_send());
+    // It works again after a reconnection.
+    twitch.channel.deliver(ChatEvent::SignedIn(true));
+    assert!(can_send());
+    // Or once the user signed in and opened the chat again.
+    twitch.channel.deliver(ChatEvent::SignedIn(false));
+    chat.join(&twitch, "channel-1").expect("joined anew");
+    assert_eq!(*twitch.joins.lock().unwrap(), 2);
+    assert!(!chat.channels()[0].signed_out && can_send());
+}
+
+#[test]
 fn a_chat_is_joined_anew_when_what_it_allows_changed() {
     let chat = Arc::new(ChatService::default());
     let reads = FakeProvider::new("twitch", ChatCapabilities::read_only());

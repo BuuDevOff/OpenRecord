@@ -633,8 +633,10 @@ fn refuse(session: &mut Session) {
 fn a_linked_account_writes_and_sees_its_own_message() {
     let (server, ca) = server(vec![Box::new(|session: &mut Session| {
         session.welcome();
-        // Twitch describes the account at the join too: no message yet.
-        session.send("@display-name=Nova;mod=1 :tmi.twitch.tv USERSTATE #nova");
+        // Twitch describes the account at the join too, here after the
+        // user wrote: that is not the message, taken.
+        thread::sleep(Duration::from_millis(300));
+        session.send("@display-name=Nova;id=join;mod=1 :tmi.twitch.tv USERSTATE #nova");
         session.expect("PRIVMSG");
         session.send(
             "@badges=broadcaster/1;color=#1E90FF;display-name=Nova;id=own-1 \
@@ -709,13 +711,68 @@ fn a_refused_token_is_renewed_once_and_then_the_chat_is_read_anonymously() {
         .unwrap();
     recorder.wait(|events| Recorder::statuses(events).contains(&ChatStatus::Joined));
     connection.send("hello").unwrap();
-    recorder.wait(|events| has(events, &ChatEvent::NotSent(ChatError::NotSignedIn)));
+    let events = recorder.wait(|events| has(events, &ChatEvent::NotSent(ChatError::NotSignedIn)));
     drop(connection);
+    // Said once, before the chat is joined without the account.
+    let at = |wanted: &ChatEvent| events.iter().position(|event| event == wanted);
+    let signed_out = at(&ChatEvent::SignedIn(false)).expect("the refusal is said");
+    assert!(Some(signed_out) < at(&ChatEvent::Status(ChatStatus::Joined)));
     let seen = server.ended(3);
     assert_eq!(seen[0].lines[1], "PASS oauth:token-0");
     assert_eq!(seen[1].lines[1], "PASS oauth:token-1");
     assert!(seen[2].lines[1].starts_with("NICK justinfan"));
     assert!(seen[2].lines.iter().all(|line| !line.contains("PRIVMSG")));
+}
+
+/// An account whose token cannot be had at first, as during an outage.
+#[derive(Default)]
+struct Late(Mutex<usize>);
+
+impl ChatSignIns for Late {
+    fn linked(&self, _: &PlatformId, _: &str, _: &[&str]) -> bool {
+        true
+    }
+
+    fn sign_in(&self, _: &PlatformId, _: &str) -> Option<ChatSignIn> {
+        let mut asked = self.0.lock().unwrap();
+        *asked += 1;
+        (*asked > 1).then(|| ChatSignIn {
+            token: Secret::new("token".to_owned()),
+            client_id: "client".to_owned(),
+        })
+    }
+
+    fn refused(&self, _: &PlatformId, _: &str) {}
+}
+
+#[test]
+fn a_sign_in_that_works_again_after_a_reconnection_is_said() {
+    let (server, ca) = server(vec![
+        Box::new(|session: &mut Session| {
+            session.welcome();
+            session.send(":tmi.twitch.tv RECONNECT");
+        }),
+        Box::new(|session: &mut Session| {
+            session.welcome();
+            session.until_closed();
+        }),
+    ]);
+    let recorder = Arc::new(Recorder::default());
+    let connection = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .with_sign_ins(Arc::new(Late::default()))
+        .join("Nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    let events = recorder.wait(|events| has(events, &ChatEvent::SignedIn(true)));
+    drop(connection);
+    let said: Vec<bool> = events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::SignedIn(works) => Some(*works),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [false, true]);
+    assert!(server.ended(2)[0].lines[1].starts_with("NICK justinfan"));
 }
 
 #[test]

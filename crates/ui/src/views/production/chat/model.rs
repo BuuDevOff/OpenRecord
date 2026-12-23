@@ -76,6 +76,12 @@ pub fn platform_name(platform: &PlatformId) -> String {
         .map_or_else(|| platform.as_str().to_owned(), |info| info.name.to_owned())
 }
 
+/// `channel` of `platform` as the panel names it, such as `Twitch · nova`:
+/// a user often has the same name everywhere.
+fn chat_name(platform: &PlatformId, channel: &str) -> String {
+    format!("{} · {channel}", platform_name(platform))
+}
+
 /// `at` as `HH:MM` on the wall clock `offset_minutes` east of UTC, or in
 /// UTC, said to be, when the offset is unknown.
 pub fn clock(at: UnixMillis, offset_minutes: Option<i32>, language: Language) -> String {
@@ -158,23 +164,22 @@ pub fn empty_state(
     })
 }
 
-/// What went wrong, one line each: a joined chat whose adapter gave up,
-/// with why and what to do, and a message that did not reach its chat.
+/// What went wrong, one line each: a joined chat whose adapter gave up or
+/// whose account's sign-in stopped working, with why and what to do, and a
+/// message that did not reach its chat.
 pub fn failures(view: &ChatView, language: Language) -> Vec<String> {
     let gave_up = |channel: &ChannelState| {
-        let ChatStatus::Failed(error) = &channel.status else {
-            return None;
+        let name = chat_name(&channel.platform, &channel.channel);
+        let (key, why) = match &channel.status {
+            ChatStatus::Failed(ChatError::NotSignedIn) => (Key::ChatSignInToUse, String::new()),
+            ChatStatus::Failed(ChatError::InvalidChannel) => (Key::ChatBadChannel, String::new()),
+            ChatStatus::Failed(error) => (Key::ChatFailed, reason(error, language)),
+            _ if channel.signed_out => (Key::ChatSignedOut, String::new()),
+            _ => return None,
         };
-        let slots = [
-            ("channel", channel.channel.as_str()),
-            ("reason", &reason(error, language)),
-        ];
-        // Joined again as it is opened, once signed in.
-        Some(if *error == ChatError::NotSignedIn {
-            fill(Key::ChatSignInToUse, language, &slots[..1])
-        } else {
-            fill(Key::ChatFailed, language, &slots)
-        })
+        let slots = [("channel", name.as_str()), ("reason", &why)];
+        let used = if why.is_empty() { &slots[..1] } else { &slots };
+        Some(fill(key, language, used))
     };
     let not_sent = |channel: &ChannelState| {
         let error = channel.not_sent.as_ref()?;
@@ -186,7 +191,10 @@ pub fn failures(view: &ChatView, language: Language) -> Vec<String> {
         Some(fill(
             Key::ChatNotSent,
             language,
-            &[("channel", &channel.channel), ("reason", &why)],
+            &[
+                ("channel", &chat_name(&channel.platform, &channel.channel)),
+                ("reason", &why),
+            ],
         ))
     };
     view.channels
@@ -196,20 +204,34 @@ pub fn failures(view: &ChatView, language: Language) -> Vec<String> {
         .collect()
 }
 
+/// Whether joining again may help one of the chats: it gave up, or its
+/// account's sign-in stopped working.
+pub fn can_retry(view: &ChatView) -> bool {
+    view.channels
+        .iter()
+        .any(|channel| channel.signed_out || matches!(channel.status, ChatStatus::Failed(_)))
+}
+
 /// What there is to know of the joined chats, one line each: a chat its
-/// platform lets apps write to but not read, and one that opens with the
-/// live stream.
+/// platform lets apps write to but not read, one that opens with the live
+/// stream, and one that dropped, with why.
 pub fn notes(view: &ChatView, language: Language) -> Vec<String> {
     view.channels
         .iter()
         .filter_map(|channel| {
+            let name = chat_name(&channel.platform, &channel.channel);
             let key = match channel.status {
                 ChatStatus::Failed(_) => return None,
+                ChatStatus::Reconnecting { cause, .. } => {
+                    let why = reason(&cause, language);
+                    let slots = [("channel", name.as_str()), ("reason", &why)];
+                    return Some(fill(Key::ChatReconnecting, language, &slots));
+                }
                 ChatStatus::NotLive => Key::ChatNotLive,
                 _ if !channel.readable => Key::ChatWriteOnly,
                 _ => return None,
             };
-            Some(fill(key, language, &[("channel", &channel.channel)]))
+            Some(fill(key, language, &[("channel", &name)]))
         })
         .collect()
 }
@@ -275,11 +297,7 @@ pub fn target_rows(targets: &[TargetChoice]) -> Vec<TargetRow> {
         .iter()
         .map(|choice| TargetRow {
             destination: choice.target.destination,
-            label: format!(
-                "{} · {}",
-                platform_name(&choice.target.platform),
-                choice.target.channel
-            ),
+            label: chat_name(&choice.target.platform, &choice.target.channel),
             selected: choice.selected,
             can_send: choice.target.can_send,
         })
@@ -332,10 +350,11 @@ pub fn refusal(error: OutgoingError, language: Language) -> String {
 }
 
 /// What the panel says after a send: one line when every chosen channel
-/// took the message, else one line per channel that did not, with why.
+/// took the message, else one line per channel that did not, with why, and
+/// whether the others did.
 /// The second value tells whether every channel took it.
 pub fn outcome(outcomes: &[SendOutcome], language: Language) -> (Vec<String>, bool) {
-    let failed: Vec<String> = outcomes
+    let mut failed: Vec<String> = outcomes
         .iter()
         .filter_map(|outcome| {
             outcome.result.err().map(|error| {
@@ -343,7 +362,10 @@ pub fn outcome(outcomes: &[SendOutcome], language: Language) -> (Vec<String>, bo
                     Key::ChatOutcome,
                     language,
                     &[
-                        ("channel", &outcome.target.channel),
+                        (
+                            "channel",
+                            &chat_name(&outcome.target.platform, &outcome.target.channel),
+                        ),
                         ("reason", &reason(&error, language)),
                     ],
                 )
@@ -353,6 +375,9 @@ pub fn outcome(outcomes: &[SendOutcome], language: Language) -> (Vec<String>, bo
     if failed.is_empty() {
         (vec![text(Key::ChatSent, language).to_owned()], true)
     } else {
+        if failed.len() < outcomes.len() {
+            failed.push(text(Key::ChatSentToOthers, language).to_owned());
+        }
         (failed, false)
     }
 }
@@ -453,6 +478,7 @@ mod tests {
             status: ChatStatus::Joined,
             readable: true,
             not_sent: None,
+            signed_out: false,
         });
         assert_eq!(
             empty_state(&joined, false, Language::English).map(|(title, _)| title),
@@ -471,6 +497,8 @@ mod tests {
         for (channel, status) in [
             ("nova", ChatStatus::Failed(ChatError::Certificate)),
             ("orion", ChatStatus::Joined),
+            ("luna", ChatStatus::Joined),
+            ("two words", ChatStatus::Failed(ChatError::InvalidChannel)),
             (
                 "vega",
                 ChatStatus::Reconnecting {
@@ -485,13 +513,31 @@ mod tests {
                 status,
                 readable: true,
                 not_sent: None,
+                signed_out: channel == "luna",
             });
         }
         assert_eq!(
             failures(&view, Language::English),
-            ["nova: The chat server’s certificate is not trusted. Close the chat and open it again to retry."]
+            [
+                "Twitch · nova: The chat server’s certificate is not trusted. Press Try again.",
+                "Twitch · luna: the sign-in of this account no longer works, so this chat can be read but not written to. Sign in again in Settings > Accounts, then press Try again.",
+                "Twitch · two words: this channel name is not valid for this platform. Correct it in Settings > Destinations, then press Try again.",
+            ]
         );
-        assert!(failures(&view, Language::French)[0].starts_with("nova\u{a0}:"));
+        assert_eq!(
+            notes(&view, Language::English),
+            ["Twitch · vega: not connected, Open Record keeps trying. The chat server could not be reached."]
+        );
+        for line in failures(&view, Language::French) {
+            assert!(
+                line.starts_with("Twitch · ") && line.contains("\u{a0}: "),
+                "{line}"
+            );
+            assert!(line.contains("Réessayer"), "{line}");
+        }
+        assert!(can_retry(&view));
+        view.channels.retain(|channel| channel.channel == "vega");
+        assert!(!can_retry(&view), "it tries by itself");
     }
 
     #[test]
@@ -504,6 +550,7 @@ mod tests {
                 status,
                 readable,
                 not_sent,
+                signed_out: false,
             });
         };
         add("nova", ChatStatus::Joined, false, Some(ChatError::Refused));
@@ -518,15 +565,15 @@ mod tests {
         assert_eq!(
             failures(&view, Language::English),
             [
-                "nova: your last message was not sent. The platform refused it.",
-                "vega: sign in under Settings > Accounts to use this chat.",
+                "Kick · nova: your last message was not sent. The platform refused it.",
+                "Kick · vega: sign in under Settings > Accounts to use this chat, then press Try again.",
             ]
         );
         assert_eq!(
             notes(&view, Language::English),
             [
-                "nova: Open Record can write in this chat, but the platform does not let it read it.",
-                "orion: this chat opens with the live stream.",
+                "Kick · nova: Open Record can write in this chat, but the platform does not let it read it.",
+                "Kick · orion: this chat opens with the live stream.",
             ]
         );
         for line in failures(&view, Language::French)
@@ -661,7 +708,13 @@ mod tests {
         ];
         assert_eq!(
             outcome(&one_refused, Language::English),
-            (vec!["b: This chat is not connected.".to_owned()], false)
+            (
+                vec![
+                    "Twitch · b: This chat is not connected.".to_owned(),
+                    "Sent to the other chosen channels.".to_owned(),
+                ],
+                false
+            )
         );
         assert_eq!(
             refusal(OutgoingError::TooLong { max: 500 }, Language::English),

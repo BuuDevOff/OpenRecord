@@ -177,11 +177,16 @@ fn a_chat_that_gave_up_says_why_and_is_joined_at_the_next_opening() {
     assert_eq!(joins(&rig), 1);
     assert!(rig.cx.debug_bounds("chat-failure-0").is_some());
 
-    // The network is fixed: opening the chat again is enough.
-    rig.provider.untrusted.store(false, Ordering::SeqCst);
+    // Opened again, or asked to try again, it is joined again.
     toggle_chat(&mut rig);
     toggle_chat(&mut rig);
     assert_eq!(joins(&rig), 2);
+    assert!(rig.cx.debug_bounds("chat-failure-0").is_some());
+    rig.provider.untrusted.store(false, Ordering::SeqCst);
+    click(&mut rig.cx, "chat-retry");
+    poll(&mut rig.cx);
+    assert_eq!(joins(&rig), 3);
+    assert!(rig.cx.debug_bounds("chat-retry").is_none());
     assert_eq!(rig.provider.open.load(Ordering::SeqCst), 1);
     assert_eq!(rig.chat.channels()[0].status, ChatStatus::Joined);
     assert!(rig.cx.debug_bounds("chat-failure-0").is_none());

@@ -20,7 +20,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatNotConnected, "No chat is connected"),
     (
         Key::ChatNotConnectedBody,
-        "Messages from your channels’ chats appear here once Open Record joins them.",
+        "Turn on a Twitch, YouTube or Kick destination in Settings, then open the chat again.",
     ),
     (Key::ChatNoMessages, "No messages yet"),
     (
@@ -36,11 +36,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ChatFailed,
-        "{channel}: {reason} Close the chat and open it again to retry.",
+        "{channel}: {reason} Press Try again.",
+    ),
+    (
+        Key::ChatBadChannel,
+        "{channel}: this channel name is not valid for this platform. Correct it in Settings > Destinations, then press Try again.",
+    ),
+    (
+        Key::ChatSignedOut,
+        "{channel}: the sign-in of this account no longer works, so this chat can be read but not written to. Sign in again in Settings > Accounts, then press Try again.",
+    ),
+    (Key::ChatTryAgain, "Try again"),
+    (
+        Key::ChatReconnecting,
+        "{channel}: not connected, Open Record keeps trying. {reason}",
     ),
     (
         Key::ChatSignInToUse,
-        "{channel}: sign in under Settings > Accounts to use this chat.",
+        "{channel}: sign in under Settings > Accounts to use this chat, then press Try again.",
     ),
     (
         Key::ChatNotSent,
@@ -84,6 +97,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatMessage, "Write a message"),
     (Key::ChatSend, "Send"),
     (Key::ChatSent, "Sent to every chosen channel."),
+    (Key::ChatSentToOthers, "Sent to the other chosen channels."),
     (Key::ChatWriteFirst, "Write a message first."),
     (
         Key::ChatTooLong,

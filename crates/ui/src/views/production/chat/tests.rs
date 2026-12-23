@@ -282,6 +282,37 @@ fn new_messages_scroll_to_the_bottom_unless_the_list_was_scrolled_up() {
     assert_eq!(-scroll.offset().y, scroll.max_offset().y);
 }
 
+/// The platform refuses a message after the panel said it was sent, and
+/// the account's sign-in stops working: both are said, and the chat is
+/// joined again with the button.
+#[test]
+fn a_refused_message_and_a_lost_sign_in_are_said() {
+    let mut rig = open();
+    open_chat(&mut rig);
+    let panel = panel(&mut rig);
+    click(&mut rig.cx, "chat-target-0");
+    let field = panel.read_with(&rig.cx, |panel, _| panel.message.clone());
+    rig.cx
+        .update(|_, cx| field.update(cx, |field, cx| field.set_text("hello", cx)));
+    click(&mut rig.cx, "chat-send");
+    assert!(panel.read_with(&rig.cx, |panel, _| panel.outcome().is_some()));
+    rig.channel.deliver(ChatEvent::NotSent(ChatError::Refused));
+    poll(&mut rig.cx);
+    let (outcome, failures) = panel.read_with(&rig.cx, |panel, _| {
+        (panel.outcome().cloned(), panel.failures.clone())
+    });
+    assert_eq!(outcome, None, "not sent after all");
+    assert_eq!(failures.len(), 1);
+    assert!(rig.cx.debug_bounds("chat-retry").is_none());
+
+    rig.channel.deliver(ChatEvent::SignedIn(false));
+    poll(&mut rig.cx);
+    assert!(rig.cx.debug_bounds("chat-failure-0").is_some());
+    assert!(rig.cx.debug_bounds("chat-retry").is_some());
+    let targets = panel.read_with(&rig.cx, |panel, _| panel.targets().to_vec());
+    assert!(!targets[0].can_send && !targets[0].selected);
+}
+
 #[test]
 fn choosing_exactly_one_platform_names_the_chat_after_it() {
     let mut rig = open();
@@ -365,7 +396,7 @@ fn a_message_goes_to_the_chosen_channel_under_its_rate_limit() {
     assert!(!ok);
     assert_eq!(lines.len(), 1);
     assert!(
-        lines[0].starts_with("nova: Too many messages: wait "),
+        lines[0].starts_with("Twitch · nova: Too many messages: wait "),
         "{lines:?}"
     );
     assert!(

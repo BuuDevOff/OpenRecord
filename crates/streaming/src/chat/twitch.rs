@@ -19,8 +19,9 @@
 //! messages back: the `USERSTATE` that follows one is what shows it was
 //! taken, and the message is then delivered like any other. Without a
 //! sign-in the chat is read-only ([`ChatCapabilities::read_only`]). A
-//! token Twitch refuses is asked for afresh once; refused again, the chat
-//! is read anonymously and a message sent is reported as not sent.
+//! token Twitch refuses is asked for afresh once; refused again, or when no
+//! token can be had, the chat is read anonymously, which
+//! [`ChatEvent::SignedIn`] says, and a message sent is reported as not sent.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -66,6 +67,10 @@ const MAX_MESSAGE_CHARS: usize = 500;
 
 /// Most messages taken from the user and not sent yet.
 const MAX_WAITING: usize = 8;
+
+/// Longest wait for Twitch to describe the account in a chat just joined,
+/// before the first message is sent.
+const DESCRIBED_WITHIN: Duration = Duration::from_secs(2);
 
 /// How often the adapter's thread looks at its stop flag while waiting.
 const POLL: Duration = Duration::from_millis(100);
@@ -335,9 +340,14 @@ impl Worker {
         self.sink.deliver(ChatEvent::Status(ChatStatus::Connecting));
         let mut attempt = 0u32;
         let mut login = Login::Account;
+        let mut signed_out = false;
         loop {
             let account = self.account(login);
-            let cause = match self.session(&mut attempt, account.as_ref()) {
+            if account.is_none() && self.sign_ins.is_some() && !signed_out {
+                signed_out = true;
+                self.sink.deliver(ChatEvent::SignedIn(false));
+            }
+            let cause = match self.session(&mut attempt, account.as_ref(), &mut signed_out) {
                 Ok(Ended::Stopped) => return,
                 Ok(Ended::Reconnect) => ChatError::Closed,
                 Ok(Ended::LoginRefused) if account.is_some() => {
@@ -432,8 +442,14 @@ impl Worker {
     }
 
     /// One connection, from TCP to its end. `attempt` is reset once the
-    /// chat is joined. With an `account`, messages are sent as it.
-    fn session(&self, attempt: &mut u32, account: Option<&ChatSignIn>) -> Result<Ended, ChatError> {
+    /// chat is joined. With an `account`, messages are sent as it, and a
+    /// chat `signed_out` before is not any more once joined.
+    fn session(
+        &self,
+        attempt: &mut u32,
+        account: Option<&ChatSignIn>,
+        signed_out: &mut bool,
+    ) -> Result<Ended, ChatError> {
         let mut stream = self.connect()?;
         send_line(&mut stream, "CAP REQ :twitch.tv/tags twitch.tv/commands")?;
         let nick = match account {
@@ -451,12 +467,12 @@ impl Worker {
         let mut buffer = [0u8; 4096];
         let mut last_heard = Instant::now();
         let mut welcomed = false;
-        let mut joined = false;
+        let mut joined: Option<Instant> = None;
         loop {
             if self.stopped() {
                 return Ok(Ended::Stopped);
             }
-            if joined {
+            if joined.is_some_and(|at| account.is_none() || sent.may_start(at)) {
                 self.send_waiting(&mut stream, account, &mut sent)?;
             }
             let read = match stream.read(&mut buffer) {
@@ -489,10 +505,13 @@ impl Worker {
                         welcomed = true;
                         replies.push(format!("JOIN #{}", self.channel));
                     }
-                    "JOIN" | "ROOMSTATE" if !joined => {
+                    "JOIN" | "ROOMSTATE" if joined.is_none() => {
                         if message.command == "ROOMSTATE" || message.nick() == Some(nick.as_str()) {
-                            joined = true;
+                            joined = Some(Instant::now());
                             *attempt = 0;
+                            if account.is_some() && std::mem::take(signed_out) {
+                                self.sink.deliver(ChatEvent::SignedIn(true));
+                            }
                             self.sink.deliver(ChatEvent::Status(ChatStatus::Joined));
                         }
                     }
@@ -584,12 +603,26 @@ impl Worker {
 #[derive(Default)]
 struct Sent {
     waiting: VecDeque<String>,
+    /// Whether the `USERSTATE` of the join, which answers no message, came
+    /// or is waited for no more.
+    described: bool,
 }
 
 impl Sent {
-    /// The oldest message was taken. `None` when none was sent: Twitch
-    /// also sends a `USERSTATE` for the join.
+    /// Whether messages may be sent to the chat joined at `joined`: once
+    /// the `USERSTATE` of the join is told apart from those that follow, or
+    /// after a moment without it.
+    fn may_start(&mut self, joined: Instant) -> bool {
+        self.described |= joined.elapsed() >= DESCRIBED_WITHIN;
+        self.described
+    }
+
+    /// A `USERSTATE` came: the oldest message, taken. `None` for the one
+    /// of the join.
     fn taken(&mut self) -> Option<String> {
+        if !std::mem::replace(&mut self.described, true) {
+            return None;
+        }
         self.waiting.pop_front()
     }
 

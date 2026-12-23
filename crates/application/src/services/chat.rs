@@ -153,6 +153,7 @@ impl State {
             status: ChatStatus::Connecting,
             readable: true,
             not_sent: None,
+            signed_out: false,
         })
     }
 
@@ -254,8 +255,9 @@ impl ChatService {
 
     /// Join `channel`'s chat through `provider`; its events then reach the
     /// history. Joining a channel already joined does nothing, unless its
-    /// adapter gave up ([`ChatStatus::Failed`]) or what the provider
-    /// allows there changed, as after a sign-in: it is then joined anew.
+    /// adapter gave up ([`ChatStatus::Failed`]), its account's sign-in
+    /// stopped working, or what the provider allows there changed, as after
+    /// a sign-in: it is then joined anew.
     /// Fails only when the provider refuses the channel name.
     pub fn join(
         self: &Arc<Self>,
@@ -301,6 +303,7 @@ impl ChatService {
                 status: ChatStatus::Connecting,
                 readable: capabilities.read,
                 not_sent: None,
+                signed_out: false,
             })
             .readable = capabilities.read;
         state.changed();
@@ -322,7 +325,7 @@ impl ChatService {
         let failed = state
             .statuses
             .get(key)
-            .is_some_and(|known| matches!(known.status, ChatStatus::Failed(_)));
+            .is_some_and(|known| known.signed_out || matches!(known.status, ChatStatus::Failed(_)));
         if !failed && joined.get(key)?.capabilities == now {
             return None;
         }
@@ -399,6 +402,9 @@ impl ChatService {
             ChatEvent::ChatCleared => state.history.delete_room(platform, room) > 0,
             ChatEvent::Alert(_) => false,
             ChatEvent::NotSent(error) => state.channel(key).not_sent.replace(error) != Some(error),
+            ChatEvent::SignedIn(works) => {
+                std::mem::replace(&mut state.channel(key).signed_out, !works) == works
+            }
             ChatEvent::Status(status) => {
                 std::mem::replace(&mut state.channel(key).status, status) != status
             }
@@ -561,8 +567,9 @@ impl ChatService {
     /// List the user's destinations as outgoing targets, as
     /// [`ChatService::sync_destinations`] does; a target can be written to
     /// when its channel's chat is joined through a provider that lets
-    /// Open Record write. The revision changes only when the targets do,
-    /// so a view may call it each time it refreshes.
+    /// Open Record write, with a sign-in that works. The revision changes
+    /// only when the targets do, so a view may call it each time it
+    /// refreshes.
     pub fn sync_joined_destinations(&self, destinations: &[Destination]) {
         let writable: BTreeSet<ChannelKey> = self
             .lock_joined()
@@ -570,16 +577,23 @@ impl ChatService {
             .filter(|(_, joined)| joined.capabilities.write)
             .map(|(key, _)| key.clone())
             .collect();
+        let signed_out: BTreeSet<ChannelKey> = self
+            .lock()
+            .statuses
+            .iter()
+            .filter(|(_, known)| known.signed_out)
+            .map(|(key, _)| key.clone())
+            .collect();
         let targets: Vec<ChatTarget> = destinations
             .iter()
-            .map(|destination| ChatTarget {
-                destination: destination.id,
-                platform: destination.platform.clone(),
-                channel: destination.channel.clone(),
-                can_send: writable.contains(&ChannelKey::new(
-                    destination.platform.clone(),
-                    &destination.channel,
-                )),
+            .map(|destination| {
+                let key = ChannelKey::new(destination.platform.clone(), &destination.channel);
+                ChatTarget {
+                    destination: destination.id,
+                    platform: destination.platform.clone(),
+                    channel: destination.channel.clone(),
+                    can_send: writable.contains(&key) && !signed_out.contains(&key),
+                }
             })
             .collect();
         self.set_targets(targets);
@@ -739,6 +753,7 @@ fn channel_states(state: &State) -> Vec<ChannelState> {
             status: known.status,
             readable: known.readable,
             not_sent: known.not_sent,
+            signed_out: known.signed_out,
         })
         .collect()
 }

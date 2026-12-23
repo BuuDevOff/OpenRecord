@@ -3763,6 +3763,14 @@ keys! {
     /// whole sentence.
     ChatFailed = "production.chat.failed",
     ChatSignInToUse = "production.chat.sign_in_to_use",
+    /// A chat whose channel name the platform refuses.
+    ChatBadChannel = "production.chat.bad_channel",
+    /// A chat only read since its account's sign-in stopped working.
+    ChatSignedOut = "production.chat.signed_out",
+    /// The button that joins the chats that gave up again.
+    ChatTryAgain = "production.chat.try_again",
+    /// A chat that dropped or was not reached yet, `{reason}` a sentence.
+    ChatReconnecting = "production.chat.reconnecting",
     ChatNotSent = "production.chat.not_sent",
     ChatWriteOnly = "production.chat.write_only",
     ChatNotLive = "production.chat.not_live",
@@ -3786,6 +3794,8 @@ keys! {
     ChatMessage = "production.chat.message",
     ChatSend = "production.chat.send",
     ChatSent = "production.chat.sent",
+    /// Under the channels that refused, when others took the message.
+    ChatSentToOthers = "production.chat.sent_to_others",
     ChatWriteFirst = "production.chat.write_first",
     ChatTooLong = "production.chat.too_long",
     ChatChooseTarget = "production.chat.choose_target",

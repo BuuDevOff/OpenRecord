@@ -46,6 +46,7 @@ pub(super) struct ChannelStatus {
     pub(super) status: ChatStatus,
     pub(super) readable: bool,
     pub(super) not_sent: Option<ChatError>,
+    pub(super) signed_out: bool,
 }
 
 /// A joined chat.
@@ -79,6 +80,9 @@ pub struct ChannelState {
     pub readable: bool,
     /// Why the last message sent did not reach the chat, if it did not.
     pub not_sent: Option<ChatError>,
+    /// Whether the linked account's sign-in stopped working: the chat is
+    /// read, not written to, until it is joined anew.
+    pub signed_out: bool,
 }
 
 impl fmt::Debug for ChannelState {
@@ -88,6 +92,7 @@ impl fmt::Debug for ChannelState {
             .field("status", &self.status)
             .field("readable", &self.readable)
             .field("not_sent", &self.not_sent)
+            .field("signed_out", &self.signed_out)
             .finish_non_exhaustive()
     }
 }

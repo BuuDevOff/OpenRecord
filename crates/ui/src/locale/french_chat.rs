@@ -25,8 +25,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatNotConnected, "Aucun chat n’est connecté"),
     (
         Key::ChatNotConnectedBody,
-        "Les messages des chats de vos chaînes apparaissent ici dès qu’Open Record les \
-         rejoint.",
+        "Activez une destination Twitch, YouTube ou Kick dans les paramètres, puis rouvrez le \
+         chat.",
     ),
     (Key::ChatNoMessages, "Aucun message pour l’instant"),
     (
@@ -45,11 +45,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ChatFailed,
-        "{channel}\u{a0}: {reason} Fermez le chat et rouvrez-le pour réessayer.",
+        "{channel}\u{a0}: {reason} Appuyez sur Réessayer.",
+    ),
+    (
+        Key::ChatBadChannel,
+        "{channel}\u{a0}: ce nom de chaîne ne convient pas à cette plateforme. Corrigez-le dans Paramètres > Destinations, puis appuyez sur Réessayer.",
+    ),
+    (
+        Key::ChatSignedOut,
+        "{channel}\u{a0}: la connexion de ce compte ne fonctionne plus\u{a0}: vous pouvez lire ce chat, mais pas y écrire. Reconnectez-vous dans Paramètres > Comptes, puis appuyez sur Réessayer.",
+    ),
+    (Key::ChatTryAgain, "Réessayer"),
+    (
+        Key::ChatReconnecting,
+        "{channel}\u{a0}: pas connecté, Open Record continue d’essayer. {reason}",
     ),
     (
         Key::ChatSignInToUse,
-        "{channel}\u{a0}: connectez-vous dans Paramètres > Comptes pour utiliser ce chat.",
+        "{channel}\u{a0}: connectez-vous dans Paramètres > Comptes pour utiliser ce chat, puis appuyez sur Réessayer.",
     ),
     (
         Key::ChatNotSent,
@@ -93,6 +106,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatMessage, "Écrire un message"),
     (Key::ChatSend, "Envoyer"),
     (Key::ChatSent, "Envoyé à toutes les chaînes choisies."),
+    (
+        Key::ChatSentToOthers,
+        "Envoyé aux autres chaînes choisies.",
+    ),
     (Key::ChatWriteFirst, "Écrivez d’abord un message."),
     (Key::ChatTooLong, "Le message dépasse {max} caractères."),
     (

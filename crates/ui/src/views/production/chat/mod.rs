@@ -84,11 +84,13 @@ pub struct ChatPanel {
     joined: (usize, usize),
     /// What is said of each joined chat that gave up.
     failures: Vec<String>,
+    /// Whether joining the chats again may help one of them.
+    can_retry: bool,
     /// What there is to know of the joined chats.
     notes: Vec<String>,
-    /// The joined chats as last seen, to list the targets again when
-    /// they change.
-    channels_seen: Vec<(PlatformId, String)>,
+    /// The joined chats as last seen and whether each lost its sign-in, to
+    /// list the targets again when they change.
+    channels_seen: Vec<(PlatformId, String, bool)>,
     /// The destination selector.
     targets: Vec<TargetRow>,
     /// What the last send said, and whether every channel took it.
@@ -166,6 +168,7 @@ impl ChatPanel {
             links: LinkFilter::Any,
             joined: (0, 0),
             failures: Vec::new(),
+            can_retry: false,
             notes: Vec::new(),
             channels_seen: Vec::new(),
             targets: Vec::new(),
@@ -251,10 +254,25 @@ impl ChatPanel {
         );
         self.failures = model::failures(&view, language);
         self.notes = model::notes(&view, language);
-        let channels: Vec<(PlatformId, String)> = view
+        self.can_retry = model::can_retry(&view);
+        // One that says "sent" is wrong once a chat refused the message.
+        if view
             .channels
             .iter()
-            .map(|channel| (channel.platform.clone(), channel.channel.clone()))
+            .any(|channel| channel.not_sent.is_some())
+        {
+            self.outcome.take_if(|(_, ok)| *ok);
+        }
+        let channels: Vec<(PlatformId, String, bool)> = view
+            .channels
+            .iter()
+            .map(|channel| {
+                (
+                    channel.platform.clone(),
+                    channel.channel.clone(),
+                    channel.signed_out,
+                )
+            })
             .collect();
         let changed_channels = channels != self.channels_seen;
         self.channels_seen = channels;
@@ -735,6 +753,14 @@ impl Render for ChatPanel {
             .enumerate()
             .map(|(index, row)| self.row(index, row, &palette))
             .collect();
+        let retry = self.can_retry.then(|| {
+            let label = text(Key::ChatTryAgain, language);
+            let retry = button("chat-retry", label, ButtonKind::Secondary, false, &palette)
+                .debug_selector(|| "chat-retry".to_owned())
+                .on_click(cx.listener(|_, _, _, cx| Self::reload_targets(true, cx)));
+            let retry = tab_stop(retry, "chat-retry", radius::MD, &palette, window, cx);
+            div().flex().flex_none().child(retry)
+        });
         let empty = self
             .empty
             .map(|(title, body)| empty_state(title, body, &palette));
@@ -757,6 +783,7 @@ impl Render for ChatPanel {
                     .text_color(palette.error_text)
                     .child(failure.clone())
             }))
+            .children(retry)
             .children(self.notes.iter().cloned().map(caption))
             .children(showing.map(caption))
             .child(

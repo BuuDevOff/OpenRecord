@@ -158,6 +158,11 @@ pub enum ChatEvent {
     /// A message handed to [`ChatConnection::send`] did not reach the
     /// chat after all, and why.
     NotSent(ChatError),
+    /// Whether the linked account's sign-in works: `false` once the
+    /// platform refused it, or no token could be had, and the chat is only
+    /// read; `true` when it works again after that. An adapter says so only
+    /// for a chat it joined with an account.
+    SignedIn(bool),
     /// The connection changed state.
     Status(ChatStatus),
 }
@@ -173,6 +178,7 @@ impl fmt::Debug for ChatEvent {
             Self::ChatCleared => f.write_str("ChatCleared"),
             Self::Alert(alert) => f.debug_tuple("Alert").field(alert).finish(),
             Self::NotSent(error) => f.debug_tuple("NotSent").field(error).finish(),
+            Self::SignedIn(works) => f.debug_tuple("SignedIn").field(works).finish(),
             Self::Status(status) => f.debug_tuple("Status").field(status).finish(),
         }
     }
