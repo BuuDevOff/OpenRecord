@@ -156,6 +156,48 @@ fn status(statuses: &[DestinationStatus]) -> DestinationStatus {
 }
 
 /// Video messages carrying frames, not the sequence header.
+/// The payload of AAC frame `index`, which it carries.
+fn sound(index: i64) -> Vec<u8> {
+    let mut data = vec![0x21; 200];
+    data[..8].copy_from_slice(&index.to_be_bytes());
+    data
+}
+
+/// The capture time of the AAC frame in an audio message, or `None` for
+/// the sequence header.
+fn sound_of(message: &Message) -> Option<i64> {
+    let data = message.payload.get(2..10)?;
+    (message.payload[1] == 1).then(|| audio_ns(i64::from_be_bytes(data.try_into().unwrap())))
+}
+
+/// How far the sound a server got is from the picture it plays with, in
+/// milliseconds, at the worst and in the order of the stream's times: each
+/// AAC frame against the pictures shown while it is heard, as captured and
+/// as sent. Every splice between contents of another age is in it.
+fn worst_av_offset(session: &Session) -> i64 {
+    let shift = |sent: u32, captured_ns: i64| i64::from(sent) - captured_ns / 1_000_000;
+    let video: Vec<(u32, i64)> = frames(session)
+        .into_iter()
+        .map(|message| (message.timestamp, frame_ns(frame_of(message))))
+        .collect();
+    let mut worst = 0;
+    for message in session.of_type(8) {
+        let Some(captured) = sound_of(message) else {
+            continue;
+        };
+        let at = i64::from(message.timestamp);
+        let near = video
+            .iter()
+            .filter(|(sent, _)| (i64::from(*sent) - at).abs() <= 34)
+            .map(|(sent, picture)| {
+                (shift(message.timestamp, captured) - shift(*sent, *picture)).abs()
+            })
+            .min();
+        worst = worst.max(near.expect("a picture while the sound is heard"));
+    }
+    worst
+}
+
 fn frames(session: &Session) -> Vec<&Message> {
     session
         .of_type(9)
@@ -268,7 +310,7 @@ impl Rig {
             let packet = EncodedPacket {
                 video_codec: None,
                 framing: PacketFraming::Raw,
-                data: Bytes::from(vec![0x21; 200]),
+                data: Bytes::from(sound(self.audio)),
                 pts: at,
                 dts: at,
                 is_keyframe: true,
@@ -429,6 +471,10 @@ fn a_delay_is_taken_raised_lowered_and_let_go_on_one_rtmp_connection() {
     for pair in audio.windows(2) {
         assert!(pair[1].timestamp >= pair[0].timestamp);
     }
+    let offset = worst_av_offset(&sessions[0]);
+    println!("sound at most {offset} ms from its picture, splices included");
+    // One AAC frame, 21.3 ms, and the rounding of two times to RTMP's.
+    assert!(offset <= 23, "{offset} ms between sound and picture");
 }
 
 #[test]
