@@ -4,6 +4,58 @@ What a user does from end to end, step by step: what the app does, the
 test that shows it, and what nobody has verified. Tests are named by
 function; `git grep` finds them.
 
+## Recording: from the first launch to a finished file
+
+A new user on Windows, from the first launch to a file in the library, and
+the launch after a crash. Read at the code on 2026-12-23: no window was
+opened, and no real display, camera, microphone or hardware encoder was
+used. The tests of other features named here were found in the code, not
+all run again for this table.
+
+### Before Record
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| First launch, no settings files | Starts on Production with an empty scene collection, already saved. The Scenes rail says to add a scene, then sources. No hotkey or notifier is opened. | `without_any_collection_an_empty_one_is_made_and_saved`, `a_missing_file_means_nothing_is_saved_and_opening_creates_nothing`, `the_start_opens_no_notifier_and_registers_no_hotkey` | The first window as drawn |
+| Launch after an older version | Preferences of an earlier format are read, and written in the new one at the first change. An old `scenes.json` opens as a collection. | `a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_15`, `the_scenes_of_an_older_scenes_json_open_as_a_collection_of_the_library` | Settings files made by a real older build |
+| Launch with a damaged preferences file | Sets the file aside and starts with the defaults. Only the log says so. | `a_corrupt_file_is_set_aside_and_nothing_is_saved` | |
+| Choose a display | Lists the displays and marks the one in use. | `a_display_source_lists_the_displays_and_marks_the_one_in_use` | |
+| Choose a window | Offers the full screen game first, then the windows, and says when the chosen window has closed. | `a_window_source_offers_the_full_screen_game_before_the_windows`, `a_window_source_lists_the_windows_and_says_when_its_window_closed` | |
+| Choose a camera | Shares one session between the views. An unplugged camera is waited for. | `a_camera_source_reaches_the_sessions_the_previews_are_given`, `an_unplugged_camera_is_waited_for_and_shown_again` | A real camera |
+| Choose a microphone | Added from the audio page, with its delay. | `a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page` | A real microphone |
+| Record with nothing in the scene | Records the primary display. | `an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so` (run by hand, NVENC) | On this commit: the test was not run |
+| Add the first source while that recording runs | The recording goes on showing the display, and Record says to stop and record again. | `a_recording_of_the_display_says_when_the_scene_gets_its_first_source`, `a_source_still_in_the_preview_is_not_told`, `a_recording_that_shows_no_display_is_not_told` | |
+
+### Recording
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| The encoder, without an NVIDIA card | Takes the graphics driver's H.264 encoder once it passed a trial, then Microsoft's, then software AV1. | `the_gpus_encoder_is_taken_once_it_passed_its_trial`, `without_a_graphics_card_microsofts_encoder_runs_on_warp`, `record_and_go_live_go_on_when_the_cards_encoder_does_not_open` | AMD and Intel encoders |
+| The encoder, with an NVIDIA card | Takes NVENC, and the next encoder if it does not open. | `a_start_plans_on_the_encoder_that_opens` | NVENC itself: only tests run by hand use it, and they were not run |
+| Each container | MP4, Classic MP4, MOV, MKV and WebM are written and read back. One that cannot hold the picture or the sound is refused by name, before a file is created. | `each_recording_container_records_the_picture_and_reads_back`, `each_recording_container_is_written_on_the_program_and_reads_back`, `a_container_that_does_not_take_the_program_codec_is_refused_by_name`, `webm_refuses_aac_sound_by_name_before_any_file_is_created` | |
+| The recordings folder cannot be used | Nothing starts. The reason is said, in French too, with a link to the settings. | `a_recording_refused_by_its_folder_says_why_in_french`, `a_start_that_failed_on_the_folder_links_to_the_recording_settings` | |
+| Timer and pause | The timer stops with the pause, which is cut from the file. | `a_running_recording_shows_its_time_and_stops`, `the_timer_pauses_then_resumes_the_recording`, `a_recording_on_the_canvas_gets_its_frames_and_leaves_its_pause_out` | |
+| Markers | Not in the app. | | |
+| Screenshot | Saved as PNG in the recordings folder. Refused when the disk is nearly full. | `a_screenshot_lands_in_the_recordings_folder_as_png`, `a_screenshot_is_refused_when_it_would_eat_into_the_headroom` | |
+| Replay buffer | Fills while a recording runs with an H.264 encoder, and is saved beside it. | `the_replay_rides_on_a_recording_and_is_saved_after_it`, `the_replay_says_when_a_recording_does_not_fill_it` | |
+| The disk fills up | Says the space is low, then stops with the file finished, and notifies. | `low_space_is_said_under_record_and_a_full_disk_stops_it`, `a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it` | A real full disk |
+| The folder or its drive disappears, or the encoder fails | The recording stops, keeps what was written, and a notification says why, once, even with the window minimised. | `a_recording_that_ends_on_its_own_is_told_once_with_its_reason`, `a_recording_of_both_canvases_that_ends_is_told_once`, `a_recording_whose_file_cannot_be_written_stops_on_its_own_and_says_why`, `an_unplugged_drive_keeps_every_fragment_written_before` | A real drive pulled out |
+| The source window closes, or a source cannot be drawn | The recording goes on without that source, and the count of sources not drawn is said. | `a_source_that_cannot_be_drawn_is_said_and_the_canvas_keeps_its_pace`, `a_closed_source_and_a_refusal_are_not_opened_again` | A real window |
+| The display is unplugged | In a scene, it is said to be gone and the recording goes on; Reconnect opens it again once it is plugged back. Recorded without a scene, the recording stops as above. | `the_watch_reports_a_detached_display_once`, `a_closed_source_and_a_refusal_are_not_opened_again`, `a_reconnect_reopens_the_asked_source_while_the_canvas_runs`, `a_recording_whose_program_ends_stops_on_its_own_and_says_why` | A real unplugged display while recording |
+| Sleep and wake | The app keeps the computer from going to sleep by itself while it records. It does nothing for a sleep the user asks for: by its code, the file holds a still picture as long as the sleep. | | The sleep, the wake and the file |
+
+### After Stop
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Stop | Closes the file, names it, and offers Show in folder. | `a_recording_starts_reports_its_time_and_stops_into_the_last_file`, `a_stopped_recording_can_be_shown_in_its_folder_until_the_next_start` | |
+| In the library | Lists the file with its age, duration, size and format. | `the_library_lists_the_recordings_folder_without_writing`, `a_row_says_when_how_long_how_large_and_which_container` | |
+| Open or rename it | Not in the library: Show in folder opens the file manager. | `show_in_folder_opens_the_saved_file_when_it_is_there` | |
+| Move, rename or delete it in the file manager | The next launch says nothing of it. | `finished_recordings_moved_or_deleted_by_the_user_are_not_told_at_the_next_launch` | |
+| Delete it in the library | Asks first, then moves it to the Recycle Bin with its journal. | `delete_asks_first_and_escape_or_keep_keeps_the_file`, `a_deleted_recording_goes_to_the_bin_with_its_journal_and_marker_only` | The real Recycle Bin |
+| Quit during a recording | Closes without asking and finishes the file first. | `closing_the_window_waits_for_a_start_then_stops_the_recording`, `a_recording_still_running_at_exit_ends_with_its_tracks_before_the_engine_stops` | |
+| Next launch after a crash | Scans the folder in the background and offers to repair what was cut short. What it finds is said in French too, but for the sentences on fragments left out of the middle of a file, still in English. | `found_recordings_are_listed_with_their_state`, `an_interrupted_recording_is_repaired_to_a_partial_copy`, `what_the_recovery_report_finds_is_said_in_french` | A real power cut |
+
 ## Streaming: from a stream key to a finished stream on two platforms
 
 Read at the code on 2026-12-23, for Windows. "What the app does" is what
