@@ -832,3 +832,31 @@ fn a_name_being_typed_is_saved_as_the_scenes_change_window() {
         assert_eq!(service.snapshot().scenes()[0].name, name);
     }
 }
+
+/// The mixer's window redraws up to 30 times a second: what is typed in
+/// the main window must not send the focus there.
+#[test]
+fn naming_a_layout_keeps_the_keyboard_in_its_menu_while_a_panel_is_out() {
+    let mut rig = open_with(UiServices::in_memory());
+    click(&mut rig.cx, "panel-detach-mixer");
+    let mut mixer = rig.panel(PanelKind::Mixer);
+    rig.cx.update(|window, _| window.activate_window());
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.workspace.save_current();
+        view.workspace_changed(cx);
+    });
+    frames(&mut rig.cx, 2);
+    click(&mut rig.cx, "layout-menu-button");
+    rig.cx.simulate_keystrokes("down down down f2");
+    frames(&mut rig.cx, 2);
+    rig.cx.simulate_input("Just chatting");
+    mixer.update(|window, _| window.refresh());
+    frames(&mut mixer, 1);
+    rig.cx.simulate_keystrokes("enter");
+    let view = rig.view.clone();
+    let focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).workspace.focus.menu.is_focused(window))
+    };
+    assert!(focused(&mut rig.cx));
+    assert!(!focused(&mut mixer));
+}

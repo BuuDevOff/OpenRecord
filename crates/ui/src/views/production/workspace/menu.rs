@@ -504,15 +504,23 @@ impl ProductionView {
                 .with_text(&name)
                 .with_all_selected()
         });
-        let events = cx.subscribe_in(
-            &input,
-            window,
-            |view, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted => view.commit_layout_rename(window, cx),
-                TextInputEvent::Cancelled => view.cancel_layout_rename(window, cx),
-                TextInputEvent::Changed => view.clear_layout_rename_error(cx),
-            },
-        );
+        // `subscribe_in` answers in the window that drew the view last, and
+        // a panel's own window draws it too (ADR-0315): the focus goes back
+        // to the menu in this one.
+        let tab = window.window_handle();
+        let events = cx.subscribe(&input, move |_, _, event: &TextInputEvent, cx| {
+            let event = *event;
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = tab.update(cx, |_, window, cx| {
+                    view.update(cx, |view, cx| match event {
+                        TextInputEvent::Submitted => view.commit_layout_rename(window, cx),
+                        TextInputEvent::Cancelled => view.cancel_layout_rename(window, cx),
+                        TextInputEvent::Changed => view.clear_layout_rename_error(cx),
+                    })
+                });
+            });
+        });
         let focus = input.read(cx).focus_handle(cx);
         let blur = cx.on_focus_out(&focus, window, |view, _, window, cx| {
             // A press elsewhere in the menu takes the focus: the field
