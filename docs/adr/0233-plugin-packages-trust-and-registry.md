@@ -15,7 +15,8 @@
   `crates/ui/src/locale/english_plugins.rs` and `french_plugins.rs`.
 - **Design documents:** [`docs/architecture/plugins.md`](../architecture/plugins.md),
   [`docs/guide/plugin-sdk.md`](../guide/plugin-sdk.md)
-- **Supersedes / superseded by:** none
+- **Supersedes / superseded by:** ADR-0346 (proposed) builds the package
+  in one file this one left waiting, with a reader that only compares.
 
 ## Context
 
