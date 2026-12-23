@@ -43,6 +43,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_effects::TABLE,
     super::english_inspect::TABLE,
     super::english_service::TABLE,
+    super::english_refusals::TABLE,
     super::english_transports::TABLE,
     super::english_panels::TABLE,
     super::english_upload::TABLE,
@@ -64,6 +65,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_backup::FRAGMENTS,
     super::english_controls::FRAGMENTS,
     super::english_service::FRAGMENTS,
+    super::english_refusals::FRAGMENTS,
     super::english_studio::FRAGMENTS,
 ];
 

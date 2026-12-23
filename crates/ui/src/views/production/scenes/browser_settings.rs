@@ -19,7 +19,7 @@ use openrecord_domain::source::{BrowserPage, BrowserProblem, BrowserSource, Sour
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::source_settings::{escape_text, unescape_text};
 use super::{Pane, ScenesRail};
-use crate::locale::{current, fill, text, Key, Language};
+use crate::locale::{current, fill, service_words, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 
 /// The frame rates the menu steps through, with their text.
@@ -287,7 +287,7 @@ impl ScenesRail {
                 .await;
             this.update(cx, |rail, cx| {
                 if let Err(reason) = saved {
-                    rail.notice = Some((Pane::Sources, reason.into()));
+                    rail.notice = Some((Pane::Sources, service_words(&reason).into()));
                 }
                 cx.notify();
             })

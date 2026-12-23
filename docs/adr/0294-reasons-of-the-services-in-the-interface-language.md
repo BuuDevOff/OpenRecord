@@ -38,7 +38,10 @@ moment, and stayed in it after a change of language.
    system writes ("os error 5", the same in every language of the system)
    and from the fixed words of our adapters. A text not known is `other`,
    never a wrong cause. The interface maps each cause to a key
-   `reason.<identifier>`.
+   `reason.<identifier>`. The same cause is read from the text of an
+   `ApplicationError` a port carries (`ErrorCause::of_failure`), so such a
+   failure never stands in English inside a French sentence, `other`
+   included.
 3. An error with variants is mapped by its variant where the interface
    adds something to it (destinations, stream profiles, the settings
    archive, shortcuts, refused scene edits).
@@ -48,9 +51,10 @@ moment, and stayed in it after a change of language.
    and fills the translation with the same values, which are translated in
    turn when they are sentences themselves. A sentence it does not have
    stays in English. A test reads the sources of the crates that make them
-   and fails on a constant sentence without a French one.
+   and fails on a sentence without a French one, constant or formatted, and
+   on a message of the errors a page repeats (`#[error("…")]`).
 5. `fill` does this for the slots that hold what a service said (`error`,
-   `reason`, `problem`, `cause`, `setup`), so a view that already puts a
+   `reason`, `problem`, `cause`, `setup`, `issue`), so a view that already puts a
    reason in a slot needs nothing more.
 6. A view keeps a `Sentence` or a `Reason`, not a `String`, and words it
    when it draws. `TextInput::named` takes keys and words its placeholder
@@ -72,10 +76,11 @@ moment, and stayed in it after a change of language.
 
 - In French an adapter's failure is said by its cause and loses its
   detail; English shows the error's own words without the name of the
-  layer they came through. The log has them in both cases.
+  layer they came through. The log has them only where the service writes
+  them there, so the French of `other` does not send the user to it.
 - A service that rewords a constant sentence must change the catalog too;
-  the test says so. A sentence built with `format!` is not read by that
-  test: the desktop's `french_tests` hold those the composition root makes.
+  the test says so. A file whose sentences the interface says by a variant
+  is listed there with that reason.
 - The names the app gives to what it creates (a scene, a source, a track)
   are the user's data and are not translated afterwards. A saved layout is
   named in the language of the moment.

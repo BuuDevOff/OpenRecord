@@ -17,8 +17,8 @@
 //!
 //! A sentence the catalog lacks stays in English rather than being
 //! guessed. The tests of the services' crates are not needed to notice
-//! one: `desktop`'s `french_reasons` tests hold the sentences the app
-//! wires to the catalog.
+//! one: `service_tests.rs` reads their sources, and `desktop`'s
+//! `french_tests` hold the sentences the app wires to the catalog.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -40,6 +40,29 @@ const FOLDER_PROBLEMS: &str = "settings.recording.folder.problem.";
 
 /// The slots that hold why something failed.
 const CAUSES: [&str; 3] = ["error", "reason", "what"];
+
+/// The slots that hold a name the user or the system gave: a source named
+/// "stereo" keeps its name.
+const NAMES: [&str; 5] = ["name", "names", "copy", "folder", "backend"];
+
+/// The slots that hold a quantity, whose decimals French writes after a
+/// comma.
+const QUANTITIES: [&str; 10] = [
+    "count",
+    "needed",
+    "available",
+    "most",
+    "duration",
+    "size",
+    "period",
+    "latency",
+    "expected",
+    "found",
+];
+
+/// What stands between the items of a list a service writes: the nodes of
+/// a feedback loop, the reasons of a note.
+const LISTS: [&str; 2] = [" → ", "; "];
 
 /// How deep a value of a slot is translated in turn: "Could not go live:
 /// The PC canvas cannot stream: the chosen canvas no longer exists."
@@ -121,6 +144,19 @@ fn pieces(template: &'static str) -> Vec<Piece> {
     found
 }
 
+/// Whether the slot `name` may hold `value`: "input 3" is a part of the
+/// routing and "input device" is not, "1.5 MB" is a size and "the URL is
+/// longer than 2048 bytes" is not.
+fn fits(name: &str, value: &str) -> bool {
+    match name {
+        "id" => value.bytes().all(|byte| byte.is_ascii_digit()),
+        "count" => value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.'),
+        _ => true,
+    }
+}
+
 /// The values the slots of `pieces` have in `said`, or `None` when `said`
 /// was not made from them. A value ends where the next written piece
 /// starts; the last piece, when written, is what `said` ends with.
@@ -144,7 +180,7 @@ fn values<'a>(pieces: &[Piece], said: &'a str) -> Option<Vec<(&'static str, &'a 
                     // Two slots side by side: nothing tells them apart.
                     Some(Piece::Slot(_)) => return None,
                 };
-                if end == 0 {
+                if end == 0 || !fits(name, &rest[..end]) {
                     return None;
                 }
                 found.push((name, &rest[..end]));
@@ -177,6 +213,56 @@ pub(super) fn cause_words(said: &str, language: Language) -> Option<String> {
     translated(said, language).or_else(|| cause(said, language))
 }
 
+/// `value`, what the slot `name` of a service's sentence holds, in
+/// `language`.
+fn value_words(name: &str, value: &str, language: Language, depth: usize) -> String {
+    if NAMES.contains(&name) {
+        return value.to_owned();
+    }
+    let translated = |value: &str| {
+        let depth = depth.checked_sub(1)?;
+        translated_within(value, language, depth)
+    };
+    if let Some(words) = translated(value) {
+        return words;
+    }
+    for separator in LISTS {
+        if value.contains(separator) {
+            let items: Vec<String> = value
+                .split(separator)
+                .map(|item| translated(item).unwrap_or_else(|| item.to_owned()))
+                .collect();
+            let separator = match (separator, language) {
+                ("; ", Language::French) => "\u{a0}; ",
+                (separator, _) => separator,
+            };
+            return items.join(separator);
+        }
+    }
+    if CAUSES.contains(&name) {
+        if let Some(words) = cause(value, language) {
+            return words;
+        }
+    }
+    if language == Language::French && QUANTITIES.contains(&name) {
+        return decimal_comma(value);
+    }
+    value.to_owned()
+}
+
+/// `value` with the point of its decimals as a comma: "1.5" is "1,5".
+fn decimal_comma(value: &str) -> String {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    match value.split_once('.') {
+        Some((before, after))
+            if digit(before.chars().next_back()) && digit(after.chars().next()) =>
+        {
+            format!("{before},{after}")
+        }
+        _ => value.to_owned(),
+    }
+}
+
 fn translated_within(said: &str, language: Language, depth: usize) -> Option<String> {
     let said = LAYERS
         .iter()
@@ -189,14 +275,7 @@ fn translated_within(said: &str, language: Language, depth: usize) -> Option<Str
         let values = values(pieces, said)?;
         let values: Vec<(&str, String)> = values
             .into_iter()
-            .map(|(name, value)| {
-                let value = depth
-                    .checked_sub(1)
-                    .and_then(|depth| translated_within(value, language, depth))
-                    .or_else(|| cause(value, language).filter(|_| CAUSES.contains(&name)))
-                    .unwrap_or_else(|| value.to_owned());
-                (name, value)
-            })
+            .map(|(name, value)| (name, value_words(name, value, language, depth)))
             .collect();
         let slots: Vec<(&str, &str)> = values
             .iter()
@@ -305,6 +384,67 @@ mod tests {
             cause_words("something nobody wrote", Language::French),
             None
         );
+        // What the switch of the web pages says, in its page's own line.
+        assert_eq!(
+            french("The choice was not saved (permission denied).").as_deref(),
+            Some("Le choix n’a pas été enregistré (accès refusé).")
+        );
+    }
+
+    #[test]
+    fn a_part_of_the_routing_is_named_and_a_name_is_kept() {
+        assert_eq!(
+            french("the trim of input 3 must be a gain from silence to +24 dB").as_deref(),
+            Some(
+                "le gain d’entrée doit être compris entre le silence et +24\u{a0}dB \
+                 (entrée 3)"
+            )
+        );
+        assert_eq!(
+            french("feedback loop: input 1 → bus 2 → input 1").as_deref(),
+            Some("le son tourne en boucle\u{a0}: entrée 1 → bus 2 → entrée 1")
+        );
+        assert_eq!(
+            french("Windows could not finish removing the camera.").as_deref(),
+            Some("Windows n’a pas pu terminer la suppression de la caméra.")
+        );
+        // Not the number of a part, nor a size.
+        assert_eq!(french("input device gone"), None);
+        assert_eq!(french("the text is longer than 99 bytes"), None);
+        assert_eq!(
+            french("The stereo canvas is not recorded: too many canvases").as_deref(),
+            Some("Le canevas stereo n’est pas enregistré\u{a0}: trop de canevas")
+        );
+        assert_eq!(
+            french("Recording on an encoder of its own: it uses another codec than the stream; it uses another size than the stream.").as_deref(),
+            Some(
+                "Enregistrement sur un encodeur à part\u{a0}: il utilise un autre codec que le \
+                 stream\u{a0}; il utilise une autre taille que le stream."
+            )
+        );
+    }
+
+    #[test]
+    fn a_quantity_takes_the_comma_and_a_layout_does_not() {
+        let said = french(
+            "Fragment 4 is damaged (its header is malformed); it and everything after it, 1.5 \
+             MB, cannot be used.",
+        );
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                "Le fragment 4 est endommagé (son en-tête est mal formé)\u{a0}; lui et tout ce \
+                 qui suit, soit 1,5\u{a0}Mo, sont inutilisables."
+            )
+        );
+        assert_eq!(
+            french("The file lasts 8.5 s, but its journal recorded 14 s.").as_deref(),
+            Some("Le fichier dure 8,5 s, mais son journal en a noté 14 s.")
+        );
+        assert_eq!(
+            french("track 2 is 5.1, which Opus cannot encode").as_deref(),
+            Some("la piste 2 est en 5.1, ce que Opus ne peut pas encoder")
+        );
     }
 
     #[test]
@@ -314,8 +454,11 @@ mod tests {
             .filter(|key| key.id().starts_with("service."))
         {
             let english = text(*key, Language::English);
-            // A slot filled with its own name.
-            let said = english.replace(['{', '}'], "");
+            // A slot filled with its own name, or a number.
+            let said = english
+                .replace("{id}", "7")
+                .replace("{count}", "7")
+                .replace(['{', '}'], "");
             let found = translated(&said, Language::English);
             assert_eq!(found.as_deref(), Some(said.as_str()), "{key:?}");
             let in_french = french(&said).expect("a translation");
