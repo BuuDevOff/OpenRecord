@@ -999,12 +999,12 @@ impl Render for ProductionView {
             .key_context(KEY_CONTEXT)
             // Alt+Enter (Cmd+I on macOS) inspects the selected item.
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if inspector::is_inspect_key(&event.keystroke)
+                if inspector::is_inspect_key(&event.keystroke, cx)
                     && inspector::inspect_selection(&view.inspector, &view.scenes, window, cx)
                 {
                     view.transform.update(cx, TransformEditor::close);
                     cx.stop_propagation();
-                } else if transform::is_edit_key(&event.keystroke) {
+                } else if transform::is_edit_key(&event.keystroke, cx) {
                     // Ctrl+E (Cmd+E on macOS) opens the transform editor
                     // in the inspector's place, or closes it.
                     view.inspector.update(cx, SourceInspector::close);

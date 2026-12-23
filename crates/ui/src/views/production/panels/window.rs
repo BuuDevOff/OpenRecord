@@ -235,7 +235,7 @@ impl PanelView {
 
     /// The keys of the selected item, which work wherever the scenes are.
     fn on_item_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if inspector::is_inspect_key(&event.keystroke) {
+        if inspector::is_inspect_key(&event.keystroke, cx) {
             self.in_main(
                 |view, window, cx| {
                     if inspector::inspect_selection(&view.inspector, &view.scenes, window, cx) {
@@ -245,7 +245,7 @@ impl PanelView {
                 cx,
             );
             cx.stop_propagation();
-        } else if transform::is_edit_key(&event.keystroke) {
+        } else if transform::is_edit_key(&event.keystroke, cx) {
             self.edit_transform(cx);
             cx.stop_propagation();
         }

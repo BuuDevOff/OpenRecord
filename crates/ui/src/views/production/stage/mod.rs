@@ -35,6 +35,8 @@
 #[cfg(test)]
 mod arrange_tests;
 #[cfg(test)]
+mod changed_keys_tests;
+#[cfg(test)]
 mod exposure_tests;
 mod gate;
 mod herding;
@@ -42,7 +44,7 @@ mod herding;
 mod herding_tests;
 #[cfg(test)]
 mod item_keys_tests;
-mod keys;
+pub(super) mod keys;
 mod latency;
 mod overlay;
 #[cfg(test)]

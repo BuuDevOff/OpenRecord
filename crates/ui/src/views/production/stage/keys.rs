@@ -12,6 +12,7 @@
 
 use gpui::{actions, Action, App, KeyBinding};
 
+use crate::views::production::hotkeys::follow_part_shortcuts;
 use crate::views::production::scenes::keys::{
     FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible, FIT_KEYS, LOCK_KEYS, MENU_KEYS,
     REDO_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS, VISIBILITY_KEYS,
@@ -55,19 +56,29 @@ pub const NUDGE: f64 = 1.0;
 /// A nudge with Shift held, in canvas pixels.
 pub const NUDGE_FAR: f64 = 10.0;
 
+/// The keys of a nudge left, right, up and down.
+pub const NUDGE_KEYS: [&[&str]; 4] = [&["left"], &["right"], &["up"], &["down"]];
+/// The keys of a far nudge left, right, up and down.
+pub const NUDGE_FAR_KEYS: [&[&str]; 4] = [
+    &["shift-left"],
+    &["shift-right"],
+    &["shift-up"],
+    &["shift-down"],
+];
+
 /// The stage's bindings.
 pub fn bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![
-        KeyBinding::new("left", NudgeLeft, Some(KEY_CONTEXT)),
-        KeyBinding::new("right", NudgeRight, Some(KEY_CONTEXT)),
-        KeyBinding::new("up", NudgeUp, Some(KEY_CONTEXT)),
-        KeyBinding::new("down", NudgeDown, Some(KEY_CONTEXT)),
-        KeyBinding::new("shift-left", NudgeLeftFar, Some(KEY_CONTEXT)),
-        KeyBinding::new("shift-right", NudgeRightFar, Some(KEY_CONTEXT)),
-        KeyBinding::new("shift-up", NudgeUpFar, Some(KEY_CONTEXT)),
-        KeyBinding::new("shift-down", NudgeDownFar, Some(KEY_CONTEXT)),
-        KeyBinding::new("escape", Cancel, Some(KEY_CONTEXT)),
-    ];
+    let mut bindings = vec![KeyBinding::new("escape", Cancel, Some(KEY_CONTEXT))];
+    let [left, right, up, down] = NUDGE_KEYS;
+    bind(&mut bindings, left, &NudgeLeft);
+    bind(&mut bindings, right, &NudgeRight);
+    bind(&mut bindings, up, &NudgeUp);
+    bind(&mut bindings, down, &NudgeDown);
+    let [left, right, up, down] = NUDGE_FAR_KEYS;
+    bind(&mut bindings, left, &NudgeLeftFar);
+    bind(&mut bindings, right, &NudgeRightFar);
+    bind(&mut bindings, up, &NudgeUpFar);
+    bind(&mut bindings, down, &NudgeDownFar);
     bind(&mut bindings, UNDO_KEYS, &Undo);
     bind(&mut bindings, REDO_KEYS, &Redo);
     bind(&mut bindings, MENU_KEYS, &OpenMenu);
@@ -88,9 +99,11 @@ fn bind<A: Action + Clone>(
     }
 }
 
-/// Register the stage's bindings with the app.
+/// Register the stage's bindings with the app, with the keys the user
+/// chose on the Hotkeys page over the defaults (ADR-0345).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(bindings());
+    follow_part_shortcuts(cx);
 }
 
 #[cfg(test)]
@@ -137,38 +150,5 @@ mod tests {
         }
         assert!((NUDGE - 1.0).abs() < f64::EPSILON);
         assert!((NUDGE_FAR - 10.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_hotkeys_page_has_a_row_for_each_binding() {
-        use crate::views::production::scenes::keys::shortcut_label;
-
-        let [_, _, preview] = crate::views::production::hotkeys::groups();
-        // Two rows for the eight arrow bindings, then Escape, undo, redo,
-        // the menu and the item keys.
-        let items = [VISIBILITY_KEYS, LOCK_KEYS, FIT_KEYS, RESET_TRANSFORM_KEYS];
-        assert_eq!(
-            bindings().len(),
-            4 + 4
-                + 1
-                + UNDO_KEYS.len()
-                + REDO_KEYS.len()
-                + MENU_KEYS.len()
-                + items.iter().map(|keys| keys.len()).sum::<usize>()
-        );
-        let keys: Vec<&[String]> = preview.hotkeys.iter().map(|row| &row.keys[..]).collect();
-        let labels = |table: &[&str]| -> Vec<String> {
-            table.iter().map(|keys| shortcut_label(keys)).collect()
-        };
-        assert_eq!(keys.len(), 10);
-        assert_eq!(keys[0], ["Arrow keys"]);
-        assert_eq!(keys[1], ["Shift+Arrow keys"]);
-        assert_eq!(keys[2], labels(UNDO_KEYS));
-        assert_eq!(keys[3], labels(REDO_KEYS));
-        assert_eq!(keys[4], ["Esc"]);
-        assert_eq!(keys[5], labels(MENU_KEYS));
-        for (row, table) in keys[6..].iter().zip(items) {
-            assert_eq!(*row, labels(table));
-        }
     }
 }

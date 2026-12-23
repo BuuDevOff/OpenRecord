@@ -16,7 +16,7 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, PreferencesSto
 
 use super::custom::{canonical, captured, changeable, Captured, Refusal, ShortcutTable};
 use super::keymap;
-use crate::locale::{shortcut_label, Key, Language};
+use crate::locale::{Key, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{self, CloseDrawer, ToggleChat, ToggleRecord};
 
@@ -91,7 +91,12 @@ fn keys_that_would_catch_typing_or_editing_are_refused() {
     assert_eq!(table.check(RECORD, "r"), Err(Refusal::NeedsModifier));
     assert_eq!(table.check(RECORD, "shift-r"), Err(Refusal::NeedsModifier));
     assert_eq!(table.check(RECORD, "ctrl-enter"), Err(Refusal::ControlKey));
-    assert_eq!(table.check(RECORD, "alt-up"), Err(Refusal::ControlKey));
+    assert_eq!(table.check(RECORD, "alt-left"), Err(Refusal::ControlKey));
+    assert_eq!(
+        table.check(RECORD, "alt-up"),
+        Err(Refusal::Taken(Key::HotkeysMoveUp)),
+        "the scenes rail has these"
+    );
     assert_eq!(table.check(RECORD, "ctrl-tab"), Err(Refusal::ControlKey));
     assert_eq!(table.check(RECORD, "ctrl-c"), Err(Refusal::TextEditing));
     assert_eq!(table.check(RECORD, "ctrl-v"), Err(Refusal::TextEditing));
@@ -214,7 +219,6 @@ const LOWER: &str = "production::DelayDecrease";
 fn no_default_takes_the_keys_of_the_notifications_or_of_another_row() {
     let notifications = canonical(&keys(crate::native::notifications::SHORTCUT));
     let rows = changeable();
-    let [_, rail, preview] = crate::views::production::hotkeys::groups();
     for (index, row) in rows.iter().enumerate() {
         assert_ne!(row.default, notifications, "{row:?}");
         assert!(
@@ -223,13 +227,6 @@ fn no_default_takes_the_keys_of_the_notifications_or_of_another_row() {
                 .all(|other| other.default != row.default),
             "{row:?}"
         );
-        // Escape closes whatever is open, in each part of the tab.
-        let label = shortcut_label(&row.default);
-        if row.id != CLOSE {
-            for other in rail.hotkeys.iter().chain(&preview.hotkeys) {
-                assert!(!other.keys.contains(&label), "{row:?} and {other:?}");
-            }
-        }
     }
 }
 

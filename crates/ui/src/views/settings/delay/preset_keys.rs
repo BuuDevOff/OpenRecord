@@ -60,6 +60,7 @@ fn refusal_text(refusal: &Refusal, keys: &str, language: Language) -> String {
         Refusal::Notifications => fill(Key::HotkeyOpensNotifications, language, &[("keys", keys)]),
         Refusal::Unreadable
         | Refusal::ControlKey
+        | Refusal::MovesInLists
         | Refusal::NeedsModifier
         | Refusal::SystemKey
         | Refusal::TextEditing => fill(Key::DelayPresetKeysRefused, language, &[("keys", keys)]),

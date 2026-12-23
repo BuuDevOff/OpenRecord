@@ -1,5 +1,5 @@
-//! The shortcuts of the Production tab, changed on the Hotkeys page
-//! (`TASK.md` 11.7, ADR-0160).
+//! The shortcuts of the Production tab, its scenes rail and its preview,
+//! changed on the Hotkeys page (`TASK.md` 11.7, ADR-0160, ADR-0345).
 //!
 //! Change starts recording: the next keys pressed in the field that
 //! takes its place become the shortcut, once they pass the checks of
@@ -23,7 +23,7 @@ use openrecord_application::ports::preferences::HotkeyOverrides;
 
 use super::super::page::{error_note, header_with_action, note};
 use super::super::SettingsView;
-use super::{key_cap, ROW_HEIGHT};
+use super::{hotkey_row, key_caps, spoken_keys, ROW_HEIGHT};
 use crate::components::{
     button, glass_panel, mark, section_header, toggle, ButtonKind, SWITCH_RADIUS,
 };
@@ -32,8 +32,8 @@ use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::hotkeys::{
-    captured, set_shortcuts, shortcut_label, shortcut_table, works_in_background,
-    BackgroundShortcuts, Captured, Changeable, HotkeyGroup, ShortcutTable, Standing,
+    captured, listed, set_shortcuts, shortcut_label, shortcut_table, titles, works_in_background,
+    BackgroundShortcuts, Captured, Changeable, Part, ShortcutTable, Standing,
 };
 
 /// The label beside each switch that lets a shortcut work in the
@@ -43,6 +43,12 @@ pub(in crate::views::settings) const IN_BACKGROUND: Key = Key::HotkeysInBackgrou
 /// The row of the Production table that has the first of those switches
 /// (Record), whose focus slot Settings search moves to.
 pub(in crate::views::settings) const FIRST_BACKGROUND_ROW: u64 = 5;
+
+/// The default keys of `row`, as a sentence names them.
+fn default_keys(row: &Changeable) -> String {
+    let labels: Vec<String> = row.defaults().into_iter().map(shortcut_label).collect();
+    spoken_keys(&labels)
+}
 
 /// What the page says after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +64,8 @@ pub(in crate::views::settings) enum Said {
 pub(in crate::views::settings) struct HotkeysPage {
     /// The action whose new keys are being recorded.
     pub(in crate::views::settings) recording: Option<&'static str>,
+    /// The panel the last change was made in, which says what it did.
+    pub(in crate::views::settings) said_in: Option<Part>,
     /// What the last change did.
     pub(in crate::views::settings) said: Option<Said>,
     /// A save in flight: the buttons wait for it.
@@ -80,33 +88,54 @@ impl HotkeysPage {
 }
 
 impl SettingsView {
-    /// The panel of the Production tab's shortcuts, each with Change and,
-    /// once changed, Reset.
-    pub(super) fn production_panel(
+    /// The panel of the shortcuts of `part`, each with Change and, once
+    /// changed, Reset, then the keys that part keeps.
+    pub(super) fn part_panel(
         &mut self,
-        group: &HotkeyGroup,
+        part: Part,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let table = shortcut_table(cx);
+        let (title, scope) = titles(part);
         let mut rows = div()
-            .id("hotkey-group-production")
+            .id(("hotkey-group", part as usize))
             .role(Role::List)
-            .aria_label(say(group.title))
+            .aria_label(say(title))
             .flex()
             .flex_col();
-        for (index, row) in table.rows().iter().enumerate() {
+        for (index, row) in table.rows_of(part) {
             rows = rows.child(self.editable_row(index, row, &table, palette, cx));
         }
+        let kept = listed(part, &table);
+        let kept = (!kept.is_empty()).then(|| {
+            let stays = say(if part == Part::Preview {
+                Key::HotkeysFixedPreview
+            } else {
+                Key::HotkeysFixedScenes
+            });
+            let mut rows = div()
+                .id(("hotkey-kept", part as usize))
+                .role(Role::List)
+                .aria_label(stays)
+                .flex()
+                .flex_col()
+                .child(note(stays, palette));
+            for (index, hotkey) in kept.iter().enumerate() {
+                let id = SharedString::from(format!("hotkey-kept-{}-{index}", part as usize));
+                rows = rows.child(hotkey_row(id, hotkey, palette));
+            }
+            rows
+        });
         let header = section_header(
-            say(group.title),
+            say(title),
             Some(SharedString::from(say_with(
                 Key::HotkeysPageHint,
-                &[("scope", say(group.scope))],
+                &[("scope", say(scope))],
             ))),
             palette,
         );
-        let header = if table.any_changed() {
+        let header = if part == Part::Tab && table.any_changed() {
             let focus = self.focus.get("hotkeys-reset-all", 0, cx);
             let saving = self.hotkeys.saving;
             let reset_all = self
@@ -131,11 +160,18 @@ impl SettingsView {
         } else {
             header
         };
-        let background_error = BackgroundShortcuts::get(cx)
-            .read(cx)
-            .save_error()
-            .map(|sentence| error_note("hotkeys-background-error", sentence.said(), palette));
-        let said = self.hotkeys.said.as_ref().map(|said| match said {
+        let background_error = (part == Part::Tab)
+            .then(|| {
+                BackgroundShortcuts::get(cx)
+                    .read(cx)
+                    .save_error()
+                    .map(|sentence| sentence.said())
+            })
+            .flatten()
+            .map(|said| error_note("hotkeys-background-error", said, palette));
+        let said = self.hotkeys.said.as_ref();
+        let said = said.filter(|_| self.hotkeys.said_in.unwrap_or(Part::Tab) == part);
+        let said = said.map(|said| match said {
             Said::Saved(sentence) => div()
                 .id("hotkeys-said")
                 .role(Role::Status)
@@ -145,6 +181,7 @@ impl SettingsView {
         glass_panel(palette)
             .child(header)
             .child(rows)
+            .children(kept)
             .children(said.map(|said| said.debug_selector(|| "hotkeys-said".to_owned())))
             .children(background_error)
     }
@@ -161,7 +198,8 @@ impl SettingsView {
     ) -> Stateful<Div> {
         let id = row.id;
         let keys = table.keys(id).unwrap_or(&row.default);
-        let label = shortcut_label(keys);
+        let labels: Vec<String> = table.all_keys(id).into_iter().map(shortcut_label).collect();
+        let label = spoken_keys(&labels);
         let recording = self.hotkeys.recording == Some(id);
         let saving = self.hotkeys.saving;
         let slot = u64::try_from(index).unwrap_or(u64::MAX);
@@ -170,7 +208,7 @@ impl SettingsView {
             self.capture_field(index, row, palette, cx)
                 .into_any_element()
         } else {
-            key_cap(&label, palette).into_any_element()
+            key_caps(&labels, palette).into_any_element()
         };
 
         let named = |key, keys: &str| say_with(key, &[("action", say(row.action)), ("keys", keys)]);
@@ -207,7 +245,7 @@ impl SettingsView {
 
         let reset = table.is_changed(id).then(|| {
             let focus = self.focus.get("hotkey-reset", slot, cx);
-            let default = shortcut_label(&row.default);
+            let default = default_keys(row);
             self.focusable(
                 button(
                     ("hotkey-reset", index),
@@ -391,6 +429,7 @@ impl SettingsView {
     ) {
         self.hotkeys.recording = Some(id);
         self.hotkeys.said = None;
+        self.hotkeys.said_in = shortcut_table(cx).row(id).map(|row| row.part);
         self.hotkeys.holding = true;
         BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| shortcuts.hold_back(true, cx));
         self.pending_focus = Some(self.focus.get("hotkey-capture", slot, cx));
@@ -473,12 +512,7 @@ impl SettingsView {
                 let table = shortcut_table(cx);
                 match table.with(id, &keys) {
                     Ok(overrides) => {
-                        let Some(action) = table
-                            .rows()
-                            .iter()
-                            .find(|row| row.id == id)
-                            .map(|row| row.action)
-                        else {
+                        let Some(action) = table.row(id).map(|row| row.action) else {
                             return;
                         };
                         let saved = Sentence::new(Key::HotkeysSaved)
@@ -498,18 +532,28 @@ impl SettingsView {
     /// Give `id` its default keys back.
     fn reset_hotkey(&mut self, id: &'static str, cx: &mut Context<'_, Self>) {
         let table = shortcut_table(cx);
-        let Some(row) = table.rows().iter().find(|row| row.id == id).cloned() else {
+        let Some(row) = table.row(id) else {
             return;
         };
+        self.hotkeys.said_in = Some(row.part);
         match table.without(id) {
             Ok(overrides) => {
-                let saved = Sentence::new(Key::HotkeysSavedDefault)
-                    .with_said("action", row.action)
-                    .with_shortcut("keys", &row.default);
+                let saved = if row.default.is_empty() {
+                    Sentence::new(Key::HotkeysSavedNone).with_said("action", row.action)
+                } else {
+                    Sentence::new(Key::HotkeysSavedDefault)
+                        .with_said("action", row.action)
+                        .with_shortcut("keys", &row.default)
+                };
                 self.save_hotkeys(overrides, saved, None, cx);
             }
             Err(refusal) => {
-                self.hotkeys.said = Some(Said::Refused(refusal.sentence(&row.default)));
+                let taken = row
+                    .defaults()
+                    .into_iter()
+                    .find(|keys| table.check(id, keys).is_err())
+                    .unwrap_or(&row.default);
+                self.hotkeys.said = Some(Said::Refused(refusal.sentence(taken)));
                 cx.notify();
             }
         }
@@ -517,6 +561,7 @@ impl SettingsView {
 
     /// Give every shortcut its default keys back.
     fn reset_all_hotkeys(&mut self, cx: &mut Context<'_, Self>) {
+        self.hotkeys.said_in = Some(Part::Tab);
         self.save_hotkeys(
             HotkeyOverrides::new(),
             Sentence::new(Key::HotkeysAllDefault),

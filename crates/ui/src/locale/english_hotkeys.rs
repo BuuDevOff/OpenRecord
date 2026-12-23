@@ -4,7 +4,7 @@ use super::Key;
 
 /// The keys that are clauses joined into a sentence.
 #[cfg(test)]
-pub(super) const FRAGMENTS: &[Key] = &[Key::HotkeysOr];
+pub(super) const FRAGMENTS: &[Key] = &[Key::HotkeysOr, Key::HotkeysNoKeys];
 
 /// The keys of the Hotkeys page and the shortcuts it lists with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
@@ -104,10 +104,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysResetTransform,
         "Reset the focused source's position, size, rotation and crop",
     ),
-    (Key::HotkeysArrows, "Arrow keys"),
-    (Key::HotkeysShiftArrows, "Shift+Arrow keys"),
-    (Key::HotkeysNudge, "Move the selected item by one pixel"),
-    (Key::HotkeysNudgeFar, "Move the selected item by ten pixels"),
     (Key::HotkeysStopDrag, "Stop a drag and undo it"),
     (
         Key::HotkeysItemMenu,
@@ -120,6 +116,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysItemReset,
         "Reset the selected item's position, size, rotation and crop",
     ),
+    (Key::HotkeysEditTransform, "Open or close the transform editor, anywhere in the tab"),
+    (Key::HotkeysInspect, "Open the source inspector on the selected source, anywhere in the tab"),
+    (Key::HotkeysNudgeLeft, "Move the selected item one pixel left"),
+    (Key::HotkeysNudgeRight, "Move the selected item one pixel right"),
+    (Key::HotkeysNudgeUp, "Move the selected item one pixel up"),
+    (Key::HotkeysNudgeDown, "Move the selected item one pixel down"),
+    (Key::HotkeysNudgeLeftFar, "Move the selected item ten pixels left"),
+    (Key::HotkeysNudgeRightFar, "Move the selected item ten pixels right"),
+    (Key::HotkeysNudgeUpFar, "Move the selected item ten pixels up"),
+    (Key::HotkeysNudgeDownFar, "Move the selected item ten pixels down"),
+    (Key::HotkeysNoKeys, "no keys"),
+    (Key::HotkeysSavedNone, "\"{action}\" has no keys again."),
+    (Key::HotkeysFixedScenes, "This key cannot be changed."),
+    (Key::HotkeysFixedPreview, "Escape cannot be changed; the other keys below are changed in the list of scenes and sources."),
+    (Key::HotkeysMovesInLists, "{keys} moves through the lists. Hold Ctrl or Alt with it."),
+    (Key::HotkeysMovesInListsMac, "{keys} moves through the lists. Hold Cmd, Control or Option with it."),
+    (Key::HotkeysMixerKeys, "The mixer, the patchbay and the routing matrix keep their own keys."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,
@@ -206,10 +219,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::HotkeysStreamKeys,
         "Stream keys are never copied or cut.",
-    ),
-    (
-        Key::HotkeysLater,
-        "Other keys for the scenes rail, the preview and the controls.",
     ),
     (
         Key::HotkeysTextKeys,

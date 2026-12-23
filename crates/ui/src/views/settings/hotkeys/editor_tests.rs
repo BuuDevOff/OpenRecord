@@ -24,7 +24,7 @@ use crate::locale::Sentence;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::a11y_audit;
-use crate::views::production::hotkeys::{shortcut_table, BackgroundShortcuts, Standing};
+use crate::views::production::hotkeys::{shortcut_table, BackgroundShortcuts, Part, Standing};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 const RECORD: &str = "production::ToggleRecord";
@@ -55,10 +55,11 @@ fn page(preferences: Arc<dyn PreferencesStore>) -> (Entity<SettingsView>, Visual
 /// The row of `id` on the page.
 fn slot(cx: &mut VisualTestContext, id: &str) -> u64 {
     let table = cx.update(|_, cx| shortcut_table(cx));
-    let index = table
-        .rows()
-        .iter()
-        .position(|row| row.id == id)
+    let index = [Part::Tab, Part::Scenes, Part::Preview]
+        .into_iter()
+        .flat_map(|part| table.rows_of(part))
+        .find(|(_, row)| row.id == id)
+        .map(|(index, _)| index)
         .expect("a row for the action");
     u64::try_from(index).expect("a small index")
 }
@@ -549,4 +550,46 @@ fn recording_keys_holds_the_background_shortcuts_back_until_it_ends() {
     cx.run_until_parked();
     assert_eq!(recording(&view, &cx), None);
     assert!(hotkeys.is_registered(), "registered again behind");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_keys_of_the_scenes_rail_and_of_the_preview_change_like_the_others() {
+    const RENAME: &str = "scene_rail::Rename";
+    const LEFT: &str = "preview_stage::NudgeLeft";
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = page(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let saved = |id: &str| {
+        let kept = preferences.hotkey_overrides().expect("readable");
+        kept.get(id).map(str::to_owned)
+    };
+
+    let rename = slot(&mut cx, RENAME);
+    press(&view, &mut cx, "hotkey-change", rename);
+    assert_eq!(recording(&view, &cx), Some(RENAME));
+    keys(&mut cx, "f9");
+    assert_eq!(saved(RENAME).as_deref(), Some("f9"));
+
+    // The preview may not take what the rail has now, nor what the tab has.
+    let left = slot(&mut cx, LEFT);
+    press(&view, &mut cx, "hotkey-change", left);
+    for (taken, by) in [("f9", "Rename"), ("ctrl-shift-c", "the chat")] {
+        keys(&mut cx, taken);
+        let Some(Shown::Refused(sentence)) = said(&view, &cx) else {
+            panic!("{taken}: {:?}", said(&view, &cx));
+        };
+        assert!(sentence.contains(by), "{sentence}");
+        assert_eq!(saved(LEFT), None);
+    }
+    assert!(
+        cx.debug_bounds("hotkeys-said").is_some(),
+        "in its own panel"
+    );
+    // F2 is free since Rename left it.
+    keys(&mut cx, "f2");
+    assert_eq!(saved(LEFT).as_deref(), Some("f2"));
+
+    // Reset all gives the keys of every part back.
+    press(&view, &mut cx, "hotkeys-reset-all", 0);
+    assert_eq!((saved(RENAME), saved(LEFT)), (None, None));
 }

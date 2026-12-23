@@ -45,6 +45,7 @@ use openrecord_domain::scene::{
 use self::draw::scale::{scaled, Scaled};
 use self::model::{item_name, parse, several_title, Field, One, Target};
 use super::arrange::{self, align_target, aligned, bounded, chosen, realigned, Align, Placed};
+use super::hotkeys::{follow_part_shortcuts, is_part_shortcut};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
 use super::scenes::ScenesRail;
 use crate::components::{FieldState, TextInput, TextInputEvent};
@@ -88,6 +89,8 @@ actions!(
 /// Escape closes the editor first.
 pub(super) const KEY_CONTEXT: &str = "TransformEditor";
 
+/// Bind Escape and the scene's undo and redo keys, as the user has them,
+/// in the editor.
 fn bind_keys(cx: &mut App) {
     let mut bindings = vec![KeyBinding::new("escape", CloseTransform, Some(KEY_CONTEXT))];
     bindings.extend(
@@ -101,15 +104,12 @@ fn bind_keys(cx: &mut App) {
             .map(|keys| KeyBinding::new(keys, RedoTransform, Some(KEY_CONTEXT))),
     );
     cx.bind_keys(bindings);
+    follow_part_shortcuts(cx);
 }
 
 /// Whether `keystroke` opens or closes the editor.
-pub(super) fn is_edit_key(keystroke: &Keystroke) -> bool {
-    EDIT_KEYS.iter().any(|key| {
-        Keystroke::parse(key).is_ok_and(|parsed| {
-            parsed.key == keystroke.key && parsed.modifiers == keystroke.modifiers
-        })
-    })
+pub(super) fn is_edit_key(keystroke: &Keystroke, cx: &App) -> bool {
+    is_part_shortcut(gpui::Action::name(&EditTransform), keystroke, cx)
 }
 
 /// The editor floating over the tab near the window's top right corner,

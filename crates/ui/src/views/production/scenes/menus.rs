@@ -33,6 +33,7 @@ use crate::components::{
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::px;
+use crate::views::production::hotkeys::{part_keys, part_keys_of, NamedKeys, DUPLICATE};
 
 /// Room kept between a menu and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
@@ -542,6 +543,15 @@ fn history(undo: Option<EditLabel>, redo: Option<EditLabel>) -> [MenuLine; 2] {
     ]
 }
 
+/// The keys `entry` names, as the user has them now (ADR-0345). Duplicate
+/// has none on Windows until the user gives it some.
+fn named_keys(entry: &MenuEntry, cx: &gpui::App) -> Option<NamedKeys> {
+    match entry.command {
+        Command::DuplicateScene(_) | Command::DuplicateItem(_) => part_keys_of(DUPLICATE(), cx),
+        _ => part_keys(entry.keys, cx),
+    }
+}
+
 /// The available entries of `lines`, by entry index.
 fn available(lines: &[MenuLine]) -> Vec<usize> {
     lines
@@ -806,10 +816,12 @@ impl ScenesRail {
         for line in lines {
             panel = match line {
                 MenuLine::Entry(entry) => {
+                    let named = named_keys(&entry, cx);
                     let look = MenuItemLook {
                         label: entry.label.clone().into(),
-                        shortcut: keys::label(entry.keys)
-                            .map(Into::into)
+                        shortcut: named
+                            .as_ref()
+                            .map(|keys| keys.label.clone().into())
                             .or_else(|| entry.hint.map(Into::into)),
                         disabled: entry.disabled.clone().map(Into::into),
                         highlighted: open.highlighted == Some(index),
@@ -820,8 +832,8 @@ impl ScenesRail {
                         let selector = format!("scene-rail-menu-item-{index}");
                         item = item.debug_selector(move || selector.clone());
                     }
-                    if let Some(aria) = keys::aria(entry.keys) {
-                        item = item.aria_keyshortcuts(aria);
+                    if let Some(keys) = named {
+                        item = item.aria_keyshortcuts(keys.aria);
                     }
                     if entry.disabled.is_none() {
                         let command = entry.command;

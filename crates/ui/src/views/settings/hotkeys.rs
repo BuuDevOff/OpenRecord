@@ -1,29 +1,30 @@
-//! The Hotkeys page: the shortcuts of the Production tab, listed from its
-//! binding tables (`views/production/hotkeys.rs`), then the keys that text
-//! fields, sliders and Settings handle themselves. The tab's own shortcuts
-//! may be changed (`editor.rs`, ADR-0160); the keys of the scenes rail,
-//! the preview and the controls are listed only.
+//! The Hotkeys page: the shortcuts of the Production tab, of its scenes
+//! rail and of its preview, from their binding tables
+//! (`views/production/hotkeys.rs`), each of which may be changed
+//! (`editor.rs`, ADR-0160, ADR-0345). The few keys that stay are listed
+//! only: Escape, and those the mixer, text fields, sliders and Settings
+//! handle themselves.
 
 mod editor;
 #[cfg(test)]
 mod editor_tests;
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful};
+use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Stateful};
 
 pub(super) use self::editor::{HotkeysPage, FIRST_BACKGROUND_ROW, IN_BACKGROUND};
 use super::page::{column, fact_list, page_header};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{glass_panel, section_header};
 use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::production::hotkeys::{groups, Hotkey, HotkeyGroup};
+use crate::views::production::hotkeys::{Hotkey, Part};
 
-/// What the page promises.
-const LATER: [Key; 1] = [Key::HotkeysLater];
-
-/// Test tags of the panels, one per group of `groups()`.
-const PANEL_TAGS: [&str; 3] = ["hotkeys-production", "hotkeys-scenes", "hotkeys-preview"];
+/// The panels, in the page's order, with their test tags.
+const PANELS: [(Part, &str); 3] = [
+    (Part::Tab, "hotkeys-production"),
+    (Part::Scenes, "hotkeys-scenes"),
+    (Part::Preview, "hotkeys-preview"),
+];
 
 /// Height of a shortcut row.
 const ROW_HEIGHT: f32 = 30.0;
@@ -32,7 +33,7 @@ const ROW_HEIGHT: f32 = 30.0;
 /// fields as `components/text_input/keys.rs` maps them, of sliders as
 /// `components/slider.rs` does, and of the Settings tab as `mod.rs`,
 /// `rail.rs` and `search_bar.rs` do.
-fn control_keys() -> [Key; 4] {
+fn control_keys() -> [Key; 5] {
     let mac = cfg!(target_os = "macos");
     [
         if mac {
@@ -47,12 +48,13 @@ fn control_keys() -> [Key; 4] {
         } else {
             Key::HotkeysSettingsKeys
         },
+        Key::HotkeysMixerKeys,
     ]
 }
 
 impl SettingsView {
-    /// The Hotkeys page: the Production tab's shortcuts, which may be
-    /// changed, then the others, listed.
+    /// The Hotkeys page: the shortcuts, which may be changed, then the keys
+    /// the controls keep.
     pub(super) fn render_hotkeys(
         &mut self,
         palette: &Palette,
@@ -64,12 +66,8 @@ impl SettingsView {
             category.summary_in(current()),
             palette,
         ));
-        for (index, (group, tag)) in groups().iter().zip(PANEL_TAGS).enumerate() {
-            let panel = if index == 0 {
-                self.production_panel(group, palette, cx)
-            } else {
-                group_panel(index, group, palette)
-            };
+        for (part, tag) in PANELS {
+            let panel = self.part_panel(part, palette, cx);
             page = page.child(panel.debug_selector(|| tag.to_owned()));
         }
         page.child(fact_list(
@@ -77,64 +75,61 @@ impl SettingsView {
             &control_keys().map(say),
             palette,
         ))
-        .child(fact_list(
-            say(Key::PageComingLater),
-            &LATER.map(say),
-            palette,
-        ))
         .into_any_element()
     }
-}
-
-/// A panel with the shortcuts of `group`, which screen readers read as a
-/// list of "keys: action" items.
-fn group_panel(index: usize, group: &HotkeyGroup, palette: &Palette) -> Div {
-    let mut rows = div()
-        .id(("hotkey-group", index))
-        .role(Role::List)
-        .aria_label(say(group.title))
-        .flex()
-        .flex_col();
-    for (row, hotkey) in group.hotkeys.iter().enumerate() {
-        rows = rows.child(hotkey_row(row, hotkey, palette));
-    }
-    glass_panel(palette)
-        .child(section_header(
-            say(group.title),
-            Some(SharedString::from(format!("{}.", say(group.scope)))),
-            palette,
-        ))
-        .child(rows)
 }
 
 /// What a screen reader says for `hotkey`: "Ctrl+Y or Ctrl+Shift+Z: Redo
 /// the edit undone last".
 fn spoken(hotkey: &Hotkey) -> String {
-    let or = format!(" {} ", say(Key::HotkeysOr));
     say_with(
         Key::HotkeysSpoken,
         &[
-            ("keys", &hotkey.keys.join(&or)),
+            ("keys", &spoken_keys(&hotkey.keys)),
             ("action", say(hotkey.action)),
         ],
     )
 }
 
-fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
-    let mut keys = div().flex_none().flex().items_center().gap(px(spacing::XS));
-    for (position, alternative) in hotkey.keys.iter().enumerate() {
-        if position > 0 {
-            keys = keys.child(
-                div()
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_faint)
-                    .child(say(Key::HotkeysOr)),
-            );
-        }
-        keys = keys.child(key_cap(alternative, palette));
+/// `keys` as a sentence names them: "Ctrl+Y or Ctrl+Shift+Z", or that
+/// there are none.
+fn spoken_keys(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return say(Key::HotkeysNoKeys).to_owned();
     }
+    keys.join(&format!(" {} ", say(Key::HotkeysOr)))
+}
+
+/// `keys` drawn as key caps, any one of which works, or that there are
+/// none.
+fn key_caps(keys: &[String], palette: &Palette) -> Div {
+    let word = |key| {
+        div()
+            .text_size(px(font_size::CAPTION))
+            .text_color(palette.text_faint)
+            .child(say(key))
+    };
+    let mut caps = div().flex_none().flex().items_center().gap(px(spacing::XS));
+    if keys.is_empty() {
+        return caps.child(word(Key::HotkeysNoKeys));
+    }
+    for (position, alternative) in keys.iter().enumerate() {
+        if position > 0 {
+            caps = caps.child(word(Key::HotkeysOr));
+        }
+        caps = caps.child(key_cap(alternative, palette));
+    }
+    caps
+}
+
+/// A row that is listed only.
+fn hotkey_row(
+    row: impl Into<gpui::ElementId>,
+    hotkey: &Hotkey,
+    palette: &Palette,
+) -> Stateful<Div> {
     div()
-        .id(("hotkey", row))
+        .id(row)
         .role(Role::ListItem)
         .aria_label(spoken(hotkey))
         .flex()
@@ -149,7 +144,7 @@ fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
                 .text_size(px(font_size::BODY))
                 .child(say(hotkey.action)),
         )
-        .child(keys)
+        .child(key_caps(&hotkey.keys, palette))
 }
 
 /// `keys` drawn as a key cap.
@@ -170,10 +165,11 @@ pub(super) fn key_cap(keys: &str, palette: &Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::production::hotkeys::ShortcutTable;
 
     #[test]
     fn the_control_keys_read_as_sentences() {
-        for line in control_keys().iter().chain(&LATER).map(|key| say(*key)) {
+        for line in control_keys().map(say) {
             assert!(line.starts_with(char::is_uppercase), "{line}");
             assert!(line.ends_with('.'), "{line}");
         }
@@ -203,7 +199,7 @@ mod tests {
         cx.update(Window::simulate_next_frame);
 
         let mut bottom = px(0.0);
-        for tag in PANEL_TAGS {
+        for (_, tag) in PANELS {
             let panel = cx
                 .debug_bounds(tag)
                 .unwrap_or_else(|| panic!("{tag} was not drawn"));
@@ -232,9 +228,8 @@ mod tests {
         // The page this one replaces had fallen behind the bindings: it
         // named four of the tab's six shortcuts, and none of the rail's
         // or the preview's.
-        let [production, _, _] = groups();
-        let actions: Vec<&str> = production
-            .hotkeys
+        let actions: Vec<&str> = ShortcutTable::defaults()
+            .rows()
             .iter()
             .map(|row| say(row.action))
             .collect();

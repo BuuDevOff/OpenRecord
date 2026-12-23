@@ -11,8 +11,8 @@
 
 use gpui::{
     canvas, div, prelude::*, relative, ClickEvent, Context, Div, DragMoveEvent, FontWeight,
-    KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, Role,
-    SharedString, Stateful, Toggled, Window,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Role, SharedString,
+    Stateful, Toggled, Window,
 };
 use openrecord_domain::scene::{BlendMode, MaskChannel};
 
@@ -60,15 +60,6 @@ impl Render for NoPreview {
 fn slider_position(x: f32, left: f32, width: f32) -> f32 {
     let span = (width - KNOB).max(1.0);
     ((x - left - KNOB / 2.0) / span).clamp(0.0, 1.0)
-}
-
-/// Whether `keystroke` is one of `keys`.
-pub(super) fn is_one_of(keystroke: &Keystroke, keys: &[&'static str]) -> bool {
-    keys.iter().any(|key| {
-        Keystroke::parse(key).is_ok_and(|parsed| {
-            parsed.key == keystroke.key && parsed.modifiers == keystroke.modifiers
-        })
-    })
 }
 
 fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {

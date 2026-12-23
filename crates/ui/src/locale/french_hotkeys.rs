@@ -141,16 +141,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Réinitialiser la position, la taille, la rotation et le rognage de la source qui a le \
          focus",
     ),
-    (Key::HotkeysArrows, "Flèches"),
-    (Key::HotkeysShiftArrows, "Maj+Flèches"),
-    (
-        Key::HotkeysNudge,
-        "Déplacer l’élément sélectionné d’un pixel",
-    ),
-    (
-        Key::HotkeysNudgeFar,
-        "Déplacer l’élément sélectionné de dix pixels",
-    ),
     (Key::HotkeysStopDrag, "Arrêter un glissement et l’annuler"),
     (
         Key::HotkeysItemMenu,
@@ -172,6 +162,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysItemReset,
         "Réinitialiser la position, la taille, la rotation et le rognage de l’élément sélectionné",
     ),
+    (Key::HotkeysEditTransform, "Ouvrir ou fermer l’éditeur de transformation, partout dans l’onglet"),
+    (Key::HotkeysInspect, "Ouvrir l’inspecteur sur la source sélectionnée, partout dans l’onglet"),
+    (Key::HotkeysNudgeLeft, "Déplacer l’élément sélectionné d’un pixel vers la gauche"),
+    (Key::HotkeysNudgeRight, "Déplacer l’élément sélectionné d’un pixel vers la droite"),
+    (Key::HotkeysNudgeUp, "Déplacer l’élément sélectionné d’un pixel vers le haut"),
+    (Key::HotkeysNudgeDown, "Déplacer l’élément sélectionné d’un pixel vers le bas"),
+    (Key::HotkeysNudgeLeftFar, "Déplacer l’élément sélectionné de dix pixels vers la gauche"),
+    (Key::HotkeysNudgeRightFar, "Déplacer l’élément sélectionné de dix pixels vers la droite"),
+    (Key::HotkeysNudgeUpFar, "Déplacer l’élément sélectionné de dix pixels vers le haut"),
+    (Key::HotkeysNudgeDownFar, "Déplacer l’élément sélectionné de dix pixels vers le bas"),
+    (Key::HotkeysNoKeys, "aucune touche"),
+    (Key::HotkeysSavedNone, "«\u{a0}{action}\u{a0}» n’a de nouveau aucune touche."),
+    (Key::HotkeysFixedScenes, "Cette touche ne se change pas."),
+    (Key::HotkeysFixedPreview, "Échap ne se change pas\u{a0}; les autres touches ci-dessous se changent dans la liste des scènes et des sources."),
+    (Key::HotkeysMovesInLists, "{keys} parcourt les listes. Ajoutez Ctrl ou Alt."),
+    (Key::HotkeysMovesInListsMac, "{keys} parcourt les listes. Ajoutez Cmd, Contrôle ou Option."),
+    (Key::HotkeysMixerKeys, "La table de mixage, la baie de brassage et la matrice de routage gardent leurs propres touches."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,
@@ -272,10 +279,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::HotkeysStreamKeys,
         "Les clés de stream ne sont jamais copiées ni coupées.",
-    ),
-    (
-        Key::HotkeysLater,
-        "D’autres touches pour les scènes, l’aperçu et les commandes.",
     ),
     (
         Key::HotkeysTextKeys,

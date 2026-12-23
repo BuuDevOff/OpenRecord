@@ -33,9 +33,9 @@ use crate::theme::{Appearance, ThemeSettings};
 const FRAME: Duration = Duration::from_micros(16_667);
 const SCENE: SceneId = SceneId::from_raw(10);
 /// A 400 x 200 colour at (100, 100).
-const FIRST: SceneItemId = SceneItemId::from_raw(11);
+pub(super) const FIRST: SceneItemId = SceneItemId::from_raw(11);
 /// A 300 x 300 colour at (1000, 500).
-const SECOND: SceneItemId = SceneItemId::from_raw(12);
+pub(super) const SECOND: SceneItemId = SceneItemId::from_raw(12);
 
 pub(super) struct Opened {
     pub(super) cx: VisualTestContext,

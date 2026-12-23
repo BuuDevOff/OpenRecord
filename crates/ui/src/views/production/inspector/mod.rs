@@ -46,6 +46,7 @@ use openrecord_domain::scene::{
 };
 
 use self::model::{FilterKind, Knob, Shown};
+use super::hotkeys::{follow_part_shortcuts, is_part_shortcut, INSPECT};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
 use super::scenes::words::refusal_key;
 use super::scenes::ScenesRail;
@@ -80,7 +81,8 @@ actions!(
 /// Escape closes the inspector before Production's `CloseDrawer` sees it.
 pub(super) const KEY_CONTEXT: &str = "SourceInspector";
 
-/// Bind Escape and the scene's undo and redo keys in the inspector.
+/// Bind Escape and the scene's undo and redo keys, as the user has them,
+/// in the inspector.
 fn bind_keys(cx: &mut App) {
     let mut bindings = vec![KeyBinding::new("escape", CloseInspector, Some(KEY_CONTEXT))];
     bindings.extend(
@@ -94,6 +96,7 @@ fn bind_keys(cx: &mut App) {
             .map(|keys| KeyBinding::new(keys, RedoSceneEdit, Some(KEY_CONTEXT))),
     );
     cx.bind_keys(bindings);
+    follow_part_shortcuts(cx);
 }
 
 /// How far the inspector floats from the window's top edge.
@@ -102,8 +105,8 @@ const OVERLAY_TOP: f32 = 72.0;
 const OVERLAY_RIGHT: f32 = 24.0;
 
 /// Whether `keystroke` opens the inspector.
-pub(super) fn is_inspect_key(keystroke: &Keystroke) -> bool {
-    draw::is_one_of(keystroke, INSPECT_KEYS)
+pub(super) fn is_inspect_key(keystroke: &Keystroke, cx: &App) -> bool {
+    is_part_shortcut(INSPECT, keystroke, cx)
 }
 
 /// The inspector floating over the tab near the window's top right

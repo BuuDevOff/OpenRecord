@@ -1,11 +1,13 @@
 //! The shortcuts of the Production tab that the user may change
 //! (`TASK.md` 11.7, ADR-0160), and the rules a new one must meet.
 //!
-//! Every binding of the tab (`actions::bindings`) may be given other keys.
-//! The keys of the scenes rail, the preview, the mixer, text fields and
-//! the controls stay as they are, and a new shortcut may not take them:
-//! GPUI dispatches bindings before key-down listeners, so a shortcut of
-//! the tab would otherwise win over them wherever the tab has the focus.
+//! Every binding of the tab (`actions::bindings`) may be given other keys,
+//! and so may those of the scenes rail and the preview ([`super::parts`],
+//! ADR-0345). No two of them have the same keys, whatever their part: a
+//! key of the rail would otherwise hide the tab's while the rail has the
+//! focus. The keys of the mixer, text fields and the controls stay as they
+//! are, and a new shortcut may not take them: GPUI dispatches bindings
+//! before key-down listeners, so it would win over them.
 //!
 //! The user may also give a shortcut to each of their delay presets
 //! (`TASK.md` 17.10c, ADR-0302). Those keys meet the same rules, and
@@ -22,13 +24,16 @@ use openrecord_application::ports::preferences::{
 };
 use openrecord_domain::stream::delay::StreamDelay;
 
-use super::groups;
+use super::parts::{self, Part};
+use super::production;
 use crate::locale::{Key, Sentence};
 use crate::native::notifications;
 use crate::views::production::actions;
 use crate::views::production::scenes::keys::shortcut_label;
+use crate::views::production::transform::EditTransform;
 
-/// A shortcut of the Production tab the user may change.
+/// A shortcut of the Production tab, its scenes rail or its preview the
+/// user may change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changeable {
     /// Its identifier in the preferences: the GPUI name of its action,
@@ -36,8 +41,34 @@ pub struct Changeable {
     pub id: &'static str,
     /// What it does, as the Hotkeys page names it.
     pub(crate) action: Key,
-    /// Its keys in this build, in GPUI syntax.
+    /// Its keys in this build, in GPUI syntax; empty when it has none on
+    /// this system.
     pub default: String,
+    /// Other keys that do the same in this build, until the user changes
+    /// it.
+    pub also: Vec<String>,
+    /// The part of the tab it belongs to.
+    pub part: Part,
+    /// Whether it works beside text fields: those of the tab do.
+    near_fields: bool,
+}
+
+impl Changeable {
+    /// Whether `keys` alone are its default. With several default keys
+    /// none is: choosing one of them drops the others.
+    fn is_default(&self, keys: &str) -> bool {
+        self.also.is_empty() && keys == self.default
+    }
+
+    /// Every one of its keys in this build.
+    #[must_use]
+    pub fn defaults(&self) -> Vec<&str> {
+        std::iter::once(&self.default)
+            .chain(&self.also)
+            .map(String::as_str)
+            .filter(|keys| !keys.is_empty())
+            .collect()
+    }
 }
 
 /// `keystroke` in the GPUI syntax this module keeps: modifiers in a fixed
@@ -85,7 +116,7 @@ pub fn parse(keys: &str) -> Option<Keystroke> {
 /// table.
 #[must_use]
 pub fn changeable() -> Vec<Changeable> {
-    let [production, _, _] = groups();
+    let production = production();
     actions::bindings()
         .iter()
         .filter_map(|binding| {
@@ -98,7 +129,6 @@ pub fn changeable() -> Vec<Changeable> {
             let label = shortcut_label(&default);
             let id = binding.action().name();
             let action = production
-                .hotkeys
                 .iter()
                 .find(|row| row.keys == [label.as_str()])?
                 .action;
@@ -106,9 +136,27 @@ pub fn changeable() -> Vec<Changeable> {
                 id,
                 action,
                 default,
+                also: Vec::new(),
+                part: Part::Tab,
+                near_fields: true,
             })
         })
         .collect()
+}
+
+/// The shortcuts of the scenes rail and the preview, in the page's order.
+fn changeable_parts() -> impl Iterator<Item = Changeable> {
+    parts::all().into_iter().map(|shortcut| {
+        let mut keys = shortcut.keys.iter().map(|keys| (*keys).to_owned());
+        Changeable {
+            id: shortcut.id,
+            action: shortcut.action,
+            default: keys.next().unwrap_or_default(),
+            also: keys.collect(),
+            part: shortcut.part,
+            near_fields: shortcut.near_fields,
+        }
+    })
 }
 
 /// What a key press means while the page records a new shortcut.
@@ -148,6 +196,10 @@ pub enum Refusal {
     /// Tab, Enter, Space, Escape, an arrow or an editing key: the
     /// controls and text fields need them.
     ControlKey,
+    /// An arrow, Home, End, Page Up or Page Down without Ctrl, Alt or Cmd,
+    /// for a shortcut of the rail or the preview: it moves through the
+    /// lists.
+    MovesInLists,
     /// No Ctrl, Alt or Cmd and not a function key: it would catch typing.
     NeedsModifier,
     /// The Windows or Super key, which the system keeps.
@@ -171,6 +223,8 @@ impl Refusal {
         let key = match self {
             Self::Unreadable => Key::HotkeysUnreadable,
             Self::ControlKey => Key::HotkeysControlKey,
+            Self::MovesInLists if cfg!(target_os = "macos") => Key::HotkeysMovesInListsMac,
+            Self::MovesInLists => Key::HotkeysMovesInLists,
             Self::NeedsModifier if cfg!(target_os = "macos") => Key::HotkeysNeedsModifierMac,
             Self::NeedsModifier => Key::HotkeysNeedsModifier,
             Self::SystemKey => Key::HotkeysSystemKey,
@@ -208,6 +262,39 @@ const CONTROL_KEYS: [&str; 16] = [
     "menu",
 ];
 
+/// Keys that delete, which a shortcut heard away from text fields may
+/// have: Delete removes a source.
+const DELETING_KEYS: [&str; 3] = ["backspace", "delete", "insert"];
+
+/// Keys that move through a list, which a shortcut heard away from text
+/// fields may have with Ctrl, Alt or Cmd: Alt+Up moves a source up.
+const MOVING_KEYS: [&str; 8] = [
+    "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+];
+
+/// The rule a shortcut heard away from text fields meets for a key that
+/// edits or moves; `None` when [`rule`] says.
+fn rule_away_from_fields(keystroke: &Keystroke) -> Option<Result<(), Refusal>> {
+    let modifiers = keystroke.modifiers;
+    let key = keystroke.key.as_str();
+    let mac = cfg!(target_os = "macos");
+    if modifiers.platform && !mac {
+        return None;
+    }
+    if DELETING_KEYS.contains(&key) {
+        return Some(Ok(()));
+    }
+    if !MOVING_KEYS.contains(&key) {
+        return None;
+    }
+    let held = modifiers.control || modifiers.alt || modifiers.platform;
+    Some(if held {
+        Ok(())
+    } else {
+        Err(Refusal::MovesInLists)
+    })
+}
+
 /// Whether `key` is F1 to F24.
 fn is_function_key(key: &str) -> bool {
     key.strip_prefix('f')
@@ -216,7 +303,7 @@ fn is_function_key(key: &str) -> bool {
         && !key.starts_with("f0")
 }
 
-/// The rule every new shortcut meets, whatever else is bound: why
+/// The rule every new shortcut meets beside text fields: why
 /// `keystroke` is refused, if it is.
 fn rule(keystroke: &Keystroke) -> Option<Refusal> {
     let modifiers = keystroke.modifiers;
@@ -248,22 +335,17 @@ fn rule(keystroke: &Keystroke) -> Option<Refusal> {
 }
 
 /// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
-/// and is not one of the scenes rail's, the preview's or the
-/// notifications' keys.
-fn free_of_the_other_parts(keystroke: &Keystroke, keys: &str) -> Result<(), Refusal> {
+/// heard `near_fields` or not, and is not the notifications' keys.
+fn meets_the_rules(keystroke: &Keystroke, keys: &str, near_fields: bool) -> Result<(), Refusal> {
     if parse(notifications::SHORTCUT).is_some_and(|held| canonical(&held) == keys) {
         return Err(Refusal::Notifications);
     }
-    if let Some(refusal) = rule(keystroke) {
-        return Err(refusal);
+    if !near_fields {
+        if let Some(said) = rule_away_from_fields(keystroke) {
+            return said;
+        }
     }
-    let label = shortcut_label(keys);
-    let [_, rail, preview] = groups();
-    rail.hotkeys
-        .iter()
-        .chain(&preview.hotkeys)
-        .find(|row| row.keys.contains(&label))
-        .map_or(Ok(()), |row| Err(Refusal::Taken(row.action)))
+    rule(keystroke).map_or(Ok(()), Err)
 }
 
 /// The shortcut of one of the user's delay presets.
@@ -285,20 +367,34 @@ type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
 /// The actions whose default keys changed after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-const MOVED_DEFAULTS: [MovedDefault; 1] = [(
-    actions::DelayDecrease::name_for_type,
-    if cfg!(target_os = "macos") {
-        ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f8"]
-    } else {
-        ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f8"]
-    },
-)];
+const MOVED_DEFAULTS: [MovedDefault; 2] = [
+    (
+        actions::DelayDecrease::name_for_type,
+        if cfg!(target_os = "macos") {
+            ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f8"]
+        } else {
+            ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f8"]
+        },
+    ),
+    // Its keys were not checked against the others before ADR-0345.
+    (
+        EditTransform::name_for_type,
+        if cfg!(target_os = "macos") {
+            ["cmd-alt-e", "cmd-alt-t", "f6", "f4"]
+        } else {
+            ["ctrl-alt-e", "ctrl-alt-t", "f6", "f4"]
+        },
+    ),
+];
 
 /// The shortcuts of the tab with the user's changes: what each action is
 /// bound to, and the checks a change goes through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutTable {
+    /// The tab's rows, then the rail's and the preview's.
     rows: Vec<Changeable>,
+    /// How many of them are the tab's.
+    tab: usize,
     overrides: HotkeyOverrides,
     /// The delay presets' shortcuts that work.
     presets: Vec<PresetShortcut>,
@@ -308,8 +404,12 @@ impl ShortcutTable {
     /// Every action on its default keys.
     #[must_use]
     pub fn defaults() -> Self {
+        let mut rows = changeable();
+        let tab = rows.len();
+        rows.extend(changeable_parts());
         Self {
-            rows: changeable(),
+            rows,
+            tab,
             overrides: HotkeyOverrides::new(),
             presets: Vec::new(),
         }
@@ -331,7 +431,7 @@ impl ShortcutTable {
             let Some(keys) = parse(keys).map(|keystroke| canonical(&keystroke)) else {
                 continue;
             };
-            if keys != row.default {
+            if !row.is_default(&keys) {
                 table.overrides.set(row.id, &keys);
             }
         }
@@ -408,12 +508,12 @@ impl ShortcutTable {
         if let Some(row) = self
             .rows
             .iter()
-            .find(|row| self.keys(row.id) == Some(keys.as_str()))
+            .find(|row| self.all_keys(row.id).contains(&keys.as_str()))
         {
             return Err(Refusal::Taken(row.action));
         }
         self.free_of_presets(&keys, Some(index))?;
-        free_of_the_other_parts(&keystroke, &keys)?;
+        meets_the_rules(&keystroke, &keys, true)?;
         Ok(keys)
     }
 
@@ -461,7 +561,16 @@ impl ShortcutTable {
     /// The shortcuts, in the order of the tab's bindings.
     #[must_use]
     pub fn rows(&self) -> &[Changeable] {
-        &self.rows
+        &self.rows[..self.tab]
+    }
+
+    /// The shortcuts of `part`, in the order the page lists them, each with
+    /// its place among all of them.
+    pub fn rows_of(&self, part: Part) -> impl Iterator<Item = (usize, &Changeable)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(move |(_, row)| row.part == part)
     }
 
     /// The changes, as the preferences keep them.
@@ -471,16 +580,28 @@ impl ShortcutTable {
         &self.overrides
     }
 
-    fn row(&self, id: &str) -> Option<&Changeable> {
+    /// The shortcut `id`, whatever its part.
+    #[must_use]
+    pub fn row(&self, id: &str) -> Option<&Changeable> {
         self.rows.iter().find(|row| row.id == id)
     }
 
-    /// The keys `id` is bound to, or `None` for an action the tab does
-    /// not have.
+    /// The keys `id` is bound to, the first when it has several, or `None`
+    /// for an action the tab does not have or that has no keys.
     #[must_use]
     pub fn keys(&self, id: &str) -> Option<&str> {
-        let row = self.row(id)?;
-        Some(self.overrides.get(id).unwrap_or(&row.default))
+        self.all_keys(id).first().copied()
+    }
+
+    /// Every one of the keys that work for `id`: those the user chose, or
+    /// all its defaults.
+    #[must_use]
+    pub fn all_keys(&self, id: &str) -> Vec<&str> {
+        match (self.overrides.get(id), self.row(id)) {
+            (Some(keys), Some(_)) => vec![keys],
+            (None, Some(row)) => row.defaults(),
+            (_, None) => Vec::new(),
+        }
     }
 
     /// Whether the user gave `id` other keys than its default.
@@ -507,21 +628,20 @@ impl ShortcutTable {
         let keystroke = parse(keys).ok_or(Refusal::Unreadable)?;
         let keys = canonical(&keystroke);
         for other in &self.rows {
-            if other.id != id && self.keys(other.id) == Some(keys.as_str()) {
+            if other.id != id && self.all_keys(other.id).contains(&keys.as_str()) {
                 return Err(Refusal::Taken(other.action));
             }
         }
         self.free_of_presets(&keys, None)?;
-        if keys == row.default {
-            // The defaults were chosen to live with the rail's and the
-            // preview's keys, whose deeper key contexts win over the tab's.
+        if row.defaults().contains(&keys.as_str()) {
+            // The defaults were chosen to live with one another.
             return Ok(());
         }
-        free_of_the_other_parts(&keystroke, &keys)
+        meets_the_rules(&keystroke, &keys, row.near_fields)
     }
 
-    /// The changes once `id` is bound to `keys`: keys equal to its
-    /// default drop the change.
+    /// The changes once `id` is bound to `keys` alone: keys equal to its
+    /// only default drop the change.
     ///
     /// # Errors
     ///
@@ -532,7 +652,7 @@ impl ShortcutTable {
         let keys = parse(keys).map(|keystroke| canonical(&keystroke));
         let keys = keys.ok_or(Refusal::Unreadable)?;
         let mut overrides = self.overrides.clone();
-        if keys == row.default {
+        if row.is_default(&keys) {
             overrides.remove(id);
         } else if !overrides.set(id, &keys) {
             return Err(Refusal::Unreadable);
@@ -547,6 +667,11 @@ impl ShortcutTable {
     /// [`Refusal::Taken`] when another action now has its default keys.
     pub fn without(&self, id: &str) -> Result<HotkeyOverrides, Refusal> {
         let row = self.row(id).ok_or(Refusal::Unreadable)?;
-        self.with(id, &row.default)
+        for keys in row.defaults() {
+            self.check(id, keys)?;
+        }
+        let mut overrides = self.overrides.clone();
+        overrides.remove(id);
+        Ok(overrides)
     }
 }

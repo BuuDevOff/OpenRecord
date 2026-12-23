@@ -39,6 +39,8 @@
 
 use gpui::{actions, Action, App, KeyBinding};
 
+use crate::views::production::hotkeys::follow_part_shortcuts;
+
 pub(crate) use crate::locale::{shortcut_label, shortcut_label_in};
 
 actions!(
@@ -201,19 +203,23 @@ fn bind<A: Action + Clone>(
     }
 }
 
-/// Register the rail's bindings with the app.
+/// Register the rail's bindings with the app, with the keys the user
+/// chose on the Hotkeys page over the defaults (ADR-0345).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(bindings());
+    follow_part_shortcuts(cx);
 }
 
 /// The first of `keys` as the user reads it (`Ctrl+Z`, `F2`), or `None`
 /// when the action has no key on this platform.
+#[cfg(test)]
 pub fn label(keys: &[&str]) -> Option<String> {
     keys.first().map(|keys| shortcut_label(keys))
 }
 
 /// Every one of `keys` in the form of the ARIA `aria-keyshortcuts`
 /// property, separated by spaces.
+#[cfg(test)]
 pub fn aria(keys: &[&str]) -> Option<String> {
     (!keys.is_empty()).then(|| {
         keys.iter()

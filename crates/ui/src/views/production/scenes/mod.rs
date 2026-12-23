@@ -92,6 +92,7 @@ use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
 pub(super) use self::scale_filter::filter_name;
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
 pub(crate) use self::widget_settings::alert_phrases;
+use super::hotkeys::{is_part_shortcut, RENAME};
 use super::light::PanelLight;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::locale::{say_with, Key};
@@ -1301,7 +1302,9 @@ impl ScenesRail {
         // Return renames on macOS, and it also presses the button that has
         // the focus. A binding runs before the button hears the key, so on
         // anything but the lists and the rail itself it is let through.
-        if keys::RENAME_KEYS.contains(&"enter") && !self.lists_have_focus(window) {
+        let renames_with_return = gpui::Keystroke::parse("enter")
+            .is_ok_and(|enter| is_part_shortcut(RENAME(), &enter, cx));
+        if renames_with_return && !self.lists_have_focus(window) {
             cx.propagate();
             return;
         }

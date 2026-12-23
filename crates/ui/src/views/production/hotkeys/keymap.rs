@@ -9,6 +9,9 @@
 //! (`Keymap::bindings_for_input`), so the newest choice wins and the
 //! retired keys do nothing.
 //!
+//! The keys of the scenes rail and the preview follow the same table
+//! ([`parts`], ADR-0345).
+//!
 //! Both are built with [`gpui::KeyBinding::load`], so they read keys the
 //! way the user's own keystrokes are read on this system. The defaults
 //! are built with `KeyBinding::new`; for their keys, letters and Escape,
@@ -31,6 +34,7 @@ use gpui::{Action as _, App, Context, Global, KeyBinding, SharedString, Subscrip
 use openrecord_application::ports::preferences::{HotkeyOverrides, UserDelayPreset};
 
 use super::custom::ShortcutTable;
+use super::parts;
 use crate::locale::{language, Language};
 use crate::services::UiServices;
 use crate::views::production::actions::{self, ApplyDelayPreset, Shortcut, KEY_CONTEXT};
@@ -134,6 +138,15 @@ pub fn table(cx: &App) -> ShortcutTable {
         .and_then(|services| services.preferences.hotkey_overrides().ok())
         .unwrap_or_default();
     ShortcutTable::new(&saved).with_presets(&presets(cx))
+}
+
+/// What `read` finds in the shortcuts with the user's changes, without a
+/// copy of them.
+pub(super) fn read<R>(cx: &App, read: impl FnOnce(&ShortcutTable) -> R) -> R {
+    match cx.try_global::<Bound>() {
+        Some(bound) => read(&bound.table),
+        None => read(&table(cx)),
+    }
 }
 
 /// The user's delay presets: those last bound, else the saved ones.
@@ -254,6 +267,7 @@ fn apply(
         }
     }
     cx.bind_keys(bindings);
+    parts::apply(cx, &table, false);
     let shown = table
         .rows()
         .iter()
