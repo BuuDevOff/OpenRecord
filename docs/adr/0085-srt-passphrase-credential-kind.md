@@ -46,6 +46,9 @@ stream key.
   characters are kept: libsrt takes any string, and on a custom server
   the passphrase is chosen by whoever runs the listener. Problems are
   fixed messages (`PassphraseProblem`) that never repeat the value.
+  Amended on 2026-12-23: the app takes 79 bytes at most (`ed764b2a`).
+  FFmpeg, OBS and the SRT library Open Record uses refuse 80, so a
+  destination could be saved with a passphrase no stream can use.
 - **Only SRT.** A passphrase given for a destination that does not use
   SRT is refused (`DestinationError::SrtPassphraseNeedsSrt`) before
   anything is stored.
