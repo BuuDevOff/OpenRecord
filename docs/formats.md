@@ -125,14 +125,13 @@ clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
   Matroska file (`crates/muxing/tests/opus_containers.rs`, ADR-0310). Of a
   fragmented MP4 itself ffmpeg also plays the encoder's padding, up to
   20 ms of silence at the end.
-- The application does not pass a creation time yet: recordings say
-  "unknown" until the app builds its muxers with
-  `Muxer::default().with_clock(SystemTime::now)` (ADR-0227).
-- **Not verified:** the Linux CI runner (its ffmpeg is required there,
-  but these checks have run on Windows with ffmpeg 9.1 only so far);
-  H.264 and HEVC from NVENC (only rav1e AV1 here; B-frames are not
-  seeked or synced);
-  files longer than three seconds; other players and editors.
+- The application stamps each recording, split part and saved replay
+  with the time its file was opened (ADR-0227).
+- The Linux CI runner passed the same checks with its own ffmpeg, which
+  it requires (GitHub Actions run 51093168010, 2026-12-22).
+- **Not verified:** H.264 and HEVC from NVENC (only rav1e AV1 here;
+  B-frames are not seeked or synced); files longer than three seconds;
+  other players and editors.
 
 ### Decoding by other players
 
