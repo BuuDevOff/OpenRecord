@@ -122,7 +122,7 @@ tried" means nobody has done it by hand in the app's window yet.
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
   a recording or stream runs (without an H.264 encoder, while a stream runs);
-  Screenshot saves the preview as PNG; the
+  Screenshot saves the preview, or the Program in studio mode, as PNG; the
   Library (Ctrl+Shift+L) lists recordings, converts them to classic MP4,
   exports their audio tracks as WAV and deletes them after a question.
 - **Recovery.** At start, unless turned off, the app scans the recordings
