@@ -934,7 +934,8 @@ fn next_slot(slot: Instant, now: Instant, interval: Duration) -> Instant {
     }
     // The last slot begun, still on the grid.
     let into_slot = late.as_nanos() % interval.as_nanos().max(1);
-    now - Duration::from_nanos(u64::try_from(into_slot).unwrap_or(0))
+    let into_slot = Duration::from_nanos(u64::try_from(into_slot).unwrap_or(0));
+    now.checked_sub(into_slot).unwrap_or(now)
 }
 
 /// Time from `captured` to `now` on the media clock; `None` when either

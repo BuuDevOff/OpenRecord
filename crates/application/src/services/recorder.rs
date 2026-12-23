@@ -910,13 +910,13 @@ mod tests {
 
         let (say, said) = mpsc::channel();
         let theirs = Arc::clone(&recorder);
-        let status = thread::spawn(move || say.send(theirs.status()));
+        let status = thread::spawn(move || say.send(theirs.status()).unwrap());
         let during = said.recv_timeout(Duration::from_secs(30));
         let theirs = Arc::clone(&recorder);
         let stop = thread::spawn(move || theirs.stop());
         release.send(()).unwrap();
         assert_eq!(pause.join().unwrap(), Ok(()));
-        status.join().unwrap().unwrap();
+        status.join().unwrap();
         assert!(stop.join().unwrap().unwrap().complete);
         assert!(
             matches!(during, Ok(RecorderStatus::Recording { paused: false, .. })),

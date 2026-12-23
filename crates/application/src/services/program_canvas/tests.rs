@@ -334,7 +334,7 @@ fn pictures_a_second_with_a_camera_filtered_in(filtered: Duration) -> u64 {
         repeat_after: Some(interval),
         mode: PacingMode::OnArrival,
     });
-    let mut paced = Vec::new();
+    let mut presented = Vec::new();
     let start = Instant::now();
     let (mut slot, mut now, mut seen) = (start, start, None);
     while now < start + Duration::from_secs(1) {
@@ -343,7 +343,7 @@ fn pictures_a_second_with_a_camera_filtered_in(filtered: Duration) -> u64 {
         frame.frame = frame
             .frame
             .with_pts(Timestamp::from_nanos(i64::try_from(at.as_nanos()).unwrap()));
-        pacer.on_frame(frame, &mut paced);
+        pacer.on_frame(frame, &mut presented);
         let picture = at.as_nanos() / camera.as_nanos();
         now += if seen.replace(picture) == Some(picture) {
             Duration::from_millis(2)
