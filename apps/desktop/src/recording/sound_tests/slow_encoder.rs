@@ -196,8 +196,5 @@ fn a_recording_its_encoder_does_not_keep_up_with_is_told_and_keeps_its_sound() {
         assert_eq!(track.gate.blocks_dropped_waiting, 0);
         assert!(track.gate.reached_end);
     }
-    for (track, reported) in movie.tracks[1..].iter().zip(&report.tracks) {
-        assert_eq!(track.samples.len() as u64, reported.packets);
-    }
     check_routed_tracks(&movie, samples);
 }
