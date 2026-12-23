@@ -18,6 +18,10 @@
 //! the preview wait for its thread, so they run on the background
 //! executor.
 //!
+//! The Mobile canvas of the stage is such a view too
+//! ([`ProgramView::prepared`]): it draws the scene prepared for the Mobile
+//! canvas, in studio mode or not, while a Mobile canvas is on in Settings.
+//!
 //! It stops as well while its canvas's previews are switched off
 //! ([`preview_switch`]): the view then stays, saying so. The Mobile view
 //! holds the Mobile canvas's switch, its one Tab stop; the PC canvas's is
@@ -31,11 +35,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
-    Entity, FocusHandle, FutureExt as _, ImageSource, RenderImage, Role, SharedString,
+    Entity, FocusHandle, FutureExt as _, Hsla, ImageSource, RenderImage, Role, SharedString,
     Subscription, Task, Window,
 };
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::studio::StudioService;
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::{header_meta, panel_header};
@@ -80,6 +86,10 @@ struct Polled {
 pub(in crate::views::production) struct ProgramView {
     preview: Arc<dyn ProgramPreview>,
     canvas: StudioCanvas,
+    /// Set for the Mobile canvas of the stage, which shows the scene
+    /// prepared: where the canvases in use are read. `None`: a Program
+    /// view.
+    canvases: Option<Arc<dyn PreferencesStore>>,
     /// The studio, for the switch of the canvas's previews.
     studio: Arc<StudioService>,
     /// The switch's Tab stop.
@@ -117,6 +127,7 @@ impl ProgramView {
         Self {
             preview,
             canvas,
+            canvases: None,
             studio,
             switch: cx.focus_handle().tab_stop(true),
             on: false,
@@ -131,6 +142,23 @@ impl ProgramView {
             window_wired: false,
             exposed: None,
             subscriptions: Vec::new(),
+        }
+    }
+
+    /// The Mobile canvas of the stage: the scene prepared for it, drawn
+    /// by `preview`, in studio mode or not. It draws nothing while the
+    /// canvases kept in `canvases` have no Mobile one on, and `studio`'s
+    /// switch turns it off as it does the Program.
+    pub(in crate::views::production) fn prepared(
+        preview: Arc<dyn ProgramPreview>,
+        studio: Arc<StudioService>,
+        canvases: Arc<dyn PreferencesStore>,
+        cx: &App,
+    ) -> Self {
+        Self {
+            on: true,
+            canvases: Some(canvases),
+            ..Self::new(preview, StudioCanvas::Mobile, studio, cx)
         }
     }
 
@@ -212,6 +240,7 @@ impl ProgramView {
         let preview = Arc::clone(&self.preview);
         let mut frames = preview.subscribe();
         let well = Rc::clone(&self.well);
+        let canvases = self.canvases.clone();
         let stopping = self.stopping.take();
         cx.spawn_in(window, async move |this, cx| {
             if let Some(stopping) = stopping {
@@ -240,9 +269,15 @@ impl ProgramView {
                 };
                 let wanted = well.get();
                 let preview = Arc::clone(&preview);
+                let canvases = canvases.clone();
                 let polled = cx
                     .background_executor()
-                    .spawn(async move { poll(&*preview, wanted, started, shown) })
+                    .spawn(async move {
+                        if canvases.is_some_and(|canvases| !has_mobile(&*canvases)) {
+                            return rest(&*preview, started);
+                        }
+                        poll(&*preview, wanted, started, shown)
+                    })
                     .await;
                 let applied = cx.update(|window, cx| {
                     this.update(cx, |view, cx| view.apply(polled, window, cx))
@@ -266,6 +301,13 @@ impl ProgramView {
                 let _ = window.drop_image(old.image);
             }
             changed = true;
+        }
+        if self.started.is_none() && self.canvases.is_some() {
+            // Turned off in Settings: no old picture stays.
+            if let Some(old) = self.shown.take() {
+                let _ = window.drop_image(old.image);
+                changed = true;
+            }
         }
         if self.status.as_ref() != Some(&polled.status) {
             self.status = Some(polled.status);
@@ -293,6 +335,27 @@ impl ProgramView {
         }
         // Redraws only if the view is still shown, which starts it again.
         cx.notify();
+    }
+}
+
+/// Whether a canvas in use is a Mobile one: the standard canvases when
+/// none are kept. Read from memory (`PreferencesStore`), off the UI thread.
+fn has_mobile(canvases: &dyn PreferencesStore) -> bool {
+    let set = canvases.canvas_set().ok().flatten();
+    set.unwrap_or_else(CanvasSet::standard)
+        .enabled()
+        .any(|canvas| StudioCanvas::of_mode(canvas.settings().mode) == StudioCanvas::Mobile)
+}
+
+/// One poll of a canvas that is not in use: its preview stopped.
+fn rest(preview: &dyn ProgramPreview, started: Option<(u32, u32)>) -> Polled {
+    if started.is_some() {
+        preview.stop();
+    }
+    Polled {
+        started: None,
+        status: PreviewStatus::Stopped,
+        frame: None,
     }
 }
 
@@ -367,6 +430,9 @@ impl Render for ProgramView {
             self.running = true;
             self.poller = Some(self.spawn_poller(window, cx));
         }
+        if self.canvases.is_some() {
+            return self.stage_canvas(palette.text_muted, cx);
+        }
         // The Mobile view is narrow: its title is the canvas.
         let title = match canvas {
             StudioCanvas::Pc => Key::PanelProgram,
@@ -428,6 +494,50 @@ impl Render for ProgramView {
                 // Last, over the well's room: whether it can be seen.
                 .children(exposed.as_ref().map(Exposed::probe)),
             )
+    }
+}
+
+impl ProgramView {
+    /// The view as the inside of the stage's Mobile canvas, which the
+    /// stage draws around it: the picture, or that the preview is off.
+    fn stage_canvas(&self, muted: Hsla, cx: &App) -> Div {
+        let off = !self.studio.is_preview_on(self.canvas);
+        let well = Rc::clone(&self.well);
+        let quality = PreviewQuality::drawn(cx);
+        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .debug_selector(|| "stage-mobile-preview".to_owned())
+            .child(
+                container_query(move |size, window, _| {
+                    let scale = quality.frame_scale(window.scale_factor());
+                    well.set(physical(
+                        f32::from(size.width),
+                        f32::from(size.height),
+                        scale,
+                    ));
+                    let inside = div().size_full().flex().items_center().justify_center();
+                    match &image {
+                        Some(image) => inside.child(
+                            img(ImageSource::Render(Arc::clone(image)))
+                                .size_full()
+                                .rounded(px(radius::MD - 1.0)),
+                        ),
+                        None if off => inside
+                            .text_size(px(font_size::CAPTION))
+                            .text_color(muted)
+                            .child(say(Key::StudioPreviewOff)),
+                        None => inside,
+                    }
+                })
+                .absolute()
+                .top_0()
+                .left_0(),
+            )
+            .children(self.exposed.as_ref().map(Exposed::probe))
     }
 }
 

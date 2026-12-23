@@ -5,7 +5,8 @@
 //! header. Off, the stage counts as unseen (`PreviewStage::shows`): its
 //! polling loop ends and stops the preview, whose thread ends and whose
 //! captures close, and nothing starts it again until the switch is back
-//! on. Without a shared studio there is no switch and the preview is on.
+//! on. The Mobile canvas's switch stands beside it out of studio mode, and
+//! turns off the Mobile canvas of the stage. Without a shared studio there is no switch and the preview is on.
 
 use std::sync::Arc;
 
@@ -25,8 +26,12 @@ pub(super) struct Power {
     studio: Option<Arc<StudioService>>,
     /// Whether it was on at the last change.
     on: bool,
+    /// Studio mode and the Mobile switch at the last change.
+    shown: (bool, bool),
     /// The switch's Tab stop.
     pub(super) focus: FocusHandle,
+    /// The Tab stop of the Mobile canvas's switch, out of studio mode.
+    mobile: FocusHandle,
     /// Redraws the stage when the switch changes.
     _watch: Option<Task<()>>,
 }
@@ -49,11 +54,24 @@ impl Power {
         let mut power = Self {
             studio,
             on: true,
+            shown: (false, true),
             focus: cx.focus_handle().tab_stop(true),
+            mobile: cx.focus_handle().tab_stop(true),
             _watch: watch,
         };
         power.on = power.is_on();
+        power.shown = power.studio_state();
         power
+    }
+
+    /// Whether studio mode is on, and the Mobile canvas's previews.
+    fn studio_state(&self) -> (bool, bool) {
+        self.studio.as_ref().map_or((false, true), |studio| {
+            (
+                studio.is_enabled(),
+                studio.is_preview_on(StudioCanvas::Mobile),
+            )
+        })
     }
 
     /// Whether the stage's preview is drawn.
@@ -69,8 +87,10 @@ impl PreviewStage {
     /// preview again once it is on.
     fn power_changed(&mut self, cx: &mut Context<'_, Self>) {
         let on = self.power.is_on();
-        if self.power.on != on {
+        let studio = self.power.studio_state();
+        if self.power.on != on || self.power.shown != studio {
             self.power.on = on;
+            self.power.shown = studio;
             self.request_redraw(cx);
         }
     }
@@ -92,10 +112,23 @@ impl PreviewStage {
                 palette,
             ));
         }
-        header.child(preview_switch(
+        let header = header.child(preview_switch(
             studio,
             StudioCanvas::Pc,
             &self.power.focus,
+            palette,
+            window,
+            cx,
+        ));
+        // In studio mode it stands in the header of the Mobile Program,
+        // which it turns off too.
+        if self.mobile.is_none() || studio.is_enabled() {
+            return header;
+        }
+        header.child(preview_switch(
+            studio,
+            StudioCanvas::Mobile,
+            &self.power.mobile,
             palette,
             window,
             cx,

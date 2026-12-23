@@ -72,6 +72,7 @@ fn open(width: f32, height: f32) -> Rig {
         service: Some(Arc::clone(&studio)),
         program: Arc::clone(&pc) as Arc<dyn ProgramPreview>,
         mobile_program: Some(Arc::clone(&mobile) as Arc<dyn ProgramPreview>),
+        mobile_preview: None,
         stingers: Some(Arc::new(StudioStingers::new(
             Arc::clone(&studio),
             Arc::clone(&loader) as Arc<dyn StingerLoader>,

@@ -18,6 +18,7 @@ use openrecord_application::ports::exposure::{
     Exposure, ExposureTracker, ManualExposureTracker, NativeWindow,
 };
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{
     CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview,
 };
@@ -26,6 +27,7 @@ use openrecord_application::ports::recorder::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
+use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
 use openrecord_domain::ids::{DestinationId, SceneId};
 use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
@@ -179,6 +181,9 @@ struct Opened {
     view: Entity<ProductionView>,
     stage: Arc<CountingPreview>,
     program: Arc<CountingPreview>,
+    /// The Mobile canvas of the stage.
+    prepared: Arc<CountingPreview>,
+    preferences: Arc<dyn PreferencesStore>,
     outputs: Arc<Outputs>,
     /// What the window's regions answer; Visible until a test changes it.
     tracker: Arc<ManualExposureTracker>,
@@ -196,6 +201,7 @@ fn open(
 ) -> Opened {
     let stage = Arc::new(CountingPreview::default());
     let program = Arc::new(CountingPreview::default());
+    let prepared = Arc::new(CountingPreview::default());
     let outputs = Arc::new(Outputs::default());
     let tracker = Arc::new(ManualExposureTracker::new(Exposure::Visible));
     let mut services = UiServices {
@@ -214,8 +220,10 @@ fn open(
         service: shared.clone(),
         program: Arc::clone(&program) as Arc<dyn ProgramPreview>,
         mobile_program: None,
+        mobile_preview: Some(Arc::clone(&prepared) as Arc<dyn ProgramPreview>),
         stingers: None,
     };
+    let preferences = Arc::clone(&services.preferences);
     let mut app = TestAppContext::single();
     app.set_global(services);
     app.set_global(Appearance {
@@ -234,6 +242,8 @@ fn open(
         view,
         stage,
         program,
+        prepared,
+        preferences,
         outputs,
         tracker,
         studio: shared,
@@ -445,4 +455,50 @@ fn a_studio_put_back_in_studio_mode_shows_its_program_view_at_once() {
     );
     assert_eq!(o.outputs.record_starts.load(Ordering::SeqCst), 0);
     assert_eq!(o.outputs.live_starts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_mobile_canvas_of_the_stage_draws_while_it_is_in_use_and_switched_on() {
+    let mut o = open(1886.0, 1020.0, |scenes| {
+        Some(Arc::new(StudioService::new(Arc::clone(scenes))))
+    });
+    let studio = o.studio.clone().expect("a shared studio");
+    // Out of studio mode, the standard canvases have a Mobile one.
+    assert_eq!(o.prepared.counts(), [1, 0]);
+    let well = o.cx.debug_bounds("stage-canvas-mobile").expect("the well");
+    let inside =
+        o.cx.debug_bounds("stage-mobile-preview")
+            .expect("the picture's room");
+    assert!(well.contains(&inside.center()), "{inside:?} in {well:?}");
+    let stage = o.stage.counts();
+
+    // Its switch, in the stage's header, turns it off and on again.
+    assert!(o.cx.debug_bounds("preview-switch-mobile").is_some());
+    studio.set_preview_on(StudioCanvas::Mobile, false);
+    frames(&mut o.cx, 6);
+    assert_eq!(o.prepared.counts(), [1, 1]);
+    studio.set_preview_on(StudioCanvas::Mobile, true);
+    frames(&mut o.cx, 6);
+    assert_eq!(o.prepared.counts(), [2, 1]);
+
+    // PC only, in Settings: it stops, and comes back with the canvas.
+    let mut pc_only = CanvasSet::standard();
+    pc_only.apply_setup(CanvasSetup::PcOnly).unwrap();
+    o.preferences.save_canvas_set(Some(&pc_only)).unwrap();
+    frames(&mut o.cx, 12);
+    assert_eq!(o.prepared.counts(), [2, 2]);
+    assert!(!o.prepared.running());
+    o.preferences.save_canvas_set(None).unwrap();
+    frames(&mut o.cx, 12);
+    assert_eq!(o.prepared.counts(), [3, 2]);
+
+    // Studio mode keeps it, for the scene being prepared.
+    press(&mut o.cx, STUDIO_MODE.keys);
+    assert_eq!(o.prepared.counts(), [3, 2]);
+    assert_eq!(o.stage.counts(), stage, "the PC canvas is not opened again");
+
+    // Covered, it stops with the stage.
+    o.tracker.set(Exposure::Covered);
+    frames(&mut o.cx, 60);
+    assert!(!o.prepared.running());
 }

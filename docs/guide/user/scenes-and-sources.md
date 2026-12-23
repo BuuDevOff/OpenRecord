@@ -232,15 +232,17 @@ is drawn as a cut and the settings say why; the folder stays chosen.
 
 ### Turning a preview off
 
-The switch in the header of the preview turns off the PC canvas's
-previews, and the one in the header of the Mobile Program turns off the
-Mobile canvas's. A preview turned off draws nothing and captures nothing.
-Recordings, streams and the virtual camera go on.
+The preview stage draws both canvases: the scene you prepare, laid out
+for each. The first switch in its header turns off the PC canvas's
+previews, and the second the Mobile canvas's; in studio mode the second
+one stands in the header of the Mobile Program. A preview turned off draws
+nothing and captures nothing. Recordings, streams and the virtual camera
+go on. The Mobile canvas draws nothing either while **Settings > Video**
+has no Mobile canvas on.
 
 Limits in this build:
 
-- The scene prepared for the Mobile canvas is not drawn, only its
-  Program.
+- Sources are arranged by hand on the PC canvas only.
 
 Not checked by hand: the Program path of Record and Go Live has not been
 run on NVENC hardware for this guide.

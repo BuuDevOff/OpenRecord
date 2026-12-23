@@ -72,9 +72,8 @@ sound, record and go live. It holds:
 - the **scenes rail** on the left: the scene list, the scene collection
   button under it, and the source tree of the scene you picked;
 - the **preview stage** in the middle: the PC canvas (labelled
-  "PC · 16:9") and the Mobile canvas ("Mobile · 9:16") side by side. Only
-  the PC canvas draws a scene; the Mobile canvas stays empty in this
-  build;
+  "PC · 16:9") and the Mobile canvas ("Mobile · 9:16") side by side,
+  each with the scene laid out for it;
 - the **studio row** above the stage, with the **Studio mode** switch
   and the transition used (see [studio mode](user/scenes-and-sources.md#studio-mode));
 - the **Audio mixer**, docked under the stage or on the right (**Dock
@@ -130,8 +129,7 @@ These are not in the app, or are in the code but not reached by the app.
 Each topic page gives the details.
 
 - Linux and macOS capture, audio devices, recording and streaming.
-- The Mobile canvas in the preview stage (its Program is drawn in studio
-  mode; with an H.264 encoder it is recorded and streamed).
+- Arranging sources by hand on the Mobile canvas.
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.

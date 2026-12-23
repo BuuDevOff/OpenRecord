@@ -181,6 +181,12 @@ pub struct StudioServices {
     /// is, for its own Program view (ADR-0291); `None` shows the PC one
     /// alone.
     pub mobile_program: Option<Arc<dyn ProgramPreview>>,
+    /// The scene prepared for the Mobile canvas, drawn in the Mobile
+    /// canvas of the stage (ADR-0291): its Preview in studio mode, the
+    /// active scene out of it. The stage starts it only while it is on
+    /// screen and a Mobile canvas is on in Settings; `None` leaves that
+    /// canvas empty.
+    pub mobile_preview: Option<Arc<dyn ProgramPreview>>,
     /// The canvases' stingers, read from their folders, which the
     /// Program view plays over a Program change. Setting one blocks on
     /// the disk, so the views call it on the background executor.
@@ -198,6 +204,7 @@ impl StudioServices {
                 "The Program view is not available in this build.",
             )),
             mobile_program: None,
+            mobile_preview: None,
             stingers: None,
         }
     }
@@ -227,6 +234,7 @@ impl UiServices {
                 service: Some(studio),
                 program,
                 mobile_program: None,
+                mobile_preview: None,
                 stingers: Some(stingers),
             },
             ..self

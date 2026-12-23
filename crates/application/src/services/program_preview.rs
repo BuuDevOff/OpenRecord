@@ -51,7 +51,7 @@ use tracing::warn;
 
 use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
-use self::only::OnlyScene;
+use self::only::Only;
 use self::program::{Mix, ProgramSource, Shot};
 use self::timings::PreviewTimings;
 use crate::ports::alert::AlertWidgetRenderer;
@@ -185,8 +185,9 @@ struct Inner {
     reconnects: Option<Arc<SourceReconnects>>,
     /// The Program shown instead of the active scene, if any.
     program: Option<ProgramSource>,
-    /// The one scene shown instead of the active one, if any (ADR-0334).
-    only: Option<OnlyScene>,
+    /// The scene shown instead of the active one, if any (ADR-0334): one
+    /// scene, or the one prepared for a canvas of the studio.
+    only: Option<Only>,
     /// The clock of the engine that plays the videos' sound (ADR-0333);
     /// without it they are silent.
     sound_clock: Option<Arc<dyn MediaClock>>,
@@ -737,7 +738,7 @@ impl Inner {
         }
         let (scene, collection) = CollectionOnAir::live(&self.scenes);
         let shot = match &self.only {
-            Some(only) => only.shot(&collection),
+            Some(only) => only.shot(scene, &collection),
             None => Shot {
                 scene,
                 ..Shot::default()

@@ -11,8 +11,9 @@
 //! other windows cover all of the PC canvas (ADR-0034, through
 //! [`Exposed`]), and starts it again when the canvas can be seen (see
 //! [`gate`]). Only the preview stops: recordings, streams and the program
-//! output do not depend on it. The Mobile canvas stays empty until vertical scenes
-//! exist. Sizes come from the stage's laid-out size through
+//! output do not depend on it. The Mobile canvas draws the scene prepared for
+//! it through a view of its own ([`ProgramView::prepared`]), while a Mobile
+//! canvas is on in Settings; arranging it by hand is for later. Sizes come from the stage's laid-out size through
 //! `gpui::container_query`
 //! (<https://docs.rs/gpui/0.3.0/gpui/fn.container_query.html>).
 //!
@@ -57,9 +58,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, BoxShadow,
-    Context, CursorStyle, Div, Entity, FocusHandle, FutureExt as _, ImageSource, KeyUpEvent,
-    Modifiers, Pixels, Point, RenderImage, SharedString, Size, Subscription, Task, Window,
+    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, AnyElement, App,
+    BoxShadow, Context, CursorStyle, Div, Entity, FocusHandle, FutureExt as _, ImageSource,
+    KeyUpEvent, Modifiers, Pixels, Point, RenderImage, SharedString, Size, Subscription, Task,
+    Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::program_preview::PreviewConfig;
@@ -78,6 +80,7 @@ use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
 use super::scenes::{ItemShortcut, ScenesRail};
+use super::studio::program_view::ProgramView;
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
 use crate::locale::{say, say_with, service_words, Key};
@@ -124,6 +127,9 @@ pub struct PreviewStage {
     poller: Option<Task<()>>,
     /// The preview being stopped, which the next start waits for.
     stopping: Option<Task<()>>,
+    /// The Mobile canvas: the scene prepared for it (ADR-0291), when the
+    /// app draws one.
+    mobile: Option<Entity<ProgramView>>,
     /// Inside of the PC canvas in physical pixels, written at layout.
     well: Rc<Cell<Option<(u32, u32)>>>,
     /// Size the preview was last started with.
@@ -265,6 +271,7 @@ impl PreviewStage {
             power: Power::new(cx),
             poller: None,
             stopping: None,
+            mobile: mobile_canvas(cx),
             well: Rc::new(Cell::new(None)),
             started: None,
             shown: None,
@@ -885,6 +892,7 @@ impl Render for PreviewStage {
         let colors = palette;
         // The user's choice, or the adaptive policy's cap when coarser
         // (ADR-0220).
+        let mobile = self.mobile.clone();
         let quality = PreviewQuality::drawn(cx);
         let mut header = panel_header(say(Key::PanelPreview), &palette);
         if let Some(note) = note {
@@ -925,7 +933,16 @@ impl Render for PreviewStage {
                 div().flex_1().min_h(px(0.0)).relative().child(
                     container_query(move |size, window, _| {
                         let scale = quality.frame_scale(window.scale_factor());
-                        canvases(size, scale, &well, &exposed, image, &colors, overlay)
+                        let mobile = mobile.clone();
+                        canvases(
+                            size,
+                            scale,
+                            &well,
+                            &exposed,
+                            (image, mobile),
+                            &colors,
+                            overlay,
+                        )
                     })
                     .absolute()
                     .top_0()
@@ -1057,7 +1074,7 @@ fn canvases(
     scale: f32,
     well: &Cell<Option<(u32, u32)>>,
     exposed: &Entity<Exposed>,
-    image: Option<Arc<RenderImage>>,
+    (image, mobile): (Option<Arc<RenderImage>>, Option<Entity<ProgramView>>),
     palette: &Palette,
     overlay: Overlay,
 ) -> Div {
@@ -1081,7 +1098,7 @@ fn canvases(
                 say(Key::PanelPcCanvas),
                 PC_ASPECT,
                 height,
-                image,
+                image.map(picture),
                 palette,
                 Some(overlay),
             )
@@ -1092,7 +1109,7 @@ fn canvases(
             say(Key::PanelMobileCanvas),
             MOBILE_ASPECT,
             height,
-            None,
+            mobile.map(IntoElement::into_any_element),
             palette,
             None,
         ))
@@ -1108,15 +1125,36 @@ fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
     (width >= 2.0 && height >= 2.0).then_some((width as u32, height as u32))
 }
 
+/// `image` over a whole well.
+fn picture(image: Arc<RenderImage>) -> AnyElement {
+    img(ImageSource::Render(image))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(px(radius::MD - 1.0))
+        .into_any_element()
+}
+
+/// The view of the Mobile canvas, when the app draws the scene prepared
+/// for it over the studio the rail's scenes are in.
+fn mobile_canvas(cx: &mut Context<'_, PreviewStage>) -> Option<Entity<ProgramView>> {
+    let services = cx.global::<UiServices>();
+    let studio = Arc::clone(services.studio.shared(&services.scenes.service)?);
+    let preview = Arc::clone(services.studio.mobile_preview.as_ref()?);
+    let canvases = Arc::clone(&services.preferences);
+    Some(cx.new(|cx| ProgramView::prepared(preview, studio, canvases, cx)))
+}
+
 /// A canvas well `height` pixels tall, labelled in its corner, showing
-/// `image` when there is one, with `overlay` on top. The well deepens
+/// `inside` when there is something, with `overlay` on top. The well deepens
 /// towards ink along the diagonal; it is opaque unless the user turned
 /// opaque canvases off.
 fn canvas(
     label: &'static str,
     aspect: f32,
     height: f32,
-    image: Option<Arc<RenderImage>>,
+    inside: Option<AnyElement>,
     palette: &Palette,
     overlay: Option<Overlay>,
 ) -> Div {
@@ -1146,18 +1184,7 @@ fn canvas(
         }
         .to_owned()
     });
-    let well = match image {
-        Some(image) => well.child(
-            img(ImageSource::Render(image))
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .rounded(px(radius::MD - 1.0)),
-        ),
-        None => well,
-    };
-    let well = well.child(
+    let well = well.children(inside).child(
         div()
             .absolute()
             .top(px(spacing::S))

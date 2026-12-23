@@ -184,8 +184,7 @@ Code with tests that the app does not use yet:
 - Linux and macOS capture, audio devices, recording and streaming.
 - SRT and WHIP against a real platform: they were only tried against
   servers on the same computer.
-- The Mobile 9:16 canvas in the preview, a choice of transition in studio
-  mode, adding a microphone or another audio input from the app, sending
+- Arranging sources by hand on the Mobile 9:16 canvas, adding a microphone or another audio input from the app, sending
   chat messages.
 - Installers published as releases.
 

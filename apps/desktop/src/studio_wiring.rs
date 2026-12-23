@@ -40,6 +40,27 @@ use tracing::{info, warn};
 
 use crate::preview_media::PreviewMedia;
 
+/// `services` with the scene prepared for the Mobile canvas drawn through
+/// `ports` for the Mobile canvas of the stage (ADR-0291): its Preview in
+/// studio mode, the active scene out of it. As [`with_mobile_program`]: a
+/// thread only while the stage shows it, captures shared with the other
+/// views. As `services` were without a shared studio.
+pub(crate) fn with_mobile_preview(
+    mut services: UiServices,
+    ports: PreviewPorts,
+    media: &PreviewMedia,
+) -> UiServices {
+    let scenes = Arc::clone(&services.scenes.service);
+    if let Some(studio) = services.studio.shared(&scenes).cloned() {
+        services.studio.mobile_preview = Some(Arc::new(
+            crate::program_preview(scenes, ports, media)
+                .with_canvas(Size::new(1080, 1920))
+                .with_prepared(studio, StudioCanvas::Mobile),
+        ));
+    }
+    services
+}
+
 /// `services` with the Mobile canvas's Program of the shared studio drawn
 /// through `ports` for a view of its own beside the PC one (ADR-0291), its
 /// fades and wipes mixed on the CPU (ADR-0195), timed on `clock`, and the

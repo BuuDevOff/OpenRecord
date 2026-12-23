@@ -93,7 +93,15 @@ Constraints:
    such views. The PC switch, in the stage's header, turns off the stage's
    preview and the PC Program's; the Mobile one is in the header of the
    Mobile Program. Outputs never look at them.
-7. **Language.** The panel, the Mobile Program view and the switches read
+7. **The Mobile canvas of the stage draws.** It shows the scene prepared
+   for the Mobile canvas, laid out on 1080 × 1920: its Preview in studio
+   mode, the active scene out of it. A third preview of the app draws it
+   (`ProgramPreviewService::with_prepared`), over the shared captures, only
+   while the stage is on screen, its switch is on and a Mobile canvas is on
+   in Settings > Video. Out of studio mode the switch stands in the
+   stage's header, beside the PC one; in studio mode it stays in the
+   header of the Mobile Program.
+8. **Language.** The panel, the Mobile Program view and the switches read
    the catalog, in English and French (`english_studio.rs`,
    `french_studio.rs`), beside the row's own words (ADR-0294); why a folder
    was refused is said through the service area of the catalog.
@@ -114,8 +122,9 @@ Constraints:
 
 - What is chosen is what the Program views, Record and Go Live draw, and
   it survives a restart on any collection.
-- In studio mode the window draws three previews. The third costs a
-  render thread and a renderer; its switch removes both.
+- In studio mode the window draws four previews, and two out of it while
+  a Mobile canvas is on. Each costs a render thread and a renderer while
+  something changes; the Mobile switch removes the Mobile ones.
 - A build before this one does not read a version 2 file: it starts with
   studio mode off and leaves the file until it saves its own.
 - A stinger keeps its decoded images in memory (at most 1 GiB, the
@@ -124,9 +133,9 @@ Constraints:
 
 ## Not done here
 
-- The Mobile canvas of the stage stays empty: the scene prepared for the
-  Mobile canvas is not drawn, only its Program.
-- The Mobile Program view is laid out on 1080 × 1920 whatever size
+- Items are not arranged by hand on the Mobile canvas of the stage: it
+  only shows the scene.
+- The Mobile Program view and the Mobile canvas of the stage are laid out on 1080 × 1920 whatever size
   Settings > Video gives the Mobile canvas, as the PC views are on
   1920 × 1080.
 

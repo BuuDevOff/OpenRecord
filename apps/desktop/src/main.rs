@@ -1212,6 +1212,8 @@ fn previews_on(mut services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServi
     // A renderer of its own: nothing is made on the GPU before it draws.
     let mobile = ports(preview::renderer(Arc::clone(&clock)));
     let services = studio_wiring::with_mobile_program(services, mobile, Arc::clone(&clock), &media);
+    let prepared = ports(preview::renderer(Arc::clone(&clock)));
+    let services = studio_wiring::with_mobile_preview(services, prepared, &media);
     // The projector menus open windows on the user's click (ADR-0334).
     projectors::with_projectors(services, clock, Box::new(ports), media)
 }
