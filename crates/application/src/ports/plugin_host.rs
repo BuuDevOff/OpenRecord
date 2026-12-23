@@ -177,11 +177,12 @@ pub trait PluginHostPort: Send + Sync {
     /// Whom the user trusts. Reads nothing from the disk.
     fn trust(&self) -> PluginTrust;
 
-    /// Verify `package`, a package's folder or its manifest file, with
-    /// every check of [`PluginHostPort::review`], and write nothing.
+    /// Verify `package`, a package in one file, a package's folder or the
+    /// folder's manifest file, with every check of
+    /// [`PluginHostPort::review`], and write nothing.
     fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError>;
 
-    /// Verify `package`, a package's folder or its manifest file, and
+    /// Verify `package`, as [`PluginHostPort::inspect`] takes it, and
     /// stage a copy of it; installs nothing.
     fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError>;
 

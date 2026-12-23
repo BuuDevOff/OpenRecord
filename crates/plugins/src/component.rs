@@ -72,10 +72,15 @@ const STACK_BYTES: usize = 4 * 1024 * 1024;
 /// has the shape of the world `openrecord:plugin/plugin`. Runs none of
 /// its code. Takes as long as compiling it.
 pub fn check(file: &Path, manifest: &PluginManifest) -> Result<(), ComponentError> {
+    check_bytes(&read_component(file)?, manifest)
+}
+
+/// [`check`] on a component's `bytes`, of at most
+/// [`MAX_COMPONENT_BYTES`].
+pub(crate) fn check_bytes(bytes: &[u8], manifest: &PluginManifest) -> Result<(), ComponentError> {
     let gate = CapabilityGate::new(manifest, &manifest.capabilities)?;
-    let bytes = read_component(file)?;
     let engine = engine().map_err(|_| ComponentError::NotAComponent)?;
-    compile(&engine, &bytes, &gate).map(drop)
+    compile(&engine, bytes, &gate).map(drop)
 }
 
 /// [`check`] on the entry of a package just checked, whose files are in

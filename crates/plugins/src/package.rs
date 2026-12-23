@@ -9,9 +9,8 @@
 //!   bin/notes.exe            every file the manifest lists, nothing else
 //! ```
 //!
-//! A single-file archive (`.orplugin`) needs a zip or tar reader, which
-//! the workspace does not have; it waits for the owner's approval of that
-//! dependency (ADR-0233).
+//! The same package also travels as one file, `.orplugin` ([`archive`],
+//! ADR-0346), held to the same checks. [`read`] takes either.
 //!
 //! [`check`] reads a package in this order and stops at the first
 //! failure:
@@ -41,6 +40,8 @@
 //!
 //! Errors carry no path and no text from the package.
 
+pub mod archive;
+
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
@@ -51,9 +52,10 @@ use openrecord_domain::plugin::{PluginKind, PluginVersion};
 use thiserror::Error;
 
 use crate::compatibility::{entry_to_run, CompatibilityError};
+use crate::component;
 use crate::durable::write_synced;
 use crate::manifest::{
-    decode, ManifestFile, ManifestFileError, PackagePath, Target, MANIFEST_FILE_NAME,
+    decode, ManifestFile, ManifestFileError, PackageFile, PackagePath, Target, MANIFEST_FILE_NAME,
     MAX_MANIFEST_BYTES,
 };
 use crate::registry::{RegistryIndex, Vouch};
@@ -103,8 +105,12 @@ pub enum PackageError {
     /// A listed file is missing, or its size or SHA-256 differs.
     #[error("a file of the package is missing or was changed")]
     Changed,
-    /// The staging folder could not be written.
-    #[error("the package could not be unpacked")]
+    /// A listed file's path is too long for a package in one file.
+    #[error("a path is too long for a package in one file: a name holds 100 bytes, and the folder before it 155")]
+    LongPath,
+    /// The staging folder, or the package in one file, could not be
+    /// written.
+    #[error("the package could not be written")]
     Staging,
 }
 
@@ -114,7 +120,7 @@ impl PackageError {
     pub const fn host_error(self) -> PluginHostError {
         match self {
             Self::Manifest(error) => error.host_error(),
-            Self::Unreadable | Self::TooLarge => PluginHostError::Invalid,
+            Self::Unreadable | Self::TooLarge | Self::LongPath => PluginHostError::Invalid,
             Self::Unsigned => PluginHostError::Unsigned,
             Self::Untrusted => PluginHostError::Untrusted,
             Self::Revoked => PluginHostError::Revoked,
@@ -173,6 +179,41 @@ pub fn folder_of(picked: &Path) -> Result<&Path, PackageError> {
     }
 }
 
+/// Check the package the user picked, one file or a folder (see
+/// [`folder_of`]), copying it into `stage_into` when it is given, as
+/// [`check`] does. A component is compiled too, and none of its code run.
+/// Without `stage_into` nothing is written; on failure nothing is left.
+pub fn read(
+    picked: &Path,
+    checks: &Checks<'_>,
+    stage_into: Option<&Path>,
+) -> Result<CheckedPackage, PluginHostError> {
+    if archive::is_one_file(picked) {
+        return archive::check(picked, checks, stage_into);
+    }
+    let folder = folder_of(picked).map_err(PackageError::host_error)?;
+    let checked = check(folder, checks, stage_into).map_err(PackageError::host_error)?;
+    compiled(checked, stage_into.unwrap_or(folder), stage_into)
+}
+
+/// `checked`, whose files are in `folder`, once its component compiles; if
+/// it does not, the folder it was `staged` into is removed.
+fn compiled(
+    checked: CheckedPackage,
+    folder: &Path,
+    staged: Option<&Path>,
+) -> Result<CheckedPackage, PluginHostError> {
+    match component::check_package(folder, &checked) {
+        Ok(()) => Ok(checked),
+        Err(error) => {
+            if let Some(staged) = staged {
+                let _ = fs::remove_dir_all(staged);
+            }
+            Err(error)
+        }
+    }
+}
+
 /// Check the package in `folder` and, when `stage_into` is given, copy
 /// it into that folder, which must not exist yet. On failure, a staging
 /// folder this call created is removed.
@@ -188,8 +229,35 @@ pub fn check(
             PackageError::TooLarge => PackageError::Untrusted,
             other => other,
         })?;
+    let checked = check_head(&manifest_bytes, signature_bytes.as_deref(), checks)?;
+    check_listing(folder, &checked.file)?;
+    match stage_into {
+        None => {
+            for listed in checked.file.files() {
+                hash_file(&folder.join(listed.path.as_str()), listed, None)?;
+            }
+        }
+        Some(staging) => stage(staging, |staging| {
+            stage_head(staging, &manifest_bytes, signature_bytes.as_deref())?;
+            for listed in checked.file.files() {
+                let target = staged_file(staging, listed)?;
+                hash_file(&folder.join(listed.path.as_str()), listed, Some(&target))?;
+            }
+            make_runnable(staging, &checked)
+        })?,
+    }
+    Ok(checked)
+}
+
+/// Steps 1 to 3: the signature over the manifest's bytes, then the
+/// manifest, who vouches for it and whether it runs here. Nothing else of
+/// the package is read.
+fn check_head(
+    manifest_bytes: &[u8],
+    signature_bytes: Option<&[u8]>,
+    checks: &Checks<'_>,
+) -> Result<CheckedPackage, PackageError> {
     let signature = signature_bytes
-        .as_deref()
         .map(|bytes| Signature::decode(bytes).map_err(|_| PackageError::Untrusted))
         .transpose()?;
     if let Some(signature) = &signature {
@@ -205,16 +273,15 @@ pub fn check(
             return Err(PackageError::Untrusted);
         }
         signature
-            .verify(Signed::Manifest, &manifest_bytes)
+            .verify(Signed::Manifest, manifest_bytes)
             .map_err(|_| PackageError::Untrusted)?;
     }
-    let file = decode(&manifest_bytes).map_err(PackageError::Manifest)?;
-    let manifest_sha256 = sha256(&manifest_bytes);
+    let file = decode(manifest_bytes).map_err(PackageError::Manifest)?;
+    let manifest_sha256 = sha256(manifest_bytes);
     let state = vouch(&file, manifest_sha256, signature.as_ref(), checks)?;
     let entry = entry_to_run(&file, checks.host_api, checks.target)
         .map_err(PackageError::Incompatible)?
         .clone();
-    check_listing(folder, &file)?;
     let signer = match (state, &signature) {
         (SignatureState::TrustedKey, Some(signature)) => checks
             .trust
@@ -222,37 +289,13 @@ pub fn check(
             .map(|publisher| publisher.name.clone()),
         _ => None,
     };
-    let checked = CheckedPackage {
+    Ok(CheckedPackage {
         file,
         manifest_sha256,
         signature: state,
         signer,
         entry,
-    };
-    match stage_into {
-        None => {
-            for listed in checked.file.files() {
-                hash_file(&folder.join(listed.path.as_str()), listed, None)?;
-            }
-        }
-        Some(staging) => {
-            fs::create_dir_all(staging.parent().ok_or(PackageError::Staging)?)
-                .map_err(|_| PackageError::Staging)?;
-            fs::create_dir(staging).map_err(|_| PackageError::Staging)?;
-            let staged = stage(
-                folder,
-                staging,
-                &checked,
-                &manifest_bytes,
-                signature_bytes.as_deref(),
-            );
-            if let Err(error) = staged {
-                let _ = fs::remove_dir_all(staging);
-                return Err(error);
-            }
-        }
-    }
-    Ok(checked)
+    })
 }
 
 /// Step 3's trust decision, once the manifest says which plugin it is.
@@ -301,11 +344,18 @@ fn check_listing(folder: &Path, file: &ManifestFile) -> Result<(), PackageError>
     }
     files.insert(MANIFEST_FILE_NAME.to_owned());
     files.insert(SIGNATURE_FILE_NAME.to_owned());
+    check_total(file)?;
+    walk(folder, "", &files, &folders)
+}
+
+/// Whether the files `file` lists add up to no more than a package may
+/// hold.
+fn check_total(file: &ManifestFile) -> Result<(), PackageError> {
     let total: u64 = file.files().iter().map(|listed| listed.size).sum();
     if total > MAX_PACKAGE_BYTES {
         return Err(PackageError::TooLarge);
     }
-    walk(folder, "", &files, &folders)
+    Ok(())
 }
 
 fn walk(
@@ -336,14 +386,25 @@ fn walk(
     Ok(())
 }
 
-/// Copy the manifest, the signature and every listed file into
-/// `staging`, hashing each while it is copied. Each is synced: the state
-/// that names the installed folder is, so a power cut must not leave it
-/// naming a folder whose manifest is empty.
+/// Make the folder `staging`, which must not exist yet, and `fill` it; it
+/// is removed again when that fails.
 fn stage(
-    folder: &Path,
     staging: &Path,
-    checked: &CheckedPackage,
+    fill: impl FnOnce(&Path) -> Result<(), PackageError>,
+) -> Result<(), PackageError> {
+    fs::create_dir_all(staging.parent().ok_or(PackageError::Staging)?)
+        .map_err(|_| PackageError::Staging)?;
+    fs::create_dir(staging).map_err(|_| PackageError::Staging)?;
+    fill(staging).inspect_err(|_| {
+        let _ = fs::remove_dir_all(staging);
+    })
+}
+
+/// Write the manifest and the signature into `staging`. They are synced,
+/// as every file is: the state that names the installed folder is, so a
+/// power cut must not leave it naming a folder whose manifest is empty.
+fn stage_head(
+    staging: &Path,
     manifest_bytes: &[u8],
     signature_bytes: Option<&[u8]>,
 ) -> Result<(), PackageError> {
@@ -353,35 +414,54 @@ fn stage(
         write_synced(&staging.join(SIGNATURE_FILE_NAME), bytes)
             .map_err(|_| PackageError::Staging)?;
     }
-    for listed in checked.file.files() {
-        let target = staging.join(listed.path.as_str());
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|_| PackageError::Staging)?;
-        }
-        hash_file(&folder.join(listed.path.as_str()), listed, Some(&target))?;
-    }
-    #[cfg(unix)]
-    mark_executable(&staging.join(checked.entry.as_str()))?;
     Ok(())
+}
+
+/// Where `listed` goes in `staging`, its folder made.
+fn staged_file(staging: &Path, listed: &PackageFile) -> Result<PathBuf, PackageError> {
+    let target = staging.join(listed.path.as_str());
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|_| PackageError::Staging)?;
+    }
+    Ok(target)
 }
 
 /// Read `path` and check its size and SHA-256 against `listed`, copying
 /// it to `copy_to` on the way.
 fn hash_file(
     path: &Path,
-    listed: &crate::manifest::PackageFile,
+    listed: &PackageFile,
     copy_to: Option<&Path>,
 ) -> Result<(), PackageError> {
     let mut source = File::open(path).map_err(|_| PackageError::Changed)?;
-    let mut target = copy_to
-        .map(|path| {
-            File::options()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .map_err(|_| PackageError::Staging)
-        })
-        .transpose()?;
+    copy_hashed(&mut source, listed, copy_to)
+}
+
+/// [`hash_to`], into the new file `copy_to` when it is given, synced.
+fn copy_hashed(
+    source: &mut dyn Read,
+    listed: &PackageFile,
+    copy_to: Option<&Path>,
+) -> Result<(), PackageError> {
+    let Some(path) = copy_to else {
+        return hash_to(source, listed, &mut std::io::sink());
+    };
+    let mut target = File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| PackageError::Staging)?;
+    hash_to(source, listed, &mut target)?;
+    target.sync_all().map_err(|_| PackageError::Staging)
+}
+
+/// Read `source` to its end into `target`, never more than the size
+/// `listed` gives, and check that size and its SHA-256.
+fn hash_to(
+    source: &mut dyn Read,
+    listed: &PackageFile,
+    target: &mut dyn Write,
+) -> Result<(), PackageError> {
     let mut hasher = Sha256::new();
     let mut size = 0_u64;
     let mut buffer = vec![0_u8; CHUNK];
@@ -397,17 +477,12 @@ fn hash_file(
             return Err(PackageError::Changed);
         }
         hasher.update(&buffer[..read]);
-        if let Some(target) = &mut target {
-            target
-                .write_all(&buffer[..read])
-                .map_err(|_| PackageError::Staging)?;
-        }
+        target
+            .write_all(&buffer[..read])
+            .map_err(|_| PackageError::Staging)?;
     }
     if size != listed.size || hasher.finish() != listed.sha256 {
         return Err(PackageError::Changed);
-    }
-    if let Some(target) = target {
-        target.sync_all().map_err(|_| PackageError::Staging)?;
     }
     Ok(())
 }
@@ -431,11 +506,20 @@ fn read_capped(path: &Path, cap: usize) -> Result<Option<Vec<u8>>, PackageError>
     Ok(Some(bytes))
 }
 
-/// Let the entry run: a copy is not executable on Unix.
+/// Let the entry of the package staged in `staging` run: a copy is not
+/// executable on Unix.
 #[cfg(unix)]
-fn mark_executable(path: &Path) -> Result<(), PackageError> {
+fn make_runnable(staging: &Path, checked: &CheckedPackage) -> Result<(), PackageError> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|_| PackageError::Staging)
+    let entry = staging.join(checked.entry.as_str());
+    fs::set_permissions(entry, fs::Permissions::from_mode(0o755)).map_err(|_| PackageError::Staging)
+}
+
+/// Let the entry run: nothing to do on this system.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)] // as on Unix
+const fn make_runnable(_: &Path, _: &CheckedPackage) -> Result<(), PackageError> {
+    Ok(())
 }
 
 /// Write a package folder at `into` from a manifest's bytes, the files

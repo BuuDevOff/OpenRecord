@@ -4,12 +4,14 @@
 //! ```text
 //! openrecord-plugin-pack new-key <seed file>
 //! openrecord-plugin-pack pack <plugin.json> <seed file> <package folder> <program>...
+//! openrecord-plugin-pack one-file <package folder> <file.orplugin>
 //! ```
 //!
 //! `new-key` writes a new secret seed and prints its public key, the one
 //! users put in `plugin-trust.json`. In `pack`, a program is a path, for
 //! this system, or `<system>=<path>`, such as `linux-x86_64=out/notes`. A
 //! component plugin has one, its `.wasm` file, for every system.
+//! `one-file` writes a package made by `pack` as the one file users pick.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -17,12 +19,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use openrecord_plugins::manifest::Target;
-use openrecord_plugins::pack::{new_seed, pack};
+use openrecord_plugins::pack::{new_seed, one_file, pack};
 use openrecord_plugins::signature::SigningKey;
 
 const USAGE: &str = "usage:
   openrecord-plugin-pack new-key <seed file>
   openrecord-plugin-pack pack <plugin.json> <seed file> <package folder> <program>...
+  openrecord-plugin-pack one-file <package folder> <file.orplugin>
 A program is a path, for this system, or <system>=<path>.
 A plugin whose kind is `component` has one, its component, for every system.";
 
@@ -34,6 +37,9 @@ fn main() -> ExitCode {
         ["pack", description, seed, into, programs @ ..] if !programs.is_empty() => {
             package(description, seed, into, programs)
         }
+        ["one-file", folder, into] => one_file(Path::new(folder), Path::new(into))
+            .map(|()| (*into).to_owned())
+            .map_err(|error| error.to_string()),
         _ => Err(USAGE.to_owned()),
     };
     match done {

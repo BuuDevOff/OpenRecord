@@ -13,12 +13,12 @@
 //! <data>/plugin-registry/index.sig     and its signature
 //! ```
 //!
-//! - **Inspect** checks a package folder where it is, every file
-//!   included, and writes nothing: what the user is shown first
+//! - **Inspect** checks a package, a folder or one file, where it is,
+//!   every file included, and writes nothing: what the user is shown first
 //!   (ADR-0290).
-//! - **Review** checks a package folder ([`crate::package::check`]) and
-//!   copies it into staging, hashing each file as it is copied. Nothing
-//!   is installed.
+//! - **Review** checks a package ([`crate::package::read`]) and copies it
+//!   into staging, hashing each file as it is copied. Nothing is
+//!   installed.
 //! - **Install** moves the staged copy to its version folder, then
 //!   switches `plugins.json` (a temporary file renamed over it). A new
 //!   plugin is installed disabled. An update keeps the version it
@@ -67,12 +67,11 @@ use thiserror::Error;
 
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
 use crate::compatibility::HOST_API_VERSION;
-use crate::component;
 use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::media::PluginMedia;
-use crate::package::{check, folder_of, CheckedPackage, Checks, PackageError};
+use crate::package::{self, check, CheckedPackage, Checks, PackageError};
 use crate::process::{Launch, UnconfinedLauncher};
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
@@ -662,10 +661,7 @@ impl PluginHostPort for PackageHost {
 
     fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
         let index = self.index_for_new();
-        let folder = folder_of(package).map_err(PackageError::host_error)?;
-        let checked = check(folder, &self.checks_with(index.as_ref()), None)
-            .map_err(PackageError::host_error)?;
-        component::check_package(folder, &checked)?;
+        let checked = package::read(package, &self.checks_with(index.as_ref()), None)?;
         Ok(PackageInspection {
             signature: checked.signature,
             digest: checked.manifest_sha256,
@@ -691,13 +687,8 @@ impl PluginHostPort for PackageHost {
             .data_dir
             .join("plugin-staging")
             .join(n.to_string());
-        let checked = folder_of(package)
-            .and_then(|package| check(package, &self.checks_with(index.as_ref()), Some(&folder)))
-            .map_err(PackageError::host_error)?;
-        if let Err(error) = component::check_package(&folder, &checked) {
-            let _ = fs::remove_dir_all(&folder);
-            return Err(error);
-        }
+        let checks = self.checks_with(index.as_ref());
+        let checked = package::read(package, &checks, Some(&folder))?;
         let review = PackageReview {
             manifest: checked.file.manifest().clone(),
             signature: checked.signature,

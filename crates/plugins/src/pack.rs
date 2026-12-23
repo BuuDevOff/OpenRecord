@@ -23,7 +23,7 @@ use crate::component::{self, ComponentError};
 use crate::manifest::{
     decode, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
 };
-use crate::package::write_package;
+use crate::package::{archive, write_package, PackageError};
 use crate::signature::{hex, SigningKey};
 
 /// Why a plugin was not packaged. Nothing was written, unless it is
@@ -63,6 +63,9 @@ pub enum PackError {
     /// The package could not be written.
     #[error("the package could not be written: {0}")]
     Write(io::Error),
+    /// The folder is not a signed package Open Record reads.
+    #[error(transparent)]
+    Package(#[from] PackageError),
 }
 
 /// The secret a publisher signs with, 32 random bytes. Written once, kept
@@ -156,6 +159,15 @@ pub fn pack(
         .map(|(path, content)| (path.as_str(), content.as_slice()))
         .collect();
     write_package(into, &manifest, &files, Some(key)).map_err(PackError::Write)
+}
+
+/// Write the signed package in `folder`, made by [`pack`], as the new file
+/// `into`: `<id>-<version>.orplugin` (ADR-0346).
+pub fn one_file(folder: &Path, into: &Path) -> Result<(), PackError> {
+    if into.exists() {
+        return Err(PackError::Exists(into.to_path_buf()));
+    }
+    archive::write(folder, into).map_err(PackError::Package)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, PackError> {
@@ -313,6 +325,27 @@ mod tests {
             &SigningKey::from_seed(&[1; 32]),
         );
         assert!(matches!(again, Err(PackError::Exists(_))));
+    }
+
+    #[test]
+    fn a_package_becomes_one_file_that_is_never_written_over_another() {
+        let (scratch, package) = packed(&description(), &[LINUX]);
+        let package = package.unwrap();
+        let file = scratch.path().join("org.example.notes-1.2.0.orplugin");
+        one_file(&package, &file).unwrap();
+        let written = fs::read(&file).unwrap();
+        assert!(matches!(
+            one_file(&package, &file),
+            Err(PackError::Exists(_))
+        ));
+        assert_eq!(fs::read(&file).unwrap(), written);
+        let unsigned = scratch.path().join("unsigned.orplugin");
+        fs::remove_file(package.join("openrecord-plugin.sig")).unwrap();
+        assert!(matches!(
+            one_file(&package, &unsigned),
+            Err(PackError::Package(PackageError::Unsigned))
+        ));
+        assert!(!unsigned.exists());
     }
 
     #[test]

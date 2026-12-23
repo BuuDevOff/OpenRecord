@@ -79,9 +79,9 @@ impl PluginCatalog {
         self.host.trust()
     }
 
-    /// Have the host check `package`, the package's folder or its manifest
-    /// file, and say what installing it would do. Writes nothing. With
-    /// `only`, a package of any other plugin is refused.
+    /// Have the host check `package`, a package in one file, a package's
+    /// folder or its manifest file, and say what installing it would do.
+    /// Writes nothing. With `only`, a package of any other plugin is refused.
     pub fn plan_install(
         &self,
         package: &Path,
