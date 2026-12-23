@@ -112,8 +112,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryStemsHint,
-        "Writes each audio track to a WAV file named after the track, in a folder next to the \
-         recording; the recording stays.",
+        "Writes each AAC or PCM audio track to a WAV file named after the track, in a folder \
+         next to the recording; the recording stays. Opus and FLAC tracks are left out: Open \
+         Record cannot decode them yet.",
     ),
     (Key::LibraryStemsCancelName, "Cancel the stem export"),
     (Key::LibraryStemsProgress, "Exporting stems… {percent} %"),

@@ -710,6 +710,19 @@ pub fn stems_message(source: &Path, result: &Result<StemsExported, StemFailure>)
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_stem_export_says_which_tracks_it_can_and_cannot_write() {
+        // `StemCodecs` of the app decodes these two and refuses the others.
+        for language in [Language::English, Language::French] {
+            let hint = text(STEMS_HINT, language);
+            for codec in ["AAC", "PCM", "Opus", "FLAC"] {
+                assert!(hint.contains(codec), "{codec}: {hint}");
+            }
+        }
+        let hint = text(STEMS_HINT, Language::English);
+        assert!(hint.contains("Opus and FLAC tracks are left out"), "{hint}");
+    }
+
     const NOW: Duration = Duration::from_secs(1_798_000_000);
 
     fn now() -> SystemTime {

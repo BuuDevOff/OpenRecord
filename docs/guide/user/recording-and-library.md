@@ -138,7 +138,9 @@ repair it").
 - **Convert to MP4** copies a recording into a classic MP4 next to it;
   the recording stays. It can be cancelled.
 - **Export stems** writes each audio track to a WAV file named after the
-  track, in a folder next to the recording. FLAC tracks are skipped.
+  track, in a folder next to the recording. Tracks in **AAC** and **PCM**
+  only: Open Record cannot decode **Opus** or **FLAC** yet, so those tracks
+  get no file and are named once the export ends.
 - **Delete** asks first, then moves the file to the Recycle Bin, from
   where you can restore it. A file being recorded cannot be deleted.
 

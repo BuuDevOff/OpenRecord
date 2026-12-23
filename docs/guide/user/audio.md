@@ -124,7 +124,8 @@ Besides the routing, Settings > Audio sets:
   with the layout, the codec and the bitrate of each. Recordings carry at
   least one track. **AAC** takes mono, stereo or 5.1 and plays almost
   everywhere; **Opus** also takes 7.1 and goes into MP4, MKV and WebM;
-  **FLAC** and **PCM** keep every sample and go into MKV only.
+  **FLAC** and **PCM** keep every sample and go into MKV only. The library
+  can export the stems of AAC and PCM tracks, not of Opus or FLAC ones.
 - **Default track**: the track a player selects first.
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.

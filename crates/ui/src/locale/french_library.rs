@@ -127,8 +127,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryStemsHint,
-        "Écrit chaque piste audio dans un fichier WAV portant son nom, dans un dossier à côté \
-         de l’enregistrement\u{a0}; l’enregistrement reste.",
+        "Écrit chaque piste audio AAC ou PCM dans un fichier WAV portant son nom, dans un \
+         dossier à côté de l’enregistrement\u{a0}; l’enregistrement reste. Les pistes Opus et \
+         FLAC sont laissées de côté\u{a0}: Open Record ne sait pas encore les décoder.",
     ),
     (Key::LibraryStemsCancelName, "Annuler l’export des pistes"),
     (
