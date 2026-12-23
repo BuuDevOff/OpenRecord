@@ -15,8 +15,8 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -224,6 +224,8 @@ fn covering_child() {
 struct Cover {
     child: Child,
     orders: Option<ChildStdin>,
+    /// Kept open: the test harness of the child writes to it as it ends.
+    _said: BufReader<ChildStdout>,
 }
 
 impl Cover {
@@ -235,13 +237,19 @@ impl Cover {
             .stdout(Stdio::piped())
             .spawn()
             .expect("the covering process");
-        let placed = BufReader::new(child.stdout.take().expect("its output"))
+        let mut said = BufReader::new(child.stdout.take().expect("its output"));
+        let placed = said
+            .by_ref()
             .lines()
             .map_while(Result::ok)
             .any(|line| line.ends_with("placed"));
         assert!(placed, "the covering window is there");
         let orders = child.stdin.take();
-        Self { child, orders }
+        Self {
+            child,
+            orders,
+            _said: said,
+        }
     }
 
     fn order(&mut self, order: &str) {
