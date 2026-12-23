@@ -21,9 +21,9 @@ goes out, and nothing dropped in silence.
 | V1 boxes open in `TASK.md` | |
 |---|---:|
 | Parents, closed when their sub-items are | 38 |
-| Something is left to write | 3 |
+| Something is left to write | 4 |
 | Written since the box's note: a second reader ticks it or says what lacks | 27 |
-| Waiting for the owner's machine, devices or eyes | 40 |
+| Waiting for the owner's machine, devices or eyes | 39 |
 | Waiting for a decision, an account or counsel | 8 |
 | Waiting for a published release | 2 |
 | **Total** | **118** |
@@ -206,13 +206,13 @@ tested without a device, a platform or a window unless a row says so.
 
 | Box | What is left | Waits for |
 |---|---|---|
-| 7.1c.2 VP8/VP9, and H.264/HEVC on other GPUs and platforms | H.264 and HEVC through Media Foundation, and VP8 and VP9, are written (`b6a095a6`); no graphics card's encoder was opened | the owner's machine |
+| 7.1c.2 VP8/VP9, and H.264/HEVC on other GPUs and platforms | H.264 is offered through Media Foundation (`2bd7295a`); VP8 and VP9 are written (`b6a095a6`) and the app does not offer them; no graphics card's encoder was opened | code |
 | 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox | one recording on an AMD and one on an Intel card | the owner's machine |
 | Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, … | rav1e's rate controls are decoded in ffmpeg (`dde0af0f`); an encode on NVENC with saved settings | the owner's machine |
 | 7.4b Opus, FLAC and PCM, and AAC off Windows | Opus, and a codec per track in Settings, have landed (`2de78d41`, `3450d461`, `e6cd0083`); AAC off Windows is after V1 | a second reading |
 | 7.5j Recordings into MP4, MOV, MKV or WebM | MKV and WebM of the program are read by ffprobe (`8925600b`), and the Linux runner passed the playback checks (`3981fd60`); a file finished in the running app | the owner's machine |
 | Implement independent recording/stream encoder profiles, shared encoded … | a recording and a stream on two encoders of the NVIDIA card | the owner's machine |
-| Implement output lifecycle, flush, cancellation, reconnect and error … | a stream whose every channel failed ends (`49055a2e`, `f76c8c6c`) | a second reading |
+| Implement output lifecycle, flush, cancellation, reconnect and error … | a stream whose every channel failed ends (`49055a2e`), and its stop no longer waits for a recording's disk (`f76c8c6c`) | a second reading |
 | 7.8b Seeking, A/V sync, metadata and playback tests | the pass on the Linux runner, its last clause, is made (`3981fd60`) | a second reading |
 | 7.9d Owner verification of the in-app installation (ADR-0033) | the permission prompt, and the camera seen in another application | the owner's machine |
 | 7.9g Feed the virtual camera from the program output once the scene … | the camera's canvas filters and mixes fades (`0bb49c0c`, `f2b1af2e`); another application watching it | the owner's machine |
@@ -232,7 +232,7 @@ tested without a device, a platform or a window unless a row says so.
 | Rename chat to provider-specific title only when exactly that provider is … | a target can be chosen now that chats are written to (`b681a290`) | a second reading |
 | Implement detachable, dockable, resizable chat dialog, pinning and optional hide | the chat opens in a window of its own (`3520b82c`) | a second reading |
 | Implement native chat widget editor | animations, tall-canvas places, the platform filter and the drawing on every canvas have landed (`049a9084`, `5d8d92b2`, `e3c1bc3c`, `5ccca7f9`) | a second reading |
-| Implement alert widgets and preview/test events | drawn on every canvas, fed by the chats, stream keys withheld (`988cb389`, `f02cd3ca`, `1034a4cc`) | a second reading |
+| Implement alert widgets and preview/test events | drawn on every canvas (`988cb389`), fed by the chats, with the stream keys withheld (`f02cd3ca`) | a second reading |
 
 ### 13. Performance, reliability and security
 
