@@ -178,3 +178,65 @@ and younger than it.
 | Stop now and save what waits | The stream ends, and what waited is written to a file on the computer. | `what_is_left_when_the_stream_stops_is_handed_over_and_stays_readable`, `a_clip_is_written_off_the_caller_s_thread_and_the_window_is_told` | |
 | End Live | It ends now, and what waited is dropped. | `end_stream_cuts_short_a_stream_that_plays_out_and_a_delay_being_built` | |
 | A crash, then the next launch | What waited is lost to viewers. The temporary file left behind is deleted at the next launch, which starts no delay by itself. The file is not encrypted: until then, someone with access to the disk could read it. | `the_composition_uses_no_thread_file_or_store_at_start_up_and_clears_a_crash_ring`, `start_up_removes_rings_a_crash_left_in_every_folder_given`, `the_ring_file_stays_out_of_the_recordings_and_the_crash_reports` | A real crash |
+
+## Building scenes
+
+Someone who builds their scenes from an empty app. Read at the code on
+2026-12-23: no window was opened and no real display, window, game, camera
+or hardware GPU was used. The tests of this journey's own changes were run;
+the others named here were found in the code and not all run again.
+
+### The first scene and its sources
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Add the first scene | It becomes the active one, with a free name. Outside studio mode the active scene is on air at once, here and at every later choice. | `scenes_get_default_names_and_names_stay_unique` | |
+| Add a source of each kind | The Add menu lists every kind and the other scenes, and names why one cannot be nested. A kind with something to choose opens its menu by itself, a text or a network stream the field to type in; Escape leaves the source as it is. A color, a chat widget and an alert widget show something at once. | `the_add_menu_lists_every_kind_and_blocks_cycles`, `a_source_with_nothing_chosen_opens_its_menu_or_its_field_once_added`, `a_text_is_typed_as_soon_as_it_is_added`, `a_source_is_added_hidden_locked_and_moved_from_the_keyboard_alone` | How the menu that opens by itself feels |
+| A window that closes and comes back | The source is lost, says so and offers Reconnect; it does not come back by itself. A window reopened is found by its program and its title. | `the_menu_of_a_lost_source_offers_reconnect_when_the_build_can`, `a_reconnect_reopens_the_asked_capture_and_leaves_the_others_open`, `a_window_reopened_under_a_new_handle_is_found_by_its_identity_and_title` | A real window closed and opened again |
+| A full-screen game | Follows the program that covers a display, and shows nothing once it closes. | `the_full_screen_game_opens_as_a_window_source_with_consent`, `a_game_that_closed_leaves_nothing_on_air_until_the_next_one` | A real game |
+| A web page | Its address is typed on the row, and only its site is shown; a local page is chosen in a dialog. | `an_address_is_typed_on_the_row_and_only_its_site_is_shown`, `a_local_page_is_chosen_and_an_empty_address_leaves_it` | A real overlay |
+| A text | Edited in place; a text too long keeps the field open and says why. | `the_text_is_edited_in_place_with_written_line_breaks`, `a_text_past_the_limit_keeps_the_field_open_and_escape_keeps_the_text` | |
+| A slideshow, a video, a playlist | Chosen in a dialog, each choice one undo step. A video without sound says so. | `each_menu_entry_changes_one_setting_as_one_undo_step`, `the_dialog_chooses_the_file_as_one_undo_step`, `videos_are_added_from_the_dialog_as_one_undo_step`, `a_silent_video_says_so_until_it_plays_another_file` | The system's own dialogs |
+
+### Arranging
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Move and snap | A drag, of one item or of all those selected, snaps to the canvas, the other items and the safe areas shown, with guides. One undo step; Escape puts it back. | `a_move_snaps_to_the_canvas_centre_and_draws_its_guide`, `a_move_snaps_to_another_box_but_not_to_itself`, `a_press_on_one_of_several_selected_items_drags_all_of_them_as_one_entry`, `escape_puts_back_every_item_of_a_drag` | The gestures on a real screen |
+| Scale and crop | A corner keeps the shape unless Shift is held; Alt crops the edge dragged. | `a_corner_keeps_the_aspect_ratio_unless_freed`, `a_crop_takes_the_edge_under_the_handle` | |
+| Rotate | The knob turns the item about its centre; Shift turns by steps. | `dragging_the_knob_turns_the_item_about_its_centre_as_one_entry`, `shift_turns_by_steps_and_escape_undoes_the_turn` | |
+| With the keyboard | The arrows move by one pixel, by ten with Shift; a held key is one undo step. Fit, reset, hide and lock have keys. | `arrow_keys_move_the_selected_item_by_one_pixel_and_shift_by_ten`, `a_held_arrow_key_is_one_undo_entry`, `the_item_keys_fit_reset_hide_and_lock_the_selected_item_from_the_canvas` | |
+| Order, visibility, lock | From the rows, their menu and the keyboard. A locked item does not move. | `the_source_tree_is_walked_folded_renamed_and_edited_from_the_keyboard_alone`, `a_locked_item_refuses_transforms_but_undo_still_moves_it` | |
+| Groups | Grouped and ungrouped in place. A group stretched unevenly cannot be ungrouped. | `ungrouping_keeps_every_item_in_place`, `an_unevenly_scaled_group_cannot_be_ungrouped` | |
+| Nested scenes | A scene can be placed in another, never in itself, at most eight deep. | `nested_scenes_never_form_a_cycle`, `nesting_is_at_most_eight_levels_deep` | |
+
+### Copying, filters, undo
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Copy an item to another scene | Copy in its menu, then Paste in the menu of a scene or under Add. The copy shows the same source, at the same place, with filters of its own. Several items or a group go together. What was copied and then removed says it is gone. The copy is forgotten when another collection opens. | `a_source_is_copied_to_another_scene_from_its_menu_and_undone`, `a_member_of_a_group_keeps_its_place_on_the_canvas_and_is_copied_once`, `a_scene_pasted_into_itself_is_refused_in_words` | |
+| Copy filters | Copy filters, then Paste filters on another source: they replace its own, in order and with their switches, as one undo step. | `filters_are_copied_to_a_source_of_another_scene`, `filters_are_copied_in_order_with_their_switches_as_one_undo_step` | |
+| Chroma key, colour, mask | Added, moved, switched and removed in the inspector, applied in the order listed. A mask that cannot be read leaves the source unmasked. | `adding_moving_switching_and_removing_filters_undo_one_by_one`, `chroma_key_matches_the_cpu_reference`, `image_mask_matches_the_cpu_reference_exactly`, `a_mask_image_that_cannot_be_read_leaves_the_layer_unmasked` | A real camera in front of a green screen |
+| Duplicate | A duplicated item or scene shares its sources: a setting changed in one is changed in both. | `duplicating_an_item_places_the_copy_in_front_of_it`, `duplicating_a_scene_shares_its_sources_under_new_ids` | |
+| Delete | Asks first. A source goes with its last item, and undo brings both back. | `a_shared_source_lives_until_its_last_item_goes`, `removing_a_scene_nested_twice_and_undoing_restores_both_places` | |
+| Undo and redo | The last hundred edits, each named in the menu. Any sequence comes back exactly. The history ends when another collection opens. | `any_sequence_of_edits_undoes_and_redoes_exactly`, `the_history_keeps_the_last_hundred_entries`, `undo_and_redo_reach_a_rename_but_not_across_a_switch` | |
+
+### Collections
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| New, duplicate, rename, remove | A new one opens and asks for its name. Removing asks first and keeps the file aside. | `a_new_collection_opens_and_asks_for_its_name`, `duplicate_copies_the_open_collection_and_opens_the_copy`, `rename_takes_a_free_name_and_says_why_another_is_refused`, `remove_asks_first_then_opens_another_collection` | |
+| Switch | Saves the open collection first. When that fails, nothing switches and nothing is lost. | `switching_saves_the_open_collection_and_swaps_the_other_in`, `a_failed_save_keeps_the_open_collection_and_its_history`, `edits_made_while_the_switch_saves_reach_the_collection_they_were_made_in` | |
+| Export | Says the name of the file written. | `an_export_says_so_and_an_import_names_the_sources_whose_files_are_elsewhere` | |
+| Import on another computer | Says how many scenes came, and names the sources whose files are not on this computer, to be chosen again in their menu. A file on a network drive given by its server is not looked for, and is not said to be missing. | `an_export_says_so_and_an_import_names_the_sources_whose_files_are_elsewhere`, `an_imported_collection_names_the_sources_whose_files_are_elsewhere`, `every_source_with_a_file_that_is_not_here_is_named_once`, `a_file_is_there_or_not_and_a_network_path_is_never_looked_for` | Displays, windows and cameras of another computer are not named: they show their status in the source list |
+| Import from OBS Studio | Not in this build: the file is refused and nothing is changed. | `refused_files_are_left_exactly_as_they_were` | |
+
+### Studio mode, projectors, switching
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Prepare a scene off the air | A scene picked in studio mode goes to the Preview; Transition puts it on air. Leaving studio mode shows what is on air. | `the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing`, `leaving_studio_mode_shows_the_scene_on_air_and_the_prepared_one_can_be_picked` | |
+| Transitions and a stinger | Drawn alike in the preview, the recording and the stream, and kept at the next start. A stinger whose folder is gone is said, and drawn as a cut. | `a_wipe_and_a_stinger_are_drawn_alike_everywhere_and_come_back_after_a_restart`, `a_stinger_whose_folder_is_gone_is_said_and_drawn_as_a_cut` | A stinger made with a real video tool |
+| Projectors | Show the Program, the Preview or one scene on a display. Unplugging it closes them with a word. | `a_projector_draws_the_program_the_preview_or_its_scene`, `a_projector_plays_the_stinger_of_its_canvas`, `a_projector_closes_with_a_word_when_its_display_is_unplugged` | A real second display |
+| Switch scenes from the keyboard while recording | "Show scene 1" to "Show scene 9" are on the Hotkeys page, without keys until given. Each shows the scene at its place in the list, or prepares it in studio mode, also in the background when switched on. The recording goes on. | `a_scene_shortcut_shows_the_scene_at_its_place_while_recording`, `a_scene_shortcut_prepares_the_preview_in_studio_mode`, `a_scene_shortcut_switched_on_works_from_the_background`, `a_scene_shortcut_saved_for_the_background_is_registered_at_start` | Keys registered with Windows; a game in front |
+| Quit | The last edit is saved before the app closes. | `flush_saves_only_changes_and_retries_after_a_failure` | The exit itself, which has no test |
