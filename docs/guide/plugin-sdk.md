@@ -146,8 +146,9 @@ samples: exactly `ms` milliseconds of 32-bit little-endian floats,
 channels interleaved, or `bytes` 0 for silence. The rate, 8,000 to 192,000
 samples a second, and the channels, 1 to 8, stay the same while the plugin
 runs. Up to eight may be asked before the first is answered, and each has
-2 seconds; one that takes over 80 ms is late, and silence is heard in its
-place.
+2 seconds; one that comes over 80 ms after it was asked for is late, and
+silence is heard in its place. A plugin that owes a late block is asked for
+no more until it gives it, so it catches up.
 
 `{"op":"show-text","text"}` is a `request` like the others. An answer
 carries the `seq` of what it answers. A picture or a block that was not

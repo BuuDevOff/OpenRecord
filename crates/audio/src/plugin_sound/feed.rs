@@ -6,7 +6,9 @@
 //! [`BLOCK_MS`] on the media clock: it is handed to the engine when it is
 //! there, and silence is in its place when it is not, counted, so a late
 //! plugin never holds anything back. What comes too late is dropped: the
-//! sound goes on where it would have been.
+//! sound goes on where it would have been. Until it has come nothing more
+//! is asked: a block that waits behind what the plugin owes would be late
+//! too, and so would every one after it, for as long as the plugin plays.
 //!
 //! The feed ends when the plugin does, or gives another format; the
 //! engine then finds the endpoint gone and asks for it again.
@@ -66,12 +68,7 @@ pub fn start(
     thread::Builder::new()
         .name("openrecord-audio-plugin".into())
         .spawn(move || {
-            let mut feed = Feed {
-                sound: Arc::clone(&own),
-                plugin,
-                plugins,
-                asked: VecDeque::from([Some(first)]),
-            };
+            let mut feed = Feed::new(Arc::clone(&own), plugin, plugins, first);
             // Why it ended is the plugin host's to say.
             let _ = feed.run(clock.as_ref());
             own.end();
@@ -87,12 +84,30 @@ struct Feed {
     sound: Arc<FanOut>,
     plugin: PluginId,
     plugins: Arc<dyn PluginSounds>,
-    /// The blocks to come, the next one first; `None` for one that could
-    /// not be asked for, because the plugin is that far behind.
+    /// The blocks to come, the next one first; `None` for one that was not
+    /// asked for, because the plugin is that far behind.
     asked: VecDeque<Option<u64>>,
+    /// The last block that was late, until it comes.
+    owed: Option<u64>,
 }
 
 impl Feed {
+    /// One that asked for its `first` block.
+    fn new(
+        sound: Arc<FanOut>,
+        plugin: PluginId,
+        plugins: Arc<dyn PluginSounds>,
+        first: u64,
+    ) -> Self {
+        Self {
+            sound,
+            plugin,
+            plugins,
+            asked: VecDeque::from([Some(first)]),
+            owed: None,
+        }
+    }
+
     fn run(&mut self, clock: &dyn MediaClock) -> Result<(), PluginSoundRefusal> {
         let Some(first) = self.first()? else {
             return Ok(());
@@ -155,25 +170,43 @@ impl Feed {
 
     /// The block due now; `None`, counted, when it is not there.
     fn due(&mut self) -> Result<Option<PluginSoundBlock>, PluginSoundRefusal> {
-        let block = match self.asked.pop_front().flatten() {
-            Some(number) => self.plugins.take(&self.plugin, number)?,
-            None => None,
-        };
-        if block.is_none() {
-            self.plugins.count_late(&self.plugin);
+        if let Some(number) = self.asked.pop_front().flatten() {
+            let block = self.plugins.take(&self.plugin, number)?;
+            // Taking it forgot those before it.
+            self.owed = block.is_none().then_some(number);
+            if block.is_some() {
+                return Ok(block);
+            }
         }
-        Ok(block)
+        self.plugins.count_late(&self.plugin);
+        Ok(None)
     }
 
-    /// Ask until [`LEAD_BLOCKS`] are to come.
+    /// Whether the plugin still owes a block that was late. Once it has
+    /// come it is dropped.
+    fn owes(&mut self) -> Result<bool, PluginSoundRefusal> {
+        if let Some(number) = self.owed {
+            if self.plugins.take(&self.plugin, number)?.is_some() {
+                self.owed = None;
+            }
+        }
+        Ok(self.owed.is_some())
+    }
+
+    /// Ask until [`LEAD_BLOCKS`] are to come, but for nothing while the
+    /// plugin owes one.
     fn ask_ahead(&mut self) -> Result<(), PluginSoundRefusal> {
         while self.asked.len() < LEAD_BLOCKS {
-            self.asked
-                .push_back(match self.plugins.ask(&self.plugin, BLOCK_MS) {
+            let next = if self.owes()? {
+                None
+            } else {
+                match self.plugins.ask(&self.plugin, BLOCK_MS) {
                     Ok(number) => Some(number),
                     Err(PluginSoundRefusal::Behind) => None,
                     Err(refusal) => return Err(refusal),
-                });
+                }
+            };
+            self.asked.push_back(next);
         }
         Ok(())
     }
@@ -189,3 +222,7 @@ fn format_of(block: &PluginSoundBlock) -> StreamFormat {
         device_period: Duration::from_millis(u64::from(BLOCK_MS)),
     }
 }
+
+#[cfg(test)]
+#[path = "feed_tests.rs"]
+mod tests;

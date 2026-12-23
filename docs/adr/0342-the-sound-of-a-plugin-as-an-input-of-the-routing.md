@@ -63,9 +63,11 @@ computer's clock has no clock of its own to be corrected against.
    whole budget once is not heard. The first block fixes the format.
 5. **A block is due every 20 ms on the media clock.** When it is not
    there, a silent packet is handed over in its place and counted; the
-   late block is dropped. At most eight blocks are asked or kept on the
-   host's side. A plugin that does not answer for 2 seconds is stopped by
-   the deadline every other question has.
+   late block is dropped. Until it has come nothing more is asked, so
+   that what a plugin owes does not make every block after it late too.
+   At most eight blocks are asked or kept on the host's side. A plugin
+   that does not answer for 2 seconds is stopped by the deadline every
+   other question has.
 6. **It stands behind the device port**, like files and the network
    (`openrecord-plugin:<identifier>`). The engine's own resampler, channel
    map, drift correction and ring do the rest, and the mixing thread is
@@ -105,8 +107,9 @@ computer's clock has no clock of its own to be corrected against.
 - The last kind of input the specification lists is executed.
 - A plugin's sound comes 80 ms after it is asked for. For a source that
   reacts to something, such as a key, that is a delay one can hear.
-- A program that takes over 80 ms for a block is heard with holes, and
-  the row says how many blocks were late.
+- A plugin that takes a little longer over a block than the block lasts
+  is heard with holes, and one that was stuck once is heard again after
+  about 100 ms. The row says how many blocks were late.
 - `fan_out.rs`, what one reading thread hands to several streams, is
   shared by the network input and this one.
 - **Not verified:** nothing was heard by ear or on a real device. The
