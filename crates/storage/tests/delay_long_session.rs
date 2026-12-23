@@ -4,7 +4,7 @@
 //! RAM window) and the delay controller behind the leak guard, with
 //! hundreds of delay changes.
 //!
-//! The three sessions run on a simulated clock: the clock jumps from one
+//! Three sessions run on a simulated clock: the clock jumps from one
 //! event to the next (a packet captured, a packet due, a command), so
 //! hours of content take seconds. The stream is 29.97 fps video with a
 //! keyframe every 2 s and 48 kHz AAC in frames of 1024 samples, so no
@@ -13,7 +13,8 @@
 //! (about 70 kbit/s with headers), so a day of content wraps the ring
 //! about sixty times in under a gigabyte of writes.
 //!
-//! `wall_clock_session` runs the same session in real time. It is
+//! A fourth runs on one that wakes late now and then, as a loaded machine
+//! does. `wall_clock_session` runs the same session in real time. It is
 //! ignored by default; its length is `OPENRECORD_DELAY_SOAK_HOURS` hours
 //! (2 when unset):
 //!
@@ -27,8 +28,14 @@
 //!   lane behind it checks again on its own that every packet of the
 //!   delayed stream and of a Replay Loop left no earlier than the
 //!   protection in force allowed;
-//! - **no fault**: no gap, overrun, corrupt record or failed read in the
-//!   whole session, every payload read back whole after many wraps;
+//! - **no fault**: no gap, overrun, corrupt record or failed read of the
+//!   delayed content in the whole session, every payload read back whole
+//!   after many wraps. A Replay Loop is another reader: near the longest
+//!   delay it plays the oldest moments the store holds, so a machine that
+//!   wakes a second late finds them let go of. The loop then goes on from
+//!   the oldest still held: viewers see moments they saw already jump,
+//!   and nothing of the delayed stream is lost or early. These overruns
+//!   are counted on their own, and none happens on the simulated clock;
 //! - **no drift**: within a segment every delayed packet, video and
 //!   audio, leaves the same lag after its capture, exactly on the
 //!   simulated clock. In real time a machine that wakes late sends one
@@ -60,7 +67,7 @@ use openrecord_application::services::delay_controller::guarded::GuardedLane;
 use openrecord_application::services::delay_controller::store_source::{StorePacket, StoreSource};
 use openrecord_application::services::delay_controller::{
     Content, ControllerSettings, DelayController, DelayEvent, DelayLane, DelayMailbox, LaneRefusal,
-    Lowering, ProtectionChange, Segment, TargetCommand,
+    Lowering, ProtectionChange, Segment, SourceFault, TargetCommand,
 };
 use openrecord_application::services::packet_store::{PacketStore, StoreSettings, StoreWriter};
 use openrecord_application::stand_ins::InMemoryVolumeSpace;
@@ -459,6 +466,29 @@ impl Clock for Simulated {
     }
 }
 
+/// Simulated time on a machine that wakes late: by up to 20 ms, and one
+/// time in 500 by up to a second and a half.
+struct Late {
+    now: i64,
+    generator: Rng,
+}
+
+impl Clock for Late {
+    fn now(&self) -> i64 {
+        self.now
+    }
+
+    fn wait_until(&mut self, at: i64) {
+        let most = if self.generator.below(500) == 0 {
+            1_500
+        } else {
+            20
+        };
+        let late = i64::try_from(self.generator.below(most)).unwrap() * SECOND / 1_000;
+        self.now = self.now.max(at + late);
+    }
+}
+
 /// Real time, from `START` when the session begins.
 struct Wall(Instant);
 
@@ -548,7 +578,9 @@ struct Report {
     violations: u64,
     early: u64,
     damaged: u64,
-    store_overruns: u64,
+    /// Reads of a Replay Loop that found their moments let go of. One of
+    /// the delayed content is a fault.
+    replay_overruns: u64,
     store_short_bytes: u64,
     elapsed: Duration,
 }
@@ -620,6 +652,8 @@ struct Session {
     sampled: bool,
     first_hour: Option<(i64, i64)>,
     last_hour: Option<(i64, i64)>,
+    /// Overruns of the delayed content.
+    lost: u64,
     report: Report,
 }
 
@@ -666,6 +700,7 @@ impl Session {
             sampled: false,
             first_hour: None,
             last_hour: None,
+            lost: 0,
             report: Report {
                 ring_blocks: blocks,
                 ..Report::default()
@@ -709,7 +744,10 @@ impl Session {
         self.wake = self.ctl.tick(now);
         for event in self.ctl.events() {
             match event {
-                DelayEvent::Fault(_) => self.report.faults += 1,
+                DelayEvent::Fault(fault) => {
+                    self.report.faults += 1;
+                    self.lost += u64::from(matches!(fault, SourceFault::Overrun(_)));
+                }
                 DelayEvent::Violation { .. } => self.report.violations += 1,
                 _ => {}
             }
@@ -802,7 +840,7 @@ impl Session {
         report.wraps = ring.blocks_written / u64::from(report.ring_blocks);
         report.blocks_read = ring.blocks_read;
         report.ring_memory = ring.memory;
-        report.store_overruns = stats.overruns;
+        report.replay_overruns = stats.overruns.saturating_sub(self.lost);
         report.store_short_bytes = stats.short_bytes;
         report.over_first = to_durations(self.first_hour);
         report.over_last = to_durations(self.last_hour);
@@ -844,7 +882,9 @@ fn check(report: &Report, exact: bool) {
     assert_eq!(report.early, 0, "a packet left before its delay");
     assert_eq!(report.damaged, 0, "a payload did not read back whole");
     assert_eq!(report.faults, 0, "the session met a fault");
-    assert_eq!(report.store_overruns, 0);
+    if exact {
+        assert_eq!(report.replay_overruns, 0, "a replay lost its moments");
+    }
     assert_eq!(report.store_short_bytes, 0, "the ring was too small");
     assert!(report.changes >= 200, "{} delay changes", report.changes);
     assert!(report.skips > 0 && report.gradual > 0 && report.raises > 0);
@@ -921,6 +961,19 @@ fn a_day_at_twenty_minutes_on_a_simulated_clock() {
     );
     // The effective delay in the last hour is what it was in the first.
     assert!(report.over_last.1 <= GOP_TIME);
+}
+
+#[test]
+fn two_hours_on_a_machine_that_wakes_late_lose_nothing_of_the_stream() {
+    let mut clock = Late {
+        now: START,
+        generator: Rng(0x1a7e),
+    };
+    let report = session(&mut clock, 2, "late");
+    check(&report, false);
+    // The case this clock is for: a replay whose moments were let go of
+    // costs the delayed stream nothing, as just checked.
+    assert!(report.replay_overruns > 0, "no replay was overrun");
 }
 
 /// The session in real time; see the module documentation for its
