@@ -102,9 +102,9 @@ mod key_names;
 mod reason;
 mod sentence;
 mod service;
-mod stream_advice;
 #[cfg(test)]
 mod service_tests;
+mod stream_advice;
 #[cfg(test)]
 mod wording_tests;
 
