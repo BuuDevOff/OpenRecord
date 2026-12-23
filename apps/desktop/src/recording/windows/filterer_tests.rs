@@ -2,10 +2,11 @@
 //! software rasterizer: no GPU, capture or encoder. The filterer gives
 //! the bytes of the CPU reference for a CPU source, and the canvas made
 //! as the NVENC program makes it composes a filtered layer in its blend
-//! mode on the device.
+//! mode on the device, and its frames show a mask file and a chroma key.
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
@@ -14,9 +15,12 @@ use openrecord_application::ports::compositor::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
-use openrecord_domain::scene::{BlendMode, ColorCorrection, SourceFilter};
-use openrecord_domain::source::SourceKindTag;
-use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::scene::{
+    BlendMode, ChromaKey, ColorCorrection, ImageMask, MaskChannel, SourceFilter,
+};
+use openrecord_domain::source::{SourceKind, SourceKindTag};
+use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
@@ -151,4 +155,129 @@ fn the_program_canvas_composes_filtered_layers_on_the_device() {
     assert_eq!(shown.not_drawn, Vec::new());
     // Composed, never failed: nothing was dropped on the way.
     assert_eq!(opened.session.metrics().frames_dropped, 0);
+}
+
+/// A mask file under the system's temporary directory, removed when
+/// dropped.
+struct MaskFile(PathBuf);
+
+impl MaskFile {
+    /// A 4 × 4 24-bit BMP, its left half black and its right half white.
+    fn write() -> Self {
+        let mut data = b"BM".to_vec();
+        for value in [54 + 48, 0, 54, 40, 4, 4] {
+            data.extend_from_slice(&u32::to_le_bytes(value));
+        }
+        data.extend_from_slice(&[1, 0, 24, 0]);
+        data.extend_from_slice(&[0; 24]);
+        for _ in 0..4 {
+            data.extend_from_slice(&[0; 6]);
+            data.extend_from_slice(&[255; 6]);
+        }
+        let path =
+            std::env::temp_dir().join(format!("openrecord-filter-mask-{}.bmp", std::process::id()));
+        std::fs::write(&path, data).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for MaskFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The canvas draws a layer unfiltered when filtering fails, so this reads
+/// the frames: a mask file hides one half of the upper layer, then a key
+/// on its colour takes the rest out.
+#[test]
+fn the_program_frames_show_a_mask_file_and_a_chroma_key() {
+    const GREEN: [u8; 3] = [0, 255, 0];
+    /// Limited-range BT.709 luma of the lower colour and of the green.
+    const LOWER_LUMA: u8 = 117;
+    const GREEN_LUMA: u8 = 173;
+    let color = |[r, g, b]: [u8; 3]| SourceKind::Color {
+        rgba: u32::from_be_bytes([r, g, b, 0xFF]),
+        size: Size::new(CANVAS.width, CANVAS.height),
+    };
+    let mask = MaskFile::write();
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Filters")).unwrap();
+    scenes.set_active(scene).unwrap();
+    scenes
+        .add_source(scene, color([200, 100, 50]), None)
+        .unwrap();
+    let (_, upper) = scenes.add_source(scene, color(GREEN), None).unwrap();
+    let source = SceneSource {
+        scenes: Arc::clone(&scenes),
+        images: Arc::new(ImageFileLoader::new()),
+        reconnects: None,
+        widgets: None,
+    };
+    let shape = SceneShape {
+        canvas: CANVAS,
+        frame_rate: FrameRate::FPS_30,
+        encoded: (CANVAS.width, CANVAS.height),
+    };
+    let device = warp();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let canvas = device_canvas(&device, &source, None, None, shape, &clock);
+    let config = VideoCaptureConfig {
+        frame_rate: FrameRate::FPS_30,
+        frame_queue_capacity: 16,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).expect("it opens");
+    opened.session.start().unwrap();
+    // The luma of the middle row, well inside each half.
+    let wait_for = |what: &str, left: u8, right: u8| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut last = None;
+        while Instant::now() < deadline {
+            let Ok(captured) = opened.frames.recv_timeout(Duration::from_millis(100)) else {
+                continue;
+            };
+            let VideoFrame::Gpu { handle, .. } = &captured.frame else {
+                panic!("composed on the device");
+            };
+            let texture = PooledTexture::from_handle(handle, &device).expect("of the device");
+            let image = read_texture(&device.lock_context(), texture.texture()).expect("read");
+            let row = image.row(CANVAS.height / 2);
+            let shown = (row[20], row[300]);
+            if shown.0.abs_diff(left) <= 1 && shown.1.abs_diff(right) <= 1 {
+                return;
+            }
+            last = Some(shown);
+        }
+        panic!("never drawn: {what}; last {last:?}");
+    };
+    wait_for("the upper layer", GREEN_LUMA, GREEN_LUMA);
+    let file = mask.0.to_string_lossy().into_owned();
+    scenes
+        .add_item_filter(
+            scene,
+            upper,
+            SourceFilter::ImageMask(ImageMask {
+                file: Some(file),
+                channel: MaskChannel::Luma,
+                invert: false,
+            }),
+        )
+        .unwrap();
+    wait_for("the mask", LOWER_LUMA, GREEN_LUMA);
+    scenes
+        .add_item_filter(
+            scene,
+            upper,
+            SourceFilter::ChromaKey(ChromaKey {
+                key: GREEN,
+                similarity: 0.2,
+                smoothness: 0.0,
+                spill: 0.0,
+            }),
+        )
+        .unwrap();
+    wait_for("the key", LOWER_LUMA, LOWER_LUMA);
+    opened.session.stop().unwrap();
 }
