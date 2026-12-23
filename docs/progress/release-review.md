@@ -205,7 +205,7 @@ tested without a device, a platform or a window unless a row says so.
 | Box | What is left | Waits for |
 |---|---|---|
 | 6.1t Compatibility checked with DaVinci Resolve, Adobe Premiere Pro, VLC and … | the checks in DaVinci Resolve, Premiere Pro and VLC | the owner's machine |
-| 6.1x Real-time routing graph engine | keyed and conditional nodes, network inputs and device outputs have landed (`0c275a23`, `4fab04e9`, `d2dc8ca0`) | a second reading |
+| 6.1x Real-time routing graph engine | keyed and conditional nodes, network inputs, device outputs and the sound of a plugin have landed (`0c275a23`, `4fab04e9`, `d2dc8ca0`, `48dc99a9`, `777a49eb`) | a third reading, from the [table node by node](audio-status.md#61x-node-by-node): a link cannot be taken before the effects of a strip |
 | 6.2b Microphone capture | a recording with a microphone | the owner's machine |
 | 6.10b Buffer size configuration, monitoring latency and feedback prevention | buffer sizes are kept and applied (`50f6cf6d`, `e9e3f971`); the live tests on real devices, and a hotplug | the owner's machine |
 | 6.11b Long sessions on real devices | an hour or more on real devices | the owner's machine |
