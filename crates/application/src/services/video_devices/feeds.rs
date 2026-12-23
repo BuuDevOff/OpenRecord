@@ -501,8 +501,9 @@ impl Runner {
                 if self.lender.take().is_some() {
                     self.last_error = None;
                     self.set_lender(None);
-                    if self.gave_up {
-                        // Stopped before the other session took over.
+                    if self.has_stopped() {
+                        // Stopped before the other session took over, even
+                        // if it was asked to try again meanwhile.
                         self.retry_link();
                     }
                 }
@@ -757,14 +758,19 @@ impl Runner {
     /// Tell the holders when this session stops trying, so that another
     /// one may try the device in its own format.
     fn note_giving_up(&mut self) {
-        let gave_up = match self.link.state() {
-            LinkState::Idle => self.first_failures >= MAX_FIRST_TRIES,
-            state => matches!(state, LinkState::Stopped { .. }),
-        };
+        let gave_up = self.has_stopped();
         if gave_up != self.gave_up {
             self.gave_up = gave_up;
             self.holders
                 .set_gave_up(&self.device, &self.me, self.gave_up);
+        }
+    }
+
+    /// Whether the link waits for a Reconnect or a replug to try again.
+    fn has_stopped(&self) -> bool {
+        match self.link.state() {
+            LinkState::Idle => self.first_failures >= MAX_FIRST_TRIES,
+            state => matches!(state, LinkState::Stopped { .. }),
         }
     }
 

@@ -207,3 +207,34 @@ fn the_modes_of_a_device_that_runs_are_told_without_opening_it_again() {
         rig.feeds.modes(&id) == Err(VideoDeviceError::Busy)
     });
 }
+
+#[test]
+fn a_view_told_to_try_again_while_another_has_the_device_tries_once_it_is_free() {
+    let rig = Rig::new();
+    rig.capture.device().refuse = Some(VideoDeviceError::Busy);
+    let mut stopped = rig.view(None);
+    wait_until("five tries", || rig.opened().len() == 5);
+    wait_for(&mut stopped, "the busy device", |feed| {
+        feed.problem() == Some(DeviceProblem::Busy)
+    });
+    rig.capture.device().refuse = None;
+    let mut other = rig.view(Some(choice(640, 480)));
+    wait_for(&mut other, "its picture", pictured);
+    wait_for(&mut stopped, "that picture", pictured);
+
+    // A second view of the first format, as a recording that starts, asks
+    // its session to try again: it cannot while the other has the device.
+    let second = rig.view(None);
+    let calls = rig.catalog.calls.load(Ordering::SeqCst);
+    let reads = rig.capture.device().reads;
+    wait_until("the request seen", || {
+        rig.capture.device().reads.wrapping_sub(reads) >= 20
+    });
+    assert_eq!(rig.catalog.calls.load(Ordering::SeqCst), calls);
+    drop(other);
+    wait_for(&mut stopped, "its own format", |feed| {
+        pictured(feed) && feed.other_format().is_none()
+    });
+    assert_eq!(rig.opened().last(), Some(&LARGE()));
+    drop(second);
+}
