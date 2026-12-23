@@ -274,12 +274,80 @@ fn new_messages_scroll_to_the_bottom_unless_the_list_was_scrolled_up() {
     rig.chat.receive(message("twitch", "late", "late"));
     poll(&mut rig.cx);
     assert_eq!(scroll.offset().y, px(0.0), "kept where the user scrolled");
+    assert!(rig.cx.debug_bounds("chat-newest").is_some());
     // Back at the bottom, the next one scrolls it.
     scroll.scroll_to_bottom();
     frames(&mut rig.cx, 2);
     rig.chat.receive(message("twitch", "later", "later"));
     poll(&mut rig.cx);
     assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+}
+
+/// A full list drops no row under a reader, applies what a moderator
+/// removes, and catches up at the bottom or with the button.
+#[test]
+fn what_is_read_back_stays_while_a_fast_chat_goes_on() {
+    let mut rig = open();
+    let say = |chat: &ChatService, n: usize| {
+        chat.receive(message("twitch", &format!("m{n}"), &format!("message {n}")));
+    };
+    for n in 0..MAX_SHOWN {
+        say(&rig.chat, n);
+    }
+    open_chat(&mut rig);
+    poll(&mut rig.cx);
+    let panel = panel(&mut rig);
+    let listed = |rig: &Rig| {
+        panel.read_with(&rig.cx, |panel, _| {
+            let said = |row: Option<&super::model::ChatRow>| {
+                row.and_then(|row| row.segments.first().map(|s| s.as_text().to_owned()))
+            };
+            let rows = panel.rows();
+            (
+                said(rows.first()),
+                said(rows.last()),
+                rows.len(),
+                panel.unread,
+            )
+        })
+    };
+    let words = |n: usize| Some(format!("message {n}"));
+    let scroll = panel.read_with(&rig.cx, |panel, _| panel.scroll.clone());
+    scroll.set_offset(gpui::point(px(0.0), px(-40.0)));
+    for n in MAX_SHOWN..MAX_SHOWN + 30 {
+        say(&rig.chat, n);
+    }
+    poll(&mut rig.cx);
+    let last = MAX_SHOWN + 29;
+    assert_eq!(listed(&rig), (words(0), words(last), last + 1, 30));
+    assert_eq!(scroll.offset().y, px(-40.0));
+    rig.channel.deliver(ChatEvent::MessageDeleted(
+        ProviderId::new("m0").expect("an identifier"),
+    ));
+    poll(&mut rig.cx);
+    assert!(panel.read_with(&rig.cx, |panel, _| panel.rows()[0].removed));
+
+    // Scrolled down again: the newest ones, as before.
+    scroll.set_offset(gpui::point(px(0.0), -scroll.max_offset().y));
+    poll(&mut rig.cx);
+    let first = last + 1 - MAX_SHOWN;
+    assert_eq!(listed(&rig), (words(first), words(last), MAX_SHOWN, 0));
+
+    // More than the list takes came: the button goes past them.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    let last = last + 3 * MAX_SHOWN;
+    for n in last + 1 - 3 * MAX_SHOWN..=last {
+        say(&rig.chat, n);
+    }
+    poll(&mut rig.cx);
+    let (oldest, _, rows, unread) = listed(&rig);
+    assert_eq!((oldest, rows), (words(first), super::MAX_READING));
+    assert_eq!(unread, 3 * MAX_SHOWN);
+    click(&mut rig.cx, "chat-newest");
+    let first = last + 1 - MAX_SHOWN;
+    assert_eq!(listed(&rig), (words(first), words(last), MAX_SHOWN, 0));
+    assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+    assert!(rig.cx.debug_bounds("chat-newest").is_none());
 }
 
 /// The platform refuses a message after the panel said it was sent, and

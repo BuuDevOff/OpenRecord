@@ -3758,6 +3758,8 @@ keys! {
     ChatNoMatch = "production.chat.no_match",
     ChatRemoved = "production.chat.removed",
     ChatShowingLast = "production.chat.showing_last",
+    /// The button that goes to the newest message, `{count}` came since.
+    ChatNewMessages = "production.chat.new_messages",
     ChatChannelsJoined = "production.chat.channels_joined",
     /// A chat whose connection was given up, `{channel}` and `{reason}`, a
     /// whole sentence.

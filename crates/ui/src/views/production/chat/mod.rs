@@ -11,6 +11,11 @@
 //! and avatars are not drawn, until the user turns emote pictures or
 //! avatars on with the panel's switches ([`pictures`], ADR-0280).
 //!
+//! The list follows the newest message while it shows its last row. Once
+//! the user scrolled up, the rows they read stay where they are: new ones
+//! are listed under them, up to [`MAX_READING`] rows, and a button says how
+//! many came and goes to the newest.
+//!
 //! Opening the drawer joins the chat of each enabled destination whose
 //! platform has one of the services' chat providers, and leaves the chats
 //! no destination names any more (ADR-0255). Nothing joins a chat before
@@ -42,7 +47,9 @@ use gpui::{
 use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::services::chat::ChatService;
 use openrecord_domain::chat::limits::MAX_OUTGOING_CHARS;
-use openrecord_domain::chat::{AuthorBadge, ChatTitle, LinkFilter, Segment};
+use openrecord_domain::chat::{
+    AuthorBadge, ChatEntry, ChatFilter, ChatMessageId, ChatTitle, LinkFilter, Segment,
+};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
 
@@ -60,6 +67,10 @@ use crate::tokens::{font_size, px, radius, spacing, with_alpha};
 /// How often a drawn panel asks the service whether anything changed.
 pub const POLL: Duration = Duration::from_millis(250);
 
+/// Most rows listed while the user reads back: enough to scroll down
+/// through what came meanwhile.
+const MAX_READING: usize = 2 * MAX_SHOWN;
+
 /// Most bytes typed in a filter field.
 const FILTER_BYTES: usize = 256;
 
@@ -74,6 +85,12 @@ pub struct ChatPanel {
     title: ChatTitle,
     /// The rows listed, oldest first.
     rows: Vec<ChatRow>,
+    /// The newest message there was as the list last showed its last row.
+    seen: Option<ChatMessageId>,
+    /// How many came since, while the user reads back.
+    unread: usize,
+    /// The filter of the rows listed.
+    filter: ChatFilter,
     /// What the list says when it is empty.
     empty: Option<(&'static str, &'static str)>,
     /// The platforms the filter offers, and those selected.
@@ -162,6 +179,9 @@ impl ChatPanel {
             revision: None,
             title: ChatTitle::Global,
             rows: Vec::new(),
+            seen: None,
+            unread: 0,
+            filter: ChatFilter::default(),
             empty: None,
             platforms: Vec::new(),
             selected_platforms: BTreeSet::new(),
@@ -225,8 +245,33 @@ impl ChatPanel {
             return;
         };
         let at_bottom = self.at_bottom();
-        let view = chat.view(MAX_SHOWN);
         let filter = chat.filter();
+        // Rows being read stay; another filter lists other rows.
+        let reading = self
+            .rows
+            .first()
+            .map(|row| row.id)
+            .filter(|_| !at_bottom && filter == self.filter);
+        let mut view = chat.view(if reading.is_some() {
+            usize::MAX
+        } else {
+            MAX_SHOWN
+        });
+        let caught_up = self.unread > 0 && reading.is_none();
+        self.unread = match (reading, self.seen) {
+            (Some(_), Some(seen)) => {
+                let newer = view.entries.iter().rev();
+                newer.take_while(|entry| entry.id() > seen).count()
+            }
+            _ => 0,
+        };
+        if let Some(first) = reading {
+            view.entries.retain(|entry| entry.id() >= first);
+            view.entries.truncate(MAX_READING);
+        } else {
+            self.seen = view.entries.last().map(ChatEntry::id);
+        }
+        self.filter.clone_from(&filter);
         let language = language(cx);
         let clock = clock(cx);
         let lines = view.lines();
@@ -278,7 +323,7 @@ impl ChatPanel {
         self.channels_seen = channels;
         let new_rows = self.revision != Some(view.revision);
         self.revision = Some(view.revision);
-        if new_rows && at_bottom {
+        if (new_rows || caught_up) && at_bottom {
             self.scroll.scroll_to_bottom();
         }
         if changed_channels {
@@ -297,6 +342,13 @@ impl ChatPanel {
         if let Some(chat) = chat(cx) {
             chat.pictures().set_settings(settings);
         }
+        self.refresh(cx);
+    }
+
+    /// Go to the newest message.
+    fn go_to_newest(&mut self, cx: &mut Context<'_, Self>) {
+        self.rows.clear();
+        self.scroll.scroll_to_bottom();
         self.refresh(cx);
     }
 
@@ -439,7 +491,11 @@ impl ChatPanel {
             self.polling = false;
             return false;
         };
-        if Some(chat.revision()) != self.revision || self.pictures.changed(&chat.pictures()) {
+        let caught_up = self.unread > 0 && self.at_bottom();
+        if Some(chat.revision()) != self.revision
+            || caught_up
+            || self.pictures.changed(&chat.pictures())
+        {
             self.refresh(cx);
             self.unseen = true;
         }
@@ -734,7 +790,7 @@ impl Render for ChatPanel {
                 ],
             )
         });
-        let showing = (self.rows.len() >= MAX_SHOWN).then(|| {
+        let showing = (self.unread == 0 && self.rows.len() >= MAX_SHOWN).then(|| {
             fill(
                 Key::ChatShowingLast,
                 language,
@@ -760,6 +816,15 @@ impl Render for ChatPanel {
                 .on_click(cx.listener(|_, _, _, cx| Self::reload_targets(true, cx)));
             let retry = tab_stop(retry, "chat-retry", radius::MD, &palette, window, cx);
             div().flex().flex_none().child(retry)
+        });
+        let newer = (self.unread > 0).then(|| {
+            let count = self.unread.to_string();
+            let label = fill(Key::ChatNewMessages, language, &[("count", &count)]);
+            let newer = button("chat-newest", label, ButtonKind::Secondary, false, &palette)
+                .debug_selector(|| "chat-newest".to_owned())
+                .on_click(cx.listener(|panel, _, _, cx| panel.go_to_newest(cx)));
+            let newer = tab_stop(newer, "chat-newest", radius::MD, &palette, window, cx);
+            div().flex().flex_none().justify_center().child(newer)
         });
         let empty = self
             .empty
@@ -802,6 +867,7 @@ impl Render for ChatPanel {
                     .children(empty)
                     .children(rows),
             )
+            .children(newer)
             .child(composer)
     }
 }

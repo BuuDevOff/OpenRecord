@@ -76,6 +76,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatNotLive,
         "{channel}\u{a0}: ce chat s’ouvre avec le direct.",
     ),
+    (Key::ChatNewMessages, "Nouveaux messages\u{a0}: {count}"),
     // An author's badges.
     (Key::ChatBadgeBroadcaster, "Streamer"),
     (Key::ChatBadgeModerator, "Modérateur"),

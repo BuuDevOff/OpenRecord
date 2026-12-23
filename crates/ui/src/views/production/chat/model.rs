@@ -10,7 +10,7 @@ use openrecord_application::services::chat::{
     ChannelState, ChatLine, ChatView, SendOutcome, TargetChoice,
 };
 use openrecord_domain::chat::{
-    AuthorBadge, ChatTitle, ImageRef, OutgoingError, Segment, UnixMillis,
+    AuthorBadge, ChatMessageId, ChatTitle, ImageRef, OutgoingError, Segment, UnixMillis,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
@@ -24,6 +24,8 @@ pub const MAX_SHOWN: usize = 200;
 /// One message as the panel draws it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChatRow {
+    /// The message's identifier in the history.
+    pub id: ChatMessageId,
     /// The platform, for its badge.
     pub platform: PlatformId,
     /// The platform's name, for the badge's label.
@@ -126,6 +128,7 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
         ],
     );
     ChatRow {
+        id: line.id,
         platform: line.platform.clone(),
         platform_name,
         time,

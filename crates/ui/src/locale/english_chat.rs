@@ -30,6 +30,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatNoMatch, "No message matches the filters."),
     (Key::ChatRemoved, "Message removed."),
     (Key::ChatShowingLast, "Showing the last {count} messages."),
+    (Key::ChatNewMessages, "New messages: {count}"),
     (
         Key::ChatChannelsJoined,
         "{joined} of {total} chats connected.",
