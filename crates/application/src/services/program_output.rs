@@ -2528,7 +2528,9 @@ impl ProgramOutputs {
     /// stops and drains into the file; otherwise the recording is
     /// detached at the current picture and the stream goes on: the stop
     /// waits for the sound of that picture, which takes a few tens of
-    /// milliseconds, for at most [`RECORDING_SOUND_LIMIT`]. A pipeline
+    /// milliseconds, for at most [`RECORDING_SOUND_LIMIT`]. The file is
+    /// then finished without holding the outputs: a disk that takes its
+    /// time does not hold up the end of the stream. A pipeline
     /// that ended on its own under the recording fails it, whether or not
     /// a stream was attached too.
     ///
@@ -2563,6 +2565,9 @@ impl ProgramOutputs {
             },
             |report| report.capture.frames_dropped,
         );
+        // The file may wait for a slow disk: the stream, which lost this
+        // recording above, is ended or retried meanwhile.
+        drop(outputs);
         let report = recording.finish(dropped_now, pipeline)?;
         info!(
             state = ?report.state,

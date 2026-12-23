@@ -59,6 +59,16 @@ impl Gate {
     }
 }
 
+/// Opens the gate when dropped, so a failed test does not wait forever
+/// for the writer's thread.
+struct OpenAtEnd<'a>(&'a Gate);
+
+impl Drop for OpenAtEnd<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 /// What the fake file received: the decode time of each video packet.
 type Kept = Arc<Mutex<Vec<i64>>>;
 
@@ -286,6 +296,56 @@ fn a_recording_whose_disk_stalls_while_live_is_cut_off_and_the_stream_goes_on() 
     assert_eq!(stream.destinations[0].status, LinkStatus::Stopped);
     assert_eq!(stream.destinations[0].counters.dropped_frames(), 0);
     assert_eq!(rig.launcher.capture.opens.load(Ordering::SeqCst), 1);
+}
+
+/// A stop that waits for the file's disk holds up the recording alone:
+/// the stream keeps its frames and ends while the disk is still stuck.
+#[test]
+fn the_stream_ends_while_a_stopped_recording_still_waits_for_its_disk() {
+    let rig = Rig::new(5);
+    rig.go_live();
+    let _recording = rig.record();
+    wait_until("the destination to go live", || rig.live());
+    rig.feed_paced(10);
+    wait_until("the writer to block", || rig.muxing.gate.is_waiting());
+
+    let outputs = &rig.outputs;
+    std::thread::scope(|scope| {
+        let _open = OpenAtEnd(&rig.muxing.gate);
+        let (stopped, recording) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            // Nobody receives it once the test has failed.
+            let _ = stopped.send(outputs.stop_recording());
+        });
+        // Read without waiting, so a stop that holds the outputs fails
+        // here instead of blocking the test.
+        let detached = || {
+            outputs
+                .attached_now()
+                .is_some_and(|now| !now.recording && now.streaming)
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !detached() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let free = detached();
+        if free {
+            rig.feed_paced(20);
+            let stream = outputs.stop_stream().expect("the stream stops");
+            assert_eq!(stream.destinations[0].status, LinkStatus::Stopped);
+        }
+        let waiting = recording.try_recv().is_err();
+        rig.muxing.gate.release();
+        assert!(free, "the stop held the outputs while its disk was stuck");
+        assert!(waiting, "the recording's stop still waited for its disk");
+        let report = recording
+            .recv()
+            .unwrap()
+            .expect("the recording stops once its disk is back");
+        assert_eq!(report.mux.packets_written, rig.written().len() as u64);
+    });
+    assert_eq!(rig.transport.received(HEALTHY).len(), 30);
+    assert!(!outputs.is_streaming() && !outputs.is_recording());
 }
 
 #[test]
