@@ -36,6 +36,23 @@ never committed and is not part of a settings export.
   client authentication (`client_secret_basic`) is not implemented yet.
   A desktop app cannot keep a secret confidential (RFC 8252 section 8.5).
 
+## What the access token is used for
+
+Beyond the token and revocation endpoints, a linked account is used for
+two things, which a platform's review of the app may ask about:
+
+- **The stream's title and category**, on Twitch, YouTube, Kick and X:
+  set once the stream runs, with what the user wrote for that
+  destination. The app first asks Twitch who is signed in, YouTube and X
+  for the user's broadcasts, to find the one on air or about to start,
+  and YouTube for that video's other details, which it sends back
+  unchanged (`crates/streaming/src/provider_metadata/`,
+  ADR-0190, ADR-0341, ADR-0348).
+- **The chat**, once the user opens it: read and written on YouTube;
+  written on Kick, whose chat the app cannot read; written on Twitch,
+  which can be read without an account (`crates/updates/src/chat_api/`,
+  `crates/streaming/src/chat/twitch.rs`, ADR-0305).
+
 ## What to register and find out, per platform
 
 For each platform, write down from its developer documentation:
@@ -133,8 +150,7 @@ For each platform, write down from its developer documentation:
 
 ## Not covered
 
-- No platform API call beyond the token and revocation endpoints: reading
-  an ingest URL or a stream key with the access token is per platform and
-  not written yet.
-- No platform has been signed in to; every test runs against an
-  in-process authorization server on the loopback interface.
+- Reading an ingest URL or a stream key with the access token is per
+  platform and not written yet: the user pastes the key.
+- No platform has been signed in to; every test runs against in-process
+  servers on the loopback interface.
