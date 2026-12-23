@@ -220,7 +220,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayFillerChooseFile, "Choisir un fichier…"),
     (Key::DelayFillerPrompt, "Choisir"),
     (Key::DelayFillerNoScene, "Vous n’avez pas encore de scène."),
-    (Key::DelayFillerSceneGone, "La scène choisie n’existe plus\u{a0}: les derniers moments sont montrés à la place."),
+    (Key::DelayFillerSceneGone, "La scène choisie n’est pas dans la collection de scènes ouverte\u{a0}: les derniers moments sont montrés à la place."),
     (Key::DelayReplays, "Rejouer un moment au plus"),
     (Key::DelayReplaysNever, "Jamais"),
     (Key::DelayReplaysHelp, "Nombre de fois où le même moment peut revenir dans une diffusion. Les moments marqués Ne jamais rejouer ne reviennent pas."),

@@ -24,7 +24,7 @@ use super::playlists::PlaylistBoard;
 use super::sounds::SoundBoard;
 use crate::errors::ApplicationError;
 use crate::in_memory::InMemorySceneRepository;
-use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
+use crate::ports::scenes::{CollectionKey, SceneCollectionRepository, SceneDocument};
 
 /// Whether the latest changes reached the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +217,16 @@ impl SceneService {
     #[must_use]
     pub fn snapshot(&self) -> Arc<SceneCollection> {
         Arc::clone(&self.state().collection)
+    }
+
+    /// The collection as it is now and its key in the library, read as
+    /// one; no key when it is not one of a library. Scene identifiers are
+    /// per collection (ADR-0129), so whoever keeps one across a switch or
+    /// a restart keeps this key with it.
+    #[must_use]
+    pub fn keyed_snapshot(&self) -> (Option<CollectionKey>, Arc<SceneCollection>) {
+        let state = self.state();
+        (self.repository.key(), Arc::clone(&state.collection))
     }
 
     /// The scene shown in Production; `None` only when there is no scene.

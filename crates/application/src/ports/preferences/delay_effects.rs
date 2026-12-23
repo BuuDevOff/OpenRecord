@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use openrecord_domain::ids::SceneId;
 
 use super::DelayProfile;
+use crate::ports::scenes::CollectionKey;
 use crate::services::delay_cinema::Speed;
 
 /// What plays while a delay builds.
@@ -27,7 +28,15 @@ pub enum DelayFiller {
     Media(PathBuf),
     /// A scene, a "be right back" one for instance, drawn without its
     /// captures and cameras.
-    Scene(SceneId),
+    Scene {
+        /// The scene.
+        scene: SceneId,
+        /// The collection it is one of, `None` when that is not one of a
+        /// library. The same number is another scene in another
+        /// collection (ADR-0129), which must not play here: it leaves
+        /// without delay.
+        collection: Option<CollectionKey>,
+    },
 }
 
 impl std::fmt::Debug for DelayFiller {
@@ -36,7 +45,7 @@ impl std::fmt::Debug for DelayFiller {
         match self {
             Self::Replay => f.write_str("Replay"),
             Self::Media(_) => f.write_str("Media"),
-            Self::Scene(scene) => f.debug_tuple("Scene").field(scene).finish(),
+            Self::Scene { scene, .. } => f.debug_tuple("Scene").field(scene).finish(),
         }
     }
 }
@@ -98,7 +107,7 @@ impl DelayEffectsPreferences {
         let speed = |value: Option<u16>, low, high| value.is_none_or(|v| (low..=high).contains(&v));
         let media = match &self.filler {
             DelayFiller::Media(path) => path.is_absolute(),
-            DelayFiller::Replay | DelayFiller::Scene(_) => true,
+            DelayFiller::Replay | DelayFiller::Scene { .. } => true,
         };
         media
             && self.max_replays <= MAX_REPLAYS
@@ -150,7 +159,10 @@ mod tests {
 
     fn everything() -> DelayEffectsPreferences {
         DelayEffectsPreferences {
-            filler: DelayFiller::Scene(SceneId::from_raw(4)),
+            filler: DelayFiller::Scene {
+                scene: SceneId::from_raw(4),
+                collection: None,
+            },
             replay_sign: true,
             slow_motion: Some(50),
             catch_up: Some(125),

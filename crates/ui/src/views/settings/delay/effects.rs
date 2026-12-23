@@ -15,6 +15,7 @@ use gpui::{div, prelude::*, App, Context, Div, FontWeight, Role, SharedString, T
 use openrecord_application::ports::preferences::{
     DelayEffectsPreferences, DelayFiller, DelayProfile, PreferencesStore,
 };
+use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_domain::ids::SceneId;
 
 use super::super::page::{error_note, note};
@@ -124,7 +125,7 @@ impl EffectsRow {
         match self.shown.as_ref().map(|effects| &effects.filler) {
             _ if self.picking => 1,
             Some(DelayFiller::Media(_)) => 1,
-            Some(DelayFiller::Scene(_)) => 2,
+            Some(DelayFiller::Scene { .. }) => 2,
             Some(DelayFiller::Replay) | None => 0,
         }
     }
@@ -155,18 +156,33 @@ fn preferences(cx: &App) -> Option<Arc<dyn PreferencesStore>> {
         .map(|services| Arc::clone(&services.preferences))
 }
 
-/// The scenes that can fill a delay, by name.
-fn scenes(cx: &App) -> Vec<(SceneId, SharedString)> {
+/// The scenes that can fill a delay, by name, and the key of the collection
+/// they are of.
+fn scenes(cx: &App) -> (Option<CollectionKey>, Vec<(SceneId, SharedString)>) {
     cx.try_global::<UiServices>().map_or_default(|services| {
-        services
-            .scenes
-            .service
-            .snapshot()
+        let (key, collection) = services.scenes.service.keyed_snapshot();
+        let scenes = collection
             .scenes()
             .iter()
             .map(|scene| (scene.id, SharedString::from(scene.name.clone())))
-            .collect()
+            .collect();
+        (key, scenes)
     })
+}
+
+/// The scene `filler` names among `scenes`, those of the collection `key`:
+/// `Err` when it is not one of them, `None` when it names no scene. The
+/// same number in another collection is another scene (ADR-0129).
+fn chosen_scene(
+    filler: &DelayFiller,
+    key: Option<&CollectionKey>,
+    scenes: &[(SceneId, SharedString)],
+) -> Option<Result<SceneId, ()>> {
+    let DelayFiller::Scene { scene, collection } = filler else {
+        return None;
+    };
+    let here = collection.as_ref() == key && scenes.iter().any(|(id, _)| id == scene);
+    Some(if here { Ok(*scene) } else { Err(()) })
 }
 
 impl SettingsView {
@@ -281,7 +297,7 @@ impl SettingsView {
             1 => {
                 let path = match &effects.filler {
                     DelayFiller::Media(path) => Some(path.display().to_string()),
-                    DelayFiller::Replay | DelayFiller::Scene(_) => None,
+                    DelayFiller::Replay | DelayFiller::Scene { .. } => None,
                 };
                 let label = text(Key::DelayFillerChooseFile, language);
                 let focus = self.focus.get(FILLER_FILE, 0, cx);
@@ -308,18 +324,14 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let scenes = scenes(cx);
+        let (collection, scenes) = scenes(cx);
         let mut row = div().flex().flex_wrap().gap(px(spacing::S));
         if scenes.is_empty() {
             return row.child(note(text(Key::DelayFillerNoScene, language), palette));
         }
-        let chosen = match effects.filler {
-            DelayFiller::Scene(scene) => Some(scene),
-            DelayFiller::Replay | DelayFiller::Media(_) => None,
-        };
-        let gone = chosen.is_some_and(|chosen| !scenes.iter().any(|(id, _)| *id == chosen));
+        let chosen = chosen_scene(&effects.filler, collection.as_ref(), &scenes);
         for (scene, name) in scenes {
-            let on = chosen == Some(scene);
+            let on = chosen == Some(Ok(scene));
             let kind = if on {
                 ButtonKind::Primary
             } else {
@@ -336,17 +348,19 @@ impl SettingsView {
             .role(Role::RadioButton)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .aria_label(name);
+            let filler = DelayFiller::Scene {
+                scene,
+                collection: collection.clone(),
+            };
             row = row.child(
                 self.focusable(element, &focus, radius::MD, palette)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.edit_delay_effects(
-                            move |effects| effects.filler = DelayFiller::Scene(scene),
-                            cx,
-                        );
+                        let filler = filler.clone();
+                        view.edit_delay_effects(move |effects| effects.filler = filler, cx);
                     })),
             );
         }
-        let warning = gone.then(|| {
+        let warning = (chosen == Some(Err(()))).then(|| {
             error_note(
                 "delay-filler-gone",
                 text(Key::DelayFillerSceneGone, language),
@@ -533,11 +547,13 @@ impl SettingsView {
                 Self::pick_delay_filler(cx);
             }
             _ => {
-                if let Some((scene, _)) = scenes(cx).first().cloned() {
-                    self.edit_delay_effects(
-                        move |effects| effects.filler = DelayFiller::Scene(scene),
-                        cx,
-                    );
+                let (collection, scenes) = scenes(cx);
+                if let Some((scene, _)) = scenes.first() {
+                    let filler = DelayFiller::Scene {
+                        scene: *scene,
+                        collection,
+                    };
+                    self.edit_delay_effects(move |effects| effects.filler = filler, cx);
                 }
             }
         }

@@ -27,7 +27,7 @@ const CRATES: &[&str] = &[
 /// they are, with the reason.
 const NOT_SHOWN: &[(&str, &str)] = &[
     (
-        "The scene chosen to fill the delay does not exist any more.",
+        "The scene chosen to fill the delay is not in the scene collection that is open.",
         "logged only: the last moments play instead",
     ),
     (

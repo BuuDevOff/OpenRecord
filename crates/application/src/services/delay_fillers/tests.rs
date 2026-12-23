@@ -9,9 +9,11 @@ use std::sync::Mutex;
 use openrecord_domain::source::SourceKindTag;
 
 use super::*;
+use crate::in_memory::InMemorySceneLibrary;
 use crate::ports::compositor::{CompositorError, Scene as LayerScene};
 use crate::ports::encoding::{GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec};
 use crate::ports::program::video_file::VideoFileInfo;
+use crate::services::scene::SceneCollections;
 
 fn config(fps: u32) -> VideoEncoderConfig {
     VideoEncoderConfig {
@@ -241,6 +243,42 @@ impl PreviewRenderer for Renderer {
     }
 }
 
+fn scene_filler(scene: SceneId, collection: Option<CollectionKey>) -> DelayFiller {
+    DelayFiller::Scene { scene, collection }
+}
+
+/// Scene identifiers are per collection (ADR-0129), and what fills a delay
+/// leaves at once: the scene of another collection must not.
+#[test]
+fn a_scene_chosen_in_one_collection_does_not_play_another_ones() {
+    let collections = SceneCollections::open(Arc::new(InMemorySceneLibrary::default()))
+        .unwrap()
+        .collections;
+    let scenes = Arc::clone(collections.service());
+    let brb = scenes.add_scene(Some("BRB")).unwrap();
+    let chosen = scene_filler(brb, Some(collections.open_key()));
+    let first = collections.open_key();
+    // The same numbers, for other scenes once they are edited.
+    let other = collections.duplicate(None).unwrap();
+    let media = media(Some(FillerScenes {
+        scenes: Arc::clone(&scenes),
+        renderer: Arc::new(Renderer::default()),
+        text: None,
+        folders: None,
+    }));
+    assert!(media.open(&chosen, &config(30)).is_ok());
+
+    collections.switch(&other).unwrap();
+    assert!(scenes.snapshot().scene(brb).is_some(), "the same number");
+    assert_eq!(media.open(&chosen, &config(30)).unwrap_err(), SCENE_GONE);
+    // Nor one saved without its collection.
+    let unknown = scene_filler(brb, None);
+    assert_eq!(media.open(&unknown, &config(30)).unwrap_err(), SCENE_GONE);
+
+    collections.switch(&first).unwrap();
+    assert!(media.open(&chosen, &config(30)).is_ok(), "its own again");
+}
+
 #[test]
 fn a_scene_is_drawn_from_a_copy_with_its_captures_left_out() {
     let scenes = Arc::new(SceneService::new(Arc::new(InMemorySceneRepository::default())).unwrap());
@@ -263,7 +301,7 @@ fn a_scene_is_drawn_from_a_copy_with_its_captures_left_out() {
     }));
     let config = config(30);
     let mut clip = media
-        .open(&DelayFiller::Scene(brb), &config)
+        .open(&scene_filler(brb, None), &config)
         .unwrap()
         .unwrap();
     assert_eq!(clip.frames, 30 * SCENE_SECONDS);
@@ -289,12 +327,12 @@ fn a_scene_is_drawn_from_a_copy_with_its_captures_left_out() {
     assert_eq!(renderer.draws.load(Ordering::SeqCst), drawn, "stopped");
 
     scenes.remove_scene(brb).unwrap();
-    let error = media.open(&DelayFiller::Scene(brb), &config).unwrap_err();
+    let error = media.open(&scene_filler(brb, None), &config).unwrap_err();
     assert_eq!(error, SCENE_GONE);
     let without = super::tests::media(None);
     assert_eq!(
         without
-            .open(&DelayFiller::Scene(live), &config)
+            .open(&scene_filler(live, None), &config)
             .unwrap_err(),
         NO_SCENES
     );

@@ -28,7 +28,7 @@ use crate::ports::encoding::VideoEncoderConfig;
 use crate::ports::preferences::DelayFiller;
 use crate::ports::program::video_file::{VideoFilePicture, VideoFileReader, VideoFileStream};
 use crate::ports::program::{ImageFolderReader, PreviewRenderer, ProgramPreview, StillImageLoader};
-use crate::ports::scenes::SceneDocument;
+use crate::ports::scenes::{CollectionKey, SceneDocument};
 use crate::ports::text::TextRasterizer;
 use crate::services::delay_protection::clip::ClipMedia;
 use crate::services::program_preview::{PreviewConfig, PreviewPorts, ProgramPreviewService};
@@ -44,7 +44,8 @@ const PICTURE_SECONDS: u32 = 2;
 const SCENE_WAIT: Duration = Duration::from_secs(5);
 
 // What the user reads of a filler that cannot be used.
-const SCENE_GONE: &str = "The scene chosen to fill the delay does not exist any more.";
+const SCENE_GONE: &str =
+    "The scene chosen to fill the delay is not in the scene collection that is open.";
 const SCENE_NOT_DRAWN: &str = "The scene chosen to fill the delay could not be drawn.";
 const NO_SCENES: &str = "This build cannot draw a scene to fill the delay.";
 const CAPTURES_LEFT_OUT: &str = "Captures are left out of what fills a delay.";
@@ -149,8 +150,8 @@ impl FillerMedia {
                 media: Box::new(self.video(path, rate)?),
                 frames: frames_in(rate, MAX_FILLER_SECONDS),
             },
-            DelayFiller::Scene(scene) => OpenFiller {
-                media: Box::new(self.scene(*scene, config)?),
+            DelayFiller::Scene { scene, collection } => OpenFiller {
+                media: Box::new(self.scene(*scene, collection.as_ref(), config)?),
                 frames: frames_in(rate, SCENE_SECONDS),
             },
         };
@@ -175,10 +176,16 @@ impl FillerMedia {
         })
     }
 
-    fn scene(&self, scene: SceneId, config: &VideoEncoderConfig) -> Result<Scene, String> {
+    fn scene(
+        &self,
+        scene: SceneId,
+        chosen_in: Option<&CollectionKey>,
+        config: &VideoEncoderConfig,
+    ) -> Result<Scene, String> {
         let with = self.scenes.as_ref().ok_or(NO_SCENES)?;
-        let collection = with.scenes.snapshot();
-        if collection.scene(scene).is_none() {
+        let (key, collection) = with.scenes.keyed_snapshot();
+        // Another collection's scene of the same number was never chosen.
+        if key.as_ref() != chosen_in || collection.scene(scene).is_none() {
             return Err(SCENE_GONE.to_owned());
         }
         let document = SceneDocument {

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use openrecord_application::ports::preferences::{DelayEffectsPreferences, DelayFiller};
+use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_domain::ids::SceneId;
 use serde::{Deserialize, Serialize};
 
@@ -14,8 +15,16 @@ use super::DecodeError;
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum StoredFiller {
     Replay,
-    Media { file: String },
-    Scene { id: u64 },
+    Media {
+        file: String,
+    },
+    Scene {
+        id: u64,
+        /// The key of its collection. Without it, the scene is not played
+        /// while a collection of the library is open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection: Option<String>,
+    },
 }
 
 /// The effects as stored.
@@ -42,7 +51,10 @@ pub(super) fn encode_delay_effects(
         DelayFiller::Media(path) => StoredFiller::Media {
             file: path.to_str()?.to_owned(),
         },
-        DelayFiller::Scene(scene) => StoredFiller::Scene { id: scene.get() },
+        DelayFiller::Scene { scene, collection } => StoredFiller::Scene {
+            id: scene.get(),
+            collection: collection.as_ref().map(|key| key.as_str().to_owned()),
+        },
     };
     Some(StoredDelayEffects {
         filler,
@@ -69,7 +81,10 @@ pub(super) fn decode_delay_effects(
         filler: match &stored.filler {
             StoredFiller::Replay => DelayFiller::Replay,
             StoredFiller::Media { file } => DelayFiller::Media(PathBuf::from(file)),
-            StoredFiller::Scene { id } => DelayFiller::Scene(SceneId::from_raw(*id)),
+            StoredFiller::Scene { id, collection } => DelayFiller::Scene {
+                scene: SceneId::from_raw(*id),
+                collection: collection.as_ref().map(CollectionKey::new),
+            },
         },
         smart_replays: stored.smart_replays,
         broadcast_only: stored.broadcast_only,
@@ -133,7 +148,14 @@ mod tests {
         for filler in [
             DelayFiller::Replay,
             DelayFiller::Media(file()),
-            DelayFiller::Scene(SceneId::from_raw(7)),
+            DelayFiller::Scene {
+                scene: SceneId::from_raw(7),
+                collection: None,
+            },
+            DelayFiller::Scene {
+                scene: SceneId::from_raw(7),
+                collection: Some(CollectionKey::new("stream-0001")),
+            },
         ] {
             let chosen = effects(filler);
             open(&path).save_delay_effects(&chosen).unwrap();
@@ -150,6 +172,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains(&format!("\"version\": {VERSION}")), "{text}");
         assert!(text.contains("\"kind\": \"scene\""), "{text}");
+        assert!(text.contains("\"collection\": \"stream-0001\""), "{text}");
     }
 
     #[test]
@@ -162,6 +185,15 @@ mod tests {
             decode(text.as_bytes()).map(|saved| saved.delay_effects)
         };
         assert_eq!(with(valid), Ok(Some(DelayEffectsPreferences::DEFAULT)));
+        // As written before the collection was kept with the scene.
+        let old = valid.replace(r#""kind":"replay""#, r#""kind":"scene","id":5"#);
+        assert_eq!(
+            with(&old).unwrap().unwrap().filler,
+            DelayFiller::Scene {
+                scene: SceneId::from_raw(5),
+                collection: None,
+            }
+        );
         for (from, to) in [
             (r#""kind":"replay""#, r#""kind":"advert""#),
             (r#""kind":"replay""#, r#""kind":"media","file":"brb.png""#),

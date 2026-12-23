@@ -7,15 +7,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
-use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::in_memory::{InMemoryPreferencesStore, InMemorySceneLibrary};
 use openrecord_application::ports::preferences::{
     DelayEffectsPreferences, DelayFiller, DelayPolicyPreferences, DelayProfile, PreferencesStore,
 };
+use openrecord_application::ports::scenes::CollectionKey;
+use openrecord_application::services::scene::SceneCollections;
 
 use super::{speed_text, Switch, CATCH_UP, FILLER, FILLER_SCENE, REPLAYS, SLOW};
 use crate::locale::{Language, Locale};
 use crate::native::file_dialog::{FakeFileDialogs, Picked};
-use crate::services::UiServices;
+use crate::services::{ScenePersistence, SceneServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
@@ -40,6 +42,16 @@ fn open(
     profile: DelayProfile,
     scenes: &[&str],
 ) -> (VisualTestContext, Entity<SettingsView>, Rc<FakeFileDialogs>) {
+    open_over(preferences, profile, scenes, UiServices::in_memory().scenes)
+}
+
+/// The same over the collection `edited` has open.
+fn open_over(
+    preferences: &Arc<InMemoryPreferencesStore>,
+    profile: DelayProfile,
+    scenes: &[&str],
+    edited: SceneServices,
+) -> (VisualTestContext, Entity<SettingsView>, Rc<FakeFileDialogs>) {
     preferences
         .save_delay_policy(DelayPolicyPreferences {
             profile,
@@ -49,6 +61,7 @@ fn open(
     let mut app = TestAppContext::single();
     let services = UiServices {
         preferences: Arc::clone(preferences) as Arc<dyn PreferencesStore>,
+        scenes: edited,
         ..UiServices::in_memory()
     };
     for name in scenes {
@@ -171,6 +184,7 @@ fn a_scene_is_chosen_among_the_users() {
     let (mut cx, view, _) = open(&preferences, DelayProfile::Balanced, &["Game", "BRB"]);
     let scenes: Vec<_> = cx.update(|_, cx| {
         super::scenes(cx)
+            .1
             .into_iter()
             .map(|(scene, _)| scene)
             .collect()
@@ -178,7 +192,53 @@ fn a_scene_is_chosen_among_the_users() {
     // The right end of the choice: a scene, the first one.
     press(&view, &mut cx, (FILLER, 0), "end");
     let filler = || preferences.delay_effects().unwrap().unwrap().filler;
-    assert_eq!(filler(), DelayFiller::Scene(scenes[0]));
+    let chosen = |index: usize| DelayFiller::Scene {
+        scene: scenes[index],
+        collection: None,
+    };
+    assert_eq!(filler(), chosen(0));
     press(&view, &mut cx, (FILLER_SCENE, scenes[1].get()), "enter");
-    assert_eq!(filler(), DelayFiller::Scene(scenes[1]));
+    assert_eq!(filler(), chosen(1));
+}
+
+#[test]
+fn a_scene_chosen_in_another_collection_is_not_lit_as_this_ones() {
+    let collections = Arc::new(
+        SceneCollections::open(Arc::new(InMemorySceneLibrary::default()))
+            .unwrap()
+            .collections,
+    );
+    let brb = collections.service().add_scene(Some("BRB")).unwrap();
+    let first = collections.open_key();
+    let other = collections.duplicate(None).unwrap();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let edited = SceneServices::from_collections(
+        Arc::clone(&collections),
+        UiServices::in_memory().scenes.files,
+        ScenePersistence::Memory,
+    );
+    let (mut cx, view, _) = open_over(&preferences, DelayProfile::Balanced, &[], edited);
+    let filler = || preferences.delay_effects().unwrap().unwrap().filler;
+    let of = |collection: &CollectionKey| DelayFiller::Scene {
+        scene: brb,
+        collection: Some(collection.clone()),
+    };
+    let state = |view: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let effects = view.delay.effects.shown().cloned().unwrap();
+            let (key, scenes) = super::scenes(cx);
+            super::chosen_scene(&effects.filler, key.as_ref(), &scenes)
+        })
+    };
+    press(&view, &mut cx, (FILLER, 0), "end");
+    assert_eq!(filler(), of(&first));
+    assert_eq!(state(&view, &mut cx), Some(Ok(brb)));
+
+    // The same number is there, and is another scene.
+    collections.switch(&other).unwrap();
+    assert_eq!(state(&view, &mut cx), Some(Err(())), "said to be missing");
+    view.update(&mut cx, |_, cx| cx.notify());
+    frame(&mut cx);
+    press(&view, &mut cx, (FILLER_SCENE, brb.get()), "enter");
+    assert_eq!(filler(), of(&other), "chosen here, by the user");
 }

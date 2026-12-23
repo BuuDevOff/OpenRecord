@@ -75,6 +75,10 @@ impl SceneCollectionRepository for OpenCollection {
     fn save(&self, document: &SceneDocument) -> Result<(), ApplicationError> {
         self.library.save(&self.key(), document)
     }
+
+    fn key(&self) -> Option<CollectionKey> {
+        Some(Self::key(self))
+    }
 }
 
 /// Result of [`SceneCollections::open`].

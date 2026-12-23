@@ -55,7 +55,11 @@ sign nor be slowed, and a catch-up could not play faster.
    once, so **a scene is drawn without anything captured**: a preview of
    its own, over a copy of the collection, that is given no capture port.
    Displays, windows, cameras and capture cards are left out by
-   construction, not by a check.
+   construction, not by a check. The scene is kept with the key of its
+   collection: identifiers are per collection (ADR-0129), and the scene of
+   the same number in another one was never chosen to leave without delay.
+   With another collection open, the last moments play and the page says
+   why.
 4. **A director per destination** answers the controller at its splices:
    which moments to replay (Smart Flashback over what that destination
    broadcast and the user's exclusions), and which marked span a gradual

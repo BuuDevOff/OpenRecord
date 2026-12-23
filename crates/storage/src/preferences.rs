@@ -137,7 +137,7 @@
 //!     "disk_gib": 4
 //!   },
 //!   "delay_effects": {
-//!     "filler": { "kind": "scene", "id": 5 },
+//!     "filler": { "kind": "scene", "id": 5, "collection": "stream" },
 //!     "smart_replays": true,
 //!     "broadcast_only": true,
 //!     "max_replays": 2,
@@ -151,11 +151,13 @@
 //!
 //! `delay_effects` says what plays beside the delayed content (ADR-0301):
 //! the filler while a delay builds (`"replay"`, `"media"` with the full
-//! path of its `file`, or `"scene"` with its `id`), whether the moments
-//! replayed are chosen, whether only what the viewers saw is replayed, how
-//! often a moment is (0 to 10), the REPLAY sign, the speed of replays (25 to
-//! 90, `null` for their own) and of a gradual catch-up (105 to 200, `null`
-//! to drop packets), and whether marked spans are jumped over. It is `null`
+//! path of its `file`, or `"scene"` with its `id` and the key of its
+//! `collection`, without which it does not play while a collection of the
+//! library is open), whether the moments replayed are chosen, whether only
+//! what the viewers saw is replayed, how often a moment is (0 to 10), the
+//! REPLAY sign, the speed of replays (25 to 90, `null` for their own) and
+//! of a gradual catch-up (105 to 200, `null` to drop packets), and whether
+//! marked spans are jumped over. It is `null`
 //! until the user changes it. An unknown kind, a value out of bounds or a
 //! relative path makes the file corrupt. Version 26 is the same without
 //! it, which then reads as `null`.

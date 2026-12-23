@@ -68,6 +68,12 @@ pub trait SceneCollectionRepository: Send + Sync {
 
     /// Save `document`, replacing what was saved.
     fn save(&self, document: &SceneDocument) -> Result<(), ApplicationError>;
+
+    /// Which collection of a library this keeps; `None` when it is not one
+    /// of a library. Never blocks on the disk.
+    fn key(&self) -> Option<CollectionKey> {
+        None
+    }
 }
 
 /// Names one collection of a [`SceneCollectionLibrary`]. The adapter
