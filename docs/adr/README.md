@@ -261,6 +261,7 @@ supersede an earlier one; we never edit history.
 | [0348](0348-a-streams-titles-are-sent-once-it-runs.md) | A stream's titles are sent once it runs, and the notice names the channel | Proposed |
 | [0349](0349-the-software-encoders-at-their-limits.md) | The software encoders at their limits | Proposed |
 | [0346](0346-plugins-in-one-file-and-the-registrys-news.md) | Plugins in one file, and the registry's news | Proposed |
+| [0351](0351-one-copy-of-a-settings-file-per-older-version.md) | One copy of a settings file is kept per older format version | Proposed |
 
 ## Writing a new ADR
 

@@ -1,5 +1,5 @@
 //! The settings file a build found, kept before a save replaces it with
-//! one that build, or the next one, cannot read back.
+//! one that build, or the next one, cannot read back (ADR-0351).
 //!
 //! Up to three kinds of files are kept, next to the settings file:
 //!

@@ -13,7 +13,8 @@
   and ADR-0027 (recordings folder), with the unmerged branch
   `feat/recordings-folder` (commit `8fc904f`). ADR-0064 (plugin data)
   and ADR-0065 (platform ports).
-- **Supersedes / superseded by:** none
+- **Supersedes / superseded by:** rule 7 is changed by ADR-0351
+  (proposed) for the settings files other than the scenes.
 - **Amended by:** ADR-0159 (carries out "Backup, reset, import and
   export" and departs from it where it says so); ADR-0228 (writes the
   `RecordingLibrary` port as a list of a folder, without the index and
@@ -82,12 +83,7 @@ scene store; this section makes them the rule for new files.
    when opened, one step per version, and the original bytes are copied
    to a free `<file>.v<old version>[-n]` with `create_new` just before
    the first save overwrites the file. If the copy fails, the save
-   fails. The settings files other than the scenes, some of which are
-   written in the lowest version that holds their contents, keep the
-   last file of each older version instead, as
-   `<file>.last-v<old version>`, which the next one of that version
-   replaces; `<file>.v<version>[-n]` is then only a file the build could
-   not read, never replaced (`crates/storage/src/original.rs`).
+   fails.
 8. **Error text without paths.** No error `Display` and no log line
    holds a path, a file name the user chose, or anything read from a
    file; logs carry kinds and counts. The UI may show a path on the
