@@ -25,12 +25,14 @@ const PICTURE: u64 = 100 * MS;
 /// Clock time everything starts at.
 const START_NS: i64 = 5_000_000_000;
 
-/// Files of as many pictures as the digits of their name say.
+/// Files of as many pictures as the digits of their name say. None of a
+/// "torn" one can be decoded.
 struct Files;
 
 struct Clip {
     pictures: u64,
     next: u64,
+    torn: bool,
 }
 
 impl VideoFileReader for Files {
@@ -38,7 +40,11 @@ impl VideoFileReader for Files {
         let name = path.to_str().unwrap();
         let digits: String = name.chars().filter(char::is_ascii_digit).collect();
         let pictures = digits.parse().map_err(|_| "Not a video.".to_owned())?;
-        Ok(Box::new(Clip { pictures, next: 0 }))
+        Ok(Box::new(Clip {
+            pictures,
+            next: 0,
+            torn: name.contains("torn"),
+        }))
     }
 }
 
@@ -53,6 +59,9 @@ impl VideoFileStream for Clip {
     }
 
     fn next_picture(&mut self) -> Result<Option<VideoFilePicture>, String> {
+        if self.torn {
+            return Err("This picture cannot be decoded.".to_owned());
+        }
         if self.next == self.pictures {
             return Ok(None);
         }
@@ -265,6 +274,22 @@ fn a_playlist_tells_the_file_playing_and_the_next_one() {
     rig.edit(SourceKind::MediaPlaylist(MediaPlaylist { cue, ..playlist }));
     let cues = rig.wait("the cued file", |cues| !cues.is_empty());
     assert_eq!(cues, [heard("b 9", 500, 500)]);
+}
+
+/// It opens, its sound could be read, and it shows nothing: were it heard,
+/// it would be over the last picture of the file before it.
+#[test]
+fn a_file_of_a_playlist_that_shows_nothing_is_not_heard() {
+    let mut rig = Rig::new(SourceKind::MediaPlaylist(MediaPlaylist {
+        files: ["a 8", "torn 9"].map(str::to_owned).to_vec(),
+        looping: false,
+        ..MediaPlaylist::default()
+    }));
+    rig.wait("the first file", |cues| !cues.is_empty());
+    // The end of the first file is read, so the second one is tried.
+    rig.advance(700);
+    let cues = rig.wait("the end of the list", |cues| cues.len() == 1);
+    assert_eq!(cues, [heard("a 8", 0, 0)]);
 }
 
 #[test]

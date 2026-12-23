@@ -406,6 +406,7 @@ impl Walk<'_> {
                 Ok(Played::Stopped) => return Ok(()),
                 Err(reason) => {
                     failed += 1;
+                    self.passes.expect_nothing();
                     // Nothing of it was shown, but a playlist resumed into
                     // it is already that far on the clock.
                     started_ns = started_ns.saturating_add(into_ns);
@@ -444,13 +445,6 @@ impl Walk<'_> {
         if into_ns > 0 {
             stream.seek(into_ns)?;
         }
-        self.passes
-            .begin(path, started_ns, started_ns.saturating_add(into_ns));
-        let next = self.playlist.item_at(playing.position.saturating_add(1));
-        if let (Some(length), Some(next)) = (info.duration_ns, next) {
-            let ends_ns = started_ns.saturating_add(length.max(SHORTEST_NS));
-            self.passes.expect(&self.playlist.files[next], ends_ns);
-        }
         let mut end_ns = 0_u64;
         let mut pictures = 0_u64;
         loop {
@@ -468,6 +462,17 @@ impl Walk<'_> {
                 }
             };
             pictures += 1;
+            if pictures == 1 {
+                // Not before: a file without a picture is skipped, and
+                // must not be heard meanwhile.
+                self.passes
+                    .begin(path, started_ns, started_ns.saturating_add(into_ns));
+                let next = self.playlist.item_at(playing.position.saturating_add(1));
+                if let (Some(length), Some(next)) = (info.duration_ns, next) {
+                    let ends_ns = started_ns.saturating_add(length.max(SHORTEST_NS));
+                    self.passes.expect(&self.playlist.files[next], ends_ns);
+                }
+            }
             self.behind.catch_up(stream.as_mut(), &picture, started_ns);
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
             let delivery = Delivery::Picture {

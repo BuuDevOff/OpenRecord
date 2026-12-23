@@ -116,8 +116,8 @@ ffmpeg.
 - `cargo test -p openrecord-application --lib -- inputs::sounds
   scene_sound sound_problems`: the cues of a looping and a non-looping
   video, of a pause, of a scene left and shown again, and of a playlist
-  with a file that cannot be played and with Next, on a manual clock; the
-  troubles told by source.
+  with a file that cannot be opened, one that shows nothing and Next, on a
+  manual clock; the troubles told by source.
 - `cargo test -p openrecord-audio --lib --test sound_trouble`: the problem
   kept, replaced and forgotten.
 - `cargo test -p openrecord-capture --test sound_of_videos`: in MP4, MOV,
