@@ -265,6 +265,12 @@ fn a_plugin_is_added_from_the_page_which_says_how_it_goes() {
     let input = routing.document().inputs[1].clone();
     assert_eq!(input.name, "A Tone");
     assert_eq!(input.kind, InputKind::of_plugin(&tone()));
+    // Where it stands is not read yet: it is not said to be missing.
+    let words = audio_plugins::words(&input.kind, said(&cx).as_deref(), Language::English);
+    assert_eq!(
+        words.as_deref(),
+        Some(text(Key::AudioSourcePluginUnread, Language::English))
+    );
 
     // Not listed: it was removed since.
     read_again(&mut cx);

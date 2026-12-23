@@ -51,7 +51,7 @@ pub(super) struct InputsSection {
     /// A list or an edit runs.
     busy: bool,
     /// The plugins that provide sound, as last read for the inputs that
-    /// play one; `None` until read.
+    /// play one; `None` until read, and while no input plays one.
     pub(super) plugins: Option<Vec<PluginSoundSource>>,
     /// Why the last edit was not applied.
     problem: Option<AudioProblem>,

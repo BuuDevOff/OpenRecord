@@ -12,22 +12,18 @@ use openrecord_domain::audio_routing::InputKind;
 
 use crate::locale::{fill, text, Key, Language};
 
-/// The plugins that provide sound, for the inputs that play one; none
-/// when no input does. Reads files.
+/// The plugins that provide sound, for the inputs that play one; `None`,
+/// as before the first read, when no input does. Reads files.
 pub(super) fn read(
     routing: Option<&AudioRoutingService>,
     offers: &dyn AudioInputOffers,
-) -> Vec<PluginSoundSource> {
+) -> Option<Vec<PluginSoundSource>> {
     let played = routing.is_some_and(|routing| {
         let document = routing.document();
         let mut kinds = document.inputs.iter().map(|input| &input.kind);
         kinds.any(|kind| kind.played_plugin().is_some())
     });
-    if played {
-        offers.plugins()
-    } else {
-        Vec::new()
-    }
+    played.then(|| offers.plugins())
 }
 
 /// What an input of `kind` that plays a plugin says of it, from

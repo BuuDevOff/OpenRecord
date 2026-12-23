@@ -392,8 +392,8 @@ impl SettingsView {
                         view.audio_devices.report = Some(report);
                         cx.notify();
                     }
-                    if view.audio_inputs.plugins.as_ref() != Some(&plugins) {
-                        view.audio_inputs.plugins = Some(plugins);
+                    if view.audio_inputs.plugins != plugins {
+                        view.audio_inputs.plugins = plugins;
                         cx.notify();
                     }
                     let monitor = &mut view.audio_devices.monitor;
