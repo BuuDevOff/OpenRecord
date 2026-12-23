@@ -26,7 +26,8 @@ use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
 use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
-use super::super::program_record::ProgramRecorder;
+use super::super::program_record::encoder_place::ProgramEncode;
+use super::super::program_record::{ProgramRecorder, ProgramSide};
 use super::super::stamp::stamped_muxer;
 use super::encoder_fallback::{launched, once_more, NotReady};
 use super::media_foundation::first_card;
@@ -159,6 +160,45 @@ fn record_and_go_live_go_on_when_the_cards_encoder_does_not_open() {
         outputs.stop_stream().expect("the stream stops");
         assert!(Arc::ptr_eq(&kept, &program.prepared.get().unwrap()));
     }
+}
+
+/// What a start plans on is read once the encoder was tried: neither the
+/// codecs a stream may ask for nor the place of a recording come from one
+/// that then gives way.
+#[test]
+fn a_start_plans_on_the_encoder_that_opens() {
+    let test = "a_start_plans_on_the_encoder_that_opens";
+    let listed = |program: &WindowsProgram| {
+        let kept = program.prepared.get().unwrap();
+        program.prepared.keep(Prepared {
+            path: HARDWARE,
+            device: kept.device.clone(),
+            display: kept.display,
+            encoder: Some(controls(described(
+                MF_HARDWARE_BACKEND_ID,
+                BackendKind::HardwareAmd,
+                &[VideoCodec::H264, VideoCodec::Hevc],
+            ))),
+            passed: Vec::new(),
+            scene_device: SceneDevice::on(AdapterPreference::Warp),
+        });
+    };
+    let Some(streams) = on_a_failing_card(test, false) else {
+        return;
+    };
+    listed(&streams);
+    assert_eq!(
+        streams.stream_codecs(),
+        [VideoCodec::H264, VideoCodec::Av1],
+        "no HEVC on Microsoft's encoder"
+    );
+    let records = on_a_failing_card(test, false).expect("the same computer");
+    listed(&records);
+    assert_eq!(
+        records.encode(),
+        ProgramEncode::of_path(SOFTWARE),
+        "Record is placed on it"
+    );
 }
 
 /// The clips and the emergency slate of a stream are encoded by the

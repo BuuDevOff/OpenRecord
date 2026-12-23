@@ -87,7 +87,8 @@ pub trait ProgramSide: Send + Sync {
     fn video_codec(&self) -> VideoCodec;
 
     /// The program's stream encode, which each recording's settings are
-    /// compared with to share it (ADR-0262).
+    /// compared with to share it (ADR-0262). Asked at a start: it may try
+    /// the encoder, as the first launch does (ADR-0324).
     fn encode(&self) -> ProgramEncode;
 
     /// The codec of each sound track `tracks` keeps that a recording on
@@ -121,7 +122,7 @@ impl ProgramSide for WindowsProgram {
     }
 
     fn encode(&self) -> ProgramEncode {
-        ProgramEncode::of_path(self.path())
+        ProgramEncode::of_path(self.path_at_start())
     }
 
     /// Those of the routing's recorded tracks, when the program has an

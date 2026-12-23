@@ -922,6 +922,11 @@ impl WindowsProgram {
         self.prepared().path
     }
 
+    /// The video path a pipeline started now takes, its encoder tried.
+    pub(in crate::recording) fn path_at_start(&self) -> VideoPath {
+        self.for_start().path
+    }
+
     /// The codecs of the recorded tracks `tracks` keeps, in the routing as
     /// it is now; empty without an audio engine to take the sound from.
     #[must_use]
@@ -1137,8 +1142,10 @@ impl ProgramLauncher for WindowsProgram {
         Some(self.own_rate(prepared.path, self.settled_rate(&prepared, rate), rate))
     }
 
+    /// Read by a start of Go Live: the encoder is tried first, so that no
+    /// stream is planned on one that then gives way (ADR-0330).
     fn stream_codecs(&self) -> Vec<VideoCodec> {
-        stream_encode::codecs(&self.prepared())
+        stream_encode::codecs(&self.for_start())
     }
 }
 
