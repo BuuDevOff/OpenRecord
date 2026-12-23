@@ -1302,3 +1302,33 @@ fn a_trial_tells_whether_a_config_encodes() {
         .trial(&other, config(VideoCodec::H264, cbr(800)), cbr(900))
         .is_err());
 }
+
+/// The threads the user gives Microsoft's encoder (ADR-0345), up to the
+/// 16 it takes: every count gives every picture.
+#[test]
+fn h264_on_any_number_of_threads_decodes_back_to_its_frames() {
+    let test = "h264_on_any_number_of_threads_decodes_back_to_its_frames";
+    if software_present(test, VideoCodec::H264).is_none() || !tools_present(test) {
+        return;
+    }
+    let count = FPS;
+    for threads in [1, 3, 16, 64] {
+        let backend =
+            MediaFoundationBackend::new().with_software_threads(std::num::NonZeroU8::new(threads));
+        let mut encoder = block_on(backend.open_video_encoder(
+            &BackendId::new(MF_SOFTWARE_BACKEND_ID),
+            config(
+                VideoCodec::H264,
+                RateControlMode::ConstantBitrate {
+                    bitrate_kbps: 1_600,
+                    buffer_ms: 1_000,
+                },
+            ),
+        ))
+        .expect("the software encoder opens");
+        let packets = encode(encoder.as_mut(), count, WIDTH, &[]);
+        assert_eq!(packets.len(), count as usize, "{threads} threads");
+        let decoded = decode(VideoCodec::H264, &packets, &format!("threads-{threads}"));
+        assert_pictures_match(&decoded, count, 24.0);
+    }
+}

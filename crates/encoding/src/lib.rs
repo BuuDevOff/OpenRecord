@@ -43,7 +43,7 @@ mod software_av1;
 #[cfg(windows)]
 pub use media_foundation::MediaFoundationBackend;
 pub use media_foundation::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
-pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, RAV1E_BACKEND_ID};
+pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, ThreadedRav1e, RAV1E_BACKEND_ID};
 
 /// Payload of a synthetic packet: the frame timestamp's ticks, little
 /// endian, so tests can check that packets map back to their frames.

@@ -4,6 +4,8 @@
 //! runner. It is far from real time at high resolutions; hardware
 //! backends are the production path.
 
+use std::num::NonZeroU8;
+
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind, EncodedPacket,
@@ -37,6 +39,19 @@ fn to_rav1e_quantizer(value: u8) -> usize {
 /// mode rav1e reads any `quantizer` below 255 as the highest it may use,
 /// and its default is 100, so a low bitrate on busy pictures overshot.
 const UNCAPPED_QUANTIZER: usize = 255;
+
+/// The lowest rav1e quantizer of a bitrate mode, whatever is left of its
+/// bitrate; [`to_rav1e_quantizer`] of quality 8.
+///
+/// Without one, rav1e 0.8.1 aims every next frame of a picture that cannot
+/// spend its bitrate (a still or black scene) at a finer quantizer than
+/// the last, below the finest there is, until its 64-bit logarithm
+/// overflows: a debug build panics after 1 to 11 seconds, a release build
+/// goes on from a wrapped value. The floor holds the aim where it is. It
+/// is also what the frames after a cut are first encoded at, before the
+/// rate control has seen them, so it is no finer than the eye needs
+/// (ADR-0349).
+const FINEST_QUANTIZER: u8 = 40;
 
 /// The longest RDO lookahead under [`LatencyMode::LowLatency`]: the
 /// lookahead of rav1e's fastest presets (speed 8 and up), so slower
@@ -153,6 +168,7 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
         RateControlMode::VariableBitrate { average_kbps, .. } => {
             encoder.bitrate = i32::try_from(u64::from(average_kbps) * 1_000).unwrap_or(i32::MAX);
             encoder.quantizer = UNCAPPED_QUANTIZER;
+            encoder.min_quantizer = FINEST_QUANTIZER;
         }
         // rav1e has one quality mode, a flat base quantizer with fixed
         // offsets per frame type; constant quality and constant QP both
@@ -171,10 +187,23 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
         } => {
             encoder.bitrate = i32::try_from(u64::from(bitrate_kbps) * 1_000).unwrap_or(i32::MAX);
             encoder.quantizer = UNCAPPED_QUANTIZER;
+            encoder.min_quantizer = FINEST_QUANTIZER;
             encoder.reservoir_frame_delay = Some(reservoir_frames(buffer_ms, config.frame_rate));
         }
     }
     encoder
+}
+
+/// The smallest part of a picture worth a tile of its own, in pixels:
+/// under 160 x 160, a tile's own headers and lost predictions cost more than
+/// its thread saves.
+const TILE_PIXELS: u32 = 160 * 160;
+
+/// How many tiles `threads` encode a picture in: rav1e shares a frame
+/// between threads by tile.
+fn tiles(threads: NonZeroU8, width: u32, height: u32) -> usize {
+    let most = (width.saturating_mul(height) / TILE_PIXELS).max(1);
+    u32::from(threads.get()).min(most) as usize
 }
 
 /// An AV1 encoding session.
@@ -198,11 +227,31 @@ impl std::fmt::Debug for Rav1eVideoEncoder {
 impl Rav1eVideoEncoder {
     /// Open a session for `config`, or explain why rav1e cannot honour it.
     pub fn new(config: VideoEncoderConfig) -> Result<Self, EncoderError> {
+        Self::with_threads(config, None)
+    }
+
+    /// As [`new`](Self::new), on a pool of `threads` of its own, the
+    /// picture cut into as many tiles as they can encode at once
+    /// (ADR-0345); as `new` with `None`.
+    ///
+    /// # Errors
+    ///
+    /// Why rav1e cannot honour `config`.
+    pub fn with_threads(
+        config: VideoEncoderConfig,
+        threads: Option<NonZeroU8>,
+    ) -> Result<Self, EncoderError> {
         validate(&config)?;
-        // One thread keeps per-frame latency minimal; 0 lets rav1e pick.
-        let threads = usize::from(config.latency == LatencyMode::ZeroLatency);
+        let mut encoder = rav1e_config(&config);
+        let threads = if let Some(threads) = threads {
+            encoder.tiles = tiles(threads, config.width, config.height);
+            usize::from(threads.get())
+        } else {
+            // One thread keeps per-frame latency minimal; 0 lets rav1e pick.
+            usize::from(config.latency == LatencyMode::ZeroLatency)
+        };
         let context = Config::new()
-            .with_encoder_config(rav1e_config(&config))
+            .with_encoder_config(encoder)
             .with_threads(threads)
             .new_context::<u8>()
             .map_err(|error| EncoderError::UnsupportedConfig(error.to_string()))?;
@@ -372,6 +421,51 @@ impl VideoEncoder for Rav1eVideoEncoder {
     }
 }
 
+/// [`Rav1eBackend`] whose sessions run on the threads the user chose
+/// (ADR-0345).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThreadedRav1e {
+    /// The threads of each session; `None` for as many as rav1e chooses.
+    pub threads: Option<NonZeroU8>,
+}
+
+#[async_trait::async_trait]
+impl EncodingPort for ThreadedRav1e {
+    async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
+        Rav1eBackend.describe_backends().await
+    }
+
+    async fn open_video_encoder(
+        &self,
+        backend: &BackendId,
+        config: VideoEncoderConfig,
+    ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
+        known(backend)?;
+        Ok(Box::new(Rav1eVideoEncoder::with_threads(
+            config,
+            self.threads,
+        )?))
+    }
+
+    async fn open_audio_encoder(
+        &self,
+        backend: &BackendId,
+        config: AudioEncoderConfig,
+    ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        Rav1eBackend.open_audio_encoder(backend, config).await
+    }
+}
+
+/// Whether `backend` is this one.
+fn known(backend: &BackendId) -> Result<(), EncoderError> {
+    if backend.as_str() == RAV1E_BACKEND_ID {
+        return Ok(());
+    }
+    Err(EncoderError::UnsupportedConfig(format!(
+        "unknown backend {backend}"
+    )))
+}
+
 /// [`EncodingPort`] exposing the rav1e software AV1 backend.
 #[derive(Debug, Default)]
 pub struct Rav1eBackend;
@@ -441,11 +535,7 @@ impl EncodingPort for Rav1eBackend {
         backend: &BackendId,
         config: VideoEncoderConfig,
     ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-        if backend.as_str() != RAV1E_BACKEND_ID {
-            return Err(EncoderError::UnsupportedConfig(format!(
-                "unknown backend {backend}"
-            )));
-        }
+        known(backend)?;
         // `new` names every setting rav1e refuses.
         Ok(Box::new(Rav1eVideoEncoder::new(config)?))
     }
@@ -463,6 +553,8 @@ impl EncodingPort for Rav1eBackend {
 
 #[cfg(test)]
 mod rate_tests;
+#[cfg(test)]
+mod thread_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,8 @@
 //! The Media Foundation backends behind the encoder port (Windows,
 //! ADR-0062, ADR-0237).
 
+use std::num::NonZeroU8;
+
 use async_trait::async_trait;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError, EncodingPort,
@@ -38,6 +40,9 @@ pub struct MediaFoundationBackend {
     adapter: Option<i64>,
     /// The device whose textures the sessions read; CPU frames without it.
     textures: Option<TextureDevice>,
+    /// The threads Microsoft's encoders run on; as many as they choose
+    /// without it.
+    threads: Option<NonZeroU8>,
 }
 
 impl MediaFoundationBackend {
@@ -48,6 +53,7 @@ impl MediaFoundationBackend {
             preferred_vendor: None,
             adapter: None,
             textures: None,
+            threads: None,
         }
     }
 
@@ -59,6 +65,7 @@ impl MediaFoundationBackend {
             preferred_vendor: Some(vendor_id),
             adapter: None,
             textures: None,
+            threads: None,
         }
     }
 
@@ -71,6 +78,7 @@ impl MediaFoundationBackend {
             preferred_vendor: None,
             adapter: Some(luid),
             textures: None,
+            threads: None,
         }
     }
 
@@ -80,6 +88,15 @@ impl MediaFoundationBackend {
     #[must_use]
     pub fn reading_textures(mut self, device: TextureDevice) -> Self {
         self.textures = Some(device);
+        self
+    }
+
+    /// Run Microsoft's software encoders on `threads` threads, up to the
+    /// 16 they take; on as many as they choose with
+    /// `None` (ADR-0345). A graphics card's encoder has none.
+    #[must_use]
+    pub const fn with_software_threads(mut self, threads: Option<NonZeroU8>) -> Self {
+        self.threads = threads;
         self
     }
 
@@ -242,7 +259,15 @@ impl MediaFoundationBackend {
                         "{backend}: the chosen encoder MFT is no longer listed"
                     ))
                 })?;
-            MfVideoEncoder::open(backend, item, config, self.textures.clone(), runtime)
+            let threads = self.threads.filter(|_| !item.entry.hardware);
+            MfVideoEncoder::open(
+                backend,
+                item,
+                config,
+                self.textures.clone(),
+                threads,
+                runtime,
+            )
         };
         let mut encoder = session(config.clone())?;
         if has_record(config.codec) && encoder.codec_config().is_none() {

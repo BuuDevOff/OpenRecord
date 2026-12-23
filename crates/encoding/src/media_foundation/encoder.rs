@@ -32,6 +32,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::mem::ManuallyDrop;
+use std::num::NonZeroU8;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -51,19 +52,20 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQuality,
     CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoEncodeQP,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
-    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFShutdown, IMFTransform, MEError,
-    METransformDrainComplete, METransformHaveOutput, METransformNeedInput, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSampleExtension_CleanPoint,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFT_MESSAGE_COMMAND_DRAIN,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING,
-    MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-    MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
-    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncNumWorkerThreads, CODECAPI_AVEncVideoEncodeQP, CODECAPI_AVEncVideoForceKeyFrame,
+    CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFMediaType,
+    IMFSample, IMFShutdown, IMFTransform, MEError, METransformDrainComplete, METransformHaveOutput,
+    METransformNeedInput, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFMediaType_Video, MFSampleExtension_CleanPoint, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
+    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO,
+    MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4, VT_UI8};
@@ -332,18 +334,25 @@ impl std::fmt::Debug for MfVideoEncoder {
 impl MfVideoEncoder {
     /// Open the MFT of `listed` for `config`, already checked against the
     /// backend's descriptor. Runs in the MTA, with `runtime` started. With
-    /// `textures` the session takes frames of that device only.
+    /// `textures` the session takes frames of that device only; with
+    /// `threads` the MFT runs on so many, when it can be told.
     pub fn open(
         backend: &'static str,
         listed: Listed,
         config: VideoEncoderConfig,
         textures: Option<TextureDevice>,
+        threads: Option<NonZeroU8>,
         runtime: MfRuntime,
     ) -> Result<Self, EncoderError> {
         let Listed { entry, activate } = listed;
         // SAFETY: creates the MFT the activation object describes.
         let transform: IMFTransform = unsafe { activate.ActivateObject() }
             .map_err(|e| backend_error(backend, "activate the encoder MFT", &e))?;
+        // Before the media types: the encoder reads it as it sets them.
+        if let Some(threads) = threads {
+            let kept = worker_threads(&transform, threads);
+            tracing::debug!(backend, threads, kept, "the software encoder's threads");
+        }
         let mut encoder = Self::open_transform(
             backend,
             transform,
@@ -961,6 +970,27 @@ fn unlock(transform: &IMFTransform) -> windows::core::Result<IMFMediaEventGenera
     transform.cast()
 }
 
+/// The most threads `CODECAPI_AVEncNumWorkerThreads` takes.
+pub(super) const MAX_WORKER_THREADS: u8 = 16;
+
+/// Have the encoder MFT `transform` run on `threads` threads; whether it
+/// says it does.
+pub(super) fn worker_threads(transform: &IMFTransform, threads: NonZeroU8) -> bool {
+    let wanted = u32::from(threads.get().min(MAX_WORKER_THREADS));
+    let Ok(codec_api) = transform.cast::<ICodecAPI>() else {
+        return false;
+    };
+    let guid = CODECAPI_AVEncNumWorkerThreads;
+    let value = variant(CodecValue::U32(wanted));
+    // SAFETY: a property GUID constant and a well-formed variant.
+    unsafe {
+        codec_api.IsSupported(&raw const guid).is_ok()
+            && codec_api
+                .SetValue(&raw const guid, &raw const value)
+                .is_ok()
+    }
+}
+
 /// Set every setting of `plan`; a required one the MFT does not support
 /// fails with its name.
 fn apply(backend: &str, codec_api: &ICodecAPI, plan: &EncodePlan) -> Result<(), EncoderError> {
@@ -1234,6 +1264,9 @@ impl Drop for MfVideoEncoder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::choice::software_choice;
+    use super::super::com::in_mta;
+    use super::super::enumerate::list;
     use super::*;
 
     #[test]
@@ -1254,6 +1287,40 @@ mod tests {
             parameter_sets(VideoCodec::Hevc, &hevc).unwrap(),
             vec![0, 0, 0, 1, 0x40, 1, 0, 0, 0, 1, 0x42, 1, 0, 0, 0, 1, 0x44, 1]
         );
+    }
+
+    /// Microsoft's H.264 encoder says how many threads it was given
+    /// (ADR-0345).
+    #[test]
+    fn the_software_encoder_takes_the_threads_it_is_given_up_to_sixteen() {
+        in_mta(|| {
+            let _runtime = MfRuntime::acquire().expect("start Media Foundation");
+            let listed = list(VideoCodec::H264).expect("list the encoder MFTs");
+            let entries: Vec<_> = listed.iter().map(|item| item.entry.clone()).collect();
+            let Some(chosen) = software_choice(&entries, VideoCodec::H264).cloned() else {
+                println!("SKIPPED: no Microsoft software H.264 encoder MFT");
+                return;
+            };
+            let item = listed.into_iter().find(|item| item.entry == chosen);
+            let item = item.expect("the one chosen is listed");
+            // SAFETY: creates the software encoder, in the MTA.
+            let transform: IMFTransform =
+                unsafe { item.activate.ActivateObject() }.expect("the software encoder");
+            for (given, runs) in [(1, 1), (3, 3), (16, 16), (64, 16)] {
+                assert!(worker_threads(&transform, NonZeroU8::new(given).unwrap()));
+                let codec_api: ICodecAPI = transform.cast().expect("ICodecAPI");
+                // SAFETY: a property GUID constant.
+                let value = unsafe { codec_api.GetValue(&CODECAPI_AVEncNumWorkerThreads) };
+                let value = value.expect("the threads are read back");
+                // SAFETY: the tag is read first, then the member it names.
+                let threads = unsafe {
+                    let inner = &value.Anonymous.Anonymous;
+                    assert_eq!(inner.vt, VT_UI4);
+                    inner.Anonymous.ulVal
+                };
+                assert_eq!(threads, runs, "{given} given");
+            }
+        });
     }
 
     #[test]
