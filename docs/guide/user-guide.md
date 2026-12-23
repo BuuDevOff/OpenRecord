@@ -133,9 +133,9 @@ Each topic page gives the details.
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.
-- An online plugin registry for the Marketplace tab, and plugins that give
-  a sound, an audio effect or a destination (one can already show pictures
-  or a text in a scene).
+- An online plugin registry for the Marketplace tab, and plugins that add
+  an audio effect or a destination (one can already show pictures or a text
+  in a scene, and give a sound).
 - In Instant Delay: emergency protection and sources kept live
   ([Instant Delay](instant-delay.md#built-not-in-the-app-yet)).
 
