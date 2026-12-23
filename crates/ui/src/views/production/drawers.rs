@@ -2,8 +2,8 @@
 //! recordings library.
 
 use gpui::{
-    div, prelude::*, Context, Div, FontWeight, Role, SharedString, Stateful, StyleRefinement,
-    Toggled,
+    div, prelude::*, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
+    StyleRefinement, Toggled, Window,
 };
 
 use openrecord_application::ports::panel_windows::PanelKind;
@@ -12,15 +12,39 @@ use super::actions::{CHAT, CLOSE};
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
 use super::surfaces::Drawer;
+use super::transport::reachable;
 use super::ProductionView;
-use crate::components::{ghost_button, glass_panel, icon_button, stat_row, IconName, GHOST_HEIGHT};
+use crate::components::{
+    ghost_button, glass_panel, icon_button, kept_focus, stat_row, tooltip, IconName, GHOST_HEIGHT,
+};
 use crate::locale::{language, say, text, Key};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::screen_reader;
 
 /// Height of a section title row in the performance panel.
 const SECTION_TITLE: f32 = 24.0;
+
+/// `button` of a drawer's header, whose only content is a glyph: a Tab
+/// stop with the shared focus ring, named `label` by its tooltip. Its
+/// focus lasts as long as the drawer shows.
+fn header_button(
+    button: Stateful<Div>,
+    id: &'static str,
+    label: &'static str,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let key = |part: &'static str| ElementId::from((ElementId::from(id), part));
+    let focus = kept_focus(key("focus"), window, cx);
+    let button = button
+        .role(Role::Button)
+        .aria_label(label)
+        .debug_selector(|| id.to_owned());
+    let button = tooltip(button, key("tip"), label, &focus, palette, window, cx);
+    reachable(button, &focus, radius::SM, palette, window)
+}
 
 /// Render the chat drawer (ADR-0232): its title, global or named after
 /// the one platform the filter selects, its pin and hide buttons, then
@@ -28,6 +52,7 @@ const SECTION_TITLE: f32 = 24.0;
 pub(super) fn chat(
     view: &ProductionView,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let language = language(cx);
@@ -43,12 +68,6 @@ pub(super) fn chat(
         pinned,
         palette,
     )
-    .debug_selector(|| "chat-pin".to_owned())
-    .role(Role::Button)
-    .aria_label(text(
-        if pinned { Key::ChatUnpin } else { Key::ChatPin },
-        language,
-    ))
     .aria_description(text(Key::ChatPinned, language))
     .aria_toggled(if pinned {
         Toggled::True
@@ -59,15 +78,16 @@ pub(super) fn chat(
         view.surfaces.set_chat_pinned(!pinned);
         view.request_redraw(cx);
     }));
+    let pin_label = text(if pinned { Key::ChatUnpin } else { Key::ChatPin }, language);
+    let pin = header_button(pin, "chat-pin", pin_label, palette, window, cx);
     let hide = ghost_button("chat-hide", false, false, palette)
-        .debug_selector(|| "chat-hide".to_owned())
         .w(px(GHOST_HEIGHT))
         .text_size(px(font_size::BODY + 1.0))
-        .role(Role::Button)
-        .aria_label(text(Key::ChatHide, language))
         .aria_keyshortcuts(shown_shortcut(cx, CHAT).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
         .child("×");
+    let hide_label = text(Key::ChatHide, language);
+    let hide = header_button(hide, "chat-hide", hide_label, palette, window, cx);
     glass_panel(palette)
         .debug_selector(|| "chat-drawer".to_owned())
         .children(view.light.overlay(palette))
@@ -99,15 +119,16 @@ pub(super) fn chat(
 
 /// Render the recordings library's dock: its header and close button,
 /// then the library itself (`super::library`), drawn from its cache
-/// unless it changed or `read`, a screen reader is attached
+/// unless it changed or a screen reader is attached
 /// (`views/screen_reader.rs`): the meters draw this page again up to 30
 /// times a second, and a folder may hold a thousand recordings.
 pub(super) fn library(
     view: &ProductionView,
     palette: &Palette,
-    read: bool,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
+    let read = window.is_a11y_active();
     glass_panel(palette)
         .debug_selector(|| "library-drawer".to_owned())
         .children(view.light.overlay(palette))
@@ -120,6 +141,7 @@ pub(super) fn library(
                     "library-close",
                     say(Key::PanelCloseRecordings),
                     palette,
+                    window,
                     cx,
                 )),
         )
@@ -134,6 +156,7 @@ pub(super) fn library(
 pub(super) fn performance(
     view: &ProductionView,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     glass_panel(palette)
@@ -148,6 +171,7 @@ pub(super) fn performance(
                     "performance-close",
                     say(Key::PanelClosePerformance),
                     palette,
+                    window,
                     cx,
                 )),
         )
@@ -242,14 +266,14 @@ fn close_button(
     id: &'static str,
     label: &'static str,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> impl IntoElement {
-    ghost_button(id, false, false, palette)
+    let button = ghost_button(id, false, false, palette)
         .w(px(GHOST_HEIGHT))
         .text_size(px(font_size::BODY + 1.0))
-        .role(Role::Button)
-        .aria_label(label)
         .aria_keyshortcuts(shown_shortcut(cx, CLOSE).aria)
         .on_click(cx.listener(|view, _, _, cx| view.close_drawer(cx)))
-        .child("×")
+        .child("×");
+    header_button(button, id, label, palette, window, cx)
 }

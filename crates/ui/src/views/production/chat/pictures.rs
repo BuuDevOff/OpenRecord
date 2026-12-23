@@ -210,7 +210,7 @@ pub fn switches(
     language: Language,
     palette: &Palette,
     chip: impl Fn(&'static str, bool) -> gpui::Stateful<Div>,
-    mut toggle: impl FnMut(gpui::Stateful<Div>, PictureSettings) -> gpui::Stateful<Div>,
+    mut toggle: impl FnMut(gpui::Stateful<Div>, &'static str, PictureSettings) -> gpui::Stateful<Div>,
 ) -> Div {
     let entries = [
         (
@@ -238,7 +238,7 @@ pub fn switches(
             .debug_selector(move || id.to_owned())
             .aria_label(text(key, language))
             .child(text(key, language));
-        row = row.child(toggle(switch, next));
+        row = row.child(toggle(switch, id, next));
     }
     row.child(
         div()

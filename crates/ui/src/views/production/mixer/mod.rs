@@ -45,15 +45,16 @@ use super::actions::MIXER;
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
 use super::ProductionView;
-use crate::components::{ghost_button, glass_panel};
+use crate::components::{ghost_button, glass_panel, tab_stop};
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
+use crate::tokens::radius;
 
 /// Render the mixer dock.
 pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let layout = view.workspace.layout();
@@ -64,33 +65,45 @@ pub(super) fn render(
         MixerDock::Bottom => (said(Key::MixerDockRight), said(Key::MixerDockRightName)),
         MixerDock::Right => (said(Key::MixerDockBelow), said(Key::MixerDockBelowName)),
     };
+    let dock = ghost_button("mixer-dock", false, false, palette)
+        .role(Role::Button)
+        .aria_label(dock_name)
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer_dock(cx)))
+        .child(dock_label);
+    let fold = ghost_button("mixer-toggle", false, false, palette)
+        .role(Role::Button)
+        .aria_label(said(if collapsed {
+            Key::MixerShowName
+        } else {
+            Key::MixerHideName
+        }))
+        .aria_expanded(!collapsed)
+        .aria_keyshortcuts(shown_shortcut(cx, MIXER).aria)
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
+        .child(said(if collapsed {
+            Key::MixerShow
+        } else {
+            Key::MixerHide
+        }));
     let header = panel_header(said(Key::MixerTitle), palette)
-        .child(dock::tabs(view, palette, cx))
-        .child(
-            ghost_button("mixer-dock", false, false, palette)
-                .role(Role::Button)
-                .aria_label(dock_name)
-                .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer_dock(cx)))
-                .child(dock_label),
-        )
+        .child(dock::tabs(view, palette, window, cx))
+        .child(tab_stop(
+            dock,
+            "mixer-dock",
+            radius::SM,
+            palette,
+            window,
+            cx,
+        ))
         .children(view.panels.button(PanelKind::Mixer, cx))
-        .child(
-            ghost_button("mixer-toggle", false, false, palette)
-                .role(Role::Button)
-                .aria_label(said(if collapsed {
-                    Key::MixerShowName
-                } else {
-                    Key::MixerHideName
-                }))
-                .aria_expanded(!collapsed)
-                .aria_keyshortcuts(shown_shortcut(cx, MIXER).aria)
-                .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
-                .child(said(if collapsed {
-                    Key::MixerShow
-                } else {
-                    Key::MixerHide
-                })),
-        );
+        .child(tab_stop(
+            fold,
+            "mixer-toggle",
+            radius::SM,
+            palette,
+            window,
+            cx,
+        ));
     let panel = glass_panel(palette)
         .children(view.light.overlay(palette))
         .flex_none()
@@ -113,11 +126,12 @@ pub(super) fn render(
 pub(super) fn render_alone(
     view: &ProductionView,
     palette: &Palette,
-    read: bool,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
+    let read = window.is_a11y_active();
     glass_panel(palette)
         .overflow_hidden()
-        .child(dock::tabs(view, palette, cx))
+        .child(dock::tabs(view, palette, window, cx))
         .child(dock::content(view, read, cx))
 }

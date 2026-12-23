@@ -274,6 +274,26 @@ pub(crate) struct Tree {
     active: Option<String>,
 }
 
+/// Roles a press alone uses, outside the lists, trees and menus whose
+/// own keys reach what they hold.
+const PRESSED_ROLES: [&str; 4] = ["Button", "Switch", "CheckBox", "Link"];
+
+impl Walk {
+    /// Every button and switch of `tree` a press uses and this walk never
+    /// reached: the keyboard cannot use it.
+    pub(crate) fn unreached(&self, tree: &Tree) -> Vec<String> {
+        tree.nodes
+            .iter()
+            .filter(|node| {
+                PRESSED_ROLES.contains(&node.role.as_str())
+                    && node.actions.iter().any(|action| action == "Click")
+                    && !self.keys.contains(&node.key)
+            })
+            .map(Node::describe)
+            .collect()
+    }
+}
+
 impl Tree {
     /// The node of the focused element; `None` when the focused element
     /// has no node (or nothing has the focus).
@@ -389,6 +409,8 @@ pub(crate) struct Walk {
     /// The name of every stop, in Tab order, the start first (`?` for a
     /// stop with no node).
     pub stops: Vec<String>,
+    /// The key of every stop that has a node.
+    keys: Vec<String>,
     /// Every stop a screen reader cannot read in full.
     pub problems: Vec<String>,
 }
@@ -407,6 +429,7 @@ pub(crate) fn walk_tab_stops(cx: &mut VisualTestContext, place: &str) -> Walk {
         let tree = tree(cx);
         if let Some(node) = tree.focused() {
             walk.stops.push(node.name().unwrap_or("").to_owned());
+            walk.keys.push(node.key.clone());
             if let Some(problem) = node.control_problem() {
                 walk.problems.push(format!("{place}: {problem}"));
             }

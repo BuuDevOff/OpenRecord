@@ -31,8 +31,8 @@ use super::stream_status::{link_line, CongestionWatch};
 use super::transport::reachable;
 use super::{ProductionEvent, ProductionView};
 use crate::components::{
-    button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, toggle, ButtonKind,
-    StatusTone,
+    button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, tab_stop, toggle,
+    ButtonKind, StatusTone,
 };
 use crate::locale::{fill, say, text, Key, Language, Reason, Sentence};
 use crate::theme::Palette;
@@ -44,6 +44,8 @@ const ROW_HEIGHT: f32 = 44.0;
 const BADGE: f32 = 28.0;
 /// Most of the rail the channel list takes while a drawer is open.
 const SHARE_WITH_DRAWER: f32 = 0.45;
+/// Corner radius of a switch, for its focus ring.
+const SWITCH_RADIUS: f32 = 11.0;
 
 /// The label of a failed channel's Retry.
 pub const RETRY: Key = Key::PanelRetry;
@@ -526,7 +528,7 @@ pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
     shares_rail: bool,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let list = &view.channels;
@@ -535,13 +537,19 @@ pub(super) fn render(
     if !rows.is_empty() {
         header = header.child(header_meta(list.meta().clone(), palette));
     }
-    header = header.child(
-        ghost_button("channels-manage", false, false, palette)
-            .role(Role::Button)
-            .aria_label(say(Key::PanelManageName))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)))
-            .child(say(Key::PanelManage)),
-    );
+    let manage = ghost_button("channels-manage", false, false, palette)
+        .role(Role::Button)
+        .aria_label(say(Key::PanelManageName))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)))
+        .child(say(Key::PanelManage));
+    header = header.child(tab_stop(
+        manage,
+        "channels-manage",
+        radius::SM,
+        palette,
+        window,
+        cx,
+    ));
     header = header.children(view.panels.button(PanelKind::Channels, cx));
 
     let mut panel = glass_panel(palette)
@@ -570,7 +578,7 @@ pub(super) fn render(
         return panel;
     }
     if rows.is_empty() {
-        return panel.child(empty(palette, cx));
+        return panel.child(empty(palette, window, cx));
     }
 
     // 4 px between rows: two channels switched on keep their rims apart,
@@ -592,33 +600,37 @@ pub(super) fn render(
 }
 
 /// The panel without any channel: an invitation to add one.
-fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+fn empty(palette: &Palette, window: &mut Window, cx: &mut Context<'_, ProductionView>) -> Div {
+    let add = button(
+        "channels-add",
+        say(Key::DestAdd),
+        ButtonKind::Primary,
+        false,
+        palette,
+    )
+    .role(Role::Button)
+    .aria_label(say(Key::PanelAddDestination))
+    .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)));
     empty_state(
         say(Key::PanelNoChannels),
         say(Key::PanelNoChannelsBody),
         palette,
     )
-    .child(
-        div().pt(px(spacing::S)).child(
-            button(
-                "channels-add",
-                say(Key::DestAdd),
-                ButtonKind::Primary,
-                false,
-                palette,
-            )
-            .role(Role::Button)
-            .aria_label(say(Key::PanelAddDestination))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings))),
-        ),
-    )
+    .child(div().pt(px(spacing::S)).child(tab_stop(
+        add,
+        "channels-add",
+        radius::MD,
+        palette,
+        window,
+        cx,
+    )))
 }
 
 fn channel_row(
     row: &ChannelRow,
     focus: Option<&FocusHandle>,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let badge = match row.platform {
@@ -677,7 +689,7 @@ fn channel_row(
                 .zip(focus)
                 .map(|(retry, focus)| retry_button(row.id, retry, focus, palette, window, cx)),
         )
-        .child(switch(row, palette, cx));
+        .child(switch(row, palette, window, cx));
     #[cfg(test)]
     let base = {
         let id = row.id.get();
@@ -698,12 +710,15 @@ fn channel_row(
 fn switch(
     row: &ChannelRow,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let switch = toggle(("channel-switch", row.id.get()), row.enabled, palette)
         .role(Role::Switch)
         .aria_label(row.switch_label.clone())
         .aria_toggled(Toggled::from(row.enabled));
+    let key = ("channel-switch", row.id.get());
+    let switch = tab_stop(switch, key, SWITCH_RADIUS, palette, window, cx);
     if row.pending {
         // Saving: no handler, so a second press cannot overtake the first.
         switch.aria_description(say(Key::PanelSaving))
@@ -739,7 +754,7 @@ fn retry_button(
     retry: &RetryControl,
     focus: &FocusHandle,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let element = ghost_button(("channel-retry", id.get()), false, retry.pending, palette)

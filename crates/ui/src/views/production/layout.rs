@@ -93,7 +93,7 @@ impl Parts {
     fn new(
         view: &ProductionView,
         palette: &Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<'_, ProductionView>,
     ) -> Self {
         let workspace = &view.workspace;
@@ -113,6 +113,7 @@ impl Parts {
                 input: Rc::clone(workspace.inputs.of(handle)),
             }
         };
+        let splitters = [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)];
         let shown = !layout.preview_only;
         Self {
             layout,
@@ -121,7 +122,7 @@ impl Parts {
             right: (shown && !layout.collapsed.right_rail)
                 .then(|| right_rail(view, palette, window, cx)),
             mixer: (shown && mixer_docked).then(|| mixer::render(view, palette, window, cx)),
-            splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
+            splitters,
             palette: *palette,
             arranged: Rc::clone(&workspace.arranged),
             read: window.is_a11y_active(),
@@ -248,7 +249,7 @@ fn gap(handle: Handle) -> AnyElement {
 fn right_rail(
     view: &ProductionView,
     palette: &Palette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let drawer = view.surfaces.drawer();
@@ -264,16 +265,14 @@ fn right_rail(
     };
     // A pinned chat stays above the dock (ADR-0232).
     let rail = if pinned {
-        rail.child(drawers::chat(view, palette, cx))
+        rail.child(drawers::chat(view, palette, window, cx))
     } else {
         rail
     };
     match drawer {
-        Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
-        Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),
-        Some(Drawer::Library) => {
-            rail.child(drawers::library(view, palette, window.is_a11y_active(), cx))
-        }
+        Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, window, cx)),
+        Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, window, cx)),
+        Some(Drawer::Library) => rail.child(drawers::library(view, palette, window, cx)),
         None => rail,
     }
 }

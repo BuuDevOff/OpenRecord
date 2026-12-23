@@ -1160,7 +1160,8 @@ fn tab_goes_from_go_live_to_the_bars_retry_then_record_and_between_channel_retri
         "Shift+Tab goes back"
     );
 
-    // Each channel's Retry is a Tab stop, in the channels' order.
+    // Each channel's Retry is a Tab stop before its switch, in the
+    // channels' order.
     let first = ids[0];
     let second = ids[1];
     cx.update(|window, cx| {
@@ -1168,10 +1169,11 @@ fn tab_goes_from_go_live_to_the_bars_retry_then_record_and_between_channel_retri
     });
     frames(&mut cx, 1);
     press(&mut cx, "tab");
+    press(&mut cx, "tab");
     frames(&mut cx, 1);
     assert!(
         focused(&mut cx, &|view| view.channel_focus[&second].clone()),
-        "Tab goes from the first channel's Retry to the second's"
+        "Tab goes from the first channel's Retry, past its switch, to the second's"
     );
     // Enter on it retries that channel alone.
     press(&mut cx, "enter");

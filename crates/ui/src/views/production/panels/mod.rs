@@ -28,7 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{
     div, prelude::*, AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity,
-    Role, StyleRefinement, Subscription, WeakEntity, Window, WindowBounds, WindowHandle, WindowId,
+    Role, Stateful, StyleRefinement, Subscription, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowId,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::preferences::WindowPlacement;
@@ -41,12 +42,12 @@ use super::chat::ChatPanel;
 use super::library::LibraryView;
 use super::surfaces::Drawer;
 use super::{channels, drawers, mixer, ProductionView};
-use crate::components::{button, glass_panel, ButtonKind};
+use crate::components::{button, glass_panel, tab_stop, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{px, spacing};
+use crate::tokens::{px, radius, spacing};
 use crate::views::screen_reader;
 use crate::views::shell::placement;
 
@@ -477,7 +478,7 @@ impl ProductionView {
         let content = match kind {
             PanelKind::Scenes => div().child(self.scenes.clone()),
             PanelKind::Channels => channels::render(self, palette, false, window, cx),
-            PanelKind::Mixer => mixer::render_alone(self, palette, read, cx),
+            PanelKind::Mixer => mixer::render_alone(self, palette, window, cx),
             PanelKind::Chat => glass_panel(palette)
                 .children(self.panels.chat_waits.then(|| join_strip(palette, cx)))
                 .child(self.chat.clone()),
@@ -601,6 +602,17 @@ fn window_closed(production: &WeakEntity<ProductionView>, id: WindowId, cx: &mut
 fn join_strip(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     let language = locale::language(cx);
     let label = text(Key::PanelWindowChatJoin, language);
+    let join = button(
+        "panel-chat-join",
+        label,
+        ButtonKind::Primary,
+        false,
+        palette,
+    )
+    .debug_selector(|| "panel-chat-join".to_owned())
+    .role(Role::Button)
+    .aria_label(label)
+    .on_click(cx.listener(|view, _, _, cx| view.join_waiting_chat(cx)));
     div()
         .flex()
         .flex_none()
@@ -613,19 +625,18 @@ fn join_strip(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
                 .text_color(palette.text_muted)
                 .child(text(Key::PanelWindowChatWaits, language)),
         )
-        .child(
-            button(
-                "panel-chat-join",
-                label,
-                ButtonKind::Primary,
-                false,
-                palette,
-            )
-            .debug_selector(|| "panel-chat-join".to_owned())
-            .role(Role::Button)
-            .aria_label(label)
-            .on_click(cx.listener(|view, _, _, cx| view.join_waiting_chat(cx))),
-        )
+        .child(JoinButton(join, *palette))
+}
+
+/// The button of [`join_strip`], a Tab stop.
+#[derive(IntoElement)]
+struct JoinButton(Stateful<Div>, Palette);
+
+impl RenderOnce for JoinButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self(button, palette) = self;
+        tab_stop(button, "panel-chat-join", radius::MD, &palette, window, cx)
+    }
 }
 
 /// Where the channels are, at the top of a right rail that only holds the

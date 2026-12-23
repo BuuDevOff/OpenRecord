@@ -17,10 +17,11 @@ use openrecord_domain::audio_routing::{default_document, AudioRoutingState, Inpu
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 
-use super::a11y_audit::{frame, press, tree, walk_tab_stops};
+use super::a11y_audit::{frame, press, tree, walk_tab_stops, Tree, Walk};
 use super::settings::SettingsCategory;
 use super::Shell;
 use crate::services::UiServices;
+use crate::test_keys;
 use crate::theme::ThemeSettings;
 
 /// More presses than any tab has stops.
@@ -115,13 +116,25 @@ fn tabs(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
+/// The buttons and switches drawn in `place` that `walk` never reached,
+/// but for the bell of the title bar, which has its shortcut and leaves
+/// the focus where it is.
+fn without_the_keyboard(walk: &Walk, tree: &Tree, place: &str) -> Vec<String> {
+    walk.unreached(tree)
+        .into_iter()
+        .filter(|node| !node.contains("\"notifications\""))
+        .map(|node| format!("{place}: Tab never reaches {node}"))
+        .collect()
+}
+
 #[test]
 fn every_stop_of_production_has_a_role_and_a_name() {
     let mut cx = open();
     tab_to(&mut cx, TAB_BAR);
     let walk = walk_tab_stops(&mut cx, "Production");
     println!("Production: {} stops {:?}", walk.stops.len(), walk.stops);
-    let mut problems = walk.problems;
+    let mut problems = without_the_keyboard(&walk, &tree(&mut cx), "Production");
+    problems.extend(walk.problems);
     problems.extend(
         tree(&mut cx)
             .unnamed_controls()
@@ -162,7 +175,8 @@ fn walk(cx: &mut VisualTestContext, place: &str) -> Vec<String> {
     println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
     // The tab bar and the category rail at least.
     assert!(walk.stops.len() >= 2, "{place}: {} stops", walk.stops.len());
-    let mut problems = walk.problems;
+    let mut problems = without_the_keyboard(&walk, &tree(cx), place);
+    problems.extend(walk.problems);
     problems.extend(
         tree(cx)
             .unnamed_controls()
@@ -248,4 +262,43 @@ fn the_tabs_are_named_in_the_language_of_the_interface() {
             cx,
         );
     });
+}
+
+#[test]
+fn every_button_of_the_channels_and_of_each_drawer_is_a_tab_stop() {
+    for drawer in [
+        "secondary-shift-c",
+        "secondary-shift-p",
+        "secondary-shift-l",
+    ] {
+        let mut cx = open_over(populated());
+        test_keys::press(&mut cx, drawer);
+        for _ in 0..4 {
+            frame(&mut cx);
+        }
+        tab_to(&mut cx, TAB_BAR);
+        let problems = walk(&mut cx, drawer);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}
+
+#[test]
+fn the_chat_is_pinned_and_hidden_from_the_keyboard() {
+    let mut cx = open();
+    test_keys::press(&mut cx, "secondary-shift-c");
+    frame(&mut cx);
+    let pin = |cx: &mut VisualTestContext| {
+        let tree = tree(cx);
+        let name = tree.focused().and_then(|node| node.name());
+        name.map(str::to_owned)
+    };
+    tab_to(&mut cx, "\"chat-pin\"");
+    let before = pin(&mut cx).expect("the pin has a name");
+    assert!(cx.debug_bounds("focus-ring").is_some(), "the ring is drawn");
+    press(&mut cx, "enter");
+    let after = pin(&mut cx).expect("the focus stays on the pin");
+    assert_ne!(before, after, "pinned");
+    tab_to(&mut cx, "\"chat-hide\"");
+    press(&mut cx, "enter");
+    assert!(cx.debug_bounds("chat-drawer").is_none(), "hidden");
 }

@@ -49,12 +49,13 @@ use openrecord_domain::platform::{self, PlatformId};
 use self::model::{ChatRow, TargetRow, MAX_SHOWN};
 use self::pictures::PanelPictures;
 use crate::components::{
-    button, empty_state, ghost_button, platform_badge, ButtonKind, TextInput, TextInputEvent,
+    button, empty_state, ghost_button, platform_badge, tab_stop, ButtonKind, TextInput,
+    TextInputEvent,
 };
 use crate::locale::{fill, language, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{font_size, px, spacing, with_alpha};
+use crate::tokens::{font_size, px, radius, spacing, with_alpha};
 
 /// How often a drawn panel asks the service whether anything changed.
 pub const POLL: Duration = Duration::from_millis(250);
@@ -444,29 +445,41 @@ impl ChatPanel {
         self.refresh(cx);
     }
 
-    fn filters(&self, language: Language, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    fn filters(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let all = self.selected_platforms.is_empty();
-        let mut chips = div().flex().flex_wrap().gap(px(spacing::XS)).child(
-            chip("chat-platform-all", all, palette)
-                .debug_selector(|| "chat-platform-all".to_owned())
-                .aria_label(text(Key::ChatAllPlatforms, language))
-                .on_click(cx.listener(|panel, _, _, cx| panel.set_platforms(BTreeSet::new(), cx)))
-                .child(text(Key::ChatAllPlatforms, language)),
-        );
+        let every = chip("chat-platform-all", all, palette)
+            .debug_selector(|| "chat-platform-all".to_owned())
+            .aria_label(text(Key::ChatAllPlatforms, language))
+            .on_click(cx.listener(|panel, _, _, cx| panel.set_platforms(BTreeSet::new(), cx)))
+            .child(text(Key::ChatAllPlatforms, language));
+        let every = tab_stop(every, "chat-platform-all", radius::SM, palette, window, cx);
+        let mut chips = div().flex().flex_wrap().gap(px(spacing::XS)).child(every);
         for (index, platform) in self.platforms.iter().enumerate() {
             let on = self.selected_platforms.contains(platform);
             let name = model::platform_name(platform);
             let next = model::toggled(&self.selected_platforms, platform);
-            chips = chips.child(
-                chip(("chat-platform", index), on, palette)
-                    .debug_selector(move || format!("chat-platform-{index}"))
-                    .aria_label(SharedString::from(name.clone()))
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        panel.set_platforms(next.clone(), cx);
-                    }))
-                    .child(badge(platform, BADGE - 2.0))
-                    .child(name),
-            );
+            let one = chip(("chat-platform", index), on, palette)
+                .debug_selector(move || format!("chat-platform-{index}"))
+                .aria_label(SharedString::from(name.clone()))
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    panel.set_platforms(next.clone(), cx);
+                }))
+                .child(badge(platform, BADGE - 2.0))
+                .child(name);
+            chips = chips.child(tab_stop(
+                one,
+                ("chat-platform", index),
+                radius::SM,
+                palette,
+                window,
+                cx,
+            ));
         }
         let links = [
             (LinkFilter::Any, Key::ChatLinksAny, "chat-links-any"),
@@ -477,13 +490,12 @@ impl ChatPanel {
         .fold(
             div().flex().flex_wrap().gap(px(spacing::XS)),
             |row, (links, key, id)| {
-                row.child(
-                    chip(id, self.links == links, palette)
-                        .debug_selector(move || id.to_owned())
-                        .aria_label(text(key, language))
-                        .on_click(cx.listener(move |panel, _, _, cx| panel.set_links(links, cx)))
-                        .child(text(key, language)),
-                )
+                let one = chip(id, self.links == links, palette)
+                    .debug_selector(move || id.to_owned())
+                    .aria_label(text(key, language))
+                    .on_click(cx.listener(move |panel, _, _, cx| panel.set_links(links, cx)))
+                    .child(text(key, language));
+                row.child(tab_stop(one, id, radius::SM, palette, window, cx))
             },
         );
         div()
@@ -505,10 +517,11 @@ impl ChatPanel {
                 language,
                 palette,
                 |id, on| chip(id, on, palette),
-                |switch, next| {
-                    switch.on_click(cx.listener(move |panel, _, _, cx| {
+                |switch, id, next| {
+                    let switch = switch.on_click(cx.listener(move |panel, _, _, cx| {
                         panel.set_pictures(next, cx);
-                    }))
+                    }));
+                    tab_stop(switch, id, radius::SM, palette, window, cx)
                 },
             ))
     }
@@ -580,7 +593,13 @@ impl ChatPanel {
             .child(content.flex_1().min_w(px(0.0)))
     }
 
-    fn composer(&self, language: Language, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    fn composer(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let mut selector = div()
             .flex()
             .flex_wrap()
@@ -628,6 +647,14 @@ impl ChatPanel {
                 button = button.on_click(
                     cx.listener(move |panel, _, _, cx| panel.toggle_target(destination, cx)),
                 );
+                button = tab_stop(
+                    button,
+                    ("chat-target", index),
+                    radius::SM,
+                    palette,
+                    window,
+                    cx,
+                );
             }
             selector = selector.child(button);
         }
@@ -645,6 +672,15 @@ impl ChatPanel {
                 })
                 .children(lines.iter().map(|line| div().child(line.clone())))
         });
+        let send = button(
+            "chat-send",
+            text(Key::ChatSend, language),
+            ButtonKind::Primary,
+            false,
+            palette,
+        )
+        .debug_selector(|| "chat-send".to_owned())
+        .on_click(cx.listener(|panel, _, _, cx| panel.send(cx)));
         div()
             .flex()
             .flex_col()
@@ -656,30 +692,20 @@ impl ChatPanel {
                     .flex()
                     .gap(px(spacing::XS))
                     .child(div().flex_1().min_w(px(0.0)).child(self.message.clone()))
-                    .child(
-                        button(
-                            "chat-send",
-                            text(Key::ChatSend, language),
-                            ButtonKind::Primary,
-                            false,
-                            palette,
-                        )
-                        .debug_selector(|| "chat-send".to_owned())
-                        .on_click(cx.listener(|panel, _, _, cx| panel.send(cx))),
-                    ),
+                    .child(tab_stop(send, "chat-send", radius::MD, palette, window, cx)),
             )
             .children(outcome)
     }
 }
 
 impl Render for ChatPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = language(cx);
         self.relabel(language, cx);
         self.keep_polling(cx);
         let palette = cx.global::<Appearance>().settings.palette();
-        let filters = self.filters(language, &palette, cx);
-        let composer = self.composer(language, &palette, cx);
+        let filters = self.filters(language, &palette, window, cx);
+        let composer = self.composer(language, &palette, window, cx);
         let status = (self.joined.1 > 0).then(|| {
             fill(
                 Key::ChatChannelsJoined,

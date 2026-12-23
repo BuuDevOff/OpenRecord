@@ -669,6 +669,21 @@ fn a_chat_window_opened_with_the_app_joins_nothing_until_asked() {
 }
 
 #[test]
+fn a_waiting_chat_window_is_joined_from_the_keyboard() {
+    let (services, provider) = with_chat(&left_out(&[PanelKind::Chat]));
+    let rig = open_with(services);
+    let mut chat = rig.panel(PanelKind::Chat);
+    frames(&mut chat, 2);
+    // The button that brings the panel back, then Join.
+    for key in ["tab", "tab", "enter"] {
+        press(&mut chat, key);
+        frames(&mut chat, 1);
+    }
+    assert_eq!(rig.out(), [PanelKind::Chat]);
+    assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_pinned_chat_keeps_its_messages_through_its_window_and_comes_back_pinned() {
     let (services, provider) = with_chat(&Arc::new(InMemoryWorkspaceStore::default()));
     let mut rig = open_with(services);

@@ -15,15 +15,16 @@
 
 use std::cell::Cell;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Role, StyleRefinement};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Role, StyleRefinement, Window};
 use openrecord_application::ports::preferences::AudioRoutingMode;
 
 use super::panel::MixerPanel;
 use super::patchbay::PatchbayView;
-use crate::components::ghost_button;
+use crate::components::{ghost_button, tab_stop};
 use crate::locale::Key;
 use crate::services::UiServices;
 use crate::theme::Palette;
+use crate::tokens::radius;
 use crate::views::production::ProductionView;
 use crate::views::routing_modes::{routing_mode, SessionRoutingMode};
 use crate::views::screen_reader;
@@ -150,6 +151,7 @@ impl DockTabs {
 pub(super) fn tabs(
     view: &ProductionView,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> AnyElement {
     view.mixer_dock.follow_mode(cx);
@@ -160,39 +162,43 @@ pub(super) fn tabs(
     let available = DockTabs::patchbay_available(cx);
     let language = crate::locale::language(cx);
     let said = |key| crate::locale::text(key, language);
-    let tab = |id: &'static str, tab: MixerTab, label: &'static str, name: &'static str| {
+    let mut tab = |id: &'static str, tab: MixerTab, label: Key, name: Key| {
         let selected = shown == tab;
         let enabled = tab == MixerTab::Strips || available;
         let button = ghost_button(id, selected, !enabled, palette)
             .debug_selector(move || id.to_owned())
             .role(Role::Tab)
             .aria_selected(selected)
-            .aria_label(name)
-            .child(label);
+            .aria_label(said(name))
+            .child(said(label));
         if enabled {
-            button.on_click(cx.listener(move |view, _, _, cx| view.show_mixer_tab(tab, cx)))
+            let button =
+                button.on_click(cx.listener(move |view, _, _, cx| view.show_mixer_tab(tab, cx)));
+            tab_stop(button, id, radius::SM, palette, window, cx)
         } else {
             button
         }
     };
+    let strips = tab(
+        "mixer-tab-strips",
+        MixerTab::Strips,
+        Key::MixerTabStrips,
+        Key::MixerTabStripsName,
+    );
+    let patchbay = tab(
+        "mixer-tab-patchbay",
+        MixerTab::Patchbay,
+        Key::MixerTabPatchbay,
+        Key::MixerTabPatchbayName,
+    );
     div()
         .id("mixer-tabs")
         .flex()
         .gap(px(2.0))
         .role(Role::TabList)
         .aria_label(said(Key::MixerViewName))
-        .child(tab(
-            "mixer-tab-strips",
-            MixerTab::Strips,
-            said(Key::MixerTabStrips),
-            said(Key::MixerTabStripsName),
-        ))
-        .child(tab(
-            "mixer-tab-patchbay",
-            MixerTab::Patchbay,
-            said(Key::MixerTabPatchbay),
-            said(Key::MixerTabPatchbayName),
-        ))
+        .child(strips)
+        .child(patchbay)
         .into_any_element()
 }
 

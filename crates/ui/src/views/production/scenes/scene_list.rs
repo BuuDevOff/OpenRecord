@@ -18,8 +18,8 @@ use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_RO
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
-    button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, tooltip, ButtonKind,
-    IconName, FIELD_HEIGHT, RING_ROOM,
+    button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, tab_stop, tooltip,
+    ButtonKind, IconName, FIELD_HEIGHT, RING_ROOM,
 };
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
@@ -103,7 +103,7 @@ impl ScenesRail {
             panel = panel.child(error_line(notice.clone(), palette));
         }
         if rows.is_empty() {
-            return panel.child(Self::no_scenes(palette, cx));
+            return panel.child(Self::no_scenes(palette, window, cx));
         }
 
         let ringed = self.visible_focus.as_ref() == Some(&self.focus.scenes);
@@ -139,19 +139,25 @@ impl ScenesRail {
         panel.child(list)
     }
 
-    fn no_scenes(palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    fn no_scenes(palette: &Palette, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
+        let first = button(
+            "scene-rail-first-scene",
+            say(Key::RailAddScene),
+            ButtonKind::Primary,
+            false,
+            palette,
+        )
+        .role(Role::Button)
+        .on_click(cx.listener(|rail, _, window, cx| rail.add_scene(window, cx)));
         empty_state(say(Key::RailNoScenes), say(Key::RailNoScenesBody), palette).child(
-            div().pt(px(spacing::S)).child(
-                button(
-                    "scene-rail-first-scene",
-                    say(Key::RailAddScene),
-                    ButtonKind::Primary,
-                    false,
-                    palette,
-                )
-                .role(Role::Button)
-                .on_click(cx.listener(|rail, _, window, cx| rail.add_scene(window, cx))),
-            ),
+            div().pt(px(spacing::S)).child(tab_stop(
+                first,
+                "scene-rail-first-scene",
+                radius::MD,
+                palette,
+                window,
+                cx,
+            )),
         )
     }
 
