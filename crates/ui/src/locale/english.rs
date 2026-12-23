@@ -32,6 +32,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_plugins::TABLE,
     super::english_startup::TABLE,
     super::english_adaptive::TABLE,
+    super::english_processing::TABLE,
     super::english_rail::TABLE,
     super::english_keys::TABLE,
     super::english_hotkeys::TABLE,

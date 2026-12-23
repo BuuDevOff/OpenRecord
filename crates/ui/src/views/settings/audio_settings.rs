@@ -656,19 +656,11 @@ impl SettingsView {
             }
         }
         let now: Vec<SharedString> = facts.now.into_iter().map(SharedString::from).collect();
-        let later: Vec<SharedString> = facts.later.into_iter().map(SharedString::from).collect();
         page.child(facts_panel(
             text(Key::PageInThisBuild, language),
             &now,
             palette,
         ))
-        .when(!later.is_empty(), |page| {
-            page.child(facts_panel(
-                text(Key::PageComingLater, language),
-                &later,
-                palette,
-            ))
-        })
         .into_any_element()
     }
 

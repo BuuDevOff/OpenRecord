@@ -125,6 +125,7 @@ impl WindowsProgram {
         // One slot for both: after a lost device they start on the same
         // new one.
         beside.prepared.clone_from(&self.prepared);
+        beside.probe.clone_from(&self.probe);
         beside.scene.clone_from(&self.scene);
         beside.canvases.clone_from(&self.canvases);
         beside.program.clone_from(&self.program);

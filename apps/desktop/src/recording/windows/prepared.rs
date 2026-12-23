@@ -12,6 +12,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use openrecord_application::ports::graphics_cards::GraphicsCardId;
+use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use tracing::{info, warn};
 
@@ -94,6 +96,10 @@ struct Slot {
     probing: Mutex<()>,
     /// Whether a start tried the encoder of what is kept.
     proven: AtomicBool,
+    /// The card chosen when what is kept was prepared (ADR-0345).
+    card: Mutex<Option<GraphicsCardId>>,
+    /// Held by each pipeline that runs on what is kept.
+    running: Arc<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,6 +117,46 @@ impl PreparedSlot {
         let prepared = Arc::new(prepared);
         *lock(&self.0.kept) = Some(Arc::clone(&prepared));
         prepared
+    }
+
+    /// What is prepared next is for `card`, the one chosen.
+    pub(super) fn serves(&self, card: Option<GraphicsCardId>) {
+        *lock(&self.0.card) = card;
+    }
+
+    /// The card what is kept was prepared for.
+    pub(super) fn card(&self) -> Option<GraphicsCardId> {
+        *lock(&self.0.card)
+    }
+
+    /// Held by a pipeline while it runs on what is kept.
+    pub(super) fn in_use(&self) -> Arc<()> {
+        Arc::clone(&self.0.running)
+    }
+
+    /// Drop what is kept when it was prepared for another card than
+    /// `chosen`, or for want of it and it `is_back`: the next look or start
+    /// prepares again. Not while a pipeline runs on it: an output that
+    /// joins it needs what it runs on.
+    pub(super) fn leave_other_card(
+        &self,
+        chosen: Option<GraphicsCardId>,
+        is_back: impl FnOnce() -> bool,
+    ) {
+        let _probing = lock(&self.0.probing);
+        let Some(kept) = self.get() else {
+            return;
+        };
+        if Arc::strong_count(&self.0.running) > 1 {
+            return;
+        }
+        let missed = kept.passed.contains(&PassedOver::ChosenCardMissing);
+        if self.card() == chosen && !(missed && is_back()) {
+            return;
+        }
+        info!("another graphics card is used from this start on");
+        self.0.proven.store(false, Ordering::Release);
+        *lock(&self.0.kept) = None;
     }
 
     /// What was prepared last, or what `prepare` makes the first time;
@@ -157,7 +203,10 @@ impl PreparedSlot {
         // An encoder left out because it did not open gets another trial
         // on the new device.
         let another = fresh.path != kept.path && kept.choice().after_refusal().is_none();
-        if kept.device.is_some() && (fresh.device.is_none() || another) {
+        // The card chosen went with its device: the automatic choice serves
+        // until it is back (ADR-0345).
+        let gone = fresh.passed.contains(&PassedOver::ChosenCardMissing);
+        if !gone && kept.device.is_some() && (fresh.device.is_none() || another) {
             warn!("the GPU encoder in use cannot be opened again yet");
             return kept;
         }
@@ -194,7 +243,6 @@ fn is_lost(prepared: &Prepared) -> bool {
 mod tests {
     use super::super::super::plan::VideoPath;
     use openrecord_application::ports::encoding::BackendKind;
-    use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 
     use super::super::DisplayBackend;
     use super::*;

@@ -53,6 +53,7 @@ impl WindowsProgram {
             // rav1e, the canvas composed where the program's captures are.
             stream.choice = EncoderChoice::Software;
             stream.prepared = PreparedSlot::default();
+            stream.prepared.serves(self.prepared.card());
             stream.prepared.keep(Prepared {
                 path: VideoPath::SoftwareAv1,
                 device: None,

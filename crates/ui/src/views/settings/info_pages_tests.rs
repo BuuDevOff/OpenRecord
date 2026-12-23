@@ -82,7 +82,7 @@ fn every_fact_of_every_page_is_a_sentence() {
         }
     }
     for language in Language::ALL {
-        for fact in [ADVANCED_FACTS, ADVANCED_LATER, PRIVACY_LATER]
+        for fact in [ADVANCED_FACTS, PRIVACY_LATER]
             .into_iter()
             .flat_map(|facts| said(facts, language))
         {

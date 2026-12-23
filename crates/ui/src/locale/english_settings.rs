@@ -247,7 +247,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The capture and the encoder are chosen for this computer; the Output page says \
          which and holds the encoder's settings.",
     ),
-    (Key::AdvancedLater, "The number of threads and a choice of GPU."),
     // Settings > Updates.
     (Key::UpdatesHow, "How updates come"),
     (

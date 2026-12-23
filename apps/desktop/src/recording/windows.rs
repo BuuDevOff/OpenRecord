@@ -28,6 +28,7 @@ use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, Sc
 use openrecord_application::ports::encoding::{
     AudioCodec, EncodingPort, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
+use openrecord_application::ports::graphics_cards::CardChoice;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
@@ -49,7 +50,7 @@ use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_encoding::{MediaFoundationBackend, Rav1eBackend};
-use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
+use openrecord_gpu::d3d11::{AdapterInfo, AdapterPreference, D3d11Device};
 use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
@@ -83,6 +84,9 @@ mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;
 mod prepared;
+mod processing;
+#[cfg(test)]
+mod processing_tests;
 mod program_facts;
 #[cfg(test)]
 mod program_follow_tests;
@@ -133,6 +137,7 @@ use prepared::{PreparedSlot, SceneDevice};
 pub use encoder_fallback::launched;
 pub use media_foundation::listed_backend;
 pub use output_settings::ProgramEncoder;
+pub use processing::SystemCards;
 pub use stream_encode::stream_launchers;
 
 /// Under Record when the active scene draws nothing.
@@ -292,21 +297,25 @@ impl WgcVideo {
     }
 
     fn prepared(&self) -> Arc<Prepared> {
-        self.prepared.get_or_prepare(|| prepare(self.choice))
+        self.prepared.get_or_prepare(|| self.probe())
     }
 }
 
-/// Pick the display capture and the encoder.
-fn prepare(choice: EncoderChoice) -> Prepared {
+/// Pick the display capture and the encoder, on `card` when one is chosen
+/// (ADR-0345).
+fn prepare(choice: EncoderChoice, card: &CardChoice<AdapterInfo>) -> Prepared {
     let backend = DisplayBackend::of_system();
     if backend == DisplayBackend::Duplication {
         info!("Windows.Graphics.Capture is not supported: displays are captured through DXGI Desktop Duplication");
     }
     let mut passed = Vec::new();
+    if *card == CardChoice::Missing {
+        passed.push(PassedOver::ChosenCardMissing);
+    }
     let found = first_path(
         choice,
-        nvenc_h264_device,
-        media_foundation::h264_device,
+        || processing::nvenc_adapter(card).and_then(nvenc_h264_device),
+        |passed| media_foundation::h264_device(card, passed),
         &mut passed,
     );
     let (path, device, encoder) = match found {
@@ -324,7 +333,7 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         display: backend,
         encoder,
         passed,
-        scene_device: SceneDevice::default(),
+        scene_device: SceneDevice::on(processing::scene_adapter(card)),
     }
 }
 
@@ -350,14 +359,16 @@ fn first_path<D, C>(
     }
 }
 
-/// The first NVIDIA device, when NVENC encodes H.264 on it, and what
+/// The device of `adapter`, an NVIDIA one, when NVENC encodes H.264 on it, and what
 /// NVENC offers there.
 ///
 /// # Errors
 ///
 /// Why NVENC is not used.
-fn nvenc_h264_device() -> Result<(Arc<D3d11Device>, EncoderControls), PassedOver> {
-    let device = match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
+fn nvenc_h264_device(
+    adapter: AdapterPreference,
+) -> Result<(Arc<D3d11Device>, EncoderControls), PassedOver> {
+    let device = match D3d11Device::create(adapter) {
         Ok(device) => device,
         Err(error) => {
             info!(%error, "no NVIDIA device: NVENC does not encode the recordings");
@@ -397,11 +408,13 @@ impl VideoSide for WgcVideo {
         if let Some(scene) = self.scene_parts(session) {
             return scene;
         }
+        self.follow_card();
         let prepared = self
             .prepared
-            .for_start(|| prepare(self.choice), media_foundation::proven);
+            .for_start(|| self.probe(), media_foundation::proven);
         let parts =
             assemble(&prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
+        let parts = self.on_threads(&prepared, parts);
         Ok(VideoParts {
             plan: self.settled(&prepared, plan(prepared.path, session, parts.source))?,
             capture: parts.capture,
@@ -755,6 +768,8 @@ pub struct WindowsProgram {
     clock: Arc<dyn MediaClock>,
     /// Shared with the canvases made beside it (ADR-0276).
     prepared: PreparedSlot,
+    /// Probes the hardware for what is prepared.
+    probe: processing::Probe,
     /// Why the running pipeline has no sound, for a recording on it.
     no_sound: Mutex<Option<NoSound>>,
     /// What the emergency slate of the pipeline last started is encoded
@@ -804,6 +819,7 @@ impl WindowsProgram {
             sound,
             clock,
             prepared: PreparedSlot::default(),
+            probe: processing::Probe::default(),
             no_sound: Mutex::new(None),
             slate: Mutex::new(None),
             scene: None,
@@ -994,9 +1010,10 @@ impl WindowsProgram {
             (parts, shape)
         } else {
             self.refuses_display(prepared).map_err(NotReady::Said)?;
+            let parts = assemble(prepared, &self.clock)
+                .map_err(|reason| NotReady::Said(reason.to_owned()))?;
             (
-                assemble(prepared, &self.clock)
-                    .map_err(|reason| NotReady::Said(reason.to_owned()))?,
+                processing::on_threads(prepared, parts, self.threads()),
                 self.slowed(SceneShape::of_path(prepared.path)),
             )
         };
@@ -1013,6 +1030,7 @@ impl WindowsProgram {
                 encoder_fallback::opened(parts.encoding, &plan.encoder_backend, &plan.encoder)
                     .map_err(NotReady::Encoder)?;
         }
+        parts.converter = Box::new(processing::Running::on(&self.prepared, parts.converter));
         Ok((parts, plan))
     }
 
@@ -1036,21 +1054,23 @@ impl WindowsProgram {
         };
         let (parts, canvas) = assemble(device, capture, clock, scene, followed, shape);
         let parts = Assembly {
-            encoding: path.encoding(Some(device)),
+            encoding: path.encoding_with(Some(device), self.threads()),
             ..parts
         };
         Some((parts, canvas, shape))
     }
 
     fn prepared(&self) -> Arc<Prepared> {
-        self.prepared.get_or_prepare(|| prepare(self.choice))
+        self.prepared.get_or_prepare(|| self.probe())
     }
 
     /// What a pipeline starts with now, its encoder tried by the first
-    /// start (ADR-0324).
+    /// start (ADR-0324), on the card chosen now unless one runs already
+    /// (ADR-0345).
     fn for_start(&self) -> Arc<Prepared> {
+        self.follow_card();
         self.prepared
-            .for_start(|| prepare(self.choice), media_foundation::proven)
+            .for_start(|| self.probe(), media_foundation::proven)
     }
 }
 

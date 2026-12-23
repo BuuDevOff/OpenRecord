@@ -710,6 +710,7 @@ keys! {
     ServiceNoSourceOfTheSceneIs = "service.no_source_of_the_scene_is",
     ServiceTheVendorsEncoderGaveWayToMicrosofts = "service.the_vendors_encoder_gave_way_to_microsofts",
     ServiceTheVendorsEncoderGaveWayToAv1 = "service.the_vendors_encoder_gave_way_to_av1",
+    ServiceTheChosenCardIsNotThere = "service.the_chosen_card_is_not_there",
     ServiceTheCardsEncoderGaveWayToMicrosofts = "service.the_cards_encoder_gave_way_to_microsofts",
     ServiceTheCardsEncoderGaveWayToAv1 = "service.the_cards_encoder_gave_way_to_av1",
     ServiceMicrosoftsEncoderGaveWayToAv1 = "service.microsofts_encoder_gave_way_to_av1",
@@ -1761,7 +1762,6 @@ keys! {
     AdvancedLogs = "settings.advanced.logs",
     AdvancedNoConsole = "settings.advanced.no_console",
     AdvancedChosen = "settings.advanced.chosen",
-    AdvancedLater = "settings.advanced.later",
     // Settings > Updates.
     UpdatesHow = "settings.updates.how",
     UpdatesAsksGithub = "settings.updates.asks_github",
@@ -5071,6 +5071,47 @@ keys! {
     EncoderWhyNoMicrosoft = "settings.output.encoder_why.no_microsoft",
     /// Microsoft's encoder did not open.
     EncoderWhyMicrosoftNotOpened = "settings.output.encoder_why.microsoft_not_opened",
+    /// The graphics card chosen on the Advanced page is not there.
+    EncoderWhyChosenCardMissing = "settings.output.encoder_why.chosen_card_missing",
+    /// The graphics card chosen on the Advanced page is not an NVIDIA one.
+    EncoderWhyChosenCardNotNvidia = "settings.output.encoder_why.chosen_card_not_nvidia",
+    /// The graphics card chosen on the Advanced page has no H.264 encoder.
+    EncoderWhyChosenCardNoEncoder = "settings.output.encoder_why.chosen_card_no_encoder",
+    /// The Advanced page's section on the graphics card and the threads
+    /// (ADR-0345).
+    ProcessingSection = "settings.advanced.processing.section",
+    /// Said when the build does not let them be chosen.
+    ProcessingUnavailable = "settings.advanced.processing.unavailable",
+    /// While the cards are listed.
+    ProcessingReading = "settings.advanced.processing.reading",
+    /// The saved choices were not read, for `{reason}`.
+    ProcessingNotRead = "settings.advanced.processing.not_read",
+    /// The last choice was not saved, for `{reason}`.
+    ProcessingNotSaved = "settings.advanced.processing.not_saved",
+    /// When a choice is used.
+    ProcessingApplies = "settings.advanced.processing.applies",
+    /// The default of both choices.
+    ProcessingAutomatic = "settings.advanced.processing.automatic",
+    /// The choice of the graphics card.
+    ProcessingCard = "settings.advanced.processing.card",
+    /// What the choice of the card does.
+    ProcessingCardHelp = "settings.advanced.processing.card_help",
+    /// A card of which there are several, by its `{name}` and `{number}`.
+    ProcessingCardNumbered = "settings.advanced.processing.card_numbered",
+    /// The choice of a card that is not there.
+    ProcessingCardGone = "settings.advanced.processing.card_gone",
+    /// What happens while the chosen card is not there.
+    ProcessingCardGoneHelp = "settings.advanced.processing.card_gone_help",
+    /// The only card, `{name}`.
+    ProcessingOneCard = "settings.advanced.processing.one_card",
+    /// No hardware card.
+    ProcessingNoCard = "settings.advanced.processing.no_card",
+    /// The cards were not listed, for `{reason}`.
+    ProcessingCardsNotListed = "settings.advanced.processing.cards_not_listed",
+    /// The choice of the threads.
+    ProcessingThreads = "settings.advanced.processing.threads",
+    /// What the choice of the threads does.
+    ProcessingThreadsHelp = "settings.advanced.processing.threads_help",
     /// The rate control choice's title.
     OutputEncoderRate = "settings.output.encoder.rate",
     /// A constant bitrate.

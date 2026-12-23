@@ -424,6 +424,16 @@ pub fn output_encoder(
     Arc::new(openrecord_application::services::encoder_settings::output_plan::NoOutputEncoder)
 }
 
+/// Give Settings > Advanced the graphics cards `program` may run on
+/// (ADR-0345). Nothing is listed before that page asks. No card is chosen
+/// on the other systems, which record nothing yet.
+#[cfg(windows)]
+pub fn offer_graphics_cards(services: &mut openrecord_ui::UiServices, program: &Program) {
+    services.graphics_cards = Some(Arc::new(windows::SystemCards::new(Arc::clone(
+        &program.windows,
+    ))));
+}
+
 /// Hand `destinations` the video encoders of this computer (ADR-0178), on
 /// a thread of its own so the window never waits for the probe: NVENC on
 /// the first NVIDIA adapter when it offers it, the Media Foundation

@@ -30,6 +30,7 @@ use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::global_hotkeys::{
     GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyRegistration,
 };
+use openrecord_application::ports::graphics_cards::GraphicsCards;
 use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
@@ -444,6 +445,10 @@ pub struct UiServices {
     /// Whether parts of the window can be seen (ADR-0034), through
     /// `crate::exposure::Exposed`.
     pub exposure: Arc<dyn ExposureTracker>,
+    /// Lists the graphics cards for the Advanced page's choice (ADR-0345),
+    /// only when that page opens. `None`: the section says this build does
+    /// not choose.
+    pub graphics_cards: Option<Arc<dyn GraphicsCards>>,
     /// The capability probes of the Advanced page's System section
     /// (ADR-0167). Its report blocks while drivers load, so the page asks
     /// for it on the background executor. `None`: the section says this
@@ -615,6 +620,7 @@ impl UiServices {
             delay_folder: Arc::new(UnavailableDelayFolder),
             exposure: Arc::new(UnknownExposure),
             capabilities: None,
+            graphics_cards: None,
             system_languages: Arc::new(FixedLanguages::none()),
             system_contrast: Arc::new(FixedContrast::standard()),
             system_motion: Arc::new(FixedMotion::unknown()),

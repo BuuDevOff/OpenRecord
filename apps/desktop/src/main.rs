@@ -563,6 +563,8 @@ fn go_live(
     clips: Arc<delay_clips::DelayClips>,
 ) -> Arc<LiveService> {
     services.output_encoder = recording::output_encoder(program);
+    #[cfg(windows)]
+    recording::offer_graphics_cards(services, program);
     let outputs = Arc::clone(&program.outputs);
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use openrecord_application::ports::encoding::{
     BackendDescriptor, BackendId, EncoderError, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
+use openrecord_application::ports::graphics_cards::CardChoice;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_output::ProgramRate;
@@ -31,7 +32,7 @@ use tracing::info;
 
 use super::super::plan::VideoPath;
 use super::prepared::{device_or_warp, SceneDevice};
-use super::{encoder_textures, Prepared};
+use super::{encoder_textures, processing, Prepared};
 
 const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
 const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
@@ -55,12 +56,17 @@ type Candidate = (VideoPath, EncoderControls);
 /// device to compose on and what the encoder offers: a graphics card's on
 /// that card's own device, then Microsoft's on the default adapter's, or
 /// on WARP's when there is no graphics card;
-/// `None` when there is no device or no such encoder. Why each one before
+/// `None` when there is no device or no such encoder. With a `card` chosen,
+/// its own encoder, then Microsoft's on it (ADR-0345). Why each one before
 /// it is not used is added to `passed`.
 pub(super) fn h264_device(
+    card: &CardChoice<AdapterInfo>,
     passed: &mut Vec<PassedOver>,
 ) -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
-    h264_on_a_card(|_| true, passed).or_else(|| microsofts(AdapterPreference::Default, passed))
+    h264_on_a_card(|adapter| processing::may_encode(card, adapter), passed).or_else(|| {
+        processing::said_of_the_card(card, passed);
+        microsofts(processing::scene_adapter(card), passed)
+    })
 }
 
 /// The hardware half of [`h264_device`], among the cards `wanted` keeps.

@@ -213,6 +213,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheVendorsEncoderGaveWayToAv1,
         "L’encodeur de la carte graphique {vendor} ne s’est pas ouvert\u{a0}: l’encodeur AV1 logiciel le remplace.",
     ),
+    (Key::ServiceTheChosenCardIsNotThere, "La carte graphique choisie dans les paramètres est absente\u{a0}: le choix automatique la remplace."),
     (
         Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
         "L’encodeur de la carte graphique ne s’est pas ouvert\u{a0}: l’encodeur logiciel de Microsoft le remplace.",

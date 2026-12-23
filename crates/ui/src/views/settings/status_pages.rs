@@ -39,8 +39,6 @@ const NOT_WIRED: Key = Key::StatusNotWired;
 pub(super) struct StatusPage {
     /// What is true now, one sentence each.
     pub now: Vec<String>,
-    /// What the category will hold; nothing once it is all there.
-    pub later: Vec<&'static str>,
 }
 
 /// The setup line of the recorder, shared by the Output and Video pages:
@@ -93,10 +91,7 @@ pub(super) fn output_page(
             );
         }
     }
-    StatusPage {
-        now,
-        later: Vec::new(),
-    }
+    StatusPage { now }
 }
 
 /// The audio routing as the Audio page knows it.
@@ -178,10 +173,7 @@ pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> Stat
         AudioRouting::Reading => vec![text(Key::StatusReadingRouting, language).to_owned()],
         AudioRouting::Read(document) => routing_facts(document, language),
     };
-    StatusPage {
-        now,
-        later: Vec::new(),
-    }
+    StatusPage { now }
 }
 
 /// The audio routing the Audio page shows.
@@ -275,7 +267,6 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
                 // Not wired, or not answered yet.
                 StatusPage {
                     now: vec![setup_now(cx, language)],
-                    later: Vec::new(),
                 }
             }
         }
@@ -310,7 +301,6 @@ pub(super) fn render_status_page(
         .filter(|fact| notice.as_ref() != Some(fact))
         .map(SharedString::from)
         .collect();
-    let later: Vec<SharedString> = page.later.into_iter().map(SharedString::from).collect();
     Some(
         column()
             .child(page_header(
@@ -323,13 +313,6 @@ pub(super) fn render_status_page(
                 &now,
                 palette,
             ))
-            .when(!later.is_empty(), |page| {
-                page.child(facts_panel(
-                    text(Key::PageComingLater, language),
-                    &later,
-                    palette,
-                ))
-            })
             .into_any_element(),
     )
 }
@@ -357,12 +340,7 @@ mod tests {
 
     fn sentences(page: &StatusPage) {
         assert_ne!(page.now.len(), 0);
-        for line in page
-            .now
-            .iter()
-            .map(String::as_str)
-            .chain(page.later.iter().copied())
-        {
+        for line in &page.now {
             assert!(line.ends_with('.'), "{line}");
             assert!(line.starts_with(char::is_uppercase), "{line}");
         }
@@ -384,7 +362,6 @@ mod tests {
             let page = output_page(&ready(), &live, facts, Language::English);
             sentences(&page);
             assert_eq!(page.now[0], format!("Chosen for this computer: {SETUP}"));
-            assert!(page.later.is_empty(), "its settings are on the page");
             page.now[1..].join(" ")
         };
         assert!(said(Some(encoder(true))).contains("share one capture"));

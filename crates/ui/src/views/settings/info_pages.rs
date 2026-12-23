@@ -4,9 +4,9 @@
 //! newer version (the same preference as the Updates page), says what
 //! else happens at startup, and holds the switch of system notifications
 //! (ADR-0247). Advanced holds the capability report, the settings backup
-//! and the adaptive resource policy (`adaptive.rs`, ADR-0266); no port
-//! saves a thread count, a GPU choice, a log level or a retention
-//! period. Privacy holds the
+//! the graphics card and the threads (`processing.rs`, ADR-0345) and the
+//! adaptive resource policy (`adaptive.rs`, ADR-0266); no port saves a log
+//! level or a retention period. Privacy holds the
 //! telemetry consent, which sends nothing either way
 //! (`telemetry_consent.rs`, ADR-0265). Each says what is true
 //! of this build, following the adapters the composition root wired
@@ -303,9 +303,6 @@ pub(super) const ADVANCED_FACTS: &[Key] = &[
     Key::AdvancedChosen,
 ];
 
-/// What the Advanced page will hold.
-pub(super) const ADVANCED_LATER: &[Key] = &[Key::AdvancedLater];
-
 /// What the Privacy page will hold.
 pub(super) const PRIVACY_LATER: &[Key] = &[Key::PrivacyLater];
 
@@ -341,12 +338,8 @@ impl SettingsView {
                 ))
                 .child(self.system_panel(palette, cx))
                 .child(self.backup_panel(palette, cx))
-                .child(self.adaptive_panel(palette, cx))
-                .child(fact_list(
-                    coming_later,
-                    &said(ADVANCED_LATER, language),
-                    palette,
-                )),
+                .child(self.processing_panel(palette, cx))
+                .child(self.adaptive_panel(palette, cx)),
             SettingsCategory::Privacy => column()
                 .child(header())
                 .child(fact_list(

@@ -13,6 +13,7 @@ use openrecord_application::ports::encoding::{
     BackendId, BackendKind, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
     VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::ports::graphics_cards::CardChoice;
 use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
 use openrecord_application::services::encoder_settings::encoder_choice::EncoderInUse;
 use openrecord_application::services::program_output::{
@@ -218,7 +219,7 @@ fn a_graphics_card_encodes_the_program() {
             |card| vendors.iter().any(|&id| u32::from(id) == card.vendor_id),
             &mut passed,
         ),
-        None => super::media_foundation::h264_device(&mut passed),
+        None => super::media_foundation::h264_device(&CardChoice::Automatic, &mut passed),
     };
     println!("found: {found:?}\npassed over: {passed:?}");
     let (path, device, controls) = found.expect("an H.264 encoder");

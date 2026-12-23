@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::encoding::BackendKind;
 use openrecord_application::services::encoder_settings::encoder_choice::{
-    EncoderChoice, EncoderInUse,
+    EncoderChoice, EncoderInUse, PassedOver,
 };
 
 use super::coverage_tests::{literals, walk};
@@ -336,6 +336,14 @@ fn every_note_of_an_encoder_that_gave_way_has_a_french_one() {
         let french = translated(&note, Language::French);
         assert!(french.is_some(), "{note}");
     }
+    // And of a chosen graphics card that is not there (ADR-0345).
+    let note = EncoderChoice {
+        encoder: av1,
+        passed: vec![PassedOver::ChosenCardMissing],
+    }
+    .fallback_note()
+    .expect("the choice is not followed");
+    assert!(translated(&note, Language::French).is_some(), "{note}");
 }
 
 /// The messages of [`HELD`] whose slot is a value of ours: each value has

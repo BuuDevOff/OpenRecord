@@ -274,7 +274,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "La capture et l’encodeur sont choisis pour cet ordinateur\u{a0}; la page \
          Sortie indique lesquels et contient les réglages de l’encodeur.",
     ),
-    (Key::AdvancedLater, "Le nombre de threads et le choix du GPU."),
     // Settings > Updates.
     (Key::UpdatesHow, "Comment arrivent les mises à jour"),
     (

@@ -42,6 +42,7 @@ mod notice_permission;
 mod output_encoder;
 mod page;
 mod plugins;
+mod processing;
 mod program_facts;
 mod rail;
 mod recording;
@@ -126,6 +127,8 @@ pub struct SettingsView {
     backup: backup::BackupSection,
     /// The Advanced page: the adaptive resource policy (ADR-0266).
     adaptive: adaptive::AdaptiveSection,
+    /// The Advanced page: the graphics card and the threads (ADR-0345).
+    processing: processing::ProcessingSection,
     /// The Accounts page: the accounts linked to destinations
     /// (ADR-0253).
     accounts: account_links::AccountLinksState,
@@ -197,6 +200,7 @@ impl SettingsView {
             system: system_report::SystemSection::default(),
             backup: backup::BackupSection::default(),
             adaptive: adaptive::AdaptiveSection::default(),
+            processing: processing::ProcessingSection::default(),
             accounts: account_links::AccountLinksState::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
@@ -266,6 +270,8 @@ impl SettingsView {
         if category == SettingsCategory::General {
             self.notice_permission = notice_permission::NoticePermission::default();
         }
+        // The graphics cards are listed again each time the page opens.
+        self.processing.forget();
         if self.category == SettingsCategory::Hotkeys {
             self.hotkeys.leave();
         }

@@ -338,6 +338,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheVendorsEncoderGaveWayToAv1,
         "The {vendor} graphics card's encoder did not open: the software AV1 encoder is used instead.",
     ),
+    (Key::ServiceTheChosenCardIsNotThere, "The graphics card chosen in Settings is not there: the automatic choice is used instead."),
     (
         Key::ServiceTheCardsEncoderGaveWayToMicrosofts,
         "The graphics card's encoder did not open: Microsoft's software encoder is used instead.",

@@ -33,6 +33,9 @@ pub(super) fn sentences(choice: &EncoderChoice, language: Language) -> Vec<Strin
         EncoderInUse::SoftwareAv1 => say(Key::EncoderWhyAv1),
     };
     let passed = choice.passed.iter().map(|passed| match *passed {
+        PassedOver::ChosenCardMissing => say(Key::EncoderWhyChosenCardMissing),
+        PassedOver::ChosenCardNotNvidia => say(Key::EncoderWhyChosenCardNotNvidia),
+        PassedOver::ChosenCardNoEncoder => say(Key::EncoderWhyChosenCardNoEncoder),
         PassedOver::NoNvidia => say(Key::EncoderWhyNoNvidia),
         PassedOver::NvencNotOffered => say(Key::EncoderWhyNvencNotOffered),
         PassedOver::NoHardwareEncoder => say(Key::EncoderWhyNoHardware),
