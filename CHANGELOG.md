@@ -13,6 +13,80 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Instant Delay can be changed while the stream runs: raise it, skip or
+  catch up, return to live, finish what waits, or stop and keep it as a
+  file. Each channel can have a delay of its own, and Competitive
+  Protection holds public channels to a minimum you set. Settings >
+  Instant Delay also chooses where the stream waits (disk, memory or
+  both) and within what limits, what plays meanwhile (the last moments, a
+  clip, a scene or chosen replays), and a shortcut for each preset; the
+  Cinematic profile adds a REPLAY sign, slow motion and a faster
+  catch-up. Not tried on a real platform.
+- Go Live over SRT, with a latency, a stream ID and a passphrase, and
+  over WHIP, with a token. Tried against servers on the same computer
+  only.
+- Record and Go Live compose the active scene and encode H.264 without
+  an NVIDIA card too: with the AMD, Intel or other card's encoder through
+  Media Foundation, then Windows' own, then software AV1 at a smaller
+  size. Settings > Output names the encoder used and why the others are
+  not. No AMD or Intel encoder has been tried yet.
+- A channel that asks for another codec, bitrate, frame rate or sound
+  than the others gets an encoder of its own.
+- Settings > Audio adds microphones, other devices, single applications
+  and a WAV sound served on the network, delays or removes each, sets
+  each device's buffer size, chooses the VOD track and the mix of each
+  channel, and the codec of each recorded track: AAC, Opus, FLAC or PCM.
+  WebM recordings can have sound, in Opus.
+- The patchbay has sidechain and conditional nodes, and plays a bus on a
+  device of its own.
+- The sound of video files and playlists is heard, recorded and streamed
+  in time with the picture. Audio file sources take the formats Windows
+  decodes, and an item's menu says why a file is not heard.
+- New sources: the full-screen game in front, a web page drawn by the
+  system's WebView2 in a process of its own, with a switch that turns all
+  of them off, a video read over http or https (without its sound), and
+  the pictures or text of a plugin.
+- HDR displays, HDR video files and HDR capture card modes are brought
+  down to SDR instead of looking burnt or washed out. No HDR display has
+  been tried yet.
+- Items can be mirrored, made transparent and scaled with a filter of
+  their own (nearest, bilinear, bicubic or area).
+- Studio mode has Transition settings: cut, fade, wipe with its
+  direction, or a stinger from a folder, for each canvas. The Mobile
+  canvas has its Preview and Program in the stage, and each preview can
+  be turned off.
+- Projectors: the Preview, the Program or one scene fullscreen on a
+  display you pick, from the canvas and scene menus.
+- Chat and alert widgets are drawn in the previews, recordings, streams
+  and virtual camera, can be animated and placed for a tall canvas, and
+  alerts come from Twitch and YouTube chats.
+- Chat: with a connected account, messages can be written to Twitch,
+  YouTube and Kick, and YouTube's chat is read. Emote pictures and
+  avatars are loaded once you turn them on. Kick's chat cannot be read by
+  a desktop app.
+- Titles and categories are set on Twitch, YouTube, Kick and X at Go Live
+  once the account is connected, and Settings says what each platform
+  allows on streaming elsewhere at the same time, with its page.
+- Settings > Destinations sets the upload speed checked before Go Live
+  and an optional relay, and warns that plain RTMP sends the stream key
+  in clear.
+- Settings > Plugins installs a plugin from its files, updates it, goes
+  back to the version before and uninstalls it, asking first. The
+  Marketplace tab browses a signed registry you name; Open Record runs
+  none. WebAssembly plugins run in a sandbox. Templates and a packaging
+  tool come with the source.
+- The scenes, channels, mixer, chat, Performance panel and recordings
+  library can each open in a window of their own.
+- One Open Record runs at a time: a second start brings the open window
+  forward.
+- Every page, and the reasons the app gives, are in French when French is
+  chosen.
+- The computer stays awake while recording or live.
+- The transport bar shows the frames lost and the encoder's load, and a
+  recording or a stream says what it lost.
+- Each release carries a bill of materials and a signed statement of
+  where its files were built. No release has been published yet.
+
 - Instant Delay: Settings has an Instant Delay page (the delay in
   seconds or MM:SS from 0 to 20:00, a slider, the user's presets, and
   the folder of the delay file with its free space). A delay saved there
@@ -24,13 +98,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   early or go back to live. A quick control beside Go Live says the
   delay's state in words and offers the presets, Return to live and
   Emergency protection, with shortcuts on the Hotkeys page that may
-  work in the background. The delay does not change while a stream runs
-  yet.
+  work in the background.
 - Settings > Plugins lists the installed plugins and turns one on after
   a permission prompt; plugins turned on start at the next launch, never
   in safe mode. Plugin packages are signed folders checked against a
   trust store; four example plugins and a plugin SDK guide come with the
-  source. Nothing is installed from the app yet.
+  source.
 - Settings > Accounts connects an account to each saved destination of a
   platform set up for sign-in: Connect opens the platform's sign-in page
   in the browser, and Refresh and Disconnect check or revoke the link
@@ -40,20 +113,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   at the next start, and each file replaced is kept beside it as a copy
   (ADR-0159).
 - The chat drawer in Production shows Chat Global: once it is opened it
-  joins the chats of the enabled Twitch destinations, read only, with
-  platform chips, filters by text, user and links, and times in the
+  joins the chats of the enabled Twitch destinations, with platform chips, filters by text, user and links, and times in the
   system's time zone. It can stay pinned above the dock.
 - Chat widget and alert widget sources, saved with the scene and edited
   from the item's menu (fonts, colours, opacity, background, spacing,
   badges, how long a message stays, filters), with test alerts from the
-  alert widget's menu. Recordings, streams and the preview do not draw
-  them yet.
+  alert widget's menu.
 - Cameras and capture cards are shown in the previews, Record, Go Live
   and the virtual camera, one capture per device shared by every view.
   Not tried with a real device yet.
 - Media playlist and audio file sources: a playlist plays its videos in
-  order, and an audio file (WAV) is heard through the audio routing
-  while its scene is on air. The videos' own sound is not played yet.
+  order, and an audio file is heard through the audio routing while its
+  scene is on air.
 - The item menu opens a transform editor with position, size, rotation
   and crop as numbers, and several selected items move, align and
   spread together in one undo step.
@@ -110,8 +181,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings has a search field that finds pages, sections and settings,
   and a page whose service this build lacks says so under its title.
 - Settings > Recovery has its controls, among them whether the
-  recordings folder is checked at start; the app does not follow that
-  switch yet.
+  recordings folder is checked at start.
 - Screen readers hear the name, role and value of every control.
 - Open Record follows the Windows high contrast setting: each theme
   becomes opaque, without lights or glow, with stronger text and
@@ -119,10 +189,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > Appearance > Display has an Interface scale from 80 to
   150 % and a Motion choice (System, Full or Reduced), where System
   follows the Windows animation setting.
-- Most Settings pages, the stream summary beside Go Live, the channel
-  statuses, the Go Live and Record controls, the routing matrix, the
-  audio modes, the mixer and the patchbay are in French when French is
-  chosen.
 - Settings > Hotkeys changes the Production tab's shortcuts: Change
   records the next keys pressed, keys used by another shortcut are
   refused with its name, and Reset puts the default back.
@@ -170,8 +236,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A video device source's menu lists the cameras and capture cards
   found through Media Foundation.
 - Settings > Destinations checks a stream profile against the encoders
-  this computer has, and has a Title section for Twitch, YouTube and
-  Kick; the title is saved but not sent yet.
+  this computer has, and has a Title section for the platforms that take
+  one.
 - The scenes file moves to format 8 (a display's region, video file
   sources), the audio routing file to format 8 (colours), the
   preferences file to formats 12, 13 and 15 (display settings, changed
@@ -179,8 +245,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   format 3 when a destination has a title. Earlier builds refuse these
   files as newer.
 - Settings > General has a Language choice (System, English or Français),
-  applied at once to every window, and most of Settings is in French
-  when French is chosen; System follows the display languages Windows
+  applied at once to every window; System follows the display languages Windows
   prefers. The choice is kept in the preferences.
 - Settings > Audio changes the recorded tracks: a Record switch for each
   track, each track's AAC bitrate, the default track and the mix sent to
@@ -228,16 +293,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   or Custom with up to four canvases, each with a shape, size and frame
   rate.
 - Settings > Destinations has a Stream section for each destination:
-  canvas, codec, bitrate, frame rate and audio. Go Live streams at the
-  lowest bitrate the destinations ask for, and a destination that asks
-  for another codec fails alone; with NVENC each destination streams the
-  canvas it chooses, and the frame rate and audio choices are kept but
-  not applied yet.
+  canvas, codec, bitrate, frame rate and audio.
 - Settings > Recording has a File splitting section, by minutes or by
   size, and Record splits its files there, each part with its recovery
   journal.
 - Go Live gives each destination the mix the audio routing selects for
-  it, each mix encoded once. No screen chooses a destination's mix yet.
+  it, each mix encoded once.
 - The summary beside Go Live tells screen readers how many frames the
   program lost or the stream left out, and its dot turns amber while
   that count rises.
@@ -279,7 +340,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   levels; a meter whose input stops updating drops to the bottom after
   half a second.
 - The scenes file moves to format 2, which keeps a blend mode and
-  filters for each item (not drawn yet); a format 1 file is kept as
+  filters for each item; a format 1 file is kept as
   `scenes.json.v1` at the first save, and earlier builds refuse format 2
   files as newer.
 
@@ -304,14 +365,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   format 4 files as newer.
 - The preview draws fewer frames while drawing it takes too long, and
   still draws a scene or size change at once.
-- The Matroska (MKV) writer takes FLAC and PCM audio tracks. Recordings
-  can be MKV, but the app encodes its audio tracks as AAC, so no
-  recording writes FLAC or PCM yet.
+- The Matroska (MKV) writer takes FLAC and PCM audio tracks.
 - A recording whose file can no longer be written, or whose capture or
   encoder failed, is stopped by the recorder, keeps its file and says
-  why, while Go Live goes on. In the app this holds for Record on the
-  NVENC program; on the software (rav1e) path a failure does not stop
-  the recording yet.
+  why, while Go Live goes on.
 
 - Settings > Recording has a Disk space section: under how many GB of
   free space Record says space is low (4 by default), and under how many
@@ -379,8 +436,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   name, renamed, deleted and applied to any node as one undoable edit,
   kept in `audio-routing.json` (format 3). The effects editor's Presets
   button lists them, saves the strip's chain under a name, applies one
-  to the strip (one undo step) and deletes one after a second press;
-  renaming has no screen yet.
+  to the strip (one undo step) and deletes one after a second press.
 - Audio in the app (ADR-0074, proposed): the app runs the real-time
   audio engine with the saved routing (Desktop Audio by default, through
   WASAPI loopback), and the Record button records the routed tracks in
@@ -397,8 +453,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   clusters. Each takes one video track and up to 32 audio tracks. A codec
   and container matrix refuses a codec a format does not take before
   anything is written, with the reason; `docs/formats.md` lists what goes
-  where. Classic MP4 and MOV are not crash-safe, so a recording refuses
-  them; recordings still use fragmented MP4.
+  where.
 - Smart Recovery (ADR-0073, ADR-0031, proposed): the whole fragments
   after a damaged one are kept, with each gap reported; the recovery
   journal (version 2) holds a CRC-32 per fragment, so a changed byte is
@@ -447,9 +502,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   proposed), with B-frame delay carried into the audio edit lists.
 - Design ADRs for what comes next (ADR-0060 to ADR-0065, proposed):
   graphics backend per platform, media pipeline, hardware encoder
-  backends, storage layout, plugins and platform ports. The disk space,
-  notification, keep-awake, global hotkey, permission and plugin ports
-  have in-memory stand-ins and use cases, no adapter yet.
+  backends, storage layout, plugins and platform ports.
 
 - Release workflow (ADR-0035, proposed): when the workspace version
   changes to a new version with its section in this file, CI builds the
@@ -505,9 +558,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   camera (a running camera restarts) and removes the component after a
   confirmation. The name is kept in the preferences (format version 6;
   versions 1 to 5 still open). `cargo run -p xtask -- camera-source`
-  builds the component and puts it next to the app. Not yet tried on a
-  real machine: the permission prompt and the installation itself are
-  for the owner to test.
+  builds the component and puts it next to the app. The install has run
+  on one machine; no application has shown the camera yet.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
@@ -523,9 +575,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   can be kept. "Repair to a copy" writes and checks a new file next to
   the recording; the original can then be removed, only after a question
   that names both files and says when the copy is partial and how much
-  is lost. Nothing is removed without it. Logs carry counts only. No
-  keyboard focus in the report yet, no rescan, and no "keep as is" or
-  "dismiss", so unrepaired recordings come back at every start.
+  is lost. Nothing is removed without it. Logs carry counts only.
 - Record button in Production (ADR-0027, proposed): on Windows it
   records the primary display, video only, at 30 fps into a fragmented
   MP4 with its recovery journal in `Videos\Open Record`, named after the
@@ -545,13 +595,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `audio-routing.json`, and multitrack recordings: each routed track is
   encoded to AAC-LC with Windows Media Foundation and written next to
   an AV1 video track in fragmented MP4, cut to the video to the sample.
-  The desktop app loads and saves the routing but does not run the
-  engine yet; there is no mixer or routing UI. No microphone is opened.
+  No microphone has been opened in a test.
 - Stream output (ADR-0023, proposed): publishing to RTMP and RTMPS
   (H.264 and AAC, and HEVC and AV1 over Enhanced RTMP) with verified
   TLS, fan-out to several destinations with congestion control per
   destination, jittered reconnects and live status. Tested against
-  local servers only; not reachable from the UI yet.
+  local servers only.
 - Scenes and sources in Production (ADR-0026, proposed): a scene
   collection saved in `scenes.json`, with nested scenes, groups,
   visibility, lock, duplicate, rename, reorder, undo and redo, import
@@ -563,15 +612,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   (with or without the cursor), image sources show a PNG, JPEG, BMP, GIF
   or WebP file chosen in a file dialog, and color sources fill with one
   of six colors; any item but a group can be fitted to the canvas.
-  Window, video device and text sources are not drawn yet, and the
-  preview says so. Display capture works on Windows only; seen on
-  Windows 11.
+  Display capture works on Windows only; seen on Windows 11.
 - Smart Recovery scanner and repair (ADR-0025): recordings left by a
   crash are found and classified against their journal without being
   modified. Each can be copied to `<name>.recovered.mp4` (its complete
   fragments), and the copy is checked byte for byte against the
   original. An original and its journal are removed only on request,
-  after that check passes. Not wired into the desktop app yet.
+  after that check passes.
 - GPU recording path on Windows (ADR-0017, ADR-0018), verified on an
   NVIDIA RTX 3090 Ti only:
   - `openrecord-gpu`, a new GpuInterop layer: one shared Direct3D 11
@@ -595,8 +642,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
     one CPU core; rav1e at that size encodes under 4 fps
     (`docs/benchmarks.md`). The screen changed up to 42 times a second
     in the H.264 runs but under 3 times a second in every HEVC run, so
-    HEVC under real motion is not measured yet. The desktop app does not use the GPU path
-    yet.
+    HEVC under real motion is not measured yet.
   - Media Foundation decodes NVENC files with and without B-frames,
     every picture in place. ffprobe decodes the committed 10-frame H.264
     and HEVC clips on the Linux CI runner.
@@ -624,14 +670,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   closes), a transport bar whose disabled controls say what is missing,
   a virtual camera control driven by its port, and a compact
   CPU/GPU/RAM/VRAM readout sampled once a second only while the tab is
-  shown. Nothing streams or records yet. Seen on Windows 11 only.
+  shown. Seen on Windows 11 only.
 - Streaming platform catalog: 23 platforms plus a custom server, sourced
   from official pages, with brand marks from Simple Icons for 15 of them;
   a destination service with validation; destinations saved atomically
   to `destinations.json` in the per-user local config directory; stream
   keys stored in the operating system's credential store (Windows
-  Credential Manager, macOS Keychain, Linux Secret Service). Not yet
-  reachable from the Settings editor.
+  Credential Manager, macOS Keychain, Linux Secret Service).
 - Live performance figures (ADR-0015): process and system CPU and
   memory on Windows, Linux and macOS, and on Windows the GPU busy
   percentage and this process's dedicated video memory, shown in the
@@ -724,6 +769,27 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- The settings files move forward again: `preferences.json` to formats 24
+  to 27 (a delay per channel, its storage and shortcuts, Competitive
+  Protection, what plays meanwhile), the scenes file to formats 12 to 17
+  (opacity, plugin sources, scale filters, tall-canvas widgets, web pages
+  and network videos), `audio-routing.json` to formats 10 to 12 (sidechain
+  and conditional nodes, Opus tracks, device outputs), and a settings
+  export that holds studio mode, buffer sizes, the relay or the web page
+  switch to format 2. Earlier builds refuse these files as newer.
+- Building Open Record needs CMake, for the bundled Opus encoder.
+- The shortcut that lowers the Instant Delay is Ctrl+Shift+J;
+  Ctrl+Shift+N opens the notifications only.
+- When two views ask a camera for two formats, the one on air wins and
+  the other view says so.
+- A stream ends by itself, saying why, when its capture or encoder
+  failed, or after a minute with every channel failed.
+- The replay buffer and the Instant Delay read one store instead of
+  keeping two copies of the stream.
+- While Windows' transparency effects are off, the window and its panels
+  are opaque.
+- The window opens where it was left, on the displays connected now.
+- The Windows program needs no Visual C++ runtime any more.
 - The recordings library moves deleted recordings to the Windows Recycle
   Bin with their recovery journal instead of removing them for good, and
   refuses a delete Windows would make permanent; on macOS and Linux
@@ -825,6 +891,42 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- Displays, regions and windows were missing from Record and Go Live with
+  NVENC and from the virtual camera, while the preview showed them. The
+  repair is tested on the software renderer, not on NVENC yet.
+- A recording lost the first sounds of each track, and the last ones when
+  it was stopped while live; the files now start and end with their
+  sound.
+- After a graphics driver reset, Record and Go Live failed until a
+  restart, and the preview's displays stayed lost.
+- A still screen with B-frames could stop a recording with NVENC.
+- Open Record could crash when it asked Windows whether it can capture
+  the screen.
+- A third canvas going live streamed without sound.
+- Two soloed buses heard each other, and a monitored device that was also
+  recorded could feed back.
+- A window resized without drawing again stayed at its old size, and a
+  camera that stopped sending without an error stayed black.
+- Editing a source on air blinked or restarted it; it now stays on air
+  until its new picture is ready.
+- Items turned inside a stretched group, or cut by the edge of a nested
+  scene, were not drawn. Photos ignored their EXIF rotation, and
+  right-to-left text was laid out backwards.
+- Every part of a split recording is converted to MP4, not the first
+  only, and a conversion that failed says so.
+- Closing the window waits for a replay or a screenshot being saved.
+- Deleting a recording that is still being written is refused, and a
+  repair keeps the disk's stop level free.
+- Stems stay in time across a gap in the recording, and are offered for
+  MP4 and MOV.
+- Removing a destination revokes its account at the platform, and an
+  imported destination never takes a key saved for another.
+- An update is refused while a stream runs, and Open Record opens again
+  when its installer fails.
+- Mixer controls no longer cover one another, every Production button is
+  reached by Tab, and text on the bare window stays readable at any
+  opacity and blur.
+- Shortcuts pressed while recording a new one no longer act.
 - At an interface scale other than 100 % the preview canvases are drawn
   at the right size.
 - After a scene collection switch, the new collection's active scene
@@ -920,6 +1022,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Security
 
+- Every line of the log goes through the same redaction as the crash
+  logs: keys, tokens, URL paths, the user's folder and name.
+- On Windows, plugin and web page processes run with a restricted token
+  and write only in their own folder (ADR-0269, ADR-0313).
+- A plugin that sends media nobody asked for is stopped, and a version a
+  registry revoked is refused however it is packaged.
+- CI runs cargo-audit beside cargo-deny, and random hostile input is read
+  by the RTMP, WHIP, SRT, chat, registry, browser and settings readers.
 - Plugins start only after the user allowed them in a permission
   prompt, never in safe mode; on Windows each plugin process runs in a
   job object with its memory limit and processor share, inherits only
