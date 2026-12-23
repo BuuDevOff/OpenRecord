@@ -56,6 +56,8 @@ card, or another application watching the camera.
 
 - An AMD or Intel encoder, two encoders at once on NVENC, and NVENC with
   every repair of these rounds.
+- A recording in VP9 from the app's window, and a card chosen on a
+  computer with two.
 - Any streaming platform, any server not on this computer, any sign-in
   with a real account.
 - The virtual camera in another application, a disk that fills up, a
