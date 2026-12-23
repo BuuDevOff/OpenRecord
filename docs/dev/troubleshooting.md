@@ -192,10 +192,18 @@ none of the debug variables is set: an empty value counts as unset.
 
 ## The app at run time
 
-- **Record uses the software encoder, or records 640×360.** No NVENC was
-  found: an NVIDIA GPU with driver 570 or newer is needed
-  (`MINIMUM_DRIVER` in `crates/nvenc/src/library.rs`). Settings >
-  Advanced shows what the probes found.
+- **Record uses the software encoder, or records 640×360.** The app takes
+  the first of these that opens (`VideoPath` in
+  `apps/desktop/src/recording/plan.rs`): NVENC, on an NVIDIA GPU with
+  driver 570 or newer (`MINIMUM_DRIVER` in `crates/nvenc/src/library.rs`);
+  the H.264 encoder the graphics driver gives to Media Foundation (AMD,
+  Intel and others); Windows' own software H.264 encoder; software AV1,
+  which alone makes the picture smaller (640×360 for a 1920×1080 canvas).
+  An NVIDIA GPU is therefore not needed. For software H.264 on a machine
+  with a GPU, look at its driver first. AV1 means no H.264 encoder of
+  Media Foundation could be used either, as on a Windows N edition
+  without the Media Feature Pack. Settings > Output says why each encoder before the one in use was
+  passed over.
 - **The virtual camera cannot be installed.** The camera component DLL
   must sit next to `openrecord.exe`; build it with
   `cargo run -p xtask -- camera-source`
