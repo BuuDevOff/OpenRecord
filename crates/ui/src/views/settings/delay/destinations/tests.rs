@@ -124,7 +124,9 @@ fn a_large_drop_is_found_and_named_and_a_rise_is_not() {
 fn a_channel_that_loses_its_canvas_to_a_delay_is_told() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let destinations = Arc::new(InMemoryDestinationRepository::default());
-    destinations.upsert(channel(1, "instagram", "tall")).unwrap();
+    destinations
+        .upsert(channel(1, "instagram", "tall"))
+        .unwrap();
     let (mut cx, view) = open_over(&preferences, &destinations);
     let told = |view: &Entity<SettingsView>, cx: &VisualTestContext, target, language| {
         let shown = view.read_with(cx, |view, _| view.delay.plan.shown.clone());
