@@ -251,10 +251,12 @@ fn a_device_without_a_usable_format_says_so_and_stops_reading_modes() {
         feed.problem() == Some(DeviceProblem::NoCompatibleMode)
     });
     let polls = catalog.calls.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(60));
     // Polls go on (they list attributes only and notice a replug); the
-    // device is not activated again to read its modes.
-    assert!(catalog.calls.load(Ordering::SeqCst) > polls);
+    // device is not activated again to read its modes. The second poll
+    // from here began after the first ended.
+    wait_until("two more polls", || {
+        catalog.calls.load(Ordering::SeqCst) >= polls + 2
+    });
     assert_eq!(catalog.mode_reads.load(Ordering::SeqCst), 1);
     assert_eq!(capture.device().opened.len(), 0);
 }
