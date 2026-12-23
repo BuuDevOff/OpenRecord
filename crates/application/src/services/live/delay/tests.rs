@@ -651,6 +651,12 @@ fn a_stream_whose_lanes_cannot_be_delayed_refuses_a_delay_in_words_until_it_ends
         rig.delay.command(DelayCommand::Target(seconds(30)), false),
         Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()))
     );
+    // Nor can it be held back: refused, and never shown as held.
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()))
+    );
+    assert!(!rig.delay.holds_back());
     rig.delay
         .command(DelayCommand::Target(StreamDelay::OFF), false)
         .expect("off stays off");
