@@ -505,10 +505,17 @@ pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<
     lines.extend(layout_lines(widget.size, true, |size| {
         command(AlertWidgetEdit::Size(size))
     }));
-    lines.push(MenuLine::Section(say(Key::AlertWidgetTestSection)));
-    lines.push(MenuLine::Caption(
-        say(Key::AlertWidgetTestCaption).to_owned(),
-    ));
+    lines.extend(alert_test_lines(source));
+    lines
+}
+
+/// The test alerts of the alert widget `source`, and what becomes of those
+/// waiting.
+fn alert_test_lines(source: SourceId) -> Vec<MenuLine> {
+    let mut lines = vec![
+        MenuLine::Section(say(Key::AlertWidgetTestSection)),
+        MenuLine::Caption(say(Key::AlertWidgetTestCaption).to_owned()),
+    ];
     lines.extend(AlertKindTag::ALL.into_iter().map(|tag| {
         entry(
             fill(Key::AlertWidgetTest, current(), &[("kind", kind_name(tag))]),
