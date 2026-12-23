@@ -146,7 +146,9 @@ impl Rig {
                     .last()
                     .is_some_and(|&(at, _)| at >= index - self.held_frames)
             });
-            if self.prompt {
+            // A destination takes nothing before its first keyframe, so the
+            // sound encoded before that one came out never reaches it.
+            if self.prompt && index > self.held_frames {
                 wait_until("the sound of the frame", || {
                     self.transport
                         .received_audio(DESTINATION)
