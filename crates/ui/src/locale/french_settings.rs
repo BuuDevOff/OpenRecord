@@ -132,6 +132,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          auprès de la plateforme qu’une fois que vous les activez.",
     ),
     (
+        Key::PrivacyChatSignedIn,
+        "L’ouverture du chat établit une connexion aux serveurs de chat des chaînes que \
+         vous avez activées, avec le compte que vous avez connecté à une chaîne, s’il y \
+         en a un\u{a0}; les images des emotes ne sont lues auprès de la plateforme \
+         qu’une fois que vous les activez.",
+    ),
+    (
         Key::PrivacySignIn,
         "Connecter, sur la page Comptes, ouvre la page de connexion de la plateforme \
          dans votre navigateur\u{a0}; Open Record demande ensuite son accès à cette \

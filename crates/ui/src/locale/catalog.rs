@@ -1481,6 +1481,9 @@ keys! {
     PrivacyStreams = "settings.privacy.streams",
     /// The chat is joined when it is opened (ADR-0255).
     PrivacyChat = "settings.privacy.chat",
+    /// The same where a sign-in is set up: the chat is joined with the
+    /// account connected to the channel (ADR-0305).
+    PrivacyChatSignedIn = "settings.privacy.chat_signed_in",
     /// A sign-in contacts its platform (ADR-0253).
     PrivacySignIn = "settings.privacy.sign_in",
     /// A plugin's network use is its own (ADR-0256).

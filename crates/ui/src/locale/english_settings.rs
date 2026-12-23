@@ -121,6 +121,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          them on.",
     ),
     (
+        Key::PrivacyChatSignedIn,
+        "Opening the chat connects to the chat servers of the channels you turned on, \
+         signed in with the account you connected to a channel, if any; emote pictures \
+         are read from the platform only once you turn them on.",
+    ),
+    (
         Key::PrivacySignIn,
         "Connect on the Accounts page opens the platform's sign-in in your browser; \
          Open Record then asks that platform for its access.",
