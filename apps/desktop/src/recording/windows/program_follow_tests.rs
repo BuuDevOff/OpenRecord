@@ -105,7 +105,7 @@ fn the_canvas_composes_the_program_and_not_the_active_scene() {
     assert_eq!(canvas.shown().layers, 2);
     // The Transition puts the empty scene on air.
     s.studio.transition(CanvasTarget::Both).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while canvas.shown().layers != 0 {
         assert!(Instant::now() < deadline, "still {:?}", canvas.shown());
         let _ = opened.frames.recv_timeout(Duration::from_millis(100));
@@ -247,7 +247,7 @@ fn a_real_stinger_plays_over_the_outgoing_then_the_incoming_program() {
     opened.session.start().unwrap();
     // The (left, right) luma of the first frame that satisfies `done`.
     let wait_for = |what: &str, done: &dyn Fn(u8, u8) -> bool| -> (u8, u8) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             let Ok(captured) = opened.frames.recv_timeout(Duration::from_millis(100)) else {

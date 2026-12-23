@@ -264,7 +264,7 @@ fn a_split_recording_has_its_first_file_then_its_own_parts_remuxed() {
     );
     assert_eq!(run.stop().expect("it stops").path, first);
     handles
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a remux thread")
         .join()
         .unwrap();

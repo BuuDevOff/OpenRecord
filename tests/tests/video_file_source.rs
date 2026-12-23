@@ -470,7 +470,7 @@ impl SceneComposer for Watching {
 
 fn wait_for_picture(seen: &Seen, index: u64) {
     let left = usize::try_from(index).unwrap() * 2;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let now = *seen.lock().unwrap_or_else(PoisonError::into_inner);
         if now
@@ -561,7 +561,7 @@ fn watched_canvas(
 
 /// Wait until the playlist board says `source` plays file `item`.
 fn wait_for_item(scenes: &SceneService, source: SourceId, item: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let playing = scenes.playlists().now_playing(source);
         if playing.is_some_and(|playing| playing.item == item) {

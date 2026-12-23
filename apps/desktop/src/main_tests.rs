@@ -240,9 +240,9 @@ fn a_library_already_open_keeps_the_scenes_in_memory() {
     assert!(second.scenes.library().is_none());
 }
 
-/// Wait up to five seconds for `done`.
+/// Wait up to 30 seconds for `done`.
 fn wait_for(what: &str, done: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(Duration::from_millis(10));

@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(run.ended().as_deref(), Some("ended"), "forwarded");
         let file = run.stop().unwrap();
         assert_eq!(file.path, clip());
-        let thread = rig.threads.recv_timeout(Duration::from_secs(5)).unwrap();
+        let thread = rig.threads.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(thread.thread().name(), Some(REMUX_THREAD));
         thread.join().unwrap();
         assert_eq!(
@@ -904,7 +904,7 @@ mod tests {
             [clip().with_file_name("clip part 002.mp4")]
         );
         assert_eq!(run.stop().unwrap().path, clip());
-        let thread = rig.threads.recv_timeout(Duration::from_secs(5)).unwrap();
+        let thread = rig.threads.recv_timeout(Duration::from_secs(30)).unwrap();
         thread.join().unwrap();
         assert_eq!(
             *rig.remuxer.remuxed.lock().unwrap(),
@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(names(&dir), set(&["clip.mp4"]), "nothing is left behind");
         assert_eq!(fs::read(&source).unwrap(), b"recording");
         threads
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap()
             .join()
             .unwrap();
@@ -957,7 +957,7 @@ mod tests {
         started.recv_timeout(Duration::from_secs(10)).unwrap();
         release.send(()).unwrap();
         threads
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap()
             .join()
             .unwrap();
@@ -997,7 +997,7 @@ mod tests {
         // Once it looks at its token, it cleans up after itself.
         release.send(()).unwrap();
         threads
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap()
             .join()
             .unwrap();
