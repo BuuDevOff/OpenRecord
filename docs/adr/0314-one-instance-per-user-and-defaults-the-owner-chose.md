@@ -51,13 +51,13 @@ opens the notifications everywhere and does nothing else; the shortcut
 table refuses it to every action and every delay preset, and the Hotkeys
 page says why.
 
-The user's own bindings stay. Someone who had already put another action on
-Ctrl+Shift+J keeps it there: lowering the delay then takes the first free
-one of Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F8, shown on the
-Hotkeys page as a change, and Reset says who has the default keys.
-Keys the user chose for lowering the delay are untouched. A saved binding of
-another action on Ctrl+Shift+N, which would hide the notifications, gives
-that action its default keys back.
+The user's own bindings stay. Someone who had already put another action or a
+delay preset on Ctrl+Shift+J keeps it there: lowering the delay then takes the
+first free one of Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F8, shown on
+the Hotkeys page as a change, and Reset says who has the default keys. Keys
+the user chose for lowering the delay are untouched. A saved binding of
+another action on Ctrl+Shift+N, which would hide the notifications, gives that
+action its default keys back.
 
 ### 2. One Open Record per user
 

@@ -284,7 +284,7 @@ type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
 
 /// The actions whose default keys changed after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
-/// already has another action on its new default.
+/// already has another action, or a delay preset, on its new default.
 const MOVED_DEFAULTS: [MovedDefault; 1] = [(
     actions::DelayDecrease::name_for_type,
     if cfg!(target_os = "macos") {
@@ -335,7 +335,7 @@ impl ShortcutTable {
                 table.overrides.set(row.id, &keys);
             }
         }
-        table.make_room();
+        table.make_room(&[]);
         // Each pass leaves out one change that fails against all the
         // others; at most one pass per change.
         while let Some(failing) = table
@@ -352,10 +352,16 @@ impl ShortcutTable {
 
     /// The table with the shortcuts of the user's delay `presets` that
     /// pass the checks, in the user's order, in place of those it had. One
-    /// whose keys a shortcut of the tab has now is left out: the tab wins.
+    /// whose keys a shortcut of the tab has now is left out: the tab wins,
+    /// but for an action whose default a later build moved onto them.
     #[must_use]
     pub fn with_presets(mut self, presets: &[UserDelayPreset]) -> Self {
         self.presets.clear();
+        let theirs: Vec<String> = presets
+            .iter()
+            .filter_map(|preset| Some(canonical(&parse(preset.keys.as_deref()?)?)))
+            .collect();
+        self.make_room(&theirs);
         for (index, preset) in presets.iter().enumerate() {
             let Some(Ok(keys)) = preset
                 .keys
@@ -423,21 +429,30 @@ impl ShortcutTable {
 
     /// Give an action whose default keys a later build moved
     /// ([`MOVED_DEFAULTS`]) spare keys when the user already has another
-    /// action on the new ones, so an update never takes a choice of theirs
-    /// away. The spare keys count as a change of the user's: they are kept
+    /// action on the new ones, or one of their delay presets, whose keys are
+    /// `presets`, so an update never takes a choice of theirs away. The spare keys count as a change of the user's: they are kept
     /// at the next save, and Reset gives the default back once it is free.
-    fn make_room(&mut self) {
+    fn make_room(&mut self, presets: &[String]) {
         for (id, spares) in MOVED_DEFAULTS {
             let id = id();
             let Some(row) = self.row(id) else { continue };
-            let wanted = self.overrides.get(id).is_none()
+            let by_an_action = self.overrides.get(id).is_none()
                 && self.rows.iter().any(|other| {
                     other.id != id && self.overrides.get(other.id) == Some(row.default.as_str())
                 });
-            if !wanted {
+            // The keys it has now, the spare ones given above included:
+            // no preset can be given keys an action has, so one that has
+            // them had them first.
+            let held = |keys: &str| presets.iter().any(|preset| preset == keys);
+            let given = |keys: &str| keys == row.default || spares.contains(&keys);
+            let by_a_preset = self.keys(id).is_some_and(|keys| given(keys) && held(keys));
+            if !by_an_action && !by_a_preset {
                 continue;
             }
-            if let Some(spare) = spares.iter().find(|keys| self.check(id, keys).is_ok()) {
+            let spare = spares
+                .iter()
+                .find(|keys| !held(keys) && self.check(id, keys).is_ok());
+            if let Some(spare) = spare {
                 self.overrides.set(id, spare);
             }
         }

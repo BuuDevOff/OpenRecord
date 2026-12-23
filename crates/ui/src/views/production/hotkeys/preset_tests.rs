@@ -81,3 +81,34 @@ fn keys_a_shortcut_of_the_tab_has_now_are_the_tabs() {
     assert_eq!(table.preset_keys(0), None);
     assert_eq!(table.presets().len(), 0);
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_preset_keeps_its_keys_when_the_lower_delay_default_moves_onto_them() {
+    const LOWER: &str = "production::DelayDecrease";
+    // Saved while lowering the delay was on other keys.
+    let presets = [
+        preset("Ranked", 120, Some("ctrl-shift-j")),
+        preset("Casual", 30, Some("ctrl-shift-u")),
+    ];
+    let table = ShortcutTable::defaults().with_presets(&presets);
+    assert_eq!(table.preset_keys(0), Some("ctrl-shift-j"));
+    assert_eq!(table.preset_keys(1), Some("ctrl-shift-u"));
+    assert_eq!(table.keys(LOWER), Some("ctrl-shift-b"));
+    // It holds once saved with another change.
+    let again = ShortcutTable::new(table.overrides()).with_presets(&presets);
+    assert_eq!(again, table);
+
+    // Another action has the new default and a preset the first spare
+    // keys: both keep them.
+    let mut mine = HotkeyOverrides::new();
+    assert!(mine.set("production::ToggleChat", "ctrl-shift-j"));
+    let table = ShortcutTable::new(&mine).with_presets(&presets[1..]);
+    assert_eq!(table.keys("production::ToggleChat"), Some("ctrl-shift-j"));
+    assert_eq!(table.preset_keys(0), Some("ctrl-shift-u"));
+    assert_eq!(table.keys(LOWER), Some("ctrl-shift-b"));
+
+    // Without such a preset nothing changes.
+    let table = ShortcutTable::defaults().with_presets(&[preset("Ranked", 120, Some("f9"))]);
+    assert!(!table.any_changed());
+}

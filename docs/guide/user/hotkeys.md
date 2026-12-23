@@ -38,6 +38,10 @@ appears beside a changed row and gives it its default keys back, and
 Ctrl+Shift+N opens and closes the notifications anywhere in the window. It
 cannot be changed, and it is refused to every other shortcut.
 
+If you had already given Ctrl+Shift+J to another action or to a delay preset,
+it stays there: lowering the delay then takes the first free one of
+Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F8.
+
 The Instant Delay shortcuts act only when the app runs an Instant Delay,
 and while a stream is live several of them are refused in words: see
 [Instant Delay](../instant-delay.md#what-the-app-does-today).
