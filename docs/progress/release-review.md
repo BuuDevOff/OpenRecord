@@ -67,10 +67,11 @@ GitHub's private vulnerability reporting is off, so the link of
   50914024962). A run started by hand had passed just before, on
   `20867992` (run 51239945938); its counts are in
   [`../progress.md`](../progress.md).
-- **Five runs of `main` finished after it and failed**, on tests or
-  lints of work that was landing. The last of them, on `2544b1ec` (run
-  51251503058), passed every test on the three systems and stopped at the
-  lints. The runs are listed in [`../progress.md`](../progress.md).
+- **Seven runs of `main` finished after it and failed.** The fifth, on
+  `2544b1ec` (run 51251503058), passed every test on the three systems and
+  stopped at the lints. The two after it, on `4bb1cb5e` and `deaa5646`,
+  fail tests, four of them in both. The runs and the tests are listed in
+  [`../progress.md`](../progress.md), under "CI" in its newest entry.
 - `release.yml` starts from a green `ci` run of `main`. It followed this
   one (run 51244215742) and published nothing, because the workspace
   version is still `0.0.0`. Since `932a42ce` a push no longer cancels the
