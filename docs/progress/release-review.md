@@ -59,22 +59,17 @@ GitHub's private vulnerability reporting is off, so the link of
 
 ## CI
 
-- **`ci` is not green.** Of the last 400 runs on `main`, read on
-  2026-12-23 at 01:05 UTC, 372 were cancelled by the next push, 27 failed
-  and one was running; none passed. The last green one is still
-  `dc825184` (2026-12-21, run 50914024962).
-- The last two that finished, `1034a4cc` and `97e1c255`, stopped at a
-  Clippy lint on the three systems, before any test. `0bb000e1` and
-  `9ffec336` follow those lints.
-- **The last run that reached the tests** is 51093168010, on `9e4e2502`
-  (2026-12-22, 15:16 UTC). It failed: on the three systems on the check
-  that no text bypasses the catalogue, and on macOS on the keys named in
-  the delay's menu and on lossless tracks recorded sample for sample. The
-  three are followed in `db90ac2f`, `edd7f0c3` and `1eb2dfba`. Whether the
-  tests pass on the runners at `4fd3d107` is not known.
+- **`ci` passed on 2026-12-23**, on `20867992` (run 51239945938): lints
+  and every test, on Windows, Linux and macOS. The counts are in
+  [`../progress.md`](../progress.md). It was started by hand on the branch
+  that follows `main`.
+- **No run started by a push to `main` has passed yet** since `dc825184`
+  (2026-12-21, run 50914024962). The last two that finished,
+  51236318475 and 51238976247, passed every test and stopped at a Clippy
+  lint.
 - `release.yml` starts from a green `ci` run of `main`, so nothing can be
-  released until one passes. Since `932a42ce` a push no longer cancels the
-  run in progress on `main`.
+  released until one of those passes. Since `932a42ce` a push no longer
+  cancels the run in progress on `main`.
 - `cargo-deny`, with cargo-audit beside it, passes. `credential-store`
   passed once (run 51110085398) and `desktop-session` three times
   (51195606437, 51207638929, 51212238962), on hosted Windows machines.
