@@ -48,12 +48,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   sources whose files are not on this computer.
 - Notifications say when a recording stopped on its own and why, when the
   device of an input is missing during a recording or a stream and when its
-  sound is back, when a stream started without sound, and when the software encoder does not
-  keep up.
+  sound is back, when a stream started without sound, and when the software
+  encoder does not keep up.
 - A channel that failed says why and what to do under its row, and so does
   a Retry that is refused.
 - At startup, a settings, channels or routing file that could not be read
-  is named, with what to set again; the old file is kept.
+  is named, with what to set again; the old file is kept. A recordings
+  folder you chose that is not there is said too.
+- Settings > Instant Delay names each channel that a delay takes off the
+  canvas it asks for, and exporting the settings warns that the file holds
+  the addresses of web pages and network sources as they were typed.
 - The chat says when a sign-in stopped working and why a chat dropped,
   offers Try again, and keeps the messages you scrolled back to in place
   while new ones arrive.
@@ -812,8 +816,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   plugin whose component makes sound needs a manifest of format 3. Earlier
   builds refuse these files as newer.
 - Before a save rewrites a settings file of an older format, the scenes
-  apart, the file is kept beside it as `<file>.last-v<format>`, one for each format; a file
-  that could not be read keeps a name of its own and is never replaced.
+  apart, the file is kept beside it as `<file>.last-v<format>`, one for
+  each format; a file that could not be read keeps a name of its own and is
+  never replaced.
 - Titles and categories are sent once the stream runs, not before it
   starts, and the notice of one that was not set names the channel.
 - An audio change that cannot be saved is used all the same, and the mixer
@@ -977,6 +982,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Finishing a recording of many hours as classic MP4 or MOV took long.
 - A finished recording that was moved or deleted in the file manager is no
   longer reported at the next start.
+- The recovery report called a recording that another program holds open
+  lost; it now says to close that program and check again. An original that
+  could not be removed after its repair lost its journal; it keeps it.
+- The upload check estimated too little for a landscape stream beside a
+  portrait one, and the health of a stream said nothing with every channel
+  on the Mobile canvas.
+- The studio row says when a stinger is drawn as a cut because its folder
+  is gone, and choosing Stinger again reads the folder.
 - A camera that refuses the format on air no longer makes the picture go
   every few seconds, and a scene that asks for one camera in two formats
   always gives it the format of the source added first.
