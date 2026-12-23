@@ -104,6 +104,28 @@ fn a_gap_falls_back_and_resumes_at_the_next_keyframe_at_the_same_delay() {
 }
 
 #[test]
+fn a_fault_stops_the_channel_for_good_when_the_user_wants_nothing_in_its_place() {
+    let settings = ControllerSettings {
+        stop_on_fault: true,
+        ..ControllerSettings::default()
+    };
+    // A slate and broadcast content are there: neither plays.
+    let mut rig = delayed(30, true, settings);
+    let next = rig.lane().delayed().last().unwrap().1.position + 3;
+    rig.store.borrow_mut().corrupt.insert(next);
+    assert!(rig.run_until(S, |rig| rig.output() == OutputState::Failed));
+    assert!(rig.outputs.ends_with(&[
+        (OutputState::Delayed, OutputState::ProtectedFallback),
+        (OutputState::ProtectedFallback, OutputState::Failed),
+    ]));
+    assert_eq!(rig.status().filler, Filler::Suspended);
+    let sent = rig.lane().log.len();
+    rig.run(60 * S);
+    assert_eq!(rig.output(), OutputState::Failed);
+    assert_eq!(rig.lane().log.len(), sent, "nothing more is sent");
+}
+
+#[test]
 fn a_fault_with_nothing_to_play_fails_and_only_a_stop_leaves() {
     // No slate, and no Replay Loop long enough to play.
     let settings = ControllerSettings {

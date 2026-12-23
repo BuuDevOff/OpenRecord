@@ -345,6 +345,7 @@ fn each_destination_receives_its_mix_and_twitch_the_vod_track_too() {
     let selection = AudioSelection {
         default: Some(vec![0, 2]),
         destinations: vec![(DestinationId::from_raw(1), vec![1, 2])],
+        ..AudioSelection::default()
     };
     let session = service
         .start_routed(

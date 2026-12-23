@@ -536,3 +536,27 @@ fn a_raise_a_stop_or_a_lost_connection_leaves_a_catch_up_where_it_plays() {
         );
     }
 }
+
+#[test]
+fn emergency_protection_ends_a_faster_catch_up() {
+    let mut rig = speeding();
+    let from = rig.lane().log.len();
+    rig.post(
+        TargetCommand::to(delay(30))
+            .by(Lowering::Gradual)
+            .confirmed(),
+    );
+    assert!(rig.run_until(10 * S, |rig| {
+        segments(rig, from).contains(&Segment::Retimed)
+    }));
+    let pressed = rig.lane().log.len();
+    rig.post(TargetCommand::hold_back(delay(30)));
+    rig.run(60 * S);
+    assert_eq!(rig.output(), OutputState::ProtectedFallback);
+    assert!(!rig.lane().runs.as_ref().unwrap().open, "let go of");
+    let after = segments(&rig, pressed);
+    assert!(
+        !after.contains(&Segment::Retimed) && !after.contains(&Segment::Delayed),
+        "{after:?}"
+    );
+}

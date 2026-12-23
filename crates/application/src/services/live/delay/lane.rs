@@ -647,6 +647,7 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
         self.fresh = true;
         self.early.clear();
         self.output = Output::Open;
+        self.lane.begins(segment == Segment::Delayed);
         let clip = match segment {
             Segment::Slate => self.clips.slate(),
             Segment::Clip => self.clips.filler(),

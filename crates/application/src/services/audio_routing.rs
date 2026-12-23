@@ -60,6 +60,7 @@ use crate::ports::audio_engine::{
     AudioEngineError, AudioEnginePort, AudioFileSource, MixPlan, TapId,
 };
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
+use crate::services::audio_plan::live_split::KeptByDestination;
 use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 
 mod audio_files;
@@ -67,6 +68,7 @@ mod changes;
 mod effect_presets;
 mod heard;
 mod inputs;
+mod kept_live;
 mod monitoring;
 mod plan_guard;
 mod scene_files;
@@ -200,6 +202,9 @@ struct Inner {
     guard: Option<Arc<dyn PlanGuard>>,
     /// The audio file sources of the scenes (`scene_files.rs`).
     scene_files: scene_files::SceneFiles,
+    /// The mixes split for sources kept live past Instant Delay
+    /// (`kept_live.rs`).
+    kept_live: Vec<KeptByDestination>,
 }
 
 /// The audio routing of one profile.
@@ -247,6 +252,7 @@ impl AudioRoutingService {
                 engine: None,
                 guard: None,
                 scene_files: scene_files::SceneFiles::default(),
+                kept_live: Vec::new(),
             }),
             changes: Arc::default(),
         })
@@ -914,6 +920,7 @@ fn files_of(inner: &Inner, valid: &ValidatedRouting) -> Vec<AudioFileSource> {
 fn guarded_plan(inner: &Inner, valid: &ValidatedRouting) -> MixPlan {
     let mut plan = build_plan(valid);
     inner.scene_files.add_sources(valid.document(), &mut plan);
+    plan = kept_live::with_split(plan, &inner.kept_live);
     if let Some(guard) = &inner.guard {
         guard.guard(valid.document(), &mut plan);
     }

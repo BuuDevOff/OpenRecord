@@ -10,7 +10,9 @@
 //!
 //! [`add_stream_outputs`] adds to a recording plan the tracks a stream
 //! needs beyond the recorded ones and says which of them each destination
-//! publishes: its own mix (or the streaming mix), then the VOD track. A
+//! publishes: its own mix (or the streaming mix), then the VOD track.
+//! [`add_delayed_parts`] adds the delayed part of each destination that
+//! keeps sources live past Instant Delay (ADR-0243). A
 //! transport that carries one audio track sends the first only; the VOD
 //! track reaches a platform only through a transport that carries a
 //! second one.
@@ -20,6 +22,7 @@ use openrecord_domain::audio_routing::{
 };
 use openrecord_domain::ids::DestinationId;
 
+use super::live_split::delayed_tap;
 use super::mix_tap;
 use crate::ports::audio_engine::{TapId, ENGINE_SAMPLE_RATE};
 use crate::ports::encoding::{AudioCodec, AudioEncoderConfig};
@@ -70,9 +73,23 @@ pub struct StreamAudio {
     /// streamed (more than two channels, or no room left) publishes
     /// [`Self::default`] and is not listed.
     pub destinations: Vec<(DestinationId, Vec<u8>)>,
+    /// What each destination that keeps sources live past Instant Delay
+    /// publishes while it is delayed: the delayed part of its mix in place
+    /// of the mix, then the VOD track.
+    pub delayed: Vec<(DestinationId, Vec<u8>)>,
 }
 
 impl StreamAudio {
+    /// The delayed part `destination` publishes while it is delayed, when
+    /// it keeps sources live: the entry of its first track.
+    #[must_use]
+    pub fn delayed_part(&self, destination: DestinationId) -> Option<u8> {
+        self.delayed
+            .iter()
+            .find(|(id, _)| *id == destination)
+            .and_then(|(_, selection)| selection.first().copied())
+    }
+
     /// What `destination` publishes.
     #[must_use]
     pub fn selection(&self, destination: DestinationId) -> &[u8] {
@@ -90,6 +107,7 @@ impl StreamAudio {
         AudioSelection {
             default: Some(self.default.clone()),
             destinations: self.destinations.clone(),
+            delayed: self.delayed.clone(),
         }
     }
 
@@ -135,6 +153,36 @@ fn track_for(
         frame_samples: AAC_FRAME_SAMPLES,
     });
     Some(plan.tracks.len() - 1)
+}
+
+/// Add to `plan` the delayed part of the mix of each of `destinations`,
+/// encoded as the mix is, and say in `audio` that each publishes it in
+/// place of its mix while it is delayed. A destination the plan has no room
+/// for is left out: all its sources stay delayed. Returns those that were
+/// added.
+pub fn add_delayed_parts(
+    plan: &mut AudioRecordingPlan,
+    audio: &mut StreamAudio,
+    destinations: &[DestinationId],
+) -> Vec<DestinationId> {
+    let mut added = Vec::new();
+    for destination in destinations {
+        let name = format!("Destination {} without its live sources", destination.get());
+        let tap = delayed_tap(*destination);
+        let Some(track) = track_for(plan, tap, name, ChannelLayout::Stereo) else {
+            continue;
+        };
+        let Ok(entry) = u8::try_from(audio.tracks.len()) else {
+            continue;
+        };
+        audio.tracks.push(track);
+        let selection = std::iter::once(entry)
+            .chain(audio.selection(*destination).iter().skip(1).copied())
+            .collect();
+        audio.delayed.push((*destination, selection));
+        added.push(*destination);
+    }
+    added
 }
 
 /// The name and layout of a mix, `None` when the routing lacks it.
@@ -220,6 +268,41 @@ mod tests {
 
     use super::*;
     use crate::ports::encoding::BackendId;
+
+    #[test]
+    fn a_delayed_part_takes_the_place_of_the_mix_and_the_vod_track_stays() {
+        let mut document = default_document();
+        document.routes.streaming = Some(MixRef::Bus(document.master().unwrap().id));
+        document.routes.vod = Some(document.tracks[1].id);
+        let (mut plan, mut audio) = plan_of(&document);
+        let before = audio.clone();
+        let kept = DestinationId::from_raw(7);
+        assert_eq!(audio.delayed_part(kept), None);
+        assert_eq!(add_delayed_parts(&mut plan, &mut audio, &[kept]), [kept]);
+        plan.validate().unwrap();
+        // The stream carries one track more, which reads the delayed part.
+        assert_eq!(audio.tracks[..before.tracks.len()], before.tracks[..]);
+        let entry = audio.delayed_part(kept).expect("its delayed part");
+        assert_eq!(usize::from(entry), before.tracks.len());
+        let track = audio.plan_track(entry).expect("a track of the plan");
+        assert_eq!(plan.tracks[track].tap, delayed_tap(kept));
+        // The mix it publishes without a delay, and the VOD track, are the
+        // ones of before.
+        assert_eq!(audio.selection(kept), before.selection(kept));
+        assert_eq!(audio.delayed[0].1[1..], before.default[1..]);
+        assert_eq!(before.default.len(), 2, "the streaming mix and the VOD");
+
+        // A plan with no room keeps all of it delayed.
+        while plan.tracks.len() < MAX_RECORDED_AUDIO_TRACKS {
+            let mut track = plan.tracks[0].clone();
+            track.tap =
+                TapId::Destination(DestinationId::from_raw(1_000 + plan.tracks.len() as u64));
+            plan.tracks.push(track);
+        }
+        let other = DestinationId::from_raw(8);
+        assert_eq!(add_delayed_parts(&mut plan, &mut audio, &[other]), []);
+        assert_eq!(audio.delayed_part(other), None);
+    }
 
     fn plan_of(document: &RoutingDocument) -> (AudioRecordingPlan, StreamAudio) {
         let routing = validate(document).unwrap();

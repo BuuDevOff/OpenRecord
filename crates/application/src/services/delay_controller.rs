@@ -42,6 +42,10 @@
 //!   GOP is left.
 //! - **Return to live (17.5d).** A decrease to 0, by a skip or gradual;
 //!   protection is off at the command.
+//! - **Emergency protection (17.10d).** The output switches to filler at
+//!   the command and stays there: nothing captured later leaves, however
+//!   old it gets, until the user sets a delay or returns to live. The
+//!   output then resumes at the content that is the new delay old.
 //! - **Stop (17.5e).** Stop now, finish the delayed content with a
 //!   countdown (cancellable), save what is left, or an emergency stop.
 //!   One controller per destination, so each destination stops on its
@@ -128,6 +132,9 @@ pub struct ControllerSettings {
     /// The speed of a gradual decrease; `None` drops the end of each GOP
     /// instead (`TASK.md` 17.7d).
     pub catch_up: Option<Speed>,
+    /// A fault while protected stops the output until a stop, rather than
+    /// filling until the delayed content can go on.
+    pub stop_on_fault: bool,
 }
 
 impl ControllerSettings {
@@ -143,6 +150,7 @@ impl ControllerSettings {
         stall: Duration::from_secs(2),
         replay: None,
         catch_up: None,
+        stop_on_fault: false,
     };
 }
 
@@ -412,6 +420,9 @@ pub struct DelayController<S: DelaySource, L> {
     /// Nothing captured before this is replayed: the stream began then.
     public_from_ns: i64,
     retained: Option<StreamDelay>,
+    /// Emergency protection: the delayed content does not resume until the
+    /// next target.
+    holding: bool,
     events: Vec<DelayEvent>,
 }
 
@@ -473,6 +484,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             director: None,
             public_from_ns: i64::MIN,
             retained: None,
+            holding: false,
             events: Vec::new(),
         })
     }
@@ -546,6 +558,9 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             self.protect_from(boundary_ns);
             let hold = Hold::From(self.playhead.position());
             self.enter_fill(hold, Resume::Build, Some(OutputState::Priming));
+            if self.holding {
+                self.go(OutputState::ProtectedFallback);
+            }
         }
         self.publish(now_ns);
     }
@@ -803,7 +818,16 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             self.events.push(DelayEvent::NeedsConfirmation { from, to });
             return;
         }
+        if command.hold {
+            self.hold_back(now_ns, command);
+            return;
+        }
+        let held = std::mem::take(&mut self.holding);
         if command.delay == from {
+            if held {
+                self.repoint_hold(now_ns);
+                return;
+            }
             // The same target changes nothing, except that a skip may cut
             // a gradual decrease short.
             if command.lowering == Lowering::Skip
@@ -831,6 +855,9 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 self.state.protection = ProtectionState::Requested;
             }
             return;
+        }
+        if held {
+            self.repoint_hold(now_ns);
         }
         if command.delay > from {
             self.stop_speed(now_ns);
@@ -860,6 +887,59 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             lowering: command.lowering,
             save: command.save_skipped,
         })
+    }
+
+    /// Emergency protection at `now_ns`: filler from now on, whatever
+    /// plays, over a delay of at least the one in force.
+    fn hold_back(&mut self, now_ns: i64, command: TargetCommand) {
+        if command.delay > self.target {
+            self.apply_target(
+                now_ns,
+                TargetCommand {
+                    hold: false,
+                    ..command
+                },
+            );
+        }
+        self.holding = !self.target.is_off();
+        if !self.holding || !self.live {
+            return;
+        }
+        self.reduce = None;
+        self.trim = None;
+        self.stop_speed(now_ns);
+        match self.mode {
+            Mode::Follow => {
+                let hold = self.hold_point();
+                self.enter_fill(hold, Resume::Build, Some(OutputState::ProtectedFallback));
+            }
+            Mode::Fill { .. } => self.lead_to(OutputState::ProtectedFallback),
+            // Reconnected, it fills; suspended or idle, it sends nothing.
+            // A higher speed was left just above.
+            Mode::Reconnecting | Mode::Idle | Mode::Suspended | Mode::Speed { .. } => {}
+        }
+    }
+
+    /// The hold ended: resume at the latest content the target old, never
+    /// before where the output held.
+    fn repoint_hold(&mut self, now_ns: i64) {
+        let Mode::Fill { hold, .. } = self.mode else {
+            return;
+        };
+        let from = match hold {
+            Hold::At(key) => key.position,
+            Hold::From(position) => position,
+        };
+        let due = now_ns.saturating_sub(seconds_ns(self.target));
+        let hold = self
+            .source
+            .keyframe_at_or_before(due, self.epoch)
+            .filter(|key| key.position > from)
+            .map_or(hold, Hold::At);
+        self.mode = Mode::Fill {
+            hold,
+            resume: Resume::Build,
+        };
     }
 
     /// Protection on while live: filler from now, the cursor held at the
@@ -974,6 +1054,14 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
 
     /// Splice into the delayed content at `key`, at `now_ns`.
     fn resume_at(&mut self, now_ns: i64, key: Keyframe<S::Epoch>) {
+        if self.holding {
+            self.enter_fill(
+                Hold::At(key),
+                Resume::Build,
+                Some(OutputState::ProtectedFallback),
+            );
+            return;
+        }
         self.playhead.seek(&key);
         self.ahead = None;
         self.last_key = None;
@@ -1424,7 +1512,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         };
         let mut wake = None;
         // A failed medium gives nothing valid to resume with.
-        if let Some(key) = key.filter(|_| self.state.storage != StorageHealth::Failed) {
+        let usable = self.state.storage != StorageHealth::Failed && !self.holding;
+        if let Some(key) = key.filter(|_| usable) {
             let need = match resume {
                 Resume::Build => seconds_ns(self.target),
                 Resume::Keep(lag) => lag.max(seconds_ns(self.target)),
@@ -1788,6 +1877,16 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         );
         let keep = self.lag_ns.max(seconds_ns(self.target));
         let output = self.fallback_output();
+        if self.settings.stop_on_fault && output.is_some() {
+            self.replay_loop = None;
+            self.replay_ahead = None;
+            self.filler = Filler::Suspended;
+            self.lane.suspend();
+            self.mode = Mode::Suspended;
+            self.lead_to(OutputState::ProtectedFallback);
+            self.go(OutputState::Failed);
+            return;
+        }
         self.enter_fill(Hold::From(from), Resume::Keep(keep), output);
     }
 
@@ -1824,7 +1923,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             StopChoice::Finish => {
                 self.stop_speed(now_ns);
                 self.no_speed = true;
-                if !self.live || matches!(self.mode, Mode::Idle | Mode::Suspended) {
+                // Held back by the user: what waits is not to be seen.
+                if !self.live || self.holding || matches!(self.mode, Mode::Idle | Mode::Suspended) {
                     self.stop_now(now_ns, false);
                 } else if self.finish_ns.is_none() {
                     self.finish_ns = Some(now_ns);
@@ -1883,6 +1983,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             }
         }
         self.live = false;
+        self.holding = false;
         self.mode = Mode::Idle;
         self.ahead = None;
         self.replay_ahead = None;

@@ -78,6 +78,7 @@ use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
     PacingStats,
 };
+use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
@@ -201,6 +202,10 @@ pub struct ProgramAudio {
     /// destination publishes. `None`: the stream carries
     /// [`Self::streamed`] alone, to every destination.
     pub routed: Option<StreamAudio>,
+    /// What each destination that keeps sources live past Instant Delay
+    /// mixes in while it is delayed (ADR-0243): one per entry of
+    /// [`StreamAudio::delayed`].
+    pub kept: Vec<KeptMix>,
 }
 
 impl fmt::Debug for ProgramAudio {
@@ -210,6 +215,7 @@ impl fmt::Debug for ProgramAudio {
             .field("recorded", &self.recorded)
             .field("streamed", &self.streamed)
             .field("routed", &self.routed)
+            .field("kept", &self.kept)
             .finish()
     }
 }
@@ -248,7 +254,8 @@ impl ProgramAudio {
             return invalid("the streaming mix is not the stream's first track");
         }
         let selections = std::iter::once(&routed.default)
-            .chain(routed.destinations.iter().map(|(_, selection)| selection));
+            .chain(routed.destinations.iter().map(|(_, selection)| selection))
+            .chain(routed.delayed.iter().map(|(_, selection)| selection));
         for selection in selections {
             for (at, index) in selection.iter().enumerate() {
                 if usize::from(*index) >= routed.tracks.len() || selection[..at].contains(index) {
@@ -897,6 +904,9 @@ pub struct ProgramPipeline {
     canceller: Canceller,
     video: ProgramVideo,
     sound: ProgramSound,
+    /// What the destinations that keep sources live mix in
+    /// ([`ProgramAudio::kept`]).
+    kept: Vec<KeptMix>,
     /// The engine tap of each recorded track, in file order.
     recorded_taps: Vec<TapId>,
     /// The packet store's track of each recorded track, in file order.
@@ -969,6 +979,7 @@ impl ProgramPipeline {
         let video = ProgramVideo::of(&plan, encoder.codec_config());
         let mut routes = AudioRoutes::default();
         let mut sound = ProgramSound::default();
+        let mut kept = Vec::new();
         let recorded_taps: Vec<TapId> = audio.as_ref().map_or_else(Vec::new, |program| {
             program
                 .audio
@@ -1011,6 +1022,7 @@ impl ProgramPipeline {
                 sound.streamed = program.streamed.map(info);
                 sound.stream = stream.iter().copied().map(info).collect();
                 sound.selection = program.selection();
+                kept.clone_from(&program.kept);
                 routes = AudioRoutes::new(plan.tracks.len(), program.recorded, &stream);
                 Some(opened)
             }
@@ -1162,6 +1174,7 @@ impl ProgramPipeline {
             canceller,
             video,
             sound,
+            kept,
             recorded_taps,
             stored_tracks,
             audio: audio_runtime,
@@ -2713,6 +2726,17 @@ impl ProgramOutputs {
             Err(reason) if refuse => Err(OutputError::RateSwitch(reason)),
             Err(_) => Ok(()),
         }
+    }
+
+    /// What each destination that keeps sources live past Instant Delay
+    /// mixes in while it is delayed, as the running pipeline planned its
+    /// sound (ADR-0243); none without a pipeline.
+    #[must_use]
+    pub fn kept_mixes(&self) -> Vec<KeptMix> {
+        lock(&self.outputs)
+            .pipeline
+            .as_ref()
+            .map_or_else(Vec::new, |pipeline| pipeline.kept.clone())
     }
 
     /// Connect `destination` of the running stream again after it failed

@@ -50,6 +50,7 @@ use crate::ports::streaming::{
 };
 use crate::services::audio_encode_hub::AudioEncodeHub;
 use crate::services::audio_plan::outputs::StreamAudio;
+use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_protection::clip::ClipVideoParts;
 use crate::services::destinations::PublishTarget;
 use crate::services::recording_audio::AudioTrackPlan;
@@ -601,6 +602,7 @@ impl FakeAudio {
             recorded: self.recorded,
             streamed: self.streamed,
             routed: self.routed.clone(),
+            kept: Vec::new(),
         }
     }
 }
@@ -770,6 +772,9 @@ pub(crate) struct FakeLauncher {
     pub(crate) clock: Option<Arc<ManualMediaClock>>,
     /// Whether its pipelines say how a clip is encoded (ADR-0301).
     pub(crate) clips: bool,
+    /// What channels that keep sources live mix in
+    /// ([`ProgramAudio::kept`]).
+    pub(crate) kept: Vec<KeptMix>,
     /// The hub every pipeline encodes its audio through, as in the app.
     hub: OnceLock<Arc<AudioEncodeHub>>,
 }
@@ -799,6 +804,7 @@ impl FakeLauncher {
             starts_at: None,
             clock: None,
             clips: false,
+            kept: Vec::new(),
             hub: OnceLock::new(),
         }
     }
@@ -898,6 +904,7 @@ impl ProgramLauncher for FakeLauncher {
             .map(|audio| audio.program(&self.encoding))
             .map(|mut program| {
                 program.audio.hub = Arc::clone(self.hub.get_or_init(|| program.audio.hub.clone()));
+                program.kept.clone_from(&self.kept);
                 program
             });
         let clock: Arc<dyn MediaClock> = match &self.clock {

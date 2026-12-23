@@ -122,6 +122,7 @@ mod browser_pages;
 mod chat_wiring;
 mod delay_clips;
 mod instant_delay;
+mod kept_live;
 mod lifecycle;
 mod media;
 mod notices;
@@ -551,6 +552,12 @@ fn go_live(
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).
     let delay = instant_delay::compose(services, &outputs, Arc::clone(clock), clips);
+    // The sources the saved choice keeps live past it, read when a
+    // program's sound is planned (ADR-0243).
+    audio.keep_sources_live(Arc::new(kept_live::KeptSources::new(
+        Arc::clone(&services.preferences),
+        Arc::clone(&services.destinations),
+    )));
     let streaming = Arc::new(stream_service());
     // Each destination whose profile takes another canvas streams from
     // that canvas's pipeline, each canvas's statuses read together

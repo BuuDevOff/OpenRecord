@@ -36,6 +36,9 @@
 //! [`outputs`] names the tap each output reads (monitoring, recording,
 //! streaming, VOD and each destination) and the tracks a stream carries.
 //!
+//! [`live_split`] splits the mix of a destination that keeps sources live
+//! past Instant Delay in the two parts it carries (ADR-0243).
+//!
 //! [`monitoring`] then checks the plan against the monitor device: buffer
 //! sizes, the latency of each path to the Monitor bus, and the
 //! connections into it muted to prevent feedback (ADR-0113).
@@ -65,6 +68,7 @@ use crate::ports::audio_engine::{
 
 pub mod heard;
 pub mod latency;
+pub mod live_split;
 pub mod monitoring;
 pub mod opus_outputs;
 pub mod outputs;

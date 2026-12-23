@@ -189,8 +189,8 @@ impl<L> std::fmt::Debug for LiveMixLane<L> {
 impl<L> LiveMixLane<L> {
     /// A lane mixing `feed` into track `track` of the stored packets in
     /// front of `inner`. `margin` is how far behind the output's clock the
-    /// live part is read, to give the audio engine time to deliver it
-    /// (one engine block or two).
+    /// live part is read, to give the audio engine time to deliver it: more
+    /// than the frame mixed at once and an engine block.
     ///
     /// # Errors
     ///
@@ -263,6 +263,28 @@ impl<L> LiveMixLane<L> {
     #[must_use]
     pub const fn inner(&self) -> &L {
         &self.inner
+    }
+
+    /// The same lane in front of what `behind` makes of the one behind.
+    #[must_use]
+    pub fn map_inner<M>(self, behind: impl FnOnce(L) -> M) -> LiveMixLane<M> {
+        LiveMixLane {
+            inner: behind(self.inner),
+            permit: self.permit,
+            track: self.track,
+            format: self.format,
+            codecs: self.codecs,
+            feed: self.feed,
+            margin_ns: self.margin_ns,
+            sequence_header: self.sequence_header,
+            open: self.open,
+            outbox: self.outbox,
+            last_now_ns: self.last_now_ns,
+            counts: self.counts,
+            decoded: self.decoded,
+            live: self.live,
+            encoded: self.encoded,
+        }
     }
 
     /// The lane behind, to change it.

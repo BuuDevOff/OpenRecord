@@ -108,6 +108,9 @@ pub struct LaneEffects {
     /// What the user chose, within the profile
     /// ([`DelayEffectsPreferences::within`]).
     pub chosen: Option<DelayEffectsPreferences>,
+    /// A fault stops the output rather than filling until the delayed
+    /// content can go on.
+    pub stop_on_fault: bool,
 }
 
 impl LaneEffects {
@@ -133,6 +136,7 @@ impl LaneEffects {
             catch_up: chosen
                 .catch_up_speed()
                 .filter(|speed| *speed > Speed::NORMAL),
+            stop_on_fault: self.stop_on_fault,
             ..ControllerSettings::DEFAULT
         }
     }

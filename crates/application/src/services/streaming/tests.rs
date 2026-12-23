@@ -1551,6 +1551,7 @@ fn per_destination() -> AudioSelection {
     AudioSelection {
         default: Some(vec![0, 2]),
         destinations: vec![(DestinationId::from_raw(1), vec![1, 2])],
+        ..AudioSelection::default()
     }
 }
 
@@ -1725,6 +1726,7 @@ fn a_selection_of_a_missing_track_is_refused_before_anything_runs() {
     let selection = AudioSelection {
         default: None,
         destinations: vec![(DestinationId::from_raw(2), vec![0, 3])],
+        ..AudioSelection::default()
     };
     assert!(matches!(
         service.start_routed(vec![rtmp(1), rtmp(2)], three_tracks(), &selection, ACCEPT_ALL),

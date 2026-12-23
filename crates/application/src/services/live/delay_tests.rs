@@ -83,13 +83,13 @@ fn rig(storage: MemoryStorage) -> Rig {
 }
 
 fn rig_saving(storage: MemoryStorage, clips: Option<Arc<KeptClips>>) -> Rig {
-    rig_over(FakeLauncher::new(VideoCodec::H264), storage, clips)
+    rig_launching(storage, clips, FakeLauncher::new(VideoCodec::H264))
 }
 
-fn rig_over(
-    mut launcher: FakeLauncher,
+fn rig_launching(
     storage: MemoryStorage,
     clips: Option<Arc<KeptClips>>,
+    mut launcher: FakeLauncher,
 ) -> Rig {
     let clock = Arc::new(ManualMediaClock::new());
     launcher.clock = Some(Arc::clone(&clock));
@@ -918,13 +918,14 @@ fn the_opus_track_of_a_whip_destination_leaves_the_delayed_channels_alone() {
             streaming: Some(0),
             default: vec![0],
             destinations: vec![(DestinationId::from_raw(99), vec![1])],
+            ..StreamAudio::default()
         }),
         plan: Some(vec![
             track(1, AudioCodec::Aac, 1_024),
             track(2, AudioCodec::Opus, 960),
         ]),
     });
-    let rig = rig_over(launcher, MemoryStorage::default(), None);
+    let rig = rig_launching(MemoryStorage::default(), None, launcher);
     rig.set_delay(1);
     assert_eq!(rig.live.start(), Ok(1));
     rig.wait_live();
@@ -937,5 +938,260 @@ fn the_opus_track_of_a_whip_destination_leaves_the_delayed_channels_alone() {
             .received_audio(rig.destination.get())
             .is_empty()
     });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+/// What the only channel publishes when it keeps a source live, streaming
+/// `seconds` behind: the taps its audio came from, and how often the codecs
+/// of the mix were asked for.
+fn published_keeping_a_source_live(seconds: u32) -> (Vec<u32>, usize) {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::ports::audio_engine::TapId;
+    use crate::ports::encoding::{AudioCodec, AudioEncoderConfig};
+    use crate::ports::live_audio::LiveAudioError;
+    use crate::services::audio_plan::live_split::delayed_tap;
+    use crate::services::audio_plan::outputs::StreamAudio;
+    use crate::services::delay_live_audio::kept_lane::KeptMix;
+    use crate::services::delay_live_audio::LivePermit;
+    use crate::services::program_output::fakes::{FakeAudio, FakeEngine};
+    use crate::services::recording_audio::{AudioTrackPlan, AAC_FRAME_SAMPLES};
+    use openrecord_domain::audio_routing::InputId;
+    use openrecord_domain::ids::AudioTrackId;
+
+    // The in-memory repository numbers destinations from 1.
+    let channel = DestinationId::from_raw(1);
+    let track = |tap: TapId| AudioTrackPlan {
+        tap,
+        name: tap.to_string(),
+        language: *b"und",
+        default: false,
+        encoder: AudioEncoderConfig {
+            codec: AudioCodec::Aac,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+        },
+        frame_samples: AAC_FRAME_SAMPLES,
+    };
+    let engine = Arc::new(FakeEngine::default());
+    let mut launcher = FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 2,
+        recorded: 0,
+        streamed: Some(0),
+        routed: Some(StreamAudio {
+            tracks: vec![0, 1],
+            streaming: Some(0),
+            default: vec![0],
+            delayed: vec![(channel, vec![1])],
+            ..StreamAudio::default()
+        }),
+        plan: Some(vec![
+            track(TapId::Track(AudioTrackId::from_raw(1))),
+            track(delayed_tap(channel)),
+        ]),
+    });
+    let asked = Arc::new(AtomicUsize::new(0));
+    launcher.kept = vec![KeptMix {
+        destination: channel,
+        permit: LivePermit::for_tests(channel, BTreeSet::from([InputId::from_raw(1)])),
+        entry: 1,
+        engine: Arc::clone(&engine) as _,
+        codecs: {
+            let asked = Arc::clone(&asked);
+            // No codec here: the channel goes on with the delayed part.
+            Arc::new(move |_: &[u8]| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                Err(LiveAudioError::Open("none in this test".into()))
+            })
+        },
+        split: Arc::new(()),
+    }];
+    let rig = rig_launching(MemoryStorage::default(), None, launcher);
+    assert_eq!(rig.destination, channel);
+    rig.set_delay(seconds);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    let heard = || rig.transport.received_audio(channel.get());
+    // 1600 engine samples per frame at 30 fps.
+    rig.feed_until("sound at the channel", || {
+        engine.feed_until(rig.launcher.capture.next_index() * 1_600);
+        heard().len() > 20
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+    let mut tags: Vec<u32> = heard().iter().map(|seen| seen.tag.to_bits()).collect();
+    tags.dedup();
+    (tags, asked.load(Ordering::SeqCst))
+}
+
+#[test]
+fn a_channel_that_keeps_a_source_live_publishes_the_delayed_part_only_while_delayed() {
+    use crate::ports::audio_engine::TapId;
+    use crate::services::audio_plan::live_split::delayed_tap;
+    use crate::services::program_output::fakes::tap_tag;
+    use openrecord_domain::ids::AudioTrackId;
+
+    let delayed = tap_tag(delayed_tap(DestinationId::from_raw(1))).to_bits();
+    let whole = tap_tag(TapId::Track(AudioTrackId::from_raw(1))).to_bits();
+    assert_ne!(delayed, whole);
+    // Delayed: its mix without the kept source, whose live part the
+    // codecs were asked to mix in.
+    assert_eq!(published_keeping_a_source_live(1), (vec![delayed], 1));
+    // Live: its whole mix, and nothing to mix.
+    assert_eq!(published_keeping_a_source_live(0), (vec![whole], 0));
+}
+
+#[test]
+fn emergency_protection_holds_a_live_stream_back_until_a_delay_is_set() {
+    let rig = rig(MemoryStorage::default());
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    rig.feed_until("live frames", || rig.received() > 30);
+    assert!(!rig.delay.holds_back());
+
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Ok(())
+    );
+    assert!(rig.delay.holds_back());
+    let pressed = rig.received();
+    // Twice the delay it starts with: nothing plays in this rig, which has
+    // no pause picture, and nothing captured since leaves however old.
+    let frames = i64::from(super::delay::EMERGENCY_DELAY_SECONDS) * 30 * 2;
+    for _ in 0..frames / 30 {
+        rig.feed(30);
+        std::thread::sleep(Duration::from_millis(6));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    let sent = rig.transport.received(rig.destination.get());
+    // What may play meanwhile is checked in the controller's own tests.
+    let newest = sent[..pressed].iter().map(|frame| frame.0).max().unwrap();
+    assert!(rig.delay.holds_back());
+    assert!(matches!(
+        rig.streaming.statuses()[0].status,
+        LinkStatus::Live { .. }
+    ));
+    let readout = rig.delay.readout();
+    assert_ne!(readout.state.output, OutputState::Delayed, "{readout:?}");
+
+    // A large drop from the delay it holds over: asked first, and held
+    // back meanwhile.
+    assert_eq!(rig.command(1), Err(DelayCommandError::NeedsConfirmation));
+    assert!(rig.delay.holds_back());
+    let one = StreamDelay::from_seconds(1).unwrap();
+    assert_eq!(rig.delay.command(DelayCommand::Target(one), true), Ok(()));
+    assert!(!rig.delay.holds_back());
+    rig.feed_until("the delayed stream", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    rig.feed_until("the stream to go on past what was held", || {
+        let resumed = rig.transport.received(rig.destination.get());
+        resumed.last().is_some_and(|frame| frame.0 > newest)
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_delay_ends_the_hold_of_channels_with_their_own_delays_never_below_them() {
+    let rig = rig(MemoryStorage::default());
+    let public = rig.add_public();
+    let seconds = |seconds| StreamDelay::from_seconds(seconds).unwrap();
+    let mut plan = DelayPlanPreferences {
+        per_destination: true,
+        ..DelayPlanPreferences::DEFAULT
+    };
+    for (destination, delay) in [(rig.destination, 1), (public, 3)] {
+        plan.set(DestinationDelaySetting {
+            destination,
+            delay: seconds(delay),
+            below_minimum_allowed: true,
+            protected: None,
+        });
+    }
+    rig.preferences.save_delay_plan(&plan).unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.wait_live();
+    assert_eq!(
+        rig.command(2),
+        Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()))
+    );
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Ok(())
+    );
+    assert!(rig.delay.holds_back());
+
+    // Returning to live is not the only way out.
+    assert_eq!(rig.command(2), Ok(()));
+    assert!(!rig.delay.holds_back());
+    let target = |id| {
+        let shown = rig.delay.destinations();
+        shown.iter().find(|d| d.destination == id).unwrap().target
+    };
+    // The lanes tell their target at the scheduler's next turn: the delay
+    // asked, and its own where that is longer.
+    rig.feed_until("the delays of both channels", || {
+        target(rig.destination) == seconds(2) && target(public) == seconds(3)
+    });
+    assert_eq!(
+        rig.preferences.delay_plan().unwrap(),
+        Some(plan),
+        "the settings stay"
+    );
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_channel_started_again_during_an_emergency_is_held_back_too() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    rig.build(1);
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Ok(())
+    );
+    rig.feed_until("the output to hold", || {
+        rig.delay.readout().state.output == OutputState::ProtectedFallback
+    });
+    assert_eq!(rig.live.stop_destination(rig.destination), Ok(()));
+    wait_until("the channel to stop", || {
+        rig.streaming.statuses()[0].status == LinkStatus::Stopped
+    });
+    assert_eq!(rig.live.start_destination(rig.destination), Ok(()));
+    rig.wait_live();
+    // Ten times the delay: what is captured from now on is old enough.
+    for _ in 0..10 {
+        rig.feed(30);
+        std::thread::sleep(Duration::from_millis(6));
+        let output = rig.delay.readout().state.output;
+        assert_ne!(output, OutputState::Delayed, "the hold ended by itself");
+    }
+    assert!(rig.delay.holds_back());
+    assert_eq!(rig.command(1), Ok(()));
+    rig.feed_until("the delayed stream", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn emergency_protection_that_cannot_store_anything_says_so_and_is_not_shown_on() {
+    let rig = rig(MemoryStorage {
+        refuse: Some("The disk is full.".into()),
+        only_when_made: true,
+    });
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Err(DelayCommandError::Refused("The disk is full.".into()))
+    );
+    assert!(!rig.delay.holds_back(), "it streams live");
+    let before = rig.received();
+    rig.feed_until("the live stream to go on", || rig.received() > before + 10);
     assert_eq!(rig.live.stop(), Ok(()));
 }

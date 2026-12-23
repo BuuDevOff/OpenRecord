@@ -19,6 +19,7 @@ use super::guarded::GuardedLane;
 use super::*;
 
 mod effects;
+mod emergency;
 mod faults;
 mod mailbox;
 mod property;

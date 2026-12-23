@@ -196,6 +196,13 @@ pub trait InstantDelayControl: Send + Sync {
         OpenMarks::default()
     }
 
+    /// Whether emergency protection holds everything back now: from
+    /// [`DelayCommand::EmergencyProtection`] to the next delay or return to
+    /// live.
+    fn holds_back(&self) -> bool {
+        false
+    }
+
     /// What each destination of the running stream plays, in the
     /// stream's order; empty while no stream runs or when this Instant
     /// Delay does not tell.

@@ -49,6 +49,10 @@ pub struct TargetCommand {
     pub confirmed: bool,
     /// Save what an Instant Skip jumps over as a clip.
     pub save_skipped: bool,
+    /// Emergency protection: from this command on nothing captured later
+    /// leaves, whatever its age, until the next target. `delay` is the
+    /// delay in force meanwhile, never less than the one before.
+    pub hold: bool,
 }
 
 impl TargetCommand {
@@ -60,6 +64,17 @@ impl TargetCommand {
             lowering: Lowering::Skip,
             confirmed: false,
             save_skipped: false,
+            hold: false,
+        }
+    }
+
+    /// Emergency protection over `delay`; see [`Self::hold`].
+    #[must_use]
+    pub const fn hold_back(delay: StreamDelay) -> Self {
+        Self {
+            hold: true,
+            confirmed: true,
+            ..Self::to(delay)
         }
     }
 

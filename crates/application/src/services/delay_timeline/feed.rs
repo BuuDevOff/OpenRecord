@@ -85,6 +85,14 @@ pub trait FedLane {
         GivenBefore::default()
     }
 
+    /// What follows is the delayed stream (`content`), or a filler that
+    /// plays in its place: a Replay Loop, the slate. Told at each splice; a
+    /// lane that keeps sources live past the delay (ADR-0243) mixes them
+    /// into the first only.
+    fn begins(&self, content: bool) {
+        let _ = content;
+    }
+
     /// Whether the lane went live, reconnected or cleared its queue since
     /// the last call, so the feed must seek a stored keyframe. Reading
     /// clears it.
@@ -102,6 +110,10 @@ impl<L: FedLane + ?Sized> FedLane for Box<L> {
 
     fn given_before(&self) -> GivenBefore {
         (**self).given_before()
+    }
+
+    fn begins(&self, content: bool) {
+        (**self).begins(content);
     }
 
     fn wants_seek(&self) -> bool {

@@ -16,12 +16,16 @@ use tracing::{info, warn};
 use super::pumps::{PlannedLane, Start};
 use super::{
     in_words, lock, plan, DelayedLane, InstantDelay, Joining, Phase, Running, StreamShape,
-    CHANGE_WHILE_FINISHING, EMERGENCY_UNAVAILABLE, NOT_SAVED, PER_DESTINATION, SET_BEFORE_LIVE,
+    CHANGE_WHILE_FINISHING, EMERGENCY_DELAY_SECONDS, NOTHING_TO_HOLD, NOT_SAVED, PER_DESTINATION,
+    SET_BEFORE_LIVE,
 };
-use crate::ports::instant_delay::{DelayCommand, DelayCommandError, DelayedStop, LoweringChoice};
+use crate::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl, LoweringChoice,
+};
 use crate::ports::packet_store::DelaySizing;
-use crate::ports::preferences::is_large_drop;
+use crate::ports::preferences::{is_large_drop, DelayPlanPreferences, DelayPreferences};
 use crate::services::delay_controller::{DelayMailbox, Lowering, StopChoice, TargetCommand};
+use crate::services::delay_multistream::ResolvedPlan;
 use crate::services::streaming::LiveLane;
 
 /// The lane of a destination that streams live, which a delay asked while
@@ -59,6 +63,8 @@ pub(super) struct Stream {
     pub(super) running: Option<Running>,
     /// The whole stream stops once the delayed lanes played out.
     pub(super) finishing: bool,
+    /// Emergency protection holds everything back.
+    pub(super) holding: bool,
 }
 
 /// Storage a command needs before it is done.
@@ -74,6 +80,33 @@ enum Made {
     Larger(StreamDelay),
     /// The store woke, with a scheduler that has no lane yet.
     Woken(Running),
+}
+
+impl Stream {
+    /// Keep the storage a command had made.
+    fn stored(&mut self, made: Made) {
+        match (made, &mut self.running) {
+            (Made::Larger(sized), Some(running)) => running.sized = sized,
+            (Made::Woken(running), none) => *none = Some(running),
+            (Made::Larger(_), None) => {}
+        }
+    }
+
+    /// Have the destinations of `resolved` that play from the store fill
+    /// from now on.
+    fn hold(&self, resolved: &ResolvedPlan) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        for planned in &resolved.delays {
+            for (id, mailbox) in &running.mailboxes {
+                if *id == planned.destination {
+                    // Never a drop in protection: never refused.
+                    let _ = mailbox.post_target(TargetCommand::hold_back(planned.target));
+                }
+            }
+        }
+    }
 }
 
 /// What the stream's owner closes: see [`InstantDelay::played_out`].
@@ -168,8 +201,7 @@ impl InstantDelay {
         let mut plan = self.plan_settings().map_err(DelayCommandError::Refused)?;
         let each = plan.per_destination;
         let target = match command {
-            DelayCommand::EmergencyProtection => return refused(EMERGENCY_UNAVAILABLE),
-            DelayCommand::Target(_) if each => return refused(PER_DESTINATION),
+            DelayCommand::EmergencyProtection => return self.hold_back(&settings, &plan),
             DelayCommand::Target(target) => target,
             DelayCommand::ReturnToLive => {
                 plan.per_destination = false;
@@ -182,15 +214,32 @@ impl InstantDelay {
             drop(phase);
             return self.set_target(target, confirmed);
         };
+        // Held back, a delay ends the hold instead of changing what each
+        // destination was set to.
+        if plan.per_destination && !stream.holding {
+            return refused(PER_DESTINATION);
+        }
         if stream.finishing {
             return refused(CHANGE_WHILE_FINISHING);
         }
-        if settings.confirm_large_drop && !confirmed && is_large_drop(stream.target, target) {
+        let saved = std::mem::replace(&mut settings.target, target);
+        let mut resolved = plan::resolve(&settings, &plan, &lock(&self.streamed));
+        if plan.per_destination {
+            // Every channel resumes at its own delay, or at the one asked
+            // for when that is longer: never earlier than it was set to.
+            for planned in &mut resolved.delays {
+                planned.target = planned.target.max(target);
+            }
+        }
+        let longest = plan::longest(&resolved);
+        let reached = if plan.per_destination {
+            longest
+        } else {
+            target
+        };
+        if settings.confirm_large_drop && !confirmed && is_large_drop(stream.target, reached) {
             return Err(DelayCommandError::NeedsConfirmation);
         }
-        let saved = std::mem::replace(&mut settings.target, target);
-        let resolved = plan::resolve(&settings, &plan, &lock(&self.streamed));
-        let longest = plan::longest(&resolved);
         let need = self.storage_needed(stream, longest)?;
         drop(phase);
         let made = need.map(|need| self.make_storage(&need)).transpose()?;
@@ -215,21 +264,87 @@ impl InstantDelay {
             // The next stream starts with the delay.
             return Ok(());
         };
-        match (made, &mut stream.running) {
-            (Some(Made::Larger(sized)), Some(running)) => running.sized = sized,
-            (Some(Made::Woken(running)), none) => *none = Some(running),
-            _ => {}
+        if let Some(made) = made {
+            stream.stored(made);
         }
-        let choice = *lock(&self.lowering);
+        let choice = self.lowering();
         for planned in &resolved.delays {
             self.reach(stream, planned.destination, planned.target, choice);
         }
         stream.target = longest;
+        stream.holding = false;
         *lock(&self.plan) = Some(resolved);
         info!(
             delay_seconds = longest.seconds(),
             "the delay changes while the stream runs"
         );
+        Ok(())
+    }
+
+    /// Emergency protection: every destination fills from now on, and
+    /// nothing captured later leaves until the next command. One that
+    /// streams live is taken over first, over the saved delay or
+    /// [`EMERGENCY_DELAY_SECONDS`]; the settings do not change.
+    ///
+    /// Once a delay runs the storage it has is enough, so the disk is not
+    /// waited for: only a stream that has none yet makes some first.
+    fn hold_back(
+        &self,
+        settings: &DelayPreferences,
+        plan: &DelayPlanPreferences,
+    ) -> Result<(), DelayCommandError> {
+        let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
+        let mut phase = lock(&self.phase);
+        let Phase::Live(stream) = &mut *phase else {
+            // It ended just now.
+            return refused(NOTHING_TO_HOLD);
+        };
+        if stream.finishing {
+            return refused(CHANGE_WHILE_FINISHING);
+        }
+        let mut resolved = lock(&self.plan)
+            .clone()
+            .unwrap_or_else(|| plan::resolve(settings, plan, &lock(&self.streamed)));
+        let over = [stream.target, settings.target]
+            .into_iter()
+            .find(|delay| !delay.is_off())
+            .or_else(|| StreamDelay::from_seconds(EMERGENCY_DELAY_SECONDS).ok())
+            .unwrap_or(StreamDelay::MAX);
+        let over = match &stream.running {
+            Some(running) => over.min(running.sized),
+            None => over,
+        };
+        for planned in &mut resolved.delays {
+            if planned.target.is_off() {
+                planned.target = over;
+            }
+        }
+        let longest = plan::longest(&resolved);
+        let need = self.storage_needed(stream, longest)?;
+        if let Some(need) = need {
+            drop(phase);
+            let made = self.make_storage(&need)?;
+            phase = lock(&self.phase);
+            let Phase::Live(stream) = &mut *phase else {
+                // It ended meanwhile: nothing leaves any more.
+                return Ok(());
+            };
+            if stream.finishing {
+                return refused(CHANGE_WHILE_FINISHING);
+            }
+            stream.stored(made);
+        }
+        let Phase::Live(stream) = &mut *phase else {
+            return Ok(());
+        };
+        for planned in &resolved.delays {
+            self.take(stream, planned.destination, planned.target);
+        }
+        stream.hold(&resolved);
+        stream.target = longest;
+        stream.holding = true;
+        *lock(&self.plan) = Some(resolved);
+        info!("emergency protection: everything captured from now on is held back");
         Ok(())
     }
 
@@ -310,6 +425,15 @@ impl InstantDelay {
             let _ = mailbox.post_target(command);
             return;
         }
+        self.take(stream, destination, target);
+    }
+
+    /// Take `destination` over from the producers at `target`, when it
+    /// streams live and `target` is a delay.
+    fn take(&self, stream: &mut Stream, destination: DestinationId, target: StreamDelay) {
+        let Some(running) = &mut stream.running else {
+            return;
+        };
         if target.is_off() {
             return;
         }

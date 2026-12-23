@@ -13,13 +13,19 @@
 //! - [`mix_lane`]: the lane behind the leak guard that decodes the
 //!   delayed part, adds the live part and encodes the sum.
 //!
-//! Not wired: the audio engine makes neither part yet (per-destination
-//! mixes in the stream are 9.4b), no destination is fed by a cursor in
-//! the app, and no adapter implements the codecs of the port
-//! ([`crate::ports::live_audio`]) outside tests.
+//! - [`kept_lane`]: the same in front of a streaming lane, as a delayed Go
+//!   Live plays it.
+//! - [`tap_feed`]: the live part, read by capture time from the engine's
+//!   tap of the mix that
+//!   [`live_split`](crate::services::audio_plan::live_split) makes for it.
+//!
+//! `openrecord-audio-codecs` implements the codecs of the port
+//! ([`crate::ports::live_audio`]) with Media Foundation's AAC on Windows.
 
+pub mod kept_lane;
 pub mod mix_lane;
 pub mod plan;
+pub mod tap_feed;
 
 #[cfg(test)]
 mod fakes;

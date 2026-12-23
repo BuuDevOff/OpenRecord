@@ -37,8 +37,12 @@
 //! the cursors and lets go of the store: the ring file is deleted, once a
 //! clip still being written is done with it.
 //!
-//! **What is not built.** Emergency protection (17.10d) is refused in
-//! words. A stream whose slate could not be made ([`SlateSource`]) sends
+//! **Emergency protection** (17.10d) has every controller fill from the
+//! command on: nothing captured later leaves until the user sets a delay or
+//! returns to live. A destination that streams live is taken over first, at
+//! the saved delay.
+//!
+//! **What is not built.** A stream whose slate could not be made ([`SlateSource`]) sends
 //! nothing while nothing can play.
 //!
 //! [`LiveService`]: super::LiveService
@@ -86,7 +90,8 @@ use crate::ports::packet_store::{
     StoreNeeds,
 };
 use crate::ports::preferences::{
-    is_large_drop, DelayPlanPreferences, DelayPreferences, PreferencesStore,
+    is_large_drop, DelayFailure, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
+    PreferencesStore,
 };
 use crate::services::delay_cinema::run::Cinema;
 use crate::services::delay_controller::DelayMailbox;
@@ -143,8 +148,14 @@ pub const SET_BEFORE_LIVE: &str =
 pub const CHANGE_WHILE_FINISHING: &str =
     "The stream is finishing what it holds: the delay cannot change any more.";
 
-/// Why emergency protection is refused.
-pub const EMERGENCY_UNAVAILABLE: &str = "Emergency protection is not available in this build.";
+/// Why emergency protection is refused while no stream runs.
+pub const NOTHING_TO_HOLD: &str =
+    "No stream runs: set a delay before going live to protect it from the start.";
+
+/// The delay emergency protection starts with on a stream that has none and
+/// for which none was saved: content that old may play again once the user
+/// lowers the protection.
+pub const EMERGENCY_DELAY_SECONDS: u32 = 30;
 
 /// Why the quick control cannot set the delay while each destination has
 /// its own.
@@ -370,7 +381,9 @@ pub struct InstantDelay {
     plan: Mutex<Option<ResolvedPlan>>,
     /// The destinations of the stream starting or running.
     streamed: Mutex<Vec<StreamedDestination>>,
-    lowering: Mutex<LoweringChoice>,
+    /// Only when it could not be saved: the policy of the preferences
+    /// holds it otherwise.
+    lowering: Mutex<Option<LoweringChoice>>,
     clips: Option<Arc<dyn ClipSaver>>,
     /// Reads, draws and decodes what plays beside the delayed content.
     effects: EffectPorts,
@@ -480,16 +493,7 @@ impl InstantDelay {
     /// What the lanes of a stream delayed now play beside the delayed
     /// content, and the clips being prepared for them.
     fn effects(&self) -> (LaneEffects, Option<Preparing>) {
-        let profile = self
-            .preferences
-            .delay_policy()
-            .unwrap_or_else(|_| {
-                // The error may name the preferences file: never logged.
-                warn!("the delay's profile could not be read: the least work is done");
-                None
-            })
-            .unwrap_or_default()
-            .profile;
+        let policy = self.policy();
         let chosen = self
             .preferences
             .delay_effects()
@@ -498,10 +502,11 @@ impl InstantDelay {
                 None
             })
             .unwrap_or_default()
-            .within(profile);
+            .within(policy.profile);
         let mut effects = LaneEffects {
             marks: self.marks.clone(),
             chosen: Some(chosen.clone()),
+            stop_on_fault: policy.failure == DelayFailure::Stop,
             ..LaneEffects::default()
         };
         let Some(encoders) = lock(&self.encoders).clone() else {
@@ -557,6 +562,17 @@ impl InstantDelay {
                 warn!("the delay of each destination could not be read");
                 NOT_SAVED.to_owned()
             })
+    }
+
+    /// How the delay is kept and played, as saved; the defaults when it
+    /// cannot be read.
+    fn policy(&self) -> DelayPolicyPreferences {
+        self.preferences
+            .delay_policy()
+            .inspect_err(|_| warn!("the delay's policy could not be read"))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Every delay setting saved now.
@@ -677,6 +693,12 @@ impl InstantDelay {
         self.start(sizing, None, lanes, Vec::new())
     }
 
+    /// The media clock the capture stamps frames on.
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn MediaClock> {
+        Arc::clone(&self.clock)
+    }
+
     /// [`Self::start_delayed`] for a stream of `shape` whose lanes of
     /// `live` stream live and can be taken over later.
     ///
@@ -729,6 +751,7 @@ impl InstantDelay {
             running: Some(running),
             finishing: false,
             since_ns: self.now_ns(),
+            holding: false,
         });
         Ok(())
     }
@@ -1101,7 +1124,7 @@ impl InstantDelayControl for InstantDelay {
                 drop(phase);
                 self.change(command, confirmed)
             }
-            (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
+            (_, DelayCommand::EmergencyProtection) => refused(NOTHING_TO_HOLD),
             // The delay it starts with asked again changes nothing.
             (Phase::Starting(saved), DelayCommand::Target(target))
                 if saved.armed().unwrap_or(StreamDelay::OFF) == target =>
@@ -1120,11 +1143,28 @@ impl InstantDelayControl for InstantDelay {
         }
     }
 
+    fn holds_back(&self) -> bool {
+        // One that could not be taken over still streams live.
+        matches!(&*lock(&self.phase), Phase::Live(stream) if stream.holding && stream.live.is_empty())
+    }
+
     fn lowering(&self) -> LoweringChoice {
-        *lock(&self.lowering)
+        lock(&self.lowering).unwrap_or_else(|| {
+            let policy = self.policy();
+            LoweringChoice {
+                gradual: policy.gradual,
+                save_skipped: policy.save_skipped,
+            }
+        })
     }
 
     fn set_lowering(&self, choice: LoweringChoice) {
-        *lock(&self.lowering) = choice;
+        let saved = self.preferences.save_delay_policy(DelayPolicyPreferences {
+            gradual: choice.gradual,
+            save_skipped: choice.save_skipped,
+            ..self.policy()
+        });
+        // Not saved: kept for this run.
+        *lock(&self.lowering) = saved.is_err().then_some(choice);
     }
 }

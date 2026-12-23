@@ -26,6 +26,10 @@ pub struct AudioSelection {
     pub default: Option<Vec<u8>>,
     /// Destinations with a selection of their own.
     pub destinations: Vec<(DestinationId, Vec<u8>)>,
+    /// What a destination publishes in place of the above while a cursor
+    /// feeds it: the delayed part of a mix that keeps sources live
+    /// (ADR-0243).
+    pub delayed: Vec<(DestinationId, Vec<u8>)>,
 }
 
 impl AudioSelection {
@@ -33,6 +37,19 @@ impl AudioSelection {
     #[must_use]
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// The selection of a stream that feeds the destinations of `fed` from
+    /// cursors: each publishes its delayed part, when it has one.
+    #[must_use]
+    pub fn fed_by_cursors(mut self, fed: &[DestinationId]) -> Self {
+        for (destination, selection) in std::mem::take(&mut self.delayed) {
+            if fed.contains(&destination) {
+                self.destinations.retain(|(id, _)| *id != destination);
+                self.destinations.push((destination, selection));
+            }
+        }
+        self
     }
 
     /// What `destination` publishes; `None` for every track.
@@ -211,6 +228,7 @@ mod tests {
         let mut selection = AudioSelection {
             default: Some(vec![0]),
             destinations: vec![(one, vec![1, 0])],
+            ..AudioSelection::default()
         };
         selection.check(&stream).unwrap();
         assert_eq!(selection.of(one), Some(&[1, 0][..]));

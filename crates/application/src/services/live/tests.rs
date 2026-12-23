@@ -564,6 +564,7 @@ fn going_live_gives_each_destination_the_mix_the_program_selects_for_it() {
             streaming: Some(0),
             default: vec![0],
             destinations: vec![(own, vec![1])],
+            ..StreamAudio::default()
         }),
         plan: Some(vec![track(streaming_mix), track(own_mix)]),
     }));

@@ -50,8 +50,11 @@ use openrecord_application::ports::recorder::{kept_codecs, RecordedTracks};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_inputs::BackendInputOffers;
 use openrecord_application::services::audio_plan::build_plan;
-use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
+use openrecord_application::services::audio_plan::outputs::{
+    add_delayed_parts, add_stream_outputs, StreamAudio,
+};
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::delay_live_audio::kept_lane::KeptMix;
 use openrecord_application::services::monitor_output::{BackendPlaybackDevices, MonitorOutputs};
 use openrecord_application::services::multi_canvas::MAX_STREAMS_BESIDE;
 use openrecord_application::services::program_output::ProgramAudio;
@@ -68,6 +71,7 @@ use openrecord_media_core::{ChannelLayout, MediaClock};
 use openrecord_ui::UiServices;
 use tracing::{info, warn};
 
+use crate::kept_live::{self, KeptSources};
 use crate::opus_outputs::OpusOutputs;
 
 /// Why a recording has no sound. Each sentence is shown on the status
@@ -245,6 +249,9 @@ pub struct AppAudio {
     /// What Settings > Audio reads and sets about the devices
     /// (ADR-0285).
     devices: Arc<dyn AudioDeviceSettings>,
+    /// The sources kept live past Instant Delay (ADR-0243), once the
+    /// composition root gave them.
+    kept: OnceLock<Arc<KeptSources>>,
 }
 
 impl std::fmt::Debug for AppAudio {
@@ -268,12 +275,17 @@ pub fn kept_buffer_sizes() -> Arc<dyn BufferSizeStore> {
     Arc::new(openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes::default())
 }
 
+/// The channels that may hear sources live past Instant Delay at once
+/// (ADR-0243): one tap each.
+const LIVE_PARTS: usize = 8;
+
 /// The taps the engine needs for `per_pipeline` on every canvas a set
 /// may run at once, each on a pipeline of its own (ADR-0276), on every
-/// stream with an encode of its own (ADR-0321), and one for the monitor
-/// output and each device output (ADR-0323). A closed tap costs an empty slot.
+/// stream with an encode of its own (ADR-0321), one for the monitor output
+/// and each device output (ADR-0323), and [`LIVE_PARTS`]. A closed tap
+/// costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
-    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1 + MAX_DEVICE_OUTPUTS
+    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1 + MAX_DEVICE_OUTPUTS + LIVE_PARTS
 }
 
 /// Encode every streamed mix of `audio`, in AAC or in Opus for WHIP
@@ -386,6 +398,7 @@ impl AppAudio {
             playback,
             inputs,
             devices,
+            kept: OnceLock::new(),
         }
     }
 
@@ -405,6 +418,7 @@ impl AppAudio {
             playback: Arc::new(NoPlaybackDevices),
             inputs: Arc::new(NoAudioInputOffers),
             devices: Arc::new(NoAudioDeviceSettings),
+            kept: OnceLock::new(),
         }
     }
 
@@ -425,6 +439,7 @@ impl AppAudio {
             playback: Arc::new(NoPlaybackDevices),
             inputs: Arc::new(NoAudioInputOffers),
             devices: Arc::new(NoAudioDeviceSettings),
+            kept: OnceLock::new(),
         }
     }
 
@@ -663,6 +678,10 @@ impl AppAudio {
         } else {
             (None, None)
         };
+        let (routed, kept) = match routed {
+            Some(routed) if stream => self.keep_live(&engine, &routing, &mut plan, routed),
+            routed => (routed, Vec::new()),
+        };
         // Validated by each caller on the tracks it keeps: a recorded
         // track the encoder refuses (ADR-0138) must not take the sound
         // of a program that only streams.
@@ -675,7 +694,73 @@ impl AppAudio {
             recorded,
             streamed,
             routed,
+            kept,
         })
+    }
+
+    /// Let the channels the saved choice names keep their sources live past
+    /// Instant Delay (ADR-0243): the delayed part of each is added to `plan`
+    /// and to what the stream carries, while it fits the engine's taps, and
+    /// the engine splits their mixes. Without a choice, or when anything
+    /// refuses, every source is delayed.
+    fn keep_live(
+        &self,
+        engine: &Arc<AudioEngine>,
+        routing: &ValidatedRouting,
+        plan: &mut AudioRecordingPlan,
+        routed: StreamAudio,
+    ) -> (Option<StreamAudio>, Vec<KeptMix>) {
+        let whole = |routed| (Some(routed), Vec::new());
+        let (Some(sources), Some(service)) = (self.kept.get(), &self.routing) else {
+            return whole(routed);
+        };
+        let mut splits = sources.splits(routing.document());
+        // The live part is mixed in AAC: a channel streamed in Opus
+        // (ADR-0312) delays every source.
+        splits.retain(|(channel, _)| {
+            routed
+                .selection(*channel)
+                .first()
+                .and_then(|entry| routed.plan_track(*entry))
+                .and_then(|track| plan.tracks.get(track))
+                .is_some_and(|track| track.encoder.codec == AudioCodec::Aac)
+        });
+        splits.truncate(LIVE_PARTS);
+        let channels: Vec<_> = splits.iter().map(|(channel, _)| *channel).collect();
+        let (mut wider, mut parts) = (plan.clone(), routed.clone());
+        let added = add_delayed_parts(&mut wider, &mut parts, &channels);
+        if added.is_empty() || wider.tracks.len() > self.max_taps {
+            return whole(routed);
+        }
+        splits.retain(|(channel, _)| added.contains(channel));
+        let Some(split) = sources.split(service, &splits) else {
+            return whole(routed);
+        };
+        let kept = splits
+            .into_iter()
+            .filter_map(|(destination, audio)| {
+                let entry = parts.delayed_part(destination)?;
+                let track = wider.tracks.get(parts.plan_track(entry)?)?;
+                Some(KeptMix {
+                    destination,
+                    permit: audio.permit,
+                    entry,
+                    engine: Arc::clone(engine) as Arc<dyn AudioEnginePort>,
+                    codecs: kept_live::codecs(track.encoder),
+                    split: Arc::clone(&split) as Arc<dyn std::any::Any + Send + Sync>,
+                })
+            })
+            .collect();
+        *plan = wider;
+        (Some(parts), kept)
+    }
+
+    /// Keep the sources `kept` names live past Instant Delay from the next
+    /// program on. Set once, by the composition root.
+    pub fn keep_sources_live(&self, kept: Arc<KeptSources>) {
+        if self.kept.set(kept).is_err() {
+            warn!("the sources kept live were given twice");
+        }
     }
 
     /// The engine's meters for the mixer (ADR-0074): empty while the

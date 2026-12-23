@@ -20,6 +20,9 @@
 //! stem export (ADR-0204): PCM copied as it is, AAC-LC through Media
 //! Foundation on Windows, any other codec refused by name.
 //!
+//! `live_mix::AacMixCodecs` (Windows) gives the mixing lane of sources
+//! kept live past Instant Delay its decoder and encoder (ADR-0243).
+//!
 //! As in `openrecord-capture` and `openrecord-audio-devices`, unsafe
 //! code is denied at the crate root and allowed only inside the Windows
 //! FFI module, with a `// SAFETY:` comment on every block.
@@ -29,6 +32,8 @@
 
 pub mod asc;
 pub mod flac;
+#[cfg(windows)]
+pub mod live_mix;
 pub mod lpcm;
 #[cfg(windows)]
 mod mf;

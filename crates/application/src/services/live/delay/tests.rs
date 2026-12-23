@@ -14,7 +14,7 @@ use openrecord_media_core::{ManualMediaClock, Timestamp};
 use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
-    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
+    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, NOTHING_TO_HOLD,
     PER_DESTINATION, SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
@@ -300,11 +300,11 @@ fn a_delay_for_all_is_refused_in_words_while_each_destination_has_its_own() {
 }
 
 #[test]
-fn emergency_protection_is_refused_in_words() {
+fn emergency_protection_without_a_stream_is_refused_in_words() {
     let rig = rig();
     assert_eq!(
         rig.delay.command(DelayCommand::EmergencyProtection, true),
-        Err(DelayCommandError::Refused(EMERGENCY_UNAVAILABLE.to_owned()))
+        Err(DelayCommandError::Refused(NOTHING_TO_HOLD.to_owned()))
     );
 }
 

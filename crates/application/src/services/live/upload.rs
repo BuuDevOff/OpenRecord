@@ -324,6 +324,7 @@ mod tests {
         let selection = AudioSelection {
             default: Some(vec![0]),
             destinations: vec![(DestinationId::from_raw(2), vec![1, 2])],
+            ..AudioSelection::default()
         };
         let estimate = estimate(
             rates(&[160, 128, 96], &selection),
@@ -367,7 +368,7 @@ mod tests {
     fn a_track_the_layout_lacks_counts_nothing() {
         let selection = AudioSelection {
             default: Some(vec![0, 7]),
-            destinations: Vec::new(),
+            ..AudioSelection::default()
         };
         let estimate = estimate(
             rates(&[160], &selection),

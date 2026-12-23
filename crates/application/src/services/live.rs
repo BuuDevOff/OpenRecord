@@ -105,11 +105,13 @@ mod lost;
 pub mod relay;
 pub mod upload;
 
+use bytes::Bytes;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::simultaneous;
 use openrecord_domain::stream::Destination;
+use openrecord_media_core::MediaClock;
 use tracing::{info, warn};
 
 use self::delay::plan::{self as delay_plan, StreamedDestination};
@@ -126,7 +128,9 @@ use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::packet_store::DelaySizing;
 use crate::ports::streaming::{StreamFailure, StreamLayout};
+use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_multistream::Exposure;
+use crate::services::delay_timeline::feed::FedLane;
 use crate::services::destinations::{
     DestinationError, DestinationService, MetadataOutcome, MetadataPublisher, PublishTarget,
     ResolvedTarget, StreamProfiles,
@@ -134,7 +138,7 @@ use crate::services::destinations::{
 use crate::services::multi_canvas::CanvasStreams;
 use crate::services::program_output::{OutputError, ProgramOutputs, ProgramVideo, StreamHealth};
 use crate::services::streaming::{
-    DelayLanes, LiveLane, RetryError, StreamingError, StreamingService, TargetGate,
+    CursorLane, DelayLanes, LiveLane, RetryError, StreamingError, StreamingService, TargetGate,
 };
 
 /// Why the destinations could not be read. Shown after "Could not go
@@ -592,10 +596,20 @@ impl LiveService {
             .filter(|planned| !planned.target.is_off())
             .map(|planned| planned.destination)
             .collect();
+        let mut records = Vec::new();
+        let announced = &mut records;
         let video = self
             .outputs
             .start_stream_routed(max_kbps, move |layout, audio| {
                 *tracks = layout.audio.len();
+                *announced = layout
+                    .audio
+                    .iter()
+                    .map(|track| track.decoder_config.clone())
+                    .collect();
+                // A channel that keeps sources live publishes the delayed
+                // part of its mix, and the live one is mixed in below.
+                let audio = audio.fed_by_cursors(&fed);
                 let (session, lanes) = streaming.start_fed(resolved, layout, &audio, gate, &fed)?;
                 *handed = lanes;
                 Ok(session)
@@ -603,6 +617,7 @@ impl LiveService {
             .map_err(|error| start_failure(&error))?;
         let shape = stream_shape(&video, delay, carried);
         let undelayed = handovers(lanes.live);
+        let kept = self.outputs.kept_mixes();
         let lanes = lanes
             .fed
             .into_iter()
@@ -611,7 +626,7 @@ impl LiveService {
                 delay: plan
                     .of(lane.destination())
                     .map_or(delay, |planned| planned.target),
-                lane,
+                lane: with_kept_sources(lane, &kept, &records, instant.clock()),
             })
             .collect();
         instant.encodes_clips_with(self.outputs.clip_encoders());
@@ -817,6 +832,30 @@ fn handovers(lanes: Vec<LiveLane>) -> Vec<Box<dyn Handover>> {
         .into_iter()
         .map(|lane| Box::new(lane) as Box<dyn Handover>)
         .collect()
+}
+
+/// `lane` with the sources its channel keeps live past the delay mixed in
+/// (ADR-0243), when `kept` has any for it; `records` holds the
+/// configuration record of each audio track the connections announce. When
+/// they cannot be mixed in, the channel hears the delayed part alone.
+fn with_kept_sources(
+    lane: CursorLane,
+    kept: &[KeptMix],
+    records: &[Bytes],
+    clock: Arc<dyn MediaClock>,
+) -> Box<dyn FedLane + Send> {
+    let destination = lane.destination();
+    let Some(mix) = kept.iter().find(|mix| mix.destination == destination) else {
+        return Box::new(lane);
+    };
+    let record = records.get(usize::from(mix.entry));
+    match mix.mix_into(lane, record.map_or(&[], |record| &record[..]), clock) {
+        Ok(lane) => Box::new(lane),
+        Err(refused) => {
+            warn!(error = %refused.error, "a channel goes on without the sources it keeps live");
+            Box::new(refused.lane)
+        }
+    }
 }
 
 /// How the delay plan sees `target` (ADR-0282): the relay is public, as it
