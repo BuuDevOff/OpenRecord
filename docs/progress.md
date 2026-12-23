@@ -201,12 +201,12 @@ was not recorded, and no application has shown the camera.
 - **Most commits have no result.** A push replaces the run that waits, so
   the great majority of the runs on `main` were cancelled. Of those that
   ran to the end after the green one on `d7bbd08a`, none is green: five
-  failed and were followed by repairs.
+  failed and were followed by repairs, then the one on `4bb1cb5e` failed.
 - **All tests passed once more** on the three systems on `2544b1ec`: 8358
   on Windows, 7738 on Linux, 7705 on macOS; only the lints failed there.
-- **On `4bb1cb5e`** the lints pass everywhere and five tests fail that
-  passed on `2544b1ec`: on Linux `a_word_goes_on_in_the_next_run`; on
-  Windows `a_recording_started_over_a_lost_stream_does_not_make_it_read_live`,
+- **On `4bb1cb5e`** (run 51253787477) the lints pass everywhere and five
+  tests fail. On Linux, `a_word_goes_on_in_the_next_run`, which is newer
+  than `2544b1ec`. On Windows, four that passed there: `a_recording_started_over_a_lost_stream_does_not_make_it_read_live`,
   `record_and_go_live_go_on_when_the_cards_encoder_does_not_open`,
   `record_and_go_live_share_a_media_foundation_encoder` and
   `the_recorded_program_shows_a_page_over_the_scene_with_its_transparency`.
@@ -7894,18 +7894,20 @@ each ran while other lanes still had uncommitted work in the tree.
 
 ## Where to resume
 
-State at `4fd3d107` (2026-12-23). This part is rewritten each time, not
+State at `bcc56c22` (2026-12-23). This part is rewritten each time, not
 added to.
 
-1. **Get one `ci` run green.** Nothing can be released, and no test is
-   confirmed on the three systems, until one passes. Since `932a42ce` a
-   run of `main` goes on to its end: read it and repair what it finds.
+1. **Get `ci` green again.** The last green run is on `d7bbd08a`; five
+   tests fail on `4bb1cb5e`, named under "CI" in the newest entry. Read
+   the runs that end after it and repair what they find.
 2. **The owner's checks**, in the order of `docs/owner-checks.md`: the
    display and window recorded with NVENC, a microphone, a platform.
-3. **What still needs code**, from `docs/progress/release-review.md`.
+3. **What still needs code**, from `docs/progress/release-review.md`:
+   of the open boxes only 6.1x does. The settings written without a page
+   are listed in the newest entry.
 4. **Decisions only the owner takes**: the licence and its holder (1.5a),
    the protection of `main` (1.7b), the codec and licence questions
-   (2.4c), the 35 records still Proposed. They are in
+   (2.4c), the eight records still Proposed. They are in
    `docs/owner-checks.md`.
 
 Known to stop some work here: no signing certificate, no platform
