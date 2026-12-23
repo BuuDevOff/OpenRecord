@@ -4,8 +4,8 @@
 //! destinations over WHIP get the mix they publish encoded in Opus too,
 //! by whichever encoder of this build makes Opus
 //! ([`add_opus_outputs`]). Nothing is encoded in Opus while no such
-//! destination is enabled, and one enabled while a pipeline runs gets its
-//! sound at the next start.
+//! destination is enabled. One enabled during a recording goes live from a
+//! pipeline of its own, opened then with its sound (`multi_canvas`).
 
 use std::fmt;
 use std::sync::Arc;

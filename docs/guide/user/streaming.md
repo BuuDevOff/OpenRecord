@@ -68,7 +68,10 @@ The **Channels** panel has one row per destination, with its status
 **Stopped**, **Failed**) and, while live, its bitrate and whether it is
 **Congested**. Its switch starts or stops that channel alone while the
 others stay live, and a failed channel can be retried alone; one channel
-failing does not stop the others. The transport bar shows how long the
+failing does not stop the others. Under a failed channel, the panel says
+why and what to do. Switching a destination off or removing it in
+Settings > Destinations takes it off the air too. A destination added, or
+one that was off at Go Live, joins at the next Go Live. The transport bar shows how long the
 stream has been on air.
 
 A destination whose profile asks for a codec no encoder of this computer
@@ -81,11 +84,13 @@ Limits in this build:
 
 - SRT carries H.264 or HEVC video and AAC audio, not AV1.
 - WHIP carries H.264 video, and its sound is encoded in Opus. A WHIP
-  destination turned on while you record has no sound to stream until the
-  recording stops: Go Live then says "Codec not accepted" for it. It says
-  the same when **B-frames** is not 0 in Settings > Output: WHIP shows
-  pictures in the order they arrive. Under an Instant Delay, the emergency
-  picture plays without sound on it.
+  destination turned on while you record goes live from an encoder of its
+  own, and that stream cannot take an Instant Delay once it runs. With a
+  delay already set, the channel has no sound to stream until the recording
+  stops: Go Live says "Codec not accepted" for it. It says the same when
+  **B-frames** is not 0 in Settings > Output: WHIP shows pictures in the
+  order they arrive. Under an Instant Delay, the emergency picture plays
+  without sound on it.
 - SRT and WHIP were tested against servers on this computer only, not
   yet against a platform.
 - Titles and categories need a platform account, and no platform is set

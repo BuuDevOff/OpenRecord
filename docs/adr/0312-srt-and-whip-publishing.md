@@ -123,7 +123,8 @@ The program encodes AAC. When a pipeline opens, each enabled WHIP
 destination gets the mix it would publish encoded in Opus too, once per
 mix, by whichever encoder of the build makes Opus. Nothing is encoded in
 Opus while no such destination is on. A destination turned on while a
-pipeline runs gets its sound at the next start.
+pipeline runs gets its sound at the next start; Go Live during a recording
+starts one for it, with an encoder of its own (ADR-0321).
 
 ## Options considered
 

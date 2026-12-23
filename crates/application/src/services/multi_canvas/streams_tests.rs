@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas};
-use openrecord_domain::ids::{CanvasId, DestinationId};
+use openrecord_domain::ids::{AudioTrackId, CanvasId, DestinationId};
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::profile::{
     CanvasChoice, DestinationProfile, ProfileError, StreamCodec,
@@ -18,20 +18,24 @@ use super::streams::{CanvasStatuses, CanvasStreams};
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
+use crate::ports::audio_engine::TapId;
 use crate::ports::destinations::Secret;
-use crate::ports::encoding::VideoCodec;
+use crate::ports::encoding::{AudioCodec, AudioEncoderConfig, VideoCodec};
 use crate::ports::muxing::{Container, MuxingPort};
 use crate::ports::preferences::PreferencesStore;
 use crate::ports::streaming::{LinkStatus, StreamFailure, StreamStatusPort};
+use crate::services::audio_plan::opus_outputs::OPUS_FRAME_SAMPLES;
+use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::destinations::{
     DestinationDraft, DestinationError, DestinationService, ResolvedTarget, StreamProfiles,
 };
 use crate::services::mux_loop::SyncPolicy;
 use crate::services::program_output::fakes::{
-    streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
+    streaming, wait_until, FakeAudio, FakeLauncher, KeepingMuxing, LaneTransport,
 };
 use crate::services::program_output::{ProgramOutputs, ProgramRate, RecordingTarget};
 use crate::services::recording::RecordingOutput;
+use crate::services::recording_audio::{AudioTrackPlan, AAC_FRAME_SAMPLES};
 use crate::services::streaming::StreamingService;
 
 /// The launchers the factory made, by canvas.
@@ -554,4 +558,117 @@ fn a_canvas_recorded_at_a_fixed_rate_streams_from_an_encoder_of_its_own() {
     assert!(outputs.is_recording() && !outputs.is_streaming());
     rig.streams.stop();
     outputs.stop_recording().unwrap();
+}
+
+/// The sound of a pipeline: one AAC track, or with `opus` that track and
+/// the same mix in Opus for `opus`.
+fn sound(opus: Option<DestinationId>) -> FakeAudio {
+    let track = |codec, frame_samples| AudioTrackPlan {
+        tap: TapId::Track(AudioTrackId::from_raw(1)),
+        name: "Stream".into(),
+        language: *b"und",
+        default: true,
+        encoder: AudioEncoderConfig {
+            codec,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+        },
+        frame_samples,
+    };
+    let mut plan = vec![track(AudioCodec::Aac, AAC_FRAME_SAMPLES)];
+    let mut routed = StreamAudio {
+        tracks: vec![0],
+        streaming: Some(0),
+        default: vec![0],
+        ..StreamAudio::default()
+    };
+    if let Some(destination) = opus {
+        plan.push(AudioTrackPlan {
+            default: false,
+            ..track(AudioCodec::Opus, OPUS_FRAME_SAMPLES)
+        });
+        routed.tracks.push(1);
+        routed.destinations.push((destination, vec![1]));
+    }
+    FakeAudio {
+        engine: Arc::default(),
+        tracks: 0,
+        recorded: 1,
+        streamed: Some(0),
+        routed: Some(routed),
+        plan: Some(plan),
+    }
+}
+
+/// Start recording on `outputs`, into memory.
+fn record(outputs: &ProgramOutputs) {
+    outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_whip_destination_turned_on_during_a_recording_gets_a_pipeline_with_its_sound() {
+    let whip = |rig: &Rig| {
+        rig.destinations
+            .add(
+                &DestinationDraft {
+                    platform: PlatformId::custom(),
+                    channel: "whip".into(),
+                    protocol: Protocol::Whip,
+                    ingest_url: Some("https://127.0.0.1/whip".into()),
+                    enabled: true,
+                },
+                Some(Secret::new("test-token".to_owned())),
+            )
+            .unwrap()
+    };
+    // The recording started before the destination was on: AAC only.
+    let rig = rig_of(
+        FakeLauncher::with_audio(sound(None)),
+        Second::Composed,
+        true,
+    );
+    let other = add(&rig, "other", None, None);
+    record(&rig.primary_outputs);
+    let late = whip(&rig);
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!(
+        ids(&split.here),
+        [other],
+        "it shares the recording's encoder"
+    );
+    assert!(rig.streams.holds(late));
+    let apart = rig.apart.lock().unwrap().clone();
+    assert_eq!(apart.len(), 1);
+    assert!(apart[0].1.is_shared(), "as the canvas's encoder would be");
+    assert_eq!(apart[0].2.launches().len(), 1, "opened now, with its sound");
+    assert!(rig.primary_outputs.is_recording());
+    rig.streams.stop();
+    rig.primary_outputs.stop_recording().unwrap();
+
+    // With no recording the pipeline opens at Go Live: one for all.
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!((ids(&split.here), split.elsewhere), (vec![other, late], 0));
+
+    // On before the recording, its Opus sound is there: one for all too.
+    let early = DestinationId::from_raw(1);
+    let launcher = FakeLauncher::with_audio(sound(Some(early)));
+    let rig = rig_of(launcher, Second::Composed, true);
+    assert_eq!(whip(&rig), early);
+    record(&rig.primary_outputs);
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!((ids(&split.here), split.elsewhere), (vec![early], 0));
+    rig.primary_outputs.stop_recording().unwrap();
 }

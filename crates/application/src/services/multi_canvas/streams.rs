@@ -20,6 +20,9 @@
 //!   or audio) are streamed from a pipeline of that canvas with an encoder
 //!   of its own, one per different demand (ADR-0321), when this build makes
 //!   some ([`CanvasOutputs::stream_codecs`]);
+//! - a WHIP destination turned on since a recording started, whose
+//!   pipeline makes no Opus sound for it (ADR-0312), is streamed from an
+//!   encoder of its own the same way: that pipeline opens now, with it;
 //! - a destination whose profile names a canvas that is gone or turned
 //!   off fails alone as not configured: it is never moved to another
 //!   canvas, by a retry either ([`CanvasStreams::connect_again`]);
@@ -48,6 +51,7 @@ use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas, MAX_CANVASES};
 use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform;
 use openrecord_domain::stream::profile::{automatic_canvas, CanvasChoice, ProfileError};
+use openrecord_domain::stream::Protocol;
 use tracing::{info, warn};
 
 use super::encode::{sessions, Asking, StreamEncode};
@@ -55,6 +59,7 @@ use super::pipelines::{CanvasOutputs, CanvasRefusal};
 use super::plan::{
     plan, CanvasDemand, CanvasPlan, CanvasRun, EncoderSession, OutputId, OutputRoute, RefusalReason,
 };
+use crate::ports::encoding::AudioCodec;
 use crate::ports::streaming::{DestinationStatus, StreamLayout, StreamStatusPort};
 use crate::services::destinations::{
     DestinationError, PublishTarget, ResolvedTarget, StreamProfiles,
@@ -565,15 +570,28 @@ fn encodes_of(
                 }
             })
             .collect();
-        let shared_kbps = canvases
-            .outputs(canvas)
-            .ok()
+        let shared = canvases.outputs(canvas).ok();
+        let shared_kbps = shared
+            .as_ref()
             .and_then(|outputs| outputs.planned_stream(None).video_kbps);
         for (at, encode) in members.into_iter().zip(sessions(&asking, shared_kbps)) {
-            encodes[at] = encode;
+            let no_sound = encode.is_none()
+                && shared
+                    .as_ref()
+                    .is_some_and(|outputs| needs_opus(&placed[at].2, outputs));
+            encodes[at] = encode.or_else(|| no_sound.then(StreamEncode::default));
         }
     }
     encodes
+}
+
+/// Whether `resolved` takes Opus only, and the pipeline `outputs` run was
+/// opened without it.
+fn needs_opus((destination, target): &ResolvedTarget, outputs: &ProgramOutputs) -> bool {
+    target
+        .as_ref()
+        .is_ok_and(|target| target.protocol == Protocol::Whip)
+        && outputs.lacks_sound_in(AudioCodec::Opus, *destination)
 }
 
 /// The encode of its own a stream asks for; `None` is its canvas's shared

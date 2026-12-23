@@ -89,6 +89,8 @@ mod finish;
 /// Tracks recorded in Opus (ADR-0310).
 mod opus;
 
+/// A WHIP channel turned on during a recording goes live with its sound.
+mod late_whip;
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;
 

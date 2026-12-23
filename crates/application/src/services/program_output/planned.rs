@@ -2,7 +2,9 @@
 //! upload estimate before Go Live (ADR-0179).
 
 use super::{lock, target_kbps, ProgramOutputs, ProgramRate};
-use crate::ports::encoding::VideoCodec;
+use openrecord_domain::ids::DestinationId;
+
+use crate::ports::encoding::{AudioCodec, VideoCodec};
 use crate::services::recording_audio::STREAM_BITRATE_KBPS;
 use crate::services::streaming::AudioSelection;
 
@@ -51,6 +53,29 @@ impl ProgramOutputs {
         }
         self.start_kbps(Some(kbps))
             .map_or(kbps, |most| most.min(kbps))
+    }
+
+    /// Whether a pipeline runs whose sound for `destination` is in other
+    /// codecs than `codec`: a pipeline keeps the tracks it opened with, so
+    /// a destination turned on while it records cannot get another codec
+    /// from it (ADR-0312). `false` with no pipeline, or no sound. Waits as
+    /// [`Self::planned_stream`] does.
+    #[must_use]
+    pub fn lacks_sound_in(&self, codec: AudioCodec, destination: DestinationId) -> bool {
+        let outputs = lock(&self.outputs);
+        let Some(pipeline) = &outputs.pipeline else {
+            return false;
+        };
+        let sound = pipeline.sound();
+        let codecs: Vec<AudioCodec> = match sound.selection.of(destination) {
+            Some(tracks) => tracks
+                .iter()
+                .filter_map(|track| sound.stream.get(usize::from(*track)))
+                .map(|track| track.codec)
+                .collect(),
+            None => sound.stream.iter().map(|track| track.codec).collect(),
+        };
+        !codecs.is_empty() && !codecs.contains(&codec)
     }
 
     /// What a stream started now with `max_kbps` would carry. Starts
