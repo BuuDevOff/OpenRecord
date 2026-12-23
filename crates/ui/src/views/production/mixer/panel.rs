@@ -48,7 +48,7 @@ use super::rows::{self, StripRow};
 use super::trim;
 use crate::locale::{self, fill, Key, Language};
 use crate::services::UiServices;
-use crate::views::routing_matrix::pending_sentence;
+use crate::views::routing_matrix::{pending_sentence, unsaved_sentence};
 
 /// Time between two meter reads: 30 per second.
 pub const METER_PERIOD: Duration = Duration::from_micros(33_333);
@@ -181,7 +181,7 @@ impl MixerPanel {
 
     /// What the line above the strips says: the last edit that failed, or
     /// that the routing has problems, so that the engine runs an older one
-    /// than the strips show.
+    /// than the strips show, or that it was not saved.
     pub(super) fn message(&self) -> Option<SharedString> {
         self.error.clone().or_else(|| self.pending.clone())
     }
@@ -206,18 +206,22 @@ impl MixerPanel {
         self.reads += 1;
         let read = self.reads;
         cx.spawn(async move |this, cx| {
-            let (document, heard, problems) = cx
+            let language = this
+                .update(cx, |_, cx| locale::language(cx))
+                .unwrap_or_default();
+            let (document, heard, held) = cx
                 .background_executor()
                 .spawn(async move {
-                    (
-                        routing.draft(),
-                        routing.heard_on_monitor(),
-                        routing.issues().len(),
-                    )
+                    // Problems first: the engine does not run the change.
+                    let held = match routing.issues().len() {
+                        0 => unsaved_sentence(&routing, language),
+                        problems => Some(pending_sentence(problems, language)),
+                    };
+                    (routing.draft(), routing.heard_on_monitor(), held)
                 })
                 .await;
             this.update(cx, |panel, cx| {
-                panel.apply_document(read, &document, &heard, problems, cx);
+                panel.apply_document(read, &document, &heard, held, cx);
             })
             .ok();
         })
@@ -229,15 +233,14 @@ impl MixerPanel {
         read: u64,
         document: &RoutingDocument,
         heard: &[NodeRef],
-        problems: usize,
+        held: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
         if read != self.reads {
             return;
         }
         self.loaded = true;
-        self.pending =
-            (problems > 0).then(|| pending_sentence(problems, locale::language(cx)).into());
+        self.pending = held.map(Into::into);
         let previous = std::mem::take(&mut self.strips);
         self.strips = rows::rebuild(document, previous, cx);
         routes::show(&mut self.strips, document, heard, locale::language(cx));

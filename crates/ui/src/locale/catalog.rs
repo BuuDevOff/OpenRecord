@@ -2563,6 +2563,8 @@ keys! {
     // Audio: what the routing views say about a change.
     RoutingPendingOne = "audio.routing.pending_one",
     RoutingPendingMany = "audio.routing.pending_many",
+    /// A change that works but could not be written, for `{error}`.
+    RoutingUnsaved = "audio.routing.unsaved",
     RoutingNotApplied = "audio.routing.not_applied",
     // Audio: the routing matrix.
     MatrixHint = "audio.matrix.hint",

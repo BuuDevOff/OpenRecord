@@ -3,13 +3,17 @@
 //!
 //! The service keeps two documents:
 //!
-//! - the **applied** one, which is valid, stored, and what the engine
-//!   runs;
+//! - the **applied** one, which is valid and what the engine runs. It is
+//!   stored too, unless the last write failed
+//!   ([`AudioRoutingService::unsaved`]);
 //! - the **draft**, which every edit changes. After each edit the draft
 //!   is validated: if it is valid it is stored first, then becomes the
 //!   applied document and its plan is sent to the engine; if not, the
 //!   issues are returned and the engine keeps the applied routing. An
-//!   invalid routing therefore never reaches the engine or the disk.
+//!   invalid routing therefore never reaches the engine or the disk. An
+//!   edit that cannot be written, as on a full disk, reaches the engine
+//!   all the same: a microphone muted while live must be silent, saved or
+//!   not. The next edit writes it.
 //!
 //! Effect chains (ADR-0071) are edited through the same path: adding,
 //! removing, moving and bypassing an effect, and changing its mix or
@@ -102,7 +106,8 @@ enum Gestured {
 /// What an edit led to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditOutcome {
-    /// The draft is valid: it was stored and sent to the engine.
+    /// The draft is valid: it was stored and sent to the engine. When it
+    /// could not be stored, [`AudioRoutingService::unsaved`] says why.
     Applied,
     /// The draft is valid and equal to the applied routing.
     Unchanged,
@@ -120,8 +125,10 @@ pub enum AudioRoutingError {
     /// a full chain); nothing changed.
     #[error(transparent)]
     Effect(#[from] EffectError),
-    /// The routing could not be stored. The draft keeps the edit; the
-    /// applied routing, the file and the engine are unchanged.
+    /// The presets, the editor's view or the routing without a deleted
+    /// destination could not be stored, or the routing could not be read;
+    /// nothing changed. An edit of the routing is applied all the same
+    /// ([`AudioRoutingService::unsaved`]).
     #[error("cannot store the audio routing: {0}")]
     Storage(#[source] ApplicationError),
     /// The routing was stored but the engine refused its plan and keeps
@@ -190,6 +197,8 @@ pub enum AudioRoutingError {
 
 struct Inner {
     applied: AudioRoutingState,
+    /// Why the applied routing is not the stored one.
+    unsaved: Option<String>,
     draft: RoutingDocument,
     issues: Vec<RoutingIssue>,
     undo: Vec<RoutingCommand>,
@@ -245,6 +254,7 @@ impl AudioRoutingService {
             inner: Mutex::new(Inner {
                 draft: state.document.clone(),
                 applied: state,
+                unsaved: None,
                 issues: Vec::new(),
                 undo: Vec::new(),
                 redo: Vec::new(),
@@ -292,6 +302,13 @@ impl AudioRoutingService {
     /// Issues of the draft; empty when it is valid.
     pub fn issues(&self) -> Vec<RoutingIssue> {
         self.lock().issues.clone()
+    }
+
+    /// Why the applied routing is not in its file: its last write failed,
+    /// and the next edit tries again. The engine runs it. `None` when it
+    /// is stored.
+    pub fn unsaved(&self) -> Option<String> {
+        self.lock().unsaved.clone()
     }
 
     /// The saved presets.
@@ -528,7 +545,8 @@ impl AudioRoutingService {
     }
 
     /// Validate the draft; if it is valid and differs from the applied
-    /// routing, store it, then make it the applied one and send its plan.
+    /// routing, store it, then make it the applied one and send its plan,
+    /// even when it could not be stored.
     fn commit(&self, inner: &mut Inner) -> Result<EditOutcome, AudioRoutingError> {
         let valid = match validate(&inner.draft) {
             Ok(valid) => valid,
@@ -550,7 +568,15 @@ impl AudioRoutingService {
             presets: inner.applied.presets.clone(),
             effect_presets: inner.applied.effect_presets.clone(),
         };
-        self.store(inner, state)?;
+        if let Err(error) = self.repository.save(&state) {
+            if inner.unsaved.is_none() {
+                warn!("the audio routing could not be stored: it runs until the next start");
+            }
+            inner.unsaved = Some(error.to_string());
+        } else {
+            inner.unsaved = None;
+        }
+        inner.applied = state;
         send(inner, &valid)?;
         Ok(EditOutcome::Applied)
     }
@@ -560,6 +586,7 @@ impl AudioRoutingService {
             .save(&state)
             .map_err(AudioRoutingError::Storage)?;
         inner.applied = state;
+        inner.unsaved = None;
         Ok(())
     }
 
@@ -1195,18 +1222,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_write_keeps_the_applied_routing() {
+    fn an_edit_that_cannot_be_written_reaches_the_engine_and_is_written_later() {
         let rig = rig();
         let service = &rig.service;
+        assert_eq!(service.unsaved(), None);
         rig.repository.fail_saves(true);
-        let error = service
+        let outcome = service
             .edit_with(|draft| Some(draft.add_input_command("Mic", InputKind::DefaultCapture)))
-            .unwrap_err();
-        assert!(matches!(error, AudioRoutingError::Storage(_)));
-        assert_eq!(service.document().inputs.len(), 1);
-        assert_eq!(service.draft().inputs.len(), 2);
-        assert_eq!(rig.engine.count(), 1);
-        // The next edit retries the write with both changes.
+            .unwrap();
+        assert_eq!(outcome, EditOutcome::Applied);
+        assert_eq!(service.document().inputs.len(), 2);
+        assert_eq!(service.draft(), service.document());
+        assert_eq!(rig.engine.count(), 2, "the engine runs it");
+        assert!(service.unsaved().is_some());
+        assert_eq!(rig.repository.load().unwrap().document.inputs.len(), 1);
+        // The next edit writes both changes.
         rig.repository.fail_saves(false);
         let id = service.document().tracks[1].id;
         let mut track = service.draft().track(id).unwrap().clone();
@@ -1215,6 +1245,8 @@ pub(crate) mod tests {
             .edit(&RoutingCommand::UpdateTrack(Box::new(track)))
             .unwrap();
         assert_eq!(outcome, EditOutcome::Applied);
+        assert_eq!(service.unsaved(), None);
+        assert_eq!(rig.repository.load().unwrap().document, service.document());
         assert_eq!(service.document().inputs.len(), 2);
     }
 

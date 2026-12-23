@@ -217,6 +217,7 @@ struct Rig {
     view: Entity<ProductionView>,
     panel: Entity<MixerPanel>,
     routing: Arc<AudioRoutingService>,
+    repository: Arc<InMemoryAudioRoutingRepository>,
     meters: Arc<FakeLevels>,
     preset_files: Arc<FakePresetFiles>,
 }
@@ -244,8 +245,11 @@ fn open(document: RoutingDocument) -> Rig {
         effect_presets: Vec::new(),
     }));
     let routing = Arc::new(
-        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
-            .expect("the routing opens"),
+        AudioRoutingService::open(
+            Arc::clone(&repository) as _,
+            Arc::new(UnavailablePresetCodec),
+        )
+        .expect("the routing opens"),
     );
     let meters = Arc::new(FakeLevels::default());
     let preset_files = Arc::new(FakePresetFiles::default());
@@ -276,6 +280,7 @@ fn open(document: RoutingDocument) -> Rig {
         view,
         panel,
         routing,
+        repository,
         meters,
         preset_files,
     }
@@ -1956,6 +1961,31 @@ fn a_change_the_routing_keeps_pending_is_never_shown_as_done() {
     frames(&mut rig.cx, 3);
     assert_eq!(rig.routing.issues(), []);
     assert_eq!(said(&rig), None);
+}
+
+#[test]
+fn a_mute_that_cannot_be_saved_works_and_is_said() {
+    let mut rig = open(with_microphone());
+    let mic = NodeRef::Input(rig.routing.document().inputs[1].id);
+    let index = index_of(&rig, mic);
+    // The disk is full while the user is live.
+    rig.repository.fail_saves(true);
+    let mute = |rig: &mut Rig| {
+        rig.panel
+            .update(&mut rig.cx, |panel, cx| panel.toggle_mute(index, cx));
+        frames(&mut rig.cx, 3);
+    };
+    mute(&mut rig);
+    assert!(strip_of(&rig, mic).muted, "what the engine runs");
+    assert!(rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[index].strip.muted));
+    let said_now = said(&rig).expect("a line above the strips");
+    assert!(said_now.starts_with("Audio changes work now but are not saved"));
+    rig.repository.fail_saves(false);
+    mute(&mut rig);
+    assert!(!strip_of(&rig, mic).muted);
+    assert_eq!(said(&rig), None, "saved again");
 }
 
 #[test]

@@ -32,6 +32,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          routage valide.",
     ),
     (
+        Key::RoutingUnsaved,
+        "Vos changements audio fonctionnent mais seront perdus au prochain démarrage\u{a0}: {error}",
+    ),
+    (
         Key::RoutingNotApplied,
         "La modification du routage n’a pas été appliquée\u{a0}: {error}",
     ),

@@ -462,6 +462,8 @@ pub(super) enum AudioProblem {
     Pending(Option<String>),
     /// The routing refused the edit, for this reason.
     Failed(String),
+    /// The edit works, but it was not saved, for this reason.
+    Unsaved(String),
 }
 
 impl AudioProblem {
@@ -472,6 +474,7 @@ impl AudioProblem {
             Self::Pending(Some(issue)) => fill(Key::AudioPending, language, &[("issue", issue)]),
             Self::Pending(None) => text(Key::AudioPendingBare, language).to_owned(),
             Self::Failed(reason) => fill(Key::AudioEditFailed, language, &[("reason", reason)]),
+            Self::Unsaved(error) => fill(Key::RoutingUnsaved, language, &[("error", error)]),
         }
     }
 }
@@ -588,16 +591,17 @@ impl SettingsView {
         self.audio_edits.problem = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (result, document) = cx
+            let (result, unsaved, document) = cx
                 .background_executor()
                 .spawn(async move {
                     let result = apply_audio_edit(&routing, edit);
-                    (result, routing.document())
+                    (result, routing.unsaved(), routing.document())
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.audio_edits.saving = false;
-                view.audio_edits.problem = edit_problem(&result);
+                view.audio_edits.problem =
+                    edit_problem(&result).or_else(|| unsaved.map(AudioProblem::Unsaved));
                 view.audio_summary.replace(document);
                 cx.notify();
             })

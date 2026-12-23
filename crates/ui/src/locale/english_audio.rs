@@ -32,6 +32,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The routing has {count} problems to fix; the engine keeps the last valid routing.",
     ),
     (
+        Key::RoutingUnsaved,
+        "Audio changes work now but are not saved for the next start: {error}",
+    ),
+    (
         Key::RoutingNotApplied,
         "The routing change was not applied: {error}",
     ),

@@ -35,7 +35,7 @@ use openrecord_domain::ids::AudioTrackId;
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Percent;
-use crate::views::routing_matrix::pending_sentence;
+use crate::views::routing_matrix::{pending_sentence, unsaved_sentence};
 
 /// Lowest level of the volume above silence, in decibels: 1 % of the
 /// slider. The slider is linear in decibels from here to 0 dB at 100 %.
@@ -536,7 +536,9 @@ fn apply(
         }
     };
     match outcome {
-        Ok(EditOutcome::Applied | EditOutcome::Unchanged) => Ok(()),
+        Ok(EditOutcome::Applied | EditOutcome::Unchanged) => {
+            unsaved_sentence(routing, language).map_or(Ok(()), Err)
+        }
         Ok(EditOutcome::Pending(issues)) => Err(pending_sentence(issues.len(), language)),
         Err(error) => Err(fill(
             Key::RoutingNotApplied,

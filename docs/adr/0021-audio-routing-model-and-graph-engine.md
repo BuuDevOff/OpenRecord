@@ -423,3 +423,13 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, AMD Ryzen 7 7800X3D.
 - [ADR-0014](0014-destinations-platform-catalog-and-credential-storage.md)
   for the file rules, [ADR-0019](0019-real-time-audio-engine-and-threading.md)
   for the real-time rules.
+
+## Revisions
+
+- 2026-12-23: a valid edit that cannot be written, as on a full disk,
+  now reaches the engine all the same. The mixer kept the edit in its
+  draft and showed it: a microphone muted while live looked muted and was
+  still heard. The service keeps why the write failed, the views say that
+  the change is not saved, and the next edit writes everything. The
+  presets, the editor's view and the removal of a destination's mix are
+  still refused when they cannot be written.

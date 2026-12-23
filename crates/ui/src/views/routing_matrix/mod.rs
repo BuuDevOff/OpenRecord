@@ -583,7 +583,9 @@ fn apply(
         } => routing.edit_with(|draft| mute_command(draft, input, track, muted)),
     };
     match outcome {
-        Ok(EditOutcome::Applied | EditOutcome::Unchanged) => Ok(()),
+        Ok(EditOutcome::Applied | EditOutcome::Unchanged) => {
+            unsaved_sentence(routing, language).map_or(Ok(()), Err)
+        }
         Ok(EditOutcome::Pending(issues)) => Err(pending_sentence(issues.len(), language)),
         Err(error) => Err(fill(
             Key::RoutingNotApplied,
@@ -608,6 +610,16 @@ fn mute_command(
         .iter()
         .find(|c| c.from == from && c.to == to && c.muted != muted)?;
     link_mute_command(draft, connection.id, muted).ok()
+}
+
+/// That the changes work but were not saved, and why, in `language`;
+/// `None` when they were.
+pub(crate) fn unsaved_sentence(
+    routing: &AudioRoutingService,
+    language: Language,
+) -> Option<String> {
+    let error = routing.unsaved()?;
+    Some(fill(Key::RoutingUnsaved, language, &[("error", &error)]))
 }
 
 /// What a change the routing keeps pending says: how many problems are
