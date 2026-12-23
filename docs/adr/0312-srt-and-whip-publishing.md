@@ -7,7 +7,7 @@
   [ADR-0023](0023-stream-output-transports-fan-out-and-failure-isolation.md)
   (the streaming port, which deferred both protocols),
   [ADR-0085](0085-srt-passphrase-credential-kind.md) (the SRT
-  passphrase), [ADR-0136](0136-output-mixes-destination-and-vod-track-routing.md)
+  passphrase), [ADR-0136](0136-separate-output-mixes-and-audio-per-destination.md)
   (a mix per destination) and
   [ADR-0310](0310-opus-encoder-and-opus-tracks.md) (the Opus encoder).
 - **Supersedes / superseded by:** takes the place of ADR-0024, which
