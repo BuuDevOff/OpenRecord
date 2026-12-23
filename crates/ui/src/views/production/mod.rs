@@ -26,6 +26,7 @@ mod delay_control;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
+mod held_shortcut;
 pub(super) mod hotkeys;
 mod indicators;
 mod inspector;
@@ -67,7 +68,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    div, prelude::*, Action, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, Pixels, Point, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
@@ -86,6 +87,7 @@ use self::channels::ChannelList;
 use self::chat::ChatPanel;
 use self::controls::{CameraAction, Hint};
 use self::delay_control::QuickDelay;
+use self::held_shortcut::HeldShortcut;
 use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
 use self::library::LibraryView;
@@ -220,6 +222,8 @@ type HoldsFocus = Box<dyn Fn(&Window, &App) -> bool>;
 /// The Production tab.
 pub struct ProductionView {
     focus: FocusHandle,
+    /// Holds back the repeats of a shortcut kept down.
+    held: HeldShortcut,
     surfaces: Surfaces,
     /// The scenes and sources rail on the left.
     scenes: Entity<ScenesRail>,
@@ -377,6 +381,7 @@ impl ProductionView {
         scenes.update(cx, |rail, _| rail.set_detach_button(detach.into()));
         Self {
             focus: cx.focus_handle(),
+            held: HeldShortcut::default(),
             surfaces: Surfaces::default(),
             scenes,
             stage,
@@ -928,40 +933,61 @@ impl ProductionView {
 
     /// `root` with the shortcuts of the tab that work in any of its
     /// windows: the panels, Record, the studio commands, Instant Delay and
-    /// the scenes.
+    /// the scenes. A command that switches something acts once however
+    /// long its keys are held.
     pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
-        root.on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
-            view.toggle_drawer(Drawer::Chat, cx);
-        }))
-        .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
-            view.toggle_drawer(Drawer::Performance, cx);
-        }))
-        .on_action(cx.listener(|view, _: &ToggleLibrary, _, cx| {
-            view.toggle_drawer(Drawer::Library, cx);
-        }))
-        .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
-        .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
-            view.toggle_preview_only(cx);
-        }))
-        .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
-            if let Some(action) = view.record.shortcut_action() {
-                view.run_record(action, cx);
+        root.capture_key_up(cx.listener(|view, _, _, _| view.held.release()))
+            .on_modifiers_changed(cx.listener(|view, _, _, _| view.held.release()))
+            .on_action(once(cx, |view, _: &ToggleChat, cx| {
+                view.toggle_drawer(Drawer::Chat, cx);
+            }))
+            .on_action(once(cx, |view, _: &TogglePerformance, cx| {
+                view.toggle_drawer(Drawer::Performance, cx);
+            }))
+            .on_action(once(cx, |view, _: &ToggleLibrary, cx| {
+                view.toggle_drawer(Drawer::Library, cx);
+            }))
+            .on_action(once(cx, |view, _: &ToggleMixer, cx| view.toggle_mixer(cx)))
+            .on_action(once(cx, |view, _: &TogglePreviewOnly, cx| {
+                view.toggle_preview_only(cx);
+            }))
+            .on_action(once(cx, |view, _: &ToggleRecord, cx| {
+                if let Some(action) = view.record.shortcut_action() {
+                    view.run_record(action, cx);
+                }
+            }))
+            .on_action(once(cx, |view, _: &ToggleStudioMode, cx| {
+                view.studio.update(cx, StudioBar::toggle_mode);
+            }))
+            .on_action(once(cx, |view, _: &StudioTransition, cx| {
+                view.studio.update(cx, StudioBar::transition);
+            }))
+            .on_action(once(cx, |view, _: &StudioSwap, cx| {
+                view.studio.update(cx, StudioBar::swap);
+            }))
+            .on_action(once(cx, |view, _: &StudioCanvas, cx| {
+                view.studio.update(cx, StudioBar::cycle_target);
+            }))
+            .map(|root| delay_control::on_actions(root, &self.delay))
+            .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
+    }
+}
+
+/// The handler of a shortcut that acts on its press only, not on the
+/// repeats of its keys held down ([`HeldShortcut`]).
+fn once<A: Action>(
+    cx: &Context<'_, ProductionView>,
+    act: fn(&mut ProductionView, &A, &mut Context<'_, ProductionView>),
+) -> impl Fn(&A, &mut Window, &mut App) + 'static + use<A> {
+    let view = cx.weak_entity();
+    move |action, _, cx| {
+        let now = cx.background_executor().now();
+        view.update(cx, |view, cx| {
+            if view.held.is_new::<A>(now) {
+                act(view, action, cx);
             }
-        }))
-        .on_action(cx.listener(|view, _: &ToggleStudioMode, _, cx| {
-            view.studio.update(cx, StudioBar::toggle_mode);
-        }))
-        .on_action(cx.listener(|view, _: &StudioTransition, _, cx| {
-            view.studio.update(cx, StudioBar::transition);
-        }))
-        .on_action(cx.listener(|view, _: &StudioSwap, _, cx| {
-            view.studio.update(cx, StudioBar::swap);
-        }))
-        .on_action(cx.listener(|view, _: &StudioCanvas, _, cx| {
-            view.studio.update(cx, StudioBar::cycle_target);
-        }))
-        .map(|root| delay_control::on_actions(root, &self.delay))
-        .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
+        })
+        .ok();
     }
 }
 

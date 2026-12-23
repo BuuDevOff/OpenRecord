@@ -85,7 +85,7 @@ fn is_open(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> bool {
 
 /// Open the library with its shortcut.
 fn open_library(view: &Entity<ProductionView>, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(LIBRARY.keys);
+    crate::test_keys::press(cx, LIBRARY.keys);
     frames(cx, 3);
     assert!(is_open(view, cx), "the shortcut opens the library");
 }

@@ -109,7 +109,7 @@ fn build() -> JoinRig {
 }
 
 fn toggle_chat(rig: &mut JoinRig) {
-    rig.cx.simulate_keystrokes(CHAT.keys);
+    press(&mut rig.cx, CHAT.keys);
     frames(&mut rig.cx, 3);
     rig.cx.run_until_parked();
     frames(&mut rig.cx, 2);

@@ -34,6 +34,7 @@ use super::sampling::SAMPLE_PERIOD;
 use super::ProductionView;
 use crate::locale::Language;
 use crate::services::UiServices;
+use crate::test_keys::{key_down, key_up};
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -200,7 +201,7 @@ fn the_record_shortcut_starts_and_stops_and_the_timer_shows_meanwhile() {
     assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Start));
     assert_eq!(cx.debug_bounds("record-timer"), None);
 
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
     assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Stop));
@@ -212,11 +213,42 @@ fn the_record_shortcut_starts_and_stops_and_the_timer_shows_meanwhile() {
         "no timer while recording"
     );
 
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
     assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Start));
     assert_eq!(cx.debug_bounds("record-timer"), None);
+}
+
+/// The key repeats after a while, and a recording starts and stops in
+/// less time than that.
+#[test]
+fn holding_the_record_shortcut_acts_once_until_it_is_released() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, .. } = open(&recorder);
+    let done = || {
+        (
+            recorder.starts.load(Ordering::SeqCst),
+            recorder.stops.load(Ordering::SeqCst),
+        )
+    };
+    let hold = |cx: &mut VisualTestContext| {
+        key_down(cx, RECORD, false);
+        frames(cx, 30);
+        for _ in 0..40 {
+            key_down(cx, RECORD, true);
+            frames(cx, 2);
+        }
+    };
+    hold(&mut cx);
+    assert_eq!(done(), (1, 0), "held, it starts once");
+    key_up(&mut cx, RECORD);
+    hold(&mut cx);
+    assert_eq!(done(), (1, 1), "held again, it stops once");
+    key_up(&mut cx, RECORD);
+    key_down(&mut cx, RECORD, false);
+    frames(&mut cx, 2);
+    assert_eq!(done(), (2, 1), "and a new press starts again");
 }
 
 #[test]
@@ -226,7 +258,7 @@ fn the_record_shortcut_does_nothing_while_recording_is_unavailable() {
     });
     let Opened { mut cx, view } = open(&recorder);
     assert_eq!(shortcut_action(&view, &mut cx), None);
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 0);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
@@ -342,11 +374,11 @@ fn show_in_folder_is_a_tab_stop_after_a_recording_and_goes_at_the_next_start() {
 
     // The next start takes it away; the focus comes back to the view, so
     // the Record shortcut still stops the recording.
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
     assert_eq!(cx.debug_bounds("show-in-folder"), None);
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
 }
@@ -512,7 +544,7 @@ fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_
         "the view takes the focus back from the closed field"
     );
     assert_eq!(setup.installs.load(Ordering::SeqCst), 0);
-    cx.simulate_keystrokes(RECORD);
+    press(&mut cx, RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
 }

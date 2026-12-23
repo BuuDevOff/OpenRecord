@@ -189,7 +189,7 @@ fn panel(rig: &mut Rig) -> Entity<ChatPanel> {
 }
 
 fn open_chat(rig: &mut Rig) {
-    rig.cx.simulate_keystrokes(CHAT.keys);
+    crate::test_keys::press(&mut rig.cx, CHAT.keys);
     frames(&mut rig.cx, 3);
     assert!(is_open(rig, Drawer::Chat), "the shortcut opens the chat");
 }
