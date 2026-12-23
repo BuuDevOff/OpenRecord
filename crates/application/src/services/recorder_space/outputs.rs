@@ -35,7 +35,7 @@ use std::time::Duration;
 use crossbeam_channel::{bounded, never, select, Receiver, Sender};
 use tracing::{info, warn};
 
-use super::{lock, SpaceValve, ThresholdSource, POLL_INTERVAL};
+use super::{lock, ReserveSource, SpaceValve, ThresholdSource, POLL_INTERVAL};
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::emergency_reserve::{EmergencyReserve, DEFAULT_RESERVE_BYTES};
 use crate::ports::volume_space::{SpaceThresholds, VolumeSpaceProbe};
@@ -74,6 +74,8 @@ pub struct OutputSpaceWatch {
     thresholds: Option<ThresholdSource>,
     interval: Duration,
     reserve_bytes: u64,
+    /// The size of each output's reserve; `reserve_bytes` when `None`.
+    reserve: Option<ReserveSource>,
 }
 
 impl std::fmt::Debug for OutputSpaceWatch {
@@ -97,6 +99,7 @@ impl OutputSpaceWatch {
             thresholds: None,
             interval: POLL_INTERVAL,
             reserve_bytes: DEFAULT_RESERVE_BYTES,
+            reserve: None,
         }
     }
 
@@ -121,6 +124,14 @@ impl OutputSpaceWatch {
     #[must_use]
     pub fn with_reserve_bytes(mut self, bytes: u64) -> Self {
         self.reserve_bytes = bytes;
+        self
+    }
+
+    /// Read the size of the reserve from `source` before each output, so a
+    /// change in the settings applies to the next one (ADR-0344).
+    #[must_use]
+    pub fn with_reserve(mut self, source: ReserveSource) -> Self {
+        self.reserve = Some(source);
         self
     }
 
@@ -227,7 +238,11 @@ impl OutputSpaceWatch {
     /// when the output and the reserve would leave less than the stop
     /// level, so the reserve never makes a running recording stop.
     fn reserve_for(&self, folder: &Path, bytes: u64, thresholds: SpaceThresholds) -> u64 {
-        if self.reserve_bytes == 0 {
+        let reserve = self
+            .reserve
+            .as_ref()
+            .map_or(self.reserve_bytes, |source| source());
+        if reserve == 0 {
             return 0;
         }
         let Ok(space) = self.probe.space(folder) else {
@@ -235,13 +250,13 @@ impl OutputSpaceWatch {
             return 0;
         };
         let needed = bytes
-            .saturating_add(self.reserve_bytes)
+            .saturating_add(reserve)
             .saturating_add(thresholds.critical_floor);
         if space.available < needed {
             info!("no room for the emergency reserve beside the output");
             return 0;
         }
-        self.reserve_bytes
+        reserve
     }
 }
 

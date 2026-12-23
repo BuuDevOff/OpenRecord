@@ -51,6 +51,10 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub type ThresholdSource =
     Arc<dyn Fn() -> crate::ports::volume_space::SpaceThresholds + Send + Sync>;
 
+/// Gives the size of the emergency reserve of the next start, in bytes
+/// (ADR-0344).
+pub type ReserveSource = Arc<dyn Fn() -> u64 + Send + Sync>;
+
 /// The rate assumed before the file has grown: 50 Mb/s, more than a
 /// 1080p60 recording at constant quality writes, so the first decisions
 /// err on the safe side.
@@ -100,6 +104,9 @@ pub struct SpaceWatchedRecorder {
     /// Where the thresholds of each start come from; the monitor's own
     /// when `None`.
     thresholds: Option<ThresholdSource>,
+    /// Where the size of each recording's reserve comes from; the
+    /// monitor's own when `None`.
+    reserve: Option<ReserveSource>,
     /// Held through a start or a stop, so they never interleave; a stop
     /// during a start is busy.
     starting: Mutex<()>,
@@ -144,6 +151,7 @@ impl SpaceWatchedRecorder {
             watch: Mutex::new(None),
             starting: Mutex::new(()),
             thresholds: None,
+            reserve: None,
             interval: POLL_INTERVAL,
             valve: None,
             on_space_stop: None,
@@ -165,6 +173,14 @@ impl SpaceWatchedRecorder {
     #[must_use]
     pub fn with_thresholds(mut self, source: ThresholdSource) -> Self {
         self.thresholds = Some(source);
+        self
+    }
+
+    /// Read the size of the emergency reserve from `source` at each start,
+    /// so a change in the settings applies to the next recording.
+    #[must_use]
+    pub fn with_reserve(mut self, source: ReserveSource) -> Self {
+        self.reserve = Some(source);
         self
     }
 
@@ -215,7 +231,11 @@ impl SpaceWatchedRecorder {
         // Read before the monitor is locked: the source may wait on a
         // preferences write.
         let thresholds = self.thresholds.as_ref().map(|source| source());
+        let reserve = self.reserve.as_ref().map(|source| source());
         let mut monitor = lock(&self.monitor);
+        if let Some(bytes) = reserve {
+            monitor.set_reserve_bytes(bytes);
+        }
         if let Some(thresholds) = thresholds {
             if let Err(error) = monitor.set_thresholds(thresholds) {
                 warn!(%error, "the disk space levels were not valid; the last ones are kept");

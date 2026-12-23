@@ -145,6 +145,12 @@ impl DiskSpaceMonitor {
         self.guard.set_thresholds(thresholds)
     }
 
+    /// Hold `bytes` in reserve from the next [`start`](Self::start) on; 0
+    /// holds none. A reserve already held keeps its size.
+    pub fn set_reserve_bytes(&mut self, bytes: u64) {
+        self.reserve_bytes = bytes;
+    }
+
     /// The state to show.
     #[must_use]
     pub fn status(&self) -> DiskSpaceStatus {
