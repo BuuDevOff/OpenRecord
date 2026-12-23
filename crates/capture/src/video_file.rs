@@ -59,6 +59,7 @@ use windows::Win32::System::Com::{CoDecrementMTAUsage, CoIncrementMTAUsage, CO_M
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
 pub(crate) mod edits;
+mod matroska;
 mod ten_bit;
 pub(crate) mod yuv;
 

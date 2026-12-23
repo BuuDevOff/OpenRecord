@@ -241,6 +241,31 @@ fn a_track_that_starts_elsewhere_than_its_media_stays_with_the_other_one() {
     }
 }
 
+/// A Matroska track says how long the samples its encoder added last, and
+/// Media Foundation leaves them in: the beep came 21 to 23 ms late.
+#[test]
+fn the_samples_an_aac_encoder_adds_are_not_heard_in_matroska() {
+    let folder = Folder::new("sound-codec-delay");
+    for rate in [44_100, 48_000] {
+        let path = folder.0.join(format!("clip {rate}.mkv"));
+        let [pictures, sound] = sources(5, 30, rate, &[1, 3]);
+        let mut args = vec!["-f", "lavfi", "-i", &pictures, "-f", "lavfi"];
+        args.extend(["-i", &sound, "-c:v", "libx264", "-bf", "2", "-c:a", "aac"]);
+        if !ffmpeg(&args, &path) {
+            eprintln!("{rate}: SKIPPED, ffmpeg cannot write it here");
+            continue;
+        }
+        let flashes = flashes(&path);
+        for (from, flashes) in [(0, &flashes[..]), (96_000, &flashes[1..])] {
+            let beeps = beeps(&path, from);
+            together(&format!("{rate} Hz from {from}"), flashes, &beeps);
+            for (flash, beep) in flashes.iter().zip(&beeps) {
+                assert!((beep - flash).abs() < 2.0, "{rate}: {flash} {beep}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_video_without_sound_says_so() {
     let folder = Folder::new("video-without-sound");

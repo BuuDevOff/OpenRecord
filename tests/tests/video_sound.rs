@@ -253,11 +253,9 @@ impl Rig {
     }
 
     /// Run until a beep and the flash nearest to it are less than a
-    /// picture and a slot of the canvas apart. In Matroska the beep is late
-    /// by what the AAC encoder put before the sound, 21 ms here, which Media
-    /// Foundation leaves in. A loaded machine may draw a flash late, or drop
-    /// a block of a beep: the next loop is another chance. A sound that is
-    /// off is off in all of them.
+    /// picture and a slot of the canvas apart. A loaded machine may draw a
+    /// flash late, or drop a block of a beep: the next loop is another
+    /// chance. A sound that is off is off in all of them.
     fn wait_for_beep_with_flash(&mut self, what: &str) {
         let deadline = Instant::now() + Duration::from_secs(60);
         let (beeps, flashes) = (self.beeps.len(), lock(&self.flashes).len());

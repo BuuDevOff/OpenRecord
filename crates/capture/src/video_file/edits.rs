@@ -15,12 +15,14 @@
 //! [`Shifts::of`] reads the edit lists and says what is left to add to the
 //! times Media Foundation gives. Anything it does not know, or a file
 //! that is damaged or of another kind, is left as Media Foundation reads
-//! it.
+//! it. Matroska files have a delay instead ([`matroska`]).
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
+
+use super::matroska;
 
 /// Media Foundation's time units in one second.
 const UNITS: i128 = 10_000_000;
@@ -40,12 +42,19 @@ pub(crate) struct Shifts {
 }
 
 impl Shifts {
-    /// The shifts of the file at `path`: none when it has no edit list or
-    /// cannot be read.
+    /// The shifts of the file at `path`: none when it has no edit list and
+    /// no codec delay, or cannot be read.
     pub(crate) fn of(path: &Path) -> Self {
         File::open(path)
             .ok()
-            .and_then(|file| read(&mut BufReader::with_capacity(512, file)))
+            .and_then(|file| {
+                let mut file = BufReader::with_capacity(512, file);
+                if bytes(&mut file)? == matroska::MAGIC {
+                    matroska::shifts(&mut file)
+                } else {
+                    read(&mut file)
+                }
+            })
             .unwrap_or_default()
     }
 }
@@ -74,7 +83,7 @@ struct Track {
     edits: Vec<Edit>,
 }
 
-fn bytes<const N: usize>(file: &mut impl Read) -> Option<[u8; N]> {
+pub(super) fn bytes<const N: usize>(file: &mut impl Read) -> Option<[u8; N]> {
     let mut bytes = [0; N];
     file.read_exact(&mut bytes).ok()?;
     Some(bytes)

@@ -10,7 +10,8 @@
 //! timestamps: a gap in the track is silence as long as itself, so the
 //! sound never leaves the picture (`timing`, ADR-0333). Those are moved to
 //! where the file's edit lists put the track, as the video reader moves
-//! its pictures (`video_file::edits`).
+//! its pictures (`video_file::edits`), and before what a Matroska track
+//! says its AAC encoder added (`video_file::matroska`).
 //!
 //! COM and Media Foundation calls need `unsafe`; every block states why it
 //! is sound.
