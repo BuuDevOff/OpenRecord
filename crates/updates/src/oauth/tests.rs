@@ -4,6 +4,7 @@
 use std::fmt::{self, Write as _};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -552,6 +553,74 @@ fn the_listener_times_out_and_can_be_cancelled() {
     thread::sleep(Duration::from_millis(100));
     canceller.cancel();
     assert_eq!(waiter.join().unwrap(), OAuthError::Cancelled);
+}
+
+/// A program that connects to the listener and sends a byte now and then,
+/// never a whole request, until [`Trickle::stop`].
+struct Trickle {
+    over: Arc<AtomicBool>,
+    client: thread::JoinHandle<bool>,
+}
+
+impl Trickle {
+    /// Most bytes sent: over ten seconds of them.
+    const MOST: usize = 1_000;
+
+    /// Send to the listener at `uri`; `after` is called once a few bytes
+    /// are gone.
+    fn start(uri: &str, after: impl FnOnce() + Send + 'static) -> Self {
+        let port: u16 = uri
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let over = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&over);
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let mut after = Some(after);
+            for sent in 0..Self::MOST {
+                if stop.load(Ordering::Acquire) {
+                    return true;
+                }
+                // Refused once the listener has closed the connection.
+                let _ = stream.write_all(b"A");
+                if sent == 5 {
+                    after.take().unwrap()();
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            false
+        });
+        Self { over, client }
+    }
+
+    /// Whether the listener was done before the last byte.
+    fn stop(self) -> bool {
+        self.over.store(true, Ordering::Release);
+        self.client.join().unwrap()
+    }
+}
+
+#[test]
+fn a_request_that_comes_a_byte_at_a_time_holds_neither_the_deadline_nor_a_cancel() {
+    let mut pending = LoopbackRedirectListener
+        .open(&RedirectConfig::default())
+        .unwrap();
+    let client = Trickle::start(pending.redirect_uri(), || {});
+    let outcome = pending.wait(&Secret::new("s"), Duration::from_millis(500), None);
+    assert!(client.stop(), "the wait lasted as long as the request");
+    assert_eq!(outcome.unwrap_err(), OAuthError::TimedOut);
+
+    let (canceller, token) = cancellation_pair();
+    let client = Trickle::start(pending.redirect_uri(), move || canceller.cancel());
+    let outcome = pending.wait(&Secret::new("s"), Duration::from_secs(60), Some(&token));
+    assert!(client.stop(), "the wait lasted as long as the request");
+    assert_eq!(outcome.unwrap_err(), OAuthError::Cancelled);
 }
 
 #[test]

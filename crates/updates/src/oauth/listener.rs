@@ -93,7 +93,11 @@ impl PendingRedirect for LoopbackPending {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     let budget = READ_TIMEOUT.min(deadline - now).max(POLL);
-                    if let Some(outcome) = self.answer(stream, expected_state, budget) {
+                    let limits = Limits {
+                        until: now + budget,
+                        cancel,
+                    };
+                    if let Some(outcome) = self.answer(stream, expected_state, limits) {
                         return outcome;
                     }
                 }
@@ -102,6 +106,14 @@ impl PendingRedirect for LoopbackPending {
             }
         }
     }
+}
+
+/// When to give up on one connection, however its bytes come.
+#[derive(Clone, Copy)]
+struct Limits<'a> {
+    /// The whole head has come by then.
+    until: Instant,
+    cancel: Option<&'a CancellationToken>,
 }
 
 /// What one request asked for.
@@ -118,9 +130,9 @@ impl LoopbackPending {
         &self,
         mut stream: TcpStream,
         expected_state: &Secret,
-        budget: Duration,
+        limits: Limits<'_>,
     ) -> Option<Result<Secret, OAuthError>> {
-        let request = self.read_request(&mut stream, budget);
+        let request = self.read_request(&mut stream, limits);
         let Request::Callback(query) = request else {
             return None;
         };
@@ -136,14 +148,14 @@ impl LoopbackPending {
 
     /// Read the request head and classify it, answering what is not the
     /// callback.
-    fn read_request(&self, stream: &mut TcpStream, budget: Duration) -> Request {
+    fn read_request(&self, stream: &mut TcpStream, limits: Limits<'_>) -> Request {
         if stream.set_nonblocking(false).is_err()
-            || stream.set_read_timeout(Some(budget)).is_err()
+            || stream.set_read_timeout(Some(POLL)).is_err()
             || stream.set_write_timeout(Some(READ_TIMEOUT)).is_err()
         {
             return Request::Ignored;
         }
-        let Some(head) = read_head(stream) else {
+        let Some(head) = read_head(stream, limits) else {
             respond(stream, "400 Bad Request", FAILURE_PAGE);
             return Request::Ignored;
         };
@@ -173,11 +185,18 @@ impl LoopbackPending {
 }
 
 /// Read up to the blank line ending the head; `None` when the head is
-/// too large, not UTF-8, or does not arrive in time.
-fn read_head(stream: &mut TcpStream) -> Option<Secret> {
+/// too large, not UTF-8, or does not arrive in time, and once the sign-in
+/// is cancelled. A read waits [`POLL`] at most, so both are seen whether
+/// the client is silent or sends a byte now and then.
+fn read_head(stream: &mut TcpStream, limits: Limits<'_>) -> Option<Secret> {
     let mut head = Vec::with_capacity(1024);
     let mut buffer = [0u8; 1024];
     let complete = loop {
+        if Instant::now() >= limits.until
+            || limits.cancel.is_some_and(CancellationToken::is_cancelled)
+        {
+            break false;
+        }
         match stream.read(&mut buffer) {
             Ok(0) => break false,
             Ok(n) => {
@@ -189,7 +208,11 @@ fn read_head(stream: &mut TcpStream) -> Option<Secret> {
                     break false;
                 }
             }
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
+                ) => {}
             Err(_) => break false,
         }
     };
