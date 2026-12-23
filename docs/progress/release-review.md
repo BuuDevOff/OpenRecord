@@ -59,17 +59,16 @@ GitHub's private vulnerability reporting is off, so the link of
 
 ## CI
 
-- **`ci` passed on 2026-12-23**, on `20867992` (run 51239945938): lints
-  and every test, on Windows, Linux and macOS. The counts are in
-  [`../progress.md`](../progress.md). It was started by hand on the branch
-  that follows `main`.
-- **No run started by a push to `main` has passed yet** since `dc825184`
-  (2026-12-21, run 50914024962). The last two that finished,
-  51236318475 and 51238976247, passed every test and stopped at a Clippy
-  lint.
-- `release.yml` starts from a green `ci` run of `main`, so nothing can be
-  released until one of those passes. Since `932a42ce` a push no longer
-  cancels the run in progress on `main`.
+- **`ci` passed on `main` on 2026-12-23**, on `d7bbd08a` (run
+  51240547159, started by a push): lints and every test, on Windows,
+  Linux and macOS. It is the first since `dc825184` (2026-12-21, run
+  50914024962). A run started by hand had passed just before, on
+  `20867992` (run 51239945938); its counts are in
+  [`../progress.md`](../progress.md).
+- `release.yml` starts from a green `ci` run of `main`. It followed this
+  one (run 51244215742) and published nothing, because the workspace
+  version is still `0.0.0`. Since `932a42ce` a push no longer cancels the
+  run in progress on `main`.
 - `cargo-deny`, with cargo-audit beside it, passes. `credential-store`
   passed once (run 51110085398) and `desktop-session` three times
   (51195606437, 51207638929, 51212238962), on hosted Windows machines.
