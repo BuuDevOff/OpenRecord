@@ -82,7 +82,14 @@ atomically, so a crash leaves the old or the new contents.
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
 | `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
 | `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
+| `removed-destinations.txt` | The numbers of the destinations removed while the audio routing was closed (a safe start, or a file that could not be read) | None | Removed at the next start that opens the routing | No |
 | `telemetry-consent.txt` | The answer of Settings > Privacy's telemetry switch, `on` or `off` | None | Changed by the switch | No |
+| `plugin-trust.json` | The signing keys the user trusts, and the address of a plugin registry | None, beyond the publishers' names written there | Written and removed by hand; Open Record only reads it | No |
+| `data/plugins.json` | The plugins installed: version, on or off, what each may do; the number and checksum of the last registry list accepted | Which plugins the user installed | A plugin leaves it when it is uninstalled | No |
+| `data/plugins/` | The files of each installed plugin, and of the version before it | None of the user's | The plugin is uninstalled, or a later version replaces them | No |
+| `data/plugin-data/` (one folder per plugin) | What each plugin keeps for itself | Whatever the plugin writes: Open Record does not know what it is | Deleted at uninstall only when the user ticks the box that says so; it stays otherwise | No |
+| `data/plugin-staging/` | Copies of plugins shown to the user and not installed yet | None of the user's | Emptied at the next start | No |
+| `data/plugin-registry/` | The last registry list accepted, and its signature | None | Replaced by the next one read | No |
 | `browser-sources.json` | Whether browser sources are on | None | Changed by the switch, or reset with the preferences | Yes, with the preferences |
 | `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
 
