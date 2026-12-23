@@ -119,18 +119,24 @@ fn the_menus_name_the_keys_as_they_are_now() {
     let named = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| (part_keys(FIT_KEYS, cx), part_keys_of(DUPLICATE(), cx)))
     };
-    let (fit, duplicate) = named(&mut opened.cx);
-    assert_eq!(fit.expect("a key").label, "Ctrl+F");
-    assert_eq!(duplicate, None, "Duplicate has no keys on this system");
-
-    change(&mut opened.cx, &[(FIT, "f7"), (DUPLICATE(), "ctrl-alt-d")]);
-    let (fit, duplicate) = named(&mut opened.cx);
     let keys = |label: &str, aria: &str| {
         Some(NamedKeys {
             label: label.to_owned(),
             aria: aria.to_owned(),
         })
     };
+    let (fit, duplicate) = named(&mut opened.cx);
+    assert_eq!(fit.expect("a key").label, "Ctrl+F");
+    // Windows gives Duplicate no keys.
+    let default = if cfg!(windows) {
+        None
+    } else {
+        keys("Ctrl+U", "Control+U")
+    };
+    assert_eq!(duplicate, default);
+
+    change(&mut opened.cx, &[(FIT, "f7"), (DUPLICATE(), "ctrl-alt-d")]);
+    let (fit, duplicate) = named(&mut opened.cx);
     assert_eq!(fit, keys("F7", "F7"));
     assert_eq!(duplicate, keys("Ctrl+Alt+D", "Control+Alt+D"));
 }

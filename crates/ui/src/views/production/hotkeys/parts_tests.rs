@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
-use super::custom::{parse, Refusal, ShortcutTable};
+use super::custom::{canonical, parse, Refusal, ShortcutTable};
 use super::parts::{all, listed, Part, DUPLICATE};
 use crate::locale::{shortcut_label, Key};
 use crate::views::production::scenes::keys as rail;
@@ -48,15 +48,7 @@ fn every_key_of_the_rail_and_the_preview_has_a_row_that_reads_it() {
             .chain(listed(part, &table).into_iter().flat_map(|row| row.keys))
             .collect();
         for binding in bindings {
-            let stroke = binding.keystrokes()[0].inner();
-            let held = [
-                (stroke.modifiers.control, "ctrl-"),
-                (stroke.modifiers.alt, "alt-"),
-                (stroke.modifiers.shift, "shift-"),
-                (stroke.modifiers.platform, "cmd-"),
-            ];
-            let held = held.iter().filter(|held| held.0).map(|held| held.1);
-            let keys: String = held.chain([stroke.key.as_str()]).collect();
+            let keys = canonical(binding.keystrokes()[0].inner());
             assert!(read.contains(&shortcut_label(&keys)), "{part:?} {keys}");
         }
     }
@@ -78,10 +70,9 @@ fn the_defaults_parse_and_no_two_shortcuts_share_one() {
         }
     }
     assert_eq!(all().len(), 22);
-    #[cfg(not(target_os = "macos"))]
-    assert!(table.all_keys(DUPLICATE()).is_empty(), "it has none here");
-    #[cfg(target_os = "macos")]
-    assert!(!table.all_keys(DUPLICATE()).is_empty());
+    // Windows alone gives Duplicate no keys.
+    assert_eq!(table.all_keys(DUPLICATE()), rail::DUPLICATE_KEYS);
+    assert_eq!(table.all_keys(DUPLICATE()).is_empty(), cfg!(windows));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -154,7 +145,9 @@ fn keys_that_move_or_delete_may_be_given_away_from_text_fields_only() {
 #[test]
 fn choosing_one_of_two_default_keys_frees_the_other() {
     let table = ShortcutTable::defaults();
-    assert_eq!(table.all_keys(REDO), ["ctrl-y", "ctrl-shift-z"]);
+    // Windows names Ctrl+Y first, Linux Ctrl+Shift+Z.
+    assert_eq!(rail::REDO_KEYS.len(), 2);
+    assert_eq!(table.all_keys(REDO), rail::REDO_KEYS);
     let one = ShortcutTable::new(&table.with(REDO, "ctrl-y").unwrap());
     assert_eq!(one.all_keys(REDO), ["ctrl-y"]);
     assert!(one.is_changed(REDO));
@@ -166,7 +159,7 @@ fn choosing_one_of_two_default_keys_frees_the_other() {
     assert_eq!(taken.without(REDO), Err(Refusal::Taken(Key::HotkeysRename)));
     // Free again, Reset gives both keys back.
     let back = ShortcutTable::new(&one.without(REDO).unwrap());
-    assert_eq!(back.all_keys(REDO), ["ctrl-y", "ctrl-shift-z"]);
+    assert_eq!(back.all_keys(REDO), rail::REDO_KEYS);
     assert!(!back.any_changed());
 }
 
