@@ -42,7 +42,7 @@ still change. There is no published release yet (the workspace version is
 - Linux and macOS are built, linted and tested in CI, but the app has never
   been run on them, and capture, audio devices and recording are not wired
   there.
-- This page was checked against the code of commit `edd7f0c3` (2026-12-22).
+- This page was checked against the code of commit `4fd3d107` (2026-12-23).
 - Evidence for every feature (commits, tests, what was not checked) is in
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
   a ticked box has evidence, an open box is still a requirement.
@@ -72,11 +72,14 @@ tried" means nobody has done it by hand in the app's window yet.
   Glass themes with opacity, blur, glow, opaque modes, an interface scale of
   80 to 150 % and a preview quality, all saved. The palette follows the
   system's high-contrast setting and the motion follows its animation
-  setting. Seen on screen on Windows for the glass shell; the later controls
-  are covered by headless tests.
+  setting. The interface is in English and French. Seen on screen on
+  Windows for the glass shell; the later controls are covered by headless
+  tests.
 - **Workspace.** Resizable rails and mixer, panels that hide or fold, up to
   8 saved layouts and a preview-only view (Ctrl+Shift+F), saved in
-  `workspace.json`. Every Production control is reachable from the keyboard
+  `workspace.json`. The scenes, channels, mixer, chat, Performance panel and
+  library can each open in a window of their own. A second start brings the
+  open window forward instead of starting twice. Every Production control is reachable from the keyboard
   and named for screen readers; the shortcuts of the Production tab can be
   changed in Settings > Hotkeys. Settings can be searched (Ctrl+F).
   Headless tests; no screen reader tried.
@@ -84,26 +87,33 @@ tried" means nobody has done it by hand in the app's window yet.
   rename, remove, import, export), nested scenes, groups, visibility, lock,
   reorder and undo/redo. Displays, windows, cameras and capture cards,
   images, slideshows, video files, playlists, colors and text are drawn in
-  the preview, as are network streams (`http` and `https`); audio files are
-  heard. Items are moved, resized, rotated and
-  snapped on the PC canvas, or by numbers, and the source inspector sets
-  their blend mode and filters. No camera has been tried.
-- **Studio mode.** A Preview and a Program side by side, with Swap and
-  Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
-  the PC canvas's Program.
+  the preview, as are videos read over `http` and `https` (their picture,
+  not their sound), web pages through the system's WebView2, a full-screen
+  game in front, and a plugin's pictures; audio files and the sound of video
+  files are heard. HDR displays and files are brought down to SDR. Items are
+  moved, resized, rotated, mirrored and snapped on the PC canvas, or by
+  numbers, and the source inspector sets their blend mode, scale filter and
+  filters. No camera, no real game, no HDR display and no WebView2 page has
+  been tried.
+- **Studio mode.** A Preview and a Program side by side, for the PC and the
+  Mobile canvas, with Swap and Transition (a cut, a fade, a wipe or a
+  stinger, with its duration). Record, Go Live and the virtual camera take
+  the Program.
 - **Projectors.** The Preview, the Program of a canvas or one scene
   fullscreen on a display you pick, closed with Escape. No real display
   has been tried.
 - **Recording.** Record writes MP4, classic MP4, MOV, MKV or WebM (a format
   that does not hold the picture's or the sound's codec is refused) with the
   recovery journal, pause and resume, file splitting by time or size, file
-  names from a pattern, chosen audio tracks in AAC, a disk space watch with
+  names from a pattern, chosen audio tracks in AAC, Opus, FLAC or PCM (each
+  where the format holds it), a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
   stop. It records the active scene, or studio mode's Program, on the
   canvases of Settings > Video, one file per canvas chosen: with an H.264
   encoder (NVENC, or the graphics driver's or Windows' own through Media
   Foundation) at each canvas's size, without one in software AV1, a
-  1920×1080 canvas made 640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
+  1920×1080 canvas made 640×360. Settings > Output sets the encoder's
+  rate, bitrate and keyframes.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
@@ -120,21 +130,26 @@ tried" means nobody has done it by hand in the app's window yet.
   meters), effect chains (EQ, compressor, limiter, gate, expander, delay,
   reverb, noise suppression) with presets, Aux sends, a routing matrix, a
   patchbay, monitoring on a chosen device, and each device's buffer size in
-  Settings > Audio. Tests with simulated devices; no microphone has been
+  Settings > Audio. Settings > Audio also adds microphones, other devices
+  and single applications, delays each one, and gives each channel its own
+  mix. Tests with simulated devices; no microphone has been
   opened and no recording with sound has been made from the app's window.
 - **Go Live.** Streams the program (the same picture as Record)
-  with the routed sound to every enabled destination over RTMP or RTMPS,
-  with each channel's status and a Retry per channel. With NVENC a
+  with the routed sound to every enabled destination over RTMP, RTMPS, SRT
+  or WHIP, with each channel's status and a Retry per channel. A
   destination streams the canvas its profile names. Settings >
   Destinations keeps the upload speed, checked before Go Live, and an
   optional relay of yours. Tested against local servers only; no real
   platform has been tried.
-- **Instant Delay.** A delay of 0 to 20 minutes, set before Go Live or
-  changed while the stream runs, with a leak guard, kept in a file
-  meanwhile. Tests only.
+- **Instant Delay.** A delay of 0 to 20 minutes, one for all channels or
+  one each, set before Go Live or changed while the stream runs, with a leak
+  guard, kept on disk, in memory or both meanwhile. A slate, your own clips
+  or chosen replays can fill the wait. Tests only.
 - **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
   enabled Twitch destinations, anonymously, with emote pictures and avatars
-  once you turn them on. Chat and alert widgets are drawn on the canvases, so
+  once you turn them on. With a connected account it also writes to Twitch,
+  reads and writes YouTube's, and writes to Kick's, which a desktop app
+  cannot read. Chat and alert widgets are drawn on the canvases, so
   recordings, streams and the virtual camera show them. Tested against a
   local server.
 - **Accounts.** Settings > Accounts connects a platform account to a
@@ -143,8 +158,9 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Destinations.** A catalog of 23 platforms plus a custom server, and a
   stream profile per destination: its canvas, codec, bitrate, frame rate
   and audio, with an encoder of its own when its canvas's does not make
-  them. A stream title and category are set on Twitch, YouTube and Kick at
-  Go Live once an account is connected (tested on loopback only). Stream
+  them. A stream title, and a category where the platform takes one, is set on
+  Twitch, YouTube, Kick and X at Go Live
+  once an account is connected (tested on loopback only). Stream
   keys are kept in the operating system's credential store.
 - **Virtual camera.** The Virtual camera control of the Production tab
   installs the Windows camera component (one permission prompt); Settings >
@@ -155,7 +171,8 @@ tried" means nobody has done it by hand in the app's window yet.
   application.
 - **Plugins.** Settings > Plugins installs a plugin from its files, signed
   by a publisher you trust, shows what it may do first, and updates, takes
-  back or uninstalls it; it runs as a process of its own. A plugin's
+  back or uninstalls it; it runs as a process of its own with fewer rights,
+  or as a WebAssembly component in a sandbox. A plugin's
   pictures or text can be shown in a scene.
 - **Notifications and shortcuts.** Background events reach Windows'
   notifications while the window is behind, and chosen shortcuts work in the
@@ -165,8 +182,9 @@ tried" means nobody has done it by hand in the app's window yet.
   imports and resets the settings. A crash writes a redacted log on this
   computer, and starts that keep failing open Open Record in safe mode.
 - **Readouts.** Process and system CPU, GPU, memory and video memory, and
-  the free disk space while recording. Settings > Advanced reports what this
-  computer offers (GPU adapters, capture APIs, NVENC driver).
+  the free disk space and the lost frames while recording. Settings >
+  Advanced reports what this computer offers (GPU adapters, capture APIs,
+  encoders).
 - **Updates.** Settings > Updates checks the GitHub releases; a development
   build or version `0.0.0` never checks, so no update has been offered yet.
 
@@ -182,10 +200,12 @@ Code with tests that the app does not use yet:
 ### Not there yet
 
 - Linux and macOS capture, audio devices, recording and streaming.
-- SRT and WHIP against a real platform: they were only tried against
-  servers on the same computer.
-- Arranging sources by hand on the Mobile 9:16 canvas, adding a microphone or another audio input from the app, sending
-  chat messages.
+- Any stream to a real platform: RTMP, RTMPS, SRT and WHIP were only tried
+  against servers on the same computer.
+- Arranging sources by hand on the Mobile 9:16 canvas: it shows how the
+  scene is laid out there, and records and streams it.
+- HDR recordings and streams, the sound of a network video, and
+  capturing a game that Windows.Graphics.Capture cannot see.
 - Installers published as releases.
 
 ## Screenshots
@@ -274,8 +294,9 @@ cargo run -p xtask --locked -- check-architecture
 cargo test --workspace --no-fail-fast
 ```
 
-and `cargo deny check` in its own workflow
-([cargo-deny](https://github.com/EmbarkStudios/cargo-deny)). The
+and `cargo deny check` and `cargo audit` in a workflow of their own
+([cargo-deny](https://github.com/EmbarkStudios/cargo-deny),
+[cargo-audit](https://github.com/rustsec/rustsec)). The
 [developer guide](docs/dev/building-and-testing.md) explains the tests that need
 hardware and are left out of CI.
 
@@ -329,27 +350,28 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 │   ├── application/               # Services and ports
 │   ├── media-core/                # Media clock, timestamps, formats, frames
 │   ├── gpu/                       # Shared Direct3D 11 device and texture pools
-│   ├── capture/                   # Display, window and file capture (Windows)
+│   ├── capture/                   # Display, window, camera and file capture (Windows)
 │   ├── compositor/                # CPU and Direct3D 11 compositors, text, filters
-│   ├── encoding/                  # Encoder port and rav1e (software AV1)
+│   ├── encoding/                  # Encoder port, Media Foundation H.264 and rav1e (software AV1)
 │   ├── nvenc/                     # NVENC H.264 and HEVC
 │   ├── muxing/                    # MP4, fragmented MP4, MOV, Matroska and WebM writers
 │   ├── audio/                     # Real-time audio engine, routing graph and effects
 │   ├── audio-devices/             # WASAPI devices
-│   ├── audio-codecs/              # Media Foundation AAC, FLAC and PCM
-│   ├── streaming/                 # RTMP/RTMPS client and fan-out
+│   ├── audio-codecs/              # Media Foundation AAC, Opus, FLAC and PCM
+│   ├── streaming/                 # RTMP/RTMPS, SRT and WHIP clients, fan-out and chat
 │   ├── recovery/                  # Recovery scanner, repair and validation
 │   ├── storage/                   # Settings files and credential store
-│   ├── updates/                   # Update check, installer download, OAuth transport
+│   ├── updates/                   # Update check, plugin registry, OAuth and platform APIs
 │   ├── platform/                  # OS integration and resource monitor
-│   ├── plugins/                   # Plugin packages, trust and process host
+│   ├── plugins/                   # Plugin packages, trust, process and sandbox hosts
 │   ├── virtual-camera/            # Virtual camera backends
 │   ├── virtual-camera-source/     # Windows camera media source DLL
 │   ├── ui/                        # GPUI views, components and themes
-│   └── telemetry/                 # Placeholder
+│   └── telemetry/                 # Metrics, crash logs and log redaction
 ├── tests/                         # Workspace integration tests
 ├── xtask/                         # Architecture check, progress treemap, camera component build
-├── tools/                         # Release staging and virtual camera scripts
+├── templates/plugins/             # One starting project per kind of plugin
+├── tools/                         # Release, benchmark, licensing and GitHub scripts
 ├── docs/                          # Guides, ADRs, progress log, benchmarks, design
 └── TASK.md                        # Roadmap and checklist
 ```
