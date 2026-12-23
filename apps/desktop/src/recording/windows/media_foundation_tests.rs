@@ -11,8 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::decoding::{DecodedVideo, VideoDecoding};
 use openrecord_application::ports::encoding::{
-    BackendDescriptor, EncoderError, EncodingPort, RateControlMode, RateControlModeKind, VideoCodec,
+    BackendDescriptor, EncodedPacket, EncoderError, EncodingPort, PacketFraming, RateControlMode,
+    RateControlModeKind, VideoCodec,
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
@@ -28,10 +30,11 @@ use openrecord_application::services::streaming::{StreamingConfig, StreamingServ
 use openrecord_capture::ImageFileLoader;
 use openrecord_domain::canvas::{CanvasSet, Size};
 use openrecord_domain::source::SourceKind;
-use openrecord_encoding::media_foundation::controls;
+use openrecord_encoding::media_foundation::{controls, MediaFoundationDecoding};
 use openrecord_encoding::{MediaFoundationBackend, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
-use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock};
+use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, SystemMediaClock, VideoFrame};
+use openrecord_tests::{fmp4, mkv};
 
 use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
@@ -40,6 +43,7 @@ use super::super::stamp::stamped_muxer;
 use super::media_foundation::{candidates, first_working, microsofts};
 use super::prepared::{device_or_warp, SceneDevice};
 use super::{DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, SceneSource, WindowsProgram};
+use crate::sound::AppAudio;
 
 pub(super) const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
 pub(super) const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
@@ -119,10 +123,10 @@ fn an_encoder_that_fails_its_trial_is_left_for_the_next() {
 }
 
 /// A scratch folder, removed when the test ends.
-pub(super) struct Scratch(pub(super) PathBuf);
+pub(in crate::recording) struct Scratch(pub(in crate::recording) PathBuf);
 
 impl Scratch {
-    pub(super) fn new(name: &str) -> Self {
+    pub(in crate::recording) fn new(name: &str) -> Self {
         let path =
             std::env::temp_dir().join(format!("openrecord-mf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
@@ -138,7 +142,7 @@ impl Drop for Scratch {
 }
 
 /// The launcher Record would use beside the program: never asked here.
-pub(super) struct Never;
+pub(in crate::recording) struct Never;
 
 impl RecordingLauncher for Never {
     fn setup(&self) -> Result<String, String> {
@@ -150,11 +154,24 @@ impl RecordingLauncher for Never {
     }
 }
 
+/// The one colour of the scene of [`program`], and its luma in BT.709.
+const SCENE_RGBA: u32 = 0x20_80_c0_ff;
+pub(in crate::recording) const SCENE_LUMA: u8 = 112;
+
 /// The app's program as chosen on a computer without NVENC and without a
 /// GPU encoder: the active scene, one colour, on a 640×360 canvas at
 /// 30 fps, composed on WARP. `None` (with `SKIPPED` printed) where
-/// Windows has no software H.264 encoder.
+/// Windows has no software H.264 encoder, unless `OPENRECORD_REQUIRE_MF=1`.
 pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
+    program_with(test, None, &(Arc::new(SystemMediaClock::new()) as _))
+}
+
+/// [`program`] stamped on `clock`, with the sound of `sound`.
+pub(in crate::recording) fn program_with(
+    test: &str,
+    sound: Option<Arc<AppAudio>>,
+    clock: &Arc<dyn MediaClock>,
+) -> Option<Arc<WindowsProgram>> {
     let backend = MediaFoundationBackend::new();
     let descriptor = futures::executor::block_on(backend.describe_backends())
         .expect("described")
@@ -164,6 +181,10 @@ pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
                 && found.supports_video_codec(VideoCodec::H264)
         });
     let Some(descriptor) = descriptor else {
+        assert!(
+            !required("OPENRECORD_REQUIRE_MF"),
+            "OPENRECORD_REQUIRE_MF=1 but Microsoft's software H.264 encoder is missing"
+        );
         println!("SKIPPED {test}: no Microsoft software H.264 encoder");
         return None;
     };
@@ -171,7 +192,7 @@ pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
     let scene = scenes.add_scene(Some("On air")).unwrap();
     scenes.set_active(scene).unwrap();
     let colour = SourceKind::Color {
-        rgba: 0x20_80_c0_ff,
+        rgba: SCENE_RGBA,
         size: Size::new(640, 360),
     };
     scenes.add_source(scene, colour, None).unwrap();
@@ -185,8 +206,7 @@ pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
     };
     set.set_settings(pc, settings).unwrap();
     store.save_canvas_set(Some(&set)).unwrap();
-    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let program = WindowsProgram::new(EncoderChoice::Auto, None, clock)
+    let program = WindowsProgram::new(EncoderChoice::Auto, sound, Arc::clone(clock))
         .with_scene(SceneSource {
             scenes,
             images: Arc::new(ImageFileLoader::new()),
@@ -206,7 +226,7 @@ pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
 }
 
 /// Wait until `done`, for a program slowed by the machine's load.
-pub(super) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(in crate::recording) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -214,18 +234,115 @@ pub(super) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Whether the environment says that `switch` is needed here.
+fn required(switch: &str) -> bool {
+    std::env::var(switch).is_ok_and(|value| value == "1")
+}
+
 fn tools_present() -> bool {
-    ["ffprobe", "ffmpeg"].into_iter().all(|tool| {
+    let present = ["ffprobe", "ffmpeg"].into_iter().all(|tool| {
         Command::new(tool)
             .arg("-version")
             .output()
             .is_ok_and(|output| output.status.success())
-    })
+    });
+    assert!(
+        present
+            || !(required("OPENRECORD_REQUIRE_FFMPEG") || required("OPENRECORD_REQUIRE_FFPROBE")),
+        "ffmpeg and ffprobe are required"
+    );
+    present
+}
+
+/// The H.264 pictures of the file at `path`, as the repository's own
+/// readers find them, with the `avcC` of its track.
+fn stored_pictures(path: &Path) -> (Vec<u8>, Vec<EncodedPacket>) {
+    let data = std::fs::read(path).expect("the file");
+    let is_mp4 = path.extension().is_some_and(|extension| extension == "mp4");
+    let (config, pictures): (_, Vec<(bool, Vec<u8>)>) = if is_mp4 {
+        let movie = fmp4::read(&data).expect("a readable fragmented MP4");
+        let track = &movie.tracks[0];
+        assert_eq!((&track.handler, &track.entry), (b"vide", b"avc1"));
+        let samples = track.samples.iter();
+        let pictures = samples.map(|sample| (sample.sync, sample.data.clone()));
+        (track.codec_config.clone(), pictures.collect())
+    } else {
+        let file = mkv::read(&data).expect("a readable Matroska file");
+        assert!(!file.truncated);
+        let track = &file.tracks[0];
+        assert_eq!(track.codec_id, "V_MPEG4/ISO/AVC");
+        assert_eq!(track.pixels, Some((640, 360)));
+        let blocks = file.blocks(track.number).into_iter();
+        let pictures = blocks.map(|block| (block.keyframe, block.data.clone()));
+        (track.codec_private.clone(), pictures.collect())
+    };
+    let packets = pictures.into_iter().zip(0..);
+    let packets = packets.map(|((is_keyframe, data), index)| {
+        let at = FrameRate::FPS_30.pts(index);
+        EncodedPacket {
+            video_codec: Some(VideoCodec::H264),
+            framing: PacketFraming::LengthPrefixed4,
+            data: data.into(),
+            pts: at,
+            dts: at,
+            is_keyframe,
+        }
+    });
+    (config, packets.collect())
+}
+
+/// The file at `path` holds `frames` pictures of the scene of
+/// [`program`], each decoded by Media Foundation; and by ffmpeg, which
+/// must find no error in them, where it is installed or the environment
+/// says that it is needed.
+pub(super) fn check_file(path: &Path, frames: u64) {
+    let (config, packets) = stored_pictures(path);
+    assert_eq!(packets.len() as u64, frames, "pictures in the file");
+    assert!(packets[0].is_keyframe, "the first picture stands alone");
+    let mut decoder = MediaFoundationDecoding
+        .open(&DecodedVideo {
+            codec: VideoCodec::H264,
+            width: 640,
+            height: 360,
+            frame_rate: FrameRate::FPS_30,
+            color_space: ColorSpace::BT709_SDR,
+            codec_config: Some(config.into()),
+        })
+        .expect("a decoder comes with the encoder");
+    let mut pictures = Vec::new();
+    for packet in &packets {
+        decoder.feed(packet).expect("a picture of the file decodes");
+        decoder.drain(&mut pictures).expect("decoded");
+    }
+    decoder.flush(&mut pictures).expect("decoded to its end");
+    assert_eq!(pictures.len() as u64, frames, "pictures decoded");
+    let shown = corners(pictures.last().expect("a picture"));
+    assert!(
+        shown.iter().all(|luma| luma.abs_diff(SCENE_LUMA) <= 6),
+        "the scene is not what the file shows: {shown:?}"
+    );
+    check_with_ffmpeg(path, frames);
+}
+
+/// The luma near each corner of `picture`.
+pub(in crate::recording) fn corners(picture: &VideoFrame) -> [u8; 4] {
+    let VideoFrame::Cpu {
+        width,
+        height,
+        stride,
+        data,
+        ..
+    } = picture
+    else {
+        panic!("a decoded picture is on the CPU");
+    };
+    let (right, bottom) = (width - 8, height - 8);
+    [(8, 8), (right, 8), (8, bottom), (right, bottom)].map(|(x, y)| data[(y * stride + x) as usize])
 }
 
 /// ffprobe names the picture and counts its packets, and ffmpeg decodes
 /// every frame without an error.
-pub(super) fn check_file(path: &Path, frames: u64) {
+fn check_with_ffmpeg(path: &Path, frames: u64) {
     if !tools_present() {
         println!("SKIPPED the external decode: ffprobe or ffmpeg is not on PATH");
         return;

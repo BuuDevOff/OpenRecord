@@ -44,14 +44,14 @@ pub struct Track {
     pub chunk_offset_box: Option<[u8; 4]>,
     /// Chunk offsets of a classic file.
     pub chunk_offsets: Vec<u64>,
-    /// Sample entry type: `av01`, `mp4a`.
+    /// Sample entry type: `av01`, `avc1`, `mp4a`.
     pub entry: [u8; 4],
     /// Audio channel count of the sample entry.
     pub channels: u16,
     /// Audio sample rate of the sample entry.
     pub sample_rate: u32,
-    /// `av1C` record, the AAC `AudioSpecificConfig` of the `esds`, or the
-    /// `dOps` of Opus.
+    /// `av1C` or `avcC` record, the AAC `AudioSpecificConfig` of the
+    /// `esds`, or the `dOps` of Opus.
     pub codec_config: Vec<u8>,
     /// Every sample of every fragment, in order.
     pub samples: Vec<Sample>,
@@ -299,6 +299,9 @@ fn read_trak(file: &[u8], body: &[u8]) -> Result<Track> {
         }
         b"av01" => {
             found.codec_config = need(&entry_body[78..], *b"av1C")?.to_vec();
+        }
+        b"avc1" => {
+            found.codec_config = need(&entry_body[78..], *b"avcC")?.to_vec();
         }
         _ => {}
     }

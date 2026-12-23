@@ -79,7 +79,7 @@ mod filterer_tests;
 mod gpu_sources_tests;
 mod media_foundation;
 #[cfg(test)]
-mod media_foundation_tests;
+pub(super) mod media_foundation_tests;
 mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;
