@@ -497,22 +497,6 @@ impl ProductionView {
     }
 }
 
-/// Stop channel `id` alone in the running stream, or start it again when
-/// `on` (ADR-0234): the other channels, and a recording, go on untouched;
-/// a channel the stream was not started for joins at the next Go Live.
-/// Blocks while the channel drains or its key is read, so run it on the
-/// background executor. What it came to shows in the channel's status.
-pub(super) fn switch_alone(live: &dyn GoLive, id: DestinationId, on: bool) {
-    let result = if on {
-        live.start_destination(id)
-    } else {
-        live.stop_destination(id)
-    };
-    if let Err(error) = result {
-        tracing::info!(%error, destination = id.get(), on, "go live: a channel's switch");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};

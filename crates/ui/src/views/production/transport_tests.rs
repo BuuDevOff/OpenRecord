@@ -23,6 +23,7 @@ use openrecord_application::ports::virtual_camera::{
     VirtualCameraStatus,
 };
 use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_application::services::live::NOT_IN_STREAM;
 use openrecord_application::ApplicationError;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
@@ -599,6 +600,8 @@ struct FakeLive {
     retried: Mutex<Vec<DestinationId>>,
     /// Each channel stopped (`false`) or started (`true`) alone.
     switched: Mutex<Vec<(DestinationId, bool)>>,
+    /// The channels the stream was not started for.
+    outside: Mutex<Vec<DestinationId>>,
     stream: Arc<FakeStream>,
 }
 
@@ -614,12 +617,21 @@ impl FakeLive {
             stops: AtomicUsize::new(0),
             retried: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
+            outside: Mutex::new(Vec::new()),
             stream: Arc::new(FakeStream::default()),
         })
     }
 
     fn switched(&self) -> Vec<(DestinationId, bool)> {
         self.switched.lock().expect("the switch lock").clone()
+    }
+
+    /// As Go Live answers for a channel its stream does not hold.
+    fn inside(&self, id: DestinationId) -> Result<(), LiveError> {
+        if self.outside.lock().expect("the outsiders").contains(&id) {
+            return Err(LiveError::Failed(NOT_IN_STREAM.to_owned()));
+        }
+        Ok(())
     }
 
     fn retried(&self) -> Vec<DestinationId> {
@@ -662,6 +674,7 @@ impl GoLive for FakeLive {
             .lock()
             .expect("the switch lock")
             .push((destination, false));
+        self.inside(destination)?;
         self.stream.set(destination, LinkStatus::Stopped, None);
         Ok(())
     }
@@ -671,6 +684,7 @@ impl GoLive for FakeLive {
             .lock()
             .expect("the switch lock")
             .push((destination, true));
+        self.inside(destination)?;
         self.stream.set(destination, LinkStatus::Connecting, None);
         Ok(())
     }
@@ -1073,6 +1087,48 @@ fn a_channel_switched_while_live_stops_and_starts_alone() {
     assert_eq!(live.retried(), []);
     assert!(live.switched().iter().all(|(id, _)| *id != kept));
     assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn a_channel_the_stream_cannot_take_says_why_when_it_is_switched_on() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 1 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, false], (1440.0, 900.0));
+    live.stream.set(ids[0], live_at(6_000), Some(30));
+    live.outside.lock().unwrap().push(ids[1]);
+    sample(&mut cx);
+    let flip = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.toggle_channel(ids[1], cx));
+        cx.run_until_parked();
+        sample(cx);
+    };
+    let errors = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let errors = view.channels.errors().map(|error| error.to_string());
+            errors.collect::<Vec<_>>()
+        })
+    };
+
+    flip(&mut cx);
+    assert_eq!(live.switched(), [(ids[1], true)]);
+    assert_eq!(
+        errors(&mut cx),
+        ["The channel's switch is saved. That channel is not part of this stream; it joins at the next Go Live."]
+    );
+    view.update(&mut cx, |view, _| {
+        view.channels.set_language(Language::French)
+    });
+    let said = errors(&mut cx);
+    assert!(
+        said.len() == 1 && said[0].starts_with("L’état de la chaîne est enregistré"),
+        "{said:?}"
+    );
+    assert!(!said[0].contains("That channel"), "{said:?}");
+
+    // Off again, it is where the user wants it: nothing to say.
+    flip(&mut cx);
+    assert_eq!(errors(&mut cx), Vec::<String>::new());
 }
 
 #[test]

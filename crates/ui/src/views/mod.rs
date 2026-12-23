@@ -7,6 +7,7 @@ mod accessibility_tests;
 #[cfg(test)]
 mod french_tests;
 mod marketplace;
+mod on_air_switch;
 mod production;
 mod projector;
 mod recovery;

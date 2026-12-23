@@ -404,6 +404,14 @@ impl ChannelList {
         self.reshow();
     }
 
+    /// The switch was saved and the running stream did not follow it, for
+    /// the reason `refused` says; it is shown until the next switch.
+    pub fn not_followed(&mut self, refused: Option<Sentence>) {
+        if refused.is_some() {
+            self.save_error = refused;
+        }
+    }
+
     /// Show the stream's `statuses`; `retry_offered` while the stream
     /// runs. Returns whether anything shown changed.
     pub fn apply_live(&mut self, statuses: Vec<DestinationStatus>, retry_offered: bool) -> bool {

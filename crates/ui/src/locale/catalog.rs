@@ -1996,6 +1996,11 @@ keys! {
     PanelRetrying = "production.panels.retrying",
     PanelChannelsUnread = "production.panels.channels_unread",
     PanelSwitchNotSaved = "production.panels.switch_not_saved",
+    /// The switch of a channel is saved, and the running stream did not
+    /// take it: `{error}` is a sentence.
+    PanelSwitchNotFollowed = "production.panels.switch_not_followed",
+    /// A destination added in Settings while a stream runs.
+    DestJoinsNextStream = "settings.destinations.joins_next_stream",
     PanelChannelsOn = "production.panels.channels_on",
     PanelChannels = "production.panels.channels",
     PanelManageName = "production.panels.manage_name",

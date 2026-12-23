@@ -101,6 +101,7 @@ use self::surfaces::{Drawer, Surfaces};
 use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
+use super::on_air_switch::switch_alone;
 use super::shell::Shell;
 use crate::exposure::Exposed;
 use crate::locale::{Key, Locale, Reason, Sentence};
@@ -777,14 +778,16 @@ impl ProductionView {
                         Ok(()) | Err(DestinationError::NotFound(_)) => Ok(()),
                         Err(error) => Err(Reason::of(&error)),
                     };
-                    if let (Ok(()), Some(live)) = (&saved, on_air) {
-                        live::switch_alone(live.as_ref(), id, updated.enabled);
-                    }
-                    saved
+                    let live = on_air.filter(|_| saved.is_ok());
+                    let refused =
+                        live.and_then(|live| switch_alone(live.as_ref(), id, updated.enabled));
+                    (saved, refused)
                 })
                 .await;
             this.update(cx, |view, cx| {
-                view.channels.finish_toggle(id, result);
+                let (saved, refused) = result;
+                view.channels.finish_toggle(id, saved);
+                view.channels.not_followed(refused);
                 view.request_redraw(cx);
                 view.reload_channels(cx);
             })

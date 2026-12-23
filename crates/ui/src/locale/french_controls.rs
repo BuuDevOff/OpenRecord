@@ -168,6 +168,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelSwitchNotSaved,
         "L’état de la chaîne n’a pas été enregistré\u{a0}: {error}. Il est revenu comme avant.",
     ),
+    (
+        Key::DestJoinsNextStream,
+        "La destination est enregistrée. Elle rejoindra la prochaine mise en direct\u{a0}: le stream en cours a commencé sans elle.",
+    ),
+    (
+        Key::PanelSwitchNotFollowed,
+        "L’état de la chaîne est enregistré. {error}",
+    ),
     (Key::PanelChannelsOn, "{on} sur {count} allumées"),
     (Key::PanelChannels, "Chaînes"),
     (

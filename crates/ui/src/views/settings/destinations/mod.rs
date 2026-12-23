@@ -25,6 +25,8 @@ mod form_view;
 #[cfg(test)]
 mod keyboard_tests;
 mod list;
+#[cfg(test)]
+mod on_air_tests;
 mod picker;
 mod srt_latency;
 mod stream_metadata;
@@ -37,6 +39,7 @@ mod words;
 use std::fmt;
 
 use gpui::{prelude::*, App, Context, Entity, Focusable, Subscription};
+use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::services::destinations::{
     DestinationError, SrtPassphraseChange, StreamKeyChange, MAX_SRT_PASSPHRASE_BYTES,
 };
@@ -53,6 +56,7 @@ use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::locale::{say, Key, Locale, Reason, Sentence};
 use crate::services::{Persistence, UiServices};
+use crate::views::on_air_switch::switch_alone;
 
 /// Where destinations are kept, said on the page and on the Privacy page:
 /// what the composition root wired ([`UiServices::persistence`]).
@@ -810,6 +814,7 @@ impl SettingsView {
         cx.notify();
         let service = services.destination_service;
         let preferences = services.preferences;
+        let live = services.live;
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -852,7 +857,11 @@ impl SettingsView {
                     if metadata != saved_metadata {
                         service.set_metadata(id, &metadata)?;
                     }
-                    Ok(())
+                    // The stream that runs was not started for a channel
+                    // added now (ADR-0234).
+                    let waits = matches!(mode, FormMode::Add)
+                        && matches!(live.status(), LiveStatus::Live { .. });
+                    Ok(waits.then_some(Key::DestJoinsNextStream))
                 })
                 .await;
             view.update(cx, |view, cx| {
@@ -874,7 +883,7 @@ impl SettingsView {
     fn finish_save(
         &mut self,
         number: u64,
-        result: Result<(), Sentence>,
+        result: Result<Option<Key>, Sentence>,
         taken: (bool, bool),
         cx: &mut Context<'_, Self>,
     ) {
@@ -887,9 +896,16 @@ impl SettingsView {
             _ => false,
         };
         match (result, open) {
-            (Ok(()), true) => self.close_destination_flow(cx),
+            (Ok(note), open) => {
+                if open {
+                    self.close_destination_flow(cx);
+                }
+                if let Some(note) = note {
+                    self.destinations.notice = Some(note.into());
+                }
+                cx.notify();
+            }
             (Err(message), true) => self.form_failed(message, taken, cx),
-            (Ok(()), false) => cx.notify(),
             (Err(message), false) => {
                 self.destinations.notice = Some(message);
                 cx.notify();
@@ -943,9 +959,13 @@ impl SettingsView {
         destination.enabled = !destination.enabled;
         let enabled = destination.enabled;
         let service = services.destination_service;
+        let live = services.live;
         self.write_from_list(
             id,
-            move || service.set_enabled(id, enabled),
+            move || {
+                service.set_enabled(id, enabled)?;
+                Ok(switch_alone(live.as_ref(), id, enabled))
+            },
             Key::DestNotChanged,
             cx,
         );
@@ -953,11 +973,13 @@ impl SettingsView {
 
     /// Write a change to the destination `id` made from the list, on the
     /// background executor. A failure is said above the list, after
-    /// `failed`; a destination removed meanwhile is not a failure.
+    /// `failed`; a destination removed meanwhile is not a failure. What
+    /// the running stream did not follow, returned by `write`, is said
+    /// there too.
     fn write_from_list(
         &mut self,
         id: DestinationId,
-        write: impl FnOnce() -> Result<(), DestinationError> + Send + 'static,
+        write: impl FnOnce() -> Result<Option<Sentence>, DestinationError> + Send + 'static,
         failed: Key,
         cx: &mut Context<'_, Self>,
     ) {
@@ -971,7 +993,8 @@ impl SettingsView {
                 page.pending.retain(|pending| *pending != id);
                 page.wrote();
                 page.notice = match result {
-                    Ok(()) | Err(DestinationError::NotFound(_)) => None,
+                    Ok(not_followed) => not_followed,
+                    Err(DestinationError::NotFound(_)) => None,
                     Err(error) => {
                         Some(Sentence::new(failed).with_reason("error", words::refusal(&error)))
                     }
@@ -1022,6 +1045,7 @@ impl SettingsView {
         self.accounts.links.remove(&id);
         let service = services.destination_service;
         let accounts = services.accounts;
+        let live = services.live;
         self.write_from_list(
             id,
             move || {
@@ -1037,7 +1061,13 @@ impl SettingsView {
                     }
                     accounts.forget(id);
                 }
-                service.remove(id)
+                let removed = service.remove(id);
+                // Off the air too: without its row nothing could stop it
+                // alone any more.
+                if matches!(removed, Ok(()) | Err(DestinationError::NotFound(_))) {
+                    return Ok(switch_alone(live.as_ref(), id, false));
+                }
+                removed.map(|()| None)
             },
             Key::DestNotRemoved,
             cx,

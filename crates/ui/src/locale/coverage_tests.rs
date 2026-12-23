@@ -273,7 +273,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a log message, never shown",
     ),
     (
-        "views/production/live.rs",
+        "views/on_air_switch.rs",
         "go live: a channel's switch",
         "a log message, never shown",
     ),

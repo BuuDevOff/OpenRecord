@@ -132,6 +132,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelSwitchNotSaved,
         "The channel's switch was not saved: {error}. It is back as it was.",
     ),
+    (
+        Key::DestJoinsNextStream,
+        "The destination is saved. It joins at the next Go Live: the stream running now started without it.",
+    ),
+    (
+        Key::PanelSwitchNotFollowed,
+        "The channel's switch is saved. {error}",
+    ),
     (Key::PanelChannelsOn, "{on} of {count} on"),
     (Key::PanelChannels, "Channels"),
     (Key::PanelManageName, "Manage channels in Settings"),
