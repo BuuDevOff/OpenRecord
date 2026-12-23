@@ -121,6 +121,7 @@ impl Drop for FrameWorker {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::Instant;
 
     use crossbeam_channel::Receiver;
     use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp};
@@ -225,10 +226,13 @@ mod tests {
         let (sink, log, _entered, _release) = recorder();
         let worker =
             FrameWorker::spawn_with_tick("test worker", sink, Duration::from_millis(5)).unwrap();
-        thread::sleep(Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while log.lock().unwrap().idle < 2 {
+            assert!(Instant::now() < deadline, "no two idle ticks");
+            thread::sleep(Duration::from_millis(1));
+        }
         drop(worker);
         let log = log.lock().unwrap();
-        assert!(log.idle >= 2, "{} idle ticks", log.idle);
         assert!(log.finished);
     }
 }
