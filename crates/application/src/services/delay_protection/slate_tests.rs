@@ -177,6 +177,8 @@ enum VideoScript {
     Good,
     /// Busy on every other feed until drained.
     Busy,
+    /// Busy with nothing to give the first times it is fed.
+    SlowStart,
     DropsAFrame,
     NoKeyframe,
     GpuInput,
@@ -190,6 +192,7 @@ struct ScriptedVideo {
     pending: Vec<EncodedPacket>,
     fed: Vec<VideoFrame>,
     busy: bool,
+    refused: u32,
 }
 
 impl ScriptedVideo {
@@ -200,6 +203,7 @@ impl ScriptedVideo {
             pending: Vec::new(),
             fed: Vec::new(),
             busy: false,
+            refused: 0,
         }
     }
 }
@@ -211,6 +215,10 @@ impl VideoEncoder for ScriptedVideo {
             if self.busy {
                 return Err(EncoderError::EncoderBusy);
             }
+        }
+        if self.script == VideoScript::SlowStart && self.refused < 5 {
+            self.refused += 1;
+            return Err(EncoderError::EncoderBusy);
         }
         let index = self.fed.len();
         self.fed.push(frame.clone());
@@ -328,6 +336,16 @@ impl AudioEncoder for ScriptedAudio {
 }
 
 // ----------------------------------------------------------------- video
+
+/// A graphics card's encoder may ask for its first frame a moment after it
+/// opened.
+#[test]
+fn an_encoder_slow_to_take_its_first_frame_is_waited_for() {
+    let config = video_config(PixelFormat::Nv12, 64, 36, 10);
+    let mut encoder = ScriptedVideo::new(config, VideoScript::SlowStart);
+    let clip = prepare_slate_video(&mut encoder).expect("the clip");
+    assert_eq!((clip.packets().len(), encoder.refused), (10, 5));
+}
 
 #[test]
 fn the_clip_is_one_gop_of_the_slate_picture_starting_with_a_keyframe() {

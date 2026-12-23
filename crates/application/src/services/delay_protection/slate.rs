@@ -22,6 +22,7 @@
 //! ([`EmergencySlate::prepare_through`]), as it brings the canvas.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use openrecord_media_core::{
@@ -46,6 +47,10 @@ pub const BACKGROUND_LUMA: u8 = 40;
 
 /// Luma of the pause sign.
 pub const SIGN_LUMA: u8 = 200;
+
+/// How long an encoder may stay busy with nothing to give before it takes
+/// a frame: a graphics card's may take a moment to ask for its first one.
+const BUSY_WAIT: Duration = Duration::from_secs(3);
 
 /// Neutral chroma.
 const NEUTRAL_CHROMA: u8 = 128;
@@ -278,20 +283,26 @@ impl SlateVideo {
     }
 }
 
-/// Feed `frame` to `encoder`, draining while it is busy.
+/// Feed `frame` to `encoder`, draining while it is busy, for as long as it
+/// gives packets and [`BUSY_WAIT`] after the last ones.
 pub(crate) fn feed_video(
     encoder: &mut dyn VideoEncoder,
     frame: &VideoFrame,
     out: &mut Vec<EncodedPacket>,
 ) -> Result<(), EncoderError> {
+    let mut deadline = Instant::now() + BUSY_WAIT;
     loop {
         match encoder.feed(frame) {
             Ok(()) => return encoder.drain(out),
             Err(EncoderError::EncoderBusy) => {
                 let before = out.len();
                 encoder.drain(out)?;
-                if out.len() == before {
+                if out.len() > before {
+                    deadline = Instant::now() + BUSY_WAIT;
+                } else if Instant::now() >= deadline {
                     return Err(EncoderError::EncoderBusy);
+                } else {
+                    std::thread::sleep(Duration::from_millis(1));
                 }
             }
             Err(error) => return Err(error),
