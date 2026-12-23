@@ -140,6 +140,87 @@ fn a_screenshot_is_refused_when_it_would_eat_into_the_headroom() {
     assert!(scratch.names().is_empty(), "{:?}", scratch.names());
 }
 
+/// A preview whose newest frame, 4 × 2 of one grey, can be changed.
+struct GreyFrame(std::sync::Mutex<Option<u8>>);
+
+impl GreyFrame {
+    fn new(grey: u8) -> Arc<Self> {
+        Arc::new(Self(std::sync::Mutex::new(Some(grey))))
+    }
+}
+
+impl ProgramPreview for GreyFrame {
+    fn status(&self) -> PreviewStatus {
+        PreviewStatus::Stopped
+    }
+    fn start(&self, _: u32, _: u32) {}
+    fn stop(&self) {}
+    fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        self.0.lock().unwrap().map(|grey| {
+            Arc::new(PreviewFrame {
+                width: 4,
+                height: 2,
+                bgra: [grey, grey, grey, 0xff].repeat(4 * 2).into(),
+                sequence: 1,
+            })
+        })
+    }
+}
+
+#[test]
+fn a_screenshot_in_studio_mode_is_the_program_on_air_and_never_the_preview() {
+    use openrecord_application::services::screenshot::{Screenshot, ScreenshotError};
+    use openrecord_application::services::studio::stingers::StudioStingers;
+    use openrecord_application::services::studio::StudioService;
+    use openrecord_capture::ImageSequenceLoader;
+
+    /// The grey of the first pixel of a saved PNG: its rows are stored as
+    /// they are, after the 8-byte signature, the 25-byte header chunk, the
+    /// data chunk's 8 bytes, 2 of zlib, 5 of the block and the row's filter.
+    fn grey(shot: &Screenshot) -> u8 {
+        std::fs::read(&shot.path).unwrap()[8 + 25 + 8 + 2 + 5 + 1]
+    }
+
+    let scratch = Scratch::new("screenshot-studio");
+    let (stage, program_view) = (GreyFrame::new(0x20), GreyFrame::new(0xc0));
+    let ui = UiServices::in_memory();
+    let studio = Arc::new(StudioService::new(Arc::clone(&ui.scenes.service)));
+    let stingers = Arc::new(StudioStingers::new(
+        Arc::clone(&studio),
+        Arc::new(crate::FolderStingerLoader::new(Arc::new(
+            ImageSequenceLoader::new(),
+        ))),
+    ));
+    let ui = UiServices {
+        preview: Arc::clone(&stage) as _,
+        ..ui
+    }
+    .with_studio(
+        Arc::clone(&studio),
+        Arc::clone(&program_view) as _,
+        stingers,
+    );
+    let (media, _saver) = services(
+        &ui,
+        &folder(&preferences(), &scratch.0),
+        &Arc::default(),
+        &test_program(),
+        &Arc::default(),
+    );
+    let shots = media.screenshot.expect("a screenshot");
+
+    // Outside studio mode the stage draws what is on air.
+    assert_eq!(grey(&shots.take().expect("saved")), 0x20);
+    assert!(studio.enter());
+    assert_eq!(grey(&shots.take().expect("saved")), 0xc0);
+    // The Program is not drawn: the scene being prepared is not saved in
+    // its place.
+    *program_view.0.lock().unwrap() = None;
+    assert_eq!(shots.take(), Err(ScreenshotError::NoFrame));
+    assert!(studio.leave());
+    assert_eq!(grey(&shots.take().expect("saved")), 0x20);
+}
+
 #[test]
 fn the_library_lists_the_recordings_folder_without_writing() {
     let scratch = Scratch::new("library");

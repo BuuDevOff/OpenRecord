@@ -48,7 +48,10 @@ pub struct Screenshot {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ScreenshotError {
     /// The program preview has drawn nothing yet, or is stopped.
-    #[error("There is no program picture to save yet.")]
+    #[error(
+        "There is no program picture to save yet: it is taken from the preview of the PC \
+         canvas, so turn that on and keep it in view."
+    )]
     NoFrame,
     /// The frame's size and bytes do not agree.
     #[error("The program picture cannot be saved.")]

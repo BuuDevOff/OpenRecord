@@ -156,7 +156,10 @@ fn a_failed_screenshot_says_why_and_offers_nothing() {
     click(&mut cx, "screenshot");
     assert_eq!(
         controls(&view, &mut cx).note.as_deref(),
-        Some("Could not save the screenshot: There is no program picture to save yet.")
+        Some(
+            "Could not save the screenshot: There is no program picture to save yet: it is \
+             taken from the preview of the PC canvas, so turn that on and keep it in view."
+        )
     );
     assert!(cx.debug_bounds("show-saved").is_none());
     // A second press tries again.

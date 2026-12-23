@@ -1,8 +1,8 @@
 //! The outputs saved beside a recording (`TASK.md` 8.7), as the
 //! Production tab reaches them (ADR-0121, ADR-0122).
 //!
-//! - [`screenshots`] saves the program preview's latest frame as PNG into
-//!   the recordings folder.
+//! - [`screenshots`] saves the latest picture on air the Production tab
+//!   drew ([`OnAirPicture`]) as PNG into the recordings folder.
 //! - [`library`] lists the recordings folder through a recovery scanner of
 //!   its own, which only reads.
 //! - [`remux`] copies a finished recording into a classic MP4 when the
@@ -36,7 +36,7 @@ use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
-use openrecord_application::ports::program::ProgramPreview;
+use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::recycle_bin::RecycleBin;
 use openrecord_application::ports::remux::stems::{StemError, StemProgress, StemsExported};
@@ -49,6 +49,7 @@ use openrecord_application::services::recordings_folder::RecordingsFolderService
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::ScreenshotService;
+use openrecord_application::services::studio::StudioService;
 use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_platform::SystemRecycleBin;
@@ -68,8 +69,8 @@ use crate::recording::RemuxJobs;
 const DISMISSAL_EXTENSION: &str = "ordismissed";
 
 /// The outputs saved beside a recording that the Production tab offers
-/// (ADR-0121, ADR-0122): the replay of `program` and screenshots of the
-/// program preview of `services`, saved into `folder`, and the recordings
+/// (ADR-0121, ADR-0122): the replay of `program` and screenshots of what
+/// `services` draw of the program, saved into `folder`, and the recordings
 /// library of `folder`, which lists the files `outputs` names as being
 /// written without reading them, converts a recording to classic MP4,
 /// exports its audio tracks as WAV files, both as `jobs` the exit cancels,
@@ -104,7 +105,7 @@ pub fn services(
                 .map_err(|error| error.to_string())
         })) as _),
         screenshot: Some(screenshots(
-            Arc::clone(&services.preview),
+            Arc::new(OnAirPicture::of(services)),
             Arc::clone(folder) as _,
             headroom,
         ) as _),
@@ -166,6 +167,52 @@ fn output_space_watch_on(
 ) -> Arc<OutputSpaceWatch> {
     let thresholds = move || space_limits(preferences.as_ref()).thresholds();
     Arc::new(OutputSpaceWatch::new(probe, reserves).with_thresholds(Arc::new(thresholds)))
+}
+
+/// The PC canvas's picture on air, as the Production tab draws it: the
+/// Program view's in studio mode, where the stage draws the scene being
+/// prepared, and the stage's otherwise. It never starts nor stops either:
+/// the views do. In studio mode it is nothing while the Program is not
+/// drawn, never the Preview, which viewers do not see.
+struct OnAirPicture {
+    stage: Arc<dyn ProgramPreview>,
+    program: Arc<dyn ProgramPreview>,
+    /// The studio the two views follow; `None` without studio mode.
+    studio: Option<Arc<StudioService>>,
+}
+
+impl OnAirPicture {
+    fn of(services: &UiServices) -> Self {
+        let studio = services.studio.shared(&services.scenes.service);
+        Self {
+            stage: Arc::clone(&services.preview),
+            program: Arc::clone(&services.studio.program),
+            studio: studio.cloned(),
+        }
+    }
+
+    fn on_air(&self) -> &dyn ProgramPreview {
+        let prepares = self.studio.as_ref().is_some_and(|s| s.is_enabled());
+        if prepares {
+            &*self.program
+        } else {
+            &*self.stage
+        }
+    }
+}
+
+impl ProgramPreview for OnAirPicture {
+    fn status(&self) -> PreviewStatus {
+        self.on_air().status()
+    }
+
+    fn start(&self, _: u32, _: u32) {}
+
+    fn stop(&self) {}
+
+    fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        self.on_air().latest()
+    }
 }
 
 /// Screenshots of `preview` into `folder`, leaving `headroom` bytes free.

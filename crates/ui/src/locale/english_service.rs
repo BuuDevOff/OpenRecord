@@ -678,7 +678,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThereIsNoProgramPictureTo,
-        "There is no program picture to save yet.",
+        "There is no program picture to save yet: it is taken from the preview of the PC \
+         canvas, so turn that on and keep it in view.",
     ),
     (
         Key::ServiceTheProgramPictureCannotBeSaved,

@@ -566,7 +566,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThereIsNoProgramPictureTo,
-        "Il n’y a pas encore d’image du programme à enregistrer.",
+        "Il n’y a pas encore d’image du programme à enregistrer\u{a0}: elle est prise dans \
+         l’aperçu du canevas PC\u{a0}; activez-le et gardez-le visible.",
     ),
     (
         Key::ServiceTheProgramPictureCannotBeSaved,

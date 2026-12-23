@@ -120,8 +120,13 @@ on NVENC hardware for this guide.
   folder. With an H.264 encoder it fills while a recording or a stream runs;
   without one only a stream fills it, as Settings > Recording says. Its
   length and memory are set under **Replay buffer**.
-- **Screenshot** saves the program picture as a PNG in the recordings
-  folder.
+- **Screenshot** saves the picture of the PC canvas that is on air as a PNG
+  in the recordings folder; in studio mode, the Program and never the
+  Preview. It is taken from what the Production tab draws: the PNG has the
+  size the picture is drawn at there (1920×1080 at most, less in a small
+  window or under a lower **Preview quality**), not the size of the canvas,
+  and there is nothing to save while the PC canvas's preview is turned off
+  or cannot be seen, even while you record.
 - The status line names the saved file and offers **Show in folder**.
 
 ## The recordings library
