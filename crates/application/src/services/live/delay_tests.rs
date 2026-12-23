@@ -590,6 +590,44 @@ fn finishing_a_delayed_stream_plays_out_what_waits_then_ends_on_its_own() {
     assert_eq!(sent, captured, "frames sent, captured before the command");
 }
 
+/// End stream is the emergency stop too: whatever the delay does, playing
+/// out what waits or building a longer one, the stream ends with the call
+/// and what waited is never sent.
+#[test]
+fn end_stream_cuts_short_a_stream_that_plays_out_and_a_delay_being_built() {
+    for finishing in [true, false] {
+        let rig = rig(MemoryStorage::default());
+        rig.set_delay(1);
+        assert_eq!(rig.live.start(), Ok(1));
+        rig.wait_live();
+        rig.feed_behind(75, i64::MAX);
+        wait_until("a second of delay", || {
+            rig.delay.readout().state.output == OutputState::Delayed
+        });
+        if finishing {
+            assert_eq!(rig.live.stop_delayed(DelayedStop::Finish, None), Ok(()));
+            wait_until("the countdown", || rig.delay.readout().countdown.is_some());
+        } else {
+            rig.command(60).expect("raised");
+            wait_until("the raise to reach the lane", || {
+                rig.delay.readout().state.output == OutputState::IncreasingDelay
+            });
+        }
+        assert_eq!(rig.live.stop(), Ok(()));
+        assert!(!rig.outputs.is_streaming(), "finishing: {finishing}");
+        assert!(!rig.delay.hook().status().active, "the store sleeps again");
+        assert!(matches!(
+            rig.live.status(),
+            LiveStatus::Ready { problem: None }
+        ));
+        if finishing {
+            // The clock stood still: the newest second was not due yet.
+            let due = usize::try_from(rig.launcher.capture.next_index() - 30).unwrap();
+            assert!(rig.received() <= due, "{} of {due} due", rig.received());
+        }
+    }
+}
+
 #[test]
 fn one_channel_finishes_alone_while_the_others_stream_on() {
     let rig = rig(MemoryStorage::default());
