@@ -458,11 +458,10 @@ fn under_load_the_last_picture_of_a_source_is_drawn_and_only_it_is_filtered() {
     // Three more within the spacing of the throttle, whose clock stands
     // still, then nothing: each is looked at and put off.
     for shade in [20, 30, 40] {
-        let before = asks.load(Ordering::SeqCst);
         capture.shows(shade);
-        wait_for("the preview to ask", || {
-            asks.load(Ordering::SeqCst) > before
-        });
+        // The first ask to come may have looked before the picture did.
+        let since = asks.load(Ordering::SeqCst);
+        wait_for("two asks", || asks.load(Ordering::SeqCst) >= since + 2);
     }
     clock.advance_ms(1_000);
     wait_for("the last picture", || drawn().last() == Some(&40));
