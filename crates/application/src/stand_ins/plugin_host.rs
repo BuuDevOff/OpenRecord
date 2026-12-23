@@ -43,6 +43,8 @@ struct HostState {
     packages: Vec<(PathBuf, PluginManifest, SignatureState)>,
     refused: Vec<(PathBuf, PluginHostError)>,
     trust: PluginTrust,
+    /// The digest of every package.
+    digest: [u8; 32],
     unreadable: Vec<PluginId>,
     staged: Vec<(StagedPackage, PluginManifest)>,
     next_staged: u64,
@@ -105,6 +107,12 @@ impl InMemoryPluginHost {
                 *shown = manifest.clone();
             }
         }
+    }
+
+    /// Change a file of every package from now on: their manifests show
+    /// the same, and their digest is another.
+    pub fn change_files(&self) {
+        self.state().digest[0] += 1;
     }
 
     /// Refuse `package` with `error` from now on.
@@ -199,11 +207,13 @@ impl PluginHostPort for InMemoryPluginHost {
     }
 
     fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
-        let (manifest, signature) = self.state().package(package)?;
+        let state = self.state();
+        let (manifest, signature) = state.package(package)?;
         let signer = (signature == SignatureState::TrustedKey).then(|| manifest.publisher.clone());
         Ok(PackageInspection {
             manifest,
             signature,
+            digest: state.digest,
             signer,
         })
     }
@@ -222,6 +232,7 @@ impl PluginHostPort for InMemoryPluginHost {
         Ok(PackageReview {
             manifest,
             signature,
+            digest: state.digest,
             staged,
         })
     }

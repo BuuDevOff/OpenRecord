@@ -668,6 +668,7 @@ impl PluginHostPort for PackageHost {
         component::check_package(folder, &checked)?;
         Ok(PackageInspection {
             signature: checked.signature,
+            digest: checked.manifest_sha256,
             signer: checked.signer,
             manifest: checked.file.into_manifest(),
         })
@@ -700,6 +701,7 @@ impl PluginHostPort for PackageHost {
         let review = PackageReview {
             manifest: checked.file.manifest().clone(),
             signature: checked.signature,
+            digest: checked.manifest_sha256,
             staged: StagedPackage::from_raw(n),
         };
         self.lock().staged.insert(n, Staged { folder, checked });

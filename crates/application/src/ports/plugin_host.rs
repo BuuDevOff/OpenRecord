@@ -55,6 +55,8 @@ pub struct PackageReview {
     pub manifest: PluginManifest,
     /// Who vouches for it.
     pub signature: SignatureState,
+    /// See [`PackageInspection::digest`].
+    pub digest: [u8; 32],
     /// Opaque handle to the verified, unpacked files.
     pub staged: StagedPackage,
 }
@@ -67,6 +69,9 @@ pub struct PackageInspection {
     pub manifest: PluginManifest,
     /// Who vouches for it.
     pub signature: SignatureState,
+    /// What tells this package from any other: the SHA-256 of its manifest
+    /// file, which holds the hash of every other file.
+    pub digest: [u8; 32],
     /// The name the user's trust store gives the key that signed it, for
     /// [`SignatureState::TrustedKey`].
     pub signer: Option<String>,

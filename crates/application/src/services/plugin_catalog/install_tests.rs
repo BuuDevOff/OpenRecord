@@ -93,6 +93,22 @@ fn a_package_that_is_no_longer_the_one_shown_is_not_installed() {
 }
 
 #[test]
+fn a_package_whose_files_changed_under_the_same_manifest_is_not_installed() {
+    let (host, catalog) = rig();
+    let plan = catalog.plan_install(Path::new("one"), None).unwrap();
+    host.change_files();
+    assert_eq!(
+        catalog.install_planned(&plan),
+        Err(PluginHostError::Damaged)
+    );
+    assert_eq!(catalog.installed(), Ok(vec![]));
+    assert_eq!(host.staged(), 0, "the copy is not kept");
+    // Shown again, it is the one shown.
+    let plan = catalog.plan_install(Path::new("one"), None).unwrap();
+    assert!(catalog.install_planned(&plan).is_ok());
+}
+
+#[test]
 fn a_package_gone_since_it_was_shown_is_said_to_be_missing_files() {
     let (host, catalog) = rig();
     let plan = catalog.plan_install(Path::new("one"), None).unwrap();

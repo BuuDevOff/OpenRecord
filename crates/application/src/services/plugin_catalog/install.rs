@@ -140,7 +140,12 @@ impl PluginCatalog {
             other => other,
         })?;
         let staged = review.staged;
-        if review.manifest != plan.shown.manifest || review.signature != plan.shown.signature {
+        // The digest too: another package can show the same manifest, signed
+        // by the same key, and hold other files.
+        if review.digest != plan.shown.digest
+            || review.manifest != plan.shown.manifest
+            || review.signature != plan.shown.signature
+        {
             self.host.discard(staged);
             return Err(PluginHostError::Damaged);
         }
