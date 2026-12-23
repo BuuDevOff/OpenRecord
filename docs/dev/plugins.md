@@ -132,9 +132,14 @@ protocol, so it must never print there; its standard error is dropped.
 `connect` waits for `hello` and answers `welcome`, `holds` says whether a
 capability was granted, `request` sends a call and waits for its reply
 while answering heartbeats, `log` sends a log line, and `next_event`
-answers the next heartbeat or returns `Event::Shutdown`. The
-[SDK guide](../guide/plugin-sdk.md#a-plugin-in-rust) has a whole plugin
-and a packaging program.
+waits for what comes next: a heartbeat, which it has already answered
+(`Event::Tick`), what the granted capabilities bring, and the end
+(`Event::Shutdown`, `Event::Closed`). `Event::Draw`, `Event::Audio` and
+`Event::MakeSound` each want an answer within 2 seconds
+(`answer_deadline` in `quota.rs`), or the plugin is stopped as for any
+other fault. The
+[SDK guide](../guide/plugin-sdk.md#a-plugin-in-rust) lists every event
+with the call that answers it, and shows how to package a plugin.
 
 Five binaries of `crates/plugins` speak the protocol: the general test
 plugin `openrecord-plugin-example` (`src/bin/example_plugin.rs`, whose
