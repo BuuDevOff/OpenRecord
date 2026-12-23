@@ -19,7 +19,7 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State at `4fd3d107` (2026-12-23). **Pre-alpha, no release published.** The
+State at `bcc56c22` (2026-12-23). **Pre-alpha, no release published.** The
 app runs on Windows 11, in English and French; Linux and macOS build and
 test on CI only.
 
@@ -29,13 +29,15 @@ test on CI only.
   with their sound, network videos, web pages, text, chat and alert
   widgets and plugins, with filters, masks and transitions.
 - **Encoders:** NVENC, then the H.264 of an AMD, Intel or other card,
-  then Microsoft's, then software AV1 at a small size.
+  then Microsoft's, then software AV1 at a small size; the graphics card
+  can be chosen, and a recording can be in VP9 on an encoder of its own.
 - **Recordings** go to MP4, MKV, WebM or MOV, with the chosen tracks in
   AAC, Opus, FLAC or PCM, split by size or time, watched for free space,
   journalled for recovery and listed in a library.
 - **Streams** go over RTMP, RTMPS, SRT and WHIP to every enabled channel,
   each with its canvas, its mix and, if it asks, its own encode, behind an
-  Instant Delay of up to 20 minutes that can change while live.
+  Instant Delay of up to 20 minutes that can change while live and leave
+  chosen sources live.
 - **Around them:** an audio engine with mixer, routing matrix, patchbay,
   effects and monitoring; the chats of Twitch, YouTube and Kick as far as
   each allows; the virtual camera; plugins in confined processes or a
@@ -46,10 +48,179 @@ one machine. What was never tried on real devices, a platform or on
 screen is said in each entry, and `docs/owner-checks.md` lists it in
 order. `docs/progress/release-review.md` accounts for every open box.
 
-Every test passes on CI on the three systems since `20867992`; see the
-entry below.
+The last green `ci` run is on `d7bbd08a`; what the runs since say is under
+"CI" in the entry on the rounds up to `bcc56c22`.
 
 ## Entries
+
+### 2026-12-23 — The rounds up to `bcc56c22`
+
+What followed the rounds up to `4fd3d107`, on `v1/waves` (the same line as
+`main`): 327 commits. Few features are new; most of the work followed a
+user from step to step through the code ([journeys](testing/journeys.md))
+and repaired what did not hold. Test names and results are those the
+commits give; none was run again for this entry. No commit says that an
+app window, a camera, a microphone, a speaker, NVENC, the hardware
+graphics card or a platform was opened. The files of the virtual camera
+are installed on the owner's machine since 2026-12-22; how the prompt went
+was not recorded, and no application has shown the camera.
+
+#### Encoding and recording (sections 7 and 8)
+
+- **Recordings in VP9**, MKV and WebM, on Microsoft's software encoder
+  beside the program, at 1280×720 and 30 fps at most (`3dc2c7ea`,
+  `ee804120`; ADR-0343, proposed). Through the app's launcher the files
+  decode, and one cut by a crash is repaired. VP8 is left out: it took
+  seconds for some frames on a loaded machine.
+  - Not run: a graphics card's VP9 encoder, hours of it, a slower
+    processor.
+- **A graphics card and a number of threads can be chosen** in Settings >
+  Advanced (`20867992`, `e853dcdf`, `4210caa1`; ADR-0345, proposed), and
+  each canvas has a colour (`d26accf0`). Tested over made-up cards on
+  WARP; not on a computer with two.
+- **rav1e's rate control overflowed** on a picture that cannot spend its
+  bitrate: after 6 seconds of black at Go Live's own settings. A release
+  build went on, and a busy scene after a still one had three seconds at
+  5 kb/s. A floor of the quantizer prevents it (`20867992`; tests
+  `rav1e_still_scene`, `8121fc9f`). Its memory is bounded and said, and a
+  notification tells when it does not keep up (`d59b2148`, `a46f8614`,
+  `96af5b1a`; ADR-0349, proposed).
+- **A frame a little over its slot cost two** (`fd1b8724`): on a simulated
+  clock a 60 fps scene with a chroma key gives 60 pictures a second where
+  it could be left with 30 new ones.
+- **What goes wrong is said**: a recording that stopped on its own
+  (`c1052fdc`), sound missing (`61de5d4b`), a start refused
+  (`0a7e5b3e`), a canvas without an encoder (`ce631e7c`), a recording of
+  the display that does not show the scene (`79fca227`).
+- **Whole paths.** A volume filled under the app's own Record launcher
+  (`fbc72f69`), a recording with six tracks on the program Go Live streams
+  from, on WARP with Microsoft's encoder (`b058b91c`), ten simulated
+  minutes of a split recording with its replay (`3ff1c449`).
+
+#### Instant Delay (section 17)
+
+- **Sources kept live past the delay**, the way down and what a fault does
+  are in the app (`dfe95180`, `21392ef4`, `95509ab0`; ADR-0243, ADR-0302),
+  with the codecs of Media Foundation; the live part is read 50 ms behind
+  the output.
+- **Emergency protection** holds everything back until a delay is set, and
+  is no longer refused for a full disk or while a stream plays out
+  (`21392ef4`, `cc265fae`, `60e3f827`, `f8e1e9d1`).
+- **Leaks found and closed**: a scene of another collection could fill a
+  delay (`f33300c6`), and a moment marked "Never replay" could be replayed
+  (`62c68235`).
+- **Without NVENC**, clips and slate use the encoder the stream opened
+  (`a45f8da6`).
+- **Tests.** At an RTMP receiver every sound is within one frame of the
+  picture it was captured with, across a delay taken on, raised, lowered
+  and let go (`20fc65ed`, `45496101`); a delayed stream of two channels is
+  followed through all the user can do (`82efc946`), and Go Live with a
+  delay through the app's own wiring (`df3ce0e9`).
+  - Not run: a real platform, NVENC behind a delay, B1 to B13. The
+    sessions in real time are in the entry below.
+
+#### Capture, scenes and studio (sections 4 and 5)
+
+- **The stage on a canvas of any size.** A 1280×720 canvas or camera kept
+  the top left of the stage only (`bfb8160f`).
+- **Videos in time.** Edit lists of MP4 and MOV and the delay of AAC in
+  Matroska are followed: beeps made by ffmpeg are 0.04 ms and 0.3 ms from
+  their flash, where they were up to 45 ms away (`f568252a`, `3bb65c54`).
+- **Cameras**: a format the device refuses no longer takes the picture on
+  air away every few seconds, and the source added first has its format
+  (`88b4a49c`, `82f20d2f`, `612b77ae`, `fca555ef`). No camera was opened.
+- **Studio mode**: a stinger that cannot be read says so and falls back to
+  a cut (`8e94eed1`, `339a67c1`); a screenshot takes the Program
+  (`924e7e80`). On WARP both canvases run at once, each with its scene,
+  colour and stinger (`ccbd1d7f`).
+- **Scenes** can be shown from the keyboard (`49c486c1`), items and filters
+  copied from one scene to another (`bcc56c22`), and a source just added
+  asks what it shows (`86bcf19a`).
+
+#### Audio (section 6)
+
+- **The sound of a plugin is an input of the routing** (`1af60457`,
+  `48dc99a9`, `777a49eb`, `68c0bccd`; ADR-0342, proposed). A component
+  installed through the real host is heard in the mix of the engine, over
+  simulated devices. With it every input, routing and output node of the
+  specification is executed; [two things](progress/audio-status.md#61x-node-by-node)
+  of its section 4 are not there.
+- **Repaired**: an edit that cannot be saved still reaches the engine
+  (`c48d61d5`), a monitored input that Desktop Audio records twice is said
+  (`aa68e0da`), bytes Windows lost when a read gave up (`9f078a65`).
+  - Not run: any real device.
+
+#### Streaming, chat and accounts (sections 9 and 10)
+
+- **Channels**: titles leave once the stream runs (`5dbaf5c5`; ADR-0348,
+  proposed), a failed channel says why and what to do (`a18be149`), one
+  switched off or removed in Settings leaves the air (`4ee8bc16`), and a
+  WHIP channel turned on while recording has its sound (`2a917a3b`,
+  `4f467f89`).
+- **Chat**: what a moderator removes leaves the alerts too (`e4e38d4b`),
+  no YouTube message is lost to a failed request (`0c9a82b6`), a sign-in
+  that stops working is said (`87262d12`), and long messages wrap
+  (`ae3045c2`, `8708dae9`).
+  - Not run: any platform or real account.
+
+#### Plugins, settings and interface (sections 3, 11 and 12)
+
+- **A plugin in one file**, news of updates and withdrawals, and an
+  install of the very package shown (`81ab9c66`, `466350b3`, `604da4a1`;
+  ADR-0346, proposed).
+- **Shortcuts** of the scenes rail and the preview can be changed
+  (`bec8bc4e`); the bell and the window buttons have tooltips
+  (`dcdbaeea`).
+- **Settings files.** The last file in an older format is kept beside the
+  new one (`d7144c2b`, `6b6ec4e6`; ADR-0351, proposed), and one that could
+  not be read is said at startup (`91b8f122`).
+- **Panels in windows of their own**: menus and editors fit them, and a
+  name being typed is kept (`0cfd52d5`, `80827883`, `3ebc2b7e`).
+- **Written, not in the app**: a folder for repaired copies and a reserve
+  of another size have their setting and no page (`b75ed1df`, `712b4830`);
+  crash logs and installers removed by age have their service and nothing
+  that calls it (`2828403c`). The Recovery and Privacy pages list them as
+  coming later.
+
+#### Security and tests (sections 13 and 14)
+
+- **The log**: the one the app installs is read back for keys, tokens,
+  paths and names, at `trace` too (`a8c978eb`); the HTTPS client's
+  requests stay out of it (`5ae2b5d1`), and so does a key pasted in a
+  server's address (`6f0c3681`).
+- **Bounds**: a sample count an MP4 cannot hold (`77cc10f4`), a request
+  sent byte by byte to the sign-in listener (`7b9997d0`).
+- **Tests that failed on a loaded machine** wait for what they count, and
+  the fake servers no longer lose what arrives as a read gives up
+  (`9e2308e8`, `bb60b159`).
+
+#### CI
+
+- **Rebuilt.** The lints and four groups of tests run side by side on each
+  system (`57636f0c`, `101ed049`; ADR-0347, proposed).
+- **Most commits have no result.** A push replaces the run that waits, so
+  the great majority of the runs on `main` were cancelled. Of those that
+  ran to the end after the green one on `d7bbd08a`, none is green: five
+  failed and were followed by repairs.
+- **All tests passed once more** on the three systems on `2544b1ec`: 8358
+  on Windows, 7738 on Linux, 7705 on macOS; only the lints failed there.
+- **On `4bb1cb5e`** the lints pass everywhere and five tests fail that
+  passed on `2544b1ec`: on Linux `a_word_goes_on_in_the_next_run`; on
+  Windows `a_recording_started_over_a_lost_stream_does_not_make_it_read_live`,
+  `record_and_go_live_go_on_when_the_cards_encoder_does_not_open`,
+  `record_and_go_live_share_a_media_foundation_encoder` and
+  `the_recorded_program_shows_a_page_over_the_scene_with_its_transparency`.
+  Whether they are defects or a slow machine was not looked into. No later
+  run had ended when this was written.
+
+#### State at the end
+
+- **Boxes.** 380 of 438 V1 boxes are ticked. The 58 open are 23 parents
+  and 35 boxes that the [release review](progress/release-review.md)
+  accounts for one by one.
+- **Decisions.** 0342, 0343, 0345 to 0349 and 0351 are proposed and wait
+  for the owner.
+- No full gate was run for this entry.
 
 ### 2026-12-23 — The first green CI run on the three systems
 
