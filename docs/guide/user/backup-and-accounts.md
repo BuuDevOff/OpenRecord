@@ -18,7 +18,7 @@ file they replace is kept beside it as a copy.
 - **Import settings…** reads such a file and says what it would do:
   which of your settings it replaces (kept as copies), which it adds and
   which it leaves as they are. After you confirm, the import waits for
-  the next start.
+  the next start. **An import can delete saved keys**: see below.
 - **Reset to defaults…** asks first, then resets every setting the next
   time Open Record starts. Each settings file is kept beside it as a
   copy, and the stream keys of your destinations are deleted from the
@@ -28,9 +28,19 @@ file they replace is kept beside it as a copy.
 
 **What an export leaves out.** Stream keys, platform sign-ins and SRT
 passphrases stay in the system's credential store and are never written
-to the file. Imported on the same computer, destinations find their keys
-again; on another computer, add each key again. Plugins, crash logs and
+to the file. Imported on the same computer, the destinations that did not
+change since find their keys again; on another computer, add each key
+again. Plugins, crash logs and
 `oauth-providers.json` are not part of an export either.
+
+**An import can delete saved keys.** When one of your destinations is
+missing from the file, or has another name, platform, protocol or server
+there, its stream key and its sign-in are deleted from this computer when
+the import is applied, so that a file cannot send your key to another
+server. The relay's key is deleted too when the file names another relay.
+The copies kept of your settings hold no key and do not bring one back:
+write it down first, or get it from the platform again. The page says how many
+destinations lose their key before you confirm; it does not name the relay.
 
 Not checked by hand for this guide: an import or a reset applied at a
 real start.
