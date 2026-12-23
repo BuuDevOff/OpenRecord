@@ -46,11 +46,12 @@ that were on are turned off at that start.
 
 ## Installing a plugin
 
-A plugin comes as a folder. If it was sent to you packed in an archive,
-extract it first.
+A plugin comes as one file whose name ends in `.orplugin`, or as a
+folder. A folder sent to you in a zip has to be extracted first; an
+`.orplugin` file does not.
 
-1. In **Settings > Plugins**, choose **Install from a file…** and pick
-   `openrecord-plugin.json` in the plugin's folder.
+1. In **Settings > Plugins**, choose **Install from a file…** and pick the
+   `.orplugin` file, or `openrecord-plugin.json` in the plugin's folder.
 2. Open Record checks every file and shows what it found: the publisher,
    the version, the plugin's identifier, whose key signed it and each
    permission it asks for (such as **Switch the live scene**, **Show
@@ -104,6 +105,19 @@ The plugins and their data live in the `data` folder of your settings
 folder. When that folder or its `plugins.json` cannot be read, the page
 says so, no plugin runs, and Open Record leaves the files as they are.
 
+## News from your registry
+
+With a [registry named](#the-marketplace-tab), the Plugins page has a
+panel **News from your registry**. It says which of your plugins have a
+newer version and which the registry withdrew, from the list last read.
+
+- **Check for updates** reads the list again. Opening the page does not:
+  nothing connects before you press a button.
+- **Update to…** downloads the new version and shows it there, with the
+  same question as for a file.
+- A withdrawn version is turned off when the list that withdraws it is
+  read, and cannot be turned on again. Update the plugin, or uninstall it.
+
 ## The Marketplace tab
 
 Browsing plugins needs a registry, an online list of them signed by who
@@ -127,7 +141,8 @@ read:
 
 A list that is not signed with the key you gave, is older than the last
 one or has expired is refused, and the tab says why. A plugin the registry
-withdraws is turned off at the next refresh.
+withdraws is turned off at the next refresh. Above the list, the tab says
+which plugins you have were withdrawn or have an update.
 
 **Open Settings > Plugins** leads to the installed plugins: their
 permissions, updates from a file, going back and uninstalling.

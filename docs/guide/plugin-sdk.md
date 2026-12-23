@@ -193,8 +193,8 @@ agree.
 
 ## The package
 
-A package is a folder (a single-file archive waits for the owner's
-approval of a zip or tar reader, ADR-0233):
+A package is a folder, which can also travel as
+[one file](#one-file-for-your-users):
 
 ```text
 notes/
@@ -250,6 +250,23 @@ component's imports and exports, as Open Record will, and signs; it never
 writes over a key or a package. It is a binary of `crates/plugins`
 (`cargo build --release -p openrecord-plugins --bin openrecord-plugin-pack`);
 from Rust, `openrecord_plugins::pack::pack` does the same.
+
+### One file for your users
+
+```sh
+openrecord-plugin-pack one-file package org.example.notes-1.0.0.orplugin
+```
+
+writes the signed folder `package` as one file, which users pick in
+Settings > Plugins without extracting it (ADR-0346). Name it
+`<id>-<version>.orplugin`. It is an uncompressed tar archive with the
+manifest first, the signature second, then the files in the manifest's
+order, and `tar -tvf` lists it. Open Record reads only the exact form the
+tool writes, so make it with the tool, not with `tar`. The signature is the
+folder's: nothing is signed again. A file name over 100 bytes, or a folder
+path over 155, does not fit.
+
+A registry serves the folder, not this file.
 
 ## Signing and trust
 

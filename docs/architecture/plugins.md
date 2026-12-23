@@ -435,7 +435,7 @@ with a lowered token on Windows; not a sandbox); a component
 | Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; a new plugin installs disabled; at start only plugins the user enabled start again, after their files are hashed; no install from web links (ADR-0064, ADR-0233) | built, in the app (ADR-0256); each path that starts a plugin and its test are in the supply chain document |
 | A plugin does more than it was allowed through Open Record | Capability gate checked on every request; grants all or nothing; held capabilities limited to what the manifest asked | built |
 | A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. On Windows the process holds a lowered token: no privilege, no administrator, low integrity, so it writes in its own data folder only and cannot reach the user's other programs (ADR-0269). It still reads what the user can read and uses the network. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components | built; an unsigned process plugin is refused, developer mode included |
-| A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest with a context prefix, SHA-256 of every file, nothing unlisted and no link in a package, a signed registry index with growing sequence numbers and an expiry whose revocations win, files hashed before every start (ADR-0064, ADR-0233) | built for folder packages and a mirror folder; no network registry, no single-file archive, no key shipped (owner decisions) |
+| A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest with a context prefix, SHA-256 of every file, nothing unlisted and no link in a package, a signed registry index with growing sequence numbers and an expiry whose revocations win, files hashed before every start (ADR-0064, ADR-0233) | built for packages as a folder and as one `.orplugin` file (ADR-0346), and for a registry the user names; no key shipped (owner decision) |
 | An update quietly adds powers | `added_since`: an update's new capabilities need consent again | built |
 | A look-alike name or publisher | Format characters refused in names; identifier, publisher and signature state shown; registry admission is the owner's | partly built |
 | Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built, and read with mutated frames and manifests in `crates/plugins/tests/fuzz_plugin_input.rs` |
@@ -492,8 +492,7 @@ Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
   for pictures, reads the widget's text, has the effect process sound and
   hands the destination a stream (ADR-0306).
 
-Not built: single-file packages (a zip or tar reader needs the owner's
-approval), a registry of Open Record's own, the shared memory rings, job objects on
+Not built: a registry of Open Record's own, the shared memory rings, job objects on
 Linux and macOS, a WebAssembly runtime, a page to trust a publisher's
 key, a plugin crate apart from the host, and fuzzing of the package
 reader (13.6).
