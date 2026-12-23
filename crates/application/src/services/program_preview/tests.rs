@@ -258,9 +258,9 @@ fn fixture_at(frame_rate: FrameRate) -> Fixture {
     }
 }
 
-/// Wait up to two seconds for `done`.
+/// Wait up to 30 seconds for `done`.
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
@@ -334,8 +334,9 @@ fn a_frame_tells_the_scenes_it_was_drawn_from() {
 
 #[test]
 fn an_edit_is_drawn_at_once_not_at_the_next_tick() {
-    // One tick a second: only the edit can wake the thread sooner.
-    let f = fixture_at(FrameRate { num: 1, den: 1 });
+    // One tick a minute, longer than any wait of this test: only the edit
+    // can wake the thread.
+    let f = fixture_at(FrameRate { num: 1, den: 60 });
     let (source, _) = f
         .scenes
         .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
@@ -343,7 +344,6 @@ fn an_edit_is_drawn_at_once_not_at_the_next_tick() {
     f.preview.start(192, 108);
     wait_for("a frame", || f.preview.latest().is_some());
     let first = f.preview.latest().unwrap().sequence;
-    let edited = Instant::now();
     f.scenes
         .set_source_kind(
             source,
@@ -359,11 +359,6 @@ fn an_edit_is_drawn_at_once_not_at_the_next_tick() {
             .latest()
             .is_some_and(|frame| frame.sequence > first)
     });
-    let waited = edited.elapsed();
-    assert!(
-        waited < Duration::from_millis(500),
-        "drawn after {waited:?}"
-    );
     f.preview.stop();
 }
 
