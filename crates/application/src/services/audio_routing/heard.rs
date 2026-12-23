@@ -3,16 +3,23 @@
 
 use openrecord_domain::audio_routing::{BusId, NodeRef};
 
-use super::{applied, AudioRoutingService};
-use crate::services::audio_plan::heard::{heard_on, heard_on_monitor};
+use super::{applied, guarded_plan, AudioRoutingService};
+use crate::services::audio_plan::heard::{heard_in, heard_on};
 
 impl AudioRoutingService {
     /// The nodes the monitoring bus hears in the applied routing, as the
-    /// engine's plan has it
-    /// ([`heard_on_monitor`](crate::services::audio_plan::heard::heard_on_monitor)):
-    /// what the mixer's monitoring indicators show.
+    /// engine's plan has it: what the mixer's monitoring indicators show.
+    /// The plan is the one the feedback guard changed
+    /// ([`set_plan_guard`](Self::set_plan_guard)): an input it keeps off
+    /// the monitor, such as the microphone of the headset the monitor
+    /// plays on, is not heard.
     pub fn heard_on_monitor(&self) -> Vec<NodeRef> {
-        heard_on_monitor(&applied(&self.lock()))
+        let inner = self.lock();
+        let valid = applied(&inner);
+        let Some(bus) = valid.document().monitoring_bus().map(|bus| bus.id) else {
+            return Vec::new();
+        };
+        heard_in(valid.document(), guarded_plan(&inner, &valid), bus)
     }
 
     /// Whether an input's signal reaches `bus` in the applied routing: a

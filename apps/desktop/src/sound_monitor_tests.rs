@@ -197,6 +197,12 @@ fn a_feedback_route_is_muted_before_it_reaches_the_playback_device() {
         .unwrap();
     wait_until("the monitor plays", || playing(&backend) == ["phones"]);
     assert!(!muted_on_monitor(&engine, &routing, desktop));
+    let heard = || {
+        routing
+            .heard_on_monitor()
+            .contains(&NodeRef::Input(desktop))
+    };
+    assert!(heard(), "the mixer's dot is lit");
 
     // The headphones become the default: Desktop Audio now records what
     // the monitor plays, and is muted on the Monitor bus.
@@ -206,6 +212,7 @@ fn a_feedback_route_is_muted_before_it_reaches_the_playback_device() {
     });
     settle();
     assert!(muted_on_monitor(&engine, &routing, desktop));
+    assert!(!heard(), "the mixer's dot is out");
     assert_eq!(playing(&backend), ["phones"]);
 
     // A lost device closes the output; it plays again when it returns.

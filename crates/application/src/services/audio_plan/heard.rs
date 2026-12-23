@@ -22,7 +22,7 @@ use openrecord_domain::audio_routing::{
 };
 
 use super::{build_plan, node_key};
-use crate::ports::audio_engine::{ConnectionPlan, NodeKey};
+use crate::ports::audio_engine::{ConnectionPlan, MixPlan, NodeKey};
 
 /// The nodes whose signal reaches the routes' monitoring bus in the plan
 /// of `routing`, in the document's order; the bus itself is not listed.
@@ -40,9 +40,14 @@ pub fn heard_on_monitor(routing: &ValidatedRouting) -> Vec<NodeRef> {
 /// document's order; the bus itself is not listed.
 #[must_use]
 pub fn heard_on(routing: &ValidatedRouting, bus: BusId) -> Vec<NodeRef> {
-    let document = routing.document();
+    heard_in(routing.document(), build_plan(routing), bus)
+}
+
+/// The nodes of `document` whose signal reaches `bus` in `plan`, which was
+/// built from it, in the document's order; the bus itself is not listed.
+#[must_use]
+pub fn heard_in(document: &RoutingDocument, plan: MixPlan, bus: BusId) -> Vec<NodeRef> {
     let target = NodeKey::Bus(bus);
-    let plan = build_plan(routing);
     let Some(graph) = plan.graph else {
         return Vec::new();
     };
