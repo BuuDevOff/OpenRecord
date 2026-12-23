@@ -29,6 +29,12 @@ heard on real speakers or with a real microphone for this guide.
   one, `ffmpeg -f dshow -i audio="Microphone" -f wav -listen 1
   http://0.0.0.0:8000/live.wav` serves a microphone. It is heard while it
   is served, and again when it comes back. It is not encrypted on its way.
+- **The sound a plugin makes**, such as a metronome, is added there too,
+  under **Plugins**, once a plugin that provides an audio source is
+  installed ([Plugins and the marketplace](plugins-and-marketplace.md)).
+  It is heard while the plugin is on. Its row says when the plugin is
+  off, was stopped by a fault or is not installed any more, and how many
+  times its sound came too late: a short silence takes its place.
 - **Audio file** sources of your scenes each get an input of their own,
   named after the source and sent to the Master bus. You hear one while
   the active scene shows it; it is muted otherwise. See

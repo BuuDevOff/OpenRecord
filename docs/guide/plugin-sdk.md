@@ -16,11 +16,14 @@ API 0.1.1 a plugin can also draw pictures, show a text, process sound and
 receive the encoded stream, on the same two pipes
 ([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
 Pictures and texts reach the user's scenes: Production > Add source >
-Plugin shows an installed plugin that holds `video-source`. Sound and
-streams do not yet: the mixer and Go Live offer no plugin, so an audio
-effect or a destination runs and is handed nothing outside the tests.
-The capabilities for scenes, outputs, chat, `audio-source` and
-`video-filter` can be granted, and no message uses them yet.
+Plugin shows an installed plugin that holds `video-source`. Since host
+API 0.1.2 a plugin that holds `audio-source`, a component included, is an
+input of the user's audio routing
+([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
+Audio effects and destinations are not in the app yet: the mixer and Go
+Live offer no plugin for them, so one runs and is handed nothing outside
+the tests. The capabilities for scenes, outputs, chat and `video-filter`
+can be granted, and no message uses them yet.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 
@@ -78,6 +81,7 @@ cargo test -p openrecord-plugins --test example_plugins
 | `Event::Tick(n)` | nothing: a heartbeat, already answered |
 | `Event::Draw(draw)` | `session.frame(draw, width, height, &rgba)`, or `session.no_frame(draw)` when nothing changed |
 | `Event::Audio(block)` | change `block.samples` in place, then `session.audio(block)`, well within the time the block lasts |
+| `Event::MakeSound(wanted)` | `session.sound(wanted, sample_rate, channels, &samples)` with the next `wanted.ms` milliseconds of the plugin's sound, or no samples for silence |
 | `Event::StreamStart`, `Event::Packet`, `Event::StreamEnd` | take the stream; nothing to answer |
 | `Event::Shutdown`, `Event::Closed` | exit |
 
@@ -99,7 +103,7 @@ anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 |---|---|---|
-| host to plugin | `hello` | `protocol` (1), `host_api` (the host's, `"0.1.1"`), `plugin_id`, `granted` (names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (the host's, `"0.1.2"`), `plugin_id`, `granted` (names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` (within 2 seconds) |
@@ -111,7 +115,8 @@ anything after the object is refused, and the plugin is stopped.
 
 ### Pictures, sound and streams
 
-For a plugin whose manifest says `"host_api": "0.1.1"`. A message with a
+For a plugin whose manifest says `"host_api": "0.1.1"`, and `"0.1.2"` for
+`make-sound`, which one that says less is never sent. A message with a
 `bytes` field is followed by that many raw bytes, outside the JSON and
 outside the frame's length.
 
@@ -125,6 +130,15 @@ outside the frame's length.
 | host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
 | host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
 | host to plugin | `stream-end` | none | none |
+
+**A sound of its own.** `make-sound` (`seq`, `ms`) is answered in order
+with `sound-block` (`seq`, `sample_rate`, `channels`, `bytes`) and the
+samples: exactly `ms` milliseconds of 32-bit little-endian floats,
+channels interleaved, or `bytes` 0 for silence. The rate, 8,000 to 192,000
+samples a second, and the channels, 1 to 8, stay the same while the plugin
+runs. Up to eight may be asked before the first is answered, and each has
+2 seconds; one that takes over 80 ms is late, and silence is heard in its
+place.
 
 `{"op":"show-text","text"}` is a `request` like the others. An answer
 carries the `seq` of what it answers. A picture or a block that was not
@@ -141,10 +155,10 @@ without control characters; storage keys 1 to 64 bytes of `a-z`, `0-9`,
 
 ### A component instead of a program
 
-A plugin that needs only `notify` and `storage` can be a WebAssembly
-component (ADR-0311). It runs inside Open Record in a sandbox: it gets
-the interfaces its permissions justify and nothing else, so its user is
-asked to trust much less. Its manifest has `"kind": "component"` and
+A plugin that needs only `notify`, `storage` and `audio-source` can be a
+WebAssembly component (ADR-0311). It runs inside Open Record in a sandbox:
+it gets the interfaces its permissions justify and nothing else, so its
+user is asked to trust much less. Its manifest has `"kind": "component"` and
 `"entry": {"any": "plugin.wasm"}`, one file for every system, and may set
 `"limits": {"memory_bytes": 67108864, "call_budget_ms": 50}`.
 
@@ -153,7 +167,13 @@ The world is
 
 - `init` is called once, then `tick` about once a second;
 - `log.write`, always there; `notify.show` with `notify`;
-  `storage.store` and `storage.load` with `storage`.
+  `storage.store` and `storage.load` with `storage`;
+- with `audio-source` the world is `sound-source`, which adds an export:
+  `make-sound(ms)` gives the samples per second, the channels and the
+  next `ms` milliseconds of samples, or none for silence. The manifest
+  then says `"version": 3` and `"host_api": "0.1.2"`.
+  [`components/tone.wat`](../../crates/plugins/components/tone.wat) is an
+  example: a tone.
 
 There is no protocol to speak: Open Record answers the heartbeats. There
 is no WASI, so no file, socket, clock, random number or standard output;
@@ -204,8 +224,9 @@ The manifest, format 1 (`docs/architecture/plugins.md` section 2):
 }
 ```
 
-A manifest that asks for `stream-output` says `"version": 2`; every other
-one stays in format 1, which older versions of Open Record read too.
+A manifest that asks for `stream-output` says `"version": 2`, and a
+component's that asks for `audio-source` `"version": 3`; every other one
+stays in format 1, which older versions of Open Record read too.
 
 The host refuses a package with a file or folder the manifest does not
 list, a link, a listed file missing or of another size or SHA-256, more

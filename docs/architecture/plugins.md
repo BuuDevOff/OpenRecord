@@ -33,7 +33,7 @@ real publisher.
 
 | | Component plugin | Process plugin (`media-process`) |
 |---|---|---|
-| For | control-plane work: widget data, chat filters, automation | sources, audio effects, video filters, and control-plane work that needs more than `notify` and `storage` |
+| For | control-plane work: widget data, chat filters, automation; and an audio source (ADR-0342) | sources, audio effects, video filters, and control-plane work that needs more than `notify` and `storage` |
 | Runs as | a WebAssembly component inside Open Record | a separate native process |
 | Boundary | the WIT world `openrecord:plugin@0.1.0` *(built)* | protocol 1 on standard input and output *(built)*, plus shared memory rings for frames and samples (ADR-0064, not built) |
 | Isolation | a sandbox with no ambient authority | a process boundary; **not a sandbox** |
@@ -50,7 +50,7 @@ its standard streams.
 
 ## 2. The manifest *(built)*
 
-`openrecord-plugin.json`, format 1, read by `manifest::decode` in
+`openrecord-plugin.json`, format 1 to 3, read by `manifest::decode` in
 `crates/plugins` under ADR-0086's rules: at most 64 KiB, one JSON object,
 no key twice at any depth, no field format 1 does not define, every
 capability and target name from an exhaustive table, file paths that are
@@ -80,13 +80,14 @@ budget in range.
 
 **Versioning.** Two numbers version a plugin's contract with the host:
 
-- the manifest's `version` (the file format): formats 1 and 2 are
+- the manifest's `version` (the file format): formats 1 to 3 are
   frozen; a new field or capability raises it, and an older build refuses
   a newer manifest as such rather than ignoring what it cannot check.
-  Format 2 adds the capability `stream-output` and nothing else;
+  Format 2 adds the capability `stream-output`, format 3 a component that
+  holds `audio-source` (ADR-0342), and nothing else;
 - `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
   0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
-  API **0.1.1** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
+  API **0.1.2** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
 
 ## 3. Capabilities and the permission prompt
 
@@ -107,15 +108,15 @@ asked for and nothing more, even when a grant is larger
 | `notify` | low | both | `notify` | Show notifications |
 | `storage` (quota) | low | both | `storage` | Keep up to {size} of its own data |
 | `video-source` | elevated | process | `video_source` | Provide a video source |
-| `audio-source` | elevated | process | `audio_source` | Provide an audio source |
+| `audio-source` (a component: manifest format 3) | elevated | both | `audio_source` | Provide an audio source |
 | `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
 | `video-filter` | elevated | process | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 
-Five of the thirteen have something to carry in host API 0.1.1:
-`notify`, `storage`, `video-source`, `audio-effect` and `stream-output`.
-The other eight (`read-scenes`, `switch-scenes`, `read-output-state`,
-`control-outputs`, `read-chat`, `send-chat`, `audio-source` and
+Six of the thirteen have something to carry in host API 0.1.2:
+`notify`, `storage`, `video-source`, `audio-source`, `audio-effect` and
+`stream-output`. The other seven (`read-scenes`, `switch-scenes`,
+`read-output-state`, `control-outputs`, `read-chat`, `send-chat` and
 `video-filter`) can be asked for, shown to the user and granted, but
 protocol 1 has no message for them yet, and a component is not linked to
 an interface for them: a plugin that holds one can do nothing with it. A
@@ -197,7 +198,7 @@ be equal: a plugin speaking another version is stopped at the
 handshake. A message or a call added is a new host API version, and is
 sent only to a plugin whose manifest needs that version; a message that
 changes is a new protocol version (ADR-0306). A plugin built for host API
-0.1.0 runs on a host that offers 0.1.1.
+0.1.0 runs on a host that offers 0.1.2.
 
 **The plugin side.** `write_frame` and `read_frame` with the message
 types are the whole kit a Rust plugin needs; the example plugin
@@ -219,6 +220,13 @@ holds `stream-output` receives the encoded stream (`stream-start`,
 by the supervisor, the reader thread and whoever uses the plugin. The
 shared memory rings of ADR-0064 are not built: they would carry larger
 pictures faster behind the same interface.
+
+**A sound of its own** *(built, ADR-0342)*. Since host API 0.1.2 a plugin
+that holds `audio-source` is asked for its sound (`make-sound`, answered
+with `sound-block`), or its component's `make-sound` is called, 20 ms at a
+time and four blocks ahead, while the audio routing has an input for it.
+A block that is late is replaced by silence and counted; the mixing
+thread never waits for a plugin.
 
 ## 5. Running a plugin: the supervisor *(built)*
 

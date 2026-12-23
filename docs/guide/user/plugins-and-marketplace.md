@@ -26,8 +26,10 @@ limit and a share of the processor, ended with Open Record.
 
 A plugin that provides a video source, a picture or a text, is shown in a
 scene: in Production, add a **Plugin** source and pick it in the item's
-menu. In this build a plugin cannot add an audio effect or a destination
-to the app yet.
+menu. A plugin that provides an audio source is heard in the mixer: turn
+it on, then add it in Settings > Audio > **Sources**
+([Audio routing and the mixer](audio.md#inputs)). In this build a plugin
+cannot add an audio effect or a destination to the app yet.
 
 ## Whom you trust
 

@@ -25,7 +25,7 @@ landed after its note.
 | 6.1n Sound against picture | every track starts and ends with the picture; the first and the last sounds were lost before | ADR-0340, `c2b34ece`, `d581e6e8` | an offset measured on hardware |
 | 6.1q, 6.1r Solo, meters, recovery of every track | in the app; two soloed buses no longer hear each other | ADR-0074, `507f5b40` | nothing on Windows |
 | 6.1t Editing software | files read by ffprobe and decoded by ffmpeg | `docs/architecture/multitrack-compatibility.md` | DaVinci Resolve, Premiere Pro, VLC |
-| 6.1x Routing graph | keyed and conditional nodes, network inputs and device outputs are in the document, the editor and the engine | ADR-0200, ADR-0323, `0c275a23`, `4fab04e9`, `d2dc8ca0` | a listening check |
+| 6.1x Routing graph | every input, routing and output node of the specification is executed, the sound of a plugin last; of the processing nodes VST3 and CLAP are not ([node by node](#61x-node-by-node)) | ADR-0200, ADR-0323, ADR-0342, `0c275a23`, `4fab04e9`, `d2dc8ca0`, `48dc99a9`, `777a49eb` | a listening check |
 | 6.1y, 6.1z Patchbay, Simple and Advanced | in the app | ADR-0153, ADR-0169 | a look on screen |
 
 ## 6.2 to 6.11 Devices, mixer and effects
@@ -39,6 +39,52 @@ landed after its note.
 | 6.8 VST3 and CLAP | evaluated, not built | ADR-0156 | nothing on Windows |
 | 6.10 Hotplug, buffer sizes | each device's buffer size is chosen, kept and used | ADR-0285, `50f6cf6d`, `e9e3f971` | the live tests on real devices, a hotplug |
 | 6.11 Long sessions | an hour of drift and 3 hours of memory on simulated devices | `TASK.md` 6.11 | an hour or more on real devices (6.11b) |
+
+## 6.1x, node by node
+
+Sections 3 and 4 of the
+[specification](../specs/advanced-audio-routing-engine.md), read again on
+2026-12-23 at `777a49eb`. "Executed" means a test runs the node in the
+engine, over simulated devices; nothing was heard by ear. Test names
+are of `crates/audio/tests` unless a path is given.
+
+| Node | Executed | By | Test |
+|---|---|---|---|
+| Microphones, audio interfaces, virtual devices, capture cards | yes, all as a recording device of the system | `Capture` | `robustness::each_channel_and_each_source_stays_isolated` |
+| System audio | yes | `DefaultLoopback`, `Loopback` | `engine_fake::desktop_audio_reaches_the_tap_and_follows_the_default_output` |
+| Application, game, Discord, browser, music player | yes, all as one application | `Application` | `application_input` |
+| Media files, music files | yes | `MediaFile`; a scene's file through its scene | `audio_file`, `scene_audio_file` |
+| Network sources | yes, WAV over HTTP | `Network` | `network_input` |
+| Plugin sources | yes, since `48dc99a9` | `Plugin` | `plugin_input`; `apps/desktop` `plugins_sound_tests` |
+| Gain, fader, balance | yes | gain node, strips, balance node | `engine_fake::gains_mutes_and_meters`, `graph_swap` |
+| Equalizer, compressor, limiter, gate, expander, noise suppression, reverb, delay | yes | the effect chain of any node, which runs every one of them alike | each measured in `effects` and `effects_chain`; chains in the mix in `effects_engine` and `no_alloc` |
+| Channel splitter and merger, mono to stereo and back | yes | channel map nodes; the engine's splitter and merger kinds, which no menu creates | `graph_swap`, `node_kinds_latency::a_merger_and_a_splitter_move_channels_bit_for_bit` |
+| Sample-rate conversion | yes, on every source, not a node to place | the source's resampler | `audio_file::files_at_other_rates_are_resampled_to_the_engine_rate`, `robustness` |
+| VST3 and CLAP | **no** ("where supported") | evaluated, not built (ADR-0156) | none |
+| Buses, submixes, groups, master, monitoring buses | yes | one bus node, five roles | `routing_scenarios`, `output_mixes`, `monitor_output` |
+| Aux sends | yes | links into an aux bus | `sends` |
+| Splitters, mergers of signals | yes | several links out of a node, or into one | `graph_swap`, `node_kinds_latency` |
+| Sidechain inputs, conditional nodes | yes; the app tells the engine when it records or is live | their own nodes | `routing_nodes`; `apps/desktop` `recording/conditions_tests` |
+| Recording, streaming and VOD tracks, independent destinations | yes | track nodes, and a mix per destination | `output_mixes`, `routing_scenarios`; `crates/streaming` `multitrack_audio` |
+| Physical and virtual outputs, headphones | yes, a virtual one as a virtual cable of the system | `Output` buses, the monitor output | `device_outputs`, `monitor_output` |
+| Replay buffer tracks | yes, the recording's own tracks | the replay | `crates/application` `replay_tests::a_replay_holds_the_recorded_audio_tracks_beside_the_video` |
+
+Of section 4, the engine side: several links per port, gain and mute per
+link, mono, stereo and 5.1, left and right apart, and pre- and post-fader
+taps are executed (`graph_swap`, `sends`, `routing_scenarios`). A loop, a layout
+that does not fit and a missing node are refused before the mixer sees
+them, and the running graph plays on (`graph_validation`,
+`graph_swap::an_invalid_plan_is_refused_before_it_reaches_the_mixer`). The
+mixing thread allocates nothing (`no_alloc`, `node_kinds_no_alloc`); a
+plugin's sound comes over the ring the other sources use.
+
+Two things of section 4 are not there as written:
+
+- **Pre- and post-effects routing.** A link reads before or after the
+  fader, both after the effects of the strip. To hear an input without its
+  effects, the effects have to go on a gain node after it.
+- **Duplicating a connection** works with the nodes at its ends. A second
+  link between the same two nodes is refused.
 
 ## Never run
 

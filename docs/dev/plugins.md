@@ -34,8 +34,11 @@ object) and
   data folder. Since host API 0.1.1 they also draw pictures, show a
   text, process sound and receive a stream on the same pipes
   ([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
-  Pictures and texts reach the scenes through a Plugin source; the mixer
-  and Go Live offer no plugin yet.
+  Pictures and texts reach the scenes through a Plugin source. Since host
+  API 0.1.2 a plugin also **makes sound**, a component included, which is
+  an input of the audio routing
+  ([ADR-0342](../adr/0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md)).
+  No plugin is offered as an audio effect or as a destination yet.
 - **Installing** a package folder, updating, going back and uninstalling
   are on the Plugins page (`manage.rs` there, over
   `PluginCatalog::plan_install` and `install_planned`): a package is
@@ -66,13 +69,14 @@ The modules of `openrecord-plugins`:
 | `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
 | `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
 | `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
-| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.1), its entry for this system, its kind |
+| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.2), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
 | `protocol` | The messages of protocol 1 and their framing |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
 | `host` | `PackageHost`: inspect, review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
+| `sounds` | The sound of the running plugins for the audio engine: `PluginRuntime` implements the port `PluginSounds` |
 | `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
 | `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |
 | `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
@@ -86,7 +90,7 @@ mark or anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 | --- | --- | --- |
-| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.1"`), `plugin_id`, `granted` (capability names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.2"`), `plugin_id`, `granted` (capability names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` |
