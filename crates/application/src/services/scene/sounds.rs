@@ -46,6 +46,7 @@ struct Entry {
 impl Entry {
     fn publish(&self) {
         let heard = self.writers.values().next().cloned().unwrap_or_default();
+        self.timeline.show(!self.writers.is_empty());
         self.timeline.set(heard);
     }
 }
@@ -158,12 +159,14 @@ mod tests {
         // Paused in the recording: not heard from the preview instead.
         first.play(source, Vec::new());
         assert!(timeline.cues().is_empty());
+        assert!(timeline.is_shown(), "paused, not gone");
         first.stop(source);
         assert_eq!(timeline.cues()[0].origin_ns, 3);
         drop(second);
         assert_eq!(timeline.cues()[0].origin_ns, 1);
         preview.stop(source);
         assert!(timeline.cues().is_empty());
+        assert!(!timeline.is_shown());
         assert!(Arc::ptr_eq(&timeline, &board.timeline(source)));
     }
 }

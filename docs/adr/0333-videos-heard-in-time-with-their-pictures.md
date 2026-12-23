@@ -78,6 +78,10 @@ lines its sound and its pictures up by their times on the media clock.
    the UI thread. The menu says it only while the source still plays that
    file, and names the file in a playlist. It is a statement, not a status:
    a silent video is not a fault, and gets no warning on its row.
+7. **A file is let go of once nothing shows it.** The board says whether a
+   view shows the source, playing or paused. When none does, the engine
+   closes its file: another program can write it again, and one that was
+   silent, missing or damaged is tried afresh when it is shown.
 
 ## Consequences
 
@@ -120,7 +124,7 @@ ffmpeg.
   manual clock; the troubles told by source.
 - `cargo test -p openrecord-audio --lib --test sound_trouble`: the problem
   kept, replaced and forgotten, also of a file that opens and cannot be
-  read.
+  read; a file let go of once hidden and tried again once shown.
 - `cargo test -p openrecord-capture --test sound_of_videos`: in MP4, MOV,
   Matroska (H.264 and AAC) and WMV files, read from the start and after a
   seek, each beep is less than a picture from its flash; a gap of three

@@ -16,6 +16,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::files::AUDIO_FILE_ENDPOINT_PREFIX;
@@ -95,6 +96,8 @@ impl fmt::Debug for SoundCue {
 #[derive(Debug, Default)]
 pub struct SoundTimeline {
     cues: Mutex<Arc<[SoundCue]>>,
+    /// Whether something shows the source, playing or paused.
+    shown: AtomicBool,
 }
 
 impl SoundTimeline {
@@ -104,6 +107,18 @@ impl SoundTimeline {
         if held[..] != cues[..] {
             *held = cues.into();
         }
+    }
+
+    /// Say whether something shows the source, playing or paused.
+    pub fn show(&self, shown: bool) {
+        self.shown.store(shown, Ordering::Release);
+    }
+
+    /// Whether something shows the source, playing or paused. When nothing
+    /// does, its files are let go of, and tried again once it is shown.
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::Acquire)
     }
 
     /// What plays, in the order the cues start.

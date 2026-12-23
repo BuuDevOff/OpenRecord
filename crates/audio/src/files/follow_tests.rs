@@ -19,7 +19,7 @@ const MS: i64 = 1_000_000;
 #[derive(Default)]
 struct Files {
     /// Number and length in frames, by path.
-    files: HashMap<String, (f32, u64)>,
+    files: Mutex<HashMap<String, (f32, u64)>>,
     opened: Mutex<Vec<String>>,
 }
 
@@ -36,7 +36,8 @@ impl AudioFileDecoder for Files {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(path.clone());
-        let &(number, frames) = self.files.get(&path).ok_or("This file has no sound.")?;
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let &(number, frames) = files.get(&path).ok_or("This file has no sound.")?;
         Ok(Box::new(Playing {
             number,
             frames,
@@ -108,11 +109,13 @@ impl Rig {
         clock.set(Timestamp::from_nanos(START_NS)).unwrap();
         let timeline = Arc::new(SoundTimeline::default());
         let files = Arc::new(Files {
-            files: [
-                ("a".to_owned(), (1.0, 48_000)),
-                ("b".to_owned(), (2.0, 4_800)),
-            ]
-            .into(),
+            files: Mutex::new(
+                [
+                    ("a".to_owned(), (1.0, 48_000)),
+                    ("b".to_owned(), (2.0, 4_800)),
+                ]
+                .into(),
+            ),
             opened: Mutex::default(),
         });
         let (follower, rings) = Follower::new(
@@ -270,16 +273,32 @@ fn a_file_that_cannot_be_heard_is_silent_until_the_next_one() {
 }
 
 #[test]
-fn a_list_edited_while_its_file_plays_drops_nothing_of_it() {
+fn a_file_replaced_while_nothing_shows_it_is_heard_when_shown_again() {
     let mut rig = Rig::new();
-    rig.timeline.set(vec![cue("a", 0, 0)]);
+    rig.timeline.show(true);
+    rig.timeline.set(vec![cue("new", 0, 0), cue("a", 20, 20)]);
     rig.run(50);
-    // The same file from the same start, told again from now on.
-    rig.timeline
-        .set(vec![cue("a", 0, 50), cue("b", 1_000, 1_000)]);
+    // Paused, the file is kept.
+    rig.timeline.set(Vec::new());
+    rig.run(20);
+    assert!(rig.follower.open.is_some());
+    rig.timeline.set(vec![cue("new", 70, 70)]);
+    rig.run(20);
+    // Hidden, no file is held, so another program can write it.
+    rig.timeline.show(false);
+    rig.timeline.set(Vec::new());
+    rig.run(10);
+    assert!(rig.follower.open.is_none());
+    let sound = ("new".to_owned(), (3.0, 48_000));
+    rig.files.files.lock().unwrap().extend([sound]);
+    rig.timeline.show(true);
+    rig.timeline.set(vec![cue("new", 100, 100)]);
     rig.run(50);
-    assert_eq!(rig.shared.epoch.load(Ordering::Relaxed), 0);
-    assert_eq!(rig.at(60), [60.0 * 48.0, 1.0]);
+    assert_eq!(rig.at(110), [480.0, 3.0]);
+    assert_eq!(
+        *rig.files.opened.lock().unwrap(),
+        ["new", "a", "new", "new"]
+    );
 }
 
 #[test]

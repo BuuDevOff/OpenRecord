@@ -17,7 +17,9 @@
 //!
 //! A file that cannot be opened or decoded is silence until another one
 //! plays, and its problem is kept for the scene item that shows it
-//! ([`Problems`], ADR-0333). Nothing here logs, as a path is user data.
+//! ([`Problems`], ADR-0333). Once nothing shows the source any more, its
+//! file is let go of: other programs may write it again, and it is tried
+//! afresh when it is shown. Nothing here logs, as a path is user data.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -195,6 +197,9 @@ impl Follower {
             }
             self.cursor = self.cursor.min(now.max(self.pushed_to));
             self.cues = Arc::clone(&cues);
+        }
+        if self.open.is_some() && cues.is_empty() && !self.timeline.is_shown() {
+            self.open = None;
         }
         let epoch = shared.epoch.load(Ordering::Acquire);
         if epoch != self.epoch {
