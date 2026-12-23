@@ -99,6 +99,16 @@ jobs, both red, took 37 and 48 minutes:
 
 ## Consequences
 
+- Measured on the runners, from the start of the first job to the end of
+  the last: 17 min 10 s for the first run (51231926803, no cache) and
+  11 min 17 s for the next one (51234220460, cached dependencies in the
+  test jobs, none yet in the lint jobs). The longest Windows job took 17
+  and 11 minutes. Each system ran every test program that run
+  51223784832 had run in one job. The twelve caches of the test jobs take
+  3.3 GiB.
+- On Linux five crates are built again at each run: `fontconfig`'s build
+  script watches the folder of the system libraries, which installing the
+  packages has just changed.
 - One run takes more machine time in total, since the groups share
   dependencies that each of them builds until the cache holds them. Two
   runs at the same time wait for each other's macOS jobs.
