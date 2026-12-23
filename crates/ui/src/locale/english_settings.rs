@@ -127,6 +127,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          are read from the platform only once you turn them on.",
     ),
     (
+        Key::PrivacyStreamTitles,
+        "When you press Go Live, the title and category you saved for a channel are sent \
+         to its platform, with the account connected to that channel.",
+    ),
+    (
         Key::PrivacySignIn,
         "Connect on the Accounts page opens the platform's sign-in in your browser; \
          Open Record then asks that platform for its access.",

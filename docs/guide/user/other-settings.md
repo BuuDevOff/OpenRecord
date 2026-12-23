@@ -73,7 +73,8 @@ on it:
 - Streams go only to the channels you turn on, or to your relay alone
   while it is on, once you press Go Live, and a stream key only to its
   own server.
-- What the chat, a platform sign-in and a plugin you turn on contact.
+- What the chat, a platform sign-in, the titles set at Go Live and a
+  plugin you turn on contact.
 - The update check asks GitHub for the list of releases, with no
   account, token or identifier.
 - Where each kind of data is kept: destinations, sign-ins, the relay,

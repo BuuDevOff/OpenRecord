@@ -139,6 +139,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          qu’une fois que vous les activez.",
     ),
     (
+        Key::PrivacyStreamTitles,
+        "Quand vous lancez le direct, le titre et la catégorie enregistrés pour une \
+         chaîne sont envoyés à sa plateforme, avec le compte connecté à cette chaîne.",
+    ),
+    (
         Key::PrivacySignIn,
         "Connecter, sur la page Comptes, ouvre la page de connexion de la plateforme \
          dans votre navigateur\u{a0}; Open Record demande ensuite son accès à cette \

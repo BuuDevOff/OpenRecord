@@ -34,6 +34,7 @@ Related: [`threat-model.md`](threat-model.md),
 | Installer download | The asset URLs of the release GitHub lists | Only when Update is pressed | The same: no identifier. |
 | Live streams | Each destination turned on, and the relay if one is set and on | Only after Go Live | The program's video and audio; each stream key only to its own server. |
 | Chat | The chat server of each enabled Twitch destination (`irc.chat.twitch.tv`); for a YouTube or Kick destination with an account connected, that platform's API (`www.googleapis.com`, `api.kick.com`) | Only after the chat is opened | The channel's name and, with an account connected, its token and the messages you send. Twitch is read anonymously without an account (ADR-0255, ADR-0305). The platform sees the IP address. |
+| Stream titles and categories | The API of the platform of each enabled channel with a title or category saved and an account connected (`api.twitch.tv`, `youtube.googleapis.com`, `api.kick.com`, `api.x.com`) | On Go Live | The title and the category, with the account's access token, to that platform only (`apps/desktop/src/stream_titles.rs`, ADR-0190). |
 | Plugin registry | The `https` address the user's `plugin-trust.json` names; none by default | Only when Read the list, Refresh the list, Install or Update is pressed in the Marketplace | The path of the file asked for and a fixed user agent; no cookie, token or version (`crates/updates/src/folder.rs`, ADR-0320). |
 | Emote pictures and avatars | Twitch's emote server and YouTube's picture server | Only once turned on in the chat | The picture's address; no cookie or token (`crates/updates/src/chat_pictures.rs`). |
 | Sound from the network | The `http://` address the user typed for an audio source | From when the source is added, and at each start while it is in the routing | The path of the address and a fixed user agent; nothing of the user's. The server sees the IP address. The sound it sends is not encrypted (`crates/audio/src/network/`). |
@@ -46,8 +47,6 @@ Related: [`threat-model.md`](threat-model.md),
 Built but not used by the app on the date above, so nothing is sent
 through them yet:
 
-- **Stream titles and categories** through a platform's API (ADR-0190):
-  there is no HTTPS exchange behind them yet.
 - **Upload measurement** (ADR-0179): no adapter is written.
 
 ## What is kept on this computer

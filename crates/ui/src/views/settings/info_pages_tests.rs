@@ -255,6 +255,7 @@ fn the_privacy_page_names_each_service_that_sends_or_keeps_something() {
             (true, Key::PrivacyStreams),
             (also.chat && !also.sign_in, Key::PrivacyChat),
             (also.chat && also.sign_in, Key::PrivacyChatSignedIn),
+            (also.sign_in, Key::PrivacyStreamTitles),
             (also.sign_in, Key::PrivacySignIn),
             (also.plugins, Key::PrivacyPlugins),
             (also.registry, Key::PrivacyRegistry),
@@ -286,15 +287,19 @@ fn the_privacy_page_says_what_is_sent_with_a_connected_account() {
         };
         said(&network_facts(wiring), language).join(" ")
     };
-    // The chat sends the account's token as soon as it opens.
+    // The chat sends the account's token as soon as it opens, and Go Live
+    // sends the titles.
     let english = said_with(true, Language::English);
     assert!(!english.contains("without your account"), "{english}");
     assert!(english.contains("signed in with the account"), "{english}");
+    assert!(english.contains("title and category"), "{english}");
     let french = said_with(true, Language::French);
     assert!(!french.contains("sans votre compte"), "{french}");
+    assert!(french.contains("le titre et la catégorie"), "{french}");
     // With no sign-in set up, no account is ever used.
     let english = said_with(false, Language::English);
     assert!(english.contains("without your account"), "{english}");
+    assert!(!english.contains("title and category"), "{english}");
     let french = said_with(false, Language::French);
     assert!(french.contains("sans votre compte"), "{french}");
 }
