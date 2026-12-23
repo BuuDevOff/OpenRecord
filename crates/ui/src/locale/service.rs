@@ -227,6 +227,13 @@ fn value_words(name: &str, value: &str, language: Language, depth: usize) -> Str
     if let Some(words) = translated(value) {
         return words;
     }
+    if CAUSES.contains(&name) {
+        // A whole sentence whose full stop became its place's: "The
+        // Mobile canvas cannot stream: The encoder could not start."
+        if let Some(words) = translated(&format!("{value}.")) {
+            return words.strip_suffix('.').map(str::to_owned).unwrap_or(words);
+        }
+    }
     for separator in LISTS {
         if value.contains(separator) {
             let items: Vec<String> = value
@@ -345,6 +352,18 @@ mod tests {
             Some(
                 "Impossible de passer en direct\u{a0}: Le canevas PC ne peut pas être \
                  diffusé\u{a0}: le canevas choisi n’existe plus."
+            )
+        );
+        // A reason that is a sentence of its own lost its full stop.
+        assert_eq!(
+            french(
+                "Could not go live: The Mobile canvas cannot stream: Resume the recording before \
+                 going live."
+            )
+            .as_deref(),
+            Some(
+                "Impossible de passer en direct\u{a0}: Le canevas Mobile ne peut pas être \
+                 diffusé\u{a0}: Reprenez l’enregistrement avant de passer en direct."
             )
         );
         // What the system said comes down to a cause.
