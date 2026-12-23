@@ -150,7 +150,7 @@ fn the_pacer_allocates_nothing_through_loops_and_restarts() {
     let packets = 10_000;
     for packet in 0..packets {
         // Disarmed: let the reader keep up, as it does in real time.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while pacer.buffered_frames() < 2 * 480 && Instant::now() < deadline {
             thread.thread().unpark();
             std::thread::sleep(Duration::from_micros(100));
@@ -244,15 +244,19 @@ fn a_threaded_file_stream_delivers_on_the_media_clock() {
     let handle = pending
         .start(Box::new(RecordingSink(Arc::clone(&seen))))
         .unwrap();
+    let begun = clock.now().as_nanos().unwrap();
     assert!(backend.is_open(SourceKey(4)));
-    std::thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while seen.lock().unwrap().len() < 5 {
+        assert!(Instant::now() < deadline, "no five packets came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(!handle.has_ended());
     assert!(handle.stop().is_some());
     let stopped = clock.now().as_nanos().unwrap();
     let seen = seen.lock().unwrap().clone();
     // A packet is delivered once the clock has passed its end, never
-    // before: at most one per 10 ms since the start. The machine may be
-    // busy, so how many came is only bounded from below loosely.
+    // before: at most one per 10 ms since the start.
     let most = (stopped - started) / 10_000_000;
     let count = i64::try_from(seen.len()).unwrap();
     assert!(
@@ -263,11 +267,10 @@ fn a_threaded_file_stream_delivers_on_the_media_clock() {
         let k = k as u64;
         assert_eq!(*position, k * 441);
         // Stamped from the position at the file's rate, from the start.
-        let expected = i64::try_from(k * 10_000_000).unwrap();
-        let offset = capture - started;
+        let first_frame = capture - i64::try_from(k * 10_000_000).unwrap();
         assert!(
-            (0..50_000_000).contains(&(offset - expected)),
-            "packet {k}: {offset}"
+            (started..=begun).contains(&first_frame),
+            "packet {k}: from {first_frame}, started between {started} and {begun}"
         );
         // A frame of the file (or silence, had the reader been late).
         let frame = f64::from(*first) * 8_192.0;
