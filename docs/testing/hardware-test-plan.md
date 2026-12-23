@@ -21,7 +21,7 @@ Benchmarks and measurements are run in release (`--release`) with
 | [7. Displays, cameras, desktop](#7-displays-cameras-and-the-desktop-session) | interactive Windows session | by hand |
 | [8. Long runs and benchmarks](#8-long-runs-soak-and-benchmarks) | any machine, release | by hand |
 | [9. Linux and macOS](#9-linux-and-macos) | Linux, macOS | CI on those runners |
-| [10. Other outside resources](#10-other-outside-resources) | credential store, network | by hand |
+| [10. Other outside resources](#10-other-outside-resources) | credential store, WebView2, network | by hand |
 
 ## 1. Fakes, every system
 
@@ -47,7 +47,7 @@ What this covers that is about hardware or failure, and its command:
 | Leak, short: 12 start and stop cycles, memory and handles come back | the same command |
 | Audio engine over the fake device backend: silence, overload, lost devices, rate changes, hotplug, monitoring latency | `cargo test -p openrecord-audio --test robustness --test hotplug --test monitoring --test engine_fake` |
 | Audio real-time paths allocate nothing | `cargo test -p openrecord-audio --test no_alloc --test effects_no_alloc --test sends_no_alloc --test graph_fade_no_alloc --test monitor_output_no_alloc --test node_kinds_no_alloc` |
-| CPU compositor, preview effects and transitions | `cargo test -p openrecord-compositor --test cpu_transitions --test cpu_stinger --test preview_effects --test preview_transitions --test scene_effects_pipeline --test studio_program` |
+| CPU compositor, preview effects and transitions | `cargo test -p openrecord-compositor --test cpu_transitions --test cpu_stinger --test preview_effects --test preview_transitions --test scene_effects_pipeline --test studio_program --test program_canvas_transitions` |
 | UI rendered headless (GPUI test windows, never on screen) | `cargo test -p openrecord-tests --test ui_render_cost --test ui_mixer_meters` and `cargo test -p openrecord-ui --test headless_smoke` |
 | The handle count of the resource monitor | `cargo test -p openrecord-platform --lib resources` |
 | Port contracts: the same checks of the destinations, preferences, workspace, audio routing and scene stores and the packet store's medium, against the in-memory adapters and the app's JSON files, ring file and hybrid medium (`tests/contracts`) | `cargo test -p openrecord-application --test contracts_in_memory` and `cargo test -p openrecord-storage --test contracts_storage` |
@@ -61,14 +61,25 @@ never pass it silently.
 ## 2. Direct3D 11 on WARP, Windows
 
 WARP is Windows' software rasteriser: it ships with Windows, needs no
-GPU and runs on the CI's Windows runner. These tests create a WARP device
-and, when the machine has one, the default hardware adapter as well; on a
-machine without a GPU only WARP runs.
+GPU and runs on the CI's Windows runner. The targets of this first list
+open nothing else:
 
 ```sh
-cargo test -p openrecord-gpu --test d3d11_device --test d3d11_bridge --test d3d11_transfers
-cargo test -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_hdr_parity --test d3d11_blend --test d3d11_filters --test d3d11_scene_filters --test d3d11_transitions --test d3d11_stinger --test d3d11_zero_copy --test d3d11_recovering_preview --test d3d11_preview_parity --test d3d11_preview_blend --test d3d11_preview_effects --test d3d11_preview_transitions --test scene_composer --test kept_filter_copies
+cargo test -p openrecord-gpu --test d3d11_bridge --test d3d11_transfers
+cargo test -p openrecord-compositor --test d3d11_hdr_parity --test d3d11_full_range --test d3d11_blend --test d3d11_clip_skew --test d3d11_mirror --test d3d11_scale_filter --test d3d11_shrunk_layer --test d3d11_filters --test d3d11_scene_filters --test d3d11_stinger --test d3d11_program_transitions --test d3d11_zero_copy --test d3d11_kept_uploads --test d3d11_recovering_preview --test d3d11_preview_blend --test d3d11_preview_effects --test d3d11_preview_transitions --test kept_filter_copies
 ```
+
+Six targets run on WARP and also on the default hardware adapter,
+when the machine has one. On a computer used for anything else, leave
+them to CI:
+
+```sh
+cargo test -p openrecord-gpu --test d3d11_device
+cargo test -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_preview_parity --test d3d11_transitions --test scene_composer
+```
+
+No target passes a frame between two different graphics cards:
+`d3d11_bridge` joins two WARP devices.
 
 Unit tests inside the crates create WARP devices too: the device, the
 bridge, the HDR formats and device loss in `openrecord-gpu`, the GPU frame
@@ -95,6 +106,8 @@ instead of skip.
 ```sh
 cargo test -p openrecord-audio-codecs --test mf_aac_roundtrip
 cargo test -p openrecord-tests --test six_track_mf_local --test video_file_source
+cargo test -p openrecord-encoding --test mf_video_software
+cargo test -p openrecord-encoding --test mf_adapter_choice
 cargo test -p openrecord-audio-devices --test wasapi_enumerate
 cargo test -p openrecord-virtual-camera-source --test in_process
 ```
@@ -143,8 +156,17 @@ tests that read them need no GPU (section 1). `recording::program_live` also nee
 
 **AMD (AMF) and Intel (Quick Sync)**: through Media Foundation's hardware
 encoders (`openrecord-encoding`), which the app takes when NVENC is not
-there (ADR-0324, ADR-0330). No test opens one and none has run on either:
-what shows it is one recording on an AMD and one on an Intel GPU, with
+there (ADR-0324, ADR-0330). One ignored test opens the card's encoder,
+records five seconds of a scene with it and lets a stream join and leave.
+The app takes the default card first, so `OPENRECORD_TEST_CARD=amd` (or
+`intel`) names the one to try, and the test fails unless that encoder
+held. It has run on neither:
+
+```sh
+OPENRECORD_TEST_CARD=amd cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program
+```
+
+Then one recording in the app on an AMD and one on an Intel GPU, with
 Settings > Output naming the card's encoder.
 
 **A hardware Direct3D 11 adapter** of any vendor:
@@ -180,6 +202,7 @@ capture what is on screen, so nothing private should be showing.
 cargo test -p openrecord-capture --test wgc_live --test wgc_gpu_live --test wgc_region_live --test wgc_window --test dxgi_dup_live -- --ignored
 cargo test -p openrecord-capture --lib -- --ignored duplication
 cargo test -p openrecord-capture --test mf_video_devices_live -- --ignored
+cargo test -p openrecord-capture --test mf_video_device_capture_live -- --ignored --nocapture
 cargo test -p openrecord-tests --test wgc_recording_live -- --ignored
 cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1
 cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1
@@ -187,7 +210,8 @@ cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::live
 ```
 
 `mf_video_devices_live` lists the machine's cameras and capture cards and
-opens the first one's media source. Linux (PipeWire portal) and macOS
+opens the first one's media source; `mf_video_device_capture_live`
+streams pictures from it. Linux (PipeWire portal) and macOS
 (ScreenCaptureKit) capture: none yet.
 
 Whether a window can be seen, with another raised over it, the display
@@ -206,10 +230,15 @@ an otherwise quiet machine.
 | Soak: recording and two loopback destinations for minutes (`OPENRECORD_SOAK_MINUTES`, 30 by default) | `OPENRECORD_SOAK_MINUTES=30 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture recording_and_streaming_stay_bounded_for_minutes` |
 | Leak: many start and stop cycles (`OPENRECORD_SOAK_CYCLES`, 500 by default) | `OPENRECORD_SOAK_CYCLES=500 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture starting_and_stopping_many_times` |
 | Soak: a split recording with sound, its journal and a replay buffer, for simulated minutes (`OPENRECORD_SOAK_SIMULATED_MINUTES`, 240 by default) | `OPENRECORD_SOAK_SIMULATED_MINUTES=240 cargo test --release -p openrecord-tests --test recording_soak -- --ignored --nocapture` |
+| Instant Delay in real time, at 20 minutes, for hours (`OPENRECORD_DELAY_SOAK_HOURS`) | `OPENRECORD_DELAY_SOAK_HOURS=2 cargo test --release -p openrecord-storage --test delay_long_session -- --ignored --nocapture` |
+| The sound of an hour of video still with its picture (Windows, needs ffmpeg) | `cargo test --release -p openrecord-capture --test sound_of_videos -- --ignored --nocapture` |
 | Audio engine, three simulated hours | `cargo test --release -p openrecord-audio --test long_session -- --ignored --nocapture` |
 | Audio clock drift, one simulated hour | `cargo test --release -p openrecord-audio --test drift_two_clocks -- --ignored --nocapture` |
 | Audio benchmarks | `cargo test --release -p openrecord-audio --test bench_mix --test bench_tracks --test bench_track_paths -- --ignored --nocapture --test-threads=1` |
-| Audio encoding benchmarks (Windows, Media Foundation) | `cargo test --release -p openrecord-audio-codecs --test bench_aac --test bench_tracks --test bench_track_encoding -- --ignored --nocapture --test-threads=1` |
+| Audio encoding benchmarks (Windows, Media Foundation) | `cargo test --release -p openrecord-audio-codecs --test bench_aac --test bench_tracks --test bench_track_encoding --test bench_live_mix -- --ignored --nocapture --test-threads=1` |
+| Speed of Microsoft's software VP9, VP8 and H.264 encoders (Windows) | `cargo test -p openrecord-encoding --test mf_vp9_speed --test mf_adapter_choice -- --ignored --nocapture --test-threads=1` |
+| Replays at another speed, for a second of 1080p60 (Windows) | `cargo test --release -p openrecord-tests --test instant_delay_cinema -- --ignored --nocapture` |
+| A picture and a block of sound to a plugin and back | `cargo test -p openrecord-plugins --test media_speed -- --ignored --nocapture` |
 | Compositor filter benchmark | `cargo test --release -p openrecord-compositor --test bench_filters -- --ignored --nocapture` |
 | CPU compositor and preview timings | `cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture` |
 | The benchmark harness, NVENC and hardware preview included, and the comparison with OBS Studio (one step at a time, [the owner's runs](../benchmarks.md#the-owners-runs-adr-0326)) | `tools\bench\owner-run.ps1 build`, then `harness`, `app`, `obs`, `report`, `quality` |
@@ -240,6 +269,7 @@ to 7).
 | Needs | Command |
 | --- | --- |
 | The operating system's credential store (writes test entries and removes them); on Windows the `credential-store` workflow runs it on a throwaway machine when that code changes | `cargo test -p openrecord-storage --test os_credential_store_live -- --ignored --test-threads=1` |
+| The system's WebView2 runtime (starts it in a process of its own, on a page of the test, without a window) | `cargo test -p openrecord-platform --test browser_source -- --ignored --nocapture` |
 | The network (reads the real release list over HTTPS) | `cargo test -p openrecord-updates --lib -- --ignored the_real_list_is_read_over_https` |
 
 ## Adding a test
