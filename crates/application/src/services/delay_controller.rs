@@ -1556,24 +1556,40 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             let old_enough = now_ns.checked_sub(protection.delay_ns)?.saturating_add(1);
             end = end.min(protection.boundary_ns.max(old_enough));
         }
-        let from = end.saturating_sub(duration_ns(self.settings.replay_window));
-        let start = self
-            .source
-            .keyframe_at_or_before(from, Some(epoch))
-            .or_else(|| self.source.keyframe_from(0, Some(epoch)))?;
-        let start = self.first_public(start)?;
-        let length = end.checked_sub(start.capture_ns)?;
-        (length >= duration_ns(self.settings.min_replay)).then_some(ReplayLoop {
-            start,
-            end: None,
-            end_ns: end,
-            offset_ns: now_ns.saturating_sub(start.capture_ns),
-        })
+        loop {
+            let from = end.saturating_sub(duration_ns(self.settings.replay_window));
+            let start = self
+                .source
+                .keyframe_at_or_before(from, Some(epoch))
+                .or_else(|| self.source.keyframe_from(0, Some(epoch)))?;
+            let start = self.first_from(start, self.public_from_ns)?;
+            // Less what the user never wants replayed.
+            let (from_ns, end_ns) = match &self.director {
+                Some(director) => director.replayable(start.capture_ns, end)?,
+                None => (start.capture_ns, end),
+            };
+            if let Some(first) = self.first_from(start, from_ns) {
+                let length = end_ns.saturating_sub(first.capture_ns);
+                if length >= duration_ns(self.settings.min_replay) {
+                    return Some(ReplayLoop {
+                        start: first,
+                        end: None,
+                        end_ns,
+                        offset_ns: now_ns.saturating_sub(first.capture_ns),
+                    });
+                }
+            }
+            if from_ns <= start.capture_ns || from_ns >= end {
+                return None;
+            }
+            // Too short: what comes before the span left out.
+            end = from_ns;
+        }
     }
 
-    /// `key`, or the first keyframe after it of the stream itself.
-    fn first_public(&self, mut key: Keyframe<S::Epoch>) -> Option<Keyframe<S::Epoch>> {
-        while key.capture_ns < self.public_from_ns {
+    /// `key`, or the first keyframe after it captured at `from_ns` or later.
+    fn first_from(&self, mut key: Keyframe<S::Epoch>, from_ns: i64) -> Option<Keyframe<S::Epoch>> {
+        while key.capture_ns < from_ns {
             let next = key.position.checked_add(1)?;
             key = self.source.keyframe_from(next, Some(key.epoch))?;
         }

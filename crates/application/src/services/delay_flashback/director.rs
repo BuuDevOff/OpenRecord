@@ -186,6 +186,12 @@ impl DelayDirector<Epoch> for StoreDirector {
         Some((chosen.start, chosen.end))
     }
 
+    fn replayable(&self, from_ns: i64, to_ns: i64) -> Option<(i64, i64)> {
+        let span = CaptureSpan::new(from_ns, to_ns)?;
+        let free = self.marks.lock().excluded.latest_free(span)?;
+        Some((free.from_ns(), free.to_ns()))
+    }
+
     fn sent(&mut self, capture_ns: i64) {
         self.ledger.sent(capture_ns);
     }

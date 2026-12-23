@@ -355,6 +355,13 @@ pub trait DelayDirector<E>: Send + std::fmt::Debug {
     /// after it, counted as replayed; `None` when nothing qualifies.
     fn replay(&mut self, ask: &ReplayAsk<E>) -> Option<(Keyframe<E>, Keyframe<E>)>;
 
+    /// The latest part of what was captured from `from_ns` up to `to_ns`
+    /// that the user lets be replayed, when the controller replays the last
+    /// moments itself; `None` for no part of it. By default all of it.
+    fn replayable(&self, from_ns: i64, to_ns: i64) -> Option<(i64, i64)> {
+        (from_ns < to_ns).then_some((from_ns, to_ns))
+    }
+
     /// Delayed video captured at `capture_ns` was sent.
     fn sent(&mut self, capture_ns: i64);
 

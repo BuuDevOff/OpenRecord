@@ -39,6 +39,26 @@ fn exclusions_merge_overlapping_and_touching_spans() {
 }
 
 #[test]
+fn the_latest_free_part_of_a_span_stops_at_what_is_excluded() {
+    let mut excluded = Exclusions::default();
+    assert_eq!(excluded.latest_free(span(5, 90)), Some(span(5, 90)));
+    excluded.exclude(span(10, 20));
+    excluded.exclude(span(40, 60));
+    // After the last one, before it when it reaches the end, and beside
+    // those that only touch the span.
+    assert_eq!(excluded.latest_free(span(5, 90)), Some(span(60, 90)));
+    assert_eq!(excluded.latest_free(span(5, 60)), Some(span(20, 40)));
+    assert_eq!(excluded.latest_free(span(5, 50)), Some(span(20, 40)));
+    assert_eq!(excluded.latest_free(span(30, 40)), Some(span(30, 40)));
+    assert_eq!(excluded.latest_free(span(5, 15)), Some(span(5, 10)));
+    assert_eq!(excluded.latest_free(span(45, 55)), None);
+    // One still open runs to the end of time.
+    excluded.begin(70).unwrap();
+    assert_eq!(excluded.latest_free(span(5, 90)), Some(span(60, 70)));
+    assert_eq!(excluded.latest_free(span(75, 90)), None);
+}
+
+#[test]
 fn an_open_exclusion_covers_everything_after_its_start_until_it_ends() {
     let mut excluded = Exclusions::default();
     excluded.exclude(span(100, 200));

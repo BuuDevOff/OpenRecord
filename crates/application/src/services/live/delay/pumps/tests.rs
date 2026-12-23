@@ -16,9 +16,10 @@ use super::{DelayPumps, LaneEffects, PlannedLane, Start};
 use crate::ports::encoding::AudioCodec;
 use crate::ports::instant_delay::DelayReadout;
 use crate::ports::muxing::TrackConfig;
-use crate::ports::preferences::DelayEffectsPreferences;
+use crate::ports::preferences::{DelayEffectsPreferences, DelayProfile};
 use crate::ports::streaming::StreamPacket;
 use crate::services::delay_controller::{DelayMailbox, Lowering, StopChoice, TargetCommand};
+use crate::services::delay_flashback::director::DelayMarks;
 use crate::services::delay_multistream::test_support::{
     FailingMedium, FakeLane, Format, Program, Received,
 };
@@ -765,6 +766,64 @@ fn a_replay_never_shows_what_was_captured_before_the_stream_started() {
         assert!(!replayed.is_empty(), "smart {smart}: nothing was replayed");
         let oldest = replayed.iter().min().unwrap();
         assert!(*oldest >= since, "smart {smart}: {oldest} before {since}");
+    }
+}
+
+/// "Never replay" holds in every profile: the one that opens no codec
+/// replays the last moments itself, less what the user marked.
+#[test]
+fn a_moment_marked_never_to_be_replayed_is_not_replayed_in_any_profile() {
+    for profile in [
+        DelayProfile::Competitive,
+        DelayProfile::Balanced,
+        DelayProfile::Cinematic,
+    ] {
+        let lanes = [lane()];
+        let program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+        let marks = DelayMarks::default();
+        let mut rig = Rig::over(program, Vec::new());
+        rig.pumps = rig.pumps.with_effects(LaneEffects {
+            marks: marks.clone(),
+            chosen: Some(DelayEffectsPreferences::DEFAULT.within(profile)),
+            ..LaneEffects::default()
+        });
+        for planned in planned(lanes.to_vec()) {
+            rig.pumps
+                .add(planned, Start::WithStream, DelayMailbox::new(false));
+        }
+        // The replay buffer keeps what the viewers saw.
+        let _kept = rig.program.store.open_cursor(seconds(60)).expect("cursor");
+        // Viewers saw nine seconds. Marked: from 0.5 s to 1.5 s, and from
+        // 3.5 s to 7.5 s, past what a raise by two seconds lets out.
+        rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 9);
+        let private = [(15, 45), (105, 225)].map(|(from, to)| {
+            (
+                rig.program.video_capture(from),
+                rig.program.video_capture(to),
+            )
+        });
+        for (from, to) in private {
+            marks.exclude(from, to);
+        }
+        let asked_at = rig.now;
+        rig.target(TargetCommand::to(seconds(DELAY_SECONDS + 2)));
+        rig.run(&lanes, 2 * Format::DEFAULT.gop - 5);
+        let replayed: Vec<Received> = lanes[0]
+            .received()
+            .into_iter()
+            .filter(|got| got.at_ns > asked_at)
+            .collect();
+        assert!(!replayed.is_empty(), "{profile:?}: nothing was replayed");
+        for packet in replayed.iter().filter(|got| got.content.0 == 0) {
+            let capture = capture_of(&rig.program, packet);
+            assert!(
+                !private
+                    .iter()
+                    .any(|(from, to)| (*from..*to).contains(&capture)),
+                "{profile:?}: {packet:?} was marked never to be replayed"
+            );
+        }
+        assert_eq!(lanes[0].rejected(), 0);
     }
 }
 

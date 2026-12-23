@@ -740,7 +740,8 @@ Code: `delay_flashback/director.rs`, `delay_protection/clip.rs`,
   Cinematic adds the REPLAY sign, slow motion and a faster catch-up.
 - **Marks** are toggled in the quick control's menu while a stream is
   delayed, on the media clock: one span to jump over at a time, and
-  "Never replay". They are forgotten when the stream ends.
+  "Never replay", which holds in every profile. They are forgotten when
+  the stream ends.
 - **The user's clip** (a picture, 30 s of a video, 10 s of a scene without
   its captures) is encoded when the stream starts delayed, by a second
   session of the stream's encoders, on the thread

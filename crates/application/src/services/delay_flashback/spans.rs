@@ -217,6 +217,26 @@ impl Exclusions {
             || self.spans.iter().any(|held| held.overlaps(span))
     }
 
+    /// The latest part of `span` that shares no capture time with an
+    /// exclusion; `None` when all of it is excluded.
+    #[must_use]
+    pub fn latest_free(&self, span: CaptureSpan) -> Option<CaptureSpan> {
+        let mut to_ns = self
+            .open
+            .map_or(span.to_ns, |open_ns| open_ns.min(span.to_ns));
+        // Sorted, and none overlaps another.
+        for held in self.spans.iter().rev() {
+            if held.from_ns >= to_ns {
+                continue;
+            }
+            if held.to_ns < to_ns {
+                return CaptureSpan::new(span.from_ns.max(held.to_ns), to_ns);
+            }
+            to_ns = held.from_ns;
+        }
+        CaptureSpan::new(span.from_ns, to_ns)
+    }
+
     fn merge_touching(&mut self) {
         let mut merged: usize = 0;
         for index in 1..self.spans.len() {
