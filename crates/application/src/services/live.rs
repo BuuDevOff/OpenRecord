@@ -103,6 +103,7 @@ mod canvases;
 pub mod delay;
 mod ending;
 mod lost;
+mod measures;
 pub mod relay;
 mod titles;
 pub mod upload;
@@ -733,12 +734,20 @@ impl LiveService {
         let chosen = self.chosen_kbps(&enabled);
         // With canvases, a chosen bitrate is an encode of its own; the
         // others share one at the lowest of their platforms' limits.
-        // Through a relay the profiles are not read.
-        let apart = self.canvases.is_some() && !relayed;
+        // Through a relay the profiles are not read, and a delay sends the
+        // program to all.
+        let apart = !relayed && !self.all_on_program(&enabled);
+        let beside = if apart {
+            self.beside(&enabled)
+        } else {
+            vec![None; enabled.len()]
+        };
         let max_kbps = enabled
             .iter()
             .zip(&chosen)
-            .filter_map(|(destination, chosen)| {
+            .zip(&beside)
+            .filter(|(_, beside)| beside.is_none())
+            .filter_map(|((destination, chosen), _)| {
                 let limit = || platform_cap(std::iter::once(&destination.platform));
                 match chosen {
                     Some(_) if apart => None,
@@ -768,13 +777,15 @@ impl LiveService {
             let channels = enabled
                 .iter()
                 .zip(&chosen)
-                .filter(|(destination, _)| takes(std::slice::from_ref(&destination.platform)))
-                .map(|(destination, chosen)| Sender {
+                .zip(self.shared_beside(&enabled, &chosen, &beside))
+                .filter(|((destination, _), _)| takes(std::slice::from_ref(&destination.platform)))
+                .map(|((destination, chosen), shared)| Sender {
                     destination: destination.id,
                     protocol: destination.protocol,
                     video_kbps: chosen
                         .filter(|_| apart)
-                        .map(|kbps| self.outputs.own_encode_kbps(kbps)),
+                        .map(|kbps| self.outputs.own_encode_kbps(kbps))
+                        .or(shared),
                 })
                 .collect();
             (channels, FanOut::Direct)
@@ -1027,7 +1038,7 @@ impl GoLive for LiveService {
         if !matches!(*self.lock(), State::Live { .. }) {
             return None;
         }
-        self.outputs.stream_health().map(live_health)
+        self.health_of_all()
     }
 
     fn upload_check(&self) -> UploadCheck {

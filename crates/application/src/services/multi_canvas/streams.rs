@@ -65,7 +65,7 @@ use crate::services::destinations::{
     DestinationError, PublishTarget, ResolvedTarget, StreamProfiles,
 };
 use crate::services::live::{platform_gate, RESUME_FIRST};
-use crate::services::program_output::{OutputError, ProgramOutputs, StreamLife};
+use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth, StreamLife};
 use crate::services::streaming::StreamingService;
 
 /// Room of the subscription [`CanvasStatuses::subscribe`] returns.
@@ -338,6 +338,45 @@ impl CanvasStreams {
             .iter()
             .map(|running| running.outputs.stream_life())
             .collect()
+    }
+
+    /// What each of these streams lost or left out on this computer.
+    #[must_use]
+    pub fn healths(&self) -> Vec<StreamHealth> {
+        self.lock()
+            .running
+            .iter()
+            .filter_map(|running| running.outputs.stream_health())
+            .collect()
+    }
+
+    /// The canvas other than the program's that each of `destinations`
+    /// takes with `profiles` on the saved set; `None` for the program's.
+    #[must_use]
+    pub fn beside(
+        &self,
+        destinations: &[DestinationId],
+        profiles: &StreamProfiles,
+    ) -> Vec<Option<CanvasId>> {
+        let (set, primary) = (self.canvases.canvas_set(), self.canvases.primary());
+        let unresolved = |id| Err(DestinationError::NotFound(id));
+        destinations
+            .iter()
+            .map(|&id| {
+                canvas_of(&unresolved(id), id, profiles, set.as_ref()?)
+                    .ok()?
+                    .filter(|canvas| Some(*canvas) != primary)
+            })
+            .collect()
+    }
+
+    /// The video bitrate of the encoder the destinations of `canvas` share
+    /// at `max_kbps` at most, when it is known before it starts.
+    #[must_use]
+    pub fn shared_kbps(&self, canvas: CanvasId, max_kbps: Option<u32>) -> Option<u32> {
+        let outputs = self.canvases.outputs(canvas).ok()?;
+        let planned = outputs.planned_stream(max_kbps).video_kbps;
+        planned.or_else(|| outputs.start_kbps(max_kbps))
     }
 
     /// End the streams of the canvases whose pipeline ended on its own;

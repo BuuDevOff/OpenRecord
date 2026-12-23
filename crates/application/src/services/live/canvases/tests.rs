@@ -1,6 +1,8 @@
 //! Go Live on the PC and the Mobile canvas, over fake launchers, one per
 //! canvas, and a fake transport: nothing here opens a socket.
 
+mod measures;
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

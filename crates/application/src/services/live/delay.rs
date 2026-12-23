@@ -595,6 +595,17 @@ impl InstantDelay {
         Ok(self.saved()?.armed())
     }
 
+    /// Whether a stream to `destinations` started now would hold one of
+    /// them back, by the settings saved; not when they cannot be read, as
+    /// nothing would start.
+    #[must_use]
+    pub fn would_delay(&self, destinations: &[StreamedDestination]) -> bool {
+        self.saved().is_ok_and(|saved| {
+            let plan = plan::resolve(&saved.settings, &saved.plan, destinations);
+            !plan::longest(&plan).is_off()
+        })
+    }
+
     /// What each of `destinations` plays in the stream starting now
     /// ([`plan::resolve`]), by the settings [`Self::begin`] read.
     ///
