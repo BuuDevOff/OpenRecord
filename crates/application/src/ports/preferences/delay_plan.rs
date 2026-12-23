@@ -154,6 +154,14 @@ impl DelayPlanPreferences {
         self.destinations.push(setting);
         true
     }
+
+    /// Drop what was set for `destination`. Returns whether anything was.
+    pub fn forget(&mut self, destination: DestinationId) -> bool {
+        let before = self.destinations.len();
+        self.destinations
+            .retain(|kept| kept.destination != destination);
+        self.destinations.len() != before
+    }
 }
 
 impl Default for DelayPlanPreferences {

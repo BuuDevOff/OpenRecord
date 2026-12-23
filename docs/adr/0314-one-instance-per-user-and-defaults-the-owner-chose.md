@@ -93,16 +93,17 @@ no implementation yet: every start goes on, as before.
 
 ### 3. Competitive Protection covers every platform
 
-The default is the one ADR-0235 proposed and ADR-0282 built: every
-platform of the catalog, self-hosted ones included, and any platform it
-does not know; only the custom server is left out. The Instant Delay page
-now says it, and each channel has a **Competitive Protection** switch: a
-custom server anyone can watch may be covered, a self-hosted channel only
-friends watch may be left out. `DestinationDelaySetting::protected` keeps
-the user's word (`None` follows the platform), in version 26 of the
-preferences. Leaving a channel out that lowers a delay a lot asks first, as
-any other change of the section. The relay cannot be left out: it feeds
-every channel.
+The default is the one ADR-0235 proposed and ADR-0282 built: every platform of
+the catalog, self-hosted ones included, and any platform it does not know;
+only the custom server is left out. The Instant Delay page now says it, and
+each channel has a **Competitive Protection** switch: a custom server anyone
+can watch may be covered, a self-hosted channel only friends watch may be left
+out. `DestinationDelaySetting::protected` keeps the user's word (`None`
+follows the platform), in version 26 of the preferences. Leaving a channel out
+that lowers a delay a lot asks first, as any other change of the section. A
+channel removed gives its number to the next one added, which drops what was
+set under it: a new channel is covered as its platform says, never left out
+because another one was. The relay cannot be left out: it feeds every channel.
 
 ### 4. The camera format on air wins
 
@@ -177,6 +178,8 @@ preview change what viewers see.
   `apps/desktop/src/instant_delay_tests.rs`: the user's word over the
   platform's, the two switches, the file, and the composition.
 
+- `services/destinations.rs` and `apps/desktop/src/instant_delay_tests.rs`: a
+  channel given a removed one's number is covered as its platform says.
 - `video_devices/on_air_tests.rs`, over a fake camera that must never be
   open twice: the program takes its format from a preview that came first
   and gives it back, a transition swaps the formats, no view goes dark

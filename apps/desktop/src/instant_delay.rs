@@ -358,7 +358,8 @@ pub fn compose(
 /// `writers` and `schedulers` once a stream is delayed, and what the
 /// viewers do not see is saved through `clips` when the user asks. The
 /// emergency slate is encoded by `outputs`' own encoder when a stream is
-/// first delayed.
+/// first delayed. A channel added later drops the delay settings a removed
+/// one left under its number.
 pub fn compose_with(
     services: &mut UiServices,
     outputs: &Arc<ProgramOutputs>,
@@ -369,6 +370,9 @@ pub fn compose_with(
 ) -> Arc<InstantDelay> {
     let preferences = Arc::clone(&services.preferences);
     clear_stale_rings(preferences.as_ref());
+    services
+        .destination_service
+        .keep_delays_in(Arc::clone(&preferences));
     let space: Arc<dyn VolumeSpaceProbe> = Arc::new(FsVolumeSpace);
     let folder = Arc::new(DelayFolderService::new(
         Arc::clone(&preferences),

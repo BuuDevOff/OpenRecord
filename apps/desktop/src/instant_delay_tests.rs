@@ -650,6 +650,49 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
 }
 
 #[test]
+fn a_channel_added_after_one_was_removed_is_covered_as_its_platform_says() {
+    use openrecord_application::services::destinations::DestinationDraft;
+    use openrecord_domain::{ids::DestinationId, platform::PlatformId, stream::Protocol};
+
+    let folder = Scratch::new("reused");
+    let preferences = preferences_in(&folder.0);
+    // The first number was a channel the user left out, removed since.
+    let first = DestinationId::from_raw(1);
+    let mut plan = DelayPlanPreferences::DEFAULT;
+    assert!(plan.set(DestinationDelaySetting {
+        protected: Some(false),
+        ..DestinationDelaySetting::unset(first)
+    }));
+    preferences.save_delay_plan(&plan).unwrap();
+    let mut services = UiServices::in_memory();
+    services.preferences = Arc::clone(&preferences) as _;
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::new(NoProgram),
+        Arc::new(openrecord_muxing::Muxer::default()),
+    ));
+    compose_with(
+        &mut services,
+        &outputs,
+        Arc::new(SystemMediaClock::new()),
+        Arc::new(NoClips),
+        Arc::new(Counted::default()) as _,
+        Arc::new(Counted::default()) as _,
+    );
+
+    let draft = DestinationDraft {
+        platform: PlatformId::new("twitch"),
+        channel: "nova_plays".into(),
+        protocol: Protocol::Rtmps,
+        ingest_url: None,
+        enabled: true,
+    };
+    let added = services.destination_service.add(&draft, None).unwrap();
+    assert_eq!(added, first);
+    let plan = preferences.delay_plan().unwrap().expect("a plan");
+    assert_eq!(plan.protected(added), None);
+}
+
+#[test]
 fn the_ring_file_stays_out_of_the_recordings_and_the_crash_reports() {
     // The worst place the user can choose: the recordings folder.
     let folder = Scratch::new("private");

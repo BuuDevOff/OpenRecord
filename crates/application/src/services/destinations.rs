@@ -44,6 +44,7 @@ use crate::ports::destinations::{
     CredentialKey, CredentialKind, CredentialStore, DestinationRepository, Secret,
 };
 use crate::ports::encoding::BackendDescriptor;
+use crate::ports::preferences::PreferencesStore;
 
 mod metadata;
 mod profiles;
@@ -684,6 +685,9 @@ pub struct DestinationService {
     /// The video encoders of this computer, once the caller has probed
     /// them; stream profiles are checked against them (ADR-0178).
     encoders: Mutex<Option<Vec<BackendDescriptor>>>,
+    /// Where the delay of each destination is kept, once the caller gave
+    /// it ([`Self::keep_delays_in`]).
+    delays: Mutex<Option<Arc<dyn PreferencesStore>>>,
 }
 
 impl fmt::Debug for DestinationService {
@@ -706,7 +710,40 @@ impl DestinationService {
             credentials,
             write: Mutex::new(()),
             encoders: Mutex::new(None),
+            delays: Mutex::new(None),
         }
+    }
+
+    /// The delay of each destination is kept in `preferences`: a new
+    /// destination never starts with what the user set for a removed one
+    /// that had its identifier (ADR-0314).
+    pub fn keep_delays_in(&self, preferences: Arc<dyn PreferencesStore>) {
+        *self.delays.lock().unwrap_or_else(PoisonError::into_inner) = Some(preferences);
+    }
+
+    /// Drop the delay settings a removed destination left under `id`: its
+    /// delay, and whether Competitive Protection covers it.
+    fn forget_delay(&self, id: DestinationId) -> Result<(), DestinationError> {
+        let delays = self
+            .delays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(preferences) = delays else {
+            return Ok(());
+        };
+        let plan = preferences
+            .delay_plan()
+            .map_err(DestinationError::Storage)?;
+        let Some(mut plan) = plan else {
+            return Ok(());
+        };
+        if plan.forget(id) {
+            preferences
+                .save_delay_plan(&plan)
+                .map_err(DestinationError::Storage)?;
+        }
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, ()> {
@@ -753,8 +790,10 @@ impl DestinationService {
     /// Secrets left under the new identifier by an earlier crash are
     /// deleted first, so the new destination never inherits one; when the
     /// credential store is unavailable the destination is therefore not
-    /// added. The key is stored before the destination; if the destination
-    /// then fails to save, the key is deleted again.
+    /// added. The delay settings a removed destination left under it are
+    /// dropped too ([`Self::keep_delays_in`]). The key is stored before the
+    /// destination; if the destination then fails to save, the key is
+    /// deleted again.
     pub fn add(
         &self,
         draft: &DestinationDraft,
@@ -787,6 +826,7 @@ impl DestinationService {
         let _guard = self.lock();
         let id = next_id(&self.list()?)?;
         self.delete_secrets(id)?;
+        self.forget_delay(id)?;
         let secrets = [
             (CredentialKind::StreamKey, stream_key.as_ref()),
             (CredentialKind::SrtPassphrase, srt_passphrase.as_ref()),
@@ -1228,6 +1268,35 @@ mod tests {
         assert_eq!(id, stale);
         assert!(!f.service.has_stream_key(id).unwrap());
         assert!(f.credentials.load(token(id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_destination_never_inherits_the_delay_settings_of_a_removed_one() {
+        use crate::in_memory::InMemoryPreferencesStore;
+        use crate::ports::preferences::{DelayPlanPreferences, DestinationDelaySetting};
+
+        let f = fixture();
+        let preferences = Arc::new(InMemoryPreferencesStore::default());
+        f.service.keep_delays_in(preferences.clone());
+        let kept = f.service.add(&twitch(), None).unwrap();
+        assert_eq!(preferences.delay_plan().unwrap(), None, "nothing to drop");
+        let removed = f.service.add(&twitch(), None).unwrap();
+        // Both left out of Competitive Protection by the user.
+        let mut plan = DelayPlanPreferences::DEFAULT;
+        for id in [kept, removed] {
+            assert!(plan.set(DestinationDelaySetting {
+                protected: Some(false),
+                ..DestinationDelaySetting::unset(id)
+            }));
+        }
+        preferences.save_delay_plan(&plan).unwrap();
+        f.service.remove(removed).unwrap();
+
+        let added = f.service.add(&twitch(), None).unwrap();
+        assert_eq!(added, removed, "the identifier is used again");
+        let plan = preferences.delay_plan().unwrap().unwrap();
+        assert_eq!(plan.protected(added), None, "covered, as its platform says");
+        assert_eq!(plan.protected(kept), Some(false));
     }
 
     #[test]
