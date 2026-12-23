@@ -111,7 +111,8 @@ fn with_tooltip(
         });
     }
     let current = state.read(cx);
-    let visible = (current.hovered || by_keyboard) && !current.dismissed;
+    let by_pointer = current.hovered && !pointer_left(window, cx);
+    let visible = (by_pointer || by_keyboard) && !current.dismissed;
     let control = Rc::clone(&current.control);
     let laid_out = control.get();
     let on_hover = state.clone();
@@ -139,6 +140,30 @@ fn with_tooltip(
         element
     }
 }
+
+/// Whether the pointer is known to be out of `window`. On Windows GPUI
+/// tells the window, and draws it again, but not its elements: `on_hover`
+/// goes on saying that the pointer is on the one it left from, such as
+/// the close button in the corner, or minimize once the window is gone.
+/// The other systems tell the elements.
+#[cfg(not(test))]
+fn pointer_left(window: &Window, _cx: &App) -> bool {
+    cfg!(windows) && !window.is_window_hovered()
+}
+
+/// The test platform never says that the pointer is over a window: a test
+/// says when it left.
+#[cfg(test)]
+fn pointer_left(_window: &Window, cx: &App) -> bool {
+    cx.has_global::<PointerLeft>()
+}
+
+/// Unit tests: the pointer is out of the window while this global is set.
+#[cfg(test)]
+struct PointerLeft;
+
+#[cfg(test)]
+impl gpui::Global for PointerLeft {}
 
 /// The pointer came in (start the delay) or left (hide, forget Escape).
 fn hover(state: &gpui::Entity<TooltipState>, inside: bool, cx: &mut App) {
@@ -305,6 +330,41 @@ mod tests {
         // The focus is elsewhere; Escape still hides it.
         press(&mut cx, "escape");
         assert!(!shown(&mut cx), "hidden after Escape");
+    }
+
+    /// Windows does not tell the control that the pointer went out of the
+    /// window over its edge, as it does from the close button.
+    #[test]
+    fn it_goes_when_the_pointer_leaves_the_window() {
+        let (mut cx, _) = open();
+        let at = centre(&mut cx, "control");
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor().advance_clock(motion::TOOLTIP_DELAY);
+        cx.run_until_parked();
+        assert!(shown(&mut cx));
+        cx.update(|window, cx| {
+            cx.set_global(PointerLeft);
+            window.refresh();
+        });
+        assert!(!shown(&mut cx), "the pointer is over another window");
+        cx.update(|window, cx| {
+            cx.remove_global::<PointerLeft>();
+            window.refresh();
+        });
+        assert!(shown(&mut cx), "back on the control");
+    }
+
+    /// The keyboard's tooltip does not need the pointer.
+    #[test]
+    fn the_keyboard_shows_it_with_the_pointer_out_of_the_window() {
+        let (mut cx, host) = open();
+        cx.update(|_, cx| cx.set_global(PointerLeft));
+        let focus = host
+            .read_with(&cx, |host, _| host.state.clone())
+            .expect("focus");
+        press(&mut cx, "tab");
+        cx.update(|window, cx| window.focus(&focus, cx));
+        assert!(shown(&mut cx));
     }
 
     /// Two rows, each with a control that takes no focus and its own
