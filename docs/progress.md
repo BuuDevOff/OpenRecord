@@ -69,11 +69,16 @@ entry below.
   The ignored tests need a device, a GPU encoder, a desktop or hours;
   Linux and macOS prove that the code builds and passes there, not that
   the app runs on a desktop.
-- **One test is not settled.** The soak of a split recording
-  (`tests/tests/recording_soak.rs`) failed once on Windows, on
-  `5bd3178d`: nine readings of the live heap between 4.7 and 4.9 MB, and
-  the last at 5.6 MB. It passed in the runs after it; its cause is being
-  looked for.
+- **A test that failed once on Windows.** The soak of a split recording
+  (`tests/tests/recording_soak.rs`) read 5.6 MB of live heap at its last
+  reading on `5bd3178d`, after nine between 4.7 and 4.9 MB. The test read
+  while packets still waited for the file: with the file's writer slowed
+  on purpose, 38 FLAC packets, 0.94 MB, were in its queue, which is
+  bounded. The size matches that run; its log cannot name the stage. A
+  reading now waits until every packet is in the file and in the replay
+  (`76f9a9fc`), the monitor's own buffer is left out (`ed8cb0ce`), and the
+  heap may grow by 128 KB instead of 256. No product code changed. The
+  hours-long variant was not run again.
 - **Instant Delay in real time.** A session of two hours passed on a
   computer kept busy by builds: 553,285 packets, 222 changes of the
   delay, no fault, nothing early, memory unchanged. Two earlier sessions
