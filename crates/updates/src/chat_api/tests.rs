@@ -308,34 +308,56 @@ fn a_youtube_chat_waits_for_the_stream_and_renews_a_refused_token() {
     );
 }
 
-/// The first page after a failed request holds messages already read: Chat
-/// Global shows each once.
+/// A failed request is made again from the same page, and a page YouTube
+/// does not know any more from the first: no message and no alert is lost,
+/// and none comes twice.
 #[test]
 fn a_youtube_chat_read_again_after_a_failure_shows_each_message_once() {
+    use openrecord_application::services::alerts::AlertService;
     use openrecord_application::services::chat::ChatService;
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
 
-    let failed = AtomicUsize::new(0);
+    let joined_member = |id: &str| {
+        json!({ "id": id, "snippet": { "type": "newSponsorEvent" },
+            "authorDetails": { "displayName": id } })
+    };
+    let (lost, unknown) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let server = TestApi::start(move |request: &Request| match request.path.as_str() {
         path if path.starts_with("/youtube/v3/liveBroadcasts?") => (200, LIVE.to_owned()),
-        PAGE if failed.load(Ordering::SeqCst) == 0 => page(
-            &[written("m-1", "nova", "one"), written("m-2", "luna", "two")],
+        PAGE if unknown.load(Ordering::SeqCst) == 0 => page(
+            &[written("m-1", "nova", "one"), joined_member("before")],
             "lost",
         ),
         PAGE => page(
             &[
                 written("m-1", "nova", "one"),
+                joined_member("before"),
                 written("m-2", "luna", "two"),
+                joined_member("during"),
                 written("m-3", "nova", "three"),
+                joined_member("after"),
             ],
             "next",
         ),
-        path if path.ends_with("&pageToken=lost") => {
-            failed.fetch_add(1, Ordering::SeqCst);
-            (503, String::new())
+        path if path.ends_with("&pageToken=lost") => match lost.fetch_add(1, Ordering::SeqCst) {
+            0 => (503, String::new()),
+            _ => page(
+                &[written("m-2", "luna", "two"), joined_member("during")],
+                "unknown",
+            ),
+        },
+        path if path.ends_with("&pageToken=unknown") => {
+            unknown.fetch_add(1, Ordering::SeqCst);
+            google_error(400, "pageTokenInvalid")
         }
         _ => page(&[], "next"),
     });
     let chat = Arc::new(ChatService::default());
+    let alerts = Arc::new(AlertService::new());
+    chat.send_alerts_to(Arc::clone(&alerts));
+    let widget = SourceId::from_raw(1);
+    let _drawn = alerts.watch(widget, &AlertWidget::default());
     let youtube = YouTubeChat::for_tests(server.base(), Account::with(&YOUTUBE_CHAT_SCOPES));
     chat.join(&youtube, "Nova").unwrap();
     let shown = || -> Vec<String> {
@@ -352,6 +374,50 @@ fn a_youtube_chat_read_again_after_a_failure_shows_each_message_once() {
     }
     chat.leave_all();
     assert_eq!(shown(), ["one", "two", "three"]);
+    let told: Vec<String> = (0..60)
+        .filter_map(|seconds| alerts.shown(widget, Duration::from_secs(seconds)))
+        .map(|(card, _)| card.headline)
+        .collect();
+    let mut told = told;
+    told.dedup();
+    assert_eq!(told, ["during subscribed", "after subscribed"]);
+}
+
+/// The first page of a stream that starts while its chat is waited for
+/// holds nothing from before the user came.
+#[test]
+fn the_first_alerts_of_a_stream_waited_for_are_told() {
+    let asked = AtomicUsize::new(0);
+    let server = TestApi::start(move |request: &Request| {
+        if request.path.contains("liveBroadcasts") {
+            return match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => (200, r#"{"items":[]}"#.to_owned()),
+                _ => (200, LIVE.to_owned()),
+            };
+        }
+        page(
+            &[json!({ "id": "s", "snippet": { "type": "newSponsorEvent" },
+                "authorDetails": { "displayName": "Luna" } })],
+            "next",
+        )
+    });
+    let recorder = Arc::new(Recorder::default());
+    let connection = YouTubeChat::for_tests(server.base(), Account::with(&YOUTUBE_CHAT_SCOPES))
+        .join("Nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    let told = |events: &[ChatEvent]| {
+        let alert = |event: &&ChatEvent| matches!(event, ChatEvent::Alert(_));
+        events.iter().filter(alert).count()
+    };
+    recorder.wait(|events| told(events) == 1);
+    // The item is on every page here: it is told once.
+    let deadline = Instant::now() + WAIT;
+    while server.requests().len() < 6 {
+        assert!(Instant::now() < deadline, "the chat is not read any more");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(connection);
+    assert_eq!(told(&recorder.events.lock().unwrap()), 1);
 }
 
 #[test]

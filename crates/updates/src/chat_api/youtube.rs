@@ -15,12 +15,15 @@
 //! it comes back with the next page.
 //!
 //! A Super Chat, a Super Sticker, a new or a renewed membership and gifted
-//! memberships are alerts, except on the first page, which holds what
-//! happened before the chat was joined.
+//! memberships are alerts, except on the first page of a stream already on
+//! air when the chat was joined: it holds what happened before. A request
+//! that fails is made again from the same page, so that nothing written
+//! meanwhile is lost ([`Reading`]).
 //!
 //! Reading needs one of [`YOUTUBE_CHAT_SCOPES`] or
 //! `youtube.readonly`; writing one of [`YOUTUBE_CHAT_SCOPES`].
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -179,6 +182,49 @@ impl ChatProvider for YouTubeChat {
     }
 }
 
+/// Most paid messages and memberships remembered as told.
+const MAX_TOLD: usize = 500;
+
+/// Where one live chat was read to, kept while its requests fail.
+struct Reading {
+    /// The chat's identifier.
+    chat: String,
+    /// The page to ask for next; `None` for the first.
+    page: Option<String>,
+    /// Whether the first page tells alerts: the stream started while the
+    /// chat was already waited for.
+    from_start: bool,
+    /// The identifiers of the items whose alert was told or left out, in
+    /// case a page gives them again.
+    told: VecDeque<String>,
+}
+
+impl Reading {
+    fn new(chat: String, from_start: bool) -> Self {
+        Self {
+            chat,
+            page: None,
+            from_start,
+            told: VecDeque::new(),
+        }
+    }
+
+    /// Whether `item`, whose alert is about to be told, is a new one.
+    fn is_new(&mut self, item: &Value) -> bool {
+        let Some(id) = item["id"].as_str().filter(|id| !id.is_empty()) else {
+            return true;
+        };
+        if self.told.iter().any(|told| told == id) {
+            return false;
+        }
+        if self.told.len() == MAX_TOLD {
+            self.told.pop_front();
+        }
+        self.told.push_back(id.to_owned());
+        true
+    }
+}
+
 /// How reading one live chat ended.
 enum Ended {
     /// The chat was left.
@@ -192,9 +238,17 @@ enum Ended {
 fn run(session: &Session, waits: Waits) {
     session.status(ChatStatus::Connecting);
     let mut attempt = 0u32;
+    let mut reading: Option<Reading> = None;
+    let mut waited = false;
     while !session.stopped() {
         let ended = match live_chat(session) {
-            Ok(Some(chat)) => read(session, &chat, waits, &mut attempt),
+            Ok(Some(chat)) => {
+                let reading = match reading.take().filter(|reading| reading.chat == chat) {
+                    Some(same) => reading.insert(same),
+                    None => reading.insert(Reading::new(chat, waited)),
+                };
+                read(session, reading, waits, &mut attempt)
+            }
             Ok(None) => Ended::StreamOver,
             Err(trouble) => Ended::Failed(trouble),
         };
@@ -202,6 +256,7 @@ fn run(session: &Session, waits: Waits) {
             Ended::Left => return,
             Ended::StreamOver => {
                 attempt = 0;
+                waited = true;
                 session.status(ChatStatus::NotLive);
                 if !session.wait_refusing(waits.not_live, ChatError::NotJoined) {
                     return;
@@ -234,15 +289,16 @@ fn live_chat(session: &Session) -> Result<Option<String>, Trouble> {
         .map(str::to_owned))
 }
 
-/// Read `chat` page after page, and write to it, until it is left or ends.
-fn read(session: &Session, chat: &str, waits: Waits, attempt: &mut u32) -> Ended {
-    let mut page: Option<String> = None;
+/// Read a chat page after page from where `reading` is, and write to it,
+/// until it is left or ends.
+fn read(session: &Session, reading: &mut Reading, waits: Waits, attempt: &mut u32) -> Ended {
+    let mut joined = false;
     loop {
         let mut path = format!(
             "/youtube/v3/liveChat/messages?liveChatId={}&part=id,snippet,authorDetails",
-            encoded(chat)
+            encoded(&reading.chat)
         );
-        if let Some(token) = &page {
+        if let Some(token) = &reading.page {
             path.push_str("&pageToken=");
             path.push_str(&encoded(token));
         }
@@ -256,33 +312,43 @@ fn read(session: &Session, chat: &str, waits: Waits, attempt: &mut u32) -> Ended
             {
                 return Ended::StreamOver;
             }
+            // The page is not known any more: from the last minutes again.
+            Err(Trouble::Status(400 | 404, _)) if reading.page.is_some() => {
+                reading.page = None;
+                reading.from_start = true;
+                continue;
+            }
             Err(trouble) => return Ended::Failed(trouble),
         };
         let Some(items) = answer["items"].as_array() else {
             return Ended::Failed(Trouble::Protocol);
         };
-        if page.is_none() {
-            *attempt = 0;
+        *attempt = 0;
+        if !std::mem::replace(&mut joined, true) {
             session.status(ChatStatus::Joined);
         }
+        let tells = reading.page.is_some() || reading.from_start;
         let mut over = !answer["offlineAt"].is_null();
         for item in items {
             over |= item["snippet"]["type"] == "chatEndedEvent";
-            for event in events(item, page.is_some()) {
-                session.sink.deliver(event);
+            for event in events(item) {
+                let told = matches!(event, ChatEvent::Alert(_));
+                if !told || (reading.is_new(item) && tells) {
+                    session.sink.deliver(event);
+                }
             }
         }
         if over {
             return Ended::StreamOver;
         }
-        page = answer["nextPageToken"].as_str().map(str::to_owned);
-        if page.is_none() {
+        let Some(next) = answer["nextPageToken"].as_str() else {
             return Ended::Failed(Trouble::Protocol);
-        }
+        };
+        reading.page = Some(next.to_owned());
         let asked = Duration::from_millis(answer["pollingIntervalMillis"].as_u64().unwrap_or(0));
         let wait = asked.clamp(waits.poll, MAX_POLL);
         if !session.wait(wait, |text| {
-            if let Err(trouble) = write(session, chat, text) {
+            if let Err(trouble) = write(session, &reading.chat, text) {
                 session.sink.deliver(ChatEvent::NotSent(trouble.error()));
             }
         }) {
@@ -305,8 +371,8 @@ fn write(session: &Session, chat: &str, text: &str) -> Result<(), Trouble> {
         .map(drop)
 }
 
-/// What one item of a page stands for; an alert only with `alerts`.
-fn events(item: &Value, alerts: bool) -> Vec<ChatEvent> {
+/// What one item of a page stands for: a message, an alert, or both.
+fn events(item: &Value) -> Vec<ChatEvent> {
     let snippet = &item["snippet"];
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let (written, kind) = match snippet["type"].as_str().unwrap_or_default() {
@@ -549,7 +615,7 @@ mod tests {
             json!({ "snippet": { "type": "userBannedEvent", "userBannedDetails": [] } }),
             json!({ "snippet": { "type": "textMessageEvent" } }),
         ] {
-            assert_eq!(events(&item, true), [], "{item}");
+            assert_eq!(events(&item), [], "{item}");
         }
     }
 
@@ -577,14 +643,13 @@ mod tests {
         .into_iter()
         .map(|snippet| {
             let item = json!({ "id": "m0", "snippet": snippet, "authorDetails": author });
-            assert!(!events(&item, true).is_empty(), "{item}");
+            assert!(!events(&item).is_empty(), "{item}");
             serde_json::to_vec(&item).expect("an item")
         })
         .collect();
         crate::fuzz_tests::json::check("youtube chat items", seeds, 4000, |input| {
             if let Ok(item) = serde_json::from_slice::<Value>(input) {
-                assert!(events(&item, true).len() <= 2, "a message and its alert");
-                assert!(events(&item, false).len() <= 1, "no alert asked for");
+                assert!(events(&item).len() <= 2, "a message and its alert");
             }
         });
         let times = ["2023-11-14T22:13:20.123456Z", "2024-02-29T00:00:00-00:30"];
