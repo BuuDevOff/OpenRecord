@@ -289,7 +289,7 @@ folder unless Settings > Recording names another.
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo run -p xtask --locked -- check-architecture
-cargo test --workspace --no-fail-fast
+cargo test --workspace --locked --no-fail-fast   # in four groups of crates
 ```
 
 and `cargo deny check` and `cargo audit` in a workflow of their own
