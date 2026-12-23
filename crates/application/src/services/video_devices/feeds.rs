@@ -488,7 +488,10 @@ impl Runner {
                     self.set_lender(Some(&holder));
                     self.lender = Some(holder.clone());
                 }
-                if self.me.is_on_air() && self.differs_from(&holder) {
+                // One that gave up is not given the device again: it would
+                // take the picture on air away at every round, for a format
+                // the device refuses. A new view of it asks again.
+                if !self.gave_up && self.me.is_on_air() && self.differs_from(&holder) {
                     self.holders.want(&self.device, &self.me);
                 }
                 Some(holder)

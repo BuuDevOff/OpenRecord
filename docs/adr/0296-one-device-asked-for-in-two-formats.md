@@ -46,7 +46,10 @@ air that wants another format (ADR-0314). Two more exceptions keep a device
 usable:
 
 - a session that stopped trying (five failed opens, a privacy refusal)
-  yields to one in another format that has not tried yet;
+  yields to one in another format that has not tried yet, and does not ask
+  for the device back on its own, on air or not: a format the device refuses
+  would interrupt the picture at every round. A new view of it, as the next
+  recording opens, asks again;
 - a holder without views is waited for until it closed the device, at most
   three seconds, as before.
 

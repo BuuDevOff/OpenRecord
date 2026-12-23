@@ -212,3 +212,39 @@ fn a_view_that_shares_its_session_with_the_program_loses_nothing() {
     drop(other);
     assert_eq!(rig.opened(), [large()]);
 }
+
+#[test]
+fn a_format_on_air_the_device_refuses_does_not_take_it_again_and_again() {
+    let catalog = FakeCatalog::with_camera();
+    let capture = Arc::new(FakeCapture::default());
+    let staged = feeds_of(&catalog, &capture);
+    let on_air = staged.on_air();
+    capture.device().refuse_mode = Some(small());
+    let mut preview = view(&staged, None);
+    wait_for(&mut preview, "the preview's picture", as_asked);
+    let mut program = view(&on_air, Some(choice(640, 480)));
+    let opens = |wanted: VideoDeviceMode| {
+        let device = capture.device();
+        device.opened.iter().filter(|mode| **mode == wanted).count()
+    };
+    // Five refused tries, then the device goes back to the preview's
+    // format, which the program shows.
+    wait_until("the preview's format again", || opens(large()) == 2);
+    wait_for(&mut program, "the preview's picture", lent(1920, 1080));
+    let from = capture.device().reads;
+    wait_until("a hundred more pictures", || {
+        capture.device().reads.wrapping_sub(from) >= 100
+    });
+    assert_eq!((opens(small()), opens(large())), (5, 2));
+    program.poll();
+    assert!(lent(1920, 1080)(&program), "the program keeps a picture");
+
+    // Asked again by one more view on air, it tries: the device takes the
+    // format now.
+    capture.device().refuse_mode = None;
+    let again = view(&on_air, Some(choice(640, 480)));
+    wait_for(&mut program, "the program's own format", as_asked);
+    wait_for(&mut preview, "the picture on air", lent(640, 480));
+    assert_eq!((opens(small()), opens(large())), (6, 2));
+    drop(again);
+}

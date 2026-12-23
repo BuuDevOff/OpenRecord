@@ -105,6 +105,8 @@ impl VideoDeviceCatalog for FakeCatalog {
 pub(crate) struct Device {
     /// Refuse opens with this error.
     pub(crate) refuse: Option<VideoDeviceError>,
+    /// Refuse only the opens in this mode, with [`VideoDeviceError::Busy`].
+    pub(crate) refuse_mode: Option<VideoDeviceMode>,
     /// The running stream fails with this error at its next read.
     pub(crate) fail: Option<VideoDeviceError>,
     /// The streams deliver nothing and do not fail.
@@ -147,6 +149,9 @@ impl VideoDeviceCapture for FakeCapture {
         device.opened.push(mode);
         if let Some(error) = device.refuse.clone() {
             return Err(error);
+        }
+        if device.refuse_mode == Some(mode) {
+            return Err(VideoDeviceError::Busy);
         }
         // An exclusive device: a second open while a stream holds it is
         // refused, as Windows may.
