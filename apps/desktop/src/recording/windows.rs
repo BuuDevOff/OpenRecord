@@ -951,15 +951,16 @@ impl WindowsProgram {
         audio: Option<ProgramAudio>,
     ) -> Result<ProgramPipeline, NotReady> {
         let sound = audio.is_some();
-        let (parts, plan) = encoder_fallback::once_more(
+        let (used, (parts, plan)) = encoder_fallback::once_more(
             prepared,
             |refused| {
                 self.prepared
                     .replace(refused, media_foundation::after_refusal)
             },
-            |prepared| self.ready(prepared, rate),
+            |prepared| Ok((Arc::clone(prepared), self.ready(prepared, rate)?)),
         )?;
-        let clip_video = clips::clip_video(prepared.device.clone(), &plan.encoder);
+        let (path, device) = (used.path, used.device.clone());
+        let clip_video = clips::clip_video(path, device.clone(), &plan.encoder);
         let encoder = plan.encoder.clone();
         block_on(ProgramPipeline::start_with_audio(
             plan,
@@ -971,7 +972,7 @@ impl WindowsProgram {
         ))
         .map(|pipeline| pipeline.with_clip_video(clip_video))
         .inspect(|pipeline| {
-            let plan = slate::SlatePlan::new(encoder, pipeline.sound());
+            let plan = slate::SlatePlan::new(path, device, encoder, pipeline.sound());
             *self.slate.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);
         })
         .map_err(|error| {
@@ -1114,8 +1115,7 @@ impl ProgramLauncher for WindowsProgram {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()?;
-        let prepared = self.prepared();
-        plan.make(prepared.path, prepared.device.as_ref())
+        plan.make()
             .inspect_err(|error| warn!(%error, "the emergency slate could not be made"))
             .ok()
     }

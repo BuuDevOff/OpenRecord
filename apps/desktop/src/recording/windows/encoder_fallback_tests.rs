@@ -11,6 +11,7 @@ use openrecord_application::ports::encoding::{
     BackendDescriptor, BackendId, BackendKind, EncoderError, VideoCodec,
 };
 use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
+use openrecord_application::services::delay_protection::clip::{encode_clip, ClipMedia};
 use openrecord_application::services::encoder_settings::encoder_choice::{
     EncoderChoice, EncoderInUse, PassedOver,
 };
@@ -21,7 +22,9 @@ use openrecord_application::services::streaming::{StreamingConfig, StreamingServ
 use openrecord_encoding::media_foundation::controls;
 use openrecord_encoding::{Rav1eBackend, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 use openrecord_gpu::d3d11::{AdapterInfo, AdapterPreference};
+use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
+use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
@@ -155,6 +158,66 @@ fn record_and_go_live_go_on_when_the_cards_encoder_does_not_open() {
         wait_for("a stream", || received.video.load(Ordering::Relaxed) >= 10);
         outputs.stop_stream().expect("the stream stops");
         assert!(Arc::ptr_eq(&kept, &program.prepared.get().unwrap()));
+    }
+}
+
+/// The clips and the emergency slate of a stream are encoded by the
+/// encoder its pipeline opened, whose headers they carry (ADR-0301), even
+/// once a canvas beside it made every later start use another.
+#[test]
+fn a_streams_clips_come_from_the_encoder_it_opened() {
+    let test = "a_streams_clips_come_from_the_encoder_it_opened";
+    // An earlier start tried the card's encoder: this start replaces it.
+    let Some(program) = on_a_failing_card(test, true) else {
+        return;
+    };
+    let outputs = ProgramOutputs::new(
+        Arc::clone(&program) as Arc<dyn ProgramLauncher>,
+        Arc::new(stamped_muxer()),
+    );
+    let streaming = StreamingService::new(Arc::new(Sink::default()), StreamingConfig::DEFAULT);
+    outputs
+        .start_stream(Some(1_500), |layout| {
+            streaming.start(vec![target()], layout)
+        })
+        .expect("the stream starts");
+    let clip = outputs
+        .clip_encoders()
+        .expect("a second encoder")
+        .open()
+        .and_then(|studio| encode_clip(studio, &mut Grey, 10))
+        .expect("the clip is encoded");
+    assert_eq!(clip.video().packets().len(), 10);
+
+    program.prepared.keep(Prepared {
+        path: VideoPath::SoftwareAv1,
+        device: None,
+        display: super::DisplayBackend::Duplication,
+        encoder: None,
+        passed: Vec::new(),
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
+    });
+    let slate = program.slate().expect("a slate");
+    assert_eq!(slate.video().config().codec, VideoCodec::H264);
+    assert!(slate.video().codec_config().is_some());
+    assert_eq!(slate.video().codec_config(), clip.video().codec_config());
+    outputs.stop_stream().expect("the stream stops");
+}
+
+/// Grey pictures for a clip.
+struct Grey;
+
+impl ClipMedia for Grey {
+    fn picture(&mut self, _index: u32) -> Result<Option<VideoFrame>, String> {
+        Ok(Some(VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width: 32,
+            height: 18,
+            stride: 128,
+            data: Arc::from(vec![120_u8; 128 * 18]),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 30),
+        }))
     }
 }
 

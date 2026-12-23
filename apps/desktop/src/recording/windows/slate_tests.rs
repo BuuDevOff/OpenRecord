@@ -50,8 +50,8 @@ fn the_software_path_s_slate_has_the_headers_of_the_stream_it_fills_in_for() {
         stream: vec![info],
         ..ProgramSound::default()
     };
-    let slate = SlatePlan::new(video(), &sound)
-        .make(VideoPath::SoftwareAv1, None)
+    let slate = SlatePlan::new(VideoPath::SoftwareAv1, None, video(), &sound)
+        .make()
         .expect("a slate");
     let live =
         block_on(Rav1eBackend.open_video_encoder(&BackendId::new(RAV1E_BACKEND_ID), video()))
@@ -69,9 +69,14 @@ fn the_software_path_s_slate_has_the_headers_of_the_stream_it_fills_in_for() {
 
 #[test]
 fn a_stream_without_sound_has_a_slate_too() {
-    let plan = SlatePlan::new(video(), &ProgramSound::default());
+    let plan = SlatePlan::new(
+        VideoPath::SoftwareAv1,
+        None,
+        video(),
+        &ProgramSound::default(),
+    );
     assert_eq!((plan.audio.sample_rate, plan.audio.channels), (48_000, 2));
-    assert!(plan.make(VideoPath::SoftwareAv1, None).is_ok());
+    assert!(plan.make().is_ok());
 }
 
 /// The same on a computer without NVENC, with Microsoft's software H.264
@@ -96,8 +101,8 @@ fn the_media_foundation_slate_has_the_headers_of_the_stream_it_fills_in_for() {
         },
         ..video()
     };
-    let slate = SlatePlan::new(video.clone(), &ProgramSound::default())
-        .make(path, None)
+    let slate = SlatePlan::new(path, None, video.clone(), &ProgramSound::default())
+        .make()
         .expect("a slate");
     let (id, _) = path.encoder(ProgramRate::Recording);
     let live = block_on(backend.open_video_encoder(&id, video)).expect("the live encoder");

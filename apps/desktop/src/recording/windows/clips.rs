@@ -1,23 +1,24 @@
 //! How a clip is encoded as the program encodes (TASK.md 17.6c, 17.7b;
 //! ADR-0301): the emergency slate and the fillers of Instant Delay.
 //!
-//! With NVENC, a second session on the program's device, fed by a
-//! compositor of its own that uploads the clip's pictures; rav1e and a CPU
-//! converter otherwise. Nothing opens until a delayed stream asks for a
+//! A second session of the encoder the program's path opens: on the
+//! program's device, fed by a compositor of its own that uploads the clip's
+//! pictures, when that encoder reads textures; fed by a CPU converter
+//! otherwise (ADR-0330). Nothing opens until a delayed stream asks for a
 //! clip, and everything closes with it.
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
+use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use openrecord_application::ports::encoding::{EncodingPort, VideoEncoderConfig};
 use openrecord_application::services::delay_protection::clip::{ClipVideoFactory, ClipVideoParts};
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
-use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::D3d11Device;
-use openrecord_nvenc::NvencBackend;
+
+use super::super::plan::VideoPath;
 
 /// The canvas `encoder` takes.
-fn canvas_of(encoder: &VideoEncoderConfig) -> CanvasFormat {
+pub(super) fn canvas_of(encoder: &VideoEncoderConfig) -> CanvasFormat {
     CanvasFormat {
         width: encoder.width,
         height: encoder.height,
@@ -26,36 +27,34 @@ fn canvas_of(encoder: &VideoEncoderConfig) -> CanvasFormat {
     }
 }
 
-/// The converter of the program's kind: on `device` when it has one, in
-/// CPU memory otherwise.
-fn converter(
+/// What draws pictures for the encoder of `path`: on `device` for one that
+/// reads textures, in CPU memory otherwise.
+pub(super) fn converter(
+    path: VideoPath,
     device: Option<&Arc<D3d11Device>>,
     canvas: CanvasFormat,
-) -> Result<Box<dyn FrameConverter>, String> {
-    let made = match device {
-        Some(device) => D3d11Compositor::new(Arc::clone(device), canvas)
-            .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-        None => CpuConverter::new(canvas)
-            .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-    };
-    made.map_err(|error| error.to_string())
+) -> Result<Box<dyn FrameConverter>, CompositorError> {
+    Ok(match device {
+        Some(device) if path.reads_textures() => {
+            Box::new(D3d11Compositor::new(Arc::clone(device), canvas)?)
+        }
+        _ => Box::new(CpuConverter::new(canvas)?),
+    })
 }
 
-/// The parts that encode clips for a program encoding with `encoder` on
-/// `device`, or in software without one.
+/// The parts that encode clips for a program encoding with `encoder`, the
+/// encoder of `path`, on `device`.
 pub(super) fn clip_video(
+    path: VideoPath,
     device: Option<Arc<D3d11Device>>,
     encoder: &VideoEncoderConfig,
 ) -> ClipVideoFactory {
     let canvas = canvas_of(encoder);
     Arc::new(move || {
-        let encoding: Arc<dyn EncodingPort> = match &device {
-            Some(device) => Arc::new(NvencBackend::new(Arc::clone(device))),
-            None => Arc::new(Rav1eBackend),
-        };
+        let encoding: Arc<dyn EncodingPort> = Arc::from(path.encoding(device.as_ref()));
         Ok(ClipVideoParts {
             encoding,
-            converter: converter(device.as_ref(), canvas)?,
+            converter: converter(path, device.as_ref(), canvas).map_err(|e| e.to_string())?,
         })
     })
 }
@@ -124,7 +123,7 @@ mod tests {
     fn the_software_path_encodes_a_clip_of_the_length_asked() {
         let config = encoder(VideoCodec::Av1, PixelFormat::I420);
         let encoders = ClipEncoders::new(
-            clip_video(None, &config),
+            clip_video(VideoPath::SoftwareAv1, None, &config),
             BackendId::new(RAV1E_BACKEND_ID),
             config,
             None,
@@ -143,7 +142,8 @@ mod tests {
     fn the_gpu_path_uploads_a_picture_as_the_encoder_takes_it() {
         let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
         let config = encoder(VideoCodec::H264, PixelFormat::Nv12);
-        let mut converter = converter(Some(&device), canvas_of(&config)).unwrap();
+        let path = VideoPath::NvencH264;
+        let mut converter = converter(path, Some(&device), canvas_of(&config)).unwrap();
         assert_eq!(converter.canvas(), canvas_of(&config));
         assert_eq!(
             converter.output_storage(),

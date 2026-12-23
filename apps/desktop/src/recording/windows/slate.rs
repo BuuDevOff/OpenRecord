@@ -3,24 +3,21 @@
 //! its own with the settings the running pipeline's have, so that the
 //! sequence headers of the connection describe it.
 //!
-//! The picture reaches the encoder as the canvas does: through the GPU
-//! compositor for an encoder that reads textures, converted in memory for the
-//! others. Whether NVENC gives
-//! a second session the same headers is not checked here: the delayed lane
-//! compares them and plays no slate that differs.
+//! The picture reaches the encoder as a clip's does ([`super::clips`]).
+//! Whether NVENC gives a second session the same headers is not checked
+//! here: the delayed lane compares them and plays no slate that differs.
 
 use std::sync::Arc;
 
 use futures::executor::block_on;
-use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{AudioCodec, AudioEncoderConfig, VideoEncoderConfig};
 use openrecord_application::services::delay_protection::slate::{EmergencySlate, SlateError};
 use openrecord_application::services::program_output::{ProgramRate, ProgramSound};
 use openrecord_audio_codecs::MfAacEncoder;
-use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_gpu::d3d11::D3d11Device;
 
 use super::super::plan::VideoPath;
+use super::clips::{canvas_of, converter};
 
 /// The sound of a slate whose stream has none: its frames are not sent.
 const SILENCE: AudioEncoderConfig = AudioEncoderConfig {
@@ -33,14 +30,24 @@ const SILENCE: AudioEncoderConfig = AudioEncoderConfig {
 /// What a pipeline's slate is encoded with.
 #[derive(Debug, Clone)]
 pub(super) struct SlatePlan {
+    /// The encoder the pipeline opened and the device it runs on, which the
+    /// next starts may no longer use (ADR-0330).
+    path: VideoPath,
+    device: Option<Arc<D3d11Device>>,
     video: VideoEncoderConfig,
     audio: AudioEncoderConfig,
 }
 
 impl SlatePlan {
-    /// The slate of a pipeline whose video encoder was opened with `video`
-    /// and whose stream carries the tracks of `sound`.
-    pub(super) fn new(video: VideoEncoderConfig, sound: &ProgramSound) -> Self {
+    /// The slate of a pipeline whose video encoder, that of `path` on
+    /// `device`, was opened with `video` and whose stream carries the
+    /// tracks of `sound`.
+    pub(super) fn new(
+        path: VideoPath,
+        device: Option<Arc<D3d11Device>>,
+        video: VideoEncoderConfig,
+        sound: &ProgramSound,
+    ) -> Self {
         let audio = sound
             .stream
             .first()
@@ -50,30 +57,20 @@ impl SlatePlan {
                 channels: track.channels,
                 bitrate_kbps: track.bitrate_kbps,
             });
-        Self { video, audio }
+        Self {
+            path,
+            device,
+            video,
+            audio,
+        }
     }
 
-    /// Encode it with the encoder of `path`, on the program's `device`. Blocks
-    /// while a group of frames is encoded.
-    pub(super) fn make(
-        &self,
-        path: VideoPath,
-        device: Option<&Arc<D3d11Device>>,
-    ) -> Result<EmergencySlate, SlateError> {
-        let canvas = CanvasFormat {
-            width: self.video.width,
-            height: self.video.height,
-            pixel_format: self.video.input_pixel_format,
-            color_space: self.video.color_space,
-        };
-        let mut converter: Box<dyn FrameConverter> = match (path, device) {
-            (path, Some(device)) if path.reads_textures() => {
-                Box::new(D3d11Compositor::new(Arc::clone(device), canvas)?)
-            }
-            _ => Box::new(CpuConverter::new(canvas)?),
-        };
-        let (backend, _) = path.encoder(ProgramRate::Recording);
-        let encoding = path.encoding(device);
+    /// Encode it. Blocks while a group of frames is encoded.
+    pub(super) fn make(&self) -> Result<EmergencySlate, SlateError> {
+        let device = self.device.as_ref();
+        let mut converter = converter(self.path, device, canvas_of(&self.video))?;
+        let (backend, _) = self.path.encoder(ProgramRate::Recording);
+        let encoding = self.path.encoding(device);
         let mut video = block_on(encoding.open_video_encoder(&backend, self.video.clone()))?;
         let mut audio = MfAacEncoder::open(self.audio)?;
         EmergencySlate::prepare_through(video.as_mut(), converter.as_mut(), &mut audio)
