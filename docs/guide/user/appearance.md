@@ -9,8 +9,9 @@ once and are saved for the next start.
 ## Theme
 
 **Dark Glass** or **Light Glass**. These two are the only themes in this
-build: themes cannot be imported, and the **Themes** category of the
-Marketplace tab is not available yet.
+build: themes cannot be imported. The Marketplace tab has a **Themes**
+category to narrow a registry's list with, but no plugin can change the
+look of the app.
 
 ## Glass
 

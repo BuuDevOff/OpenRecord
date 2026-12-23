@@ -95,8 +95,9 @@ Out of scope for this policy:
 
 [`docs/security/threat-model.md`](docs/security/threat-model.md) lists the
 assets, trust boundaries and threats of each area, the mitigations in the
-code, and the known gaps (its section 7), for example that updates and
-plugin packages are not signed yet. A report that shows one of those gaps
+code, and the known gaps (its section 7), for example that updates are not
+signed yet. Plugin packages are signed and checked, but this build trusts
+no key of its own. A report that shows one of those gaps
 can be exploited is still welcome. What Open Record stores, sends and
 keeps is in [`docs/security/privacy.md`](docs/security/privacy.md).
 
