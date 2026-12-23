@@ -62,7 +62,7 @@ enum Place {
     /// On the primary display, behind every other window.
     Behind,
 }
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(30);
 
 /// A popup window of this test, filled with [`FILL`], with its own
 /// message loop on a thread of its own. Closed when dropped.

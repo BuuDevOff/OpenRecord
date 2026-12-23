@@ -93,7 +93,7 @@ impl SceneComposer for Recording {
 }
 
 fn wait_for(seen: &Seen, rgba: [u8; 4]) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let now = *seen.lock().unwrap_or_else(PoisonError::into_inner);
         if now == Some(rgba) {

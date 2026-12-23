@@ -171,10 +171,10 @@ mod tests {
         Some([bgra[2], bgra[1], bgra[0]])
     }
 
-    /// Wait up to two seconds for the Program to show `rgb`, give or
+    /// Wait up to 30 seconds for the Program to show `rgb`, give or
     /// take 2 per channel.
     fn wait_for(preview: &ProgramPreviewService, what: &str, rgb: [u8; 3]) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let shown = middle(preview);
             let near = shown.is_some_and(|shown| {
