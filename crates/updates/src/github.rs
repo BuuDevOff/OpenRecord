@@ -219,12 +219,15 @@ mod tests {
         }
     }
 
+    /// The list as the app reads it, at the address of a server on
+    /// loopback that has it over plain HTTP.
     #[test]
     fn plain_http_is_refused_outside_the_tests() {
-        let server = TestServer::start(vec![]);
-        let error = GithubReleases::at(&server.url("/releases"), true)
-            .published()
-            .unwrap_err();
+        let server = TestServer::start(vec![Reply::ok("/releases", LIST.as_bytes())]);
+        let mut feed = GithubReleases::new();
+        assert!(feed.url.starts_with("https://"), "{}", feed.url);
+        feed.url = server.url("/releases");
+        let error = feed.published().unwrap_err();
         assert!(error.to_string().contains("cannot list"), "{error}");
         assert_eq!(server.requests(), Vec::<String>::new());
     }

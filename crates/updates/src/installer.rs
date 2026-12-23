@@ -399,6 +399,38 @@ mod tests {
         assert_eq!(*f.started.lock().unwrap(), vec![f.folder.join(NAME)]);
     }
 
+    /// The installer the app is given, not the one of the other tests:
+    /// neither the checksums nor the setup may come over plain HTTP, where
+    /// both could be replaced together. Nothing is launched here.
+    #[test]
+    fn the_shipped_installer_takes_neither_file_over_plain_http() {
+        let setup = b"a setup program";
+        let sums = format!("{}  {NAME}\n", sha256_hex(setup));
+        let f = fixture(
+            "plain-http",
+            vec![
+                Reply::ok("/SHA256SUMS.txt", sums.as_bytes()),
+                Reply::ok("/setup.exe", setup),
+            ],
+        );
+        let shipped = DownloadingInstaller::windows_setup(f.folder.clone());
+        let part = f.folder.join("setup.part");
+        fs::create_dir_all(&f.folder).unwrap();
+
+        let error = shipped
+            .prepare(&package(&f.server, "/setup.exe"))
+            .unwrap_err();
+        assert!(error.to_string().contains("SHA256SUMS.txt"), "{error}");
+        // The setup on its own, had its checksums come over HTTPS.
+        shipped
+            .download(&f.server.url("/setup.exe"), &part)
+            .unwrap_err();
+
+        assert_eq!(f.server.requests(), Vec::<String>::new());
+        let left: Vec<_> = fs::read_dir(&f.folder).unwrap().collect();
+        assert!(left.is_empty(), "files were left behind: {left:?}");
+    }
+
     #[test]
     fn the_files_of_earlier_updates_are_removed_and_nothing_else() {
         let setup = b"setup";
