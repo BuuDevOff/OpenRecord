@@ -282,7 +282,7 @@ fn the_mobile_canvas_records_alone_when_it_is_the_programs() {
     let run = record(&recorder, &path, &set.canvases()[1]);
     wait_recorded(run.as_ref(), Duration::from_millis(400));
     // One pipeline runs: the PC canvas, turned off, has none and gets none.
-    assert!(pipelines.made().is_empty());
+    assert_eq!(pipelines.made(), []);
     let pc = pipelines.pipeline(set.canvases()[0].id()).err();
     assert_eq!(pc, Some(CanvasRefusal::Disabled));
     assert!(run.stop().expect("it stops").complete);
