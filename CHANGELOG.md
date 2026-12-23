@@ -44,9 +44,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   background too; those have no key until you give one.
 - A source just added asks at once what it shows, and an import names the
   sources whose files are not on this computer.
-- Notifications say when a recording stopped on its own and why, when an
-  input went silent in a recording or a stream and when it is back, when a
-  stream started without sound, and when the software encoder does not
+- Notifications say when a recording stopped on its own and why, when the
+  device of an input is missing during a recording or a stream and when its
+  sound is back, when a stream started without sound, and when the software encoder does not
   keep up.
 - A channel that failed says why and what to do under its row.
 - At startup, a settings, channels or routing file that could not be read
