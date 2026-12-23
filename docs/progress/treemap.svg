@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 348 of 438 checklist items done (79.4 %)</title>
+<title id="treemap-title">Open Record progress: 356 of 438 checklist items done (81.2 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">348 of 438 checklist items done · 79.4 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">356 of 438 checklist items done · 81.2 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -112,13 +112,13 @@
 </g>
 </g>
 <g>
-<title>10. Global chat and widgets: 1 of 7 items done (14 %)</title>
+<title>10. Global chat and widgets: 7 of 7 items done (100 %)</title>
 <clipPath id="tile-10"><rect x="761.54" y="567.38" width="113.64" height="73.31"/></clipPath>
-<rect x="761.54" y="567.38" width="113.64" height="73.31" rx="6" fill="#422D68" stroke="#FFFFFF" stroke-opacity="0.14"/>
-<g clip-path="url(#tile-10)" fill="#FFFFFF">
+<rect x="761.54" y="567.38" width="113.64" height="73.31" rx="6" fill="#A78BFA" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<g clip-path="url(#tile-10)" fill="#110E16">
 <text x="771.54" y="589.38" font-size="12.00" font-weight="600">10. Global</text>
 <text x="771.54" y="604.38" font-size="12.00" font-weight="600">chat and…</text>
-<text x="771.54" y="621.38" font-size="12.00" fill-opacity="0.85">1/7 · 14 %</text>
+<text x="771.54" y="621.38" font-size="12.00" fill-opacity="0.85">7/7 · 100 %</text>
 </g>
 </g>
 <g>
@@ -142,14 +142,14 @@
 </g>
 </g>
 <g>
-<title>13. Performance, reliability and security: 17 of 19 items done (89 %)</title>
+<title>13. Performance, reliability and security: 19 of 19 items done (100 %)</title>
 <clipPath id="tile-13"><rect x="636.15" y="291.56" width="159.86" height="146.66"/></clipPath>
-<rect x="636.15" y="291.56" width="159.86" height="146.66" rx="6" fill="#9E7AF7" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="636.15" y="291.56" width="159.86" height="146.66" rx="6" fill="#A78BFA" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-13)" fill="#110E16">
 <text x="646.15" y="315.56" font-size="14.00" font-weight="600">13. Performance,</text>
 <text x="646.15" y="333.56" font-size="14.00" font-weight="600">reliability and</text>
 <text x="646.15" y="351.56" font-size="14.00" font-weight="600">security</text>
-<text x="646.15" y="369.56" font-size="12.00" fill-opacity="0.85">17/19 · 89 %</text>
+<text x="646.15" y="369.56" font-size="12.00" fill-opacity="0.85">19/19 · 100 %</text>
 </g>
 </g>
 <g>
