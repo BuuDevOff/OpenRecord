@@ -1077,6 +1077,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          fragment before it is complete.",
     ),
     (
+        Key::ServiceThisRecordingShowsTheDisplay,
+        "This recording shows the display, not the scene: stop and record again.",
+    ),
+    (
         Key::ServiceRecoveryNotRepairable,
         "\"{name}\" cannot be repaired or validated: {reason}",
     ),

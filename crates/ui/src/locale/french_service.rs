@@ -979,6 +979,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          pas. Chaque fragment avant lui est complet.",
     ),
     (
+        Key::ServiceThisRecordingShowsTheDisplay,
+        "Cet enregistrement montre l’écran, pas la scène\u{a0}: arrêtez-le et relancez.",
+    ),
+    (
         Key::ServiceRecoveryNotRepairable,
         "«\u{a0}{name}\u{a0}» ne peut pas être réparé ni validé\u{a0}: {reason}",
     ),

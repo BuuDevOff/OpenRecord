@@ -165,6 +165,7 @@ use openrecord_application::services::destination_audio_sync::RoutingAwareDestin
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
 use openrecord_application::services::program_canvas::FollowedProgram;
+use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
@@ -268,12 +269,16 @@ fn main() {
         remux_jobs,
         meters,
     } = record_control(
-        recording::launcher(
-            Arc::clone(&media_clock),
-            Arc::clone(&audio),
-            &program,
-            valve.clone(),
-            canvases.as_deref(),
+        with_later_scene(
+            recording::launcher(
+                Arc::clone(&media_clock),
+                Arc::clone(&audio),
+                &program,
+                valve.clone(),
+                canvases.as_deref(),
+            ),
+            &services,
+            &program.outputs,
         ),
         &services.preferences,
         &recordings,
@@ -439,6 +444,22 @@ fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
         }));
     }
     Some(followed)
+}
+
+/// `launcher`, whose recordings of the display say when the scene of
+/// `services` got its first source after they started; not one that joins
+/// the picture `outputs` streams already.
+fn with_later_scene(
+    launcher: Arc<dyn RecordingLauncher>,
+    services: &UiServices,
+    outputs: &Arc<ProgramOutputs>,
+) -> Arc<dyn RecordingLauncher> {
+    let outputs = Arc::clone(outputs);
+    Arc::new(recording::SceneLater::new(
+        launcher,
+        recording::scene_holds_a_source(services),
+        Arc::new(move || outputs.is_streaming()),
+    ))
 }
 
 /// The Record control (ADR-0027) over `launcher`, writing into

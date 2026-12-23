@@ -768,3 +768,6 @@ fn the_text_the_user_draws_is_not_logged() {
 
 #[path = "recording_end_tests.rs"]
 mod recording_end;
+
+#[path = "scene_later_tests.rs"]
+mod scene_later;

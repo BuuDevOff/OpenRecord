@@ -731,6 +731,7 @@ keys! {
     ServiceANoteThatItWasDismissed = "service.a_note_that_it_was_dismissed",
     ServiceTheFileEndsInTheMiddle = "service.the_file_ends_in_the_middle",
     ServiceTheFragmentIndexAtTheEnd = "service.the_fragment_index_at_the_end",
+    ServiceThisRecordingShowsTheDisplay = "service.this_recording_shows_the_display",
     // Why a step of the recovery report failed, and what a damaged
     // recording holds.
     ServiceRecoveryNotRepairable = "service.recovery_not_repairable",

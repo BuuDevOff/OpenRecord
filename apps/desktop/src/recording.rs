@@ -57,6 +57,7 @@ mod program_record_tests;
 // The save is reached once the composition root hands the saver to the UI.
 #[cfg_attr(not(test), allow(dead_code))]
 mod replay;
+mod scene_later;
 #[cfg(all(test, windows))]
 mod sound_tests;
 mod stamp;
@@ -98,6 +99,7 @@ use openrecord_media_core::MediaClock;
 use openrecord_muxing::FileRemuxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 pub use replay::ReplaySaver;
+pub use scene_later::{scene_holds_a_source, SceneLater};
 
 pub use auto_remux::RemuxJobs;
 #[cfg(test)]
