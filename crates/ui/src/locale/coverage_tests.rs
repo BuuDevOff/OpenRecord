@@ -967,11 +967,13 @@ fn source_files() -> Vec<String> {
 }
 
 /// Whether the file `name` of `crates/ui/src` is checked: anything but
-/// the catalog, a test file, or a file [`NOT_COVERED`] names.
+/// the catalog, a test file or one of a `tests` folder, or a file
+/// [`NOT_COVERED`] names.
 fn is_covered(name: &str) -> bool {
     !name.starts_with(CATALOG)
         && !name.ends_with("_tests.rs")
         && !name.ends_with("/tests.rs")
+        && !name.contains("/tests/")
         && name != "tests.rs"
         && NOT_COVERED.iter().all(|(file, _)| *file != name)
 }
@@ -1127,6 +1129,7 @@ fn every_file_is_covered_by_default() {
         assert!(files.contains(&covered.to_owned()), "{covered}");
     }
     assert!(!files.iter().any(|file| file.ends_with("_tests.rs")));
+    assert!(!files.iter().any(|file| file.contains("/tests/")));
     assert!(!files.iter().any(|file| file.starts_with(CATALOG)));
     assert!(
         is_covered("views/a_view_added_later.rs"),
