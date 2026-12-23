@@ -1,5 +1,5 @@
-//! Kick: the public API's channel update (to be checked by the owner
-//! against <https://docs.kick.com/apis/channels>).
+//! Kick: the public API's channel update (read on 2026-12-22,
+//! <https://docs.kick.com/apis/channels>).
 //!
 //! `PATCH {base}/public/v1/channels` with `Authorization: Bearer {token}`
 //! and `Content-Type: application/json`, and a body holding only the

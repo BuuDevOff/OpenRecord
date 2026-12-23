@@ -36,7 +36,9 @@ mod views;
 pub use app::run;
 pub use locale::service_sentence;
 pub use media::MediaServices;
-pub use native::{BackgroundEvent, Notification, NotificationInbox, NotificationTone};
+pub use native::{
+    BackgroundEvent, Notification, NotificationInbox, NotificationTone, TitleProblem,
+};
 pub use preview_quality::PreviewQuality;
 pub use services::{
     AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,

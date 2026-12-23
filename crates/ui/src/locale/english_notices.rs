@@ -47,6 +47,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The stream goes on. Connect the account again in Settings > Accounts, or set the \
          title on the platform.",
     ),
+    (
+        Key::SystemNoticeTitleNoBroadcastBody,
+        "The stream goes on. The account has no single broadcast open: set the title on the \
+         platform.",
+    ),
+    (
+        Key::SystemNoticeTitleRefusedBody,
+        "The stream goes on. The platform refused the title or the category: check them in \
+         Settings.",
+    ),
+    (
+        Key::SystemNoticeTitleUnreachableBody,
+        "The stream goes on. The platform did not answer: set the title on the platform.",
+    ),
     (Key::SystemNoticeChannelDropped, "A live channel dropped"),
     (
         Key::SystemNoticeChannelDroppedBody,

@@ -187,6 +187,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          use of {capacity} kb/s ({margin} % kept free for peaks and other traffic). Press Go Live \
          again to start anyway.",
     ),
+    (
+        Key::GoLiveTermsTitle,
+        "On several platforms at the same time:",
+    ),
+    (Key::GoLiveTermsForbidden, "Forbidden by {platforms}."),
+    (
+        Key::GoLiveTermsConditions,
+        "Allowed under conditions by {platforms}.",
+    ),
+    (Key::GoLiveTermsUnknown, "Rule not known for {platforms}."),
+    (
+        Key::GoLiveTermsMore,
+        "This stops nothing. The details are in Settings > Destinations.",
+    ),
     (Key::RecordLabel, "Record"),
     (Key::RecordStopLabel, "Stop"),
     (Key::RecordStopName, "Stop recording"),

@@ -274,7 +274,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The Title section.
     (Key::DestTitlePlaceholder, "Le titre de la plateforme"),
     (Key::DestStreamTitle, "Titre du stream"),
-    (Key::DestCategoryPlaceholder, "Le numéro de la plateforme"),
+    (
+        Key::DestCategoryPlaceholder,
+        "L’identifiant de la plateforme",
+    ),
     (Key::DestCategory, "Catégorie"),
     (
         Key::DestCustomNoTitle,
@@ -287,19 +290,140 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTitleNoApi,
-        "Open Record ne connaît pas d’API officielle qui définit le titre sur \
+        "Open Record n’a pas trouvé d’API officielle qui définit le titre sur \
          {platform}\u{a0}: définissez-le sur {platform}.",
     ),
     (
-        Key::DestAlone,
-        "{platform} interdit de diffuser ailleurs en même temps\u{a0}: Lancer le direct la \
-         refuse avec d’autres chaînes allumées.",
+        Key::DestTitleApiUnused,
+        "Open Record ne peut pas utiliser l’API officielle de {platform} pour les \
+         titres\u{a0}: définissez-le sur {platform}.",
     ),
     (
-        Key::DestAloneUnknown,
-        "Le catalogue d’Open Record ne dit pas si {platform} permet de diffuser ailleurs en \
-         même temps\u{a0}: vérifiez ses conditions avant de passer en direct sur plusieurs \
-         chaînes.",
+        Key::DestTermsAllowed,
+        "Diffuser ailleurs en même temps\u{a0}: {platform} le permet.",
+    ),
+    (
+        Key::DestTermsConditions,
+        "Diffuser ailleurs en même temps\u{a0}: {platform} le permet sous conditions.",
+    ),
+    (
+        Key::DestTermsForbidden,
+        "Diffuser ailleurs en même temps\u{a0}: {platform} l’interdit.",
+    ),
+    (
+        Key::DestTermsUnknown,
+        "Diffuser ailleurs en même temps\u{a0}: Open Record n’a pas trouvé de règle de \
+         {platform}. Vérifiez ses conditions.",
+    ),
+    (
+        Key::DestTermsSource,
+        "Lu le {date}, et les conditions changent\u{a0}: {source}",
+    ),
+    (
+        Key::DestTermsTwitch,
+        "Les spectateurs de Twitch doivent avoir au moins la qualité et l’attention des \
+         autres, rien ne doit les envoyer vers l’autre diffusion, et aucun outil ne doit \
+         montrer le chat des autres plateformes sur le direct Twitch. Un accord d’exclusivité \
+         avec Twitch passe avant.",
+    ),
+    (
+        Key::DestTermsYoutube,
+        "L’aide de YouTube explique comment envoyer le même direct à plusieurs plateformes à \
+         la fois.",
+    ),
+    (
+        Key::DestTermsKick,
+        "Dans le Kick Partner Program, activez l’option de multidiffusion de Kick tant que \
+         vous diffusez aussi sur une plateforme surtout regardée sur ordinateur, comme Twitch \
+         ou YouTube\u{a0}: Kick paie alors à un taux réduit. Le Clipping Program ne le permet \
+         pas du tout.",
+    ),
+    (
+        Key::DestTermsTiktok,
+        "Les pages de TikTok lues ne donnent pas de règle pour un LIVE ordinaire. Elles \
+         interdisent les QR codes et les informations d’autres plateformes à l’écran, et la \
+         règle de TikTok Shop pour la Thaïlande interdit de diffuser ailleurs pendant un LIVE \
+         Shop.",
+    ),
+    (
+        Key::DestTermsInstagram,
+        "Instagram dit qu’un logiciel de streaming peut envoyer à la fois vers Instagram et \
+         vers d’autres plateformes.",
+    ),
+    (
+        Key::DestTermsFacebook,
+        "Les règles de Facebook Live, son aide sur les logiciels de streaming et ses règles \
+         pour développeurs n’en parlent pas.",
+    ),
+    (
+        Key::DestTermsX,
+        "L’aide de X dit qu’un service de multidiffusion peut envoyer un même flux à X et à \
+         d’autres plateformes.",
+    ),
+    (
+        Key::DestTermsLinkedin,
+        "L’aide de LinkedIn dit que certains outils de streaming envoient à LinkedIn et à une \
+         autre plateforme à la fois.",
+    ),
+    (
+        Key::DestTermsSteam,
+        "Steam dit qu’un direct n’a pas à lui être réservé.",
+    ),
+    (
+        Key::DestTermsVimeo,
+        "L’aide de Vimeo explique comment envoyer un événement à d’autres plateformes à la fois.",
+    ),
+    (
+        Key::DestTermsDailymotion,
+        "L’aide de Dailymotion explique comment diffuser sur Dailymotion et sur d’autres \
+         plateformes à la fois.",
+    ),
+    (
+        Key::DestTermsMixcloud,
+        "Le blog de Mixcloud ne parle que de son propre aperçu muet sur Twitch et Facebook, \
+         pas du direct entier envoyé ailleurs.",
+    ),
+    (
+        Key::DestTermsTelegram,
+        "Les conditions de Telegram et sa page sur les directs n’en parlent pas.",
+    ),
+    (
+        Key::DestTermsHuya,
+        "Le contrat de Huya pour les streamers n’en parle pas. Ses autres règles n’ont pas été \
+         lues, et un contrat avec Huya ou une guilde peut en parler.",
+    ),
+    (
+        Key::DestTermsDouyu,
+        "Sans son accord écrit, le contrat de diffusion de Douyu interdit d’envoyer le direct \
+         à une plateforme concurrente, comme Huya, Douyin, Kuaishou ou Twitch.",
+    ),
+    (
+        Key::DestTermsWeibo,
+        "Le contrat de service de Weibo et la page de son API de direct n’en parlent pas. Son \
+         contrat pour les directs n’a pas été trouvé.",
+    ),
+    (
+        Key::DestTermsNiconico,
+        "Le logiciel de niconico, N Air, envoie un direct à plusieurs services à la fois.",
+    ),
+    (
+        Key::DestTermsOk,
+        "Le blog d’Odnoklassniki explique comment envoyer ses directs à d’autres plateformes à \
+         la fois.",
+    ),
+    (
+        Key::DestTermsRestream,
+        "Les conditions de Restream ne parlent pas de diffuser à côté. Chaque plateforme vers \
+         laquelle il renvoie garde sa propre règle.",
+    ),
+    (
+        Key::DestTermsCloudflare,
+        "Cloudflare Stream peut lui-même renvoyer un direct vers d’autres plateformes.",
+    ),
+    (
+        Key::DestTermsOwncast,
+        "Le serveur est le vôtre, et le guide d’Owncast cite un moyen de diffuser à plusieurs \
+         endroits à la fois.",
     ),
     (Key::DestTitle, "Titre"),
     (
@@ -319,12 +443,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le numéro d’une catégorie Kick (son identifiant de catégorie).",
     ),
     (
+        Key::DestCategoryX,
+        "L’identifiant d’une catégorie de directs de X, comme gaming.",
+    ),
+    (
         Key::DestCategoryNotANumber,
         "La catégorie est le numéro que la plateforme lui donne.",
     ),
     (
         Key::DestTitleBothNeeded,
         "Cette plateforme demande un titre et une catégorie ensemble.",
+    ),
+    (
+        Key::DestTitlePlatformMax,
+        "Cette plateforme accepte un titre de {max}\u{a0}caractères au plus.",
+    ),
+    (
+        Key::DestTitleRefuses,
+        "Cette plateforme refuse {characters} dans un titre.",
     ),
     (
         Key::DestTitleTooLong,

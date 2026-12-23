@@ -20,11 +20,13 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_application::ports::global_hotkeys::GlobalHotkeys;
 use openrecord_application::ports::notifications::{
     Notice, NoticeTopic, NotifyError, SystemNotifier,
 };
-use openrecord_ui::{BackgroundEvent, NotificationInbox, UiServices};
+use openrecord_application::services::destinations::TitleFailedHook;
+use openrecord_ui::{BackgroundEvent, NotificationInbox, TitleProblem, UiServices};
 use tracing::{info, warn};
 
 /// Take Open Record's app user model id, the one the installer's
@@ -73,9 +75,25 @@ pub fn remux_failed_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send
 }
 
 /// Post to `inbox` that a channel's title was not set at Go Live
-/// (ADR-0190): the stream goes on, with the title its platform has.
-pub fn title_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
-    Arc::new(move || inbox.post_event(BackgroundEvent::TitleNotSet))
+/// and why (ADR-0190, ADR-0341): the stream goes on, with the title its
+/// platform has.
+pub fn title_notice(inbox: Arc<NotificationInbox>) -> TitleFailedHook {
+    Arc::new(move |error| {
+        inbox.post_event(BackgroundEvent::TitleNotSet(title_problem(error)));
+    })
+}
+
+/// What the user can act on in `error`.
+const fn title_problem(error: MetadataError) -> TitleProblem {
+    match error {
+        MetadataError::NoBroadcast => TitleProblem::NoBroadcast,
+        MetadataError::Refused | MetadataError::Invalid => TitleProblem::Refused,
+        MetadataError::RateLimited | MetadataError::Unreachable => TitleProblem::Unreachable,
+        MetadataError::NoApi
+        | MetadataError::NotSignedIn
+        | MetadataError::SignInExpired
+        | MetadataError::NotAllowed => TitleProblem::Account,
+    }
 }
 
 /// Post to `inbox` whether what the viewers of a delayed stream did not

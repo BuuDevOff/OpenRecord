@@ -90,11 +90,21 @@ fn every_api_entry_is_a_catalog_platform_with_a_reference() {
         assert!(!info.is_custom());
         assert!(api.reference.starts_with("https://"), "{}", api.platform);
         assert!(api.category_hint.ends_with('.'), "{}", api.platform);
+        assert!(api.review.ends_with('.'), "{}", api.platform);
+        assert!(!api.scope.is_empty(), "{}", api.platform);
+        assert!(api.title_max_chars <= TITLE_MAX_CHARS, "{}", api.platform);
+        // The user can sign in to it: that is what signs the request.
+        assert!(unused_metadata_api(&info.platform_id()).is_none());
         let count = METADATA_APIS
             .iter()
             .filter(|other| other.platform == api.platform)
             .count();
         assert_eq!(count, 1, "{}", api.platform);
+    }
+    for api in UNUSED_METADATA_APIS {
+        platform::find(&PlatformId::new(api.platform)).expect(api.platform);
+        assert!(api.reference.starts_with("https://"), "{}", api.platform);
+        assert!(api.why.ends_with('.'), "{}", api.platform);
     }
     assert!(metadata_api(&PlatformId::custom()).is_none());
     assert!(metadata_api(&PlatformId::new("tiktok")).is_none());
@@ -121,6 +131,29 @@ fn a_category_must_be_a_number_and_youtube_needs_both() {
     );
     // Nothing to send is always in form.
     assert_eq!(youtube.check(&StreamMetadata::default()), Ok(()));
+}
+
+#[test]
+fn a_title_keeps_to_what_its_platform_takes() {
+    let api = |id: &str| metadata_api(&PlatformId::new(id)).unwrap();
+    let hundred = "é".repeat(100);
+    assert_eq!(api("youtube").check(&metadata(&hundred, "20")), Ok(()));
+    let longer = "é".repeat(101);
+    assert_eq!(
+        api("youtube").check(&metadata(&longer, "20")),
+        Err(MetadataFormProblem::TitleTooLong(100))
+    );
+    assert_eq!(api("twitch").check(&metadata(&longer, "")), Ok(()));
+    for title in ["1 < 2", "a > b"] {
+        assert_eq!(
+            api("youtube").check(&metadata(title, "20")),
+            Err(MetadataFormProblem::TitleRefuses("<>"))
+        );
+        assert_eq!(api("kick").check(&metadata(title, "")), Ok(()));
+    }
+    // X names its categories with words.
+    assert_eq!(api("x").check(&metadata("Finals", "sports")), Ok(()));
+    assert_eq!(api("x").check(&metadata("", "sports")), Ok(()));
 }
 
 #[test]

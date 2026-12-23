@@ -191,7 +191,7 @@ fn a_title_that_was_not_set_is_told_and_no_account_means_no_request() {
         assert_eq!(titles.publish_enabled().unwrap(), [(id, Err(error))]);
         assert_eq!(twitch.seen.lock().unwrap().len(), requests);
         let waiting = format!("{inbox:?}");
-        assert!(waiting.contains("Event(TitleNotSet)"), "{waiting}");
+        assert!(waiting.contains("Event(TitleNotSet(Account))"), "{waiting}");
     }
 }
 

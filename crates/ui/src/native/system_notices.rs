@@ -34,8 +34,9 @@ pub enum BackgroundEvent {
     /// The automatic conversion of a recording failed: there is no
     /// converted copy.
     RemuxFailed,
-    /// The title of a channel was not set on its platform at Go Live.
-    TitleNotSet,
+    /// The title of a channel was not set on its platform at Go Live, and
+    /// why.
+    TitleNotSet(TitleProblem),
     /// A live channel dropped: it is reconnecting, or it stopped.
     ChannelDropped,
     /// A recording stopped because the disk was nearly full.
@@ -46,13 +47,30 @@ pub enum BackgroundEvent {
     DelayClipFailed,
 }
 
+/// Why a title was not set, as far as the user can act on it (ADR-0341).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TitleProblem {
+    /// The account is not connected, or its sign-in is no longer enough.
+    Account,
+    /// The platform puts the title on a broadcast, and there is not one
+    /// open, or several.
+    NoBroadcast,
+    /// The platform refused the title or the category.
+    Refused,
+    /// The platform could not be reached, or asked to wait.
+    Unreachable,
+}
+
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
-        Self::TitleNotSet,
+        Self::TitleNotSet(TitleProblem::Account),
+        Self::TitleNotSet(TitleProblem::NoBroadcast),
+        Self::TitleNotSet(TitleProblem::Refused),
+        Self::TitleNotSet(TitleProblem::Unreachable),
         Self::ChannelDropped,
         Self::LowSpaceStop,
         Self::DelayClipSaved,
@@ -64,7 +82,7 @@ impl BackgroundEvent {
         match self {
             Self::ReplaySaved | Self::DelayClipSaved | Self::DelayClipFailed => NoticeTopic::Replay,
             Self::RemuxFinished | Self::RemuxFailed => NoticeTopic::Recording,
-            Self::TitleNotSet | Self::ChannelDropped => NoticeTopic::Stream,
+            Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
             Self::LowSpaceStop => NoticeTopic::Storage,
         }
     }
@@ -81,9 +99,14 @@ impl BackgroundEvent {
                 Key::SystemNoticeRemuxFailed,
                 Key::SystemNoticeRemuxFailedBody,
             ),
-            Self::TitleNotSet => (
+            Self::TitleNotSet(problem) => (
                 Key::SystemNoticeTitleNotSet,
-                Key::SystemNoticeTitleNotSetBody,
+                match problem {
+                    TitleProblem::Account => Key::SystemNoticeTitleNotSetBody,
+                    TitleProblem::NoBroadcast => Key::SystemNoticeTitleNoBroadcastBody,
+                    TitleProblem::Refused => Key::SystemNoticeTitleRefusedBody,
+                    TitleProblem::Unreachable => Key::SystemNoticeTitleUnreachableBody,
+                },
             ),
             Self::ChannelDropped => (
                 Key::SystemNoticeChannelDropped,
@@ -120,7 +143,7 @@ impl BackgroundEvent {
                 NotificationTone::Done
             }
             Self::RemuxFailed | Self::DelayClipFailed => NotificationTone::Failure,
-            Self::TitleNotSet | Self::ChannelDropped | Self::LowSpaceStop => {
+            Self::TitleNotSet(_) | Self::ChannelDropped | Self::LowSpaceStop => {
                 NotificationTone::Warning
             }
         };

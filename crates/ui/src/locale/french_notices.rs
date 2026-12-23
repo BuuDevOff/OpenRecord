@@ -38,6 +38,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          définissez le titre sur la plateforme.",
     ),
     (
+        Key::SystemNoticeTitleNoBroadcastBody,
+        "Le direct continue. Le compte n’a pas une seule diffusion ouverte\u{a0}: \
+         titre à définir sur la plateforme.",
+    ),
+    (
+        Key::SystemNoticeTitleRefusedBody,
+        "Le direct continue. La plateforme refuse le titre ou la catégorie\u{a0}: \
+         vérifiez-les dans Paramètres.",
+    ),
+    (
+        Key::SystemNoticeTitleUnreachableBody,
+        "Le direct continue. La plateforme n’a pas répondu\u{a0}: définissez-y le titre.",
+    ),
+    (
         Key::SystemNoticeChannelDropped,
         "Une chaîne en direct a décroché",
     ),

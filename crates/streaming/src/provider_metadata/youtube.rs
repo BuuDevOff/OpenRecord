@@ -1,7 +1,7 @@
 //! YouTube: the Data API's `videos.list` and `videos.update` on the
-//! broadcast's video (to be checked by the owner against
-//! <https://developers.google.com/youtube/v3/docs/videos/update> and
-//! <https://developers.google.com/youtube/v3/docs/videos/list>).
+//! broadcast's video (read on 2026-12-22,
+//! <https://developers.google.com/youtube/data/reference/rest/v3/videos/update>
+//! and <https://developers.google.com/youtube/data/reference/rest/v3/videos>).
 //!
 //! An update of the `snippet` part replaces every writable field of the
 //! snippet, and needs `title` and `categoryId` (a number, as a string).
@@ -11,14 +11,15 @@
 //! `PUT {base}/youtube/v3/videos?part=snippet` with `{"id": ..,
 //! "snippet": {..}}`. Both carry `Authorization: Bearer {token}`; the
 //! token needs the `youtube` or `youtube.force-ssl` scope; success is
-//! `200 OK`. Which snippet fields are writable is the part the owner
-//! checks most closely: one left out here would be cleared on YouTube.
+//! `200 OK`. Left out, YouTube clears the description and the tags, sets
+//! the audio language back to `en-US` and keeps the default language. A
+//! title holds at most 100 characters, none of them `<` or `>`.
 //!
 //! The video is the broadcast the stream goes to, whose ID is its
 //! video's: `GET {base}/youtube/v3/liveBroadcasts?part=id&broadcastType=all
 //! &broadcastStatus=upcoming`, then `active`, answers `{"items": [{"id":
-//! ".."}]}` (to be checked against
-//! <https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/list>).
+//! ".."}]}`
+//! (<https://developers.google.com/youtube/data/reference/rest/v3/liveBroadcasts/list>).
 
 use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -150,14 +151,21 @@ pub(super) fn kept_snippet(body: &[u8]) -> Result<KeptSnippet, MetadataError> {
     })
 }
 
-/// Whether `metadata` is in the form an update needs: a title and a
-/// numeric category, both.
+/// The longest title YouTube takes, in characters.
+const TITLE_MAX_CHARS: usize = 100;
+
+/// Whether `metadata` is in the form an update needs: a title YouTube
+/// takes and a numeric category, both.
 ///
 /// # Errors
 ///
 /// [`MetadataError::Invalid`] otherwise.
 pub(super) fn check(metadata: &StreamMetadata) -> Result<(), MetadataError> {
-    if metadata.title().is_empty() || !is_number(metadata.category()) {
+    let title = metadata.title();
+    let taken = !title.is_empty()
+        && title.chars().count() <= TITLE_MAX_CHARS
+        && !title.contains(['<', '>']);
+    if !taken || !is_number(metadata.category()) {
         return Err(MetadataError::Invalid);
     }
     Ok(())

@@ -331,7 +331,43 @@ fn youtubes_title_goes_to_the_broadcast_waiting_or_live() {
     // No broadcast at all: nothing to put the title on.
     let server = Server::start(vec![(200, r#"{"items":[]}"#), (200, r#"{"items":[]}"#)]);
     let result = adapter(&server).apply(ASKING, &youtube, &metadata("New", "20"));
-    assert_eq!(result, Err(MetadataError::Refused));
+    assert_eq!(result, Err(MetadataError::NoBroadcast));
+}
+
+#[test]
+fn xs_title_goes_to_the_live_broadcast() {
+    let server = Server::start(vec![
+        (
+            200,
+            r#"{"data":[{"id":"1Old","state":"ENDED"},{"id":"1AbCdEf","state":"RUNNING"}],"meta":{"result_count":2}}"#,
+        ),
+        (200, r#"{"data":{"id":"1AbCdEf","title":"New"}}"#),
+    ]);
+    let x = PlatformId::new("x");
+    let result = adapter(&server).apply(ASKING, &x, &metadata("New", "gaming"));
+    assert_eq!(result, Ok(()));
+    let received = server.received();
+    assert_eq!(
+        received[0].request_line,
+        "GET /2/broadcasts?broadcast.fields=id,state&max_results=100 HTTP/1.1"
+    );
+    assert_eq!(
+        received[1].request_line,
+        "PUT /2/broadcasts/1AbCdEf HTTP/1.1"
+    );
+    assert_eq!(
+        received[1].header("Authorization"),
+        Some("Bearer loopback-token")
+    );
+    assert_eq!(
+        received[1].body,
+        r#"{"title":"New","live_category_id":"gaming"}"#
+    );
+    // Nothing open: nothing is changed.
+    let server = Server::start(vec![(200, r#"{"meta":{"result_count":0}}"#)]);
+    let result = adapter(&server).apply(ASKING, &x, &metadata("New", ""));
+    assert_eq!(result, Err(MetadataError::NoBroadcast));
+    assert_eq!(server.received().len(), 1);
 }
 
 #[test]

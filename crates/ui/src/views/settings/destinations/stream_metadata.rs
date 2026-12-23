@@ -1,6 +1,7 @@
 //! The Title section of the destination form (TASK.md section 9,
-//! ADR-0190): the stream's title and category, and what the platform's
-//! terms say about streaming elsewhere at the same time.
+//! ADR-0190, ADR-0341): the stream's title and category, and what the
+//! platform says about streaming elsewhere at the same time, with the page
+//! it was read on. That is information: nothing is refused for it.
 //!
 //! The fields are shown only for a platform whose official API lets
 //! Open Record set them (`METADATA_APIS`); every other platform gets a
@@ -9,10 +10,12 @@
 //! the fields once the user tried to save.
 
 use gpui::{div, prelude::*, Context, Div, Entity};
-use openrecord_application::services::destinations::metadata_api;
+use openrecord_application::services::destinations::{metadata_api, unused_metadata_api};
 use openrecord_domain::platform::PlatformInfo;
 use openrecord_domain::stream::metadata::{StreamMetadata, CATEGORY_MAX_CHARS, TITLE_MAX_CHARS};
-use openrecord_domain::stream::simultaneous::{simultaneous_streams, SimultaneousStreams};
+use openrecord_domain::stream::simultaneous::{
+    simultaneous_streams, terms, SimultaneousStreams, TERMS_READ_ON,
+};
 
 use crate::components::{field, FieldMessage, TextInput};
 use crate::locale::{say, say_with, Key};
@@ -64,7 +67,7 @@ impl MetadataChoices {
                 .and_then(|metadata| {
                     api.check(&metadata)
                         .map(|()| metadata)
-                        .map_err(|problem| words::form_problem(problem).to_owned())
+                        .map_err(|problem| words::form_problem(problem).said())
                 }),
         };
         self.error = result.as_ref().err().cloned();
@@ -109,23 +112,45 @@ pub(in crate::views::settings) fn api_note(platform: &PlatformInfo) -> String {
     if platform.is_custom() {
         return say(Key::DestCustomNoTitle).to_owned();
     }
-    match metadata_api(&platform.platform_id()) {
-        Some(_) => say_with(Key::DestTitleApi, &[("platform", name)]),
-        None => say_with(Key::DestTitleNoApi, &[("platform", name)]),
-    }
+    let id = platform.platform_id();
+    let key = if metadata_api(&id).is_some() {
+        Key::DestTitleApi
+    } else if unused_metadata_api(&id).is_some() {
+        Key::DestTitleApiUnused
+    } else {
+        Key::DestTitleNoApi
+    };
+    say_with(key, &[("platform", name)])
 }
 
-/// What the catalog says about streaming elsewhere while live on
-/// `platform`, or `None` when there is nothing to say.
-pub(in crate::views::settings) fn terms_note(platform: &PlatformInfo) -> Option<String> {
-    let name = platform.name;
-    match simultaneous_streams(&platform.platform_id()) {
-        SimultaneousStreams::Allowed => None,
-        SimultaneousStreams::Alone => Some(say_with(Key::DestAlone, &[("platform", name)])),
-        SimultaneousStreams::NotDocumented => {
-            Some(say_with(Key::DestAloneUnknown, &[("platform", name)]))
-        }
+/// What `platform` says about streaming elsewhere at the same time: the
+/// rule and what the pages read add to it, then the page and the day it
+/// was read. Empty for the user's own server, which has no such terms.
+pub(in crate::views::settings) fn terms_notes(platform: &PlatformInfo) -> Vec<String> {
+    if platform.is_custom() {
+        return Vec::new();
     }
+    let id = platform.platform_id();
+    let rule = say_with(
+        match simultaneous_streams(&id) {
+            SimultaneousStreams::Allowed => Key::DestTermsAllowed,
+            SimultaneousStreams::Conditions => Key::DestTermsConditions,
+            SimultaneousStreams::Forbidden => Key::DestTermsForbidden,
+            SimultaneousStreams::NotDocumented => Key::DestTermsUnknown,
+        },
+        &[("platform", platform.name)],
+    );
+    let Some(terms) = terms(&id) else {
+        return vec![rule];
+    };
+    let mut notes = vec![format!("{rule} {}", words::terms_detail(terms))];
+    notes.extend(terms.pages.first().map(|page| {
+        say_with(
+            Key::DestTermsSource,
+            &[("date", TERMS_READ_ON), ("source", page.url)],
+        )
+    }));
+    notes
 }
 
 impl SettingsView {
@@ -162,8 +187,11 @@ impl SettingsView {
                     say(Key::DestStreamTitle),
                     title,
                     FieldMessage::Help(
-                        say_with(Key::DestTitleHelp, &[("max", &TITLE_MAX_CHARS.to_string())])
-                            .into(),
+                        say_with(
+                            Key::DestTitleHelp,
+                            &[("max", &api.title_max_chars.to_string())],
+                        )
+                        .into(),
                     ),
                     palette,
                 ))
@@ -178,7 +206,7 @@ impl SettingsView {
             }
         }
         section = section.child(note(api_note(&platform), palette));
-        if let Some(terms) = terms_note(&platform) {
+        for terms in terms_notes(&platform) {
             section = section.child(note(terms, palette));
         }
         div().child(section)

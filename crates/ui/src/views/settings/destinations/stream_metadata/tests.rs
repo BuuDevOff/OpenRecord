@@ -22,29 +22,81 @@ fn info(id: &str) -> PlatformInfo {
 
 #[test]
 fn fields_show_only_where_an_api_sets_the_title() {
-    for id in ["twitch", "youtube", "kick"] {
+    for id in ["twitch", "youtube", "kick", "x"] {
         assert!(shows_fields(&info(id)), "{id}");
         assert!(
             api_note(&info(id)).contains("when you go live, once"),
             "{id}"
         );
     }
-    for id in ["tiktok", "instagram", "owncast"] {
+    for (id, start) in [
+        (
+            "tiktok",
+            "Open Record found no official API that sets TikTok",
+        ),
+        (
+            "instagram",
+            "Open Record found no official API that sets Instagram",
+        ),
+        (
+            "facebook",
+            "Open Record cannot use Facebook's official API for titles",
+        ),
+        (
+            "owncast",
+            "Open Record cannot use Owncast's official API for titles",
+        ),
+    ] {
         assert!(!shows_fields(&info(id)), "{id}");
-        assert!(api_note(&info(id)).starts_with("Open Record knows no official API"));
+        assert!(api_note(&info(id)).starts_with(start), "{id}");
     }
     assert!(!shows_fields(&CUSTOM));
     assert_eq!(api_note(&CUSTOM), "A custom server has no title to set.");
 }
 
 #[test]
-fn the_terms_line_names_the_platform_and_the_custom_server_has_none() {
-    let line = terms_note(&info("twitch")).unwrap();
-    assert!(
-        line.starts_with("Open Record's catalog does not say whether Twitch"),
-        "{line}"
+fn the_terms_lines_give_the_rule_its_page_and_its_day() {
+    for (id, rule, page) in [
+        (
+            "twitch",
+            "Twitch allows it under conditions. Twitch's viewers must get",
+            "https://legal.twitch.com/en/legal/terms-of-service/",
+        ),
+        (
+            "youtube",
+            "YouTube allows it. YouTube's help",
+            "https://support.google.com/youtube/answer/16404722",
+        ),
+        (
+            "douyu",
+            "Douyu forbids it. Without its written consent",
+            "https://www.douyu.com/cms/ptgz/202008/06/16150.shtml",
+        ),
+        (
+            "facebook",
+            "Open Record found no rule of Facebook. Check its terms. Facebook's Live rules",
+            "https://www.facebook.com/policies/live",
+        ),
+    ] {
+        let lines = terms_notes(&info(id));
+        assert_eq!(lines.len(), 2, "{id}");
+        let start = format!("Streaming elsewhere at the same time: {rule}");
+        assert!(lines[0].starts_with(&start), "{}", lines[0]);
+        assert_eq!(
+            lines[1],
+            format!("Read on 2026-12-22, and terms change: {page}")
+        );
+    }
+    // Without a page, only that no rule was found.
+    assert_eq!(
+        terms_notes(&info("amazon-ivs")),
+        [
+            "Streaming elsewhere at the same time: Open Record found no rule of Amazon IVS. \
+             Check its terms."
+        ]
     );
-    assert_eq!(terms_note(&CUSTOM), None);
+    // The user's own server has no terms.
+    assert_eq!(terms_notes(&CUSTOM), Vec::<String>::new());
 }
 
 #[test]
@@ -70,6 +122,19 @@ fn the_check_follows_the_domain_and_the_platforms_api() {
     assert_eq!(
         choices.check(&info("youtube"), "Night run", ""),
         Err("This platform needs a title and a category together.".to_owned())
+    );
+    assert_eq!(
+        choices.check(&info("youtube"), &"x".repeat(101), "20"),
+        Err("This platform takes a title of up to 100 characters.".to_owned())
+    );
+    assert_eq!(
+        choices.check(&info("youtube"), "a > b", "20"),
+        Err("This platform refuses <> in a title.".to_owned())
+    );
+    // X names its categories with words.
+    assert_eq!(
+        choices.check(&info("x"), "Finals", "sports"),
+        Ok(StreamMetadata::new("Finals", "sports").unwrap())
     );
     let long = "x".repeat(TITLE_MAX_CHARS + 1);
     assert_eq!(

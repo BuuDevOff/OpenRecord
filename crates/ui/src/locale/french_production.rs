@@ -202,6 +202,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          dépasser sur {capacity} kb/s ({margin} % laissés libres pour les pointes et le reste du \
          trafic). Appuyez de nouveau sur Lancer le direct pour démarrer quand même.",
     ),
+    (
+        Key::GoLiveTermsTitle,
+        "Sur plusieurs plateformes en même temps\u{a0}:",
+    ),
+    (Key::GoLiveTermsForbidden, "Interdit par {platforms}."),
+    (
+        Key::GoLiveTermsConditions,
+        "Permis sous conditions par {platforms}.",
+    ),
+    (Key::GoLiveTermsUnknown, "Règle inconnue pour {platforms}."),
+    (
+        Key::GoLiveTermsMore,
+        "Cela n’empêche rien. Les détails sont dans Paramètres > Destinations.",
+    ),
     (Key::RecordLabel, "Enregistrer"),
     (Key::RecordStopLabel, "Arrêter"),
     (Key::RecordStopName, "Arrêter l’enregistrement"),

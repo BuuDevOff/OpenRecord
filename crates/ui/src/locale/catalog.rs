@@ -272,15 +272,52 @@ keys! {
     DestCustomNoTitle = "settings.destinations.custom_no_title",
     DestTitleApi = "settings.destinations.title_api",
     DestTitleNoApi = "settings.destinations.title_no_api",
-    DestAlone = "settings.destinations.alone",
-    DestAloneUnknown = "settings.destinations.alone_unknown",
+    /// `{platform}` has an official API for titles Open Record cannot use.
+    DestTitleApiUnused = "settings.destinations.title_api_unused",
+    /// What `{platform}` says about streaming elsewhere at the same time
+    /// (ADR-0341): it allows it.
+    DestTermsAllowed = "settings.destinations.terms.allowed",
+    /// It allows it under conditions, which a detail after it says.
+    DestTermsConditions = "settings.destinations.terms.conditions",
+    /// It forbids it.
+    DestTermsForbidden = "settings.destinations.terms.forbidden",
+    /// No page read says.
+    DestTermsUnknown = "settings.destinations.terms.unknown",
+    /// The page read, `{source}`, and the day it was, `{date}`.
+    DestTermsSource = "settings.destinations.terms.source",
+    DestTermsTwitch = "settings.destinations.terms.twitch",
+    DestTermsYoutube = "settings.destinations.terms.youtube",
+    DestTermsKick = "settings.destinations.terms.kick",
+    DestTermsTiktok = "settings.destinations.terms.tiktok",
+    DestTermsInstagram = "settings.destinations.terms.instagram",
+    DestTermsFacebook = "settings.destinations.terms.facebook",
+    DestTermsX = "settings.destinations.terms.x",
+    DestTermsLinkedin = "settings.destinations.terms.linkedin",
+    DestTermsSteam = "settings.destinations.terms.steam",
+    DestTermsVimeo = "settings.destinations.terms.vimeo",
+    DestTermsDailymotion = "settings.destinations.terms.dailymotion",
+    DestTermsMixcloud = "settings.destinations.terms.mixcloud",
+    DestTermsTelegram = "settings.destinations.terms.telegram",
+    DestTermsHuya = "settings.destinations.terms.huya",
+    DestTermsDouyu = "settings.destinations.terms.douyu",
+    DestTermsWeibo = "settings.destinations.terms.weibo",
+    DestTermsNiconico = "settings.destinations.terms.niconico",
+    DestTermsOk = "settings.destinations.terms.ok",
+    DestTermsRestream = "settings.destinations.terms.restream",
+    DestTermsCloudflare = "settings.destinations.terms.cloudflare",
+    DestTermsOwncast = "settings.destinations.terms.owncast",
     DestTitle = "settings.destinations.title",
     DestTitleHelp = "settings.destinations.title_help",
     DestCategoryTwitch = "settings.destinations.category_twitch",
     DestCategoryYoutube = "settings.destinations.category_youtube",
     DestCategoryKick = "settings.destinations.category_kick",
+    DestCategoryX = "settings.destinations.category_x",
     DestCategoryNotANumber = "settings.destinations.category_not_a_number",
     DestTitleBothNeeded = "settings.destinations.title_both_needed",
+    /// The platform takes a title of up to `{max}` characters.
+    DestTitlePlatformMax = "settings.destinations.title_platform_max",
+    /// The platform refuses the characters `{characters}` in a title.
+    DestTitleRefuses = "settings.destinations.title_refuses",
     DestTitleTooLong = "settings.destinations.title_too_long",
     DestCategoryTooLong = "settings.destinations.category_too_long",
     DestTitleControl = "settings.destinations.title_control",
@@ -2086,6 +2123,17 @@ keys! {
     GoLiveStarting = "production.go_live.starting",
     GoLiveStopping = "production.go_live.stopping",
     GoLiveUploadWarning = "production.go_live.upload_warning",
+    /// Channels, before Go Live on several platforms (ADR-0341): what the
+    /// lines after it are about.
+    GoLiveTermsTitle = "production.go_live.terms.title",
+    /// `{platforms}` forbid it.
+    GoLiveTermsForbidden = "production.go_live.terms.forbidden",
+    /// `{platforms}` allow it under conditions.
+    GoLiveTermsConditions = "production.go_live.terms.conditions",
+    /// `{platforms}`: no rule was found.
+    GoLiveTermsUnknown = "production.go_live.terms.unknown",
+    /// Where the rules are told in full.
+    GoLiveTermsMore = "production.go_live.terms.more",
     /// The notification of a channel that dropped and connects again
     /// (ADR-0206): `{reason}` is a `StreamWhy*` clause.
     NotifyDroppedOne = "notifications.stream.dropped_one",
@@ -2112,6 +2160,12 @@ keys! {
     SystemNoticeTitleNotSet = "notifications.system.title_not_set",
     /// Its body.
     SystemNoticeTitleNotSetBody = "notifications.system.title_not_set_body",
+    /// Why: no broadcast, or several, to put the title on.
+    SystemNoticeTitleNoBroadcastBody = "notifications.system.title_no_broadcast_body",
+    /// Why: the platform refused the title or the category.
+    SystemNoticeTitleRefusedBody = "notifications.system.title_refused_body",
+    /// Why: the platform did not answer, or asked to wait.
+    SystemNoticeTitleUnreachableBody = "notifications.system.title_unreachable_body",
     /// What the system shows of a live channel that dropped.
     SystemNoticeChannelDropped = "notifications.system.channel_dropped",
     /// Its body.

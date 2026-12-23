@@ -10,6 +10,11 @@
 //! (a Tab stop), stopped. A Retry connects that channel again and nothing
 //! else.
 //!
+//! With channels of several platforms on and no stream running, a note
+//! under the rows says which of these platforms forbid streaming elsewhere
+//! at the same time, set conditions, or have no rule Open Record knows
+//! (ADR-0341). Go Live starts all the same.
+//!
 //! The rows, with every text they show, are worked out when the list, a
 //! switch, a retry or the stream's statuses change, not while drawing.
 
@@ -24,7 +29,7 @@ use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformInfo};
-use openrecord_domain::stream::{Destination, DestinationState, Protocol};
+use openrecord_domain::stream::{simultaneous, Destination, DestinationState, Protocol};
 
 use super::layout::{header_meta, panel_header};
 use super::stream_status::{link_line, CongestionWatch};
@@ -251,6 +256,8 @@ pub struct ChannelList {
     shown: Vec<ChannelRow>,
     /// "2 of 3 on", kept up to date with the list.
     meta: SharedString,
+    /// What the platforms say about going live together, one line each.
+    terms: Vec<SharedString>,
     /// The language of the rows (ADR-0158).
     language: Language,
 }
@@ -277,6 +284,12 @@ impl ChannelList {
     /// "2 of 3 on", for the panel's header.
     pub fn meta(&self) -> &SharedString {
         &self.meta
+    }
+
+    /// What to know before going live on these platforms together; empty
+    /// while the stream runs, or with nothing to say.
+    pub fn terms(&self) -> &[SharedString] {
+        &self.terms
     }
 
     /// How many channels are switched on.
@@ -519,7 +532,42 @@ impl ChannelList {
             ],
         )
         .into();
+        self.terms = if self.live.is_empty() {
+            let on = self.destinations.iter().filter(|d| d.enabled);
+            let platforms: Vec<_> = on.map(|d| d.platform.clone()).collect();
+            terms_lines(&simultaneous::notes(&platforms), self.language)
+        } else {
+            Vec::new()
+        };
     }
+}
+
+/// `notes` as the panel says them in `language`: what they are about, a
+/// line per kind of rule, then where the details are. Empty for no note.
+fn terms_lines(notes: &simultaneous::TermsNotes, language: Language) -> Vec<SharedString> {
+    if notes.is_empty() {
+        return Vec::new();
+    }
+    let rules = [
+        (Key::GoLiveTermsForbidden, &notes.forbidden),
+        (Key::GoLiveTermsConditions, &notes.conditions),
+        (Key::GoLiveTermsUnknown, &notes.unknown),
+    ]
+    .into_iter()
+    .filter(|(_, platforms)| !platforms.is_empty())
+    .map(|(key, platforms)| {
+        let names: Vec<&str> = platforms
+            .iter()
+            .map(|id| {
+                platform::find(id).map_or_else(|| text(UNKNOWN_PLATFORM, language), |p| p.name)
+            })
+            .collect();
+        fill(key, language, &[("platforms", &names.join(", "))]).into()
+    });
+    std::iter::once(text(Key::GoLiveTermsTitle, language).into())
+        .chain(rules)
+        .chain([text(Key::GoLiveTermsMore, language).into()])
+        .collect()
 }
 
 /// Render the Channels panel. `shares_rail` is set while a drawer sits
@@ -593,6 +641,10 @@ pub(super) fn render(
     for row in rows {
         let focus = view.channel_focus.get(&row.id);
         scroller = scroller.child(channel_row(row, focus, palette, window, cx));
+    }
+    // Under the rows, in what scrolls: it takes no room from them.
+    if !list.terms().is_empty() {
+        scroller = scroller.child(terms_note(list.terms(), palette));
     }
     panel
         .child(caption(say(Key::PanelChannelsNote), palette))
@@ -798,6 +850,20 @@ fn caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(text.into())
 }
 
+/// What the platforms say about going live together, as one note.
+fn terms_note(lines: &[SharedString], palette: &Palette) -> Div {
+    let note = div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .pt(px(spacing::XS))
+        .children(lines.iter().map(|line| caption(line.clone(), palette)));
+    #[cfg(test)]
+    let note = note.debug_selector(|| "channels-terms".to_owned());
+    note
+}
+
 fn error_line(text: SharedString, palette: &Palette) -> Div {
     div()
         .flex()
@@ -912,6 +978,40 @@ mod tests {
         let channels: Vec<_> = list.rows().iter().map(|row| row.channel.clone()).collect();
         assert_eq!(channels, ["c", "a", "b"]);
         assert_eq!(list.enabled_count(), 2);
+    }
+
+    #[test]
+    fn several_platforms_on_say_their_rules_before_a_stream_only() {
+        let id = |name: &str| PlatformId::new(name);
+        let on = |number, name: &str| destination(number, id(name), "main", true);
+        let mut list = loaded(vec![
+            on(1, "twitch"),
+            on(2, "youtube"),
+            on(3, "douyu"),
+            on(4, "facebook"),
+            on(5, "kick"),
+            destination(6, id("tiktok"), "off", false),
+        ]);
+        assert_eq!(
+            list.terms(),
+            [
+                "On several platforms at the same time:",
+                "Forbidden by Douyu.",
+                "Allowed under conditions by Twitch, Kick.",
+                "Rule not known for Facebook.",
+                "This stops nothing. The details are in Settings > Destinations.",
+            ]
+        );
+        assert!(list.set_language(Language::French));
+        assert_eq!(list.terms()[1], "Interdit par Douyu.");
+        // On air, the panel is for the channels' status.
+        list.apply_live(vec![live_status(1, 0, false, 1)], true);
+        assert_eq!(list.terms().len(), 0);
+
+        // Alone, or with platforms that allow it, there is nothing to say.
+        assert_eq!(loaded(vec![on(1, "douyu")]).terms().len(), 0);
+        let quiet = loaded(vec![on(1, "youtube"), on(2, "custom")]);
+        assert_eq!(quiet.terms().len(), 0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Go Live and the platforms' terms on streaming elsewhere at the same
-//! time, and the titles set at a start (ADR-0190), over fake ports,
+//! Go Live and the platforms' rules on streaming elsewhere at the same
+//! time, and the titles set at a start (ADR-0190, ADR-0341), over fake
+//! ports,
 //! in-memory stores and a fake transport: nothing here opens a socket.
 
 use std::sync::{Arc, Mutex};
@@ -20,17 +21,7 @@ use crate::services::destinations::{DestinationDraft, StreamKeyChange};
 use crate::services::program_output::fakes::{
     streaming, FakeLauncher, KeepingMuxing, LaneTransport,
 };
-use crate::services::program_output::{ProgramLauncher, ProgramRate};
-
-/// Twitch must be streamed to alone; every other platform allowed. A
-/// stand-in for terms the owner would have read, never the catalog.
-fn twitch_alone(platform: &PlatformId) -> SimultaneousStreams {
-    if platform.as_str() == "twitch" {
-        SimultaneousStreams::Alone
-    } else {
-        SimultaneousStreams::Allowed
-    }
-}
+use crate::services::program_output::ProgramLauncher;
 
 /// Records each call with the number of pipeline launches made before
 /// it, and answers with `answer`.
@@ -60,7 +51,7 @@ struct Rig {
     live: LiveService,
 }
 
-fn rig(policy: SimultaneousPolicy) -> Rig {
+fn rig() -> Rig {
     let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
@@ -81,8 +72,7 @@ fn rig(policy: SimultaneousPolicy) -> Rig {
         Arc::new(streaming(Arc::new(LaneTransport::default()))),
         Arc::clone(&destinations),
     )
-    .with_upload(Arc::clone(&upload))
-    .with_simultaneous_policy(policy);
+    .with_upload(Arc::clone(&upload));
     Rig {
         launcher,
         destinations,
@@ -92,11 +82,7 @@ fn rig(policy: SimultaneousPolicy) -> Rig {
 }
 
 fn add(rig: &Rig, platform: &str, url: Option<&str>) -> DestinationId {
-    add_to(&rig.destinations, platform, url)
-}
-
-fn add_to(destinations: &DestinationService, platform: &str, url: Option<&str>) -> DestinationId {
-    destinations
+    rig.destinations
         .add(
             &DestinationDraft {
                 platform: PlatformId::new(platform),
@@ -110,59 +96,24 @@ fn add_to(destinations: &DestinationService, platform: &str, url: Option<&str>) 
         .unwrap()
 }
 
-const REFUSAL: &str =
-    "Twitch does not allow streaming anywhere else at the same time: turn off the other channels.";
-
+/// Douyu forbids streaming to a competing platform, Twitch sets
+/// conditions and Facebook's rule is not known: the user is told, and
+/// goes live all the same (ADR-0341).
 #[test]
-fn a_platform_streamed_alone_refuses_a_start_with_another_channel_before_anything_opens() {
-    let rig = rig(twitch_alone);
+fn no_rule_of_a_platform_stops_a_start() {
+    let rig = rig();
     add(&rig, "twitch", None);
-    let custom = add(&rig, "custom", Some("rtmp://127.0.0.1/own"));
-
-    assert_eq!(rig.live.start(), Err(LiveError::Failed(REFUSAL.to_owned())));
-    assert_eq!(rig.launcher.launches(), Vec::<ProgramRate>::new());
-    assert_eq!(
-        rig.live.status(),
-        LiveStatus::Ready {
-            problem: Some(format!("Could not go live: {REFUSAL}"))
-        }
-    );
-
-    // Alone, it goes live.
-    rig.destinations.set_enabled(custom, false).unwrap();
-    assert_eq!(rig.live.start(), Ok(1));
+    add(&rig, "douyu", Some("rtmp://127.0.0.1/douyu"));
+    add(&rig, "facebook", Some("rtmp://127.0.0.1/fb"));
+    assert_eq!(rig.live.start(), Ok(3));
     rig.live.stop().unwrap();
 }
 
 #[test]
-fn a_channel_that_cannot_resolve_still_counts_against_the_terms() {
-    let rig = rig(twitch_alone);
+fn no_rule_of_a_platform_stops_a_start_through_the_relay() {
+    let rig = rig();
     add(&rig, "twitch", None);
-    // Without its stream key, the YouTube channel cannot resolve now; but a retry after
-    // the key is pasted again could bring it in, so the start is refused.
-    let youtube = add(&rig, "youtube", Some("rtmp://127.0.0.1/yt"));
-    rig.destinations
-        .update(
-            youtube,
-            &DestinationDraft {
-                platform: PlatformId::new("youtube"),
-                channel: "test_channel".into(),
-                protocol: Protocol::Rtmp,
-                ingest_url: Some("rtmp://127.0.0.1/yt".into()),
-                enabled: true,
-            },
-            StreamKeyChange::Remove,
-        )
-        .unwrap();
-    assert!(rig.destinations.resolve_publish_target(youtube).is_err());
-    assert_eq!(rig.live.start(), Err(LiveError::Failed(REFUSAL.to_owned())));
-}
-
-#[test]
-fn the_relay_does_not_get_around_the_terms() {
-    let rig = rig(twitch_alone);
-    add(&rig, "twitch", None);
-    add(&rig, "custom", Some("rtmp://127.0.0.1/own"));
+    add(&rig, "douyu", Some("rtmp://127.0.0.1/douyu"));
     rig.upload
         .set_relay(
             "rtmp://127.0.0.1/relay",
@@ -170,23 +121,14 @@ fn the_relay_does_not_get_around_the_terms() {
             StreamKeyChange::Replace(Secret::new("relay-key")),
         )
         .unwrap();
-    assert_eq!(rig.live.start(), Err(LiveError::Failed(REFUSAL.to_owned())));
-    assert_eq!(rig.launcher.launches(), Vec::<ProgramRate>::new());
-}
-
-#[test]
-fn the_shipped_terms_refuse_no_pair_of_channels() {
-    let rig = rig(simultaneous_streams);
-    add(&rig, "twitch", None);
-    add(&rig, "custom", Some("rtmp://127.0.0.1/own"));
-    assert_eq!(rig.live.start(), Ok(2));
+    assert_eq!(rig.live.start(), Ok(1), "one connection, to the relay");
     rig.live.stop().unwrap();
 }
 
 #[test]
 fn titles_are_set_before_the_pipeline_opens_and_a_failure_does_not_stop_the_stream() {
     for answer in [Ok(()), Err(MetadataError::SignInExpired)] {
-        let rig = rig(simultaneous_streams);
+        let rig = rig();
         let twitch = add(&rig, "twitch", None);
         let custom = add(&rig, "custom", Some("rtmp://127.0.0.1/own"));
         rig.destinations
@@ -221,10 +163,11 @@ fn titles_are_set_before_the_pipeline_opens_and_a_failure_does_not_stop_the_stre
 }
 
 #[test]
-fn a_refused_start_sends_no_title_and_forgets_the_last_outcomes() {
-    let rig = rig(twitch_alone);
+fn a_start_forgets_the_last_outcomes() {
+    let rig = rig();
     let twitch = add(&rig, "twitch", None);
-    rig.destinations
+    let destinations = Arc::clone(&rig.destinations);
+    destinations
         .set_metadata(twitch, &StreamMetadata::new("Night run", "").unwrap())
         .unwrap();
     let provider = Arc::new(FakeProvider {
@@ -233,15 +176,18 @@ fn a_refused_start_sends_no_title_and_forgets_the_last_outcomes() {
         answer: Ok(()),
     });
     let live = rig.live.with_metadata(Arc::new(MetadataPublisher::new(
-        Arc::clone(&rig.destinations),
+        Arc::clone(&destinations),
         Arc::clone(&provider) as Arc<dyn ProviderMetadata>,
     )));
     assert_eq!(live.start(), Ok(1));
     assert_eq!(live.metadata_outcomes(), vec![(twitch, Ok(()))]);
     live.stop().unwrap();
 
-    add_to(&rig.destinations, "custom", Some("rtmp://127.0.0.1/own"));
-    assert_eq!(live.start(), Err(LiveError::Failed(REFUSAL.to_owned())));
+    destinations
+        .set_metadata(twitch, &StreamMetadata::default())
+        .unwrap();
+    assert_eq!(live.start(), Ok(1));
     assert_eq!(provider.calls.lock().unwrap().len(), 1, "no second call");
     assert_eq!(live.metadata_outcomes(), Vec::new());
+    live.stop().unwrap();
 }

@@ -258,7 +258,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The Title section.
     (Key::DestTitlePlaceholder, "The platform's title"),
     (Key::DestStreamTitle, "Stream title"),
-    (Key::DestCategoryPlaceholder, "The platform's number"),
+    (Key::DestCategoryPlaceholder, "The platform's identifier"),
     (Key::DestCategory, "Category"),
     (
         Key::DestCustomNoTitle,
@@ -271,17 +271,129 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DestTitleNoApi,
-        "Open Record knows no official API that sets {platform}'s title: set it on {platform}.",
+        "Open Record found no official API that sets {platform}'s title: set it on {platform}.",
     ),
     (
-        Key::DestAlone,
-        "{platform} does not allow streaming anywhere else at the same time: Go Live refuses \
-         it with other channels on.",
+        Key::DestTitleApiUnused,
+        "Open Record cannot use {platform}'s official API for titles: set it on {platform}.",
     ),
     (
-        Key::DestAloneUnknown,
-        "Open Record's catalog does not say whether {platform} allows streaming elsewhere at \
-         the same time: check its terms before going live on several channels.",
+        Key::DestTermsAllowed,
+        "Streaming elsewhere at the same time: {platform} allows it.",
+    ),
+    (
+        Key::DestTermsConditions,
+        "Streaming elsewhere at the same time: {platform} allows it under conditions.",
+    ),
+    (
+        Key::DestTermsForbidden,
+        "Streaming elsewhere at the same time: {platform} forbids it.",
+    ),
+    (
+        Key::DestTermsUnknown,
+        "Streaming elsewhere at the same time: Open Record found no rule of {platform}. Check \
+         its terms.",
+    ),
+    (
+        Key::DestTermsSource,
+        "Read on {date}, and terms change: {source}",
+    ),
+    (
+        Key::DestTermsTwitch,
+        "Twitch's viewers must get at least the quality and the attention the others get, \
+         nothing may send them to the other stream, and no tool may show the other platforms' \
+         chat on the Twitch stream. An exclusivity agreement with Twitch comes first.",
+    ),
+    (
+        Key::DestTermsYoutube,
+        "YouTube's help explains how to send the same stream to several platforms at once.",
+    ),
+    (
+        Key::DestTermsKick,
+        "In the Kick Partner Program, turn on Kick's multistreaming toggle while you also \
+         stream to a platform watched mainly on computers, such as Twitch or YouTube: Kick \
+         then pays a lower rate. The Clipping Program does not allow it at all.",
+    ),
+    (
+        Key::DestTermsTiktok,
+        "The TikTok pages read give no rule for an ordinary LIVE. They forbid QR codes and \
+         other platforms' information on screen, and TikTok Shop's policy for Thailand forbids \
+         streaming elsewhere during a Shop LIVE.",
+    ),
+    (
+        Key::DestTermsInstagram,
+        "Instagram says streaming software may send to it and to other platforms.",
+    ),
+    (
+        Key::DestTermsFacebook,
+        "Facebook's Live rules, its help on streaming software and its developer policies do \
+         not speak of it.",
+    ),
+    (
+        Key::DestTermsX,
+        "X's help says a multistreaming service can send one stream to X and to other platforms.",
+    ),
+    (
+        Key::DestTermsLinkedin,
+        "LinkedIn's help says some streaming tools send to LinkedIn and to another platform at \
+         once.",
+    ),
+    (
+        Key::DestTermsSteam,
+        "Steam says a stream does not have to be exclusive to it.",
+    ),
+    (
+        Key::DestTermsVimeo,
+        "Vimeo's help explains how to send an event to other platforms at once.",
+    ),
+    (
+        Key::DestTermsDailymotion,
+        "Dailymotion's help explains how to stream to it and to other platforms at once.",
+    ),
+    (
+        Key::DestTermsMixcloud,
+        "Mixcloud's blog only speaks of its own silent preview on Twitch and Facebook, not of \
+         the full stream sent elsewhere.",
+    ),
+    (
+        Key::DestTermsTelegram,
+        "Telegram's terms and its page on live streams do not speak of it.",
+    ),
+    (
+        Key::DestTermsHuya,
+        "Huya's agreement for streamers does not speak of it. Its other rules were not read, \
+         and a contract with Huya or a guild may.",
+    ),
+    (
+        Key::DestTermsDouyu,
+        "Without its written consent, Douyu's streaming agreement forbids sending the stream \
+         to a competing platform, such as Huya, Douyin, Kuaishou or Twitch.",
+    ),
+    (
+        Key::DestTermsWeibo,
+        "Weibo's service agreement and its live API page do not speak of it. Its agreement for \
+         live streams was not found.",
+    ),
+    (
+        Key::DestTermsNiconico,
+        "The platform's own software, N Air, sends a stream to several services at once.",
+    ),
+    (
+        Key::DestTermsOk,
+        "Odnoklassniki's blog explains how to send its streams to other platforms at once.",
+    ),
+    (
+        Key::DestTermsRestream,
+        "Restream's terms do not speak of streaming beside it. Each platform it forwards to \
+         keeps its own rule.",
+    ),
+    (
+        Key::DestTermsCloudflare,
+        "Cloudflare Stream can itself forward a stream to other platforms.",
+    ),
+    (
+        Key::DestTermsOwncast,
+        "The server is yours, and Owncast's guide names a way to stream to several places at once.",
     ),
     (Key::DestTitle, "Title"),
     (Key::DestTitleHelp, "Up to {max} characters, one line."),
@@ -298,12 +410,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The number of a Kick category (its category ID).",
     ),
     (
+        Key::DestCategoryX,
+        "The identifier of an X live category, such as gaming.",
+    ),
+    (
         Key::DestCategoryNotANumber,
         "The category is the platform's number for it.",
     ),
     (
         Key::DestTitleBothNeeded,
         "This platform needs a title and a category together.",
+    ),
+    (
+        Key::DestTitlePlatformMax,
+        "This platform takes a title of up to {max} characters.",
+    ),
+    (
+        Key::DestTitleRefuses,
+        "This platform refuses {characters} in a title.",
     ),
     (
         Key::DestTitleTooLong,

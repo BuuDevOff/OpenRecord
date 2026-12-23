@@ -1,18 +1,19 @@
-//! Twitch: Modify Channel Information (to be checked by the owner against
-//! <https://dev.twitch.tv/docs/api/reference/#modify-channel-information>).
+//! Twitch: Modify Channel Information (read on 2026-12-22,
+//! <https://dev.twitch.tv/docs/api/reference/channels#modify-channel-information>).
 //!
 //! `PATCH {base}/helix/channels?broadcaster_id={id}` with the headers
 //! `Authorization: Bearer {token}`, `Client-Id: {client id}` and
 //! `Content-Type: application/json`, and a body holding only the fields
-//! to change: `title` (Twitch refuses an empty one, so an empty title is
-//! left out) and `game_id`, the category's ID as a string. The token
+//! to change: `title` (up to 140 characters; Twitch refuses an empty one,
+//! so an empty title is left out) and `game_id`, the category's ID as a
+//! string (Twitch leaves the category alone for an unknown one). The token
 //! needs the `channel:manage:broadcast` scope; success is `204 No
 //! Content`.
 //!
 //! The broadcaster is the signed-in user: `GET {base}/helix/users`
 //! without a parameter answers `{"data": [{"id": "..", ..}]}` for the
-//! user of the token (Get Users, to be checked against
-//! <https://dev.twitch.tv/docs/api/reference/#get-users>).
+//! user of the token (Get Users,
+//! <https://dev.twitch.tv/docs/api/reference/users#get-users>).
 
 use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_domain::stream::metadata::StreamMetadata;

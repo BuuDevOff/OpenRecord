@@ -170,6 +170,8 @@ fn youtube_needs_a_video_both_fields_and_a_readable_reply() {
         metadata("Title", ""),
         metadata("", "20"),
         metadata("Title", "Gaming"),
+        metadata("a > b", "20"),
+        metadata(&"é".repeat(101), "20"),
     ] {
         assert_eq!(
             youtube::update(BASE, &s, &m, &kept),
@@ -204,6 +206,76 @@ fn youtube_needs_a_video_both_fields_and_a_readable_reply() {
         youtube::kept_snippet(b"{\"items\":[{\"snippet\":{\"title\":\"t\"}}]}"),
         Ok(KeptSnippet::default())
     );
+}
+
+#[test]
+fn x_changes_only_the_fields_set_on_a_broadcast() {
+    let s = session(None, Some("1AbCdEfGhIjKl"));
+    let request = x::update(BASE, &s, &metadata("Finals, \"game\" 2", "sports")).unwrap();
+    assert_eq!(request.method, HttpMethod::Put);
+    assert_eq!(
+        request.url,
+        "https://api.example.test/2/broadcasts/1AbCdEfGhIjKl"
+    );
+    assert_eq!(
+        request.body.as_deref(),
+        Some("{\"title\":\"Finals, \\\"game\\\" 2\",\"live_category_id\":\"sports\"}")
+    );
+    // Left out, a category stays: an empty one would remove it.
+    let title_only = x::update(BASE, &s, &metadata("Hi", "")).unwrap();
+    assert_eq!(title_only.body.as_deref(), Some("{\"title\":\"Hi\"}"));
+    for target in [
+        None,
+        Some(""),
+        Some("a/b"),
+        Some("1234567890123456789012345"),
+    ] {
+        assert_eq!(
+            x::update(BASE, &session(None, target), &metadata("Hi", "")),
+            Err(MetadataError::NotSignedIn)
+        );
+    }
+    let printed = format!("{request:?}");
+    assert!(!printed.contains("1AbCdEfGhIjKl"), "{printed}");
+}
+
+#[test]
+fn x_puts_the_title_on_the_one_open_broadcast_and_never_guesses() {
+    let pick = |body: &str| x::open_broadcast(body.as_bytes());
+    assert_eq!(
+        pick(
+            r#"{"data":[{"id":"old1","state":"ENDED"},{"id":"next1","state":"NOT_STARTED"},
+            {"id":"live1","state":"RUNNING"}],"meta":{"result_count":3}}"#
+        ),
+        Ok("live1".to_owned())
+    );
+    assert_eq!(
+        pick(
+            r#"{"data":[{"id":"old1","state":"TIMED_OUT"},{"id":"next1","state":"NOT_STARTED"}]}"#
+        ),
+        Ok("next1".to_owned())
+    );
+    for none_or_several in [
+        r#"{"meta":{"result_count":0}}"#,
+        r#"{"data":[]}"#,
+        r#"{"data":[{"id":"old1","state":"ENDED"}]}"#,
+        r#"{"data":[{"id":"a1","state":"RUNNING"},{"id":"b2","state":"RUNNING"}]}"#,
+    ] {
+        assert_eq!(
+            pick(none_or_several),
+            Err(MetadataError::NoBroadcast),
+            "{none_or_several}"
+        );
+    }
+    for unread in [
+        "<html>",
+        "{}",
+        r#"{"data":{}}"#,
+        r#"{"data":[{"state":"RUNNING"}]}"#,
+        r#"{"data":[{"id":"../2","state":"RUNNING"}]}"#,
+    ] {
+        assert_eq!(pick(unread), Err(MetadataError::Unreachable), "{unread}");
+    }
 }
 
 #[test]

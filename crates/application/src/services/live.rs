@@ -68,12 +68,10 @@
 //!
 //! # Platform terms and titles (ADR-0190)
 //!
-//! Before anything starts, the platforms of every enabled channel are
-//! checked against what their terms say about streaming elsewhere at the
-//! same time ([`simultaneous::check`]): a platform that must be streamed
-//! to alone refuses a start with any other channel, through a relay too,
-//! with a sentence naming it. The catalog documents no such term yet, so
-//! the shipped policy refuses nothing ([`simultaneous_streams`]). Then,
+//! What the platforms say about streaming elsewhere at the same time never
+//! stops a start (ADR-0341): the views tell it before Go Live
+//! ([`simultaneous::notes`]), and the start logs which platforms it
+//! concerns. Then,
 //! with a [`MetadataPublisher`] ([`LiveService::with_metadata`]), the
 //! titles and categories of the enabled channels are set on their
 //! platforms; a failure is kept for the UI
@@ -110,7 +108,7 @@ pub mod upload;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
 use openrecord_domain::stream::delay::StreamDelay;
-use openrecord_domain::stream::simultaneous::{self, simultaneous_streams, SimultaneousStreams};
+use openrecord_domain::stream::simultaneous;
 use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
 
@@ -248,16 +246,12 @@ struct Started {
     relayed: bool,
 }
 
-/// What a platform's terms say about streaming elsewhere at once.
-pub type SimultaneousPolicy = fn(&PlatformId) -> SimultaneousStreams;
-
 /// The Go Live control's use case; see the module documentation.
 pub struct LiveService {
     outputs: Arc<ProgramOutputs>,
     streaming: Arc<StreamingService>,
     destinations: Arc<DestinationService>,
     upload: Option<Arc<UploadService>>,
-    simultaneous: SimultaneousPolicy,
     metadata: Option<Arc<MetadataPublisher>>,
     metadata_outcomes: Mutex<Vec<MetadataOutcome>>,
     delay: Option<Arc<InstantDelay>>,
@@ -293,7 +287,6 @@ impl LiveService {
             streaming,
             destinations,
             upload: None,
-            simultaneous: simultaneous_streams,
             metadata: None,
             metadata_outcomes: Mutex::default(),
             delay: None,
@@ -309,14 +302,6 @@ impl LiveService {
     #[must_use]
     pub fn with_upload(mut self, upload: Arc<UploadService>) -> Self {
         self.upload = Some(upload);
-        self
-    }
-
-    /// Check the platforms' terms on streaming elsewhere at the same time
-    /// with `policy` instead of [`simultaneous_streams`] (ADR-0190).
-    #[must_use]
-    pub fn with_simultaneous_policy(mut self, policy: SimultaneousPolicy) -> Self {
-        self.simultaneous = policy;
         self
     }
 
@@ -356,25 +341,21 @@ impl LiveService {
             .clone()
     }
 
-    /// Refuse a start that the terms of one of `enabled`'s platforms
-    /// forbid (ADR-0190).
-    fn check_terms(&self, enabled: &[Destination]) -> Result<(), LiveError> {
+    /// Log which platforms of `enabled` have something to say about going
+    /// live together; the views told the user (ADR-0341).
+    fn log_terms(enabled: &[Destination]) {
         let platforms: Vec<PlatformId> = enabled
             .iter()
             .map(|destination| destination.platform.clone())
             .collect();
-        match simultaneous::check(&platforms, self.simultaneous) {
-            Ok(unchecked) => {
-                if !unchecked.is_empty() {
-                    let unchecked: Vec<&str> = unchecked.iter().map(PlatformId::as_str).collect();
-                    info!(
-                        platforms = ?unchecked,
-                        "these platforms' terms on streaming elsewhere at the same time are not in the catalog"
-                    );
-                }
-                Ok(())
-            }
-            Err(refusal) => Err(LiveError::Failed(refusal.to_string())),
+        let notes = simultaneous::notes(&platforms);
+        if !notes.is_empty() {
+            info!(
+                forbidden = ?notes.forbidden,
+                conditions = ?notes.conditions,
+                unknown = ?notes.unknown,
+                "platforms with a rule, or none known, on streaming elsewhere at the same time"
+            );
         }
     }
 
@@ -464,7 +445,7 @@ impl LiveService {
             .clear();
         // Every enabled channel, resolved or not: one that fails to
         // resolve now may be retried into the stream later.
-        self.check_terms(&self.enabled()?)?;
+        Self::log_terms(&self.enabled()?);
         self.publish_metadata();
         if let Some(relay) = self.relay()? {
             return self.go_live_relayed(relay);

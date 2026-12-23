@@ -134,6 +134,11 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             // of the recordings stands.
             NoticeTopic::Recording,
             NoticeTopic::Recording,
+            // A title not set, for each of its four reasons, then a channel
+            // that dropped.
+            NoticeTopic::Stream,
+            NoticeTopic::Stream,
+            NoticeTopic::Stream,
             NoticeTopic::Stream,
             NoticeTopic::Stream,
             NoticeTopic::Storage,

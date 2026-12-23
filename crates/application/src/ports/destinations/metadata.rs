@@ -33,6 +33,10 @@ pub enum MetadataError {
     /// The sign-in may not change the channel (HTTP 403).
     #[error("the sign-in may not change this channel's title")]
     NotAllowed,
+    /// The platform puts the title on one broadcast, and the account has
+    /// none open, or several that Open Record cannot tell apart.
+    #[error("the account has no single broadcast open to put the title on")]
+    NoBroadcast,
     /// The platform refused the title or the category (HTTP 400, 404 or
     /// 422).
     #[error("the platform refused the title or the category")]

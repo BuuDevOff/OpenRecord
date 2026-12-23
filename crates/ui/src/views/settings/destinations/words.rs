@@ -14,6 +14,7 @@ use openrecord_domain::stream::profile::{
     AudioChannels, ProfileError, ProfileNote, StreamCodec, MAX_STREAM_FPS, MAX_VIDEO_KBPS,
     MIN_VIDEO_KBPS,
 };
+use openrecord_domain::stream::simultaneous::Terms;
 
 use super::form::protocol_label;
 use crate::locale::{say, Key, Reason, Sentence};
@@ -70,16 +71,57 @@ pub(super) fn category_hint(api: &MetadataApi) -> &'static str {
         "twitch" => say(Key::DestCategoryTwitch),
         "youtube" => say(Key::DestCategoryYoutube),
         "kick" => say(Key::DestCategoryKick),
+        "x" => say(Key::DestCategoryX),
         _ => api.category_hint,
     }
 }
 
 /// Why a title and category are not in the form a platform's API takes.
-pub(super) fn form_problem(problem: MetadataFormProblem) -> &'static str {
-    say(match problem {
-        MetadataFormProblem::CategoryNotANumber => Key::DestCategoryNotANumber,
-        MetadataFormProblem::BothNeeded => Key::DestTitleBothNeeded,
+pub(super) fn form_problem(problem: MetadataFormProblem) -> Sentence {
+    match problem {
+        MetadataFormProblem::CategoryNotANumber => Key::DestCategoryNotANumber.into(),
+        MetadataFormProblem::BothNeeded => Key::DestTitleBothNeeded.into(),
+        MetadataFormProblem::TitleTooLong(max) => {
+            Sentence::new(Key::DestTitlePlatformMax).with("max", max.to_string())
+        }
+        MetadataFormProblem::TitleRefuses(characters) => {
+            Sentence::new(Key::DestTitleRefuses).with("characters", characters)
+        }
+    }
+}
+
+/// The key of what the pages read say about streaming elsewhere while
+/// live on `platform` ([`Terms::detail`]), `None` without an entry.
+fn terms_key(platform: &str) -> Option<Key> {
+    Some(match platform {
+        "twitch" => Key::DestTermsTwitch,
+        "youtube" => Key::DestTermsYoutube,
+        "kick" => Key::DestTermsKick,
+        "tiktok" => Key::DestTermsTiktok,
+        "instagram" => Key::DestTermsInstagram,
+        "facebook" => Key::DestTermsFacebook,
+        "x" => Key::DestTermsX,
+        "linkedin" => Key::DestTermsLinkedin,
+        "steam" => Key::DestTermsSteam,
+        "vimeo" => Key::DestTermsVimeo,
+        "dailymotion" => Key::DestTermsDailymotion,
+        "mixcloud" => Key::DestTermsMixcloud,
+        "telegram" => Key::DestTermsTelegram,
+        "huya" => Key::DestTermsHuya,
+        "douyu" => Key::DestTermsDouyu,
+        "sinaweibo" => Key::DestTermsWeibo,
+        "niconico" => Key::DestTermsNiconico,
+        "odnoklassniki" => Key::DestTermsOk,
+        "restream" => Key::DestTermsRestream,
+        "cloudflare" => Key::DestTermsCloudflare,
+        "owncast" => Key::DestTermsOwncast,
+        _ => return None,
     })
+}
+
+/// What the pages read say in `terms`, in the language of the interface.
+pub(super) fn terms_detail(terms: &Terms) -> &'static str {
+    terms_key(terms.platform).map_or(terms.detail, say)
 }
 
 /// Why a title or a category was refused, as a clause.
@@ -215,6 +257,7 @@ mod tests {
     use openrecord_application::services::destinations::METADATA_APIS;
     use openrecord_application::ApplicationError;
     use openrecord_domain::platform::PLATFORMS;
+    use openrecord_domain::stream::simultaneous::DOCUMENTED;
 
     use super::*;
     use crate::locale::{text, Language};
@@ -233,6 +276,11 @@ mod tests {
         }
         for api in METADATA_APIS {
             assert_eq!(category_hint(api), api.category_hint);
+        }
+        for terms in DOCUMENTED {
+            let key = terms_key(terms.platform).expect(terms.platform);
+            assert_eq!(text(key, Language::English), terms.detail);
+            assert_ne!(text(key, Language::French), terms.detail);
         }
     }
 
@@ -288,8 +336,10 @@ mod tests {
         for problem in [
             MetadataFormProblem::CategoryNotANumber,
             MetadataFormProblem::BothNeeded,
+            MetadataFormProblem::TitleTooLong(100),
+            MetadataFormProblem::TitleRefuses("<>"),
         ] {
-            assert_eq!(form_problem(problem), problem.to_string());
+            assert_eq!(form_problem(problem).said(), problem.to_string());
         }
     }
 }

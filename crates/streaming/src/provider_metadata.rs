@@ -3,23 +3,22 @@
 //! application's [`ProviderMetadata`] port.
 //!
 //! Each platform module builds its requests and nothing else: Twitch's
-//! Modify Channel Information, Kick's channel update, and YouTube's
-//! video update after a read of the video's snippet (the update replaces
-//! the whole snippet, so what the user wrote on YouTube is read and sent
-//! back). [`HttpProviderMetadata`] takes a destination's sign-in from
+//! Modify Channel Information, Kick's channel update, X's broadcast
+//! update, and YouTube's video update after a read of the video's snippet
+//! (the update replaces the whole snippet, so what the user wrote on
+//! YouTube is read and sent back). [`HttpProviderMetadata`] takes a destination's sign-in from
 //! [`ProviderSessions`], builds the requests and hands each to an
 //! [`HttpExchange`], which sends it with the access token. A sign-in that
 //! does not name what the request changes is asked first: Twitch for the
-//! signed-in user, YouTube for the broadcast waiting to start or live.
+//! signed-in user, YouTube and X for the broadcast waiting to start or
+//! live.
 //!
-//! **To be checked by the owner.** The endpoints, fields, headers and
-//! status codes here follow the API references listed in
-//! `openrecord_application::services::destinations::METADATA_APIS`, as
-//! the author knew them; those pages were not read for this module. Each
-//! must be checked against the official page before a platform is set up
-//! for sign-in. Nothing in this crate sends a request to a platform: the
-//! app brings the HTTPS exchange, and the tests send to a server on the
-//! loopback interface.
+//! The endpoints, fields, headers and status codes here are those of the
+//! API references listed in
+//! `openrecord_application::services::destinations::METADATA_APIS`, read on
+//! 2026-12-22 (ADR-0341). None was tried against a platform. Nothing in
+//! this crate sends a request to one: the app brings the HTTPS exchange,
+//! and the tests send to a server on the loopback interface.
 //!
 //! No access token, title or server text reaches a log, an error or
 //! `Debug` output: the token travels beside the request, never in it.
@@ -29,6 +28,7 @@
 mod json;
 mod kick;
 mod twitch;
+mod x;
 mod youtube;
 
 #[cfg(test)]
@@ -81,11 +81,12 @@ pub struct MetadataRequest {
     pub body: Option<String>,
 }
 
-/// The URL without its query, the header names and the body's length:
-/// the query names the channel, and the body holds the user's title.
+/// The URL up to its query or a broadcast's ID, the header names and the
+/// body's length: the rest names the channel, or holds the user's title.
 impl fmt::Debug for MetadataRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = self.url.split('?').next().unwrap_or_default();
+        let path = path.split("/broadcasts/").next().unwrap_or_default();
         let headers: Vec<&str> = self.headers.iter().map(|(name, _)| *name).collect();
         f.debug_struct("MetadataRequest")
             .field("method", &self.method)
@@ -127,9 +128,9 @@ pub struct ProviderSession {
     /// The application's client identifier, which Twitch wants in a
     /// `Client-Id` header.
     pub client_id: Option<String>,
-    /// What the request changes: the Twitch broadcaster ID, or the
-    /// YouTube broadcast's video ID; `None` asks the platform for it. Kick
-    /// changes the signed-in channel and needs none.
+    /// What the request changes: the Twitch broadcaster ID, the YouTube
+    /// broadcast's video ID or the X broadcast's ID; `None` asks the
+    /// platform for it. Kick changes the signed-in channel and needs none.
     pub target: Option<String>,
 }
 
@@ -160,17 +161,19 @@ pub struct ApiBases {
     pub youtube: String,
     /// Kick's public API host.
     pub kick: String,
+    /// The X API host.
+    pub x: String,
 }
 
 impl ApiBases {
-    /// The official hosts, to be checked by the owner (see the module
-    /// documentation).
+    /// The official hosts, as the API references name them.
     #[must_use]
     pub fn official() -> Self {
         Self {
             twitch: "https://api.twitch.tv".into(),
-            youtube: "https://www.googleapis.com".into(),
+            youtube: "https://youtube.googleapis.com".into(),
             kick: "https://api.kick.com".into(),
+            x: "https://api.x.com".into(),
         }
     }
 
@@ -181,12 +184,18 @@ impl ApiBases {
             twitch: base.into(),
             youtube: base.into(),
             kick: base.into(),
+            x: base.into(),
         }
     }
 }
 
 /// The platforms this adapter builds requests for.
-pub const PLATFORMS: [&str; 3] = [twitch::PLATFORM, youtube::PLATFORM, kick::PLATFORM];
+pub const PLATFORMS: [&str; 4] = [
+    twitch::PLATFORM,
+    youtube::PLATFORM,
+    kick::PLATFORM,
+    x::PLATFORM,
+];
 
 /// The [`ProviderMetadata`] port over HTTP; see the module documentation.
 pub struct HttpProviderMetadata {
@@ -257,8 +266,17 @@ impl HttpProviderMetadata {
                 return Ok(session);
             }
         }
-        // No broadcast to put the title on.
-        Err(MetadataError::Refused)
+        Err(MetadataError::NoBroadcast)
+    }
+
+    /// `session` naming the X broadcast its stream goes to, asked for when
+    /// it does not say.
+    fn on_x(&self, mut session: ProviderSession) -> Result<ProviderSession, MetadataError> {
+        if session.target.is_none() {
+            let reply = self.send(&x::broadcasts(&self.bases.x), &session)?;
+            session.target = Some(x::open_broadcast(&reply.body)?);
+        }
+        Ok(session)
     }
 }
 
@@ -303,6 +321,11 @@ impl ProviderMetadata for HttpProviderMetadata {
             }
             kick::PLATFORM => {
                 let request = kick::update(&self.bases.kick, metadata)?;
+                self.send(&request, &session).map(drop)
+            }
+            x::PLATFORM => {
+                let session = self.on_x(session)?;
+                let request = x::update(&self.bases.x, &session, metadata)?;
                 self.send(&request, &session).map(drop)
             }
             _ => {
