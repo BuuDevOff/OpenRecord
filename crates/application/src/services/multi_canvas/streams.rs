@@ -192,15 +192,7 @@ impl CanvasStreams {
             previews: &[],
         };
         let planned = plan(&demand, &|_| Vec::new());
-        for refused in &planned.refused {
-            let OutputId::Destination(destination) = refused.output else {
-                continue;
-            };
-            for (at, (id, _)) in take_in_order(&mut targets, &[destination]) {
-                let error = refusal_error(&set, refused.canvas, refused.reason);
-                here.push((at, (id, Err(error))));
-            }
-        }
+        here.extend(take_refused(&set, &planned, &mut targets));
         let mut elsewhere = 0;
         let mut state = State::default();
         let mut on_program = Vec::new();
@@ -211,22 +203,10 @@ impl CanvasStreams {
             // Its canvas's shared encoder can take its destinations: the
             // program's, or the session after it.
             let spare = for_sound(session) && (run.canvas == primary || has_shared(run));
-            let leave = |placed: Vec<Placed>, here: &mut Vec<Placed>, waiting: &mut Vec<_>| {
-                warn!(
-                    canvas = run.canvas.get(),
-                    destinations = placed.len(),
-                    "no encoder of their own, with their sound: they stay on the shared one"
-                );
-                if run.canvas == primary {
-                    here.extend(placed);
-                } else {
-                    waiting.extend(placed.into_iter().map(|entry| (run.canvas, entry)));
-                }
-            };
             let outputs = match self.outputs_of(run.canvas, session.profile.as_ref()) {
                 Ok(outputs) => outputs,
                 Err(_) if spare => {
-                    leave(placed, &mut here, &mut waiting);
+                    leave_on_shared(run.canvas, primary, placed, &mut here, &mut waiting);
                     continue;
                 }
                 Err(CanvasRefusal::NotComposed) => {
@@ -252,16 +232,13 @@ impl CanvasStreams {
                 placed.extend(joining);
                 placed.sort_by_key(|(at, _)| *at);
             }
-            let (places, mut group): (Vec<usize>, Vec<ResolvedTarget>) = placed.into_iter().unzip();
+            let (order, mut group): (Vec<usize>, Vec<ResolvedTarget>) = placed.into_iter().unzip();
             let count = group.len();
             let slot = state.running.len();
             if let Err(reason) = self.start_canvas(slot, &outputs, &mut group, profiles) {
                 if spare && !group.is_empty() {
-                    leave(
-                        places.into_iter().zip(group).collect(),
-                        &mut here,
-                        &mut waiting,
-                    );
+                    let placed = order.into_iter().zip(group).collect();
+                    leave_on_shared(run.canvas, primary, placed, &mut here, &mut waiting);
                     continue;
                 }
                 stop_all(&mut state);
@@ -776,6 +753,26 @@ fn refusal_error(set: &CanvasSet, canvas: CanvasId, reason: RefusalReason) -> De
     DestinationError::InvalidProfile(error)
 }
 
+/// The destinations `planned` refuses, taken out of `targets`, each with
+/// the reason as its error.
+fn take_refused(
+    set: &CanvasSet,
+    planned: &CanvasPlan<OwnEncode>,
+    targets: &mut Vec<Placed>,
+) -> Vec<Placed> {
+    let mut taken = Vec::new();
+    for refused in &planned.refused {
+        let OutputId::Destination(destination) = refused.output else {
+            continue;
+        };
+        for (at, (id, _)) in take_in_order(targets, &[destination]) {
+            let error = refusal_error(set, refused.canvas, refused.reason);
+            taken.push((at, (id, Err(error))));
+        }
+    }
+    taken
+}
+
 /// The entries of `ids` taken out of `targets`, in `targets`' order.
 fn take_in_order(
     targets: &mut Vec<(usize, ResolvedTarget)>,
@@ -786,6 +783,28 @@ fn take_in_order(
         .partition(|(_, (id, _))| ids.contains(id));
     *targets = kept;
     taken
+}
+
+/// Leave `placed` to the shared encoder of `canvas`: with the program's
+/// destinations `here` on the `primary` one, else `waiting` for the
+/// session after it.
+fn leave_on_shared(
+    canvas: CanvasId,
+    primary: CanvasId,
+    placed: Vec<Placed>,
+    here: &mut Vec<Placed>,
+    waiting: &mut Vec<(CanvasId, Placed)>,
+) {
+    warn!(
+        canvas = canvas.get(),
+        destinations = placed.len(),
+        "no encoder of their own, with their sound: they stay on the shared one"
+    );
+    if canvas == primary {
+        here.extend(placed);
+    } else {
+        waiting.extend(placed.into_iter().map(|entry| (canvas, entry)));
+    }
 }
 
 /// The entries of `waiting` that take `canvas`, taken out of it.
