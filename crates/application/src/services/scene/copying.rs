@@ -93,12 +93,12 @@ impl SceneService {
                 }
             }
             let mut placed = items_of(collection, to)?.to_vec();
-            let copies: Vec<SceneItem> = originals
+            let pasted: Vec<SceneItem> = originals
                 .iter()
                 .map(|item| items::with_fresh_ids(item, ids))
                 .collect();
-            let new = copies.iter().map(|item| item.id).collect();
-            placed.extend(copies);
+            let new = pasted.iter().map(|item| item.id).collect();
+            placed.extend(pasted);
             Ok((
                 Edit::ReplaceItems {
                     scene: to,
