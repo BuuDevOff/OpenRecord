@@ -2,7 +2,8 @@
 //! every input, and the choice is saved only once it is answered, in
 //! GPUI's test window over in-memory ports, nothing on screen.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use gpui::{
     px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
@@ -12,14 +13,16 @@ use openrecord_application::in_memory::{
     InMemoryAudioRoutingRepository, InMemoryDestinationRepository, InMemoryPreferencesStore,
     UnavailablePresetCodec,
 };
+use openrecord_application::ports::audio_routing::AudioRoutingRepository;
 use openrecord_application::ports::destinations::DestinationRepository;
 use openrecord_application::ports::preferences::{
     DelayPolicyPreferences, DelayProfile, PreferencesStore,
 };
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_application::services::delay_live_audio::LiveChoice;
+use openrecord_application::services::delay_live_audio::{KeptLive, LiveChoice};
+use openrecord_application::ApplicationError;
 use openrecord_domain::audio_routing::{
-    InputId, InputKind, MixRef, NodeRef, RoutingCommand, TapPoint,
+    AudioRoutingState, InputId, InputKind, MixRef, NodeRef, RoutingCommand, TapPoint,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
@@ -49,6 +52,11 @@ struct Page {
 /// The page over the default routing with a microphone, two channels and
 /// `profile`.
 fn open(profile: DelayProfile) -> Page {
+    open_over(profile, Arc::new(InMemoryAudioRoutingRepository::default()))
+}
+
+/// [`open`], the routing kept in `repository`.
+fn open_over(profile: DelayProfile, repository: Arc<dyn AudioRoutingRepository>) -> Page {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     preferences
         .save_delay_policy(DelayPolicyPreferences {
@@ -56,13 +64,8 @@ fn open(profile: DelayProfile) -> Page {
             ..DelayPolicyPreferences::DEFAULT
         })
         .unwrap();
-    let routing = Arc::new(
-        AudioRoutingService::open(
-            Arc::new(InMemoryAudioRoutingRepository::default()),
-            Arc::new(UnavailablePresetCodec),
-        )
-        .unwrap(),
-    );
+    let routing =
+        Arc::new(AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec)).unwrap());
     let add = routing
         .draft()
         .add_input_command("Headset", InputKind::DefaultCapture);
@@ -233,7 +236,6 @@ fn the_competitive_profile_offers_no_source_to_keep_live() {
 #[test]
 fn the_question_names_the_microphones_first() {
     use openrecord_application::ports::preferences::DelayLivePreferences;
-    use openrecord_application::services::delay_live_audio::KeptLive;
 
     let page = open(DelayProfile::Balanced);
     let document = page.routing.document();
@@ -250,4 +252,68 @@ fn the_question_names_the_microphones_first() {
         heard_live(&choice, &document, Language::English),
         ["Headset (microphone)".to_owned(), desktop]
     );
+}
+
+/// A routing store whose saves wait, once the test gave it a gate: each
+/// says that it waits, then waits for a message.
+#[derive(Default)]
+struct SlowStore {
+    kept: InMemoryAudioRoutingRepository,
+    gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl AudioRoutingRepository for SlowStore {
+    fn load(&self) -> Result<AudioRoutingState, ApplicationError> {
+        self.kept.load()
+    }
+
+    fn save(&self, state: &AudioRoutingState) -> Result<(), ApplicationError> {
+        if let Some((waiting, gate)) = self.gate.lock().unwrap().take() {
+            waiting.send(()).unwrap();
+            let _ = gate.recv();
+        }
+        self.kept.save(state)
+    }
+}
+
+#[test]
+fn the_page_draws_and_asks_while_the_routing_is_held() {
+    let (say, drawn) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    // The page lives on a thread of its own, so that one that waits fails
+    // the test rather than hangs it.
+    let page = std::thread::spawn(move || {
+        let store = Arc::new(SlowStore::default());
+        let mut page = open_over(DelayProfile::Balanced, Arc::clone(&store) as _);
+        let (waiting, waits) = mpsc::channel();
+        *store.gate.lock().unwrap() = Some((waiting, gate));
+        let routing = Arc::clone(&page.routing);
+        let edit = std::thread::spawn(move || {
+            let add = routing
+                .draft()
+                .add_input_command("Guest", InputKind::DefaultCapture);
+            routing.edit(&add).unwrap();
+        });
+        waits.recv().unwrap();
+        // The edit holds the routing. Nothing here runs the background
+        // executor, which shares this thread in a test.
+        let mic = page.mic;
+        page.view.update(&mut page.cx, |view, cx| {
+            view.toggle_kept_live(KeptLive::Input(mic), cx);
+        });
+        page.cx.update(|window, cx| window.draw(cx).clear(cx));
+        say.send(page.asking()).unwrap();
+        edit.join().unwrap();
+        // The input added is offered once the edit is through.
+        let guest = page.routing.document().inputs.last().unwrap().id.get();
+        page.view.update(&mut page.cx, |_, cx| cx.notify());
+        for _ in 0..3 {
+            frame(&mut page.cx);
+        }
+        assert!(page.has(INPUT, guest));
+    });
+    let asking = drawn.recv_timeout(Duration::from_secs(60));
+    drop(release);
+    assert_eq!(asking, Ok(true), "the page waited for the routing");
+    page.join().unwrap();
 }

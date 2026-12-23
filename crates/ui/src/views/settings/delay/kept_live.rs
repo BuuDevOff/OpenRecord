@@ -13,11 +13,17 @@
 //!
 //! The next Go Live uses the choice; a stream already running keeps its
 //! mixes.
+//!
+//! The routing is read on the background executor, never while the page
+//! draws: its service can wait for an audio device that opens (ADR-0151).
+//! The section shows, and edits, the routing it read last, and reads it
+//! again when a draw finds that its revision moved (ADR-0186).
 
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, FontWeight, Role, SharedString, Toggled};
 use openrecord_application::ports::preferences::{DelayLivePreferences, PreferencesStore};
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::delay_live_audio::KeptLive;
 use openrecord_domain::audio_routing::{BusKind, InputId, RoutingDocument};
 use openrecord_domain::ids::DestinationId;
@@ -52,6 +58,10 @@ pub(super) struct LiveRow {
     problem: Option<String>,
     /// A choice that keeps more live, waiting for the user's answer.
     pending: Option<DelayLivePreferences>,
+    /// The routing as last read, and its revision just before.
+    routing: Option<(u64, RoutingDocument)>,
+    /// The routing is being read.
+    reading_routing: bool,
 }
 
 impl LiveRow {
@@ -60,6 +70,11 @@ impl LiveRow {
         self.pending = None;
         self.problem = None;
         self.shown = None;
+    }
+
+    /// The routing as last read.
+    fn document(&self) -> Option<RoutingDocument> {
+        self.routing.as_ref().map(|(_, document)| document.clone())
     }
 
     #[cfg(test)]
@@ -118,10 +133,12 @@ fn answered(choice: &DelayLivePreferences, document: &RoutingDocument) -> bool {
     })
 }
 
-fn ports(cx: &App) -> Option<(Arc<dyn PreferencesStore>, RoutingDocument)> {
+/// The preferences and the routing's service, whose document is only read
+/// off the UI thread.
+fn ports(cx: &App) -> Option<(Arc<dyn PreferencesStore>, Arc<AudioRoutingService>)> {
     let services = cx.try_global::<UiServices>()?;
     let routing = services.audio.routing.as_ref()?;
-    Some((Arc::clone(&services.preferences), routing.document()))
+    Some((Arc::clone(&services.preferences), Arc::clone(routing)))
 }
 
 impl SettingsView {
@@ -131,7 +148,12 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
-        let (_, document) = ports(cx)?;
+        let (_, routing) = ports(cx)?;
+        let row = &self.delay.live;
+        let read = row.routing.as_ref().map(|(revision, _)| *revision);
+        if read != Some(routing.revision()) && !row.reading_routing {
+            self.read_live_routing(routing, cx);
+        }
         let row = &self.delay.live;
         if row.shown.is_none() && !row.busy && row.problem.is_none() {
             self.read_delay_live(cx);
@@ -152,7 +174,9 @@ impl SettingsView {
             .problem
             .clone()
             .map(|reason| error_note("delay-live-problem", reason, palette));
-        let Some(shown) = self.delay.live.shown.clone() else {
+        let (Some(shown), Some(document)) =
+            (self.delay.live.shown.clone(), self.delay.live.document())
+        else {
             return Some(
                 panel
                     .children(problem)
@@ -372,7 +396,9 @@ impl SettingsView {
     /// Keep `source` live, or not. More kept live is asked first; less is
     /// saved at once, with the answer cut down to what stays.
     fn toggle_kept_live(&mut self, source: KeptLive, cx: &mut Context<'_, Self>) {
-        let (Some((_, document)), Some(shown)) = (ports(cx), self.delay.live.shown.clone()) else {
+        let (Some(document), Some(shown)) =
+            (self.delay.live.document(), self.delay.live.shown.clone())
+        else {
             return;
         };
         let mut next = known(&shown, &document);
@@ -386,7 +412,9 @@ impl SettingsView {
 
     /// Let `channel` hear the kept sources live, or not.
     fn toggle_live_channel(&mut self, channel: DestinationId, cx: &mut Context<'_, Self>) {
-        let (Some((_, document)), Some(shown)) = (ports(cx), self.delay.live.shown.clone()) else {
+        let (Some(document), Some(shown)) =
+            (self.delay.live.document(), self.delay.live.shown.clone())
+        else {
             return;
         };
         let every: Vec<DestinationId> = self
@@ -440,7 +468,8 @@ impl SettingsView {
             return;
         };
         if live {
-            if let Some((_, document)) = ports(cx) {
+            // The routing the question named its inputs from.
+            if let Some(document) = self.delay.live.document() {
                 if let Ok(warning) = pending.choice().warning(&document) {
                     pending.warned = warning.listed(&document);
                     self.persist_delay_live(pending, cx);
@@ -452,12 +481,36 @@ impl SettingsView {
 
     /// Ask the question again for the choice saved.
     fn ask_kept_live_again(&mut self, cx: &mut Context<'_, Self>) {
-        let (Some((_, document)), Some(shown)) = (ports(cx), self.delay.live.shown.clone()) else {
+        let (Some(document), Some(shown)) =
+            (self.delay.live.document(), self.delay.live.shown.clone())
+        else {
             return;
         };
         self.delay.live.pending = Some(known(&shown, &document));
         self.pending_focus = Some(self.focus.get(ANSWER, 0, cx));
         cx.notify();
+    }
+
+    /// Read the routing on the background executor.
+    fn read_live_routing(&mut self, routing: Arc<AudioRoutingService>, cx: &mut Context<'_, Self>) {
+        self.delay.live.reading_routing = true;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    // Before the document: a change in between is read again.
+                    let revision = routing.revision();
+                    (revision, routing.document())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.delay.live.reading_routing = false;
+                view.delay.live.routing = Some(read);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Read the choice on the background executor.
