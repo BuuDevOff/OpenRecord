@@ -13,6 +13,9 @@ use crate::platform::PlatformId;
 pub struct ChatEntry {
     id: ChatMessageId,
     message: ChatMessage,
+    /// The joined chat it came through, when the caller tells several of
+    /// one platform apart.
+    room: Option<u32>,
 }
 
 impl ChatEntry {
@@ -26,6 +29,12 @@ impl ChatEntry {
     #[must_use]
     pub fn message(&self) -> &ChatMessage {
         &self.message
+    }
+
+    /// Whether it came through the chat `room` of `platform`, or from an
+    /// unknown chat of it.
+    fn is_in(&self, platform: &PlatformId, room: u32) -> bool {
+        self.message.platform() == platform && self.room.is_none_or(|from| from == room)
     }
 }
 
@@ -57,13 +66,20 @@ impl ChatHistory {
     /// Add `message` as the newest one, dropping the oldest if the history
     /// is full, and return its identifier.
     pub fn push(&mut self, message: ChatMessage) -> ChatMessageId {
+        self.push_from(message, None)
+    }
+
+    /// [`ChatHistory::push`] a message that came through the joined chat
+    /// `room`, a number of the caller's: what a moderator removes in one
+    /// chat stays in the platform's others.
+    pub fn push_from(&mut self, message: ChatMessage, room: Option<u32>) -> ChatMessageId {
         if self.entries.len() == self.capacity {
             self.entries.pop_front();
             self.dropped += 1;
         }
         let id = ChatMessageId::from_raw(self.next_id);
         self.next_id += 1;
-        self.entries.push_back(ChatEntry { id, message });
+        self.entries.push_back(ChatEntry { id, message, room });
         id
     }
 
@@ -148,8 +164,8 @@ impl ChatHistory {
     /// `platform` with the provider identifier `id` loses its content and
     /// is marked deleted. Returns how many messages were newly deleted.
     pub fn delete_message(&mut self, platform: &PlatformId, id: &ProviderId) -> usize {
-        self.delete_where(|message| {
-            message.platform() == platform && message.provider_id() == Some(id)
+        self.delete_where(|entry| {
+            entry.message.platform() == platform && entry.message.provider_id() == Some(id)
         })
     }
 
@@ -158,21 +174,39 @@ impl ChatHistory {
     /// identifier `author` is deleted. Returns how many were newly
     /// deleted.
     pub fn delete_by_author(&mut self, platform: &PlatformId, author: &ProviderId) -> usize {
-        self.delete_where(|message| {
-            message.platform() == platform && message.author().id() == Some(author)
+        self.delete_where(|entry| {
+            entry.message.platform() == platform && entry.message.author().id() == Some(author)
+        })
+    }
+
+    /// The same in the joined chat `room` of `platform` only
+    /// ([`ChatHistory::push_from`]).
+    pub fn delete_by_author_in(
+        &mut self,
+        platform: &PlatformId,
+        author: &ProviderId,
+        room: u32,
+    ) -> usize {
+        self.delete_where(|entry| {
+            entry.is_in(platform, room) && entry.message.author().id() == Some(author)
         })
     }
 
     /// Apply a provider's clearing of its whole chat: every message from
     /// `platform` is deleted. Returns how many were newly deleted.
     pub fn delete_platform(&mut self, platform: &PlatformId) -> usize {
-        self.delete_where(|message| message.platform() == platform)
+        self.delete_where(|entry| entry.message.platform() == platform)
     }
 
-    fn delete_where(&mut self, matches: impl Fn(&ChatMessage) -> bool) -> usize {
+    /// The same for the joined chat `room` of `platform` only.
+    pub fn delete_room(&mut self, platform: &PlatformId, room: u32) -> usize {
+        self.delete_where(|entry| entry.is_in(platform, room))
+    }
+
+    fn delete_where(&mut self, matches: impl Fn(&ChatEntry) -> bool) -> usize {
         self.entries
             .iter_mut()
-            .filter(|entry| matches(&entry.message))
+            .filter(|entry| matches(entry))
             .map(|entry| usize::from(entry.message.delete()))
             .sum()
     }
@@ -365,6 +399,20 @@ mod tests {
             2
         );
         assert_eq!(deleted(&history), [true, false, true]);
+    }
+
+    #[test]
+    fn what_is_removed_in_one_chat_stays_in_the_platforms_others() {
+        let twitch = PlatformId::new("twitch");
+        let mut history = ChatHistory::new(capacity(10));
+        history.push_from(by("twitch", "u1", "m1", "a"), Some(0));
+        history.push_from(by("twitch", "u1", "m2", "b"), Some(1));
+        history.push_from(by("youtube", "u1", "m3", "c"), Some(0));
+        history.push(by("twitch", "u1", "m4", "d"));
+        assert_eq!(history.delete_by_author_in(&twitch, &id("u1"), 1), 2);
+        assert_eq!(deleted(&history), [false, true, false, true]);
+        assert_eq!(history.delete_room(&twitch, 0), 1);
+        assert_eq!(deleted(&history), [true, true, false, true]);
     }
 
     #[test]

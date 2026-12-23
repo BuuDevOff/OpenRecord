@@ -363,8 +363,9 @@ fn events(item: &Value, alerts: bool) -> Vec<ChatEvent> {
         }
         events.push(ChatEvent::Message(message));
     }
-    if let Some(kind) = kind.filter(|_| alerts) {
-        let alert = AlertEvent::new(PlatformId::new(PLATFORM), kind, name, at);
+    if let Some(kind) = kind {
+        let alert = AlertEvent::new(PlatformId::new(PLATFORM), kind, name, at)
+            .with_ids(id(&item["id"]), id(&author["channelId"]));
         events.push(ChatEvent::Alert(alert.with_message(&written)));
     }
     events

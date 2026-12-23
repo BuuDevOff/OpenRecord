@@ -34,7 +34,7 @@ pub use card::{
     AlertCard, AlertPhrases, SecretMask, MASK, MAX_SHOWN_MESSAGE_CHARS, MAX_SHOWN_NAME_CHARS,
 };
 pub use event::{
-    AlertEvent, AlertKind, AlertKindTag, AlertOrigin, Money, MoneyProblem, MAX_ALERT_MESSAGE_CHARS,
-    MAX_ALERT_NAME_CHARS,
+    AlertEvent, AlertKind, AlertKindTag, AlertOrigin, Moderated, Money, MoneyProblem,
+    MAX_ALERT_MESSAGE_CHARS, MAX_ALERT_NAME_CHARS,
 };
 pub use queue::{AlertPacing, AlertQueue, PlayingAlert, Pushed, MAX_PENDING_ALERTS};

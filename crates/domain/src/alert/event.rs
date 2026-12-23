@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::chat::UnixMillis;
+use crate::chat::{ProviderId, UnixMillis};
 use crate::platform::PlatformId;
 
 /// Most characters of a name an event keeps; the rest is dropped when the
@@ -213,6 +213,29 @@ pub enum AlertOrigin {
     Test,
 }
 
+/// What a moderator removed from a platform's chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moderated<'a> {
+    /// The message with this provider identifier: an alert it told loses
+    /// the viewer's words, and stays.
+    Message(&'a ProviderId),
+    /// Everything of the user with this provider identifier, timed out or
+    /// banned: their alerts go, name and words.
+    Author(&'a ProviderId),
+    /// The whole chat: every alert loses the viewer's words.
+    Everything,
+}
+
+/// What [`AlertEvent::take_back`] took from an alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TakenBack {
+    Nothing,
+    /// The viewer's words are gone; the alert stays.
+    Words,
+    /// The alert must not be shown any more.
+    Whole,
+}
+
 /// One alert from one platform.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlertEvent {
@@ -222,6 +245,10 @@ pub struct AlertEvent {
     message: Option<String>,
     at: UnixMillis,
     origin: AlertOrigin,
+    /// The chat message that told it, and who wrote it, at the provider:
+    /// what a moderator removes there is taken back here.
+    message_id: Option<ProviderId>,
+    author_id: Option<ProviderId>,
 }
 
 impl AlertEvent {
@@ -236,6 +263,8 @@ impl AlertEvent {
             message: None,
             at,
             origin: AlertOrigin::Provider,
+            message_id: None,
+            author_id: None,
         }
     }
 
@@ -251,6 +280,8 @@ impl AlertEvent {
             message: None,
             at,
             origin: AlertOrigin::Test,
+            message_id: None,
+            author_id: None,
         }
     }
 
@@ -260,6 +291,39 @@ impl AlertEvent {
     pub fn with_message(mut self, message: &str) -> Self {
         self.message = (!message.is_empty()).then(|| capped(message, MAX_ALERT_MESSAGE_CHARS));
         self
+    }
+
+    /// The alert with the provider's identifiers of the chat message that
+    /// told it and of its author, for [`AlertEvent::take_back`].
+    #[must_use]
+    pub fn with_ids(mut self, message: Option<ProviderId>, author: Option<ProviderId>) -> Self {
+        self.message_id = message;
+        self.author_id = author;
+        self
+    }
+
+    /// Apply what a moderator of `platform` did to its chat.
+    pub(super) fn take_back(
+        &mut self,
+        platform: &PlatformId,
+        moderated: Moderated<'_>,
+    ) -> TakenBack {
+        if self.origin != AlertOrigin::Provider || self.platform != *platform {
+            return TakenBack::Nothing;
+        }
+        let words = match moderated {
+            Moderated::Author(id) if self.author_id.as_ref() == Some(id) => {
+                return TakenBack::Whole;
+            }
+            Moderated::Author(_) => false,
+            Moderated::Message(id) => self.message_id.as_ref() == Some(id),
+            Moderated::Everything => true,
+        };
+        if words && self.message.take().is_some() {
+            TakenBack::Words
+        } else {
+            TakenBack::Nothing
+        }
     }
 
     /// The platform it came from.
@@ -342,7 +406,7 @@ impl fmt::Debug for AlertEvent {
             )
             .field("at", &self.at)
             .field("origin", &self.origin)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -464,6 +528,42 @@ mod tests {
 
         let raid = AlertEvent::new(twitch(), AlertKind::Raid { viewers: 3 }, "x", at);
         assert!(!raid.absorbs(&raid.clone()));
+    }
+
+    #[test]
+    fn what_a_moderator_removed_is_taken_back() {
+        let id = |value: &str| ProviderId::new(value).unwrap();
+        let cheer = || {
+            let at = UnixMillis::from_millis(0);
+            AlertEvent::new(twitch(), AlertKind::Cheer { bits: 5 }, "ada", at)
+                .with_message("rude words")
+                .with_ids(Some(id("m-1")), Some(id("u-1")))
+        };
+        let mut other = cheer();
+        for (platform, moderated) in [
+            (twitch(), Moderated::Message(&id("m-2"))),
+            (twitch(), Moderated::Author(&id("m-1"))),
+            (PlatformId::new("youtube"), Moderated::Message(&id("m-1"))),
+            (PlatformId::new("youtube"), Moderated::Everything),
+        ] {
+            assert_eq!(other.take_back(&platform, moderated), TakenBack::Nothing);
+        }
+        assert_eq!(other, cheer());
+        for moderated in [Moderated::Message(&id("m-1")), Moderated::Everything] {
+            let mut event = cheer();
+            assert_eq!(event.take_back(&twitch(), moderated), TakenBack::Words);
+            assert_eq!((event.name(), event.message()), ("ada", None));
+            assert_eq!(event.take_back(&twitch(), moderated), TakenBack::Nothing);
+        }
+        assert_eq!(
+            cheer().take_back(&twitch(), Moderated::Author(&id("u-1"))),
+            TakenBack::Whole
+        );
+        let mut test = AlertEvent::test(AlertKindTag::Cheer, twitch(), UnixMillis::from_millis(0));
+        assert_eq!(
+            test.take_back(&twitch(), Moderated::Everything),
+            TakenBack::Nothing
+        );
     }
 
     #[test]

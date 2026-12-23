@@ -430,6 +430,56 @@ fn a_message_given_again_is_shown_once_and_stays_removed() {
 }
 
 #[test]
+fn what_a_moderator_removes_leaves_the_alerts_and_the_platforms_other_chats() {
+    use openrecord_domain::alert::{AlertEvent, AlertKind};
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
+
+    let chat = Arc::new(ChatService::default());
+    let (nova, luna) = (
+        FakeProvider::writable("twitch"),
+        FakeProvider::writable("twitch"),
+    );
+    chat.join(&nova, "nova").expect("joined");
+    chat.join(&luna, "luna").expect("joined");
+    let alerts = Arc::new(AlertService::new());
+    chat.send_alerts_to(Arc::clone(&alerts));
+    let widget = alerts.watch(SourceId::from_raw(1), &AlertWidget::default());
+    let cheer = |message: &str, author: &str| {
+        let kind = AlertKind::Cheer { bits: 5 };
+        let at = UnixMillis::from_millis(0);
+        ChatEvent::Alert(
+            AlertEvent::new(PlatformId::new("twitch"), kind, author, at)
+                .with_message("rude words")
+                .with_ids(Some(id(message)), Some(id(author))),
+        )
+    };
+    nova.channel.deliver(cheer("m1", "u1"));
+    let shown = || widget.shown(Duration::ZERO).map(|(card, _)| card);
+    assert_eq!(shown().unwrap().message.as_deref(), Some("rude words"));
+    nova.channel.deliver(ChatEvent::MessageDeleted(id("m1")));
+    let card = shown().expect("the cheer stays");
+    assert!(card.headline.starts_with("u1"), "{}", card.headline);
+    assert_eq!(card.message, None);
+    nova.channel.deliver(ChatEvent::UserCleared(id("u1")));
+    assert_eq!(shown(), None, "a banned viewer's alert ends");
+
+    // Banned from one channel's chat, still in the other's.
+    let say = |provider: &FakeProvider, message_id: &str| {
+        let message = by("twitch", "u1", message_id, message_id);
+        provider.channel.deliver(ChatEvent::Message(message));
+    };
+    say(&nova, "m2");
+    say(&luna, "m3");
+    nova.channel.deliver(ChatEvent::UserCleared(id("u1")));
+    assert_eq!(deleted(&chat.view(usize::MAX)), [true, false]);
+    nova.channel.deliver(ChatEvent::ChatCleared);
+    assert_eq!(deleted(&chat.view(usize::MAX)), [true, false]);
+    luna.channel.deliver(ChatEvent::ChatCleared);
+    assert_eq!(deleted(&chat.view(usize::MAX)), [true, true]);
+}
+
+#[test]
 fn a_message_from_another_platform_is_dropped() {
     let chat = Arc::new(ChatService::default());
     let twitch = FakeProvider::writable("twitch");

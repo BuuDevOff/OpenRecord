@@ -32,6 +32,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use openrecord_domain::alert::Moderated;
 use openrecord_domain::chat::{
     ChatEntry, ChatFilter, ChatHistory, ChatMessage, ChatMessageId, ChatTarget, ChatTitle,
     LinkFilter, OutgoingError, OutgoingMessage, OutgoingSelector, RateLimiter, SelectError,
@@ -135,6 +136,8 @@ struct State {
     filter: ChatFilter,
     outgoing: OutgoingSelector,
     statuses: BTreeMap<ChannelKey, ChannelStatus>,
+    /// A number for each chat ever joined: a message keeps its chat's.
+    rooms: BTreeMap<ChannelKey, u32>,
     revision: u64,
 }
 
@@ -151,6 +154,12 @@ impl State {
             readable: true,
             not_sent: None,
         })
+    }
+
+    /// The number of `key`'s chat in the history.
+    fn room(&mut self, key: &ChannelKey) -> u32 {
+        let next = u32::try_from(self.rooms.len()).unwrap_or(u32::MAX);
+        *self.rooms.entry(key.clone()).or_insert(next)
     }
 }
 
@@ -195,6 +204,7 @@ impl ChatService {
                 filter: ChatFilter::default(),
                 outgoing: OutgoingSelector::default(),
                 statuses: BTreeMap::new(),
+                rooms: BTreeMap::new(),
                 revision: 0,
             }),
             joined: Mutex::new(BTreeMap::new()),
@@ -356,8 +366,10 @@ impl ChatService {
             }
             return;
         }
-        let mut state = self.lock();
         let platform = &key.platform;
+        self.take_back_alerts(platform, &event);
+        let mut state = self.lock();
+        let room = state.room(key);
         let changed = match event {
             ChatEvent::Message(message) => {
                 // An adapter delivers only its own platform's messages.
@@ -370,12 +382,14 @@ impl ChatService {
                 if known.is_some_and(|id| state.history.holds(platform, id)) {
                     return;
                 }
-                state.history.push(message);
+                state.history.push_from(message, Some(room));
                 true
             }
             ChatEvent::MessageDeleted(id) => state.history.delete_message(platform, &id) > 0,
-            ChatEvent::UserCleared(id) => state.history.delete_by_author(platform, &id) > 0,
-            ChatEvent::ChatCleared => state.history.delete_platform(platform) > 0,
+            ChatEvent::UserCleared(id) => {
+                state.history.delete_by_author_in(platform, &id, room) > 0
+            }
+            ChatEvent::ChatCleared => state.history.delete_room(platform, room) > 0,
             ChatEvent::Alert(_) => false,
             ChatEvent::NotSent(error) => state.channel(key).not_sent.replace(error) != Some(error),
             ChatEvent::Status(status) => {
@@ -384,6 +398,20 @@ impl ChatService {
         };
         if changed {
             state.changed();
+        }
+    }
+
+    /// What a moderator removed from `platform`'s chat is removed from the
+    /// alerts it told too: the audience sees those.
+    fn take_back_alerts(&self, platform: &PlatformId, event: &ChatEvent) {
+        let moderated = match event {
+            ChatEvent::MessageDeleted(id) => Moderated::Message(id),
+            ChatEvent::UserCleared(id) => Moderated::Author(id),
+            ChatEvent::ChatCleared => Moderated::Everything,
+            _ => return,
+        };
+        if let Some(alerts) = self.alert_service() {
+            alerts.take_back(platform, moderated, alerts.clock());
         }
     }
 

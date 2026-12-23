@@ -22,8 +22,9 @@ use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use super::event::{AlertEvent, AlertOrigin};
+use super::event::{AlertEvent, AlertOrigin, Moderated, TakenBack};
 use crate::chat::{RateLimit, RateLimiter};
+use crate::platform::PlatformId;
 
 /// Most alerts that wait at once.
 pub const MAX_PENDING_ALERTS: usize = 50;
@@ -260,6 +261,31 @@ impl AlertQueue {
         }
     }
 
+    /// Apply what a moderator of `platform` removed from its chat at `now`:
+    /// the alerts it told, waiting or shown, lose the viewer's words or go
+    /// ([`Moderated`]). Whether any did. Follows told together go by the
+    /// first of them, the only one named.
+    pub fn take_back(
+        &mut self,
+        platform: &PlatformId,
+        moderated: Moderated<'_>,
+        now: Duration,
+    ) -> bool {
+        let mut changed = false;
+        self.waiting.retain_mut(|waiting| {
+            let taken = waiting.event.take_back(platform, moderated);
+            changed |= taken != TakenBack::Nothing;
+            taken != TakenBack::Whole
+        });
+        let shown = self.playing.as_mut().map_or(TakenBack::Nothing, |alert| {
+            alert.event.take_back(platform, moderated)
+        });
+        if shown == TakenBack::Whole {
+            self.skip(now);
+        }
+        changed || shown != TakenBack::Nothing
+    }
+
     /// Forget every alert, shown or waiting, and the test alerts with
     /// them. The time an alert shown had left holds nothing back any more:
     /// the next alert is shown at once, within the rate limit.
@@ -275,8 +301,7 @@ impl AlertQueue {
 mod tests {
     use super::*;
     use crate::alert::{AlertKind, AlertKindTag};
-    use crate::chat::UnixMillis;
-    use crate::platform::PlatformId;
+    use crate::chat::{ProviderId, UnixMillis};
 
     fn secs(value: u64) -> Duration {
         Duration::from_secs(value)
@@ -425,6 +450,33 @@ mod tests {
         // The alert cleared would have held the next one until 10.
         queue.push(raid(4));
         assert_eq!(viewers(queue.advance(secs(4))), Some(4));
+    }
+
+    #[test]
+    fn a_banned_viewers_alerts_end_and_wait_no_more() {
+        let id = |value: &str| ProviderId::new(value).unwrap();
+        let cheer = |bits, author: &str| {
+            event(AlertKind::Cheer { bits }, author)
+                .with_message("words")
+                .with_ids(None, Some(id(author)))
+        };
+        let twitch = PlatformId::new("twitch");
+        let mut queue = AlertQueue::new(pacing(5, 2, 100, 60));
+        for (bits, author) in [(1, "troll"), (2, "troll"), (3, "ada")] {
+            queue.push(cheer(bits, author));
+        }
+        queue.advance(secs(0));
+        assert!(queue.take_back(&twitch, Moderated::Author(&id("troll")), secs(1)));
+        assert_eq!((queue.playing(), queue.waiting()), (None, 1));
+        // The next one waits for the gap, and keeps its words until the
+        // chat is cleared.
+        assert_eq!(queue.advance(secs(2)), None);
+        let shown = queue.advance(secs(3)).unwrap().event().clone();
+        assert_eq!((shown.name(), shown.message()), ("ada", Some("words")));
+        assert!(queue.take_back(&twitch, Moderated::Everything, secs(4)));
+        let shown = queue.playing().unwrap();
+        assert_eq!((shown.event().message(), shown.ends()), (None, secs(8)));
+        assert!(!queue.take_back(&twitch, Moderated::Everything, secs(4)));
     }
 
     #[test]

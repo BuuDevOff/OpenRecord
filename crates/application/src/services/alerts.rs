@@ -36,8 +36,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_domain::alert::{
-    AlertCard, AlertEvent, AlertKindTag, AlertOrigin, AlertPhrases, AlertQueue, PlayingAlert,
-    Pushed, SecretMask,
+    AlertCard, AlertEvent, AlertKindTag, AlertOrigin, AlertPhrases, AlertQueue, Moderated,
+    PlayingAlert, Pushed, SecretMask,
 };
 use openrecord_domain::chat::UnixMillis;
 use openrecord_domain::ids::SourceId;
@@ -300,6 +300,20 @@ impl AlertService {
             state.revision = state.revision.wrapping_add(1);
         }
         taken
+    }
+
+    /// Apply what a moderator of `platform` removed from its chat at `now`:
+    /// the alerts it told, waiting or shown, lose the viewer's words or go
+    /// ([`Moderated`]).
+    pub fn take_back(&self, platform: &PlatformId, moderated: Moderated<'_>, now: Duration) {
+        let mut state = self.lock();
+        let mut changed = false;
+        for lane in state.lanes.values_mut() {
+            changed |= lane.queue.take_back(platform, moderated, now);
+        }
+        if changed {
+            state.revision = state.revision.wrapping_add(1);
+        }
     }
 
     /// Queue a test alert of `tag` on `platform` for the widget `source`
