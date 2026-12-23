@@ -140,7 +140,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyStreamTitles,
-        "Quand vous lancez le direct, le titre et la catégorie enregistrés pour une \
+        "Une fois le direct lancé, le titre et la catégorie enregistrés pour une \
          chaîne sont envoyés à sa plateforme, avec le compte connecté à cette chaîne.",
     ),
     (

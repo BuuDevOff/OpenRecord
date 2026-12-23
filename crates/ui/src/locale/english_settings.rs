@@ -128,8 +128,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyStreamTitles,
-        "When you press Go Live, the title and category you saved for a channel are sent \
-         to its platform, with the account connected to that channel.",
+        "Once a stream you started runs, the title and category you saved for a channel \
+         are sent to its platform, with the account connected to that channel.",
     ),
     (
         Key::PrivacySignIn,
