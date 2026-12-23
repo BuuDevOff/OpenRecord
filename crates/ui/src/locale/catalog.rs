@@ -793,6 +793,7 @@ keys! {
     ServiceMarksAreForADelayedStream = "service.marks_are_for_a_delayed_stream",
     ServiceTheReplayBufferIsOff = "service.the_replay_buffer_is_off",
     ServiceTheReplayBufferHoldsNothingYet = "service.the_replay_buffer_holds_nothing_yet",
+    ServiceTheReplayBufferKeepsTheCanvas = "service.the_replay_buffer_keeps_the_canvas",
     ServiceTheReplayBufferHoldsNothingTo = "service.the_replay_buffer_holds_nothing_to",
     ServiceThereIsNotEnoughFreeDisk = "service.there_is_not_enough_free_disk",
     ServiceTooManyReplaysHaveTheSame = "service.too_many_replays_have_the_same",

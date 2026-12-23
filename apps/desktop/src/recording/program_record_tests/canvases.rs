@@ -185,6 +185,64 @@ fn a_recording_of_a_canvas_beside_the_program_carries_the_time_it_was_opened() {
     assert!(before <= created && created <= after, "{created:?}");
 }
 
+/// The replay keeps the program's canvas (ADR-0121): with the Mobile
+/// canvas alone recorded, a save says which one, not to record first.
+#[test]
+fn a_replay_saved_while_only_the_mobile_canvas_records_names_the_canvas_it_keeps() {
+    use super::super::replay::ReplaySaveError;
+    use openrecord_application::services::multi_canvas::CanvasOutputs;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = Arc::new(TestProgram::new(&clock));
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as _,
+        Arc::new(Muxer::default()),
+    ));
+    outputs.set_replay(Some(replay_buffer()));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let pipelines = Arc::new(super::super::canvases::pipelines_beside(
+        preferences as Arc<dyn PreferencesStore>,
+        program,
+        Arc::clone(&outputs),
+        Arc::new(move |_| Some(Arc::new(TestProgram::new(&clock)))),
+    ));
+    let scratch = Scratch::new("canvases-replay");
+    let saver = ReplaySaver::new(
+        outputs,
+        Arc::new(Folder(scratch.0.clone(), RecordingContainer::Matroska)),
+        Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available: 1 << 40,
+            total: 1 << 41,
+        }))),
+        Arc::new(Muxer::default()),
+    )
+    .with_canvases(Some(Arc::clone(&pipelines) as Arc<dyn CanvasOutputs>));
+    assert_eq!(saver.save(), Err(ReplaySaveError::Empty), "nothing runs");
+
+    let beside = pipelines
+        .pipeline(ids().1)
+        .expect("the Mobile canvas is on");
+    let recorder = ProgramRecorder::new(
+        Arc::clone(&beside.launcher),
+        Arc::clone(&beside.outputs),
+        Arc::new(Own::default()),
+    );
+    let run = recorder
+        .launch_in(&scratch.0.join("mobile.mkv"), RecordingContainer::Matroska)
+        .expect("the Mobile canvas records");
+    let refused = saver.save().unwrap_err();
+    assert_eq!(refused, ReplaySaveError::OtherCanvas("PC".to_owned()));
+    assert_eq!(
+        openrecord_ui::service_sentence(&refused.to_string(), "fr").as_deref(),
+        Some(
+            "La mémoire de replay ne garde que le canevas PC\u{a0}: enregistrez ou diffusez \
+             d’abord ce canevas."
+        )
+    );
+    run.stop().expect("it stops");
+    assert_eq!(saver.save(), Err(ReplaySaveError::Empty));
+}
+
 #[test]
 fn both_canvases_chosen_record_two_files_from_one_start() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());

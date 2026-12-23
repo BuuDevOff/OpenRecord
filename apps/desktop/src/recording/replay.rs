@@ -47,6 +47,7 @@ use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
 use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
+use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
@@ -83,6 +84,9 @@ pub enum ReplaySaveError {
     /// The buffer holds nothing yet: no recording or stream has run since
     /// it started, or no keyframe came yet.
     Empty,
+    /// The buffer is fed by this canvas, the program's, which nothing
+    /// records or streams, while another one runs.
+    OtherCanvas(String),
     /// The container chosen for recordings does not take a codec of the
     /// replay, such as `WebM cannot hold H.264 video.`
     Container(String),
@@ -114,6 +118,10 @@ impl std::fmt::Display for ReplaySaveError {
             Self::Empty => {
                 f.write_str("The replay buffer holds nothing yet: record or go live first.")
             }
+            Self::OtherCanvas(name) => write!(
+                f,
+                "The replay buffer keeps the {name} canvas only: record or stream that canvas first."
+            ),
             Self::Container(sentence) | Self::Folder(sentence) => f.write_str(sentence),
             Self::Space(error) => write!(f, "{error}"),
             Self::NotEnoughSpace { .. } => {
@@ -165,6 +173,8 @@ pub struct ReplaySaver {
     watch: Option<Arc<OutputSpaceWatch>>,
     /// Lists the replay while it is written.
     in_use: Arc<OutputsInUse>,
+    /// The canvases beside the program, which feed no replay.
+    canvases: Option<Arc<dyn CanvasOutputs>>,
     /// Tests: the volume the replay's file is written on.
     #[cfg(test)]
     volume: Option<Box<dyn Fn(MuxSink) -> MuxSink + Send + Sync>>,
@@ -197,6 +207,7 @@ impl ReplaySaver {
             headroom: SpaceThresholds::DEFAULT.critical_floor,
             watch: None,
             in_use: Arc::default(),
+            canvases: None,
             #[cfg(test)]
             volume: None,
         }
@@ -217,6 +228,29 @@ impl ReplaySaver {
     pub fn with_outputs_in_use(mut self, outputs: Arc<OutputsInUse>) -> Self {
         self.in_use = outputs;
         self
+    }
+
+    /// Say which canvas the replay keeps when only one of `canvases`
+    /// beside it records or streams.
+    #[must_use]
+    pub fn with_canvases(mut self, canvases: Option<Arc<dyn CanvasOutputs>>) -> Self {
+        self.canvases = canvases;
+        self
+    }
+
+    /// Why the buffer holds nothing.
+    fn nothing_held(&self) -> ReplaySaveError {
+        let Some(canvases) = &self.canvases else {
+            return ReplaySaveError::Empty;
+        };
+        let runs = |outputs: &ProgramOutputs| outputs.is_recording() || outputs.is_streaming();
+        if runs(&self.outputs) || !canvases.beside().iter().any(|beside| runs(beside)) {
+            return ReplaySaveError::Empty;
+        }
+        canvases
+            .primary()
+            .and_then(|id| Some(canvases.canvas_set()?.get(id)?.name().to_owned()))
+            .map_or(ReplaySaveError::Empty, ReplaySaveError::OtherCanvas)
     }
 
     /// Tests: write each replay's file on `volume`.
@@ -258,7 +292,7 @@ impl ReplaySaver {
     pub fn save(&self) -> Result<SavedReplay, ReplaySaveError> {
         let replay = self.outputs.replay().ok_or(ReplaySaveError::Off)?;
         let clip = replay.snapshot().map_err(|error| match error {
-            ReplayError::Empty => ReplaySaveError::Empty,
+            ReplayError::Empty => self.nothing_held(),
             other => {
                 warn!(error = %other, "the replay could not be taken");
                 ReplaySaveError::Write

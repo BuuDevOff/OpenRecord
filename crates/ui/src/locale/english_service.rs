@@ -658,6 +658,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The replay buffer holds nothing yet: record or go live first.",
     ),
     (
+        Key::ServiceTheReplayBufferKeepsTheCanvas,
+        "The replay buffer keeps the {name} canvas only: record or stream that canvas first.",
+    ),
+    (
         Key::ServiceTheReplayBufferHoldsNothingTo,
         "The replay buffer holds nothing to save yet.",
     ),

@@ -299,7 +299,14 @@ fn main() {
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
     // free.
-    let (media, replays) = media::services(&services, &recordings, &outputs, &program, &remux_jobs);
+    let (media, replays) = media::services(
+        &services,
+        &recordings,
+        &outputs,
+        &program,
+        &remux_jobs,
+        canvases.as_deref(),
+    );
     services.media = media;
     // A replay is only in memory until its file is complete: the exit
     // waits for a save in progress.

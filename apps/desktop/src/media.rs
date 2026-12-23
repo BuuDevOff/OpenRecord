@@ -79,7 +79,8 @@ const DISMISSAL_EXTENSION: &str = "ordismissed";
 /// preferences now; the composition root has it follow a change
 /// (`Program::follow_replay_settings`). The replay's saver comes with
 /// them: it also saves what the viewers of a delayed stream did not see
-/// (ADR-0300).
+/// (ADR-0300), and says when only one of `canvases` runs, whose picture
+/// the replay does not keep.
 #[must_use]
 pub fn services(
     services: &UiServices,
@@ -87,6 +88,7 @@ pub fn services(
     outputs: &Arc<crate::recovery::OutputsInUse>,
     program: &crate::recording::Program,
     jobs: &Arc<RemuxJobs>,
+    canvases: Option<&crate::recording::canvases::Canvases>,
 ) -> (MediaServices, Arc<crate::recording::ReplaySaver>) {
     let headroom = headroom(services.preferences.as_ref());
     let watch = output_space_watch(Arc::clone(&services.preferences));
@@ -94,7 +96,8 @@ pub fn services(
         program
             .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
             .with_space_watch(Arc::clone(&watch))
-            .with_outputs_in_use(Arc::clone(outputs)),
+            .with_outputs_in_use(Arc::clone(outputs))
+            .with_canvases(canvases.map(crate::recording::canvases::Canvases::outputs)),
     );
     let replay = Arc::clone(&saver);
     let media = MediaServices {

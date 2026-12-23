@@ -119,7 +119,10 @@ on NVENC hardware for this guide.
 - **Replay** saves the last seconds of the program to the recordings
   folder. With an H.264 encoder it fills while a recording or a stream runs;
   without one only a stream fills it, as Settings > Recording says. Its
-  length and memory are set under **Replay buffer**.
+  length and memory are set under **Replay buffer**. It keeps the first
+  canvas turned on in Settings > Video, the PC one by default: with only
+  the Mobile canvas recorded or streamed beside it, Replay says so and
+  saves nothing. Turn the PC canvas off to keep the Mobile one.
 - **Screenshot** saves the picture of the PC canvas that is on air as a PNG
   in the recordings folder; in studio mode, the Program and never the
   Preview. It is taken from what the Production tab draws: the PNG has the

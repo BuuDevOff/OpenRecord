@@ -546,6 +546,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          d’abord.",
     ),
     (
+        Key::ServiceTheReplayBufferKeepsTheCanvas,
+        "La mémoire de replay ne garde que le canevas {name}\u{a0}: enregistrez ou diffusez \
+         d’abord ce canevas.",
+    ),
+    (
         Key::ServiceTheReplayBufferHoldsNothingTo,
         "La mémoire de replay ne contient encore rien à enregistrer.",
     ),
