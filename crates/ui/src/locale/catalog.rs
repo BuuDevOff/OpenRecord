@@ -744,6 +744,7 @@ keys! {
     ServiceThisWindowIsNotOpen = "service.this_window_is_not_open",
     ServiceTheWindowCouldNotBeCaptured = "service.the_window_could_not_be_captured",
     ServiceTheSystemDoesNotAllowWindows = "service.the_system_does_not_allow_windows",
+    ServiceThisVersionOfWindowsDoesNot = "service.this_version_of_windows_does_not",
     ServiceTheWindowWasClosed = "service.the_window_was_closed",
     ServiceThisBuildCannotCapturePartOf = "service.this_build_cannot_capture_part_of",
     ServiceTheChosenPartDoesNotFit = "service.the_chosen_part_does_not_fit",

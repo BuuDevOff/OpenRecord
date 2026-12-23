@@ -1140,6 +1140,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheSystemDoesNotAllowWindows,
         "The system does not allow windows to be captured.",
     ),
+    (
+        Key::ServiceThisVersionOfWindowsDoesNot,
+        "This version of Windows does not allow this window to be captured.",
+    ),
     (Key::ServiceTheWindowWasClosed, "The window was closed."),
     (
         Key::ServiceThisBuildCannotCapturePartOf,

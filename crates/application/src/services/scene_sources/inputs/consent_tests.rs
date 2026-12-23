@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::FrameRate;
 
-use super::{start_capture, DISPLAY, WINDOW};
+use super::{start_capture, DISPLAY, WINDOW, WINDOW_REFUSED};
 use crate::ports::capture::{
     CaptureError, CaptureSourceId, PermissionKind, PermissionState, VideoCaptureConfig,
     VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession,
@@ -44,6 +44,8 @@ struct System {
     answer: Result<PermissionState, ()>,
     asked: Mutex<Vec<PermissionKind>>,
     opened: Mutex<Vec<String>>,
+    /// What opening a source fails with.
+    fails: Option<CaptureError>,
 }
 
 impl System {
@@ -52,6 +54,7 @@ impl System {
             answer,
             asked: Mutex::new(Vec::new()),
             opened: Mutex::new(Vec::new()),
+            fails: None,
         }
     }
 
@@ -103,6 +106,9 @@ impl VideoCapturePort for System {
             .lock()
             .unwrap()
             .push(source.id.as_str().to_owned());
+        if let Some(error) = &self.fails {
+            return Err(error.clone());
+        }
         let (_, frames) = crossbeam_channel::bounded(1);
         let (_, events) = crossbeam_channel::bounded(1);
         Ok(VideoCaptureOpenResult {
@@ -141,6 +147,30 @@ fn a_refused_screen_capture_opens_nothing_and_says_so() {
     assert_eq!(
         system.asked(),
         [PermissionKind::ScreenCapture, PermissionKind::ScreenCapture]
+    );
+}
+
+#[test]
+fn a_window_the_system_does_not_let_capture_says_so_and_another_failure_does_not() {
+    let mut system = System::answering(Ok(PermissionState::Granted));
+    for (error, said) in [
+        (CaptureError::WindowRefused, WINDOW_REFUSED),
+        (
+            CaptureError::BackendError {
+                backend: "test".into(),
+                message: "another reason".into(),
+            },
+            WINDOW.failed,
+        ),
+    ] {
+        system.fails = Some(error);
+        let window = start_capture(&system, &WINDOW, &target("window-1"), config(), None);
+        assert_eq!(window.err().as_deref(), Some(said));
+    }
+    assert_eq!(
+        system.opened(),
+        ["window-1", "window-1"],
+        "opened once each"
     );
 }
 

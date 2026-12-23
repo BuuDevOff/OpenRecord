@@ -418,6 +418,12 @@ pub enum CaptureError {
     #[error("permission denied: {0:?}")]
     PermissionDenied(PermissionKind),
 
+    /// The system refuses to capture this window, which is open, though it
+    /// captures others: Windows Server 2025 does so for a window that is
+    /// never activated, as some overlays and on-screen keyboards are.
+    #[error("the system refuses to capture this window")]
+    WindowRefused,
+
     /// The caller asked for a combination the backend declines.
     #[error("unsupported capture config: {0}")]
     UnsupportedConfig(String),

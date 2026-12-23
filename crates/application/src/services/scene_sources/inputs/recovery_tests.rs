@@ -13,7 +13,7 @@ use openrecord_domain::source::{CaptureTarget, SourceKind};
 use openrecord_media_core::{FrameRate, ManualMediaClock, Timestamp, VideoFrame};
 
 use super::recovery::{DEVICE_LOST, FIRST_PAUSE, MAX_TRIES};
-use super::{solid_frame, InputPorts, Inputs, DISPLAY};
+use super::{solid_frame, InputPorts, Inputs, DISPLAY, WINDOW_REFUSED};
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
     CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
@@ -58,6 +58,8 @@ enum Device {
     Works,
     Fails,
     Refused,
+    /// The window itself is refused.
+    NotThisOne,
 }
 
 /// One display, each session of which sends a picture at once.
@@ -99,8 +101,12 @@ impl VideoCapturePort for Port {
         source: &VideoCaptureSourceDescriptor,
         _config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
-        if *self.device.lock().unwrap() != Device::Works {
-            return Err(CaptureError::DeviceLost { recoverable: true });
+        match *self.device.lock().unwrap() {
+            Device::Works => {}
+            Device::NotThisOne => return Err(CaptureError::WindowRefused),
+            Device::Fails | Device::Refused => {
+                return Err(CaptureError::DeviceLost { recoverable: true });
+            }
         }
         let (frame_tx, frames) = crossbeam_channel::bounded(1);
         let (event_tx, events) = crossbeam_channel::bounded(4);
@@ -254,12 +260,17 @@ fn a_closed_source_and_a_refusal_are_not_opened_again() {
     assert_eq!(rig.tries(), 1);
     assert_eq!(rig.problem().as_deref(), Some(DISPLAY.lost));
 
-    let mut rig = Rig::shown();
-    rig.device(Device::Refused);
-    rig.say(CaptureEvent::DeviceLost);
-    rig.pass(FIRST_PAUSE);
-    rig.poll_until("the refusal", |rig| rig.problem().is_some());
-    assert_eq!(rig.problem().as_deref(), Some(DISPLAY.refused));
-    rig.pass(Duration::from_secs(3_600));
-    assert_eq!(rig.tries(), 2, "a refusal is never asked again");
+    for (device, said) in [
+        (Device::Refused, DISPLAY.refused),
+        (Device::NotThisOne, WINDOW_REFUSED),
+    ] {
+        let mut rig = Rig::shown();
+        rig.device(device);
+        rig.say(CaptureEvent::DeviceLost);
+        rig.pass(FIRST_PAUSE);
+        rig.poll_until("the refusal", |rig| rig.problem().is_some());
+        assert_eq!(rig.problem().as_deref(), Some(said));
+        rig.pass(Duration::from_secs(3_600));
+        assert_eq!(rig.tries(), 2, "a refusal is never asked again");
+    }
 }

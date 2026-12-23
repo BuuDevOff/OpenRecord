@@ -209,6 +209,10 @@ mod tests {
             french("The stream could not start.").as_deref(),
             Some("Le stream n’a pas pu démarrer.")
         );
+        assert_eq!(
+            french("This version of Windows does not allow this window to be captured.").as_deref(),
+            Some("Cette version de Windows n’autorise pas la capture de cette fenêtre.")
+        );
         assert_eq!(french("Something nobody wrote."), None);
     }
 

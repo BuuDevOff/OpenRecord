@@ -68,6 +68,7 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::SizeInt32;
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -348,20 +349,8 @@ impl WindowsCapturePort {
         let sdr_white_nits = hdr_display::sdr_white_nits(target.monitor());
         let pixel_format = pixel_format(sdr_white_nits.is_some());
         let (sink, winrt) = self.open_sink(config, sdr_white_nits)?;
+        let item = capture_item(target)?;
         let open = || -> windows::core::Result<_> {
-            let interop =
-                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-            let item: GraphicsCaptureItem = match target {
-                // SAFETY: the handle comes from EnumDisplayMonitors and the
-                // display was still attached a moment ago; WGC reports an
-                // error if it is not.
-                Target::Display(monitor) => unsafe { interop.CreateForMonitor(monitor)? },
-                // SAFETY: the window existed a moment ago; WGC reports an
-                // error for a handle that no longer names one.
-                Target::Window { handle, .. } => unsafe {
-                    interop.CreateForWindow(top_windows::hwnd(handle))?
-                },
-            };
             let size = item.Size()?;
             let pool_size = match target {
                 Target::Display(_) => size,
@@ -375,10 +364,9 @@ impl WindowsCapturePort {
             )?;
             let session = pool.CreateCaptureSession(&item)?;
             session.SetIsCursorCaptureEnabled(config.capture_cursor)?;
-            Ok((item, size, pool_size, pool, session))
+            Ok((size, pool_size, pool, session))
         };
-        let (item, size, pool_size, pool, session) =
-            open().map_err(|error| backend_error(&error))?;
+        let (size, pool_size, pool, session) = open().map_err(|error| backend_error(&error))?;
         drop(winrt);
         let region = region
             .map(|region| region_tracker(region, size))
@@ -619,6 +607,38 @@ fn watch_for_closing(
     Ok((closed_token, window_watch))
 }
 
+/// What WGC captures `target` through.
+fn capture_item(target: Target) -> Result<GraphicsCaptureItem, CaptureError> {
+    let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+        .map_err(|error| backend_error(&error))?;
+    match target {
+        Target::Display(monitor) => {
+            // SAFETY: the handle comes from EnumDisplayMonitors and the
+            // display was still attached a moment ago; WGC reports an error
+            // if it is not.
+            unsafe { interop.CreateForMonitor(monitor) }.map_err(|error| backend_error(&error))
+        }
+        Target::Window { handle, process_id } => {
+            // SAFETY: the window existed a moment ago; WGC reports an error
+            // for a handle that no longer names one.
+            unsafe { interop.CreateForWindow(top_windows::hwnd(handle)) }.map_err(|error| {
+                window_item_error(&error, top_windows::still_open(handle, process_id))
+            })
+        }
+    }
+}
+
+/// Why Windows made no capture item of a window. `E_INVALIDARG` is its
+/// answer for a window it does not let anyone capture, and for one that
+/// closed: `open` tells them apart.
+fn window_item_error(error: &windows::core::Error, open: bool) -> CaptureError {
+    if open && error.code() == E_INVALIDARG {
+        CaptureError::WindowRefused
+    } else {
+        backend_error(error)
+    }
+}
+
 /// Map a Windows error into the port's error type.
 fn backend_error(error: &windows::core::Error) -> CaptureError {
     CaptureError::BackendError {
@@ -677,6 +697,27 @@ mod tests {
             .unwrap();
         let found = std::thread::spawn(implicit_apartment).join().unwrap();
         assert_eq!(found, Some((APTTYPE_MTA, APTTYPEQUALIFIER_IMPLICIT_MTA)));
+    }
+
+    #[test]
+    fn only_an_open_window_refused_as_an_argument_is_one_windows_does_not_allow() {
+        use windows::Win32::Foundation::E_ACCESSDENIED;
+
+        let refused = windows::core::Error::from(E_INVALIDARG);
+        assert!(matches!(
+            window_item_error(&refused, true),
+            CaptureError::WindowRefused
+        ));
+        // The answer for a window that closed a moment ago.
+        assert!(matches!(
+            window_item_error(&refused, false),
+            CaptureError::BackendError { .. }
+        ));
+        let other = windows::core::Error::from(E_ACCESSDENIED);
+        assert!(matches!(
+            window_item_error(&other, true),
+            CaptureError::BackendError { .. }
+        ));
     }
 
     #[test]

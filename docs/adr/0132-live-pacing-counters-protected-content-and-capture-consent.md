@@ -85,7 +85,12 @@ a recording open their capture:
 - the system cannot say (`permission_state` fails): the source opens
   once and the system's own check at open time stays the gate;
 - a refusal at open time is returned as it is: no retry, no other source,
-  backend or capture method in its place.
+  backend or capture method in its place;
+- Windows may refuse one open window though it captures others: Windows
+  Server 2025 (26100) does so for a window that is never activated
+  (`WS_EX_NOACTIVATE`), and Windows 11 (26300) captures it. Such windows
+  stay listed; opening one gives `CaptureError::WindowRefused`, and the source
+  says that this version of Windows does not allow it.
 
 The preview's capture is opened by the program preview service, which is
 being changed on another branch; it should call `open_with_consent` too.

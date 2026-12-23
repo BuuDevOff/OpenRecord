@@ -12,7 +12,9 @@ use std::time::Duration;
 use openrecord_domain::source::SourceKind;
 use openrecord_media_core::Timestamp;
 
-use super::{CaptureKind, Input, InputPorts, Opening, State, DISPLAY, REGION_OUTSIDE, WINDOW};
+use super::{
+    CaptureKind, Input, InputPorts, Opening, State, DISPLAY, REGION_OUTSIDE, WINDOW, WINDOW_REFUSED,
+};
 
 /// Pause before the first try; it doubles after each failed one.
 pub(super) const FIRST_PAUSE: Duration = Duration::from_millis(500);
@@ -86,7 +88,8 @@ impl Input {
         self.frame = None;
         let recovering = self.recovery.tries > 0;
         let what = self.captures();
-        let last_word = reason == REGION_OUTSIDE || what.is_some_and(|w| reason == w.refused);
+        let last_word = [REGION_OUTSIDE, WINDOW_REFUSED].contains(&reason.as_str())
+            || what.is_some_and(|w| reason == w.refused);
         let again = recovering && !last_word && self.recovery.plan(now);
         let missing = what.is_some_and(|w| reason == w.missing);
         self.state = State::Problem(if again && !missing {

@@ -1025,6 +1025,10 @@ const WINDOW: CaptureKind = CaptureKind {
     lost: "The window was closed.",
 };
 
+/// Why an open window is not captured: Windows makes no capture of it,
+/// though it does of others.
+const WINDOW_REFUSED: &str = "This version of Windows does not allow this window to be captured.";
+
 /// Why a display source with a region is not drawn without a region
 /// capture port: the whole display would show what the user left out.
 const NO_REGIONS: &str = "This build cannot capture part of a display.";
@@ -1098,6 +1102,10 @@ fn start_capture(
             CaptureError::PermissionDenied(_) => {
                 warn!(noun, "the system refuses the permission to capture");
                 what.refused.to_owned()
+            }
+            CaptureError::WindowRefused => {
+                warn!(noun, "the system refuses to capture this window");
+                WINDOW_REFUSED.to_owned()
             }
             CaptureError::UnsupportedConfig(_) if crop.is_some() => {
                 warn!(%error, noun, "the region does not fit the source");

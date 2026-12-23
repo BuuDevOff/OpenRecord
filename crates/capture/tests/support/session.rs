@@ -215,8 +215,8 @@ pub fn open_or_say<T>(window: isize, open: impl Fn() -> Result<T, CaptureError>)
                 }
                 return Some(opened);
             }
-            // `E_INVALIDARG`, from `CreateForWindow`.
-            Err(error) if error.to_string().contains("0x80070057") => {
+            // `E_INVALIDARG`, from `CreateForWindow`, for an open window.
+            Err(error @ CaptureError::WindowRefused) => {
                 if asked.elapsed() >= AGAIN {
                     break error;
                 }
