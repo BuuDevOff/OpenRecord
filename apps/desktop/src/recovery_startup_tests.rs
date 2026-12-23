@@ -58,12 +58,12 @@ impl RecoveryPort for Port {
 }
 
 /// Preferences with the switch set to `on`.
-fn switched(on: bool) -> InMemoryPreferencesStore {
+fn switched(on: bool) -> Arc<dyn PreferencesStore> {
     let preferences = InMemoryPreferencesStore::default();
     preferences
         .save_recovery_preferences(RecoveryPreferences { scan_at_start: on })
         .unwrap();
-    preferences
+    Arc::new(preferences)
 }
 
 fn folder() -> PathBuf {
@@ -94,7 +94,8 @@ fn turned_off_nothing_is_scanned_until_the_user_asks() {
 
 #[test]
 fn turned_on_or_never_chosen_the_folder_is_scanned_at_startup() {
-    for preferences in [switched(true), InMemoryPreferencesStore::default()] {
+    let never_chosen: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
+    for preferences in [switched(true), never_chosen] {
         let port = Arc::new(Port::default());
         let (recovery, scan) = start_over(
             Arc::clone(&port) as _,
@@ -134,7 +135,7 @@ fn the_app_s_own_recovery_honours_the_switch() {
         std::process::id()
     ));
     std::fs::create_dir_all(&directory).unwrap();
-    let preferences: Arc<dyn PreferencesStore> = Arc::new(switched(false));
+    let preferences = switched(false);
     let recovery = start(
         Some(&directory),
         Arc::new(OutputsInUse::default()),

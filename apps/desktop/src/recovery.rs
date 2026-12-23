@@ -51,7 +51,7 @@ pub fn start(
     let space = Arc::new(RepairSpace(Arc::clone(preferences)));
     let port = Arc::new(FileRecovery::default().with_space_probe(space));
     let folder = folder.map(Path::to_path_buf);
-    start_over(port, folder, outputs, preferences.as_ref()).0
+    start_over(port, folder, outputs, preferences).0
 }
 
 /// The free space a repair works in: it leaves the stop level of the disk
@@ -82,10 +82,10 @@ fn start_over(
     port: Arc<dyn RecoveryPort>,
     folder: Option<PathBuf>,
     outputs: Arc<OutputsInUse>,
-    preferences: &dyn PreferencesStore,
+    preferences: &Arc<dyn PreferencesStore>,
 ) -> (Arc<dyn StartupRecovery>, Option<JoinHandle<()>>) {
-    let recovery = wire(port, folder, outputs);
-    if !scans_at_start(preferences) {
+    let recovery = wire(port, folder, outputs, preferences);
+    if !scans_at_start(preferences.as_ref()) {
         info!("the startup recovery scan is turned off");
         return (recovery, None);
     }
@@ -96,17 +96,21 @@ fn start_over(
     (recovery, scan)
 }
 
-/// The recovery report's use case over `port`. Nothing is read yet.
+/// The recovery report's use case over `port`, told whether `folder` is
+/// the one `preferences` keep: when that one is missing the user is told,
+/// a default folder never made is not. Nothing is read yet.
 fn wire(
     port: Arc<dyn RecoveryPort>,
     folder: Option<PathBuf>,
     outputs: Arc<OutputsInUse>,
+    preferences: &Arc<dyn PreferencesStore>,
 ) -> Arc<dyn StartupRecovery> {
+    let chosen = folder.is_some() && preferences.recordings_folder().ok().flatten() == folder;
     let folder = folder.ok_or_else(|| FolderProblem::NoFolder.to_string());
     if folder.is_err() {
         info!("no recordings folder: nothing to recover");
     }
-    Arc::new(StartupRecoveryService::new(port, folder, outputs))
+    Arc::new(StartupRecoveryService::new(port, folder, outputs).with_chosen_folder(chosen))
 }
 
 /// Scan on a thread of its own. Returns the thread, or `None` when it
@@ -340,6 +344,10 @@ mod startup_tests;
 mod moved_tests;
 
 #[cfg(test)]
+#[path = "recovery_crash_tests.rs"]
+mod crash_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::mpsc;
 
@@ -354,6 +362,11 @@ mod tests {
     use super::*;
 
     const FOLDER: &str = "C:/Users/someone/Videos/Open Record";
+
+    /// Preferences nothing was saved in.
+    fn preferences() -> Arc<dyn PreferencesStore> {
+        Arc::new(openrecord_application::in_memory::InMemoryPreferencesStore::default())
+    }
 
     /// What a scan was given, and on which thread it ran.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -594,6 +607,7 @@ mod tests {
             Arc::clone(&port) as _,
             Some(PathBuf::from(FOLDER)),
             Arc::new(OutputsInUse::default()),
+            &preferences(),
         );
         assert_eq!(recovery.status(), RecoveryStatus::NotScanned);
         scan_in_background(Arc::clone(&recovery))
@@ -624,6 +638,7 @@ mod tests {
             Arc::clone(&port) as _,
             Some(PathBuf::from(FOLDER)),
             Arc::clone(&outputs),
+            &preferences(),
         );
         let path = recorder.start().unwrap();
         recovery.scan().unwrap();
@@ -644,6 +659,7 @@ mod tests {
             Arc::clone(&port) as _,
             None,
             Arc::new(OutputsInUse::default()),
+            &preferences(),
         );
         scan_in_background(Arc::clone(&recovery))
             .unwrap()

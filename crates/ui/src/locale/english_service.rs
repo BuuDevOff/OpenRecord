@@ -59,6 +59,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceRecoveryNothingConfirmed,
     Key::ServiceRecoveryNoSpace,
     Key::ServiceRecoveryNoRoomFor,
+    Key::ServiceRecoveryFolderGone,
     Key::ServiceRecoveryFreeSpaceUnknown,
     Key::ServiceRecoveryNoCopyName,
     Key::ServiceRecoveryCancelled,
@@ -1183,6 +1184,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceRecoveryAnotherProgram,
         "Another program has this file open.",
+    ),
+    (
+        Key::ServiceRecoveryFolderGone,
+        "the recordings folder you chose was not found; connect its drive, then check again",
     ),
     (
         Key::ServiceRecoveryIsWhole,

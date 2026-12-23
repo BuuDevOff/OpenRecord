@@ -939,6 +939,7 @@ keys! {
     ServiceRecoveryFileGone = "service.recovery_file_gone",
     ServiceRecoveryNoRoomFor = "service.recovery_no_room_for",
     ServiceRecoveryAnotherProgram = "service.recovery_another_program",
+    ServiceRecoveryFolderGone = "service.recovery_folder_gone",
     ServiceRecoveryIsWhole = "service.recovery_is_whole",
     ServiceRecoveryIsPart = "service.recovery_is_part",
     ServiceRecoveryIsLost = "service.recovery_is_lost",

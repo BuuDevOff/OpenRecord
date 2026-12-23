@@ -65,12 +65,19 @@ pub fn scans_at_start(preferences: &dyn PreferencesStore) -> bool {
         .scan_at_start
 }
 
+/// Why the recordings folder the user chose could not be checked when it is
+/// not there: earlier recordings may wait on its drive.
+pub const CHOSEN_FOLDER_GONE: &str =
+    "the recordings folder you chose was not found; connect its drive, then check again";
+
 /// The recovery report's use case over one recovery adapter. The adapter
 /// must stay the same for the whole session: it only removes an original
 /// after a validation it made itself (ADR-0025).
 pub struct StartupRecoveryService {
     recovery: RecoveryService,
     folder: Result<PathBuf, String>,
+    /// The user chose the folder, so it was there once.
+    chosen: bool,
     outputs: Arc<dyn ActiveOutputs>,
     state: Mutex<State>,
 }
@@ -164,9 +171,19 @@ impl StartupRecoveryService {
         Self {
             recovery: RecoveryService::new(port),
             folder,
+            chosen: false,
             outputs,
             state: Mutex::new(State::default()),
         }
+    }
+
+    /// Say that the folder is one the user chose when `chosen`: missing, it
+    /// is on a drive that is not connected, or was moved, and the user is
+    /// told. A default folder that is missing was only never made.
+    #[must_use]
+    pub fn with_chosen_folder(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -247,6 +264,13 @@ impl StartupRecovery for StartupRecoveryService {
         let scan = state.scans;
         state.phase = match outcome {
             Ok(report) => Phase::Scanned(listed(scan, report)),
+            Err(RecoveryError::DirectoryUnreadable {
+                kind: io::ErrorKind::NotFound,
+                ..
+            }) if self.chosen => {
+                warn!("the recordings folder the user chose was not found");
+                Phase::Failed(CHOSEN_FOLDER_GONE.to_owned())
+            }
             Err(RecoveryError::DirectoryUnreadable {
                 kind: io::ErrorKind::NotFound,
                 ..

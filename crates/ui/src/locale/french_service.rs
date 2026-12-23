@@ -1089,6 +1089,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Un autre programme a ouvert ce fichier.",
     ),
     (
+        Key::ServiceRecoveryFolderGone,
+        "le dossier d’enregistrements que vous avez choisi est introuvable\u{a0}; branchez son \
+         disque, puis vérifiez à nouveau",
+    ),
+    (
         Key::ServiceRecoveryIsWhole,
         "il est complet mais n’a pas été arrêté proprement",
     ),

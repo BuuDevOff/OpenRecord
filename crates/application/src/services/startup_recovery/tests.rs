@@ -419,6 +419,36 @@ fn a_scan_lists_the_recordings_that_need_attention() {
     }
 }
 
+/// The drive of the folder the user chose is not connected: the recordings
+/// a crash left there wait, and the user is told until it is back.
+#[test]
+fn a_chosen_folder_that_is_not_there_says_to_connect_its_drive() {
+    let missing = || {
+        Err(RecoveryError::DirectoryUnreadable {
+            name: "Open Record".into(),
+            kind: io::ErrorKind::NotFound,
+        })
+    };
+    let (service, _) = service(Port {
+        scans: Mutex::new(VecDeque::from([
+            missing(),
+            Ok(RecoveryScan::default()),
+        ])),
+        ..Port::default()
+    });
+    let service = service.with_chosen_folder(true);
+    service.scan().unwrap();
+    assert_eq!(
+        service.status(),
+        RecoveryStatus::ScanFailed {
+            reason: CHOSEN_FOLDER_GONE.into()
+        }
+    );
+    // Connected again.
+    service.scan().unwrap();
+    assert_eq!(listed(&service), RecoveryList::default());
+}
+
 #[test]
 fn a_folder_not_made_yet_holds_nothing_and_an_unreadable_one_says_why() {
     let missing = Err(RecoveryError::DirectoryUnreadable {
