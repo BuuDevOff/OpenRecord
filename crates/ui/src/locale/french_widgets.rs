@@ -47,6 +47,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WidgetSizeCaption, "Taille\u{a0}: {width} × {height}"),
     (Key::WidgetLayoutLandscape, "Taille pour un canevas paysage"),
     (Key::WidgetLayoutPortrait, "Taille pour un canevas portrait"),
+    (
+        Key::WidgetNeedsChat,
+        "Alimenté par vos chats\u{a0}: ouvrez le chat avant de passer en direct, sinon ce widget reste vide.",
+    ),
     // The chat widget.
     (
         Key::ChatWidgetAuthorColors,
@@ -96,6 +100,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AlertWidgetMessages, "Messages des spectateurs"),
     (Key::AlertWidgetKinds, "Alertes affichées\u{a0}:"),
+    (
+        Key::AlertWidgetFrom,
+        "Twitch signale les abonnements, les cadeaux, les raids et les bits. YouTube signale les abonnements payants, les cadeaux et les messages payants.",
+    ),
+    (
+        Key::AlertWidgetNotFrom,
+        "Open Record ne reçoit encore les suivis d’aucune plateforme, ni aucune alerte de Kick.",
+    ),
     (Key::AlertKindFollow, "Suivis"),
     (Key::AlertKindSubscription, "Abonnements"),
     (Key::AlertKindGifted, "Abonnements offerts"),

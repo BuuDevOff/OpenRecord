@@ -332,11 +332,14 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
     let (_, next_lifetime) = step(&LIFETIMES, widget.lifetime_secs);
     let (_, next_count) = step(&MESSAGE_COUNTS, widget.max_messages);
     let (links_in_use, next_links) = step_named(&LINKS, widget.filter.links);
-    let mut lines = vec![setting(
-        Key::WidgetFont,
-        font,
-        command(ChatWidgetEdit::Font(next_font)),
-    )];
+    let mut lines = vec![
+        MenuLine::Caption(say(Key::WidgetNeedsChat).to_owned()),
+        setting(
+            Key::WidgetFont,
+            font,
+            command(ChatWidgetEdit::Font(next_font)),
+        ),
+    ];
     lines.extend(size_lines(widget.font_px, &CHAT_FONT_SIZES, |px| {
         command(ChatWidgetEdit::FontPx(px))
     }));
@@ -489,6 +492,9 @@ pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<
             shown_hidden(widget.show_message),
             command(AlertWidgetEdit::ShowMessage(!widget.show_message)),
         ),
+        MenuLine::Caption(say(Key::WidgetNeedsChat).to_owned()),
+        MenuLine::Caption(say(Key::AlertWidgetFrom).to_owned()),
+        MenuLine::Caption(say(Key::AlertWidgetNotFrom).to_owned()),
         MenuLine::Caption(say(Key::AlertWidgetKinds).to_owned()),
     ]);
     lines.extend(AlertKindTag::ALL.into_iter().map(|tag| {
@@ -761,6 +767,7 @@ mod tests {
         assert_eq!(
             labels(&lines),
             [
+                "(Fed by your chats: open the chat before you go live, or this widget stays empty.)",
                 "Font [Sans-serif]",
                 "(Text size: 24 px)",
                 "Larger text",
@@ -796,7 +803,7 @@ mod tests {
         let lines = alert_widget_lines(source, &alert());
         let shown = labels(&lines);
         assert_eq!(
-            shown[..17],
+            shown[..20],
             [
                 "Font [Sans-serif]",
                 "(Text size: 40 px)",
@@ -812,16 +819,19 @@ mod tests {
                 "Gap between alerts: 1 s",
                 "At most 12 alerts a minute",
                 "Viewer messages [Shown]",
+                "(Fed by your chats: open the chat before you go live, or this widget stays empty.)",
+                "(Twitch tells subscriptions, gifts, raids and cheers. YouTube tells memberships, gifts and paid messages.)",
+                "(Open Record gets no follow from any platform yet, and no alert from Kick.)",
                 "(Alerts shown:)",
                 "Follows [Shown]",
                 "Subscriptions [Shown]",
             ]
         );
-        assert_eq!(shown[23], "Size for a portrait canvas");
-        assert_eq!(shown[24], "# Test alerts");
+        assert_eq!(shown[26], "Size for a portrait canvas");
+        assert_eq!(shown[27], "# Test alerts");
         // A test alert goes on air: the menu says so before one is sent.
         assert_eq!(
-            shown[25],
+            shown[28],
             "(On this widget only. A recording or a stream shows it.)"
         );
         assert!(shown.contains(&"Test: Raids".to_owned()));

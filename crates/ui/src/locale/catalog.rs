@@ -3873,6 +3873,11 @@ keys! {
     AlertWidgetPerMinuteValue = "production.alert_widget.per_minute_value",
     AlertWidgetMessages = "production.alert_widget.messages",
     AlertWidgetKinds = "production.alert_widget.kinds",
+    /// Which platform tells which alerts.
+    AlertWidgetFrom = "production.alert_widget.from",
+    AlertWidgetNotFrom = "production.alert_widget.not_from",
+    /// Said by the widgets fed by the chats, joined once opened.
+    WidgetNeedsChat = "production.widget.needs_chat",
     AlertKindFollow = "production.alert.kind_follow",
     AlertKindSubscription = "production.alert.kind_subscription",
     AlertKindGifted = "production.alert.kind_gifted",

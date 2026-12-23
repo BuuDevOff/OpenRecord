@@ -36,6 +36,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WidgetSizeCaption, "Size: {width} × {height}"),
     (Key::WidgetLayoutLandscape, "Size for a landscape canvas"),
     (Key::WidgetLayoutPortrait, "Size for a portrait canvas"),
+    (
+        Key::WidgetNeedsChat,
+        "Fed by your chats: open the chat before you go live, or this widget stays empty.",
+    ),
     // The chat widget.
     (Key::ChatWidgetAuthorColors, "Names in platform colors"),
     (Key::ChatWidgetSpacingValue, "Spacing: {px} px"),
@@ -67,6 +71,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AlertWidgetMessages, "Viewer messages"),
     (Key::AlertWidgetKinds, "Alerts shown:"),
+    (
+        Key::AlertWidgetFrom,
+        "Twitch tells subscriptions, gifts, raids and cheers. YouTube tells memberships, gifts and paid messages.",
+    ),
+    (
+        Key::AlertWidgetNotFrom,
+        "Open Record gets no follow from any platform yet, and no alert from Kick.",
+    ),
     (Key::AlertKindFollow, "Follows"),
     (Key::AlertKindSubscription, "Subscriptions"),
     (Key::AlertKindGifted, "Gifted subscriptions"),
