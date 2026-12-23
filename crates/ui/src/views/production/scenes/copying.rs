@@ -61,8 +61,7 @@ impl ScenesRail {
             .peekable();
         let name = found
             .peek()
-            .map(|item| item_name(&self.snapshot, item))
-            .unwrap_or_default();
+            .map_or_default(|item| item_name(&self.snapshot, item));
         let gone = found.count() != items.len();
         let label = if gone {
             say(Key::RailPasteNothing).to_owned()

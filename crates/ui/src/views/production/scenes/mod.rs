@@ -1201,6 +1201,20 @@ impl ScenesRail {
         self.run_command(command, window, cx);
     }
 
+    /// Open the field of what `target` names in the shown scene, in the
+    /// sources; nothing without a scene.
+    fn type_in_scene(
+        &mut self,
+        target: impl FnOnce(SceneId) -> RenameTarget,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(scene) = self.active {
+            self.pane = Pane::Sources;
+            self.start_rename(target(scene), window, cx);
+        }
+    }
+
     /// Run a menu command, closing the menu first.
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(open) = self.menu.take() {
@@ -1236,10 +1250,7 @@ impl ScenesRail {
                 self.pending_focus = Some(self.focus.sources.clone());
             }
             Command::RenameItem(item) => {
-                if let Some(scene) = self.active {
-                    self.pane = Pane::Sources;
-                    self.start_rename(RenameTarget::Item(scene, item), window, cx);
-                }
+                self.type_in_scene(|scene| RenameTarget::Item(scene, item), window, cx);
             }
             Command::DuplicateItem(item) => self.duplicate_item(item, cx),
             Command::CopyItems(item) => self.copy_items(item, cx),
@@ -1273,16 +1284,10 @@ impl ScenesRail {
             Command::SkipAlert(source) => self.skip_alert(source, cx),
             Command::ClearAlerts(source) => self.clear_alerts(source, cx),
             Command::EditText(item) => {
-                if let Some(scene) = self.active {
-                    self.pane = Pane::Sources;
-                    self.start_rename(RenameTarget::Text(scene, item), window, cx);
-                }
+                self.type_in_scene(|scene| RenameTarget::Text(scene, item), window, cx);
             }
             Command::EditPageField(item, field) => {
-                if let Some(scene) = self.active {
-                    self.pane = Pane::Sources;
-                    self.start_rename(RenameTarget::Page(scene, item, field), window, cx);
-                }
+                self.type_in_scene(|scene| RenameTarget::Page(scene, item, field), window, cx);
             }
             Command::ChoosePageFile(source) => self.choose_page_file(source, cx),
             Command::PageRate(source, fps) => self.set_page_rate(source, fps, cx),

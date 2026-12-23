@@ -587,11 +587,16 @@ impl fmt::Display for RecoveryProblem {
                 if *files == 1 { "file" } else { "files" },
                 if *files == 1 { "it" } else { "them" }
             ),
-            Self::MediaUnreadable {
-                kind: io::ErrorKind::ResourceBusy,
-            } => f.write_str("Another program has this file open."),
-            Self::MediaUnreadable { kind } => write!(f, "The file could not be read ({kind})."),
+            Self::MediaUnreadable { kind } => unreadable(f, *kind),
         }
+    }
+}
+
+/// The sentence of [`RecoveryProblem::MediaUnreadable`].
+fn unreadable(f: &mut fmt::Formatter<'_>, kind: io::ErrorKind) -> fmt::Result {
+    match kind {
+        io::ErrorKind::ResourceBusy => f.write_str("Another program has this file open."),
+        kind => write!(f, "The file could not be read ({kind})."),
     }
 }
 

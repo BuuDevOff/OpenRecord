@@ -13,7 +13,7 @@ fn a_source_with_nothing_chosen_opens_its_menu_or_its_field_once_added() {
     let scene = rig.service.add_scene(Some("Game")).unwrap();
     rig.frames(2);
     for tag in SourceKindTag::ALL {
-        rig.run(MenuKind::AddSource, &kind_label(tag).to_string());
+        rig.run(MenuKind::AddSource, kind_label(tag));
         let snapshot = rig.service.snapshot();
         let item = snapshot.scene(scene).unwrap().items.last();
         let item = item.expect("the source was added").id;
@@ -53,10 +53,7 @@ fn a_text_is_typed_as_soon_as_it_is_added() {
     let mut rig = Rig::open();
     rig.service.add_scene(Some("Game")).unwrap();
     rig.frames(2);
-    rig.run(
-        MenuKind::AddSource,
-        &kind_label(SourceKindTag::Text).to_string(),
-    );
+    rig.run(MenuKind::AddSource, kind_label(SourceKindTag::Text));
     rig.cx.simulate_input("Back soon");
     rig.cx.simulate_keystrokes("enter");
     rig.frames(2);

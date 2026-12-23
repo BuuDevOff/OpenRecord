@@ -135,8 +135,7 @@ impl ScenesRail {
             };
             let file = path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             let written = cx
                 .background_executor()
                 .spawn(async move { files.write(&path, &document) })

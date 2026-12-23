@@ -430,10 +430,7 @@ fn a_chosen_folder_that_is_not_there_says_to_connect_its_drive() {
         })
     };
     let (service, _) = service(Port {
-        scans: Mutex::new(VecDeque::from([
-            missing(),
-            Ok(RecoveryScan::default()),
-        ])),
+        scans: Mutex::new(VecDeque::from([missing(), Ok(RecoveryScan::default())])),
         ..Port::default()
     });
     let service = service.with_chosen_folder(true);
