@@ -5,7 +5,7 @@ strongest evidence there is, for `TASK.md` 15.8. V1 is Windows first
 (owner decision, 2026-12-22): Linux and macOS are under "After V1" in
 `TASK.md` and block no V1 release.
 
-State on 2026-12-22. Update a row in the commit that changes its
+State on 2026-12-23. Update a row in the commit that changes its
 evidence. The commands are in the
 [hardware test plan](hardware-test-plan.md); the measured figures are in
 [`../benchmarks.md`](../benchmarks.md).
@@ -47,7 +47,7 @@ alpha, the beta or the stable of the gates in
 | Game capture: the full-screen game in front, through Windows.Graphics.Capture | fakes: no game was captured | beta | one full-screen game followed, left and followed again |
 | DXGI Desktop Duplication | run: the primary display; never on a system without WGC | no | – |
 | Cameras and capture cards, Media Foundation | fakes | beta | `mf_video_device_capture_live` with one webcam and one capture card |
-| Hybrid laptops, a display on another adapter than the encoder | component: the bridge between two devices on WARP | no | the bridge test on two adapters |
+| Hybrid laptops, a display on another adapter than the encoder | component: the bridge between two devices on WARP (`d3d11_bridge`); no test passes a frame between two graphics cards | no | the owner's check of a display plugged into the motherboard, recorded with NVENC |
 
 ## Windows: drawing and encoding
 
@@ -59,9 +59,11 @@ alpha, the beta or the stable of the gates in
 | NVENC H.264 | run: RTX 3090 Ti, 1080p60 to 2160p | no | – |
 | NVENC HEVC | run: 1080p60 of a nearly still screen; not under motion | no | `gpu_nvenc_hevc_motion` |
 | NVENC on another NVIDIA generation, or a laptop | untested | no | one recording; the driver's own capabilities decide what is offered |
-| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: without NVENC the app takes the H.264 encoder the graphics driver registers (ADR-0324, ADR-0330), but no hardware encoder of Media Foundation was ever opened; one that fails its trial gives way to Microsoft's software one | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
+| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: without NVENC the app takes the H.264 encoder the graphics driver registers (ADR-0324, ADR-0330), but no hardware encoder of Media Foundation was ever opened; one that fails its trial gives way to Microsoft's software one | beta, for a machine without NVIDIA | `a_graphics_card_encodes_the_program`, run by hand with `OPENRECORD_TEST_CARD`, then one recording on an AMD and on an Intel GPU; or a line in the release notes that hardware encoding is NVIDIA only |
 | Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests, the app's own launchers included; the app takes it when neither NVENC nor a graphics card's encoder works | no | – |
 | Media Foundation, Microsoft's software HEVC | untested: needs the HEVC Video Extensions | no | – |
+| Media Foundation, Microsoft's software VP9, for recordings only (ADR-0343) | component: WebM and MKV recorded through the app's launcher and decoded, where the VP9 Video Extensions are installed; not from the app's window | no | – |
+| A graphics card chosen in Settings > Advanced (ADR-0345) | fakes: made-up cards, WARP and Microsoft's encoder; never a computer with two cards | no | one recording with each card of a computer that has two |
 | rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks.md`](../benchmarks.md#quality-at-equal-bitrates-adr-0326) |
 
 ## Windows: sound
@@ -73,6 +75,7 @@ alpha, the beta or the stable of the gates in
 | WASAPI, one application (process loopback) | fakes | beta | `wasapi_streams_live` |
 | WASAPI output (monitoring) | fakes | beta | `wasapi_render_live`, then headphones |
 | Media Foundation AAC: mono, stereo and 5.1; 7.1 is refused, as the encoder has no 8-channel input | component | no | – |
+| A WAV sound served on the network, and the sound of a plugin | component: servers and example plugins on this computer, heard in the mix of the engine over simulated devices | no | – |
 | Opus (libopus, built with the program) | component: encodes in tests; no recording with it from the app's window | no | – |
 | FLAC and PCM | component, read back by FFmpeg | no | – |
 
@@ -85,17 +88,18 @@ alpha, the beta or the stable of the gates in
 | SRT | component: servers on this computer, FFmpeg's libsrt included (`srt_publish`); no real server | no | one session to a real server, or a line in the release notes |
 | WHIP | component: a server of the test's own on this computer (`whip_publish`); no other WebRTC software | no | the same |
 | Twitch chat | component: a server on this computer (`twitch_chat`); never Twitch itself | no | the owner's check of a real channel |
+| YouTube and Kick chat, titles and sign-in | component: servers on this computer; no platform, no real account | no | the owner's checks with an account |
 | Instant Delay, by encoder | in [`../benchmarks.md`](../benchmarks.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
 
 ## Windows: around the app
 
 | Backend | Evidence | Blocks | What clears it |
 |---|---|---|---|
-| Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process; the install ran on the owner's machine; no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
+| Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process. The component is installed on the owner's machine (its library, dated 2026-12-22, and its key were read there); no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
 | Virtual camera, Windows 10 | none: Windows 10 has no such interface | no | stated in the app |
 | Credential Manager | component: keys stored, replaced, read and deleted in the real store of a CI machine made for the run (`os_credential_store_live`, the `credential-store` workflow); never from the app, nor on a user's machine | alpha | one destination saved with a key, then Go Live after a restart |
 | Video files, Media Foundation's decoders | component: files the workspace writes, and HDR10 ones (`video_file_source`, `hdr_video_file`) | no | a decoder the system lacks is refused by name |
-| Plugins in a process of their own | component: the example plugin, started and supervised by tests (`process_plugin`, `plugin_launcher`) | no | the owner's check with an installed plugin |
+| Plugins in a process of their own, or in the sandbox | component: example plugins, started and supervised by tests (`process_plugin`, `plugin_launcher`); none written by someone else | no | the owner's check with an installed plugin |
 | Recycle Bin, notifications, background shortcuts | fakes | no | the owner's checks |
 | Installer and uninstaller | run in CI, on its Windows runner; never on a user's machine | alpha | the owner's install, start and uninstall |
 | Update from one published release to the next | untested: it needs two releases | beta | the update from the alpha |
