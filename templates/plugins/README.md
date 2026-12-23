@@ -22,13 +22,15 @@ later (`rustup toolchain install 1.100.1`):
 ```sh
 cargo build --release
 cargo install --git https://github.com/BuuDevOff/OpenRecord openrecord-plugins --bin openrecord-plugin-pack
-openrecord-plugin-pack new-key publisher.seed
-openrecord-plugin-pack pack plugin.json publisher.seed package target/release/example-source.exe
+openrecord-plugin-pack new-key "$HOME/publisher.seed"
+openrecord-plugin-pack pack plugin.json "$HOME/publisher.seed" package target/release/example-source.exe
 ```
 
-`publisher.seed` is your secret: keep it out of your repository, and keep
-a copy, since whoever trusts your key has to trust another if you lose
-it. `new-key` prints the public key, which your users add to their
+`publisher.seed` is your secret: whoever has it can sign plugins as you.
+The commands keep it in your home folder, out of your repository, and the
+`.gitignore` of each template leaves out `*.seed` in case one lands there.
+Keep a copy, since whoever trusts your key has to trust another if you
+lose it. `new-key` prints the public key, which your users add to their
 `plugin-trust.json`. The folder `package` is what they install from
 Settings > Plugins.
 

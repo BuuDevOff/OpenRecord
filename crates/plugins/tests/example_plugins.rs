@@ -317,6 +317,22 @@ fn tool(args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Each template is copied to become a repository of its own.
+#[test]
+fn every_template_keeps_the_signing_key_out_of_git() {
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/plugins");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(templates).unwrap() {
+        let folder = entry.unwrap().path();
+        if folder.is_dir() {
+            let ignored = std::fs::read_to_string(folder.join(".gitignore")).unwrap_or_default();
+            assert!(ignored.lines().any(|line| line == "*.seed"), "{folder:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 4, "{checked} templates");
+}
+
 #[test]
 fn the_packaging_tool_makes_a_key_and_a_package_the_host_accepts() {
     let root = folder("tool");

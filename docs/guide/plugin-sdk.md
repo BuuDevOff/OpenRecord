@@ -249,11 +249,15 @@ system.
 manifest without its `entry` and `files`, and one program per system:
 
 ```sh
-openrecord-plugin-pack new-key publisher.seed
-openrecord-plugin-pack pack plugin.json publisher.seed package target/release/notes.exe
-openrecord-plugin-pack pack plugin.json publisher.seed package windows-x86_64=win/notes.exe linux-x86_64=linux/notes
-openrecord-plugin-pack pack plugin.json publisher.seed package counter.wasm
+openrecord-plugin-pack new-key "$HOME/publisher.seed"
+openrecord-plugin-pack pack plugin.json "$HOME/publisher.seed" package target/release/notes.exe
+openrecord-plugin-pack pack plugin.json "$HOME/publisher.seed" package windows-x86_64=win/notes.exe linux-x86_64=linux/notes
+openrecord-plugin-pack pack plugin.json "$HOME/publisher.seed" package counter.wasm
 ```
+
+`publisher.seed` is your secret key: whoever has it can sign plugins as
+you. Keep it outside your plugin's folder, as here, and never commit it;
+the templates' `.gitignore` leaves out `*.seed` in case one lands there.
 
 The last line packages a component, whose `plugin.json` has `"kind":
 "component"`: one binary file, for every system. The tool works for a

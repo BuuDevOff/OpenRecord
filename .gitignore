@@ -82,6 +82,7 @@ Desktop.ini
 *.p12
 *.pfx
 *.jks
+*.seed
 secrets/
 *.secret
 credentials.json
