@@ -133,6 +133,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ScenesExportFailed,
         "Impossible d’exporter les scènes\u{a0}: {reason}.",
     ),
+    (Key::ScenesImportedOne, "1 scène importée."),
+    (Key::ScenesImportedMany, "{count} scènes importées."),
+    (Key::ScenesExported, "Exporté dans {file}."),
+    (
+        Key::ScenesFilesMissing,
+        "Des fichiers ne sont pas sur cet ordinateur. Choisissez-les de nouveau dans le menu \
+         de chaque source\u{a0}: {names}.",
+    ),
+    (
+        Key::ScenesFilesMissingMore,
+        "Des fichiers ne sont pas sur cet ordinateur. Choisissez-les de nouveau dans le menu \
+         de chaque source\u{a0}: {names} et {count} de plus.",
+    ),
     // The kinds of source.
     (Key::SourceKindDisplay, "Écran"),
     (Key::SourceKindWindow, "Fenêtre"),

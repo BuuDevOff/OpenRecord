@@ -152,6 +152,14 @@ pub trait SceneCollectionFiles: Send + Sync {
     /// Write `document` to `path`, replacing it atomically.
     fn write(&self, path: &Path, document: &SceneDocument) -> Result<(), ApplicationError>;
 
+    /// Whether the file or folder a source names is there, as far as can
+    /// be told. One on another computer is not looked for, and counts as
+    /// there: a collection from somebody else must not make this one call
+    /// a server.
+    fn is_there(&self, _path: &Path) -> bool {
+        true
+    }
+
     /// The directory a file dialog should open in, if any.
     fn suggested_directory(&self) -> Option<PathBuf>;
 

@@ -89,6 +89,9 @@ impl ScenesRail {
         if let Some((Pane::Sources, notice)) = &self.notice {
             panel = panel.child(super::widgets::error_line(notice.clone(), palette));
         }
+        if let Some((Pane::Sources, told)) = &self.told {
+            panel = panel.child(super::widgets::told_line(told.clone(), palette));
+        }
         let body = match (rows, scene_name) {
             (Some(rows), Some(scene_name)) if !rows.is_empty() => self
                 .tree(&rows, &scene_name, &arriving, palette, window, cx)

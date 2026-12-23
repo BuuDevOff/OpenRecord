@@ -18,6 +18,10 @@ followed by the collection's name) opens the collection menu:
 - **Import collection…** and **Export collection…** read and write a
   collection file.
 
+After an import, the app names the sources whose files are not on this
+computer: choose each file again in the source's menu. A file on a server
+(a path that starts with `\\`) is not looked for.
+
 An exported collection, and the file of **Export scenes…**, hold the
 addresses of browser sources and network streams as you typed them,
 private tokens included. Remove those sources from a copy before you share

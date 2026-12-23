@@ -19,6 +19,7 @@ use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
 
 mod effects;
+mod files;
 mod random;
 mod region;
 mod scale_filter;

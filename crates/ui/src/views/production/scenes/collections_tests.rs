@@ -20,6 +20,7 @@ use openrecord_application::ports::scenes::{
 };
 use openrecord_application::services::scene::{EditLabel, SceneCollections, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::source::SourceKind;
 
 use super::menus::{entry_at, MenuKind, MenuLine};
 use super::model::{source_rows, RowKind};
@@ -123,6 +124,10 @@ impl SceneCollectionFiles for Files {
             .unwrap()
             .insert(path.to_owned(), document.clone());
         Ok(())
+    }
+
+    fn is_there(&self, path: &Path) -> bool {
+        !path.starts_with("gone")
     }
 
     fn suggested_directory(&self) -> Option<PathBuf> {
@@ -759,6 +764,31 @@ fn import_adds_a_file_as_a_new_collection_and_export_writes_the_open_one() {
         "Just edited"
     );
     assert!(written.collection.scene(OVERLAY).is_some());
+}
+
+#[test]
+fn an_imported_collection_names_the_sources_whose_files_are_elsewhere() {
+    let service = SceneService::in_memory();
+    let scene = service.add_scene(None).unwrap();
+    for (name, file) in [("Logo", "here/logo.png"), ("Frame", "gone/frame.png")] {
+        let kind = SourceKind::Image {
+            file: Some(file.into()),
+        };
+        service.add_source(scene, kind, Some(name)).unwrap();
+    }
+    let mut document = sample("Friend");
+    document.collection = (*service.snapshot()).clone();
+    document.collection.rename("Friend").unwrap();
+    let mut rig = open();
+    rig.files.put("friend.json", document);
+    choose(&mut rig, "Import collection…");
+    rig.cx
+        .simulate_path_prompt_response(|_| Some(vec!["friend.json".into()]));
+    frames(&mut rig.cx, 3);
+    assert_eq!(open_name(&rig), "Friend");
+    let said = notice(&rig).expect("the missing file is said");
+    assert!(said.contains("Frame") && !said.contains("Logo"), "{said}");
+    assert!(!said.contains("gone"), "{said}");
 }
 
 #[test]

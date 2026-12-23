@@ -25,8 +25,11 @@ use gpui::{
     Task,
 };
 use openrecord_application::ports::scenes::{CollectionKey, CollectionSummary};
-use openrecord_application::services::scene::{CollectionError, SceneCollections};
+use openrecord_application::services::scene::{
+    sources_missing_files, CollectionError, SceneCollections,
+};
 
+use super::files::missing_files;
 use super::menus::{entry_unless, hinted, Command, MenuKind, MenuLine};
 use super::model::describe_in;
 use super::scene_list::plain_error;
@@ -572,14 +575,21 @@ impl ScenesRail {
                                 &[("reason", plain_error(&error.to_string(), language))],
                             )
                         })?;
+                        let missing = sources_missing_files(&document.collection, |file| {
+                            files.is_there(file)
+                        });
                         let key = library.add(document).map_err(|error| {
                             failed(Key::CollectionNotImported, &error, language)
                         })?;
                         library.switch(&key).map_err(|error| {
                             failed(Key::CollectionImportedNotOpened, &error, language)
-                        })
+                        })?;
+                        Ok(missing)
                     },
-                    |_, (), _| {},
+                    |rail, missing, _| {
+                        rail.notice =
+                            missing_files(&missing).map(|said| (Pane::Scenes, said.into()));
+                    },
                     cx,
                 );
             })

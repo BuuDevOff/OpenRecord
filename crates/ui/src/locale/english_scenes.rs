@@ -119,6 +119,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ScenesExportFailed,
         "Could not export scenes: {reason}.",
     ),
+    (Key::ScenesImportedOne, "1 scene imported."),
+    (Key::ScenesImportedMany, "{count} scenes imported."),
+    (Key::ScenesExported, "Exported to {file}."),
+    (
+        Key::ScenesFilesMissing,
+        "Some files are not on this computer. Choose them again in the menu of each \
+         source: {names}.",
+    ),
+    (
+        Key::ScenesFilesMissingMore,
+        "Some files are not on this computer. Choose them again in the menu of each \
+         source: {names} and {count} more.",
+    ),
     // The kinds of source.
     (Key::SourceKindDisplay, "Display"),
     (Key::SourceKindWindow, "Window"),

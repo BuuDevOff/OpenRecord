@@ -14,7 +14,9 @@ use super::menus::MenuKind;
 use super::model::{
     host_count, item_removal_question, scene_removal_question, scene_rows, step, SceneRow,
 };
-use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_ROW_HEIGHT};
+use super::widgets::{
+    caption, error_line, streak, told_line, DragPreview, ROW_GAP, SCENE_ROW_HEIGHT,
+};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
@@ -109,6 +111,9 @@ impl ScenesRail {
         }
         if let Some((Pane::Scenes, notice)) = &self.notice {
             panel = panel.child(error_line(notice.clone(), palette));
+        }
+        if let Some((Pane::Scenes, told)) = &self.told {
+            panel = panel.child(told_line(told.clone(), palette));
         }
         if rows.is_empty() {
             return panel.child(Self::no_scenes(palette, window, cx));

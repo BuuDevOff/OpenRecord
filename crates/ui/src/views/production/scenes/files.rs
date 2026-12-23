@@ -8,14 +8,34 @@
 use std::sync::Arc;
 
 use gpui::Context;
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::services::scene::sources_missing_files;
 
 use super::scene_list::plain_error;
 use super::{Pane, ScenesRail};
-use crate::locale::{current, fill, text, Key, Language};
+use crate::locale::{current, fill, say, say_with, text, Key, Language};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 
 /// Name offered for an export.
 const EXPORT_NAME: &str = "scenes.json";
+
+/// Most sources an import names; the others are counted.
+const MOST_NAMED: usize = 4;
+
+/// What an import says of the sources whose files this computer does not
+/// have, and what to do; `None` when it has them all.
+pub(super) fn missing_files(sources: &[String]) -> Option<String> {
+    let names = sources[..sources.len().min(MOST_NAMED)].join(", ");
+    let others = sources.len().saturating_sub(MOST_NAMED);
+    match (sources.is_empty(), others) {
+        (true, _) => None,
+        (false, 0) => Some(say_with(Key::ScenesFilesMissing, &[("names", &names)])),
+        (false, others) => Some(say_with(
+            Key::ScenesFilesMissingMore,
+            &[("names", &names), ("count", &others.to_string())],
+        )),
+    }
+}
 
 impl ScenesRail {
     /// Ask for a file and add its scenes to the collection.
@@ -44,10 +64,15 @@ impl ScenesRail {
             };
             let read = cx
                 .background_executor()
-                .spawn(async move { files.read(&path) })
+                .spawn(async move {
+                    let document = files.read(&path)?;
+                    let missing =
+                        sources_missing_files(&document.collection, |file| files.is_there(file));
+                    Ok::<_, ApplicationError>((document, missing))
+                })
                 .await;
             this.update(cx, |rail, cx| match read {
-                Ok(document) => {
+                Ok((document, missing)) => {
                     rail.pane = Pane::Scenes;
                     let result = rail.service().import(&document);
                     if let Some(added) = rail.apply(result, cx) {
@@ -55,6 +80,15 @@ impl ScenesRail {
                             let result = rail.service().set_active(*first);
                             rail.apply(result, cx);
                         }
+                        let count = added.len().to_string();
+                        let said = if added.len() == 1 {
+                            say(Key::ScenesImportedOne).to_owned()
+                        } else {
+                            say_with(Key::ScenesImportedMany, &[("count", &count)])
+                        };
+                        rail.told = Some((Pane::Scenes, said.into()));
+                        rail.notice =
+                            missing_files(&missing).map(|said| (Pane::Scenes, said.into()));
                     }
                 }
                 Err(error) => {
@@ -99,11 +133,19 @@ impl ScenesRail {
                     return;
                 }
             };
+            let file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let written = cx
                 .background_executor()
                 .spawn(async move { files.write(&path, &document) })
                 .await;
             this.update(cx, |rail, cx| {
+                rail.told = written.is_ok().then(|| {
+                    let said = say_with(Key::ScenesExported, &[("file", &file)]);
+                    (Pane::Scenes, said.into())
+                });
                 rail.notice = written.err().map(|error| {
                     (
                         Pane::Scenes,

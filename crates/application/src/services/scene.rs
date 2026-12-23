@@ -15,6 +15,7 @@
 mod collections;
 mod edit;
 mod effects;
+mod files;
 mod history;
 mod import;
 mod items;
@@ -27,6 +28,7 @@ mod transforms;
 
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;
+pub use files::sources_missing_files;
 pub use history::{CoalesceKey, CoalesceTarget, EditLabel, GestureId, HISTORY_CAPACITY};
 pub use notify::{SceneEvent, SceneSubscription};
 pub use service::{SaveState, SceneService};

@@ -18,6 +18,8 @@ mod accessible_names_tests;
 mod browser_settings;
 #[cfg(all(test, debug_assertions))]
 mod browser_settings_tests;
+#[cfg(test)]
+mod building_tests;
 mod collections;
 #[cfg(all(test, debug_assertions))]
 mod collections_tests;
@@ -26,6 +28,8 @@ pub(super) mod demo;
 mod device_settings;
 mod display_picker;
 mod files;
+#[cfg(test)]
+mod files_tests;
 mod item_keys;
 #[cfg(all(test, debug_assertions))]
 mod keyboard_tests;
@@ -245,6 +249,8 @@ pub struct ScenesRail {
     picker: Option<(Entity<DisplayPicker>, Subscription)>,
     /// The last refused edit or failed file operation.
     notice: Option<(Pane, SharedString)>,
+    /// What the last command did, when nothing else on screen shows it.
+    told: Option<(Pane, SharedString)>,
     focus: RailFocus,
     /// Focus to move, once the element holding it is drawn.
     pending_focus: Option<FocusHandle>,
@@ -338,6 +344,7 @@ impl ScenesRail {
             plugins_task: None,
             picker: None,
             notice: None,
+            told: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
             menu_room: px(0.0),
@@ -531,6 +538,7 @@ impl ScenesRail {
     /// Apply an edit's result: on success, read the service again; on a
     /// refusal, say why in the panel the keyboard works in.
     fn apply<T>(&mut self, result: Result<T, SceneError>, cx: &mut Context<'_, Self>) -> Option<T> {
+        self.told = None;
         match result {
             Ok(value) => {
                 self.notice = None;
@@ -1194,6 +1202,7 @@ impl ScenesRail {
             }
             self.focus_from(open.anchor, open.return_focus);
         }
+        self.told = None;
         match command {
             Command::RenameScene(scene) => {
                 self.pane = Pane::Scenes;

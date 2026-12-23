@@ -74,6 +74,15 @@ impl SceneCollectionFiles for JsonSceneFiles {
             .map_err(|error| adapter(&error))
     }
 
+    fn is_there(&self, path: &Path) -> bool {
+        let elsewhere = path
+            .to_str()
+            .is_none_or(|path| path.starts_with("\\\\") || path.starts_with("//"));
+        // One that cannot be looked at, for want of a right say, is not
+        // said to be missing.
+        elsewhere || path.try_exists().unwrap_or(true)
+    }
+
     /// The user's documents folder, or the home folder when the system
     /// reports none.
     fn suggested_directory(&self) -> Option<PathBuf> {
@@ -170,6 +179,22 @@ mod tests {
             assert_eq!(error.to_string(), message, "{label}");
             assert!(fs::read(&path).unwrap() == bytes, "{label}: changed");
             assert_eq!(file_names(dir.path()), before, "{label}: moved or added");
+        }
+    }
+
+    #[test]
+    fn a_file_is_there_or_not_and_a_network_path_is_never_looked_for() {
+        let dir = TempDir::new("files-there");
+        let file = dir.path().join("logo.png");
+        assert!(!JsonSceneFiles.is_there(&file));
+        fs::write(&file, b"x").unwrap();
+        assert!(JsonSceneFiles.is_there(&file));
+        assert!(JsonSceneFiles.is_there(dir.path()), "a folder counts");
+        for elsewhere in [
+            r"\\server.invalid\share\logo.png",
+            "//server.invalid/logo.png",
+        ] {
+            assert!(JsonSceneFiles.is_there(Path::new(elsewhere)));
         }
     }
 

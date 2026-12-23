@@ -87,8 +87,21 @@ pub(super) fn caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(text.into())
 }
 
+/// What a command did, after a quiet dot.
+pub(super) fn told_line(text: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+    let text = text.into();
+    line_after(StatusTone::Neutral, text.clone(), palette)
+        .id("scene-rail-told")
+        .role(Role::Status)
+        .aria_label(text)
+}
+
 /// A problem, after a red dot.
 pub(super) fn error_line(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    line_after(StatusTone::Danger, text.into(), palette)
+}
+
+fn line_after(tone: StatusTone, text: SharedString, palette: &Palette) -> Div {
     div()
         .flex()
         .flex_none()
@@ -97,12 +110,8 @@ pub(super) fn error_line(text: impl Into<SharedString>, palette: &Palette) -> Di
         .text_size(px(font_size::CAPTION))
         .line_height(px(16.0))
         .text_color(palette.text_muted)
-        .child(
-            div()
-                .pt(px(5.0))
-                .child(status_dot(StatusTone::Danger, palette)),
-        )
-        .child(div().flex_1().min_w(px(0.0)).child(text.into()))
+        .child(div().pt(px(5.0)).child(status_dot(tone, palette)))
+        .child(div().flex_1().min_w(px(0.0)).child(text))
 }
 
 /// What follows the pointer while a row is dragged: the row's name on a
