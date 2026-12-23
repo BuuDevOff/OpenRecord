@@ -322,6 +322,7 @@ fn main() {
     services.recordings_folder = recordings as _;
     let (mut services, plugins) = plugins::at_launch(with_system_ports(services), run.mode());
     run.stop_at_exit("plugins", plugins);
+    run.end_at_exit("browser sources", browser_pages::closed_at_exit());
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();

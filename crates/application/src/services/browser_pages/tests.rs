@@ -113,6 +113,22 @@ fn the_switch_closes_every_page_at_once_and_is_kept() {
     assert!(!next.is_on());
 }
 
+#[test]
+fn closing_ends_the_pages_still_shown_and_keeps_the_switch() {
+    let fake = FakePages::default();
+    let kept = Arc::new(Kept(AtomicBool::new(true)));
+    let pages = BrowserPages::new(Some(Arc::new(fake.clone())))
+        .with_switch(Arc::clone(&kept) as Arc<dyn BrowserSwitchStore>);
+    let _shown = pages.subscribe(&page_source(SMALL));
+    assert!(pages.close(Duration::ZERO), "the engine is asked last");
+    assert_eq!(fake.state().held, 0);
+    assert!(kept.load(), "the next run has its pages");
+    // A view that is late to stop opens nothing more.
+    let _late = pages.subscribe(&page_source(Size::new(32, 32)));
+    assert_eq!(fake.state().opened.len(), 1);
+    assert!(BrowserPages::new(None).close(Duration::ZERO));
+}
+
 /// A disk slow to save "off": it is still writing when the next choice is
 /// made.
 #[derive(Debug)]

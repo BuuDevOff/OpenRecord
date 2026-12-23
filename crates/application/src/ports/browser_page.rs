@@ -12,6 +12,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub use openrecord_domain::canvas::Size;
 pub use openrecord_domain::source::browser::{BrowserPage, BrowserSource, MAX_BROWSER_SIDE};
@@ -160,6 +161,11 @@ pub trait BrowserPageSession: Send + Sync + fmt::Debug {
 pub trait BrowserPageEngine: Send + Sync + fmt::Debug {
     /// Open the page of `request`. Returns at once.
     fn open(&self, request: &PageRequest) -> Box<dyn BrowserPageSession>;
+
+    /// Wait, `wait` at most, until every page whose session was dropped
+    /// has ended and what it kept on the disk is removed; `false` when
+    /// one has not, or is still open. Called once, as the app closes.
+    fn finish(&self, wait: Duration) -> bool;
 }
 
 /// Keeps whether browser sources are on.

@@ -12,10 +12,12 @@
 //! Building the table reads the switch file and nothing else: no process,
 //! no browser and no profile folder exists until a running view shows a
 //! browser source. A safe start keeps them off until the user turns them
-//! on.
+//! on. The exit closes the pages and waits for their profile folders to be
+//! removed ([`closed_at_exit`]).
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use openrecord_application::ports::browser_page::BrowserPageEngine;
 use openrecord_application::services::browser_pages::BrowserPages;
@@ -24,6 +26,27 @@ use openrecord_storage::browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE}
 use openrecord_ui::UiServices;
 
 static PAGES: OnceLock<Arc<BrowserPages>> = OnceLock::new();
+
+/// How long the exit waits for the pages: past the five seconds a profile
+/// folder is tried again while its browser lets go of the files.
+const CLOSE_WAIT: Duration = Duration::from_secs(8);
+
+/// Closes the pages when dropped, and waits for them to leave nothing.
+pub(crate) struct ClosedAtExit(Arc<BrowserPages>);
+
+impl Drop for ClosedAtExit {
+    fn drop(&mut self) {
+        if !self.0.close(CLOSE_WAIT) {
+            tracing::warn!("a browser source did not end in time: its profile folder may stay");
+        }
+    }
+}
+
+/// The app's pages, for the exit to close once the outputs that draw them
+/// have stopped: a page's cookies and address do not outlive the app.
+pub(crate) fn closed_at_exit() -> ClosedAtExit {
+    ClosedAtExit(pages())
+}
 
 /// If this program was started to draw a page, draw it until the app that
 /// started it lets go, then exit. Returns in the app itself.

@@ -1,6 +1,7 @@
 //! A browser engine that opens nothing: the test plays the page.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::{BrowserPage, BrowserSource};
@@ -63,6 +64,10 @@ impl BrowserPageEngine for FakePages {
         state.opened.push(request.clone());
         state.held += 1;
         Box::new(FakeSession(self.clone()))
+    }
+
+    fn finish(&self, _: Duration) -> bool {
+        self.state().held == 0
     }
 }
 

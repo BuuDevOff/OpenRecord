@@ -271,6 +271,21 @@ fn a_page_is_drawn_reloaded_and_ended_with_its_folder() {
 }
 
 #[test]
+fn the_end_of_the_app_waits_for_the_folders_to_go() {
+    let played = Played::new("finish", &[Act::Paint(1), Act::Paint(2)], TIMINGS);
+    assert!(played.engine.finish(Duration::ZERO), "nothing was opened");
+    let sessions = [played.open(), played.open()];
+    for session in &sessions {
+        wait_for("the picture", || shade(session.as_ref()).is_some());
+    }
+    assert!(!played.engine.finish(Duration::ZERO), "two are open");
+    drop(sessions);
+    assert!(played.engine.finish(PATIENCE));
+    // At once: the process of the app ends here.
+    assert_eq!((played.seen().killed, played.profiles_left()), (2, 0));
+}
+
+#[test]
 fn a_process_that_ends_is_started_again_a_few_times_then_waits_for_reload() {
     let acts = [Act::End, Act::Lie, Act::End, Act::Paint(7)];
     let played = Played::new("ends", &acts, TIMINGS);

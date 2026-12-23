@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use openrecord_domain::source::BrowserSource;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
@@ -128,6 +129,34 @@ impl BrowserPages {
         state.pages.insert(request, Arc::downgrade(&page));
         PageFeed::of(page)
     }
+
+    /// Close every page, whoever still shows it, and wait `wait` at most
+    /// until each has ended and left nothing on the disk; `false` when
+    /// one did not in time. None opens afterwards. For the end of the
+    /// app: the switch the user left is not touched.
+    pub fn close(&self, wait: Duration) -> bool {
+        self.turn(false);
+        self.engine
+            .as_ref()
+            .is_none_or(|engine| engine.finish(wait))
+    }
+
+    /// Open every page shown, or close them all.
+    fn turn(&self, on: bool) {
+        let mut state = lock(&self.state);
+        if state.on == on {
+            return;
+        }
+        state.on = on;
+        for page in state.pages.values().filter_map(Weak::upgrade) {
+            // Dropping a session ends its process without waiting.
+            *lock(&page.session) = match &self.engine {
+                Some(engine) if on => Some(engine.open(&page.request)),
+                _ => None,
+            };
+            *lock(&page.round) += 1;
+        }
+    }
 }
 
 impl BrowserPageControl for BrowserPages {
@@ -137,19 +166,7 @@ impl BrowserPageControl for BrowserPages {
 
     fn set_on(&self, on: bool) -> Result<(), String> {
         lock(&self.state).chosen = on;
-        let mut state = lock(&self.state);
-        if state.on != on {
-            state.on = on;
-            for page in state.pages.values().filter_map(Weak::upgrade) {
-                // Dropping a session ends its process without waiting.
-                *lock(&page.session) = match &self.engine {
-                    Some(engine) if on => Some(engine.open(&page.request)),
-                    _ => None,
-                };
-                *lock(&page.round) += 1;
-            }
-        }
-        drop(state);
+        self.turn(on);
         match &self.store {
             Some(store) => {
                 let _one_at_a_time = lock(&self.saving);

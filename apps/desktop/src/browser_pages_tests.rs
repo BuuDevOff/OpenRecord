@@ -4,6 +4,7 @@
 //! browser and no window.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -100,11 +101,20 @@ impl PluginLauncher for Threads {
 
 /// The engine every preview and canvas of the desktop's tests is given.
 pub(super) fn played_engine() -> BrowserPageProcesses {
+    played_in(temporary("openrecord-desktop-pages"))
+}
+
+fn temporary(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{name}-{}", std::process::id()))
+}
+
+/// The same engine, its profile folders in `profiles`.
+fn played_in(profiles: PathBuf) -> BrowserPageProcesses {
     BrowserPageProcesses::with_arguments(
         Arc::new(Threads),
         "no-such-program".into(),
         Vec::new(),
-        std::env::temp_dir().join(format!("openrecord-desktop-pages-{}", std::process::id())),
+        profiles,
         Timings::default(),
     )
 }
@@ -193,6 +203,29 @@ fn building_the_apps_previews_starts_no_page() {
     assert_eq!(pages.open_pages(), 0);
     // Another test may run a page meanwhile, never this table.
     assert!(STARTED.load(Ordering::SeqCst) >= before);
+}
+
+#[test]
+fn the_exit_leaves_no_profile_folder_even_of_a_page_still_shown() {
+    let folder = temporary("openrecord-pages-at-exit");
+    let _ = std::fs::remove_dir_all(&folder);
+    let profiles = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    let pages = Arc::new(BrowserPages::new(Some(Arc::new(played_in(folder.clone())))));
+    let at_exit = ClosedAtExit(Arc::clone(&pages));
+    let SourceKind::Browser(source) = page(Size::new(16, 16)) else {
+        unreachable!("a browser source");
+    };
+    let mut shown = pages.subscribe(&source);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while shown.frame().is_none() {
+        assert!(Instant::now() < deadline, "no page: {:?}", shown.problem());
+        thread::sleep(Duration::from_millis(5));
+        shown.poll();
+    }
+    assert!(profiles() > 0);
+    drop(at_exit);
+    assert_eq!(profiles(), 0);
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]

@@ -10,14 +10,16 @@
 //! time, since an overlay tool may start after Open Record; so is a local
 //! page whose file is not there, since its drive may be plugged in again.
 //!
-//! Opening, reloading and closing never wait for any of it.
+//! Opening, reloading and closing never wait for any of it. Only the end
+//! of the app does, for the threads to end the processes and remove their
+//! profile folders ([`BrowserPageEngine::finish`]).
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -77,6 +79,31 @@ impl Default for Timings {
 #[derive(Debug)]
 pub struct BrowserPageProcesses {
     host: Arc<HostProgram>,
+    watches: Arc<Watches>,
+}
+
+/// How many pages have a thread that has not ended.
+#[derive(Debug, Default)]
+struct Watches {
+    count: Mutex<usize>,
+    ended: Condvar,
+}
+
+/// One page counted in [`Watches`], until its thread ends.
+struct Counted(Arc<Watches>);
+
+impl Counted {
+    fn new(watches: &Arc<Watches>) -> Self {
+        *lock(&watches.count) += 1;
+        Self(Arc::clone(watches))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        *lock(&self.0.count) -= 1;
+        self.0.ended.notify_all();
+    }
 }
 
 /// How the pages' processes are started.
@@ -126,6 +153,7 @@ impl BrowserPageProcesses {
                 timings,
                 swept: AtomicBool::new(false),
             }),
+            watches: Arc::default(),
         }
     }
 }
@@ -140,6 +168,7 @@ impl BrowserPageEngine for BrowserPageProcesses {
             shared: Arc::clone(&shared),
             events: events.clone(),
             inbox,
+            _counted: Counted::new(&self.watches),
         };
         let spawned = thread::Builder::new()
             .name("openrecord-browser-page".to_owned())
@@ -149,6 +178,16 @@ impl BrowserPageEngine for BrowserPageProcesses {
             lock(&shared).fail(PageProblem::Failed);
         }
         Box::new(Session { shared, events })
+    }
+
+    fn finish(&self, wait: Duration) -> bool {
+        let count = lock(&self.watches.count);
+        let (count, _) = self
+            .watches
+            .ended
+            .wait_timeout_while(count, wait, |count| *count > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *count == 0
     }
 }
 
@@ -259,6 +298,7 @@ struct Watch {
     /// Cloned for the reader of each process.
     events: Sender<Event>,
     inbox: Receiver<Event>,
+    _counted: Counted,
 }
 
 /// A running process and the way to its input.
