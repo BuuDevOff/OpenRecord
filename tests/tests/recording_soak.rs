@@ -605,6 +605,7 @@ fn sound(engine: &Arc<ManualEngine>, encoding: &Arc<Encoding>) -> ProgramAudio {
         },
         streamed: None,
         routed: None,
+        kept: Vec::new(),
     }
 }
 
