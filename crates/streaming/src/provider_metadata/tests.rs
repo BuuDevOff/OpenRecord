@@ -209,6 +209,23 @@ fn youtube_needs_a_video_both_fields_and_a_readable_reply() {
 }
 
 #[test]
+fn youtube_puts_the_title_on_the_one_broadcast_and_never_guesses() {
+    let pick = |body: &str| youtube::only_broadcast(body.as_bytes());
+    assert_eq!(pick(r#"{"items":[]}"#), Ok(None));
+    assert_eq!(
+        pick(r#"{"items":[{"id":"next_1"}]}"#),
+        Ok(Some("next_1".to_owned()))
+    );
+    assert_eq!(
+        pick(r#"{"items":[{"id":"next_1"},{"id":"next_2"}]}"#),
+        Err(MetadataError::NoBroadcast)
+    );
+    for unread in ["<html>", "{}", r#"{"items":[{}]}"#] {
+        assert_eq!(pick(unread), Err(MetadataError::Unreachable), "{unread}");
+    }
+}
+
+#[test]
 fn x_changes_only_the_fields_set_on_a_broadcast() {
     let s = session(None, Some("1AbCdEfGhIjKl"));
     let request = x::update(BASE, &s, &metadata("Finals, \"game\" 2", "sports")).unwrap();

@@ -110,8 +110,9 @@ reading changed:
 On X a title belongs to a broadcast. The adapter lists the user's
 broadcasts and changes the one that is `RUNNING`, or else the one not
 started yet. With none, or several alike, it changes nothing and answers
-`MetadataError::NoBroadcast`, which YouTube without a broadcast answers
-too. It creates no broadcast: going live on X publishes a post. A category
+`MetadataError::NoBroadcast`. YouTube follows the same rule: the live
+broadcast, or else the only one waiting, never one of several. The
+adapter creates no broadcast: going live on X publishes a post. A category
 is a word of X's list (`gaming`), so `MetadataApi::category` says whether
 a platform takes a number or a word.
 

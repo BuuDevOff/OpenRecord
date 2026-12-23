@@ -252,15 +252,15 @@ impl HttpProviderMetadata {
     }
 
     /// `session` naming the YouTube broadcast its stream goes to, asked
-    /// for when it does not say: the one waiting to start, or the one
-    /// already live.
+    /// for when it does not say: the one already live, or else the only one
+    /// waiting to start.
     fn on_youtube(&self, mut session: ProviderSession) -> Result<ProviderSession, MetadataError> {
         if session.target.is_some() {
             return Ok(session);
         }
         for status in youtube::BROADCASTS {
             let ask = youtube::broadcasts(&self.bases.youtube, status);
-            let found = youtube::first_broadcast(&self.send(&ask, &session)?.body)?;
+            let found = youtube::only_broadcast(&self.send(&ask, &session)?.body)?;
             if found.is_some() {
                 session.target = found;
                 return Ok(session);

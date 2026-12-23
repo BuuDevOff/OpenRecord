@@ -17,9 +17,13 @@
 //!
 //! The video is the broadcast the stream goes to, whose ID is its
 //! video's: `GET {base}/youtube/v3/liveBroadcasts?part=id&broadcastType=all
-//! &broadcastStatus=upcoming`, then `active`, answers `{"items": [{"id":
+//! &broadcastStatus=active`, then `upcoming`, answers `{"items": [{"id":
 //! ".."}]}`
 //! (<https://developers.google.com/youtube/data/reference/rest/v3/liveBroadcasts/list>).
+//! The title goes to the one that is live, or else to the only one waiting
+//! to start. With several alike, nothing is changed, as on X: the list is
+//! in no order YouTube states, and another broadcast's title and category
+//! would be replaced.
 
 use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -30,9 +34,9 @@ use super::{is_number, json_content, HttpMethod, MetadataRequest, ProviderSessio
 /// The catalog identifier.
 pub(super) const PLATFORM: &str = "youtube";
 
-/// The broadcasts looked at, in order: one waiting for the stream that is
-/// starting, then one already live.
-pub(super) const BROADCASTS: [&str; 2] = ["upcoming", "active"];
+/// The broadcasts looked at, in order: one already live, then one waiting
+/// for the stream that is starting.
+pub(super) const BROADCASTS: [&str; 2] = ["active", "upcoming"];
 
 /// The request that lists the signed-in user's broadcasts of `status`.
 pub(super) fn broadcasts(base: &str, status: &str) -> MetadataRequest {
@@ -46,22 +50,24 @@ pub(super) fn broadcasts(base: &str, status: &str) -> MetadataRequest {
     }
 }
 
-/// The first broadcast in the reply to [`broadcasts`], if any.
+/// The only broadcast in the reply to [`broadcasts`], if any.
 ///
 /// # Errors
 ///
+/// [`MetadataError::NoBroadcast`] with several, and
 /// [`MetadataError::Unreachable`] when the reply cannot be read.
-pub(super) fn first_broadcast(body: &[u8]) -> Result<Option<String>, MetadataError> {
+pub(super) fn only_broadcast(body: &[u8]) -> Result<Option<String>, MetadataError> {
     let reply = json::parse(body).ok_or(MetadataError::Unreachable)?;
     let items = reply
         .get("items")
         .and_then(Value::as_array)
         .ok_or(MetadataError::Unreachable)?;
-    let Some(first) = items.first() else {
-        return Ok(None);
+    let only = match items {
+        [] => return Ok(None),
+        [only] => only,
+        _ => return Err(MetadataError::NoBroadcast),
     };
-    first
-        .get("id")
+    only.get("id")
         .and_then(Value::as_str)
         .map(|id| Some(id.to_owned()))
         .ok_or(MetadataError::Unreachable)

@@ -300,13 +300,13 @@ fn twitch_is_asked_who_is_signed_in_before_the_title_is_set() {
 }
 
 #[test]
-fn youtubes_title_goes_to_the_broadcast_waiting_or_live() {
+fn youtubes_title_goes_to_the_broadcast_live_or_the_only_one_waiting() {
     let server = Server::start(vec![
         (200, r#"{"items":[]}"#),
-        (200, r#"{"items":[{"id":"live_7"}]}"#),
+        (200, r#"{"items":[{"id":"next_7"}]}"#),
         (
             200,
-            r#"{"items":[{"id":"live_7","snippet":{"title":"Old","categoryId":"22"}}]}"#,
+            r#"{"items":[{"id":"next_7","snippet":{"title":"Old","categoryId":"22"}}]}"#,
         ),
         (200, "{}"),
     ]);
@@ -322,16 +322,22 @@ fn youtubes_title_goes_to_the_broadcast_waiting_or_live() {
     assert_eq!(
         lines,
         [
-            format!("{list}=upcoming HTTP/1.1"),
             format!("{list}=active HTTP/1.1"),
-            "GET /youtube/v3/videos?part=snippet&id=live_7 HTTP/1.1".to_owned(),
+            format!("{list}=upcoming HTTP/1.1"),
+            "GET /youtube/v3/videos?part=snippet&id=next_7 HTTP/1.1".to_owned(),
             "PUT /youtube/v3/videos?part=snippet HTTP/1.1".to_owned(),
         ]
     );
-    // No broadcast at all: nothing to put the title on.
-    let server = Server::start(vec![(200, r#"{"items":[]}"#), (200, r#"{"items":[]}"#)]);
-    let result = adapter(&server).apply(ASKING, &youtube, &metadata("New", "20"));
-    assert_eq!(result, Err(MetadataError::NoBroadcast));
+    // None at all, or several scheduled: no video is read or changed.
+    for waiting in [
+        r#"{"items":[]}"#,
+        r#"{"items":[{"id":"next_7"},{"id":"next_8"}]}"#,
+    ] {
+        let server = Server::start(vec![(200, r#"{"items":[]}"#), (200, waiting)]);
+        let result = adapter(&server).apply(ASKING, &youtube, &metadata("New", "20"));
+        assert_eq!(result, Err(MetadataError::NoBroadcast), "{waiting}");
+        assert_eq!(server.received().len(), 2, "{waiting}");
+    }
 }
 
 #[test]

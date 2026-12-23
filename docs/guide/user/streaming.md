@@ -39,7 +39,9 @@ Destinations:
    Kick and X). They are set on the platform when you go live, once its
    account is connected in Settings > Accounts; the stream goes on when
    the platform refuses them, and a notification says why. YouTube and X
-   set the title of one broadcast: open it on the platform first.
+   set the title of one broadcast, the one that is live or else the only
+   one waiting: open it on the platform first. With several waiting, no
+   title is set.
 
 **Your destinations** lists them; each can be edited, switched on or
 off, and removed. Its form says whether the platform allows streaming
