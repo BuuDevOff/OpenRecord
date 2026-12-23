@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use crate::audio::AudioRun;
 use crate::preview::{PreviewRun, Renderer};
 use crate::record::{
-    DualCanvasRun, Encoder, RecordRun, RecordSpec, MOBILE_1080X1920P60, PC_1080P60, RECORD_720P30,
+    DualCanvasRun, Encoder, RecordRun, RecordSpec, MOBILE_1080X1920P60, PC_1080P60, RECORD_360P30,
+    RECORD_720P30,
 };
 use crate::sampler::Sampler;
 use crate::Protocol;
@@ -61,7 +62,7 @@ impl Scenario {
 
 /// Every scenario the harness runs: first those on the CPU or on WARP
 /// (Windows' software rasterizer), then those that need `--hardware`.
-pub static SCENARIOS: [Scenario; 19] = [
+pub static SCENARIOS: [Scenario; 20] = [
     Scenario {
         name: "idle",
         stands_for: "S-00 (floor)",
@@ -87,6 +88,15 @@ pub static SCENARIOS: [Scenario; 19] = [
                       device (Windows' software rasterizer, on the CPU): the GPU path's \
                       work without a hardware GPU. Windows only.",
         kind: Kind::Preview(Renderer::Warp),
+    },
+    Scenario {
+        name: "record-rav1e-360p30",
+        stands_for: "memory of a long recording (CPU encoder)",
+        description: "As record-rav1e-720p30 from a 640x360 source to a 640x360 canvas (4 \
+                      distinct frames), VBR 800 kb/s: small enough for rav1e to fill its \
+                      look-ahead during the warm-up, so a longer run shows whether memory \
+                      goes on growing.",
+        kind: Kind::Record(RECORD_360P30),
     },
     Scenario {
         name: "record-rav1e-720p30",

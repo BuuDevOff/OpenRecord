@@ -106,6 +106,11 @@ pub const RECORD_720P30: RecordSpec = RecordSpec {
     ..RecordSpec::new((1280, 720), 30, 2500)
 };
 
+/// The smallest recording: rav1e takes in enough frames in a few seconds
+/// for its look-ahead and its reference pictures to be full, so a run of
+/// minutes shows whether anything goes on growing.
+pub const RECORD_360P30: RecordSpec = RecordSpec::new((640, 360), 30, 800);
+
 fn canvas_of(spec: RecordSpec) -> CanvasFormat {
     CanvasFormat {
         width: spec.canvas.0,

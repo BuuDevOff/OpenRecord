@@ -406,6 +406,7 @@ GPU is idle (ADR-0326).
 | `idle` | The harness process with no pipeline: the sampler alone. The floor of the measurement, not the app's idle (S-00 needs its window). |
 | `preview-cpu` | The program preview service on the CPU renderer: one scene, a synthetic 1920×1080 display changing 60 times a second (4 distinct frames) fitted to the 1920×1080 canvas, previewed at 640×360 and 30 fps. No window: the stage's drawing, GPUI and the real capture are not included. |
 | `preview-warp` | As `preview-cpu`, drawn by the Direct3D 11 preview renderer on a WARP device (Windows' software rasterizer): the GPU path's work, on the CPU. Stands for S-01. |
+| `record-rav1e-360p30` | As `record-rav1e-720p30`, from a 640×360 source (4 distinct frames) to a 640×360 canvas, VBR 800 kb/s: small enough to run for minutes and see whether memory goes on growing. |
 | `record-rav1e-720p30` | A recording through the CPU path: a synthetic 1280×720 source at 30 fps (8 frames of moving bars, stamped on arrival, dropped when the queue is full), the canvas and CPU converter to I420, rav1e AV1 (speed 10, VBR 2500 kb/s, low latency, 60-frame GOP), the fragmented MP4 muxer, written to a temporary folder deleted after the trial. |
 | `record-rav1e-1080p60` | The same path at 1920×1080 and 60 fps (4 distinct frames), VBR 6000 kb/s, 120-frame GOP. S-02 with the CPU encoder. |
 | `record-rav1e-1440p60` | The same at 2560×1440, VBR 9000 kb/s. S-05 with the CPU encoder. |
