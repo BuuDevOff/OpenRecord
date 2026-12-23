@@ -39,6 +39,8 @@
 
 mod auto_remux;
 pub mod canvases;
+#[cfg(all(test, windows))]
+mod composed_live_tests;
 mod conditions;
 mod finish;
 #[cfg(windows)]
@@ -353,13 +355,21 @@ fn build_program(
     if let Some(followed) = followed {
         program = program.with_program(followed);
     }
-    let windows = Arc::new(program);
-    let outputs = Arc::new(ProgramOutputs::new(
-        Arc::clone(&windows) as _,
-        Arc::new(stamp::stamped_muxer()),
-    ));
-    outputs.set_replay(Some(replay::replay_buffer()));
-    Program { outputs, windows }
+    Program::over(Arc::new(program))
+}
+
+#[cfg(windows)]
+impl Program {
+    /// The outputs on the pipeline of `windows`, which feed a replay
+    /// buffer.
+    fn over(windows: Arc<windows::WindowsProgram>) -> Self {
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&windows) as _,
+            Arc::new(stamp::stamped_muxer()),
+        ));
+        outputs.set_replay(Some(replay::replay_buffer()));
+        Self { outputs, windows }
+    }
 }
 
 /// `camera` fed with the active scene of `scenes` while an application

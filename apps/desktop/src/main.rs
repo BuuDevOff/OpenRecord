@@ -338,6 +338,7 @@ fn main() {
         &media_clock,
         canvases.as_deref(),
         clips,
+        stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let adaptive = adaptive::start(&mut services, program.outputs);
@@ -570,12 +571,12 @@ fn stream_service() -> StreamingService {
 }
 
 /// The Go Live control (ADR-0072) over the outputs of `program`: the enabled
-/// destinations of the destination service of `services`, over
-/// [`stream_service`]. Its status per destination goes to `services` for
-/// the Channels panel and the transport bar. Before a start the upload is
-/// checked, and it streams to the relay when one is on (ADR-0179), as
-/// [`upload_service`] keeps them. Settings > Output sets the encoder
-/// `program` opens for Go Live and Record (ADR-0263).
+/// destinations of the destination service of `services`, over the services
+/// `make` makes, [`stream_service`] in the app. Its status per destination
+/// goes to `services` for the Channels panel and the transport bar. Before
+/// a start the upload is checked, and it streams to the relay when one is
+/// on (ADR-0179), as [`upload_service`] keeps them. Settings > Output sets
+/// the encoder `program` opens for Go Live and Record (ADR-0263).
 fn go_live(
     services: &mut UiServices,
     program: &recording::Program,
@@ -583,6 +584,7 @@ fn go_live(
     clock: &Arc<dyn MediaClock>,
     canvases: Option<&recording::canvases::Canvases>,
     clips: Arc<delay_clips::DelayClips>,
+    make: impl Fn() -> StreamingService,
 ) -> Arc<LiveService> {
     services.output_encoder = recording::output_encoder(program);
     #[cfg(windows)]
@@ -597,11 +599,11 @@ fn go_live(
         Arc::clone(&services.preferences),
         Arc::clone(&services.destinations),
     )));
-    let streaming = Arc::new(stream_service());
+    let streaming = Arc::new(make());
     // Each destination whose profile takes another canvas streams from
     // that canvas's pipeline, each canvas's statuses read together
     // (ADR-0276).
-    let on_canvases = recording::canvases::canvas_live(canvases, &streaming, stream_service);
+    let on_canvases = recording::canvases::canvas_live(canvases, &streaming, make);
     services.stream_status = Arc::clone(&on_canvases.status);
     // The Stats panel's media figures, over these destinations, `audio`'s
     // engine, the program pipeline and those of the canvases beside it
