@@ -16,7 +16,7 @@ use openrecord_application::ports::recorder::{
     LaunchedRecording, RecordedCanvas, RecordedTracks, RecordingChoice, RecordingContainer,
     RecordingLauncher,
 };
-use openrecord_application::services::multi_canvas::CanvasPipelines;
+use openrecord_application::services::multi_canvas::{CanvasPipelines, CanvasRefusal};
 use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
@@ -195,6 +195,14 @@ fn the_software_encoder_says_a_streams_bitrate_before_it_starts() {
 /// The app's Record launcher over `program`, as the composition root
 /// makes it.
 fn recorder(program: &Arc<WindowsProgram>, clock: &Arc<dyn MediaClock>) -> ProgramRecorder {
+    recorder_and_pipelines(program, clock).0
+}
+
+/// [`recorder`], and the pipelines of the canvases it records.
+fn recorder_and_pipelines(
+    program: &Arc<WindowsProgram>,
+    clock: &Arc<dyn MediaClock>,
+) -> (ProgramRecorder, Arc<CanvasPipelines<WindowsProgram>>) {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(program) as Arc<dyn ProgramLauncher>,
         Arc::new(Muxer::default()),
@@ -211,7 +219,18 @@ fn recorder(program: &Arc<WindowsProgram>, clock: &Arc<dyn MediaClock>) -> Progr
         None,
         Arc::clone(clock),
     );
-    ProgramRecorder::new(Arc::clone(program), outputs, Arc::new(own)).with_canvases(pipelines)
+    let recorder = ProgramRecorder::new(Arc::clone(program), outputs, Arc::new(own))
+        .with_canvases(Arc::clone(&pipelines) as _);
+    (recorder, pipelines)
+}
+
+/// Wait until `run` has recorded `wanted`.
+fn wait_recorded(run: &dyn LaunchedRecording, wanted: Duration) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while run.recorded() < wanted {
+        assert!(Instant::now() < deadline, "nothing is recorded");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The PC and the Mobile canvas, small and slow enough for a debug build
@@ -257,19 +276,59 @@ fn the_mobile_canvas_records_alone_when_it_is_the_programs() {
     let mut set = small_canvases();
     set.set_enabled(set.canvases()[0].id(), false).unwrap();
     let program = program(white_corner(), &clock, &set);
-    let recorder = recorder(&program, &clock);
+    let (recorder, pipelines) = recorder_and_pipelines(&program, &clock);
     let scratch = Scratch::new("mobile-alone");
     let path = scratch.0.join("mobile.mkv");
     let run = record(&recorder, &path, &set.canvases()[1]);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while run.recorded() < Duration::from_millis(400) {
-        assert!(Instant::now() < deadline, "nothing is recorded");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_recorded(run.as_ref(), Duration::from_millis(400));
+    // One pipeline runs: the PC canvas, turned off, has none and gets none.
+    assert!(pipelines.made().is_empty());
+    let pc = pipelines.pipeline(set.canvases()[0].id()).err();
+    assert_eq!(pc, Some(CanvasRefusal::Disabled));
     assert!(run.stop().expect("it stops").complete);
     let data = std::fs::read(path).unwrap();
     let read = mkv::read(&data).expect("a readable Matroska file");
     assert_eq!(read.tracks[0].pixels, Some((144, 256)));
+}
+
+/// TASK.md 5.8, on running pipelines: the Mobile canvas is on in Settings
+/// and nothing reads it, then it is recorded, then nothing reads it again.
+#[test]
+fn a_canvas_nothing_reads_is_not_composed_or_encoded_beside_the_one_recorded() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let set = small_canvases();
+    let program = program(white_corner(), &clock, &set);
+    let (recorder, pipelines) = recorder_and_pipelines(&program, &clock);
+    let scratch = Scratch::new("idle-canvas");
+    let [pc, mobile] = [&set.canvases()[0], &set.canvases()[1]];
+
+    let pc_path = scratch.0.join("pc.mkv");
+    let on_pc = record(&recorder, &pc_path, pc);
+    wait_recorded(on_pc.as_ref(), Duration::from_millis(400));
+    assert!(pipelines.made().is_empty(), "nothing asked for Mobile");
+    // Asked for, as Settings and Go Live do before a start: still idle.
+    let beside = pipelines.pipeline(mobile.id()).expect("it is on");
+    let composed = |of: &Arc<WindowsProgram>| of.canvas.lock().unwrap().is_some();
+    let idle = |of: &ProgramOutputs| !of.is_recording() && !of.is_streaming();
+    wait_recorded(
+        on_pc.as_ref(),
+        on_pc.recorded() + Duration::from_millis(400),
+    );
+    assert_eq!(on_pc.note(), None, "the PC canvas draws its scene");
+    assert!(!composed(&beside.launcher), "the Mobile canvas is not");
+    assert!(idle(&beside.outputs));
+
+    let on_mobile = record(&recorder, &scratch.0.join("mobile.mkv"), mobile);
+    wait_recorded(on_mobile.as_ref(), Duration::from_millis(400));
+    assert!(composed(&beside.launcher) && beside.outputs.is_recording());
+    assert!(on_mobile.stop().expect("it stops").complete);
+    // Its pipeline ended with its only reader; the other canvas goes on.
+    assert!(idle(&beside.outputs));
+    wait_recorded(
+        on_pc.as_ref(),
+        on_pc.recorded() + Duration::from_millis(400),
+    );
+    assert!(on_pc.stop().expect("it stops").complete);
 }
 
 #[test]
