@@ -125,7 +125,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SimpleEmptyDetail,
-        "Add a source in the mixer, or use Advanced mode.",
+        "Add one with Add a source, on this page.",
     ),
     (
         Key::SimpleHiddenOne,

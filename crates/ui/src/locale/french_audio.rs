@@ -139,7 +139,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::SimpleEmptyDetail,
-        "Ajoutez une source dans la table de mixage, ou passez en mode Avancé.",
+        "Ajoutez-en avec Ajouter une source, sur cette page.",
     ),
     (
         Key::SimpleHiddenOne,
