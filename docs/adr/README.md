@@ -255,7 +255,6 @@ supersede an earlier one; we never edit history.
 | [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | accepted |
 | [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | accepted |
 | [0342](0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md) | The sound of a plugin as an input of the routing | Proposed |
-| [0344](0344-the-folder-of-repaired-copies-the-reserve-and-how-long-files-are-kept.md) | The folder of repaired copies, the size of the reserve and how long files are kept | Proposed |
 | [0345](0345-changeable-keys-of-the-rail-and-preview-and-a-chosen-card-and-threads.md) | Changeable keys of the rail and the preview, and a chosen graphics card and threads | Proposed |
 | [0347](0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md) | The ci workflow runs lints and groups of tests side by side | Proposed |
 | [0348](0348-a-streams-titles-are-sent-once-it-runs.md) | A stream's titles are sent once it runs, and the notice names the channel | Proposed |
