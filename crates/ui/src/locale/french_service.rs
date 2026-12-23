@@ -399,7 +399,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheChannelCouldNotBeStopped,
-        "La chaîne n’a pas pu être arrêtée.",
+        "La chaîne n’a pas pu être arrêtée\u{a0}: terminez le stream pour l’arrêter.",
+    ),
+    (
+        Key::ServiceTheStreamGoesThroughYourRelay,
+        "Le stream passe par votre relais\u{a0}: allumez ou éteignez ses chaînes là-bas.",
     ),
     (
         Key::ServiceCouldNotGoLive,

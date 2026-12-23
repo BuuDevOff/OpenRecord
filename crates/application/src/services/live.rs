@@ -53,7 +53,9 @@
 //! can start one again. [`GoLive::start_destination`] connects a stopped
 //! or failed channel again from the beginning, with its key, server and
 //! profile read again, as a retry does; a channel the stream was not
-//! started for joins at the next Go Live.
+//! started for joins at the next Go Live. One switched off or removed
+//! while the stream starts is stopped as soon as it runs. Through a relay
+//! there is one connection: the channels are turned off at the relay.
 //!
 //! # Relay and upload (ADR-0179)
 //!
@@ -177,7 +179,12 @@ pub const NOT_IN_STREAM: &str =
 
 /// Why a channel could not be stopped alone, when nothing more precise
 /// applies.
-pub const STOP_ONE_FAILED: &str = "The channel could not be stopped.";
+pub const STOP_ONE_FAILED: &str = "The channel could not be stopped: end the stream to stop it.";
+
+/// Why a channel is not stopped or started alone through a relay: the one
+/// connection of the stream is the relay's, which sends it on.
+pub const THROUGH_RELAY: &str =
+    "The stream goes through your relay: turn its channels on or off there.";
 
 /// Whether `platform` takes video in `codec`, as the catalog documents
 /// it: H.264 everywhere, any codec the transport carries on a custom
@@ -647,6 +654,9 @@ impl LiveService {
                 .unwrap_or(Err(DestinationError::NotFound(RELAY_DESTINATION)));
             return Ok((relay, StreamProfiles::default()));
         }
+        if relayed {
+            return Err(LiveError::Failed(THROUGH_RELAY.to_owned()));
+        }
         // A profile that cannot be read connects as automatic; a
         // destination removed meanwhile fails to resolve anyway.
         let profile = self.destinations.profile(destination).unwrap_or_default();
@@ -995,8 +1005,12 @@ impl GoLive for LiveService {
     }
 
     fn stop_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
-        if !matches!(*self.lock(), State::Live { .. }) {
-            return Err(LiveError::NotLive);
+        match *self.lock() {
+            State::Live { relayed: true, .. } if destination != RELAY_DESTINATION => {
+                return Err(LiveError::Failed(THROUGH_RELAY.to_owned()));
+            }
+            State::Live { .. } => {}
+            _ => return Err(LiveError::NotLive),
         }
         self.outputs_of(destination)
             .stop_stream_destination(destination)

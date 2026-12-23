@@ -766,6 +766,7 @@ keys! {
     ServiceThatChannelIsAlreadyOn = "service.that_channel_is_already_on",
     ServiceThatChannelIsNotPartOf = "service.that_channel_is_not_part_of",
     ServiceTheChannelCouldNotBeStopped = "service.the_channel_could_not_be_stopped",
+    ServiceTheStreamGoesThroughYourRelay = "service.the_stream_goes_through_your_relay",
     ServiceCouldNotGoLive = "service.could_not_go_live",
     ServiceAStreamIsAlreadyStartingRunning = "service.a_stream_is_already_starting_running",
     ServiceNoStreamIsRunning = "service.no_stream_is_running",
@@ -2252,6 +2253,9 @@ keys! {
     /// The switch of a channel is saved, and the running stream did not
     /// take it: `{error}` is a sentence.
     PanelSwitchNotFollowed = "production.panels.switch_not_followed",
+    /// A destination removed while live that the stream still goes to:
+    /// `{error}` is a sentence.
+    DestRemovedNotFollowed = "settings.destinations.removed_not_followed",
     /// A destination added in Settings while a stream runs.
     DestJoinsNextStream = "settings.destinations.joins_next_stream",
     PanelChannelsOn = "production.panels.channels_on",

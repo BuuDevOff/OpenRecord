@@ -16,7 +16,7 @@ use openrecord_domain::stream::Protocol;
 
 use super::super::delay::{InstantDelay, CHANGE_WHILE_STARTING, SET_BEFORE_LIVE};
 use super::super::relay::UploadService;
-use super::super::{LiveService, NOT_IN_STREAM};
+use super::super::{LiveService, NOT_IN_STREAM, THROUGH_RELAY};
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
@@ -406,6 +406,10 @@ fn a_relayed_stream_shows_none_of_the_canvases_before_it() {
         .unwrap();
     assert_eq!(rig.live.start(), Ok(1));
     assert_eq!(listed(&rig), [RELAY_DESTINATION]);
+    // The relay goes on sending to the channel, whatever its switch says.
+    let refused = Err(LiveError::Failed(THROUGH_RELAY.into()));
+    assert_eq!(rig.live.stop_destination(vertical), refused);
+    assert_eq!(rig.live.start_destination(vertical), refused);
     assert_eq!(rig.live.stop(), Ok(()));
 }
 

@@ -18,6 +18,18 @@ use crate::locale::{Key, Reason, Sentence};
 /// what is returned is said beside the channels: the switch is saved, and
 /// the stream did not follow it.
 pub(crate) fn switch_alone(live: &dyn GoLive, id: DestinationId, on: bool) -> Option<Sentence> {
+    follow(live, id, on, Key::PanelSwitchNotFollowed)
+}
+
+/// Stop channel `id`, whose destination was just removed, as
+/// [`switch_alone`] does. What is returned says that the stream still goes
+/// to it, and how to end that: it has no row left.
+pub(crate) fn removed_alone(live: &dyn GoLive, id: DestinationId) -> Option<Sentence> {
+    follow(live, id, false, Key::DestRemovedNotFollowed)
+}
+
+/// Move channel `id` of the running stream; `not_followed` when it refused.
+fn follow(live: &dyn GoLive, id: DestinationId, on: bool, not_followed: Key) -> Option<Sentence> {
     let error = if on {
         live.start_destination(id)
     } else {
@@ -32,7 +44,5 @@ pub(crate) fn switch_alone(live: &dyn GoLive, id: DestinationId, on: bool) -> Op
         LiveError::Failed(why) => why != openrecord_application::services::live::NOT_IN_STREAM,
         _ => true,
     };
-    heard.then(|| {
-        Sentence::new(Key::PanelSwitchNotFollowed).with_reason("error", Reason::of(&error))
-    })
+    heard.then(|| Sentence::new(not_followed).with_reason("error", Reason::of(&error)))
 }

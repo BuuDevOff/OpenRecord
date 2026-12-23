@@ -169,6 +169,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’état de la chaîne n’a pas été enregistré\u{a0}: {error}. Il est revenu comme avant.",
     ),
     (
+        Key::DestRemovedNotFollowed,
+        "La destination est retirée. {error}",
+    ),
+    (
         Key::DestJoinsNextStream,
         "La destination est enregistrée. Elle rejoindra la prochaine mise en direct\u{a0}: le stream en cours a commencé sans elle.",
     ),

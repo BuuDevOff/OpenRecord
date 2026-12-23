@@ -133,6 +133,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The channel's switch was not saved: {error}. It is back as it was.",
     ),
     (
+        Key::DestRemovedNotFollowed,
+        "The destination is removed. {error}",
+    ),
+    (
         Key::DestJoinsNextStream,
         "The destination is saved. It joins at the next Go Live: the stream running now started without it.",
     ),

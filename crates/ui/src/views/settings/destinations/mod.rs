@@ -56,7 +56,7 @@ use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::locale::{say, Key, Locale, Reason, Sentence};
 use crate::services::{Persistence, UiServices};
-use crate::views::on_air_switch::switch_alone;
+use crate::views::on_air_switch::{removed_alone, switch_alone};
 
 /// Where destinations are kept, said on the page and on the Privacy page:
 /// what the composition root wired ([`UiServices::persistence`]).
@@ -1065,7 +1065,7 @@ impl SettingsView {
                 // Off the air too: without its row nothing could stop it
                 // alone any more.
                 if matches!(removed, Ok(()) | Err(DestinationError::NotFound(_))) {
-                    return Ok(switch_alone(live.as_ref(), id, false));
+                    return Ok(removed_alone(live.as_ref(), id));
                 }
                 removed.map(|()| None)
             },

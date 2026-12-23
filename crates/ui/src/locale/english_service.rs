@@ -522,7 +522,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheChannelCouldNotBeStopped,
-        "The channel could not be stopped.",
+        "The channel could not be stopped: end the stream to stop it.",
+    ),
+    (
+        Key::ServiceTheStreamGoesThroughYourRelay,
+        "The stream goes through your relay: turn its channels on or off there.",
     ),
     (Key::ServiceCouldNotGoLive, "Could not go live: {error}"),
     (

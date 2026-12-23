@@ -157,7 +157,11 @@ fn a_removed_destination_that_stays_on_the_air_is_said_above_the_list() {
     view.update(&mut cx, |view, cx| view.remove_destination(two, cx));
     frame(&mut cx);
     let said = notice(&cx, &view).expect("the failure is said");
-    assert!(said.contains("The channel could not be stopped"), "{said}");
+    // No row is left to stop it with: it says how.
+    assert_eq!(
+        said,
+        "The destination is removed. The channel could not be stopped: end the stream to stop it."
+    );
 }
 
 #[test]
