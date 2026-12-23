@@ -105,6 +105,7 @@ mod ending;
 mod lost;
 mod measures;
 pub mod relay;
+mod switched_off;
 mod titles;
 pub mod upload;
 
@@ -250,7 +251,7 @@ enum State {
 
 /// What a start sent to.
 struct Started {
-    destinations: usize,
+    channels: Vec<DestinationId>,
     relayed: bool,
 }
 
@@ -388,11 +389,15 @@ impl LiveService {
         match &started {
             Ok(started) => {
                 *state = State::Live {
-                    destinations: started.destinations,
+                    destinations: started.channels.len(),
                     relayed: started.relayed,
                     all_failed_since: None,
                 };
+                drop(state);
                 self.titles.send(&self.state);
+                if !started.relayed {
+                    self.stop_switched_off(&started.channels);
+                }
             }
             Err(error) => {
                 warn!(%error, "could not go live");
@@ -444,13 +449,13 @@ impl LiveService {
         }
         let profiles = self.stream_profiles()?;
         let resolved = profiles.check(resolved);
-        let count = resolved.len();
+        let channels: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
         let armed = self.armed_delay()?;
         let delayed = self.delays_any(&resolved, armed)?;
         let resolved = self.split_by_canvas(resolved, &profiles, delayed)?;
         if resolved.is_empty() {
             return Ok(Started {
-                destinations: count,
+                channels,
                 relayed: false,
             });
         }
@@ -463,13 +468,13 @@ impl LiveService {
             .start_stream(max_kbps, resolved, &gate, armed)
             .inspect_err(|_| self.stop_canvases())?;
         info!(
-            destinations = count,
+            destinations = channels.len(),
             codec = ?video.codec,
             bitrate_kbps = video.bitrate_kbps,
             "live"
         );
         Ok(Started {
-            destinations: count,
+            channels,
             relayed: false,
         })
     }
@@ -700,7 +705,7 @@ impl LiveService {
             "live through the relay"
         );
         Ok(Started {
-            destinations: 1,
+            channels: vec![RELAY_DESTINATION],
             relayed: true,
         })
     }
@@ -919,7 +924,7 @@ impl GoLive for LiveService {
     }
 
     fn start(&self) -> Result<usize, LiveError> {
-        self.start_live().map(|started| started.destinations)
+        self.start_live().map(|started| started.channels.len())
     }
 
     fn stop(&self) -> Result<(), LiveError> {

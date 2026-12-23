@@ -409,6 +409,27 @@ fn a_relayed_stream_shows_none_of_the_canvases_before_it() {
     assert_eq!(rig.live.stop(), Ok(()));
 }
 
+#[test]
+fn a_channel_switched_off_or_removed_while_the_stream_starts_leaves_the_air() {
+    let rig = rig();
+    let kept = add(&rig, "kept", None);
+    let off = add(&rig, "off", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    let removed = add(&rig, "removed", Some(mobile()));
+    // While the Mobile pipeline opens: the start has read the channels.
+    let destinations = Arc::clone(&rig.destinations);
+    *rig.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        destinations.set_enabled(off, false).unwrap();
+        destinations.remove(removed).unwrap();
+    }));
+    assert_eq!(rig.live.start(), Ok(4));
+    for id in [off, removed] {
+        assert_eq!(status_of(&rig, id), Some(LinkStatus::Stopped));
+    }
+    wait_live(&rig, &[kept, vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
 fn enable_mobile(rig: &Rig, on: bool) {
     let mut set = CanvasSet::standard();
     set.set_enabled(mobile(), on).unwrap();

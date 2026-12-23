@@ -70,9 +70,11 @@ The **Channels** panel has one row per destination, with its status
 others stay live, and a failed channel can be retried alone; one channel
 failing does not stop the others. Under a failed channel, the panel says
 why and what to do. Switching a destination off or removing it in
-Settings > Destinations takes it off the air too. A destination added, or
-one that was off at Go Live, joins at the next Go Live. The transport bar
-shows how long the stream has been on air.
+Settings > Destinations takes it off the air too, and so does doing it
+while the stream is starting. A destination added, or one that was off at
+Go Live, joins at the next Go Live. Through a relay, turn channels on or
+off at the relay: Open Record sends it one stream. The transport bar shows
+how long the stream has been on air.
 
 A destination whose profile asks for a codec no encoder of this computer
 makes fails alone. Settings > Output sets the encoder

@@ -29,7 +29,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 
-use super::controls::RecordAction;
+use super::controls::{LiveAction, RecordAction};
 use super::sampling::SAMPLE_PERIOD;
 use super::ProductionView;
 use crate::locale::Language;
@@ -1045,6 +1045,21 @@ fn a_retry_connects_only_the_failed_channel_and_stops_nothing() {
     assert_eq!(live.stops.load(Ordering::SeqCst), 0);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
     assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn a_channel_switched_off_while_the_stream_starts_is_stopped_too() {
+    let live = FakeLive::ready();
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    // The start is in flight here, and may be live already.
+    view.update(&mut cx, |view, cx| {
+        assert!(view.live.begin(LiveAction::Start));
+        view.toggle_channel(ids[1], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(live.switched(), [(ids[1], false)]);
 }
 
 #[test]

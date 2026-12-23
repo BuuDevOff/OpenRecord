@@ -304,6 +304,17 @@ impl LiveState {
         self.pending.is_none() && matches!(self.status, Some(LiveStatus::Live { .. }))
     }
 
+    /// Whether the stream runs or starts, so a channel's switch moves the
+    /// channel too.
+    fn takes_switches(&self) -> bool {
+        self.pending == Some(LiveAction::Start)
+            || self.pending.is_none()
+                && matches!(
+                    self.status,
+                    Some(LiveStatus::Live { .. } | LiveStatus::Starting)
+                )
+    }
+
     /// The summary beside Go Live, while the stream runs or ends.
     pub fn summary(&self) -> Option<&LiveSummary> {
         self.summary.as_ref().filter(|_| self.is_running())
@@ -464,10 +475,12 @@ impl ProductionView {
     }
 
     /// The Go Live port when a channel's switch should also stop or start
-    /// that channel in the running stream (ADR-0234): while live, with no
-    /// start or stop in flight. Status reads made before it are stale.
+    /// that channel in the running stream (ADR-0234): while live, and while
+    /// a start is in flight, which may be live before this view knows it.
+    /// Go Live answers that nothing is live before that, and stops the
+    /// channel itself once it is. Status reads made before it are stale.
     pub(super) fn on_air_switch(&mut self, cx: &Context<'_, Self>) -> Option<Arc<dyn GoLive>> {
-        if !self.live.retry_offered() {
+        if !self.live.takes_switches() {
             return None;
         }
         self.live.touch();
