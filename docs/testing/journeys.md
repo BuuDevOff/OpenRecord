@@ -279,3 +279,66 @@ no pulled drive, no full disk and no window were real.
 | Settings, channels or audio damaged | The file is moved aside and kept, the defaults apply, and the window says what to set again. There is no backup to go back to. A write that was cut leaves the old file. | `a_settings_file_that_cannot_be_read_is_told_and_kept`, `a_failure_before_the_rename_keeps_the_original` | The notification in a real window |
 | Scenes damaged | Another collection opens, or an empty one. The file is kept as it is, listed as one that cannot be read, and not repaired. On this commit only the log says why. | `opening_prefers_the_current_collection_and_skips_unreadable_ones`, `unreadable_files_are_listed_without_a_name_and_never_changed` | |
 | An update that failed in the middle | A download that is cut or does not match is deleted and never started. A setup that ended early is told at the next launch. | `a_failed_download_starts_nothing_and_leaves_nothing`, `an_installer_that_does_not_match_its_checksum_is_deleted_and_not_started`, `an_installer_that_ended_early_is_said_at_the_next_start` | A real setup that fails |
+
+## Plugins
+
+First a user of plugins, then an author. Read at the code on 2026-12-23,
+with no window opened, no public registry and no download: the packages,
+the keys and the registry lists of the tests are made by the tests. The
+plugins of the tests are the four templates, two components written by hand
+and a program that misbehaves on request. No plugin made by anybody else was
+ever installed.
+
+### Finding, understanding, installing
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Find the page | Settings > Plugins; the Marketplace tab leads to it, from the keyboard too. | `the_marketplace_leads_to_the_plugins_page_from_the_keyboard`, `the_page_lists_each_installed_plugin` | The page as drawn |
+| Nobody is trusted yet | Said before a file is picked, with the name of the file that lists the publishers, `plugin-trust.json`. It is written by hand: the app has no editor for it. | `a_user_who_trusts_no_publisher_is_told_before_picking`, `without_a_trusted_publisher_every_package_is_refused` | |
+| A mistake in that file | Trusts nobody and says that the file cannot be read. | `a_trust_file_with_a_mistake_is_told_and_trusts_nobody`, `a_trust_file_that_cannot_be_read_is_said_as_such` | |
+| Install from a file | An `.orplugin` file, or `openrecord-plugin.json` in a folder. Every file is checked and the plugin shown before anything is written. It is installed turned off. | `the_interface_installs_updates_and_goes_back_from_one_file`, `a_plugin_is_installed_only_after_it_is_shown_and_allowed`, `inspecting_a_package_writes_nothing_and_names_its_signer` | The system's file dialog |
+| Unsigned, signed by a stranger, changed, for another system, withdrawn | Refused, each with its reason, in English and French. | `each_refused_package_is_said_with_its_reason_and_never_asked_about`, `each_refusal_has_its_own_reason_and_changes_nothing`, `every_refusal_has_its_reason` | |
+| The file changes between the question and the answer | Not installed. | `a_file_changed_between_the_question_and_the_install_is_not_installed`, `a_package_that_is_no_longer_the_one_shown_is_not_installed` | |
+| Install from the registry | The Marketplace reads the list of the registry the trust file names when the user presses Refresh, never before, and refuses a list that is old, expired or not signed by its key. The package goes through the same checks and the same question. | `the_marketplace_browses_the_registry_the_trust_file_names_and_nothing_connects`, `the_registry_is_browsed_downloaded_and_installed_through_its_port`, `an_old_expired_or_foreign_index_is_refused` | A registry over the Internet: there is none |
+| What it may do | One line for each permission, the riskiest first. One that needs trust, and any program, needs a box ticked; the prompt says that a program is not in a sandbox. | `elevated_lines_come_first_and_keep_the_manifest_order`, `a_media_plugin_always_needs_the_check_box_and_the_warning`, `the_prompts_warning_and_box_are_in_the_catalog` | |
+| Refuse one permission | Not possible: a plugin gets all it asks for or is not installed (ADR-0064). Closing the question installs nothing and turns nothing on. | `cancelling_the_dialog_or_the_question_installs_nothing`, `closing_the_prompt_turns_nothing_on`, `install_needs_every_grant_and_never_enables` | |
+| It does what was not allowed | The call is refused and the plugin goes on. A component that imports more than its manifest asks for is not installed. On Windows a program writes in its own folder only, but can read what the user can and use the network. | `calls_without_their_capability_are_refused_and_the_plugin_keeps_running`, `a_package_whose_component_asks_for_more_than_its_manifest_is_refused`, `a_plugin_writes_in_its_own_folder_only_and_holds_no_privilege` | Linux and macOS, where a program has the user's rights |
+
+### Using one
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Its picture in a scene | A Plugin source lists the installed plugins that provide a picture. It is asked for one at each frame and never waited for: the picture before stays. | `the_rail_lists_the_installed_plugins_and_shows_the_one_chosen`, `a_source_plugin_shows_its_pictures_while_it_is_on`, `a_plugin_is_asked_at_each_frame_and_its_picture_is_shown` | Hours of it in a real recording |
+| Its sound | Added in Settings > Audio like any input, then mixed with the others. A block that is not there in time is silence, counted on the row. | `a_plugin_that_makes_sound_is_heard_in_the_mix_while_it_runs`, `a_plugin_is_added_from_the_page_which_says_how_it_goes`, `a_late_plugin_is_silence_that_is_counted` | Heard on real speakers |
+| Its panel, its settings | Not in the app: a plugin has no panel and no settings page. It can show a notification, and keeps small values of its own. | `a_plugin_runs_only_once_turned_on_and_its_calls_reach_the_app` | |
+| It processes the sound, or takes the stream | Not in the app: the mixer and Go Live offer no plugin, as Settings > Plugins says. | `the_audio_effect_example_halves_the_level`, `the_destination_example_receives_the_stream_it_is_handed` (the host alone) | |
+| It is slow | Its sound has holes and its picture stays behind; nothing else waits. Without an answer for 2 seconds it is stopped. | `a_plugin_that_is_a_little_too_slow_is_heard_with_holes`, `a_plugin_as_fast_as_its_sound_gets_over_a_hiccup`, `a_plugin_that_answers_heartbeats_but_never_draws_is_unresponsive`, `code_that_never_returns_is_stopped_over_its_call_budget` | |
+| It uses too much memory | Stopped at the limit of its manifest. | `a_running_plugin_over_its_memory_limit_is_stopped_as_a_crash_with_that_reason`, `a_component_past_its_memory_limit_is_stopped` | On Linux and macOS a program has no such limit |
+| It floods Open Record | Stopped past 200 messages in a second; notifications past 10 in a minute are refused. | `a_plugin_flooding_the_host_goes_beyond_its_message_rate`, `a_flood_of_notifications_is_refused_beyond_the_minutes_quota` | |
+| It crashes at its start | Turned off when it cannot start at launch, and the user is told why. | `a_plugin_that_cannot_start_at_launch_is_turned_off_and_told`, `a_plugin_turned_on_before_is_started_at_launch_and_a_failure_is_told` | |
+| It crashes later | Its source goes empty, its input silent, and the window says so. It starts again after 1, 5 and 30 seconds; the fourth fault within 10 minutes turns it off. | `faults_restart_after_1_5_and_30_seconds_then_disable`, `a_plugin_that_keeps_stopping_is_turned_off_and_stays_off`, `a_plugin_that_stops_is_a_device_that_went`, `each_event_names_the_plugin_in_each_language` | A crash in the middle of a recording, in one test with the recorder: the scene and the mix that a recording takes are tested, not the file |
+
+### Turning off, updating, removing, other computers
+
+| Step | What the app does | Test | Not verified |
+| --- | --- | --- | --- |
+| Turn it off | Without a question. It is asked to stop, then killed after half a second. | `a_running_plugin_is_turned_off_without_a_prompt` | |
+| Update to a version that asks for more | The new permissions are marked and asked again. | `a_running_plugin_is_updated_from_its_row_with_its_new_permissions_marked`, `an_update_that_adds_a_capability_needs_consent_for_it` | |
+| Updates and withdrawals | Told from the last list read, when the user reads it. A withdrawn version that is on is turned off. | `the_interface_is_told_of_an_update_and_a_withdrawal_by_the_last_list_read`, `a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused` | |
+| Go back | Asks first. The plugin stays off when the older version needs permissions that were not given. | `going_back_asks_first_and_says_when_the_plugin_stays_off`, `a_rollback_to_a_version_the_grants_do_not_cover_disables_the_plugin` | |
+| Remove it | Asks first, stops it if it runs, and keeps the data it saved unless told. | `uninstalling_asks_first_and_keeps_the_data_unless_told`, `a_running_plugin_is_stopped_first_and_the_version_in_its_place_runs` | |
+| A scene that uses one that was removed | The source and its place are kept. Its menu says that the chosen plugin is not installed. | `the_menu_marks_the_plugin_shown_and_says_what_is_missing`, `plugin_sources_round_trip_and_are_spelled_as_documented` | |
+| A sound that uses one that was removed | The input is kept, silent, and its row says that no installed plugin provides it. | `an_input_says_where_its_plugin_stands_in_both_languages` | |
+| Safe mode | Starts no plugin; those turned on start again at the next normal launch. | `safe_mode_starts_no_plugin_and_keeps_them_turned_on`, `a_safe_run_starts_no_plugin_and_a_normal_one_does` | |
+| No settings folder, or a damaged list of plugins | The page says that plugins cannot be used. The damaged list is left as it is. | `without_a_config_directory_there_is_no_plugin_catalog`, `a_damaged_plugin_list_is_left_as_it_is_and_opens_no_catalog`, `a_plugins_folder_that_did_not_open_is_not_said_to_hold_no_plugin` | |
+
+### Writing one
+
+| Step | What happens | Test | Not verified |
+| --- | --- | --- | --- |
+| Start from a template, a program | Each template is packaged with the tool, signed, installed and run. | `the_source_example_draws_the_picture_of_the_time_asked_for`, `the_widget_example_shows_its_count_of_heartbeats`, `the_packaging_tool_makes_a_key_and_a_package_the_host_accepts` | A template copied out of the repository, which fetches the SDK from the Internet |
+| Write a component | The published interface and the app agree on the examples. | `the_example_component_runs_and_remembers_across_launches`, `a_component_the_app_accepts_runs_in_a_host_made_from_the_published_interface` | A component made by a compiler: the examples are written by hand |
+| Keep the key safe | Each template ignores the seed file in Git, and the tool never writes over one. | `every_template_keeps_the_signing_key_out_of_git` | |
+| A mistake in the manifest | Refused by the tool before it writes anything, with the place of the field, never its content. | `every_field_has_its_type`, `every_required_field_is_required`, `fields_are_named_by_their_place`, `what_open_record_would_refuse_is_not_packaged` | |
+| A component that is not one, or asks for too much | Refused by the tool. | `a_component_outside_its_permissions_or_the_world_is_refused`, `a_component_is_packaged_once_for_every_system` | |
+| See what the plugin logs | Not in the app: there is no developer mode, and log lines are dropped. | | |
