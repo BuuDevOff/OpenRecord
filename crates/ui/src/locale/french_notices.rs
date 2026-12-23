@@ -83,6 +83,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRecordingPipelineBody,
         "La capture ou l’encodeur s’est arrêté. Ce qui était enregistré est gardé. Relancez-le.",
     ),
+    (Key::SystemNoticeSettingsAside, "Impossible de lire vos paramètres"),
+    (
+        Key::SystemNoticeSettingsAsideBody,
+        "Ceux par défaut s’appliquent. Rechoisissez le dossier des enregistrements. L’ancien fichier est gardé.",
+    ),
+    (Key::SystemNoticeChannelsAside, "Impossible de lire vos chaînes"),
+    (
+        Key::SystemNoticeChannelsAsideBody,
+        "La liste est vide. Ajoutez-les dans Paramètres, Destinations. L’ancien fichier est gardé.",
+    ),
+    (Key::SystemNoticeAudioAside, "Impossible de lire vos réglages audio"),
+    (
+        Key::SystemNoticeAudioAsideBody,
+        "Ceux par défaut s’appliquent. Refaites-les dans Paramètres, Audio. L’ancien fichier est gardé.",
+    ),
     (
         Key::HotkeyOpensNotifications,
         "{keys} ouvre et ferme les notifications. Choisissez d’autres touches.",

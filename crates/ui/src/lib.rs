@@ -37,7 +37,8 @@ pub use app::run;
 pub use locale::service_sentence;
 pub use media::MediaServices;
 pub use native::{
-    BackgroundEvent, Notification, NotificationInbox, NotificationTone, TitleNotSet, TitleProblem,
+    BackgroundEvent, Notification, NotificationInbox, NotificationTone, SavedFile, TitleNotSet,
+    TitleProblem,
 };
 pub use preview_quality::PreviewQuality;
 pub use services::{

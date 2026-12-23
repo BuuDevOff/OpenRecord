@@ -48,6 +48,20 @@ pub enum BackgroundEvent {
     DelayClipSaved,
     /// It could not be saved.
     DelayClipFailed,
+    /// A file of the settings could not be read as Open Record started: it
+    /// was moved aside, and what it held starts again.
+    SetAside(SavedFile),
+}
+
+/// A file Open Record keeps, whose loss the user would notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SavedFile {
+    /// The settings: the defaults apply, the recordings folder too.
+    Settings,
+    /// The channels: the list is empty.
+    Channels,
+    /// The audio routing: the default one applies.
+    Audio,
 }
 
 /// Why a title was not set, as far as the user can act on it (ADR-0341).
@@ -66,7 +80,7 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
@@ -81,6 +95,9 @@ impl BackgroundEvent {
         Self::RecordingEnded(RecordingEnd::Pipeline),
         Self::DelayClipSaved,
         Self::DelayClipFailed,
+        Self::SetAside(SavedFile::Settings),
+        Self::SetAside(SavedFile::Channels),
+        Self::SetAside(SavedFile::Audio),
     ];
 
     /// The topic its notice replaces on.
@@ -91,7 +108,7 @@ impl BackgroundEvent {
                 NoticeTopic::Recording
             }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
-            Self::LowSpaceStop => NoticeTopic::Storage,
+            Self::LowSpaceStop | Self::SetAside(_) => NoticeTopic::Storage,
         }
     }
 
@@ -134,6 +151,17 @@ impl BackgroundEvent {
                 Key::SystemNoticeDelayClipFailed,
                 Key::SystemNoticeDelayClipFailedBody,
             ),
+            Self::SetAside(SavedFile::Settings) => (
+                Key::SystemNoticeSettingsAside,
+                Key::SystemNoticeSettingsAsideBody,
+            ),
+            Self::SetAside(SavedFile::Channels) => (
+                Key::SystemNoticeChannelsAside,
+                Key::SystemNoticeChannelsAsideBody,
+            ),
+            Self::SetAside(SavedFile::Audio) => {
+                (Key::SystemNoticeAudioAside, Key::SystemNoticeAudioAsideBody)
+            }
         }
     }
 
@@ -161,9 +189,10 @@ impl BackgroundEvent {
             Self::RemuxFailed | Self::DelayClipFailed | Self::RecordingEnded(_) => {
                 NotificationTone::Failure
             }
-            Self::TitleNotSet(_) | Self::ChannelDropped | Self::LowSpaceStop => {
-                NotificationTone::Warning
-            }
+            Self::TitleNotSet(_)
+            | Self::ChannelDropped
+            | Self::LowSpaceStop
+            | Self::SetAside(_) => NotificationTone::Warning,
         };
         Notification::new(tone, text(title, language))
             .with_body(text(body, language))

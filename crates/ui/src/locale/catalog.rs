@@ -2468,6 +2468,15 @@ keys! {
     SystemNoticeRecordingStalledBody = "notifications.system.recording_stalled_body",
     /// Why: the capture or the encoder failed.
     SystemNoticeRecordingPipelineBody = "notifications.system.recording_pipeline_body",
+    /// What is shown when the settings could not be read at startup.
+    SystemNoticeSettingsAside = "notifications.system.settings_aside",
+    SystemNoticeSettingsAsideBody = "notifications.system.settings_aside_body",
+    /// The same of the channels.
+    SystemNoticeChannelsAside = "notifications.system.channels_aside",
+    SystemNoticeChannelsAsideBody = "notifications.system.channels_aside_body",
+    /// The same of the audio routing.
+    SystemNoticeAudioAside = "notifications.system.audio_aside",
+    SystemNoticeAudioAsideBody = "notifications.system.audio_aside_body",
     /// What the system shows once the content the viewers of a delayed
     /// stream did not see was saved.
     SystemNoticeDelayClip = "notifications.system.delay_clip",

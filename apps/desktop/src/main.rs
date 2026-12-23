@@ -202,7 +202,8 @@ use openrecord_storage::{
 };
 use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
-    AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
+    AudioServices, Persistence, SavedFile, ScenePersistence, SceneServices, UiServices,
+    UpdateServices,
 };
 use openrecord_updates::{installed_by_setup, DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
@@ -646,10 +647,11 @@ fn upload_settings(dir: Option<&Path>) -> Arc<dyn UploadSettingsStore> {
 }
 
 /// The audio routing kept in `path` (`audio-routing.json`, ADR-0021). An
-/// unreadable file is moved aside and the default routing used; a file
+/// unreadable file is moved aside, which `services` tell the user, and the
+/// default routing used; a file
 /// this build cannot use (a newer version, a claim on it) leaves the
 /// routing unloaded, with a warning, and `None` is returned.
-fn open_audio_routing(path: &Path) -> Option<Arc<AudioRoutingService>> {
+fn open_audio_routing(path: &Path, services: &mut UiServices) -> Option<Arc<AudioRoutingService>> {
     let opened = match JsonAudioRoutingRepository::open(path) {
         Ok(opened) => opened,
         Err(error) => {
@@ -662,6 +664,7 @@ fn open_audio_routing(path: &Path) -> Option<Arc<AudioRoutingService>> {
             moved_to = %file_name(aside),
             "the audio routing was unreadable and was moved aside; starting with the default routing"
         );
+        notices::tell_set_aside(services, SavedFile::Audio);
     }
     info!("audio routing opened");
     match AudioRoutingService::open(Arc::new(opened.repository), Arc::new(JsonAudioPresetCodec)) {
@@ -957,7 +960,7 @@ fn without_stream_secrets(filter: EnvFilter) -> EnvFilter {
 /// reset scheduled in Settings > Advanced is applied to the directory,
 /// and the Settings backup section is handed its archive (ADR-0159).
 fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
-    let services = settings_backup::applied(services);
+    let mut services = settings_backup::applied(services);
     // The debug-only Production demo switch seeds sample channels through
     // the wired repository; it must never write into the user's list.
     if cfg!(debug_assertions) && debug_variable_set("OPENRECORD_UI_DEMO") {
@@ -968,16 +971,8 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
         warn!("no per-user config directory: destinations and stream keys are kept in memory for this session");
         return (services, false);
     };
-    match JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)) {
-        Ok(opened) => {
-            if let Some(aside) = &opened.set_aside {
-                warn!(
-                    moved_to = %file_name(aside),
-                    "the destination list was unreadable and was moved aside; starting with an empty list"
-                );
-            }
-            let repository = opened.repository;
-            info!("destination list opened");
+    match destinations_in(&mut services, &dir) {
+        Ok(repository) => {
             let credentials = OsCredentialStore::new(repository.profile_id());
             let services = UiServices {
                 destinations: Arc::new(repository),
@@ -993,6 +988,25 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
             (services, false)
         }
     }
+}
+
+/// The destination list kept in `dir`. One that cannot be read is moved
+/// aside, which `services` tell the user, and the list starts empty.
+fn destinations_in(
+    services: &mut UiServices,
+    dir: &Path,
+) -> Result<JsonDestinationRepository, impl std::fmt::Display> {
+    JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)).map(|opened| {
+        if let Some(aside) = &opened.set_aside {
+            warn!(
+                moved_to = %file_name(aside),
+                "the destination list was unreadable and was moved aside; starting with an empty list"
+            );
+            notices::tell_set_aside(services, SavedFile::Channels);
+        }
+        info!("destination list opened");
+        opened.repository
+    })
 }
 
 /// Whether the environment variable `name` is set to a non-empty value. An
@@ -1038,6 +1052,12 @@ fn with_persistent_preferences(services: UiServices) -> UiServices {
         warn!("no per-user config directory: preferences are kept in memory for this session");
         return services;
     };
+    with_preferences_in(services, &dir)
+}
+
+/// [`with_persistent_preferences`] with the `preferences.json` of `dir`.
+/// An unreadable one is moved aside, which the user is told.
+fn with_preferences_in(mut services: UiServices, dir: &Path) -> UiServices {
     match JsonPreferencesStore::open(dir.join(PREFERENCES_FILE)) {
         Ok(opened) => {
             if let Some(aside) = &opened.set_aside {
@@ -1045,6 +1065,7 @@ fn with_persistent_preferences(services: UiServices) -> UiServices {
                     moved_to = %file_name(aside),
                     "the preferences file was unreadable and was moved aside; using the defaults"
                 );
+                notices::tell_set_aside(&mut services, SavedFile::Settings);
             }
             info!("preferences opened");
             UiServices {
@@ -1472,11 +1493,11 @@ fn with_saved_routing(
 /// Returns the routing too, which [`start_audio`] gives the engine. When
 /// the file cannot be used, a warning is logged, the destination port is
 /// left as it was and no routing is returned.
-fn with_audio_routing(services: UiServices) -> (UiServices, Option<Arc<AudioRoutingService>>) {
+fn with_audio_routing(mut services: UiServices) -> (UiServices, Option<Arc<AudioRoutingService>>) {
     let Some(dir) = openrecord_storage::config_dir() else {
         return (services, None);
     };
-    let Some(routing) = open_audio_routing(&dir.join(AUDIO_ROUTING_FILE)) else {
+    let Some(routing) = open_audio_routing(&dir.join(AUDIO_ROUTING_FILE), &mut services) else {
         return (services, None);
     };
     let destinations =

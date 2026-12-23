@@ -30,7 +30,9 @@ use openrecord_application::services::destinations::TitleFailedHook;
 use openrecord_application::services::program_output::RecordingEnd;
 use openrecord_application::services::recorder::EndedHook;
 use openrecord_application::services::recorder_space::SpaceStopHook;
-use openrecord_ui::{BackgroundEvent, NotificationInbox, TitleNotSet, TitleProblem, UiServices};
+use openrecord_ui::{
+    BackgroundEvent, NotificationInbox, SavedFile, TitleNotSet, TitleProblem, UiServices,
+};
 use tracing::{info, warn};
 
 /// Take Open Record's app user model id, the one the installer's
@@ -56,12 +58,16 @@ const WAITING: usize = 16;
 /// thread of its own.
 pub type OpenNotifier = Box<dyn FnOnce() -> Result<Arc<dyn SystemNotifier>, String> + Send>;
 
-/// A new inbox for what happens away from the window, which the
-/// window's notifications of `services` take from now on.
+/// The inbox for what happens away from the window, which the window's
+/// notifications of `services` take from now on: made by the first call.
 pub fn hand_inbox(services: &mut UiServices) -> Arc<NotificationInbox> {
-    let inbox = Arc::new(NotificationInbox::default());
-    services.notifications = Some(Arc::clone(&inbox));
-    inbox
+    Arc::clone(services.notifications.get_or_insert_with(Arc::default))
+}
+
+/// Say once the window opens that `file` could not be read and was moved
+/// aside: until the user sets again what it held, the defaults apply.
+pub fn tell_set_aside(services: &mut UiServices, file: SavedFile) {
+    hand_inbox(services).post_event(BackgroundEvent::SetAside(file));
 }
 
 /// Post the end of an automatic remux that wrote its copy to `inbox`

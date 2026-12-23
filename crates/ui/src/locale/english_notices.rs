@@ -91,6 +91,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRecordingPipelineBody,
         "The capture or the encoder stopped. What was recorded is kept. Press Record to go on.",
     ),
+    (Key::SystemNoticeSettingsAside, "Your settings could not be read"),
+    (
+        Key::SystemNoticeSettingsAsideBody,
+        "The defaults apply. Choose your recordings folder again in Settings. The old file is kept aside.",
+    ),
+    (Key::SystemNoticeChannelsAside, "Your channels could not be read"),
+    (
+        Key::SystemNoticeChannelsAsideBody,
+        "The list is empty. Add your channels again in Settings, Destinations. The old file is kept aside.",
+    ),
+    (Key::SystemNoticeAudioAside, "Your audio settings could not be read"),
+    (
+        Key::SystemNoticeAudioAsideBody,
+        "The default tracks and inputs apply. Set yours again in Settings, Audio. The old file is kept aside.",
+    ),
     // The Hotkeys page, for the keys of the notifications (ADR-0314).
     (
         Key::HotkeyOpensNotifications,

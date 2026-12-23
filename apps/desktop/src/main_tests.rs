@@ -771,3 +771,6 @@ mod recording_end;
 
 #[path = "scene_later_tests.rs"]
 mod scene_later;
+
+#[path = "set_aside_tests.rs"]
+mod set_aside;

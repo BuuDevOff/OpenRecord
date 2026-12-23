@@ -484,7 +484,8 @@ fn saved_routing(
             })
             .unwrap();
     }
-    crate::open_audio_routing(&path).expect("the saved routing opens")
+    crate::open_audio_routing(&path, &mut openrecord_ui::UiServices::in_memory())
+        .expect("the saved routing opens")
 }
 
 /// The engine the app starts, on the fake devices. 100 ms between
