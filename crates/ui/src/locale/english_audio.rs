@@ -191,6 +191,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanLeft, "{at}% left"),
     (Key::PanRight, "{at}% right"),
     (
+        Key::MonitorRecorded,
+        "{input} records what you monitor a second time. Choose another monitoring device in \
+         Settings > Audio.",
+    ),
+    (
         Key::MonitorFeedback,
         "It records the device the monitor plays on: it would feed back",
     ),

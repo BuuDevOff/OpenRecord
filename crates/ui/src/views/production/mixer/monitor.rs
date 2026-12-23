@@ -19,7 +19,9 @@ use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, Anchor, ClickEvent, Context, Div,
     KeyDownEvent, MouseDownEvent, Role, SharedString, Stateful, Toggled, Window,
 };
-use openrecord_domain::audio_routing::{monitor_feedback, MonitorMode, NodeRef};
+use openrecord_domain::audio_routing::{
+    monitor_feedback, monitor_recorded_by, MonitorMode, NodeRef, RoutingDocument,
+};
 
 use super::draw::{keep_focus, reachable};
 use super::panel::MixerPanel;
@@ -288,6 +290,14 @@ impl MixerPanel {
         // A first monitored input may have brought the monitoring bus.
         self.reload(cx);
     }
+}
+
+/// That an input of `document` records what the monitor plays, in
+/// `language`: with the default monitoring device, Desktop Audio does.
+pub(super) fn recorded(document: &RoutingDocument, language: Language) -> Option<String> {
+    let input = monitor_recorded_by(document)?;
+    let slots = [("input", input.name.as_str())];
+    Some(fill(Key::MonitorRecorded, language, &slots))
 }
 
 /// The monitoring button of strip `index`, beside its name like the

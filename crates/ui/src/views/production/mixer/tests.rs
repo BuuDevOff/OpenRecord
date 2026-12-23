@@ -22,9 +22,9 @@ use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::ApplicationError;
 use openrecord_domain::audio_routing::{
-    default_document, AudioRoutingState, BusKind, ChannelLayout, Effect, EffectChain, EffectKind,
-    EffectPreset, InputKind, MonitorMode, NodeRef, RoutingCommand, RoutingDocument, Strip,
-    TapPoint,
+    default_document, AudioRoutingState, BusKind, ChannelLayout, DeviceRef, Effect, EffectChain,
+    EffectKind, EffectPreset, InputKind, MonitorMode, NodeRef, RoutingCommand, RoutingDocument,
+    Strip, TapPoint,
 };
 use openrecord_domain::plugin::PluginId;
 
@@ -1960,6 +1960,29 @@ fn a_change_the_routing_keeps_pending_is_never_shown_as_done() {
         .update(&mut rig.cx, |panel, cx| panel.history(false, cx));
     frames(&mut rig.cx, 3);
     assert_eq!(rig.routing.issues(), []);
+    assert_eq!(said(&rig), None);
+}
+
+#[test]
+fn monitoring_on_the_device_desktop_audio_records_is_said() {
+    let mut rig = open(with_microphone());
+    let mic = rig.routing.document().inputs[1].id;
+    assert_eq!(said(&rig), None);
+    rig.routing
+        .set_input_monitoring(mic, MonitorMode::MonitorOnly)
+        .expect("a monitored microphone");
+    frames(&mut rig.cx, 3);
+    let recorded = "Desktop Audio records what you monitor a second time. Choose another \
+                    monitoring device in Settings > Audio.";
+    assert_eq!(said(&rig).as_deref(), Some(recorded));
+    let headset = DeviceRef {
+        endpoint_id: "headset".into(),
+        name_hint: None,
+        stable_id: None,
+    };
+    let chosen = rig.routing.set_monitoring_device(Some(&headset));
+    chosen.expect("another device");
+    frames(&mut rig.cx, 3);
     assert_eq!(said(&rig), None);
 }
 

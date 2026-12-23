@@ -140,6 +140,24 @@ pub fn monitor_feedback(document: &RoutingDocument, input: &Input) -> Option<Mon
     loops.then_some(MonitorFeedback::LoopbackOfMonitorDevice)
 }
 
+/// The input that records what the monitor plays, as far as `document`
+/// tells ([`monitor_feedback`]): while another input is monitored, it is
+/// heard a second time through this one in every recording and stream,
+/// even [`MonitorMode::MonitorOnly`]. `None` when nothing is monitored, or
+/// when the input that would record it is muted or kept from the outputs.
+#[must_use]
+pub fn monitor_recorded_by(document: &RoutingDocument) -> Option<&Input> {
+    let plays = |input: &Input| input.monitor.is_monitored() && !input.strip.muted;
+    if !document.inputs.iter().any(plays) {
+        return None;
+    }
+    document.inputs.iter().find(|input| {
+        monitor_feedback(document, input).is_some()
+            && !input.strip.muted
+            && input.monitor.reaches_outputs()
+    })
+}
+
 impl RoutingDocument {
     /// The monitoring bus of the routes, if it names one that exists and
     /// is a monitoring bus.
@@ -283,6 +301,27 @@ mod tests {
         let add = document.add_input_command("Source", kind);
         add.apply(document).unwrap();
         document.inputs.last().unwrap().id
+    }
+
+    #[test]
+    fn a_loopback_of_the_monitoring_device_records_what_is_monitored() {
+        let mut document = default_document();
+        add_input(&mut document, InputKind::DefaultCapture);
+        assert_eq!(monitor_recorded_by(&document), None, "nothing monitored");
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        let desktop = document.inputs[0].id;
+        let recorded = |document: &RoutingDocument| monitor_recorded_by(document).map(|i| i.id);
+        assert_eq!(recorded(&document), Some(desktop));
+        // A headset of its own for the monitor.
+        document.routes.monitoring.device = Some(device("headset"));
+        assert_eq!(recorded(&document), None);
+        document.routes.monitoring.device = None;
+        // Either of the two muted.
+        document.inputs[1].strip.muted = true;
+        assert_eq!(recorded(&document), None);
+        document.inputs[1].strip.muted = false;
+        document.inputs[0].strip.muted = true;
+        assert_eq!(recorded(&document), None);
     }
 
     #[test]

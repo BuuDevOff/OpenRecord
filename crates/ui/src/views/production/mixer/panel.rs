@@ -41,7 +41,7 @@ use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
 use super::label::LabelState;
-use super::monitor::MonitorMenu;
+use super::monitor::{self, MonitorMenu};
 use super::pan;
 use super::routes;
 use super::rows::{self, StripRow};
@@ -181,7 +181,8 @@ impl MixerPanel {
 
     /// What the line above the strips says: the last edit that failed, or
     /// that the routing has problems, so that the engine runs an older one
-    /// than the strips show, or that it was not saved.
+    /// than the strips show, that it was not saved, or that an input
+    /// records what the monitor plays.
     pub(super) fn message(&self) -> Option<SharedString> {
         self.error.clone().or_else(|| self.pending.clone())
     }
@@ -214,7 +215,8 @@ impl MixerPanel {
                 .spawn(async move {
                     // Problems first: the engine does not run the change.
                     let held = match routing.issues().len() {
-                        0 => unsaved_sentence(&routing, language),
+                        0 => unsaved_sentence(&routing, language)
+                            .or_else(|| monitor::recorded(&routing.document(), language)),
                         problems => Some(pending_sentence(problems, language)),
                     };
                     (routing.draft(), routing.heard_on_monitor(), held)

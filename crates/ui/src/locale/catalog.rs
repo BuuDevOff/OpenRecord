@@ -2647,6 +2647,8 @@ keys! {
     PanCentre = "audio.pan.centre",
     PanLeft = "audio.pan.left",
     PanRight = "audio.pan.right",
+    /// `{input}` records what the monitor plays.
+    MonitorRecorded = "audio.monitor.recorded",
     MonitorFeedback = "audio.monitor.feedback",
     MonitorOff = "audio.monitor.off",
     MonitorOnly = "audio.monitor.only",

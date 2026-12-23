@@ -87,7 +87,9 @@ pub use model::{
     Language, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingCondition,
     RoutingDocument, Strip, TapPoint, Track, Viewport,
 };
-pub use monitoring::{monitor_feedback, MonitorError, MonitorFeedback, MonitorMode};
+pub use monitoring::{
+    monitor_feedback, monitor_recorded_by, MonitorError, MonitorFeedback, MonitorMode,
+};
 pub use network::{NetworkSource, NetworkSourceError};
 pub use openrecord_media_core::ChannelLayout;
 pub use outputs::{separation_issues, Output, OutputMix};

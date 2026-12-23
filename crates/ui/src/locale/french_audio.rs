@@ -220,6 +220,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanLeft, "{at}\u{a0}% à gauche"),
     (Key::PanRight, "{at}\u{a0}% à droite"),
     (
+        Key::MonitorRecorded,
+        "{input} enregistre votre retour une seconde fois. Choisissez un autre périphérique de \
+         retour dans Paramètres > Audio.",
+    ),
+    (
         Key::MonitorFeedback,
         "Cette entrée enregistre le périphérique où joue le retour\u{a0}: il y aurait un larsen",
     ),
