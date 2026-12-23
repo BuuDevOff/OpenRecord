@@ -158,6 +158,24 @@ fn read_tracks(source: &Path) -> Result<(u64, Vec<AudioTrack>), StemError> {
     Ok((len, tracks))
 }
 
+/// Whether Windows keeps `base` for a device: `CON`, `com1`, `LPT²`…
+fn is_reserved(base: &str) -> bool {
+    let upper = base.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let port = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"));
+    port.is_some_and(|number| {
+        let mut chars = number.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some('0'..='9' | '\u{B9}' | '\u{B2}' | '\u{B3}'), None)
+        )
+    })
+}
+
 /// The label made safe for a file name, or `None` when nothing is left:
 /// characters no file system takes become `_`, the ends lose spaces and
 /// dots, the length is capped, and a device name of Windows gets a `_`
@@ -179,13 +197,7 @@ fn safe_name(label: &str) -> Option<String> {
         return None;
     }
     let base = trimmed.split('.').next().unwrap_or_default().trim_end();
-    let reserved = matches!(
-        base.to_ascii_uppercase().as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-    ) || (base.len() == 4
-        && matches!(&base.to_ascii_uppercase()[..3], "COM" | "LPT")
-        && base.as_bytes()[3].is_ascii_digit());
-    Some(if reserved {
+    Some(if is_reserved(base) {
         format!("_{trimmed}")
     } else {
         trimmed.to_owned()

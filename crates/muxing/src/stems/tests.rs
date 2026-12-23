@@ -40,6 +40,32 @@ fn labels_become_safe_unique_file_names() {
     assert_eq!(name.chars().count(), MAX_NAME + 4);
 }
 
+/// The names Windows keeps for its ports are told by characters: a label
+/// of four bytes whose third byte is inside one is a name like another.
+#[test]
+fn a_short_label_with_an_accent_or_an_emoji_names_its_file() {
+    assert_eq!(
+        file_names(&[
+            "Clé",
+            "Thé",
+            "\u{1F3A4}",
+            "COM1",
+            "lpt9",
+            "COM\u{B9}",
+            "COM12"
+        ]),
+        [
+            "Clé.wav",
+            "Thé.wav",
+            "\u{1F3A4}.wav",
+            "_COM1.wav",
+            "_lpt9.wav",
+            "_COM\u{B9}.wav",
+            "COM12.wav",
+        ]
+    );
+}
+
 #[test]
 fn a_label_that_names_another_track_number_is_still_unique() {
     assert_eq!(
