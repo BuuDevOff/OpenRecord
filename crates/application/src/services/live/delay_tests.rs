@@ -23,7 +23,7 @@ use crate::ports::audio_engine::TapId;
 use crate::ports::destinations::Secret;
 use crate::ports::encoding::{AudioCodec, AudioEncoderConfig};
 use crate::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl,
+    DelayCommand, DelayCommandError, DelayReadout, DelayedStop, InstantDelayControl,
 };
 use crate::ports::live::GoLive;
 use crate::ports::muxing::MuxingPort;
@@ -210,19 +210,49 @@ impl Rig {
     /// lane starved of CPU by a loaded machine would be congested and drop
     /// frames, as it should.
     fn feed_behind(&self, count: i64, end: i64) {
+        for _ in 0..count / 3 {
+            let last = self.feed_stored();
+            // The newest due is the last of a step stamped a second ago.
+            let due = usize::try_from((last - 31).min(end)).unwrap_or(0);
+            wait_until("the frames a second old", || self.received() >= due);
+        }
+    }
+
+    /// Feed a tenth of a second and move the media clock to its last
+    /// frame, which is returned, once the store has the frames.
+    fn feed_stored(&self) -> i64 {
         let stored = || {
             let store = self.delay.hook().status().store;
             store.expect("the store is awake").packets
         };
-        for _ in 0..count / 3 {
-            let before = stored();
-            assert_eq!(self.launcher.capture.feed(3), 3);
-            wait_until("the frames in the store", || stored() >= before + 3);
-            let last = self.launcher.capture.next_index() - 1;
-            self.clock.set(FrameRate::FPS_30.pts(last)).unwrap();
-            // The newest due is the last of a step stamped a second ago.
-            let due = usize::try_from((last - 31).min(end)).unwrap_or(0);
-            wait_until("the frames a second old", || self.received() >= due);
+        let before = stored();
+        assert_eq!(self.launcher.capture.feed(3), 3);
+        wait_until("the frames in the store", || stored() >= before + 3);
+        let last = self.launcher.capture.next_index() - 1;
+        self.clock.set(FrameRate::FPS_30.pts(last)).unwrap();
+        last
+    }
+
+    /// Feed frames until `seconds` of delay are built and play, each tenth
+    /// of a second once the channel has seen the one before. On a loaded
+    /// machine the clock would else run seconds ahead: the delay would be
+    /// built that much too long, or the store count as stalled, as it
+    /// should.
+    fn build(&self, seconds: u64) {
+        let built = |readout: DelayReadout| {
+            readout.state.output == OutputState::Delayed
+                && readout.current >= Duration::from_secs(seconds)
+        };
+        loop {
+            let before = self.delay.readout();
+            if built(before) {
+                return;
+            }
+            self.feed_stored();
+            wait_until("the channel to see the time", || {
+                let now = self.delay.readout();
+                built(now) || now.current > before.current
+            });
         }
     }
 
@@ -455,12 +485,7 @@ fn the_delay_is_raised_lowered_and_taken_off_on_the_same_connection() {
     rig.set_delay(1);
     assert_eq!(rig.live.start(), Ok(1));
     rig.wait_live();
-    for _ in 0..5 {
-        rig.feed(15);
-    }
-    rig.feed_until("a second of delay", || {
-        rig.delay.readout().state.output == OutputState::Delayed
-    });
+    rig.build(1);
 
     // Raised: what plays is held, and what was seen plays meanwhile.
     rig.command(3).expect("raised");
@@ -471,20 +496,14 @@ fn the_delay_is_raised_lowered_and_taken_off_on_the_same_connection() {
         rig.delay.readout().target,
         StreamDelay::from_seconds(3).unwrap()
     );
-    for _ in 0..8 {
-        rig.feed(15);
-    }
-    rig.feed_until("three seconds of delay", || {
-        let readout = rig.delay.readout();
-        readout.state.output == OutputState::Delayed && readout.current >= Duration::from_secs(3)
-    });
+    rig.build(3);
 
     // Lowered to one second: the confirmation is off for two seconds less,
     // and one skip gets there.
     rig.command(1).expect("lowered");
-    rig.feed_until("one second of delay", || {
+    wait_until("one second of delay", || {
         let readout = rig.delay.readout();
-        readout.state.output == OutputState::Delayed && readout.current < Duration::from_secs(3)
+        readout.state.output == OutputState::Delayed && readout.current < Duration::from_secs(2)
     });
     rig.feed(15);
 
