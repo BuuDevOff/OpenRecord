@@ -283,9 +283,9 @@ fn accept(offer: &str, audio_only: bool) -> (Rtc, UdpSocket, String) {
         .enable_h264(!audio_only)
         .build(Instant::now());
     let socket = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
-    socket
-        .set_read_timeout(Some(Duration::from_millis(1)))
-        .unwrap();
+    // Never a read with a time limit: Windows loses the datagram that comes
+    // as the limit runs out.
+    socket.set_nonblocking(true).unwrap();
     rtc.add_local_candidate(Candidate::host(socket.local_addr().unwrap(), "udp").unwrap());
     let offer = SdpOffer::from_sdp_string(offer).expect("a readable offer");
     let answer = rtc.sdp_api().accept_offer(offer).expect("an answer");
@@ -340,6 +340,8 @@ fn receive(mut rtc: Rtc, socket: &UdpSocket, behavior: &Behavior, index: usize, 
                     .unwrap();
                 continue;
             }
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
         }
         rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }

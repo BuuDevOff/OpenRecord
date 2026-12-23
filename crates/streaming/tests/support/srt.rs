@@ -69,9 +69,9 @@ impl SrtServer {
     pub fn start(behaviors: Vec<Behavior>) -> Self {
         let socket = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
         let port = socket.local_addr().unwrap().port();
-        socket
-            .set_read_timeout(Some(Duration::from_millis(1)))
-            .unwrap();
+        // Never a read with a time limit: Windows loses the datagram that
+        // comes as the limit runs out.
+        socket.set_nonblocking(true).unwrap();
         let sessions = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::spawn({
@@ -132,10 +132,14 @@ fn send(socket: &UdpSocket, packet: &Packet, to: SocketAddr) {
     let _ = socket.send_to(&out, to);
 }
 
-/// What arrives within a millisecond or so, if it is SRT.
+/// What has arrived, if it is SRT; `None` after a millisecond or so when
+/// nothing has.
 fn receive(socket: &UdpSocket) -> Option<(Packet, SocketAddr)> {
     let mut buffer = [0; 2048];
-    let (len, from) = socket.recv_from(&mut buffer).ok()?;
+    let Ok((len, from)) = socket.recv_from(&mut buffer) else {
+        std::thread::sleep(Duration::from_millis(1));
+        return None;
+    };
     Some((Packet::parse(&mut &buffer[..len], false).ok()?, from))
 }
 
