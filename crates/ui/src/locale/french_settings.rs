@@ -147,7 +147,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacySignIn,
         "Connecter, sur la page Comptes, ouvre la page de connexion de la plateforme \
          dans votre navigateur\u{a0}; Open Record demande ensuite son accès à cette \
-         plateforme.",
+         plateforme, et le renouvelle quand le chat ou un titre envoyé au lancement du \
+         direct en a besoin.",
     ),
     (
         Key::PrivacyPlugins,

@@ -293,6 +293,7 @@ fn the_privacy_page_says_what_is_sent_with_a_connected_account() {
     assert!(!english.contains("without your account"), "{english}");
     assert!(english.contains("signed in with the account"), "{english}");
     assert!(english.contains("title and category"), "{english}");
+    assert!(english.contains("renews it when the chat"), "{english}");
     let french = said_with(true, Language::French);
     assert!(!french.contains("sans votre compte"), "{french}");
     assert!(french.contains("le titre et la catégorie"), "{french}");

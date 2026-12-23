@@ -134,7 +134,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PrivacySignIn,
         "Connect on the Accounts page opens the platform's sign-in in your browser; \
-         Open Record then asks that platform for its access.",
+         Open Record then asks that platform for its access, and renews it when the chat \
+         or a title sent at Go Live needs it.",
     ),
     (
         Key::PrivacyPlugins,
