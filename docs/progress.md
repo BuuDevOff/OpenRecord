@@ -200,8 +200,11 @@ was not recorded, and no application has shown the camera.
   system (`57636f0c`, `101ed049`; ADR-0347, proposed).
 - **Most commits have no result.** A push replaces the run that waits, so
   the great majority of the runs on `main` were cancelled. Of those that
-  ran to the end after the green one on `d7bbd08a`, none is green: five
-  failed and were followed by repairs, then the one on `4bb1cb5e` failed.
+  ran to the end after the green one on `d7bbd08a`, none is green. Five
+  failed and were followed by repairs: 51244189286 (`0d4afb43`),
+  51245861394 (`eaa99544`), 51247905860 (`94e94e74`), 51249935134
+  (`bb60b159`) and 51251503058 (`2544b1ec`). The two after them failed
+  too, on `4bb1cb5e` and `deaa5646`.
 - **All tests passed once more** on the three systems on `2544b1ec`: 8358
   on Windows, 7738 on Linux, 7705 on macOS; only the lints failed there.
 - **On `4bb1cb5e`** (run 51253787477) the lints pass everywhere and five
@@ -210,8 +213,13 @@ was not recorded, and no application has shown the camera.
   `record_and_go_live_go_on_when_the_cards_encoder_does_not_open`,
   `record_and_go_live_share_a_media_foundation_encoder` and
   `the_recorded_program_shows_a_page_over_the_scene_with_its_transparency`.
-  Whether they are defects or a slow machine was not looked into. No later
-  run had ended when this was written.
+- **On `deaa5646`** (run 51255444506) four of these five fail again, all
+  but `a_recording_started_over_a_lost_stream_does_not_make_it_read_live`,
+  so a slow machine is an unlikely cause; the real one was not looked
+  into. With them,
+  `only_the_shortcuts_that_run_without_the_window_have_a_background_switch`
+  fails on the three systems, and the lints stop in new code of the
+  scenes.
 
 #### State at the end
 
@@ -7897,9 +7905,10 @@ each ran while other lanes still had uncommitted work in the tree.
 State at `bcc56c22` (2026-12-23). This part is rewritten each time, not
 added to.
 
-1. **Get `ci` green again.** The last green run is on `d7bbd08a`; five
-   tests fail on `4bb1cb5e`, named under "CI" in the newest entry. Read
-   the runs that end after it and repair what they find.
+1. **Get `ci` green again.** The last green run is on `d7bbd08a`. Five
+   tests fail on `4bb1cb5e` and four of them again on `deaa5646`, named
+   under "CI" in the newest entry. Read the runs that end after it and
+   repair what they find.
 2. **The owner's checks**, in the order of `docs/owner-checks.md`: the
    display and window recorded with NVENC, a microphone, a platform.
 3. **What still needs code**, from `docs/progress/release-review.md`:
