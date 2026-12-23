@@ -43,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, HWND_BOTTOM, MSG, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+    WNDCLASSW, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("OpenRecordCaptureTestWindow");
@@ -108,7 +108,7 @@ impl TestWindow {
                 // Fails harmlessly when an earlier test registered it.
                 let _ = RegisterClassW(&raw const class);
                 let hwnd = CreateWindowExW(
-                    WS_EX_NOACTIVATE,
+                    session::window_style(),
                     CLASS,
                     TITLE_W,
                     WS_POPUP,

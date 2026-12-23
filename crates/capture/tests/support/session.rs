@@ -36,6 +36,19 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// winuser.h).
 const STATION_VISIBLE: u32 = 1;
 
+/// The extended style of a test's window. On a user's desktop it can never
+/// be activated and has no button on the taskbar. The CI runner's Windows
+/// makes no capture item of such a window, wherever it is and whatever its
+/// frame, and makes one of the same window without the style ([`variants`]
+/// said so); nobody uses that desktop.
+pub fn window_style() -> WINDOW_EX_STYLE {
+    if std::env::var_os("CI").is_some() {
+        WINDOW_EX_STYLE(0)
+    } else {
+        WS_EX_NOACTIVATE
+    }
+}
+
 /// Whether Windows makes a capture item of `window`.
 fn taken(window: HWND) -> bool {
     let Ok(interop) = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
@@ -133,8 +146,8 @@ fn described(window: HWND) -> String {
 fn variants() -> Vec<String> {
     let far = -20_000;
     [
-        ("as the test's", WS_EX_NOACTIVATE, WS_POPUP, far),
-        ("may be activated", WINDOW_EX_STYLE(0), WS_POPUP, far),
+        ("as the test's", window_style(), WS_POPUP, far),
+        ("never activated", WS_EX_NOACTIVATE, WS_POPUP, far),
         ("framed", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, far),
         ("on a display", WS_EX_NOACTIVATE, WS_POPUP, 10),
         ("activated, on a display", WINDOW_EX_STYLE(0), WS_POPUP, 10),

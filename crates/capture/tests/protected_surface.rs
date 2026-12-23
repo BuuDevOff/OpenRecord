@@ -40,7 +40,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, ShowWindow, TranslateMessage, MSG, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+    WNDCLASSW, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("OpenRecordProtectedTestWindow");
@@ -91,7 +91,7 @@ impl TestWindow {
                 // Fails harmlessly when another test registered it.
                 let _ = RegisterClassW(&raw const class);
                 let hwnd = CreateWindowExW(
-                    WS_EX_NOACTIVATE,
+                    session::window_style(),
                     CLASS,
                     w!("Open Record protected test window"),
                     WS_POPUP,
