@@ -35,6 +35,8 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RailEditEnableFilter,
     Key::RailEditDisableFilter,
     Key::RailEditScaleItem,
+    Key::RailEditPasteItems,
+    Key::RailEditPasteFilters,
 ];
 
 /// The keys of the scenes rail's menus, rows and source settings with their English text.
@@ -119,6 +121,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditEnableFilter, "turn filter on"),
     (Key::RailEditDisableFilter, "turn filter off"),
     (Key::RailEditScaleItem, "change scale filter"),
+    (Key::RailEditPasteItems, "paste item"),
+    (Key::RailEditPasteFilters, "paste filters"),
+    // Copy and paste between scenes.
+    (Key::RailCopy, "Copy"),
+    (Key::RailCopyItems, "Copy {count} items"),
+    (Key::RailCopyFilters, "Copy filters"),
+    (Key::RailNoFilters, "It has no filter"),
+    (
+        Key::RailCopied,
+        "Copied. Open the menu of another scene, or Add, and choose Paste.",
+    ),
+    (
+        Key::RailCopiedFilters,
+        "Filters copied. Open the menu of another source and choose Paste filters.",
+    ),
+    (Key::RailCopiedGone, "What you copied is no longer there"),
+    (Key::RailPaste, "Paste “{name}”"),
+    (Key::RailPasteItems, "Paste {count} items"),
+    (Key::RailPasteNothing, "Paste"),
+    (Key::RailPasteFilters, "Paste filters of “{name}”"),
+    (Key::RailPasteFiltersGone, "Paste filters"),
+    (Key::RailPasted, "Pasted into “{scene}”."),
     // A video file's settings; the rest is said as for a media playlist.
     (Key::RailChooseVideo, "Choose video…"),
     // The settings of a display, window, image, color or text source.

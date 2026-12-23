@@ -124,6 +124,14 @@ item also removes its source when no other scene uses it. Shift+F10 or
 the Menu key opens the menu of the focused row. Every edit can be undone
 with Ctrl+Z and redone with Ctrl+Y or Ctrl+Shift+Z.
 
+**To another scene.** **Copy** in an item's menu, then **Paste** in the
+menu of another scene, or under **Add** for the scene shown. It copies all
+the selected items when the item is one of them. The copy shows the same
+source, so a camera stays opened once, and has its own place and filters.
+**Copy filters** and **Paste filters** give a source the filters of
+another, in place of its own. What you copied is forgotten when you open
+another collection.
+
 ## Arranging items on the canvas
 
 On the PC canvas:

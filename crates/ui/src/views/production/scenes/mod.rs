@@ -26,6 +26,9 @@ mod building_tests;
 mod collections;
 #[cfg(all(test, debug_assertions))]
 mod collections_tests;
+mod copying;
+#[cfg(test)]
+mod copying_tests;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
 mod device_settings;
@@ -259,6 +262,8 @@ pub struct ScenesRail {
     pending_focus: Option<FocusHandle>,
     /// The height a menu has room for in the window it is drawn in.
     menu_room: Pixels,
+    /// What Paste places.
+    copied: copying::Copied,
     /// How far the open menu is scrolled.
     menu_scroll: ScrollHandle,
     /// Focus to move in the main window, for the menu the canvas opened.
@@ -351,6 +356,7 @@ impl ScenesRail {
             focus: RailFocus::new(cx),
             pending_focus: None,
             menu_room: px(0.0),
+            copied: copying::Copied::default(),
             menu_scroll: ScrollHandle::new(),
             canvas_focus: None,
             visible_focus: None,
@@ -1237,6 +1243,10 @@ impl ScenesRail {
                 }
             }
             Command::DuplicateItem(item) => self.duplicate_item(item, cx),
+            Command::CopyItems(item) => self.copy_items(item, cx),
+            Command::PasteItems(scene) => self.paste_items(scene, cx),
+            Command::CopyFilters(item) => self.copy_filters(item, cx),
+            Command::PasteFilters(item) => self.paste_filters(item, cx),
             Command::SetVisible(item, visible) => self.set_visible(item, visible, cx),
             Command::SetLocked(item, locked) => self.set_locked(item, locked, cx),
             Command::Group => self.group(cx),

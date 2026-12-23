@@ -94,6 +94,31 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditEnableFilter, "l’activation du filtre"),
     (Key::RailEditDisableFilter, "la désactivation du filtre"),
     (Key::RailEditScaleItem, "le changement de filtre d’échelle"),
+    (Key::RailEditPasteItems, "le collage de l’élément"),
+    (Key::RailEditPasteFilters, "le collage des filtres"),
+    // Copy and paste between scenes.
+    (Key::RailCopy, "Copier"),
+    (Key::RailCopyItems, "Copier {count} éléments"),
+    (Key::RailCopyFilters, "Copier les filtres"),
+    (Key::RailNoFilters, "Aucun filtre à copier"),
+    (
+        Key::RailCopied,
+        "Copié. Ouvrez le menu d’une autre scène, ou Ajouter, et choisissez Coller.",
+    ),
+    (
+        Key::RailCopiedFilters,
+        "Filtres copiés. Ouvrez le menu d’une autre source et choisissez Coller les filtres.",
+    ),
+    (Key::RailCopiedGone, "Ce que vous avez copié n’existe plus"),
+    (Key::RailPaste, "Coller «\u{a0}{name}\u{a0}»"),
+    (Key::RailPasteItems, "Coller {count} éléments"),
+    (Key::RailPasteNothing, "Coller"),
+    (
+        Key::RailPasteFilters,
+        "Coller les filtres de «\u{a0}{name}\u{a0}»",
+    ),
+    (Key::RailPasteFiltersGone, "Coller les filtres"),
+    (Key::RailPasted, "Collé dans «\u{a0}{scene}\u{a0}»."),
     // A video file's settings; the rest is said as for a media playlist.
     (Key::RailChooseVideo, "Choisir une vidéo…"),
     // The settings of a display, window, image, color or text source.

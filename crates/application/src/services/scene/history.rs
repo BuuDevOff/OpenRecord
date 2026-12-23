@@ -114,6 +114,10 @@ pub enum EditLabel {
     DisableFilter,
     /// The scale filter of items changed (ADR-0293).
     ScaleItem,
+    /// Items were copied to a scene.
+    PasteItems,
+    /// The filters of an item were copied to others.
+    PasteFilters,
 }
 
 impl EditLabel {
@@ -151,6 +155,8 @@ impl EditLabel {
             Self::EnableFilter => "Turn filter on",
             Self::DisableFilter => "Turn filter off",
             Self::ScaleItem => "Change scale filter",
+            Self::PasteItems => "Paste item",
+            Self::PasteFilters => "Paste filters",
         }
     }
 }

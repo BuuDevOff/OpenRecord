@@ -13,6 +13,7 @@
 //! See the type documentation for threading.
 
 mod collections;
+mod copying;
 mod edit;
 mod effects;
 mod files;

@@ -42,6 +42,8 @@ pub(super) fn edit_words(edit: EditLabel) -> &'static str {
         EditLabel::EnableFilter => Key::RailEditEnableFilter,
         EditLabel::DisableFilter => Key::RailEditDisableFilter,
         EditLabel::ScaleItem => Key::RailEditScaleItem,
+        EditLabel::PasteItems => Key::RailEditPasteItems,
+        EditLabel::PasteFilters => Key::RailEditPasteFilters,
     })
 }
 

@@ -100,6 +100,14 @@ pub(super) enum Command {
     NestScene(SceneId),
     RenameItem(SceneItemId),
     DuplicateItem(SceneItemId),
+    /// Remember an item, with the selection it is in, for a paste.
+    CopyItems(SceneItemId),
+    /// Place the items copied in this scene.
+    PasteItems(SceneId),
+    /// Remember the filters of an item for a paste.
+    CopyFilters(SceneItemId),
+    /// Give an item, with the selection it is in, the filters copied.
+    PasteFilters(SceneItemId),
     SetVisible(SceneItemId, bool),
     SetLocked(SceneItemId, bool),
     Group,
@@ -607,6 +615,7 @@ impl ScenesRail {
         match kind {
             MenuKind::Scene(scene) => {
                 let mut lines = scene_menu(&self.snapshot, scene);
+                lines.extend(self.paste_line(scene));
                 lines.extend(self.projector_lines());
                 lines
             }
@@ -622,11 +631,14 @@ impl ScenesRail {
                     self.selection.items(),
                     &self.captures,
                 ));
+                lines.extend(self.copy_lines(item));
                 lines
             }),
-            MenuKind::AddSource => self
-                .active
-                .map_or_default(|host| add_source_menu(&self.snapshot, host)),
+            MenuKind::AddSource => self.active.map_or_default(|host| {
+                let mut lines: Vec<MenuLine> = self.paste_line(host).into_iter().collect();
+                lines.extend(add_source_menu(&self.snapshot, host));
+                lines
+            }),
             MenuKind::SceneMore => {
                 let files = &self.scenes.files;
                 let unavailable = files.unavailable_reason();
