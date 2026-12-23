@@ -19,8 +19,9 @@
 //! focused; Escape keeps the saved delay. The unit, the presets and the
 //! switch are saved as soon as they change.
 //!
-//! No Instant Delay controller runs yet (17.5): the page says so in one
-//! line, and the settings wait for it. Everything is reachable from the
+//! One line says when the delays apply: from the next Go Live, the quick
+//! control changing a stream that runs (ADR-0300), or not in a build
+//! whose services hold no Instant Delay. Everything is reachable from the
 //! keyboard and named for screen readers, in the interface's language
 //! (ADR-0118).
 
