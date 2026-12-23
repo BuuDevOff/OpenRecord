@@ -270,6 +270,19 @@ fn a_file_that_cannot_be_heard_is_silent_until_the_next_one() {
 }
 
 #[test]
+fn a_list_edited_while_its_file_plays_drops_nothing_of_it() {
+    let mut rig = Rig::new();
+    rig.timeline.set(vec![cue("a", 0, 0)]);
+    rig.run(50);
+    // The same file from the same start, told again from now on.
+    rig.timeline
+        .set(vec![cue("a", 0, 50), cue("b", 1_000, 1_000)]);
+    rig.run(50);
+    assert_eq!(rig.shared.epoch.load(Ordering::Relaxed), 0);
+    assert_eq!(rig.at(60), [60.0 * 48.0, 1.0]);
+}
+
+#[test]
 fn a_clock_that_jumps_goes_on_with_the_frame_due_then() {
     let mut rig = Rig::new();
     rig.timeline.set(vec![cue("a", 0, 0)]);

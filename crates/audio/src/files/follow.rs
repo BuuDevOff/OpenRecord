@@ -70,6 +70,15 @@ fn heard(cues: &[SoundCue], at: i64) -> (Option<&SoundCue>, Option<i64>) {
     )
 }
 
+/// Whether both are the same sound: the same file, started at the same
+/// instant, whenever it is heard from.
+fn same_sound(one: Option<&SoundCue>, other: Option<&SoundCue>) -> bool {
+    fn sound(cue: &SoundCue) -> (i64, &str) {
+        (cue.origin_ns, &cue.path)
+    }
+    one.map(sound) == other.map(sound)
+}
+
 /// The file being read.
 struct Open {
     /// The cue it was opened or sought for.
@@ -180,7 +189,8 @@ impl Follower {
         if !Arc::ptr_eq(&cues, &self.cues) {
             // Read ahead and no longer what plays: dropped. What was only
             // passed over as silent is looked at again.
-            if heard(&cues, self.pushed_to - 1).0 != self.pushed.as_ref() && self.pushed_to > now {
+            let due = heard(&cues, self.pushed_to - 1).0;
+            if self.pushed_to > now && !same_sound(due, self.pushed.as_ref()) {
                 shared.epoch.fetch_add(1, Ordering::AcqRel);
             }
             self.cursor = self.cursor.min(now.max(self.pushed_to));
