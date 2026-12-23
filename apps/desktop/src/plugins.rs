@@ -149,17 +149,23 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
     config
 }
 
-/// [`with_plugins`] on the per-user config directory, starting none on
-/// a safe start (`--safe-mode`, or after starts that did not finish,
-/// ADR-0265).
+/// [`with_plugins`] on the per-user config directory, for a run in
+/// `mode`.
 pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
-    let (services, running) = with_plugins(
-        services,
-        openrecord_storage::config_dir().as_deref(),
-        !mode.loads_plugins(),
-    );
+    let config_dir = openrecord_storage::config_dir();
+    let (services, running) = for_run(services, config_dir.as_deref(), mode);
     show_and_hear(&running);
     (services, running)
+}
+
+/// [`with_plugins`] on `config_dir`, starting none on a safe start
+/// (`--safe-mode`, or after starts that did not finish, ADR-0265).
+fn for_run(
+    services: UiServices,
+    config_dir: Option<&Path>,
+    mode: StartupMode,
+) -> (UiServices, RunningPlugins) {
+    with_plugins(services, config_dir, !mode.loads_plugins())
 }
 
 /// From now on the scenes that show a plugin find it (ADR-0306), and the

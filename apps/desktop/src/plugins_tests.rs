@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_host::PluginHostError;
+use openrecord_application::ports::start_history::StartRecord;
 use openrecord_application::services::plugin_catalog::{PluginEvent, PluginEventKind};
 use openrecord_domain::plugin::PluginId;
 
@@ -102,6 +103,22 @@ fn safe_mode_starts_no_plugin_and_keeps_them_turned_on() {
     let catalog = services.plugins.unwrap();
     assert_eq!(catalog.events().take(), Vec::new());
     drop(running);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// The mode the app hands over, over a plugin the user turned on.
+#[test]
+fn a_safe_run_starts_no_plugin_and_a_normal_one_does() {
+    let config = config_dir("mode");
+    turned_on_before(&config);
+    let launched = |mode| {
+        let (_services, running) = for_run(UiServices::in_memory(), Some(&config), mode);
+        running.runtime().unwrap().launched()
+    };
+    let safe = StartupMode::decide(true, StartRecord::default());
+    assert!(!launched(safe), "a safe start started the plugin");
+    let normal = StartupMode::decide(false, StartRecord::default());
+    assert!(launched(normal), "a normal start left the plugin off");
     let _ = std::fs::remove_dir_all(&config);
 }
 
