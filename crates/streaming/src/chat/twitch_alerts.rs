@@ -115,8 +115,8 @@ pub(crate) fn alert_for(
         .and_then(|ts| ts.parse::<i64>().ok())
         .map_or(received_at, UnixMillis::from_millis);
     let id = |tag: &str| line.non_empty_tag(tag).and_then(ProviderId::new);
-    let event = AlertEvent::new(PlatformId::new(TWITCH), kind, name, at)
-        .with_ids(id("id"), id("user-id"));
+    let event =
+        AlertEvent::new(PlatformId::new(TWITCH), kind, name, at).with_ids(id("id"), id("user-id"));
     Some(if kind.tag().carries_message() {
         event.with_message(line.param(1).unwrap_or_default())
     } else {
