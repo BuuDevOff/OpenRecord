@@ -106,6 +106,13 @@ Scenes:
   sound, text, slideshow, a web page, a network video, the chat widget,
   the alert widget with **Test alerts**. Speech in an MP4 stays with the
   lips, in the preview and in the file.
+- [ ] Edits while recording: a display's cursor switched off and on, its
+  region changed, a camera's format changed, files of a playlist added,
+  moved and removed. The picture may stand still for a moment; it does not
+  go. The last file removed, the source asks for videos.
+- [ ] The same camera twice in one scene, in two formats: both show a
+  picture, and the source added first gets its format, after a restart
+  too.
 - [ ] A game in full screen, through a window source's **Full-screen
   game**. It shows, goes when you leave the game and comes back. Say which
   game, and whether its anti-cheat refused.
