@@ -107,7 +107,7 @@ canvas at 30 fps would open a source twice, which a camera refuses.
 - The Instant Delay rule keeps a delayed stream on one canvas. A delay
   per canvas needs a packet store per canvas.
 - The upload estimate and the stream health read the program's stream
-  only.
+  only. **Amended 2026-12-23:** both count the stream of every canvas.
 - A canvas beside the program takes engine taps of its own for its
   sound, as a second program pipeline does: at most 16 each. The app
   asks the engine for that many for every canvas a set may hold, and one
