@@ -112,11 +112,11 @@ pub enum VideoPath {
     /// Capture textures, the Direct3D 11 compositor (NV12) and NVENC H.264
     /// on one NVIDIA device: no frame leaves the GPU (ADR-0017, ADR-0018).
     NvencH264,
-    /// Capture textures and the Direct3D 11 compositor (NV12) on the
-    /// default adapter, each frame read back to the CPU, and H.264 through
-    /// a Media Foundation encoder: the GPU's own (AMD AMF, Intel Quick
-    /// Sync and any other vendor's) when `hardware`, Microsoft's software
-    /// one otherwise (ADR-0237, ADR-0324).
+    /// Capture textures, the Direct3D 11 compositor (NV12) and H.264
+    /// through a Media Foundation encoder (ADR-0237, ADR-0324): when
+    /// `hardware`, the GPU's own (AMD AMF, Intel Quick Sync and any other
+    /// vendor's), which reads the textures on its card (ADR-0330);
+    /// Microsoft's software one otherwise, each frame read back to the CPU.
     MediaFoundationH264 {
         /// Whether the GPU's encoder runs.
         hardware: bool,

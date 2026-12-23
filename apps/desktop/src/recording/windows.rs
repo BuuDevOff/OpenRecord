@@ -890,17 +890,11 @@ impl WindowsProgram {
         holds_items.then_some(scene)
     }
 
-    /// What Record should say of the picture: what [`Self::picture_note`]
-    /// says, or that another encoder replaces the one that did not open.
+    /// What Record should say of the picture: that the scene shows
+    /// nothing, or which of its sources are not drawn; `None` when every
+    /// source is drawn or the program captures the display.
     #[must_use]
     pub fn canvas_note(&self) -> Option<String> {
-        self.picture_note().or_else(|| self.fallback_note())
-    }
-
-    /// That the scene shows nothing, or which of its sources are not
-    /// drawn; `None` when every source is drawn or the program captures
-    /// the display.
-    fn picture_note(&self) -> Option<String> {
         let canvas = self
             .canvas
             .lock()

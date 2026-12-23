@@ -76,8 +76,15 @@ trial again.
 The path keeps why each encoder before it is not used (`PassedOver`).
 Settings > Output lists the encoder in use and those reasons, in English
 and French; Record says which encoder did not open while it runs on
-another. NVENC is not part of this: its failures are reported as they
-were.
+another, after a black picture or missing sound, which matter more, and on
+a pipeline of its own too. NVENC is not part of this: its failures are
+reported as they were.
+
+A start tries the encoder before it plans on it: the codecs a stream may
+ask for and the place of a recording are those of the encoder that opened.
+A running pipeline keeps its own: the clips and the emergency slate of its
+stream (ADR-0300, ADR-0301) are encoded by the encoder it opened, on its
+device, whatever later starts use.
 
 ### 4. Only what a launcher opens is listed
 
@@ -126,6 +133,12 @@ its encoder's failure says nothing of the program's H.264 one.
   `only_what_the_launchers_open_is_listed`.
 - Encoding: `an_adapter_without_an_encoder_offers_microsofts_only`.
 - UI: `the_output_page_tells_the_reasons`.
+- Desktop, on WARP with Microsoft's software encoder:
+  `a_streams_clips_come_from_the_encoder_it_opened`,
+  `a_start_plans_on_the_encoder_that_opens`; over fakes,
+  `an_encoder_that_gave_way_is_told_after_missing_sound`.
+- Encoding, on the asynchronous transform made in the test:
+  `a_changed_output_type_is_taken_and_the_output_read_once_announced_again`.
 
 ## Not verified
 

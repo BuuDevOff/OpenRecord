@@ -36,7 +36,7 @@ use openrecord_application::services::program_output::{ProgramOutputs, ProgramRa
 use tracing::info;
 
 use super::super::plan::VideoPath;
-use super::ProgramRecorder;
+use super::{ProgramRecorder, ProgramSide};
 
 /// The name the program's picture goes by in the profiles compared.
 pub const PROGRAM_PICTURE: &str = "program";
@@ -115,6 +115,7 @@ impl ProgramRecorder {
         Some(launch(self.own.as_ref()).map(|run| {
             Box::new(OwnEncoderRun {
                 run,
+                program: Arc::clone(&self.program),
                 outputs: Arc::clone(&self.outputs),
                 note,
             }) as Box<dyn LaunchedRecording>
@@ -137,6 +138,8 @@ pub(super) fn on_stream_note(outputs: &ProgramOutputs) -> Option<String> {
 /// A recording on a pipeline of its own, which says so while live.
 pub(super) struct OwnEncoderRun {
     run: Box<dyn LaunchedRecording>,
+    /// The program, whose encoder may replace one that did not open.
+    program: Arc<dyn ProgramSide>,
     outputs: Arc<ProgramOutputs>,
     /// Why it has an encoder of its own.
     note: String,
@@ -147,11 +150,13 @@ impl LaunchedRecording for OwnEncoderRun {
         self.run.recorded()
     }
 
-    /// Its own note first (no sound, a black picture), then, while live,
-    /// why it does not share the stream's encoder.
+    /// Its own note first (no sound, a black picture), then that another
+    /// encoder did not open, then, while live, why it does not share the
+    /// stream's encoder.
     fn note(&self) -> Option<String> {
         self.run
             .note()
+            .or_else(|| self.program.encoder_note())
             .or_else(|| is_live(&self.outputs).then(|| self.note.clone()))
     }
 

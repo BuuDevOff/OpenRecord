@@ -306,6 +306,43 @@ fn a_recording_started_while_live_reads_the_running_encode_and_says_so() {
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 1);
 }
 
+/// Record says that an encoder gave way to another, on the program as on a
+/// pipeline of its own, but never instead of saying that the file has no
+/// sound.
+#[test]
+fn an_encoder_that_gave_way_is_told_after_missing_sound() {
+    const GAVE_WAY: &str = "Another encoder is used instead.";
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let silent = NoSound::EngineFailed;
+    for (records, no_sound, said) in [
+        (true, None, GAVE_WAY),
+        (true, Some(silent), silent.sentence()),
+        // The run of `Counted` has no note of its own.
+        (false, None, GAVE_WAY),
+    ] {
+        let program = Arc::new(TestProgram {
+            records,
+            no_sound,
+            encoder_note: Some(GAVE_WAY.to_owned()),
+            ..TestProgram::new(&clock)
+        });
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&program) as _,
+            Arc::new(Muxer::default()),
+        ));
+        let recorder = ProgramRecorder::new(program, outputs, Arc::new(Counted::default()) as _);
+        let scratch = Scratch::new(&format!("gave-way-{records}-{}", no_sound.is_some()));
+        let run = recorder
+            .launch_in(
+                &scratch.0.join("clip.mp4"),
+                RecordingContainer::FragmentedMp4,
+            )
+            .expect("the recording starts");
+        assert_eq!(run.note().as_deref(), Some(said));
+        run.stop().expect("the recording stops");
+    }
+}
+
 /// An encoder that cannot switch its rate: the recording gets the
 /// launcher of its own whether a stream runs or not, says why while live,
 /// and stopping either one leaves the other running.

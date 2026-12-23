@@ -190,7 +190,8 @@ impl WindowsProgram {
 
     /// What Record says when the encoder in use replaces one that did not
     /// open.
-    pub(super) fn fallback_note(&self) -> Option<String> {
+    #[must_use]
+    pub fn fallback_note(&self) -> Option<String> {
         self.choice_now()?.fallback_note()
     }
 }

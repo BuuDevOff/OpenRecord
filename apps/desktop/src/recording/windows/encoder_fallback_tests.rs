@@ -94,7 +94,7 @@ fn record_and_go_live_go_on_when_the_cards_encoder_does_not_open() {
             before.encoder,
             EncoderInUse::HardwareH264(BackendKind::HardwareAmd)
         );
-        assert_eq!(program.canvas_note(), None);
+        assert_eq!(program.fallback_note(), None);
 
         let outputs = Arc::new(ProgramOutputs::new(
             Arc::clone(&program) as Arc<dyn ProgramLauncher>,

@@ -267,6 +267,9 @@ struct TestProgram {
     frames: Option<i64>,
     /// Whether its source is still opening: no frame comes.
     opening: bool,
+    /// Why its pipeline has no sound, and what it says of its encoder.
+    no_sound: Option<NoSound>,
+    encoder_note: Option<String>,
     launches: AtomicUsize,
 }
 
@@ -280,6 +283,8 @@ impl TestProgram {
             app: None,
             frames: None,
             opening: false,
+            no_sound: None,
+            encoder_note: None,
             launches: AtomicUsize::new(0),
         }
     }
@@ -375,11 +380,15 @@ impl ProgramSide for TestProgram {
     }
 
     fn no_sound(&self) -> Option<NoSound> {
-        None
+        self.no_sound
     }
 
     fn canvas_note(&self) -> Option<String> {
         None
+    }
+
+    fn encoder_note(&self) -> Option<String> {
+        self.encoder_note.clone()
     }
 }
 

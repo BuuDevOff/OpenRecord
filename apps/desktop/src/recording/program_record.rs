@@ -104,6 +104,12 @@ pub trait ProgramSide: Send + Sync {
     /// What the program's canvas does not draw, in one sentence; `None`
     /// when it draws everything.
     fn canvas_note(&self) -> Option<String>;
+
+    /// That its encoder replaces one that did not open (ADR-0330), in one
+    /// sentence; `None` when the first choice opened.
+    fn encoder_note(&self) -> Option<String> {
+        None
+    }
 }
 
 impl ProgramSide for WindowsProgram {
@@ -137,6 +143,10 @@ impl ProgramSide for WindowsProgram {
 
     fn canvas_note(&self) -> Option<String> {
         WindowsProgram::canvas_note(self)
+    }
+
+    fn encoder_note(&self) -> Option<String> {
+        self.fallback_note()
     }
 }
 
@@ -454,10 +464,12 @@ impl LaunchedRecording for ProgramRecording {
     }
 
     fn note(&self) -> Option<String> {
-        // A black picture matters more than missing sound.
+        // A black picture matters more than missing sound, and missing
+        // sound more than which encoder runs.
         self.program
             .canvas_note()
             .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
+            .or_else(|| self.program.encoder_note())
             .or_else(|| on_stream_note(&self.outputs))
     }
 
