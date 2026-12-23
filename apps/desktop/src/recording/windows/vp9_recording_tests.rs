@@ -178,6 +178,29 @@ fn the_saved_rate_is_recorded_without_the_preset_or_b_frames() {
     assert_eq!(saved.gop.max_b_frames, 0);
     assert_eq!(saved.preset, QualityPreset::UltraFast);
 
+    // Whatever the H.264 encoder of the program takes is brought within
+    // what the VP9 one does: a saved setting never refuses the recording.
+    for kind in [
+        RateControlModeKind::Cbr,
+        RateControlModeKind::Vbr,
+        RateControlModeKind::Cqp,
+        RateControlModeKind::Cq,
+    ] {
+        for low_latency in [false, true] {
+            let mut settings = settings;
+            settings.rate_control = kind;
+            settings.low_latency = low_latency;
+            program
+                .preferences()
+                .unwrap()
+                .save_output_video(settings)
+                .unwrap();
+            let config = encoded(&program);
+            assert_eq!(config.codec, VideoCodec::Vp9, "{kind:?} {low_latency}");
+            assert_eq!(config.gop.max_b_frames, 0, "{kind:?} {low_latency}");
+        }
+    }
+
     // The encoder opens with them, and the file says VP9.
     let (recorder, _) = recorder(&program);
     let scratch = Scratch::new("vp9-saved");

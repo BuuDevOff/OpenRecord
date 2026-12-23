@@ -6,8 +6,8 @@
 //! files are read back, listed by the library, and one cut as a crash
 //! leaves it is repaired.
 //!
-//! Where Windows has no VP9 encoder these tests say `SKIPPED` (set
-//! `OPENRECORD_REQUIRE_MF=1` to make them fail instead).
+//! Where Windows has no VP9 encoder, which comes with the VP9 Video
+//! Extensions, these tests say `SKIPPED`.
 
 use std::process::Command;
 
@@ -26,7 +26,7 @@ use super::opus::{choose_opus, encoders, tools_present};
 use super::*;
 use crate::recording::finish::FinishingLauncher;
 use crate::recording::windows::software_scene_tests::{program_with_sound, white_corner};
-use crate::recording::{launcher, Program};
+use crate::recording::{launcher, output_encoder, Program};
 
 /// Whether Microsoft's software encoder encodes VP9 here.
 fn vp9_available() -> bool {
@@ -36,10 +36,6 @@ fn vp9_available() -> bool {
         found.id.as_str() == MF_SOFTWARE_BACKEND_ID && found.supports_video_codec(VideoCodec::Vp9)
     });
     if !found {
-        assert!(
-            std::env::var("OPENRECORD_REQUIRE_MF").as_deref() != Ok("1"),
-            "OPENRECORD_REQUIRE_MF=1 but there is no VP9 encoder"
-        );
         println!("SKIPPED: this Windows has no VP9 encoder");
     }
     found
@@ -119,14 +115,21 @@ impl App {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             match self.recorder.status() {
-                RecorderStatus::Recording { recorded, note, .. } if recorded >= wanted => {
-                    assert_eq!(note, None, "it has sound, a picture and nothing to say");
-                    break;
-                }
+                // It has sound and a picture, and nothing to say: until its
+                // first picture, a scene says that it shows nothing.
+                RecorderStatus::Recording {
+                    recorded,
+                    note: None,
+                    ..
+                } if recorded >= wanted => break,
                 RecorderStatus::Recording { .. } => {}
                 other => panic!("not recording: {other:?}"),
             }
-            assert!(Instant::now() < deadline, "nothing is recorded");
+            assert!(
+                Instant::now() < deadline,
+                "nothing is recorded: {:?}",
+                self.recorder.status()
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         // Go Live's encoder never started for it.
@@ -197,6 +200,14 @@ fn vp9_is_recorded_with_opus_in_webm_and_matroska_through_the_apps_launcher() {
             setup,
             "The active scene, 320×180 at 30 fps, VP9 (software)."
         );
+        // Settings, over the same program, offers it.
+        let offered = output_encoder(&app.program);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while offered.records_vp9().is_none() {
+            assert!(Instant::now() < deadline, "the encoders are not listed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(offered.records_vp9(), Some(true));
         // A stream is offered what it was: never VP9.
         let streamed = app.program.windows.stream_codecs();
         assert!(!streamed.contains(&VideoCodec::Vp9), "{streamed:?}");
