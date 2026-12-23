@@ -367,13 +367,12 @@ impl SettingsView {
         language: Language,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let action = match self.row_question(id, palette, language, cx) {
-            Some(question) => question,
-            None => {
-                let row = Row::unreadable(index, id);
-                let button = self.uninstall_button(row, false, palette, language, cx);
-                div().flex().child(button).into_any_element()
-            }
+        let action = if let Some(question) = self.row_question(id, palette, language, cx) {
+            question
+        } else {
+            let row = Row::unreadable(index, id);
+            let button = self.uninstall_button(row, false, palette, language, cx);
+            div().flex().child(button).into_any_element()
         };
         let said = fill(
             Key::PluginsFilesUnreadable,
