@@ -39,6 +39,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use thiserror::Error;
 
 pub use crate::ports::preferences::DelayProfile;
+use crate::ports::preferences::{DelayLivePreferences, WarnedInput};
 
 /// A source the user keeps live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -117,6 +118,36 @@ impl PrivacyWarning {
     #[must_use]
     pub const fn microphones(&self) -> &BTreeSet<InputId> {
         &self.microphones
+    }
+
+    /// The warning as it is kept once answered: each input it lists with
+    /// its name in `document`.
+    #[must_use]
+    pub fn listed(&self, document: &RoutingDocument) -> Vec<WarnedInput> {
+        document
+            .inputs
+            .iter()
+            .filter(|input| self.inputs.contains(&input.id))
+            .map(|input| WarnedInput {
+                input: input.id,
+                name: input.name.clone(),
+            })
+            .collect()
+    }
+
+    /// The answer the user gave to this warning before, when `answered`
+    /// lists the same inputs under the same names; `None` when it does not,
+    /// and the user must be asked again.
+    #[must_use]
+    pub fn answered(
+        self,
+        document: &RoutingDocument,
+        answered: &[WarnedInput],
+    ) -> Option<Acknowledged> {
+        let listed = self.listed(document);
+        let same =
+            listed.len() == answered.len() && listed.iter().all(|input| answered.contains(input));
+        same.then(|| self.acknowledge())
     }
 
     /// The user read the warning and keeps these sources live.
@@ -302,6 +333,33 @@ impl LiveChoice {
         })
     }
 
+    /// What each of `destinations` carries by the choice `saved` in the
+    /// preferences, with the warning the user answered then.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`]; [`LiveRefusal::WarningOutdated`] when the
+    /// answer was for other inputs than the choice holds now.
+    pub fn resolve_saved(
+        saved: &DelayLivePreferences,
+        document: &RoutingDocument,
+        profile: DelayProfile,
+        destinations: &[(DestinationId, StreamDelay)],
+    ) -> Result<LivePlan, LiveRefusal> {
+        let choice = saved.choice();
+        let warning = choice.warning(document)?;
+        if !warning.inputs.is_empty() && !profile.allows_live_sources() {
+            return Err(LiveRefusal::CompetitiveProfile);
+        }
+        if saved.warned.is_empty() {
+            return choice.resolve(document, profile, None, destinations);
+        }
+        let answer = warning
+            .answered(document, &saved.warned)
+            .ok_or(LiveRefusal::WarningOutdated)?;
+        choice.resolve(document, profile, Some(&answer), destinations)
+    }
+
     /// What each of `destinations` (with the delay it plays) carries; see
     /// the module documentation.
     ///
@@ -379,7 +437,7 @@ impl LiveChoice {
 #[cfg(test)]
 impl LivePermit {
     /// A permit for the mixing lane's tests.
-    pub(super) fn for_tests(destination: DestinationId, inputs: BTreeSet<InputId>) -> Self {
+    pub(crate) fn for_tests(destination: DestinationId, inputs: BTreeSet<InputId>) -> Self {
         Self {
             destination,
             inputs,

@@ -30,9 +30,9 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
-    DelayEffectsPreferences, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
-    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
-    RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences,
+    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
+    PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -229,6 +229,7 @@ pub struct InMemoryPreferencesStore {
     delay_plan: Mutex<Option<DelayPlanPreferences>>,
     delay_policy: Mutex<Option<DelayPolicyPreferences>>,
     delay_effects: Mutex<Option<DelayEffectsPreferences>>,
+    delay_live: Mutex<Option<DelayLivePreferences>>,
     language: Mutex<Option<String>>,
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
@@ -333,6 +334,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay_effects.lock().map_err(|_| poisoned())? = Some(effects.clone());
+        Ok(())
+    }
+
+    fn delay_live(&self) -> Result<Option<DelayLivePreferences>, ApplicationError> {
+        Ok(self.delay_live.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_delay_live(&self, live: &DelayLivePreferences) -> Result<(), ApplicationError> {
+        if !live.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the sources kept live are not valid".to_owned(),
+            ));
+        }
+        *self.delay_live.lock().map_err(|_| poisoned())? = Some(live.clone());
         Ok(())
     }
 

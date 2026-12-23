@@ -1,7 +1,8 @@
 //! How Instant Delay keeps the stream it holds back (`TASK.md` 17.10b,
 //! ADR-0302, `docs/architecture/instant-delay.md` § 4.3, § 4.4 and § 11):
-//! the profile, where the delayed content waits, and how much memory and
-//! disk it may take.
+//! the profile, where the delayed content waits, how much memory and disk
+//! it may take, how a lower delay is reached, and what a channel does when
+//! its delayed content cannot be used.
 //!
 //! The Competitive profile fixes the storage to the disk with a few
 //! blocks of memory, whatever [`DelayPolicyPreferences::storage`] says, so
@@ -72,6 +73,19 @@ impl DelayStorageMode {
     pub const ALL: [Self; 3] = [Self::Disk, Self::Hybrid, Self::Memory];
 }
 
+/// What a channel does when its delayed content cannot be used: a stored
+/// packet is lost or damaged, the storage fails, the encoder restarts
+/// behind the delay (spec § 8.2). Never live content, in either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DelayFailure {
+    /// Content the viewers saw already, else the pause picture, until the
+    /// delayed content can go on; nothing when neither can play.
+    #[default]
+    Fill,
+    /// Nothing more until the stream stops.
+    Stop,
+}
+
 /// The smallest memory budget, in MiB.
 pub const MIN_DELAY_MEMORY_MIB: u32 = 16;
 /// The largest memory budget, in MiB: twenty minutes at 12 Mbit/s and
@@ -95,16 +109,26 @@ pub struct DelayPolicyPreferences {
     /// The largest ring file, in GiB; `None` leaves the free space of the
     /// drive as the only limit.
     pub disk_gib: Option<u32>,
+    /// Reach a lower delay, or live, little by little rather than at once.
+    pub gradual: bool,
+    /// Save what a skip to a lower delay jumps over as a clip.
+    pub save_skipped: bool,
+    /// What a channel does when its delayed content cannot be used.
+    pub failure: DelayFailure,
 }
 
 impl DelayPolicyPreferences {
     /// Competitive, on the disk, 256 MiB of memory when a mode uses it,
-    /// no disk limit but the free space.
+    /// no disk limit but the free space; a lower delay reached at once with
+    /// nothing saved, and content in place of what cannot be used.
     pub const DEFAULT: Self = Self {
         profile: DelayProfile::Competitive,
         storage: DelayStorageMode::Disk,
         memory_mib: 256,
         disk_gib: None,
+        gradual: false,
+        save_skipped: false,
+        failure: DelayFailure::Fill,
     };
 
     /// Whether the budgets are within their bounds.

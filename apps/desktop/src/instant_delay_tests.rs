@@ -467,6 +467,7 @@ fn policy(
         storage,
         memory_mib,
         disk_gib,
+        ..DelayPolicyPreferences::DEFAULT
     }
 }
 

@@ -337,3 +337,69 @@ fn unknown_sources_are_refused() {
         Err(LiveRefusal::UnknownBus(unknown_bus))
     );
 }
+
+#[test]
+fn an_answer_kept_in_the_preferences_holds_for_the_same_inputs_and_names_only() {
+    use crate::ports::preferences::DelayLivePreferences;
+
+    let routing = routing();
+    let delayed = [(TWITCH, StreamDelay::from_seconds(60).unwrap())];
+    let mut saved = DelayLivePreferences {
+        kept: vec![KeptLive::Bus(routing.voice)],
+        ..DelayLivePreferences::default()
+    };
+    let resolve = |saved: &DelayLivePreferences, document: &RoutingDocument, profile| {
+        LiveChoice::resolve_saved(saved, document, profile, &delayed).map(|plan| plan.live_inputs())
+    };
+    let document = &routing.document;
+    assert_eq!(
+        resolve(&saved, document, DelayProfile::Balanced),
+        Err(LiveRefusal::NotAcknowledged)
+    );
+    let warning = saved.choice().warning(document).unwrap();
+    saved.warned = warning.listed(document);
+    assert_eq!(saved.warned.len(), 1);
+    assert_eq!(saved.warned[0].name, "Microphone");
+    assert_eq!(
+        resolve(&saved, document, DelayProfile::Balanced),
+        Ok(BTreeSet::from([routing.mic]))
+    );
+    assert_eq!(
+        resolve(&saved, document, DelayProfile::Competitive),
+        Err(LiveRefusal::CompetitiveProfile)
+    );
+
+    // The same identifier is another input now: asked again.
+    let mut other = document.clone();
+    let mic = other
+        .inputs
+        .iter_mut()
+        .find(|input| input.id == routing.mic)
+        .unwrap();
+    mic.name = "Voice chat".into();
+    assert_eq!(
+        resolve(&saved, &other, DelayProfile::Balanced),
+        Err(LiveRefusal::WarningOutdated)
+    );
+    // The bus gained an input: asked again.
+    let mut grown = document.clone();
+    let command = grown.connect_command(
+        NodeRef::Input(routing.music),
+        NodeRef::Bus(routing.voice),
+        TapPoint::PostFader,
+    );
+    apply(&mut grown, &command);
+    assert_eq!(
+        resolve(&saved, &grown, DelayProfile::Balanced),
+        Err(LiveRefusal::WarningOutdated)
+    );
+    // Nothing kept: nothing to answer, in any profile.
+    assert_eq!(
+        resolve(
+            &DelayLivePreferences::default(),
+            document,
+            DelayProfile::Competitive
+        ),
+        Ok(BTreeSet::new())
+    );
+}

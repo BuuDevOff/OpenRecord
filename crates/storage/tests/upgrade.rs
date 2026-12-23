@@ -68,7 +68,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
     "v14.json", "v15.json", "v16.json", "v17.json", "v18.json", "v19.json", "v20.json",
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
-    "v26.json",
+    "v26.json", "v27.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -451,6 +451,13 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let plan = v26.delay_plan().unwrap().expect("a plan");
     assert_eq!(plan.destinations[0].protected, Some(false));
     assert_eq!(v26.delay_effects().unwrap(), None);
+    // Before version 28, a lower delay at once, a fault filled, and no
+    // source kept live.
+    let v27 = open("preferences/v27.json");
+    assert!(v27.delay_effects().unwrap().is_some());
+    let policy = v27.delay_policy().unwrap().expect("a policy");
+    assert!(!policy.gradual && !policy.save_skipped);
+    assert_eq!(v27.delay_live().unwrap(), None);
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

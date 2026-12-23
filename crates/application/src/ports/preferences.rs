@@ -36,6 +36,7 @@ use crate::services::replay_buffer::ReplaySettings;
 
 mod delay;
 mod delay_effects;
+mod delay_live;
 mod delay_plan;
 mod delay_policy;
 mod startup;
@@ -49,8 +50,10 @@ pub use delay_effects::{
 
 pub use delay_plan::{DelayPlanPreferences, DestinationDelaySetting, MAX_DESTINATION_DELAYS};
 
+pub use delay_live::{DelayLivePreferences, WarnedInput, MAX_KEPT_LIVE};
+
 pub use delay_policy::{
-    DelayPolicyPreferences, DelayProfile, DelayStorageMode, MAX_DELAY_DISK_GIB,
+    DelayFailure, DelayPolicyPreferences, DelayProfile, DelayStorageMode, MAX_DELAY_DISK_GIB,
     MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
 };
 
@@ -999,6 +1002,24 @@ pub trait PreferencesStore: Send + Sync {
         let _ = effects;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep what the delay plays",
+        ))
+    }
+
+    /// The sources kept live past Instant Delay (ADR-0243), or `None` when
+    /// the user has not chosen: none. Never an invalid choice: an adapter
+    /// refuses to store or return one. A store that does not keep it reads
+    /// as `None`.
+    fn delay_live(&self) -> Result<Option<DelayLivePreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `live`. Fails without changing anything when it is not
+    /// [valid](DelayLivePreferences::is_valid), or when the store does not
+    /// keep it.
+    fn save_delay_live(&self, live: &DelayLivePreferences) -> Result<(), ApplicationError> {
+        let _ = live;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the sources kept live",
         ))
     }
 

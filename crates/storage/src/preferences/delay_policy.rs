@@ -3,7 +3,7 @@
 //! `delay_policy`, added in version 25.
 
 use openrecord_application::ports::preferences::{
-    DelayPolicyPreferences, DelayProfile, DelayStorageMode,
+    DelayFailure, DelayPolicyPreferences, DelayProfile, DelayStorageMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,18 @@ pub(super) struct StoredDelayPolicy {
     storage: String,
     memory_mib: u32,
     disk_gib: Option<u32>,
+    /// The three below are missing before version 28: a lower delay at
+    /// once, nothing saved, a fault filled.
+    #[serde(default)]
+    gradual: bool,
+    #[serde(default)]
+    save_skipped: bool,
+    #[serde(default)]
+    failure: Option<String>,
 }
+
+const FAILURES: [(DelayFailure, &str); 2] =
+    [(DelayFailure::Fill, "fill"), (DelayFailure::Stop, "stop")];
 
 const PROFILES: [(DelayProfile, &str); 3] = [
     (DelayProfile::Competitive, "competitive"),
@@ -37,6 +48,9 @@ pub(super) fn encode_delay_policy(policy: DelayPolicyPreferences) -> StoredDelay
         storage: name_of(&STORAGE, policy.storage).to_owned(),
         memory_mib: policy.memory_mib,
         disk_gib: policy.disk_gib,
+        gradual: policy.gradual,
+        save_skipped: policy.save_skipped,
+        failure: Some(name_of(&FAILURES, policy.failure).to_owned()),
     }
 }
 
@@ -54,6 +68,12 @@ pub(super) fn decode_delay_policy(
         storage: value_of(&STORAGE, &stored.storage)?,
         memory_mib: stored.memory_mib,
         disk_gib: stored.disk_gib,
+        gradual: stored.gradual,
+        save_skipped: stored.save_skipped,
+        failure: match &stored.failure {
+            None => DelayFailure::Fill,
+            Some(name) => value_of(&FAILURES, name)?,
+        },
     };
     if policy.is_valid() {
         Ok(Some(policy))
@@ -67,7 +87,8 @@ mod tests {
     use std::fs;
 
     use openrecord_application::ports::preferences::{
-        DelayPolicyPreferences, DelayPreferences, DelayProfile, DelayStorageMode, PreferencesStore,
+        DelayFailure, DelayPolicyPreferences, DelayPreferences, DelayProfile, DelayStorageMode,
+        PreferencesStore,
     };
     use openrecord_domain::stream::delay::StreamDelay;
 
@@ -86,6 +107,9 @@ mod tests {
         storage: DelayStorageMode::Hybrid,
         memory_mib: 512,
         disk_gib: Some(4),
+        gradual: true,
+        save_skipped: true,
+        failure: DelayFailure::Stop,
     };
 
     #[test]
@@ -123,6 +147,20 @@ mod tests {
     }
 
     #[test]
+    fn a_version_25_policy_reads_with_a_fault_filled_and_a_lowering_at_once() {
+        let text = r#"{"format":"openrecord.preferences","version":25,"delay_policy":{"profile":"balanced","storage":"memory","memory_mib":64,"disk_gib":null}}"#;
+        assert_eq!(
+            decode(text.as_bytes()).unwrap().delay_policy,
+            Some(DelayPolicyPreferences {
+                profile: DelayProfile::Balanced,
+                storage: DelayStorageMode::Memory,
+                memory_mib: 64,
+                ..DelayPolicyPreferences::DEFAULT
+            })
+        );
+    }
+
+    #[test]
     fn a_policy_or_a_preset_shortcut_that_is_not_valid_makes_the_file_corrupt() {
         for policy in [
             r#"{"profile":"fast","storage":"disk","memory_mib":256,"disk_gib":null}"#,
@@ -130,6 +168,7 @@ mod tests {
             r#"{"profile":"balanced","storage":"disk","memory_mib":1,"disk_gib":null}"#,
             r#"{"profile":"balanced","storage":"disk","memory_mib":256,"disk_gib":0}"#,
             r#"{"profile":"balanced","storage":"disk"}"#,
+            r#"{"profile":"balanced","storage":"disk","memory_mib":256,"disk_gib":null,"failure":"live"}"#,
         ] {
             let text = format!(
                 r#"{{"format":"openrecord.preferences","version":25,"delay_policy":{policy}}}"#
