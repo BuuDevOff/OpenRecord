@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn a_window_button_says_what_it_does_under_the_pointer() {
         let mut app = TestAppContext::single();
-        app.set_global(Locale::from_system_tags(&["fr-FR"]));
+        app.set_global(Locale::from_system_tags(["fr-FR"]));
         let window = app.open_window(size(px(480.0), px(120.0)), |_, _| Buttons);
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         cx.simulate_accessibility_activation();
