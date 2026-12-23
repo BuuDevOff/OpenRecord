@@ -130,6 +130,12 @@ impl Names {
         // past that, this one asks all the same.
         let asking = wait(&[&self.asking], Some(waits.answer * 2))?.is_some();
         let answer = self.ask(safe_mode, waits);
+        if matches!(answer, Ok(Answer::Ended)) {
+            // The one that ended may not have heard this start, which must
+            // not hear itself: it would tell the user to close it first.
+            self.show.reset();
+            self.show_safe.reset();
+        }
         if asking {
             self.asking.release();
         }
@@ -390,4 +396,55 @@ fn let_others_come_forward() {
     // SAFETY: takes a process id, or the value for any process; no memory
     // is involved. It fails when this process has no such right itself.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(120);
+    const PATIENT: Waits = Waits {
+        answer: LONG,
+        ending: LONG,
+        starting: LONG,
+    };
+
+    #[test]
+    fn a_start_does_not_hear_itself_when_the_one_it_asked_ended_without_hearing_it() {
+        let name = format!("OpenRecord.test.{}.unheard", std::process::id());
+        // An instance that crashes: it has the name and hears nothing.
+        let crashing = Names::open(&format!("Local\\{name}.0")).unwrap();
+        assert!(wait(&[&crashing.alive], Some(LONG)).unwrap().is_some());
+        let (claimed, went_on) = std::sync::mpsc::channel();
+        let (end, ends) = std::sync::mpsc::channel::<()>();
+        let next = {
+            let name = name.clone();
+            std::thread::spawn(move || {
+                let Claim::Ours(instance) = claim(&name, false, PATIENT) else {
+                    panic!("handed over to an instance that crashed");
+                };
+                claimed.send(instance.second_starts()).unwrap();
+                let _ = ends.recv();
+            })
+        };
+        // It asked: the event is seen, and set again as nobody heard it.
+        assert!(wait(&[&crashing.show], Some(LONG)).unwrap().is_some());
+        crashing.show.set();
+        crashing.alive.release();
+        let starts = went_on.recv().unwrap();
+        let mut queue = starts.take().expect("not taken yet");
+
+        // The first start it hears is another one, which asks for safe
+        // mode.
+        let other =
+            std::thread::spawn(move || matches!(claim(&name, true, PATIENT), Claim::HandedOver));
+        let heard = block_on(queue.next()).expect("a second start");
+        assert!(heard.asked_for_safe_mode(), "not the start that runs");
+        heard.answer();
+        assert!(other.join().unwrap());
+        drop(end);
+        next.join().unwrap();
+    }
 }

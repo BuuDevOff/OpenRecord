@@ -86,7 +86,8 @@ the crash log hook, which lists its own folder.
   goes on: it never reads files the other still writes. The restart after
   an update, by the installer or after an installer that failed, is this
   case. One that crashed leaves the name at once: the system releases the
-  mutex.
+  mutex. A start that takes the name of one that ended before it heard the
+  request takes the request back, or it would answer itself.
 
 The waits are design choices, not measured figures. Linux and macOS have
 no implementation yet: every start goes on, as before.
