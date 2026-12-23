@@ -244,12 +244,11 @@ fn every_sentence_the_services_write_has_a_french_one() {
                 {
                     continue;
                 }
-                match ELSEWHERE.iter().position(|(end, _)| name.ends_with(end)) {
-                    Some(index) => needed[index] = true,
-                    None => {
-                        let name = file.file_name().unwrap_or_default().to_string_lossy();
-                        missing.push(format!("{name}: {sentence:?}"));
-                    }
+                if let Some(index) = ELSEWHERE.iter().position(|(end, _)| name.ends_with(end)) {
+                    needed[index] = true;
+                } else {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    missing.push(format!("{name}: {sentence:?}"));
                 }
             }
         }
