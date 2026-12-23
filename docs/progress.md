@@ -19,31 +19,310 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-**Pre-alpha.** The desktop app shows the Glass UI shell (Windows
-verified; Linux and macOS build and test on CI) with the Production
-workspace and the Settings pages. With an NVIDIA GPU, Record and Go Live
-compose the active scene, or the studio's PC Program, on the GPU and
-encode it with NVENC: displays, windows and their regions, images,
-colours, text, slideshows, video files, playlists and cameras, with
-filters, masks and transitions; without one, Record captures the primary
-display in software AV1. Recordings go to fragmented MP4, MKV, WebM, or
-MP4 and MOV finished at the stop, with the audio routing's tracks in AAC
-(FLAC or PCM in MKV), split by size or time, watched for free space and
-journalled for recovery. Go Live streams over RTMP and RTMPS with the
-routed sound to every enabled destination, each from its canvas with
-NVENC, sharing the recording's encoder when it can, and behind an
-Instant Delay of up to 20 minutes when one is set before going live. A
-real-time audio engine (WASAPI) mixes the routed tracks, with a mixer, a
-routing matrix, a patchbay, effects and monitoring. At startup the app
-scans its recordings folder and repairs recordings a crash left; it
-writes redacted crash logs and starts in safe mode after failed starts.
-Plugins the user allowed run as processes confined in a job object on
-Windows, and the chat drawer reads Twitch chat. Much of this is tested
-headless, with fakes, on WARP or on one machine, not with real devices,
-platforms or on screen: each entry says what, and `docs/owner-checks.md`
-lists the owner's checks.
+State at `4fd3d107` (2026-12-23). **Pre-alpha, no release published.** The
+app runs on Windows 11, in English and French; Linux and macOS build and
+test on CI only.
+
+- **Record and Go Live** compose the active scene, or the studio's
+  Program, with Direct3D 11 on each enabled canvas: displays, windows, a
+  full-screen game, cameras, images, slideshows, videos and playlists
+  with their sound, network videos, web pages, text, chat and alert
+  widgets and plugins, with filters, masks and transitions.
+- **Encoders:** NVENC, then the H.264 of an AMD, Intel or other card,
+  then Microsoft's, then software AV1 at a small size.
+- **Recordings** go to MP4, MKV, WebM or MOV, with the chosen tracks in
+  AAC, Opus, FLAC or PCM, split by size or time, watched for free space,
+  journalled for recovery and listed in a library.
+- **Streams** go over RTMP, RTMPS, SRT and WHIP to every enabled channel,
+  each with its canvas, its mix and, if it asks, its own encode, behind an
+  Instant Delay of up to 20 minutes that can change while live.
+- **Around them:** an audio engine with mixer, routing matrix, patchbay,
+  effects and monitoring; the chats of Twitch, YouTube and Kick as far as
+  each allows; the virtual camera; plugins in confined processes or a
+  sandbox; panels in windows of their own; crash logs and a safe mode.
+
+Much of this is tested headless, over fakes, on WARP and on loopback, on
+one machine. What was never tried on real devices, a platform or on
+screen is said in each entry, and `docs/owner-checks.md` lists it in
+order. `docs/progress/release-review.md` accounts for every open box.
 
 ## Entries
+
+### 2026-12-23 — The cross-section rounds up to `4fd3d107`
+
+The rounds that followed the entry below, on `v1/waves` (the same line as
+`main`): 561 commits between `693d8a5a` and `4fd3d107`, most of them
+wiring finished work into the app, then reading it again and repairing
+it. This entry is pinned to `4fd3d107`; later commits are not described.
+Test names and results are those the commits and the notes of `TASK.md`
+give; none was run again for this entry. No session opened an app window,
+a camera, a microphone, a speaker, NVENC, the hardware graphics card or a
+platform: Direct3D 11 ran on WARP, encoders were rav1e and Microsoft's
+software ones, networks were loopback.
+
+**A defect to check first.** Displays, regions and windows were missing
+from Record and Go Live with NVENC and from the virtual camera, while the
+preview showed them: the program refused the textures its own captures
+gave. Repaired in `6c3a8b7b` and tested on WARP; NVENC was not run since.
+It stands at the top of `docs/owner-checks.md`.
+
+#### Instant Delay (section 17)
+
+- **A delay per channel, in the app.** Every channel has a cursor of its
+  own over the shared store, one delay for all or one each, and a minimum
+  for public channels, Competitive Protection, which each channel can
+  join or leave (`ac4a8d7f`, `bfec76ac`, `24dbb245`, `09c1942f`,
+  `ed29916d`; ADR-0282, ADR-0314). A guard that reads the clock itself
+  refuses what is too new; what takes its place is a moment already
+  shown, a slate, or a suspended channel, never the live picture (17.6d
+  ticked, `00a01ad5`).
+- **Changed while the stream runs.** Raise, skip, catch up, return to
+  live, finish what waits, or stop and save it as a file (`e8dafe5a`,
+  `18e04466`, `dc92e5bf`; ADR-0300, proposed). A longer delay makes its
+  storage off the window's thread (`ff3b2e04`, `8c74efbd`).
+- **Where it waits.** On disk, in memory, or on disk behind a memory
+  window, with budgets, a profile, the size it takes, and a shortcut per
+  preset (`24c7389b`, `804c401c`, `58325723`; ADR-0302, proposed). The
+  replay buffer reads the same store instead of a copy of its own
+  (`edbb49bc`).
+- **What plays meanwhile.** The last moments, a clip, a scene, replays
+  with a REPLAY sign, jumps over marked spans, and with the Cinematic
+  profile slow motion and a faster catch-up (`bfa6bc25`, `7496e5d9`,
+  `e6825bcd`, `dadfd5b5`, `c6b9f388`; ADR-0301, proposed). The tracks of
+  WHIP destinations are delayed too (`44f8dc28`, `4cb20e82`).
+- **Tests.** Numbered pictures decoded by FFmpeg at loopback receivers
+  name their capture time, through a dropped connection, a damaged record
+  and an encoder restarted with other settings: none came early
+  (`7a734e6a`). Packets of rav1e, and of Microsoft's H.264 with B-frames
+  and AAC, go through the delayed path byte for byte (`080cf146`). Twenty
+  seconds of 1080p60 at 12 Mbit/s from a real ring reach two destinations
+  whole beside a stalled and a refused one (`814098ac`).
+  - One session of 8 hours in real time was run, on a machine kept full
+    by builds. The test refused it for one packet 505 ms late, which it
+    took for drift; the test now measures drift and the latest packet
+    apart (`f389c220`). The commit reports no second run.
+  - Not run: NVENC, a real platform and how it takes a silent or slate
+    stream, B1 to B13 (their steps are written, `0288765a`), 24 hours,
+    the pages on screen.
+
+#### Encoding, output and recording (sections 7 and 8)
+
+- **Scenes and H.264 without NVIDIA.** Scenes are composed by Direct3D 11
+  on every computer, each canvas on a pipeline of its own (`6b548722`;
+  ADR-0321, proposed). Without NVENC the encoder is the AMD, Intel or
+  other card's H.264 through Media Foundation, on the composed textures,
+  then Microsoft's, then rav1e at 640×360; one that does not open gives
+  way with a sentence (`2bd7295a`, `f7b78b46`, `d0532b1b`, `e0b421d8`,
+  `4f72282b`; ADR-0324, ADR-0330, proposed). VP8 and VP9 encode in tests
+  and are not offered (`b6a095a6`).
+  - Not run: an AMD or Intel encoder, a computer without a graphics card.
+- **An encode per channel that asks for one.** Another codec, bitrate,
+  frame rate or audio than the canvas's encoder makes gets an encoder of
+  its own (`72d37a4d`). With an Instant Delay or a relay every channel
+  gets the program's one.
+- **Opus**, from libopus built with the program, for recorded tracks and
+  for WHIP; the codec of each track is chosen in Settings > Audio
+  (`2de78d41`, `f3fa35a3`, `3450d461`, `e6cd0083`; ADR-0310, proposed).
+  Building now needs CMake.
+- **Recordings whole at both ends.** The first and last sounds of a
+  recording were cut by the frames an encoder holds; they are kept
+  (`c2b34ece`, `d581e6e8`, `fe15d59f`, `d3067bc1`; ADR-0340, proposed).
+  Every part of a split recording is converted (`ede11541`), a replay has
+  its recovery journal while it is saved (`a22cf875`), Record works again
+  after a graphics driver reset (`22e08fcf`), lost frames and an empty
+  recording are said (`8496a0ac`, `c0f012b9`).
+- **A stream that cannot go on ends.** After a minute with every channel
+  failed, or when the capture or the encoder failed (`49055a2e`,
+  `95dca753`, `5bb8eed9`).
+- **Files read back.** Golden files for five containers (`201ea7fb`),
+  program recordings in MKV and WebM through ffprobe and ffmpeg
+  (`8925600b`), NVENC clips, VP8 and VP9 in every container
+  (`72f1270f`). The playback checks passed on the Linux CI runner with
+  its own ffmpeg (`3981fd60`).
+  - Not run: a disk that really fills up, a split or a second canvas on
+    a hardware encoder.
+- **Library and recovery.** An index of recordings (`b6364855`,
+  `e88a2abe`; ADR-0322, proposed), a delete refused while the file is
+  written (`25d33ec9`), a repair that keeps the stop level free
+  (`4b9c5e9a`), stems in time across a gap and from MP4 and MOV
+  (`a80ebbb2`, `73b474e1`), the startup scan's switch honoured
+  (`2689af5d`).
+
+#### Capture, scenes and compositor (sections 4 and 5)
+
+- **HDR to SDR.** HDR displays, PQ and HLG files and capture card modes
+  are brought down to the SDR program (`60f14322`, `0a6f86af`,
+  `a6bbfb48`; ADR-0303, proposed). Three generated PQ clips were read
+  with this machine's decoders. Not run: an HDR display or card, an HLG
+  file. HDR output is not written.
+- **New sources.** The full-screen game in front, through
+  Windows.Graphics.Capture, nothing loaded into it (`bc89bfa4`); a web
+  page through the system's WebView2 in a confined process (`952363d4`,
+  `526d912f`, `b359141f`, `806fe9b1`; ADR-0313, proposed); a video read
+  over `http` or `https` (`40a2c7a4`; ADR-0304, proposed); a plugin's
+  picture or text (`80b2da44`).
+  - Not run: a real game, WebView2 itself (its test is ignored and waits
+    for the owner). The network video has no sound.
+- **Videos are heard, in time.** The sound of video files and playlists
+  follows the picture on air (`7f25a64a`, `b757f0d5`, `83a4a977`,
+  `83afcb2e`; ADR-0333, proposed): on clips made by ffmpeg each flash is
+  within one picture of its beep, and an hour of sound showed no drift
+  (`7f98e04e`). Nothing was heard on a device.
+- **Compositor.** Mirrored, leaning and nested-clipped items
+  (`7768eb01`, `b44f3043`; ADR-0284), an opacity (`ac5e72cf`), a scale
+  filter per item (`7cbff052`, `7cd49f61`; ADR-0293), right-to-left text
+  (`e1c963d8`), and sources uploaded only when they change (`da28541d`).
+- **Studio mode.** Transition settings with a stinger, a Mobile Program
+  view, a switch per preview (`99d7637b`, `3fb63226`, `c052a430`,
+  `87d1033e`; ADR-0291), the Mobile scene in the stage (`205b84e9`), and
+  projectors of the Preview, the Program or one scene (`766625d3`,
+  `d33f9ad1`; ADR-0334).
+- **One set of inputs for every canvas**, the virtual camera's included:
+  chat and alert widgets, plugins, web pages, fades and filters
+  (`988cb389`, `e3c1bc3c`, `5ccca7f9`, `f2b1af2e`, `0bb49c0c`,
+  `7150b1ca`; ADR-0331, ADR-0332). Sources stay on air while they are
+  edited (`98312bd6`, `aa2f6792`; ADR-0295).
+- **Cameras.** The format on air wins when two are asked for, as the
+  owner chose, and a stalled camera is opened again (`1b4334c9`,
+  `39212708`, `69dfa053`; ADR-0296). No camera was opened.
+- **Captures.** A window resized without drawing again was kept at its
+  old size (`bcac80b9`); asking for capture support could crash the
+  process, 14 of 50 runs of two tests before the repair and none of 50
+  after (`d642f822`). A picture Windows keeps to the screen is captured
+  black (`4d4d2c82`); a window with a display affinity and a DRM video
+  were not captured.
+
+#### Audio (section 6)
+
+- **Sources in the app.** Settings > Audio adds, delays and removes
+  microphones, devices and single applications, chooses the VOD track and
+  gives each channel its mix (`023bf550`, `8714e4f8`, `a19dcf22`;
+  ADR-0323, proposed), and keeps each device's buffer size (`50f6cf6d`,
+  `30f59c61`, `4989f7e0`, `e9e3f971`; ADR-0285).
+- **Routing.** Sidechain and conditional nodes (`0c275a23`), buses played
+  on devices of their own (`d2dc8ca0`), a WAV sound served on the network
+  as an input (`4fab04e9`).
+- **Repaired.** Monitoring loops and solos (`913a62f2`, `507f5b40`,
+  `ebf31806`, `e08deabe`), and a third canvas that streamed without sound
+  for want of free taps (`9bad2df1`).
+  - Not run: every device was a stand-in. No microphone, application,
+    playback device or hotplug was tried.
+
+#### Streaming, accounts and chat (sections 9 and 10)
+
+- **SRT and WHIP, in the app** (`4016d6d0`, `cf67b8ee`, `29268e5d`,
+  `c8a342c6`; ADR-0312, proposed): SRT with a latency, a stream ID and a
+  passphrase, WHIP with a bearer token. Tested on loopback, SRT also
+  against libsrt through ffmpeg; no other WHIP server was tried.
+- **Destinations.** The upload speed and the relay in Settings
+  (`1c52ad0c`, `42df66c8`, `0ee0ce96`, `08322a83`); titles and categories
+  sent at Go Live to Twitch, YouTube, Kick and X; each platform's rule on
+  streaming elsewhere, read from its page on 2026-12-22 and shown as
+  information (`978ae3b1`, `aad39cc8`; ADR-0341, proposed); a warning
+  that plain RTMP sends the key in clear (`3812b1e5`).
+- **Chat.** Twitch is written to with a linked account and gives alerts,
+  YouTube is read and written, Kick is written to only (`b681a290`,
+  `e2af23d0`, `f02cd3ca`; ADR-0305, proposed); emote pictures, avatars
+  and badges, off until turned on (`4213fa57`, `97488c44`, `19d7432b`;
+  ADR-0280, proposed).
+  - Not run: any platform. The chat and part of the title interfaces were
+    written from their references as known and are to be verified.
+- **Stream keys in Windows' store.** The three live tests passed on a
+  hosted machine made for the run (`39113968`, GitHub Actions run
+  51110085398). They were not run on the owner's computer.
+
+#### Plugins (section 12)
+
+- **Settings > Plugins** installs, updates, takes back and uninstalls
+  (`f307f459`, `b6aae00e`; ADR-0290, proposed); the **Marketplace**
+  browses a signed registry the user names (`1298f6e3`, `10b9911a`;
+  ADR-0320, proposed). Open Record runs none.
+- **Media, templates and a packaging tool** (`3c5d1798`, `6921ef33`,
+  `3a389a8f`; ADR-0306, proposed). The mixer and Go Live offer no
+  plugin's effect or destination yet.
+- **Confinement.** Program plugins start with a restricted token at low
+  integrity (`31e5f407`, `66372f13`; ADR-0269); WebAssembly components
+  run on wasmtime with no file, network or clock (`7f39cd35`;
+  ADR-0311, proposed). Not run: a plugin on screen, a registry over the
+  Internet.
+
+#### Interface and platform (sections 3 and 11)
+
+- **French everywhere**, the services' reasons included (`767079f9`,
+  `e75d431e`, `466271ba`; ADR-0294, proposed). No native speaker has read
+  it.
+- **One Open Record at a time** (`6261a2ff`, `e9ba4a1b`; ADR-0314);
+  **panels in windows of their own** (`3520b82c`, `61ff8dac`; ADR-0315);
+  the main window back where it was (`44670f29`, `66d123cf`).
+- **Reading and reaching.** Opaque surfaces while Windows' transparency
+  effects are off (`db57bf11`), readable text on the bare window
+  (`af41a0b7`, `4dcb5185`), mixer controls that no longer overlap
+  (`d5ef097d`), every Production button reached by Tab (`b7737b88`).
+- **Figures.** Lost frames and the encoder's load in the transport bar
+  (`7bdb4749`), every canvas counted (`14ae27c8`).
+- **System.** The computer is kept awake while recording or live
+  (`27b5f331`, `ab035e69`); the installer and the app share the app
+  identity toasts need (`7d580ce9`); the exit waits for a replay and
+  cancels conversions (`20d0f578`, `35344823`).
+  - Not run: a toast, a global shortcut, a DPI change, a second display,
+    a real screen reader. Headless tests only.
+
+#### Security, tests and releases (sections 13 and 14)
+
+- **Every log line** goes through the redaction of secrets, paths and
+  names (`8c3b050f`). The threat model covers what the app starts
+  (`2c45a178`) and the plugins' supply chain (`45a3e816`); the owner has
+  not reviewed them.
+- **Hostile input.** Seeded random tests of the packet store (20 000
+  cases, `8e14fa11`), an RTMP server's setup (5 000, `12b6a0e2`), pending
+  settings (3 000, `72788c90`) and stinger folders (3 000, `f4361fe9`)
+  ran without a failure. Twitch and YouTube chat, video files, WHIP
+  answers, browser pipes and the registry index have theirs too
+  (`086a5427`, `c68b1a46`, `974c7f7c`, `abd42381`).
+- **Contracts.** The same checks run against each port's in-memory and
+  its own adapter (`f86a45bc`).
+- **A real desktop in CI.** A window raised, the display off and the
+  session locked are seen by the exposure tracker on a hosted machine
+  (`6aed9311`, `42005597`, runs 51195606437, 51207638929 and
+  51212238962).
+- **Releases.** cargo-audit beside cargo-deny, with no vulnerability and
+  two unmaintained crates explained (`2a80a6e2`); a bill of materials, the
+  installer's whole life checked, an attestation, the C runtime inside
+  the program (`8ddd7bd8`, `f7323229`, `48cfe3cb`, `99799f98`; ADR-0325,
+  proposed). Dry runs were green on `2ce2171e` and `9b502f2f`. No release
+  was published and nothing is signed with a certificate.
+- **Licences.** 586 third-party crates are linked, none under a GPL-family
+  licence alone (`3a94e1a8`, `0d30d448`, `8ed4851a`).
+
+#### Benchmarks (section 15)
+
+- Harness runs on the CPU and WARP, on a machine busy with builds, not a
+  baseline (`098b668c`, `52be6697`, `983fbf2f`); the owner's runs as one
+  command each beside a pinned OBS Studio 33.0.3 (`d167ac5c`, `72486eb9`,
+  `bbf61b43`; ADR-0326, proposed); rav1e against x264 at equal bitrates
+  on two synthetic clips, figures in `docs/benchmarks.md` (`2450ba7d`,
+  `5f7c3cbd`).
+  - Not run: any OBS measurement, an idle machine, the hardware encoder.
+
+#### State at the end
+
+- **Boxes.** `TASK.md` holds 118 open V1 boxes, parents included, and 16
+  after V1. The lead ticked the others after a second reading, in
+  `00a01ad5`, `56f4e8a6`, `a88ed3de`, `fe4be35c`, `1fd5b336`,
+  `bcaa6bf0`, `2114116f`, `1dac83e0` and `4fd3d107`, each with its limits
+  in its own note.
+- **Decisions.** Every record written until 2026-12-22 was accepted by
+  the owner (`d65bfc61`). 35 written since say Proposed; they are listed
+  once in `docs/owner-checks.md`.
+- **CI is not green.** No `ci` run on `main` has passed since `dc825184`
+  (run 50914024962). Of the last 400, read on 2026-12-23 at 01:05 UTC,
+  372 were cancelled by the next push, 27 failed and one was running. The
+  last two that finished stopped at a lint, on the three systems: `1034a4cc` in the interface and
+  `97e1c255` in the alerts service (runs 51197950313 and 51200961536),
+  followed in `0bb000e1` and `9ffec336`. Whether `4fd3d107` passes the
+  tests on a runner is not known. The `cargo-deny` workflow, which runs
+  cargo-audit too, passed on the runs read that day.
+- No full gate was run for this entry.
 
 ### 2026-12-22 — Cross-section rounds 2 to 7, design round 4 and UI round 5
 
@@ -7388,59 +7667,25 @@ each ran while other lanes still had uncommitted work in the tree.
 - Commit / PR: see the initial seven-commit scaffolding series on `main`
   at <https://github.com/BuuDevOff/OpenRecord/commits/main>.
 
-## Checkpoint for the next session
+## Where to resume
 
-Pick up here. State on 2026-12-13: ADR-0001 to ADR-0015, ADR-0017 to
-ADR-0022 and ADR-0025 accepted; ADR-0016, ADR-0023 and ADR-0026
-proposed. The paragraph below is the state of the first milestones.
-The GPUI window opens on Windows; Windows display capture through WGC works
-on real hardware; rav1e encodes AV1 on every platform; the in-house
-fragmented MP4 muxer writes files that ffprobe decodes in CI; the
-recording use case wires capture, CPU conversion, encoding and muxing
-into a file with a clean start and stop. `fmt`, `clippy -D warnings`, `test`,
-the architecture check and `cargo-deny` are green on Windows, Linux and
-macOS CI, with third-party actions pinned to reviewed SHAs. Task IDs
-below refer to `TASK.md`.
+State at `4fd3d107` (2026-12-23). This part is rewritten each time, not
+added to.
 
-### Decision items awaiting the owner
+1. **Get one `ci` run through.** Nothing can be released, and no test is
+   confirmed on the three systems, until `main` stays still for one run or
+   `ci.yml` stops cancelling its runs.
+2. **The owner's checks**, in the order of `docs/owner-checks.md`: the
+   display and window recorded with NVENC, a microphone, a platform.
+3. **What still needs code**, from `docs/progress/release-review.md`.
+4. **Decisions only the owner takes**: the licence and its holder (1.5a),
+   the protection of `main` (1.7b), the codec and licence questions
+   (2.4c), the 35 records still Proposed. They are in
+   `docs/owner-checks.md`.
 
-- 1.5a Final `LICENSE` (0.2-DRAFT): §8.1 governing law, legal review of
-  the §3.6 non-compete clause, CLA/DCO before the first alpha,
-  time-delayed open-source clause, trademark policy. Commercial use was
-  decided on 2026-12-12 (1.5b).
-- 1.7b Branch protection on `main` with `ci` and `cargo-deny` required.
-  This changes repository settings and ends direct pushes to `main`:
-  work then goes through short-lived branches and pull requests, as
-  `TASK.md` §1 asks.
-
-### Immediate next tasks (in dependency order)
-
-1. **Wire the merged services into the desktop app**: start the audio
-   engine and give `UiServices` an audio handle (6.1a matrix), scan for
-   recoveries at startup with a report (8.6d), stream controls and
-   per-channel status (9.4a, 9.5a), and draw the scene render list
-   through the compositor (5.x).
-2. **H.264 and HEVC in the multitrack writer**, so NVENC video and AAC
-   tracks share one file; today the multitrack writer takes AV1 only.
-3. **2.1e.2b — Media Foundation H.264** for GPUs other than NVIDIA
-   (the `avcC` sample entry exists since ADR-0018); needs an ADR.
-4. **Streaming reconnect budget**: the attempt count restarts after each
-   Live, so a server that accepts and then drops is retried forever.
-5. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
-   hardware or a desktop session; CI only proves they build and test.
-6. **Virtual camera timing checks under load**: `in_process.rs:733`
-   (sample spacing within 25 % of the frame interval) and
-   `worker.rs:231` (at least 2 idle ticks) have each failed in a full
-   `cargo test --workspace` and passed alone. Make them robust to a
-   loaded machine without weakening what they prove.
-
-### Known blockers to resume safely
-
-- Many TASK.md features require signing credentials, authorized provider
-  accounts, GPU/audio hardware and platform-licensed codec SDKs that are
-  not available in this execution environment. Flag each one as a
-  release blocker in its own `docs/progress.md` entry when it becomes
-  relevant.
+Known to stop some work here: no signing certificate, no platform
+account, no AMD or Intel graphics card, no camera, capture card or HDR
+display opened by a session, and no Linux or macOS desktop.
 
 ---
 
