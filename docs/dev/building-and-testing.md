@@ -90,7 +90,7 @@ Windows, Linux and macOS:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked --keep-going
 cargo run -p xtask --locked -- check-architecture   # Linux runner only
 cargo test --locked --no-fail-fast -p ...           # four groups of crates
 ```
@@ -100,10 +100,12 @@ tests of each system are cut into four groups of crates, listed in
 [`tools/ci/groups.py`](../../tools/ci/groups.py)
 ([ADR-0347](../adr/0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md)).
 `python3 tools/ci/groups.py packages sound` prints the `-p` arguments of
-one group. CI compiles without debug information, and has cargo refuse
-the warnings (`CARGO_BUILD_WARNINGS=deny cargo clippy --workspace
---all-targets --locked --keep-going`) in place of `-- -D warnings`: the
-answer is the same, and one run names the warnings of every crate.
+one group. CI compiles without debug information.
+
+`CARGO_BUILD_WARNINGS=deny` refuses every warning that `-- -D warnings`
+does, but goes on to the crates that use the one with a warning, so one
+run names them all. It also refuses the warnings of cargo itself, such as
+a dependency that a crate does not use.
 
 [`deny.yml`](../../.github/workflows/deny.yml) runs `cargo deny check`
 (licences, advisories, sources, bans; the policy is

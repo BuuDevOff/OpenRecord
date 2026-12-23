@@ -56,7 +56,8 @@ jobs, both red, took 37 and 48 minutes:
    same errors. Its steps no longer stop at the first one that fails, and
    cargo refuses the warnings itself (`CARGO_BUILD_WARNINGS=deny` with
    `--keep-going`): `-D warnings` stopped at the first crate with one and
-   said nothing of the crates that use it.
+   said nothing of the crates that use it. This also refuses the warnings
+   of cargo itself, such as a dependency that a crate does not use.
 2. **The tests run in four groups of crates per system**, `interface`,
    `sound`, `media` and `pipeline`, listed in `tools/ci/groups.py`. That
    script gives cargo the packages of a group and refuses to, for every
@@ -117,8 +118,8 @@ jobs, both red, took 37 and 48 minutes:
   A crate that forgot to ask for a feature now fails in CI. Our own crates
   get the same features either way: `render-probe` of `openrecord-ui` is
   the only one a test depends on, and that crate asks for it itself.
-- The first run after a change of `Cargo.lock` builds every dependency
-  again.
+- The first run after a change of `Cargo.lock`, `ci.yml` or `groups.py`
+  builds every dependency again.
 - A panic still says its file and line; a backtrace in a CI log no longer
   does.
 - When a group grows much longer than the others, move a crate in
