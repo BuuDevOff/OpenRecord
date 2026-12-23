@@ -173,6 +173,9 @@ too:
    files.
 4. Remove the virtual camera from its page before uninstalling, if it
    was installed: this removes its registry keys and its DLL.
+5. Delete what is left of Open Record in the temporary folder: the
+   `OpenRecord-update` and `OpenRecord-browser-source` folders, and any
+   `openrecord-settings-check-` folder a crash left.
 
 The uninstaller doing steps 1, 2 and 4 itself is a gap listed in the
 threat model (section 7).
