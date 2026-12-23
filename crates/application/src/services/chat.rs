@@ -307,8 +307,15 @@ impl ChatService {
         Ok(())
     }
 
-    /// Forget `key`'s chat if its adapter gave up or was joined with other
-    /// capabilities than `now`, for it to be joined anew.
+    /// `key`'s chat could not be joined: list it as given up, with why.
+    fn gave_up(&self, key: &ChannelKey, why: ChatError) {
+        let mut state = self.lock();
+        state.channel(key).status = ChatStatus::Failed(why);
+        state.changed();
+    }
+
+    /// Forget `key`'s chat if its adapter gave up, lost its sign-in or was
+    /// joined with other capabilities than `now`, for it to be joined anew.
     fn take_ended(&self, key: &ChannelKey, now: ChatCapabilities) -> Option<Joined> {
         let mut joined = self.lock_joined();
         let mut state = self.lock();

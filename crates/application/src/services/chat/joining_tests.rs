@@ -170,7 +170,7 @@ fn chats_of_platforms_without_a_provider_here_are_kept() {
 }
 
 #[test]
-fn a_channel_name_the_provider_refuses_is_counted_not_joined() {
+fn a_channel_name_the_provider_refuses_is_said_until_it_is_corrected() {
     let chat = Arc::new(ChatService::default());
     let twitch = Counting::new("twitch");
     let report = chat.join_destinations(
@@ -179,7 +179,17 @@ fn a_channel_name_the_provider_refuses_is_counted_not_joined() {
     );
     assert_eq!(report.refused, 1);
     assert_eq!(report.joined, 0);
-    assert_eq!(chat.channels().len(), 0);
+    let refused = ChatStatus::Failed(ChatError::InvalidChannel);
+    assert_eq!(chat.channels().len(), 1);
+    assert_eq!(chat.channels()[0].status, refused);
+    chat.join_destinations(
+        &providers(&twitch),
+        &[destination(1, "twitch", "one_word", true)],
+    );
+    let channels = chat.channels();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0].channel, "one_word");
+    assert_ne!(channels[0].status, refused);
 }
 
 #[test]

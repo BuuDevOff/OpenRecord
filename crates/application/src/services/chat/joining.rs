@@ -22,7 +22,8 @@ use crate::ports::chat::ChatProvider;
 pub struct JoinReport {
     /// Channels joined, now or before.
     pub joined: usize,
-    /// Channels whose provider refused the channel name.
+    /// Channels whose provider refused the channel name: each is listed as
+    /// a chat that gave up, for the user to be told.
     pub refused: usize,
     /// Channels left because no enabled destination names them any more.
     pub left: usize,
@@ -58,13 +59,14 @@ impl ChatService {
                 continue;
             };
             let key = ChannelKey::new(destination.platform.clone(), &destination.channel);
-            if !wanted.insert(key) {
+            if !wanted.insert(key.clone()) {
                 continue;
             }
             match self.join(provider.as_ref(), &destination.channel) {
                 Ok(()) => report.joined += 1,
                 Err(error) => {
                     warn!(%error, "a destination's chat was not joined");
+                    self.gave_up(&key, error);
                     report.refused += 1;
                 }
             }
@@ -73,11 +75,11 @@ impl ChatService {
             .iter()
             .map(|provider| provider.platform())
             .collect();
-        let stale: Vec<ChannelKey> = self
-            .lock_joined()
-            .keys()
-            .filter(|key| platforms.contains(&key.platform) && !wanted.contains(*key))
-            .cloned()
+        let mut known: BTreeSet<ChannelKey> = self.lock_joined().keys().cloned().collect();
+        known.extend(self.lock().statuses.keys().cloned());
+        let stale: Vec<ChannelKey> = known
+            .into_iter()
+            .filter(|key| platforms.contains(&key.platform) && !wanted.contains(key))
             .collect();
         for key in stale {
             self.leave(&key.platform, &key.channel);
