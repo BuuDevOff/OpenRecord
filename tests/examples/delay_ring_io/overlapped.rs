@@ -217,7 +217,7 @@ impl BlockWrite {
         Ok(Self(block))
     }
 
-    #[allow(clippy::unused_self)] // as on Windows
+    #[allow(clippy::unused_self, clippy::unnecessary_wraps)] // as on Windows
     pub fn result(&mut self, _wait: bool) -> Option<io::Result<()>> {
         Some(Ok(()))
     }
