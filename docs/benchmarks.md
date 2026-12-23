@@ -262,6 +262,7 @@ frame time or a cost: S-09 above measures those, and has not run.
 | NVENC H.264, HEVC and AV1 (NVIDIA) | Windows | untested | GPU tests here use WARP only |
 | Media Foundation hardware MFTs: AMD, Intel Quick Sync, NVIDIA | Windows | untested | no hardware MFT is opened in tests |
 | Media Foundation software HEVC | Windows | untested | needs the HEVC Video Extensions |
+| Opus (libopus), for WHIP | every system | untested | its 20 ms frames go through the delayed path as made-up packets only: `cargo test -p openrecord-application --lib an_opus_track_for_whip` |
 | Any AAC encoder | Linux, macOS | untested | no AAC adapter exists there |
 | Any hardware encoder (VA-API, VideoToolbox) | Linux, macOS | untested | no adapter exists |
 
