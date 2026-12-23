@@ -33,5 +33,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceWhyStorage, "Les fichiers du registre n’ont pas pu être écrits sur cet ordinateur."),
     (Key::MarketplaceManage, "Sur cet ordinateur"),
     (Key::MarketplaceManageBody, "Paramètres > Extensions montre les extensions installées et ce que chacune peut faire, les met à jour, les ramène à leur version précédente et les désinstalle, et installe une extension que vous avez sous forme de fichiers."),
-    (Key::PrivacyRegistry, "Le Marketplace ne se connecte au registre d’extensions que nomme votre fichier plugin-trust.json que lorsque vous lisez sa liste ou téléchargez une extension, sans compte, jeton ni identifiant."),
+    (Key::PrivacyRegistry, "Le Marketplace et Paramètres > Extensions ne se connectent au registre d’extensions que nomme votre fichier plugin-trust.json que lorsque vous lisez sa liste ou téléchargez une extension, sans compte, jeton ni identifiant."),
 ];

@@ -33,5 +33,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceWhyStorage, "The registry’s files could not be written to this computer."),
     (Key::MarketplaceManage, "On this computer"),
     (Key::MarketplaceManageBody, "Settings > Plugins shows the plugins installed and what each may do, updates them, takes them back and uninstalls them, and installs a plugin you have as files."),
-    (Key::PrivacyRegistry, "The Marketplace connects to the plugin registry your plugin-trust.json names only when you read its list or download a plugin, with no account, token or identifier."),
+    (Key::PrivacyRegistry, "The Marketplace and Settings > Plugins connect to the plugin registry your plugin-trust.json names only when you read its list or download a plugin, with no account, token or identifier."),
 ];

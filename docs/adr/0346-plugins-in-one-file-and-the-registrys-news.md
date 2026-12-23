@@ -76,7 +76,9 @@ Marketplace.
    out of date offers nothing until it is read again.
 10. **Reading the news turns nothing off.** The host turns a withdrawn
     plugin off as it accepts the list (ADR-0064) and refuses to turn it on
-    again; the news says that it did.
+    again; the news says that it did. `PluginRegistryPort` gains
+    `is_withdrawn`, answered from memory, since the shelf leaves withdrawn
+    versions out.
 
 ## Alternatives considered
 

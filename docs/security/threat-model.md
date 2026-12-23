@@ -190,7 +190,8 @@ The app opens the plugin host at launch (ADR-0256) and starts only the
 plugins the user turned on, after a prompt that lists every permission
 they ask for and grants all or none, and none in safe mode. The build ships no plugin and trusts no publisher's
 key. A registry is browsed only when the user's trust file names one, and
-read only when they ask in the Marketplace (ADR-0320).
+read only when they ask, in the Marketplace or in Settings > Plugins
+(ADR-0320, ADR-0346).
 
 The full plugin threat model is in
 [`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064;
