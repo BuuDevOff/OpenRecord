@@ -693,6 +693,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the name of a protocol, the same in every language",
     ),
     (
+        "views/settings/destinations/form.rs",
+        "Valid",
+        "a type's name in its Debug output, never shown",
+    ),
+    (
         "views/settings/destinations/mod.rs",
         "Listing",
         "a type's name in its Debug output, never shown",
