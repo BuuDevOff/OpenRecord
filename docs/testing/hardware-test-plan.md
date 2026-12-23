@@ -98,8 +98,8 @@ above rather than running a crate's whole suite.
 ## 3. Windows components without a device
 
 Windows only, on any Windows machine including CI. Media Foundation's
-AAC encoder and decoder and WASAPI's enumeration (zero endpoints is a
-valid answer).
+AAC encoder and decoder, Microsoft's software video encoders and WASAPI's
+enumeration (zero endpoints is a valid answer).
 `OPENRECORD_REQUIRE_MF=1` makes a missing Media Foundation AAC codec fail
 instead of skip.
 
@@ -112,6 +112,9 @@ cargo test -p openrecord-audio-devices --test wasapi_enumerate
 cargo test -p openrecord-virtual-camera-source --test in_process
 ```
 
+`mf_video_software` decodes what Microsoft's encoders write with ffmpeg:
+without ffmpeg and ffprobe on the `PATH` those tests print `SKIPPED` and
+pass, and no switch makes them fail. CI installs the two on Linux only.
 `video_file_source` reads AV1 and AAC files the workspace writes through
 Media Foundation's decoders. `in_process` loads the camera media source
 DLL that Cargo builds from the workspace into the test process, without
