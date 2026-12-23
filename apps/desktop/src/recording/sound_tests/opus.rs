@@ -41,22 +41,6 @@ pub(super) fn encoders() -> AudioEncoders {
     }
 }
 
-/// Record until the file holds its first picture, however busy the machine
-/// is, and a second more.
-fn record_a_second(recorder: &RecorderService) -> (RecordedFile, Option<String>) {
-    let path = recorder.start().expect("the recording starts");
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while std::fs::metadata(&path).map_or(0, |file| file.len()) == 0 {
-        assert!(Instant::now() < deadline, "no picture reached the file");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_secs(1));
-    let RecorderStatus::Recording { note, .. } = recorder.status() else {
-        panic!("not recording: {:?}", recorder.status());
-    };
-    (recorder.stop().expect("the recording stops"), note)
-}
-
 pub(super) fn tools_present() -> bool {
     let runs = |tool: &str| {
         Command::new(tool)
@@ -187,7 +171,7 @@ fn opus_tracks_are_recorded_in_mp4_matroska_and_webm() {
         // The engine mixes 100 ms behind the devices: let their tones
         // reach the tracks before the first picture.
         std::thread::sleep(Duration::from_millis(300));
-        let (file, note) = record_a_second(&recorder);
+        let (file, note) = record(&recorder, Duration::from_secs(1));
         assert_eq!(note, None, "a recording with sound has nothing to say");
         assert_eq!(
             crate::stop_media_on_exit(&recorder, &audio, Duration::from_secs(10)),
@@ -195,7 +179,7 @@ fn opus_tracks_are_recorded_in_mp4_matroska_and_webm() {
         );
         drop(feeder);
         assert!(file.complete, "{container}: {file:?}");
-        let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+        let report = reports.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(report.healthy(), "{container}: {report:?}");
         let packets: Vec<u64> = report.tracks.iter().map(|track| track.packets).collect();
 

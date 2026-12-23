@@ -182,7 +182,7 @@ fn a_recording_its_encoder_does_not_keep_up_with_is_told_and_keeps_its_sound() {
     println!("{seconds:.2} s of picture for {lasted:.2} s recorded");
     assert!(seconds > lasted - 1.5 && seconds < lasted + 0.5);
     // Not one sample is missing from the sound, which lasts as long.
-    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    let report = reports.recv_timeout(Duration::from_secs(30)).unwrap();
     let samples = report.gate.end.unwrap() - report.gate.origin.unwrap();
     assert_eq!(
         u64::try_from(samples).unwrap() * u64::from(video.timescale),

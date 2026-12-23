@@ -152,6 +152,7 @@ fn classic_recordings_with_their_tracks_are_finished_in_place_and_read_back() {
         std::thread::sleep(Duration::from_millis(200));
 
         let path = recorder.start().expect("the recording starts");
+        wait_for_a_picture(&path);
         std::thread::sleep(Duration::from_millis(1_500));
         if container == RecordingContainer::Mov {
             recorder.pause().expect("the recording pauses");

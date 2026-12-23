@@ -519,10 +519,22 @@ fn recorder<V: VideoSide + 'static>(launcher: AvLauncher<V>, dir: &Path) -> Reco
     )
 }
 
-/// Record for `duration`; returns the file and the note shown while it
-/// ran.
+/// Wait until the recording at `path` holds bytes. The muxers write
+/// nothing before the first picture, which a busy machine may encode long
+/// after the recording's clock started.
+fn wait_for_a_picture(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while std::fs::metadata(path).map_or(0, |file| file.len()) == 0 {
+        assert!(Instant::now() < deadline, "nothing was recorded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Record until the file holds its first picture and `duration` more;
+/// returns the file and the note shown while it ran.
 fn record(recorder: &RecorderService, duration: Duration) -> (RecordedFile, Option<String>) {
     let path = recorder.start().expect("the recording starts");
+    wait_for_a_picture(&path);
     std::thread::sleep(duration);
     let RecorderStatus::Recording { note, .. } = recorder.status() else {
         panic!("not recording: {:?}", recorder.status());
@@ -670,7 +682,7 @@ fn a_recording_holds_the_picture_and_every_routed_track_in_aac() {
     );
 
     assert!(file.complete, "{file:?}");
-    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    let report = reports.recv_timeout(Duration::from_secs(30)).unwrap();
     let data = std::fs::read(&file.path).unwrap();
     let movie = fmp4::read(&data).expect("a readable file");
     println!("{}", fmp4::describe(&movie));
@@ -775,6 +787,7 @@ fn a_choice_of_tracks_records_the_chosen_tracks_only() {
         let run = launcher
             .launch_selected(&path, RecordingContainer::FragmentedMp4, None, &choice)
             .unwrap_or_else(|error| panic!("{name} starts: {error:?}"));
+        wait_for_a_picture(&path);
         std::thread::sleep(Duration::from_millis(800));
         assert_eq!(run.note(), None, "{name}: nothing to say");
         let file = run.stop().expect("the recording stops");
@@ -908,6 +921,7 @@ fn a_recording_still_running_at_exit_ends_with_its_tracks_before_the_engine_stop
     );
     wait_for_streams(&backend, 2);
     let path = recorder.start().expect("the recording starts");
+    wait_for_a_picture(&path);
     std::thread::sleep(Duration::from_secs(1));
 
     // The window closed with the recording running: `main` stops it,
@@ -921,7 +935,7 @@ fn a_recording_still_running_at_exit_ends_with_its_tracks_before_the_engine_stop
 
     // The recording ended while the engine still ran: every track
     // reached the picture's last frame, to the sample.
-    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    let report = reports.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(report.gate.exit, AudioGateExit::Ended);
     let span = report.gate.end.unwrap() - report.gate.origin.unwrap();
     assert_eq!(report.tracks.len(), 6);
@@ -981,7 +995,7 @@ fn an_engine_still_starting_delays_a_free_name_only_and_is_named() {
     let waited = asked.elapsed();
     assert!(waited >= AUDIO_WAIT, "{waited:?}");
     assert_eq!(run.note().as_deref(), Some(NoSound::Starting.sentence()));
-    std::thread::sleep(Duration::from_millis(500));
+    wait_for_a_picture(&free);
     let file = run.stop().unwrap();
     assert!(file.complete, "{file:?}");
     let movie = fmp4::read(&std::fs::read(&free).unwrap()).unwrap();
@@ -1110,7 +1124,7 @@ fn go_live_encodes_the_master_mix_alone_beside_a_recording_with_its_tracks() {
 
     // The recording kept its six tracks beside it.
     assert!(file.complete, "{file:?}");
-    let file_sound = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    let file_sound = reports.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(file_sound.tracks.len(), 6);
     for track in &file_sound.tracks {
         assert!(track.gate.reached_end, "{}", track.name);
@@ -1258,7 +1272,7 @@ fn matroska_holds_the_picture_and_every_routed_track_in_aac() {
     drop(feeder);
     assert!(file.complete, "{file:?}");
     assert_eq!(file.path.extension().and_then(|e| e.to_str()), Some("mkv"));
-    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    let report = reports.recv_timeout(Duration::from_secs(30)).unwrap();
 
     let data = std::fs::read(&file.path).unwrap();
     let mkv = mkv::read(&data).expect("a readable Matroska file");
@@ -1539,15 +1553,22 @@ fn a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording() {
 
     let media = recorder.start().expect("the recording starts");
     assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");
-    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_a_picture(&media);
     assert_eq!(refused.load(Ordering::SeqCst), 0);
     // The transport bar reads the watch's free space while it records
     // (ADR-0162).
     let meters = meters.expect("the watch gives the output meters");
-    let space = meters
-        .sample()
-        .free_space
-        .expect("the free space is known while the recording is watched");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let space = loop {
+        if let Some(space) = meters.sample().free_space {
+            break space;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the free space is known while the recording is watched"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert!(space.total >= space.available, "{space:?}");
     full.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1618,7 +1639,12 @@ fn a_split_recording_writes_parts_named_after_the_first_with_their_journals() {
     let run = launcher
         .launch_split(&first, RecordingContainer::FragmentedMp4, split)
         .unwrap_or_else(|error| panic!("the recording starts: {error:?}"));
-    std::thread::sleep(Duration::from_millis(1800));
+    // The taken name, then two parts that were free.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while told.lock().unwrap().len() < 3 {
+        assert!(Instant::now() < deadline, "never split twice");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let file = run.stop().expect("the recording stops");
     assert!(file.complete, "{file:?}");
     assert_eq!(file.path, first);
