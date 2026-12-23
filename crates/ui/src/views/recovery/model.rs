@@ -11,7 +11,9 @@
 //! recovered from is dismissed (ADR-0126). Keep is the first answer of
 //! both.
 
-use openrecord_application::ports::recovery::{plain_bytes, plain_duration, SessionStatus};
+use openrecord_application::ports::recovery::{
+    plain_bytes, plain_duration, SessionStatus, UnrecoverableReason,
+};
 use openrecord_application::ports::startup_recovery::{
     ConfirmedDismissal, ConfirmedRemoval, MissingEnd, RecordingChoices, RecordingKey,
     RecoveryActionError, RecoveryItem, RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy,
@@ -485,7 +487,7 @@ impl RecoveryUi {
                     .dismissing
                     .as_ref()
                     .filter(|asked| asked.key == item.key)
-                    .map(|_| dismissal_question(&item.name, language));
+                    .map(|_| dismissal_question(item, language));
                 let dismissing = dismissal.is_some();
                 let question = removal.or(dismissal);
                 let confirmed_part =
@@ -574,7 +576,7 @@ fn describe(
     let reason_in = |key, reason: &str| fill(key, language, &[("reason", reason)]);
     match &item.step {
         RecoveryStep::Found => (
-            if item.repairable {
+            if item.repairable || item.status == UNREAD {
                 StatusTone::Warning
             } else {
                 StatusTone::Neutral
@@ -651,12 +653,17 @@ fn describe(
     }
 }
 
+/// A recording that is there and could not be read: open in another
+/// program, or on a failing drive. It may be whole.
+const UNREAD: SessionStatus = SessionStatus::Unrecoverable(UnrecoverableReason::Unreadable);
+
 /// What the scan found, as a sentence in `language`. A status the view
 /// has no sentence for is said in the port's words.
 fn found(status: SessionStatus, language: Language) -> String {
     match status {
         SessionStatus::Whole => text(Key::RecoveryFoundWhole, language).to_owned(),
         SessionStatus::Recoverable => text(Key::RecoveryFoundRecoverable, language).to_owned(),
+        UNREAD => text(Key::RecoveryFoundUnreadable, language).to_owned(),
         SessionStatus::Unrecoverable(reason) => fill(
             Key::RecoveryFoundUnrecoverable,
             language,
@@ -718,10 +725,15 @@ fn question(name: &str, copy: &RepairedCopy, language: Language) -> String {
     }
 }
 
-/// The question asked before the recording `name` is dismissed, in
+/// The question asked before the recording `item` is dismissed, in
 /// `language`.
-fn dismissal_question(name: &str, language: Language) -> String {
-    fill(Key::RecoveryDismissQuestion, language, &[("name", name)])
+fn dismissal_question(item: &RecoveryItem, language: Language) -> String {
+    let question = if item.status == UNREAD {
+        Key::RecoveryDismissUnreadQuestion
+    } else {
+        Key::RecoveryDismissQuestion
+    };
+    fill(question, language, &[("name", &item.name)])
 }
 
 /// The end a copy lacks, such as "at least 0.3 s at the end (85 KB)".
@@ -746,8 +758,6 @@ fn missing_end(missing: &MissingEnd, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
-
-    use openrecord_application::ports::recovery::UnrecoverableReason;
 
     use super::*;
 
@@ -1364,6 +1374,36 @@ mod tests {
         assert!(row.state.ends_with(". It is still listed."));
         assert_eq!(row.action, Some(RowAction::Dismiss));
         assert!(ui.ask_dismissal(key(1)));
+    }
+
+    /// A recording open in another program may be whole: the report does not
+    /// give it up, says what to do, and its question says the same.
+    #[test]
+    fn a_recording_that_could_not_be_read_is_not_said_to_be_lost() {
+        let status = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![item(1, "held.mp4", UNREAD)],
+            leftovers: 0,
+        });
+        let mut ui = shown(status);
+        offered(&mut ui, false);
+        assert!(ui.ask_dismissal(key(1)));
+        let english = row(&ui, 0);
+        assert_eq!(english.tone, StatusTone::Warning);
+        assert_eq!(
+            english.state,
+            "It could not be read, so what it holds is not known yet. Close the programs that \
+             have it open, then check again."
+        );
+        let question = english.question.expect("asked");
+        assert!(
+            question.contains("may still hold a recording"),
+            "{question}"
+        );
+        let french = ui.rows(Language::French).swap_remove(0);
+        assert!(french.state.contains("vérifiez à nouveau"), "{french:?}");
+        for said in [french.state, french.question.expect("asked")] {
+            assert!(!said.contains("Rien ne peut"), "{said}");
+        }
     }
 
     #[test]

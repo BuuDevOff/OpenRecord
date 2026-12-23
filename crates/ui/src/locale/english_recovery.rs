@@ -72,6 +72,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Nothing can be recovered: {reason}.",
     ),
     (
+        Key::RecoveryFoundUnreadable,
+        "It could not be read, so what it holds is not known yet. Close the programs that have \
+         it open, then check again.",
+    ),
+    (
         Key::RecoveryFoundNewer,
         "Recorded by a newer version of Open Record, so it is left alone.",
     ),
@@ -166,6 +171,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::RecoveryDismissQuestion,
         "Dismiss \"{name}\"? Nothing can be recovered from it. Nothing is deleted: it stays on \
          disk as it is, and it is not listed again unless it changes.",
+    ),
+    (
+        Key::RecoveryDismissUnreadQuestion,
+        "Dismiss \"{name}\"? It could not be read, so it may still hold a recording. Nothing is \
+         deleted: it stays on disk as it is, and it is listed again once it can be read.",
     ),
     (Key::RecoveryKeep, "Keep"),
     (Key::RecoveryKeepListed, "Keep listed"),

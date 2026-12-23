@@ -75,6 +75,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Rien ne peut être récupéré\u{a0}: {reason}.",
     ),
     (
+        Key::RecoveryFoundUnreadable,
+        "Il n’a pas pu être lu\u{a0}: ce qu’il contient n’est pas encore connu. Fermez les \
+         programmes qui l’ont ouvert, puis vérifiez à nouveau.",
+    ),
+    (
         Key::RecoveryFoundNewer,
         "Enregistré par une version plus récente d’Open Record, il n’est donc pas modifié.",
     ),
@@ -172,6 +177,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Écarter «\u{a0}{name}\u{a0}»\u{a0}? Rien ne peut en être récupéré. Rien n’est \
          supprimé\u{a0}: il reste sur le disque tel quel et ne sera plus listé, sauf s’il \
          change.",
+    ),
+    (
+        Key::RecoveryDismissUnreadQuestion,
+        "Écarter «\u{a0}{name}\u{a0}»\u{a0}? Il n’a pas pu être lu\u{a0}: il contient \
+         peut-être encore un enregistrement. Rien n’est supprimé\u{a0}: il reste sur le disque \
+         tel quel et sera de nouveau listé dès qu’il pourra être lu.",
     ),
     (Key::RecoveryKeep, "Conserver"),
     (Key::RecoveryKeepListed, "Garder dans la liste"),
