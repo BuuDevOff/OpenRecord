@@ -20,7 +20,7 @@ application watching the camera, or a real account.
 | Item | State | Evidence | Left |
 |---|---|---|---|
 | 7.1, 7.2 Encoders | NVENC, then the graphics card's encoder through Media Foundation, then Microsoft's, then rav1e at a smaller size | ADR-0018, ADR-0324, ADR-0330, `2bd7295a`, `d0532b1b` | an AMD and an Intel card |
-| VP8 and VP9 | written behind Media Foundation, not offered by the app | `b6a095a6` | nothing on Windows |
+| VP8 and VP9 | written behind Media Foundation, not offered by the app | `b6a095a6` | offering them, or leaving them out of V1 (7.1c.2) |
 | 7.3 Rate control | the same settings for every encoder; rav1e's are decoded by ffmpeg | `dde0af0f` | an encode on NVENC with saved settings |
 | 7.4 Sound codecs | AAC, Opus, FLAC and PCM | ADR-0310 | nothing on Windows |
 | 7.5 Containers | fragmented MP4, MP4, MOV, MKV and WebM, each checked before the start; every part of a split recording is converted | ADR-0070, ADR-0264, `8925600b`, `ede11541` | a file finished in the running app |

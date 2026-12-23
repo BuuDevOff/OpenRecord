@@ -762,7 +762,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   (opacity, plugin sources, scale filters, tall-canvas widgets, web
   pages and network videos), `audio-routing.json` to formats 10 to 12
   (sidechain and conditional nodes, Opus tracks, device outputs),
-  `workspace.json` to format 3 (where the panels' own windows were),
+  `workspace.json` to format 3 once a panel has had a window of its own,
   `studio.json` to format 2 (the stinger), and a settings export that
   holds studio mode, buffer sizes, the relay or the web page switch to
   format 2. Earlier builds refuse these files as newer.

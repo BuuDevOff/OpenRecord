@@ -4,7 +4,7 @@ What only the owner can do or decide, each thing once, the most important
 first. The development sessions open no app window, open no real device,
 install nothing and never use the graphics card's encoder, so none of the
 checks below has been made unless its line says so. The state is that of
-commit `4fd3d107` (2026-12-23).
+commit `4fd3d107` (2026-12-23), read again at `932a42ce`.
 
 **How to use it.** Tick a line, or tell the next session, once it is
 done; a failure is worth more than a success, so say what you saw.
@@ -63,8 +63,8 @@ Recording and files:
   bitrate. Two files and the stream are whole, at the bitrates chosen;
   say if a start was refused.
 - [ ] With a display plugged into the motherboard, on the processor's
-  own graphics: record it with NVENC. The picture is there. No test
-  passes a frame between two graphics cards.
+  own graphics: record it with NVENC and say what the file shows. No
+  test passes a frame between two graphics cards.
 - [ ] Record a screen that does not move for a minute with 5 B-frames
   (Settings > Output). The recording goes on. (`1c09d891`)
 - [ ] Press Win+Ctrl+Shift+B while a preview shows, then Record. It
