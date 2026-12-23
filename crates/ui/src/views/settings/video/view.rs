@@ -11,8 +11,8 @@ use gpui::{
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_domain::canvas::{
-    AspectPreset, CanvasError, CanvasSet, CanvasSettings, CanvasSetup, ConfiguredCanvas, FrameRate,
-    Size, MAX_CANVASES,
+    AspectPreset, CanvasColor, CanvasError, CanvasSet, CanvasSettings, CanvasSetup,
+    ConfiguredCanvas, FrameRate, Size, MAX_CANVASES,
 };
 use openrecord_domain::ids::CanvasId;
 
@@ -20,10 +20,10 @@ use super::super::page::{column, error_note, note, page_header};
 use super::super::status_pages::setup_now;
 use super::super::{program_facts, SettingsCategory, SettingsView};
 use super::{
-    canvas_summary, free_name, parse_canvas, rate_text, setup_label, shape_label, CanvasField,
-    CanvasFields, CanvasNotice, CanvasProblem, ADD_FOCUS, APPLY_FOCUS, CUSTOM_SHAPE,
-    DEFAULTS_FOCUS, FIELD_BYTES, RATE_HELP, READING, REMOVE_FOCUS, SETUPS, SETUP_FOCUS,
-    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
+    canvas_summary, color_index, color_label, free_name, parse_canvas, rate_text, setup_label,
+    shape_label, CanvasField, CanvasFields, CanvasNotice, CanvasProblem, ADD_FOCUS, APPLY_FOCUS,
+    COLOR_FOCUS, CUSTOM_SHAPE, DEFAULTS_FOCUS, FIELD_BYTES, RATE_HELP, READING, REMOVE_FOCUS,
+    SETUPS, SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
 };
 use crate::components::{
     button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
@@ -430,7 +430,7 @@ impl SettingsView {
     }
 
     /// One canvas: its name, switch and Remove with Custom picked, its
-    /// shape, its fields and Apply.
+    /// shape, its fields and Apply, and its colour.
     fn canvas_card(
         &mut self,
         canvas: &ConfiguredCanvas,
@@ -501,7 +501,51 @@ impl SettingsView {
         if let Some(fields) = self.canvas_fields(canvas, palette, cx) {
             card = card.child(fields);
         }
-        card
+        card.child(self.color_choice(canvas, palette, cx))
+    }
+
+    /// The colour `canvas` is recorded and streamed in.
+    fn color_choice(
+        &mut self,
+        canvas: &ConfiguredCanvas,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let id = canvas.id();
+        let language = locale::language(cx);
+        let labels =
+            CanvasColor::ALL.map(|color| SharedString::new_static(color_label(color, language)));
+        let this = cx.entity().downgrade();
+        let on_select: OnChange<usize> = std::rc::Rc::new(move |index: usize, _, cx| {
+            let Some(color) = CanvasColor::ALL.get(index).copied() else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.change_canvases(|set| set.set_color(id, color.space()), cx);
+            });
+        });
+        let focus = self.focus.get(COLOR_FOCUS, id.get(), cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choice = segmented(
+            SharedString::from(format!("video-colour-{}", id.get())),
+            &labels,
+            color_index(canvas.settings()),
+            &focus,
+            ringed,
+            palette,
+            &on_select,
+        )
+        .aria_label(fill(
+            Key::VideoColourName,
+            language,
+            &[("name", canvas.name())],
+        ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(note(text(Key::VideoColourChoice, language), palette))
+            .child(div().flex().flex_wrap().child(choice))
     }
 
     /// The width, height and rate fields of `canvas`, and Apply.

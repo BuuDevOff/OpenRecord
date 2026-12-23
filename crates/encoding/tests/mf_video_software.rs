@@ -34,7 +34,9 @@ use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::bitstream::{
     h264_nal, h264_nal_type, hevc_nal, hevc_nal_type, parse_avc_sps, split_annex_b,
 };
-use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
+use openrecord_media_core::{
+    ColorRange, ColorSpace, FrameRate, MatrixCoefficients, PixelFormat, Timestamp, VideoFrame,
+};
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 240;
@@ -624,6 +626,63 @@ fn h264_at_a_constant_bitrate_decodes_back_to_its_frames() {
         assert!(
             (0.8..=1.2).contains(&(kbps / f64::from(target))),
             "{kbps:.0} kbit/s for a {target} kbit/s target"
+        );
+    }
+}
+
+/// The range ffprobe reads in the H.264 stream itself: `pc` when full.
+fn stream_range(packets: &[EncodedPacket], name: &str) -> String {
+    let dir = scratch(name);
+    let stream = dir.join("stream.h264");
+    let bytes: Vec<u8> = packets
+        .iter()
+        .flat_map(|packet| packet.data.iter().copied())
+        .collect();
+    std::fs::write(&stream, bytes).expect("write the stream");
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-f", "h264", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=color_range"])
+        .args(["-of", "csv=p=0"])
+        .arg(&stream)
+        .output()
+        .expect("ffprobe runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// The full range a canvas chooses is written in the stream, where a
+/// platform reads it: a stream has no container that says it. Microsoft's
+/// encoder leaves the matrix out, which only files say then.
+#[test]
+fn h264_says_the_range_it_was_given() {
+    const NAME: &str = "h264_says_the_range_it_was_given";
+    if software_present(NAME, VideoCodec::H264).is_none() || !tools_present(NAME) {
+        return;
+    }
+    for (matrix, range) in [
+        (MatrixCoefficients::Bt709, ColorRange::Limited),
+        (MatrixCoefficients::Bt709, ColorRange::Full),
+        (MatrixCoefficients::Bt601, ColorRange::Limited),
+        (MatrixCoefficients::Bt601, ColorRange::Full),
+    ] {
+        let mut asked = config(
+            VideoCodec::H264,
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 1_000,
+                buffer_ms: 1_000,
+            },
+        );
+        asked.color_space = ColorSpace {
+            matrix,
+            range,
+            ..ColorSpace::BT709_SDR
+        };
+        let mut encoder = open(asked).expect("the encoder takes the colour");
+        let packets = encode(encoder.as_mut(), 5, WIDTH, &[]);
+        assert_eq!(
+            stream_range(&packets, "range") == "pc",
+            range == ColorRange::Full,
+            "{matrix:?} {range:?}"
         );
     }
 }

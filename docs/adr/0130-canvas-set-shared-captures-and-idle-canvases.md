@@ -121,8 +121,14 @@ Constraints:
   problem under its field and applied with Enter or Apply. Custom shows
   every canvas with a switch, Remove and Add canvas. A typed size keeps
   the canvas's mode: a PC canvas typed taller than wide is refused with a
-  message, not turned into a Mobile one. Output color is not offered on
-  the page; every canvas stays BT.709 SDR there.
+  message, not turned into a Mobile one. Output color is a choice of
+  four, all SDR and with BT.709 primaries and transfer: BT.709 or the
+  BT.601 matrix, in limited or full range (`CanvasColor`), which every
+  compositor converts to and every container describes; in the stream
+  itself Microsoft's software H.264 encoder says the range, not the
+  matrix. A color of the file
+  that is none of them (HDR10) is drawn, and shown, as BT.709: the canvases
+  are composed in 8 bits.
 - Every change is saved at once on the background executor; one made
   during a save is saved after it; a failed save puts back what was
   saved and says why.

@@ -803,8 +803,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateName, "{name} frame rate"),
     (
         Key::VideoColour,
-        "Each canvas is drawn in BT.709 SDR; its colour cannot be changed here yet.",
+        "Every canvas is drawn in SDR. Rec. 709 is the colour players and platforms expect; \
+         choose another only for a tool that asks for it.",
     ),
+    (Key::VideoColourChoice, "Colour"),
+    (Key::VideoColourName, "{name} colour"),
+    (Key::VideoRec709, "Rec. 709"),
+    (Key::VideoRec709Full, "Rec. 709, full range"),
+    (Key::VideoRec601, "Rec. 601"),
+    (Key::VideoRec601Full, "Rec. 601, full range"),
     (Key::VideoCanvases, "Canvases"),
     (Key::VideoAdd, "Add canvas"),
     (Key::VideoUseDefaults, "Use defaults"),

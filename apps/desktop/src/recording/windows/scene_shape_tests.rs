@@ -9,7 +9,7 @@ use openrecord_application::ports::capture::{
 };
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::services::program_output::ProgramRate;
-use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
+use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSetup};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
 
 use super::super::plan::{program_plan, VideoPath, FRAME_RATE, KEYFRAME_INTERVAL};
@@ -113,6 +113,31 @@ fn the_first_enabled_canvas_of_the_saved_set_is_composed() {
     assert_eq!(plan.capture.frame_rate, ntsc);
     // 2 s at 29.97 fps, rounded up: 59.94 frames.
     assert_eq!(plan.encoder.gop.keyframe_interval_frames, 60);
+}
+
+#[test]
+fn a_canvas_is_composed_and_encoded_in_the_colour_chosen_for_it() {
+    let store = InMemoryPreferencesStore::default();
+    let mut set = CanvasSet::standard();
+    let pc = set.canvases()[0].id();
+    for path in [NVENC, VideoPath::SoftwareAv1] {
+        for (kept, drawn) in [
+            (
+                CanvasColor::Rec709Full.space(),
+                CanvasColor::Rec709Full.space(),
+            ),
+            (CanvasColor::Rec601.space(), CanvasColor::Rec601.space()),
+            // None of the choices: Rec. 709, as Settings shows it.
+            (ColorSpace::BT2020_HDR10, ColorSpace::BT709_SDR),
+        ] {
+            set.set_color(pc, kept).unwrap();
+            store.save_canvas_set(Some(&set)).unwrap();
+            let shape = SceneShape::read(path, Some(&store));
+            assert_eq!(shape.canvas.color_space, drawn);
+            let plan = shape.apply(program_plan(path, ProgramRate::Recording, source()));
+            assert_eq!(plan.encoder.color_space, drawn);
+        }
+    }
 }
 
 #[test]

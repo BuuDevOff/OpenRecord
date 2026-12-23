@@ -34,8 +34,15 @@ the system's credential store.
 only**, **PC and Mobile** or **Custom**, each with its **Width**,
 **Height** (128 to 8192 px, even) and **Frame rate** (1 to 240, such as
 30 or 59.94). In Custom you can **Add canvas**, turn canvases on and off
-and remove them; **Apply** saves, **Use defaults** goes back. Each canvas
-is drawn in BT.709 SDR; its colour cannot be changed here yet.
+and remove them; **Apply** saves, **Use defaults** goes back.
+
+**Colour** is what a canvas is recorded and streamed in, always in SDR:
+**Rec. 709**, the one players and platforms expect, or **Rec. 601**, each in
+limited or **full range**. Change it only for a tool that asks for it: a
+player that does not read the colour of a file shows another one too dark,
+too bright or slightly off. Without a graphics card's encoder, a stream
+in Rec. 601 does not say so, and shows slightly off colours; files do say
+it. It is used from the next start. The virtual camera stays in Rec. 709.
 
 Record and Go Live compose the first canvas that is on, and every other
 canvas that is on beside it, each at its own size and frame rate with

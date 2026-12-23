@@ -20,7 +20,7 @@ use openrecord_application::services::multi_canvas::{CanvasPipelines, CanvasRefu
 use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
-use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
+use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
 use openrecord_domain::source::SourceKind;
 use openrecord_gpu::d3d11::AdapterPreference;
 use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock, VideoFrame};
@@ -289,6 +289,38 @@ fn the_mobile_canvas_records_alone_when_it_is_the_programs() {
     let data = std::fs::read(path).unwrap();
     let read = mkv::read(&data).expect("a readable Matroska file");
     assert_eq!(read.tracks[0].pixels, Some((144, 256)));
+}
+
+/// The colour chosen for a canvas is the one of its own file, beside a
+/// canvas of another (TASK.md 5.6).
+#[test]
+fn each_canvas_records_in_the_colour_chosen_for_it() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let mut set = small_canvases();
+    let mobile = set.canvases()[1].id();
+    set.set_color(mobile, CanvasColor::Rec601Full.space())
+        .unwrap();
+    let program = program(white_corner(), &clock, &set);
+    let recorder = recorder(&program, &clock);
+    let scratch = Scratch::new("colours");
+    let runs = set.canvases().iter().map(|canvas| {
+        let path = scratch.0.join(format!("{}.mkv", canvas.id().get()));
+        (record(&recorder, &path, canvas), path)
+    });
+    let runs: Vec<_> = runs.collect();
+    for (run, _) in &runs {
+        wait_recorded(run.as_ref(), Duration::from_millis(400));
+    }
+    let colours: Vec<_> = runs
+        .into_iter()
+        .map(|(run, path)| {
+            assert!(run.stop().expect("it stops").complete);
+            let data = std::fs::read(path).unwrap();
+            mkv::read(&data).expect("a readable file").tracks[0].colour
+        })
+        .collect();
+    // Matrix, range (1 limited, 2 full), transfer and primaries.
+    assert_eq!(colours, [Some((1, 1, 1, 1)), Some((6, 2, 1, 1))]);
 }
 
 /// TASK.md 5.8, on running pipelines: the Mobile canvas is on in Settings

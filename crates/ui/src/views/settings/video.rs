@@ -3,9 +3,10 @@
 //!
 //! The Canvases section picks the setup: PC only, Mobile only, PC and
 //! Mobile, or Custom. Each canvas shown has its shape (an aspect preset at
-//! its standard size, or a custom size), its width, its height and its
-//! frame rate. Custom shows every canvas, each with a switch that turns it
-//! on or off and a Remove button, and Add canvas. Typed values are checked
+//! its standard size, or a custom size), its width, its height, its frame
+//! rate and its colour. Custom shows every canvas, each with a switch that
+//! turns it on or off and a Remove button, and Add canvas. Typed values are
+//! checked
 //! as they are typed, each problem under its own field, and applied with
 //! Enter or Apply. The canvas set checks every change before it is shown;
 //! a refused change says why and changes nothing.
@@ -22,9 +23,9 @@ use std::collections::HashSet;
 
 use gpui::{App, Entity, SharedString, Subscription};
 use openrecord_domain::canvas::{
-    check_frame_rate, check_shape, AspectPreset, CanvasError, CanvasMode, CanvasRateError,
-    CanvasSet, CanvasSettings, CanvasSetup, ConfiguredCanvas, FrameRate, Size, MAX_CANVASES,
-    MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE,
+    check_frame_rate, check_shape, AspectPreset, CanvasColor, CanvasError, CanvasMode,
+    CanvasRateError, CanvasSet, CanvasSettings, CanvasSetup, ConfiguredCanvas, FrameRate, Size,
+    MAX_CANVASES, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE,
 };
 use openrecord_domain::ids::CanvasId;
 
@@ -39,6 +40,8 @@ const FIELD_BYTES: usize = 24;
 pub(super) const SETUP_FOCUS: &str = "video-setup";
 /// Focus kind of a canvas's shape choice, numbered by canvas.
 pub(super) const SHAPE_FOCUS: &str = "video-shape";
+/// Focus kind of a canvas's colour choice, numbered by canvas.
+pub(super) const COLOR_FOCUS: &str = "video-colour";
 /// Focus kind of a canvas's switch, numbered by canvas.
 pub(super) const SWITCH_FOCUS: &str = "video-enabled";
 /// Focus kind of a canvas's Apply button, numbered by canvas.
@@ -109,6 +112,26 @@ fn shape_label(index: usize, language: Language) -> SharedString {
         || text(Key::VideoCustomSize, language).into(),
         |preset| preset.to_string().into(),
     )
+}
+
+/// The words of `color` in the colour choice, in `language`.
+pub(super) fn color_label(color: CanvasColor, language: Language) -> &'static str {
+    let key = match color {
+        CanvasColor::Rec709 => Key::VideoRec709,
+        CanvasColor::Rec709Full => Key::VideoRec709Full,
+        CanvasColor::Rec601 => Key::VideoRec601,
+        CanvasColor::Rec601Full => Key::VideoRec601Full,
+    };
+    text(key, language)
+}
+
+/// The index in the colour choice of the colour a canvas of `settings` is
+/// drawn in: Rec. 709 when the one kept is none of the choices, as the
+/// program draws it then.
+pub(super) fn color_index(settings: CanvasSettings) -> usize {
+    CanvasColor::of(settings.color)
+        .and_then(|color| CanvasColor::ALL.iter().position(|known| *known == color))
+        .unwrap_or(0)
 }
 
 /// The index in the shape choice of the preset `size` has, or

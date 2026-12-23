@@ -71,6 +71,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4, VT_UI8};
 
 use super::choice::limits;
+use super::color::color_attributes;
 use super::com::{apartment_error, backend_error, ensure_mta, MfRuntime};
 use super::enumerate::{subtype, Listed};
 use super::mapping::{plan, CodecProperty, CodecValue, EncodePlan};
@@ -161,6 +162,9 @@ fn video_type(subtype: &GUID, config: &VideoEncoderConfig) -> windows::core::Res
             &MF_MT_INTERLACE_MODE,
             u32::try_from(MFVideoInterlace_Progressive.0).unwrap_or(2),
         )?;
+        for (attribute, value) in color_attributes(config.color_space) {
+            media_type.SetUINT32(attribute, value)?;
+        }
         Ok(media_type)
     }
 }

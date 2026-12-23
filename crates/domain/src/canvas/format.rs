@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-use openrecord_media_core::{ColorSpace, FrameRate, MatrixCoefficients};
+use openrecord_media_core::{ColorRange, ColorSpace, FrameRate, MatrixCoefficients};
 use thiserror::Error;
 
 use super::{CanvasMode, Size};
@@ -351,4 +351,53 @@ pub fn check_color(color: ColorSpace) -> Result<(), CanvasColorError> {
         return Err(CanvasColorError::Rgb);
     }
     Ok(())
+}
+
+/// The output colours the user chooses from for a canvas: the ones every
+/// compositor converts to and every encoder of the app describes, in SDR.
+/// The primaries and the transfer stay BT.709's, as the pictures are drawn
+/// with them; what changes is how they are turned into Y'CbCr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasColor {
+    /// BT.709 in limited range: what players and platforms expect.
+    Rec709,
+    /// BT.709 in full range.
+    Rec709Full,
+    /// The BT.601 matrix in limited range.
+    Rec601,
+    /// The BT.601 matrix in full range.
+    Rec601Full,
+}
+
+impl CanvasColor {
+    /// Every choice, the usual one first.
+    pub const ALL: [Self; 4] = [
+        Self::Rec709,
+        Self::Rec709Full,
+        Self::Rec601,
+        Self::Rec601Full,
+    ];
+
+    /// The colour as frames and encoders describe it.
+    #[must_use]
+    pub const fn space(self) -> ColorSpace {
+        let (matrix, range) = match self {
+            Self::Rec709 => (MatrixCoefficients::Bt709, ColorRange::Limited),
+            Self::Rec709Full => (MatrixCoefficients::Bt709, ColorRange::Full),
+            Self::Rec601 => (MatrixCoefficients::Bt601, ColorRange::Limited),
+            Self::Rec601Full => (MatrixCoefficients::Bt601, ColorRange::Full),
+        };
+        ColorSpace {
+            matrix,
+            range,
+            ..ColorSpace::BT709_SDR
+        }
+    }
+
+    /// The choice that `color` is, or `None` for a colour kept in a file
+    /// that is none of them.
+    #[must_use]
+    pub fn of(color: ColorSpace) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| known.space() == color)
+    }
 }

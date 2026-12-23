@@ -40,7 +40,8 @@ frame rate or audio, and the form no longer offered the last two
    its canvas, so it is composed at the canvas's own size and the finished
    frame is averaged down: to the canvas's own shape within the pixels of
    640×360 (360×640 for a 9:16 canvas), its sides even, one frame of every
-   few so that at most 30 per second are encoded, in SDR BT.709.
+   few so that at most 30 per second are encoded, in the canvas's own
+   colour, SDR BT.709 unless another is chosen (ADR-0130).
 3. **Canvases beside the program as with NVENC.** ADR-0276 holds on both
    paths: each other enabled canvas gets a pipeline of its own, on the same
    device and the same shared captures, encoded by a rav1e of its own.

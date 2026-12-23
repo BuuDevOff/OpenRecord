@@ -899,9 +899,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateName, "Fréquence d’images de {name}"),
     (
         Key::VideoColour,
-        "Chaque canevas est dessiné en BT.709 SDR\u{a0}; sa couleur ne peut pas encore être \
-         changée ici.",
+        "Chaque canevas est dessiné en SDR. Rec. 709 est la couleur attendue par les lecteurs \
+         et les plateformes\u{a0}; n’en choisissez une autre que pour un outil qui la demande.",
     ),
+    (Key::VideoColourChoice, "Couleur"),
+    (Key::VideoColourName, "Couleur de {name}"),
+    (Key::VideoRec709, "Rec. 709"),
+    (Key::VideoRec709Full, "Rec. 709, plage complète"),
+    (Key::VideoRec601, "Rec. 601"),
+    (Key::VideoRec601Full, "Rec. 601, plage complète"),
     (Key::VideoCanvases, "Canevas"),
     (Key::VideoAdd, "Ajouter un canevas"),
     (Key::VideoUseDefaults, "Valeurs par défaut"),

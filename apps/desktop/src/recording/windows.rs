@@ -47,7 +47,7 @@ use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_capture::windows::duplication::DxgiDuplicationPort;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
-use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
+use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_encoding::{MediaFoundationBackend, Rav1eBackend};
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
@@ -634,8 +634,9 @@ impl SceneShape {
 
     /// The canvas of `settings` on `path`: its size, frame rate and
     /// output colour, composed in NV12. The software path encodes it
-    /// smaller, at 30 frames per second at most, in SDR BT.709
-    /// (ADR-0321).
+    /// smaller, at 30 frames per second at most (ADR-0321). A colour kept
+    /// that is none of the choices of Settings, which no path composes, is
+    /// BT.709 as Settings shows it.
     fn of_settings(path: VideoPath, settings: CanvasSettings) -> Self {
         let size = (settings.size.width, settings.size.height);
         Self {
@@ -643,10 +644,9 @@ impl SceneShape {
                 width: size.0,
                 height: size.1,
                 pixel_format: PixelFormat::Nv12,
-                color_space: match path {
-                    VideoPath::NvencH264 | VideoPath::MediaFoundationH264 { .. } => settings.color,
-                    VideoPath::SoftwareAv1 => path.canvas().color_space,
-                },
+                color_space: CanvasColor::of(settings.color)
+                    .unwrap_or(CanvasColor::Rec709)
+                    .space(),
             },
             frame_rate: path.encoded_rate(settings.frame_rate),
             encoded: path.encoded_size(size),

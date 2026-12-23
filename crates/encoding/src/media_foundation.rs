@@ -26,6 +26,8 @@ mod asynchronous_tests;
 #[cfg(windows)]
 mod backend;
 #[cfg(windows)]
+mod color;
+#[cfg(windows)]
 mod com;
 #[cfg(windows)]
 mod decoder;

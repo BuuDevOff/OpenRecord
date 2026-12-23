@@ -501,3 +501,13 @@ fn a_stored_set_keeps_its_next_identifier() {
         Err(CanvasError::Empty)
     );
 }
+
+#[test]
+fn every_colour_offered_is_a_canvas_colour_of_its_own() {
+    assert_eq!(CanvasColor::Rec709.space(), ColorSpace::BT709_SDR);
+    for color in CanvasColor::ALL {
+        assert_eq!(check_color(color.space()), Ok(()));
+        assert_eq!(CanvasColor::of(color.space()), Some(color));
+    }
+    assert_eq!(CanvasColor::of(ColorSpace::BT2020_HDR10), None);
+}

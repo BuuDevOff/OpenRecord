@@ -2375,6 +2375,14 @@ keys! {
     VideoHeightName = "settings.video.height_name",
     VideoRateName = "settings.video.rate_name",
     VideoColour = "settings.video.colour",
+    VideoColourChoice = "settings.video.colour_choice",
+    /// The accessible name of a canvas's colour choice: `{name}` is the
+    /// canvas.
+    VideoColourName = "settings.video.colour_name",
+    VideoRec709 = "settings.video.rec709",
+    VideoRec709Full = "settings.video.rec709_full",
+    VideoRec601 = "settings.video.rec601",
+    VideoRec601Full = "settings.video.rec601_full",
     VideoCanvases = "settings.video.canvases",
     VideoAdd = "settings.video.add",
     VideoUseDefaults = "settings.video.use_defaults",

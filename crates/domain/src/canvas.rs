@@ -22,9 +22,9 @@ pub mod set;
 mod tests;
 
 pub use format::{
-    check_color, check_frame_rate, check_size, AspectPreset, AspectRatio, CanvasColorError,
-    CanvasRateError, CanvasSizeError, MAX_CANVAS_FPS, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE,
-    MIN_CANVAS_FPS, MIN_CANVAS_SIDE,
+    check_color, check_frame_rate, check_size, AspectPreset, AspectRatio, CanvasColor,
+    CanvasColorError, CanvasRateError, CanvasSizeError, MAX_CANVAS_FPS, MAX_CANVAS_PIXELS,
+    MAX_CANVAS_SIDE, MIN_CANVAS_FPS, MIN_CANVAS_SIDE,
 };
 pub use set::{
     check_shape, CanvasError, CanvasSet, CanvasSettings, CanvasSetup, ConfiguredCanvas,

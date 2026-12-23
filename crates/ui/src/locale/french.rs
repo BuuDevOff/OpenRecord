@@ -92,6 +92,8 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::AudioKbps,
     Key::ChannelDetail,
     Key::RecordPauseLabel,
+    Key::VideoRec709,
+    Key::VideoRec601,
 ];
 
 /// The keys of the first areas with their French text: the Language section

@@ -13,17 +13,19 @@ use gpui::{
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_domain::canvas::{
-    AspectPreset, CanvasError, CanvasMode, CanvasSet, CanvasSettings, CanvasSetup, FrameRate, Size,
-    MAX_CANVASES, MAX_CANVAS_FPS, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE,
+    AspectPreset, CanvasColor, CanvasError, CanvasMode, CanvasSet, CanvasSettings, CanvasSetup,
+    FrameRate, Size, MAX_CANVASES, MAX_CANVAS_FPS, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE,
+    MIN_CANVAS_SIDE,
 };
 use openrecord_domain::ids::CanvasId;
 
 use super::video::{
-    canvas_summary, parse_canvas, parse_rate, parse_size, rate_text, refusal, setup_label,
-    shape_index, CanvasField, CanvasNotice, CanvasProblem, CanvasSection, ADD_FOCUS, APPLY_FOCUS,
-    CUSTOM_SHAPE, DEFAULTS_FOCUS, NOT_A_RATE, NOT_PIXELS, NOT_SQUARE, NOT_TALL, NOT_WIDE, ODD,
-    RATE_DENOMINATOR, RATE_HELP, RATE_OUT_OF_RANGE, READING, REMOVE_FOCUS, SETUPS, SETUP_FOCUS,
-    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE, TOO_MANY_PIXELS, TOO_SMALL,
+    canvas_summary, color_index, color_label, parse_canvas, parse_rate, parse_size, rate_text,
+    refusal, setup_label, shape_index, CanvasField, CanvasNotice, CanvasProblem, CanvasSection,
+    ADD_FOCUS, APPLY_FOCUS, COLOR_FOCUS, CUSTOM_SHAPE, DEFAULTS_FOCUS, NOT_A_RATE, NOT_PIXELS,
+    NOT_SQUARE, NOT_TALL, NOT_WIDE, ODD, RATE_DENOMINATOR, RATE_HELP, RATE_OUT_OF_RANGE, READING,
+    REMOVE_FOCUS, SETUPS, SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE,
+    TOO_MANY_PIXELS, TOO_SMALL,
 };
 use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
@@ -541,6 +543,40 @@ fn the_setup_the_shapes_and_the_fields_are_set_and_saved_from_the_keyboard() {
     assert_eq!(preferences.canvas_set().unwrap(), None);
     assert_eq!(shown(&view, &cx), Some(CanvasSet::standard()));
     assert_eq!(typed(&view, &mut cx, pc), ["1920", "1080", "60"]);
+}
+
+/// Each canvas has a colour of its own, picked with the arrow keys, kept
+/// through a change of its size and drawn back when the page opens again.
+#[test]
+fn each_canvas_keeps_a_colour_of_its_own() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let (pc, mobile) = (CanvasId::from_raw(1), CanvasId::from_raw(2));
+    let colour = drawn(&view, &cx, COLOR_FOCUS, mobile.get());
+    tab_to(&mut cx, &colour, "the Mobile canvas's colour");
+    press(&mut cx, "right");
+    press(&mut cx, "right");
+    press(&mut cx, "right");
+    let [_, _, mobile_rate] = inputs(&view, &mut cx, mobile);
+    tab_to(&mut cx, &mobile_rate, "the Mobile canvas's frame rate");
+    retype(&mut cx, "30");
+    press(&mut cx, "enter");
+
+    let saved = preferences.canvas_set().unwrap().expect("a set");
+    let settings = |id| saved.get(id).unwrap().settings();
+    assert_eq!(settings(mobile).color, CanvasColor::Rec601Full.space());
+    assert_eq!(settings(mobile).frame_rate, rate(30, 1));
+    assert_eq!(settings(pc), CanvasSettings::standard_pc());
+
+    let en = Language::English;
+    assert_eq!(
+        color_label(CanvasColor::ALL[color_index(settings(mobile))], en),
+        "Rec. 601, full range"
+    );
+    assert_eq!(
+        color_label(CanvasColor::ALL[color_index(settings(pc))], en),
+        "Rec. 709"
+    );
 }
 
 #[test]
