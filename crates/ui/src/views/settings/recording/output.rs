@@ -685,10 +685,10 @@ impl SettingsView {
             .is_some_and(OutputChoices::in_vp9);
         labelled(title, choices)
             .child(note(text(Key::RemuxHelp, language), palette))
-            .children(
-                (in_vp9 && current != AutoRemux::Off)
-                    .then(|| note(text(Key::RemuxNotVp9, language), palette)),
-            )
+            .children((in_vp9 && current != AutoRemux::Off).then(|| {
+                note(text(Key::RemuxNotVp9, language), palette)
+                    .debug_selector(|| "recording-remux-not-vp9".to_owned())
+            }))
     }
 
     fn output_button(

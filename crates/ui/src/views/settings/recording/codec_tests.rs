@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use gpui::{Entity, VisualTestContext};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
 use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+use openrecord_application::services::remux::AutoRemux;
 
 use super::codec::{shown, Shown, CODEC_FOCUS};
 use super::output::{OutputChoice, CONTAINER_FOCUS};
@@ -110,12 +112,20 @@ fn vp9_is_chosen_from_the_keyboard_and_kept() {
     assert_eq!(preferences.recording_codec().unwrap(), RecordingCodec::Vp9);
     // Such a recording does not fill the replay, and the page says so.
     assert!(cx.debug_bounds("recording-replay-stream-only").is_some());
+    // Nor is it converted, which is said once the conversion is on.
+    assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());
+    view.update(&mut cx, |view, cx| {
+        view.save_output(OutputChoice::Remux(AutoRemux::To(Container::Mp4)), cx);
+    });
+    frame(&mut cx);
+    assert!(cx.debug_bounds("recording-remux-not-vp9").is_some());
     press(&mut cx, "left");
     assert_eq!(
         preferences.recording_codec().unwrap(),
         RecordingCodec::Usual
     );
     assert!(cx.debug_bounds("recording-replay-stream-only").is_none());
+    assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());
 }
 
 /// A format that takes no VP9 shows no choice and asks for no encoder; the
