@@ -27,6 +27,7 @@ use crate::ports::audio_engine::{AudioMeterSource, MeterReading};
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
+use crate::ports::preferences::ProcessingPreferences;
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_keep_days, is_valid_language_tag, is_valid_recordings_folder,
     is_valid_reserve_mib, AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode,
@@ -238,6 +239,7 @@ pub struct InMemoryPreferencesStore {
     /// `None` until the user changes it: on.
     system_notifications: Mutex<Option<bool>>,
     output_video: Mutex<Option<OutputVideoSettings>>,
+    processing: Mutex<ProcessingPreferences>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -252,6 +254,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.output_video.lock().map_err(|_| poisoned())? = Some(settings);
+        Ok(())
+    }
+
+    fn processing(&self) -> Result<ProcessingPreferences, ApplicationError> {
+        Ok(*self.processing.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_processing(&self, processing: ProcessingPreferences) -> Result<(), ApplicationError> {
+        if !processing.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the graphics card or the threads are not valid".into(),
+            ));
+        }
+        *self.processing.lock().map_err(|_| poisoned())? = processing;
         Ok(())
     }
 

@@ -43,6 +43,10 @@ pub enum AdapterPreference {
     /// the Media Foundation encoders of its driver ask of the device they
     /// read textures of (ADR-0330).
     Video(i64),
+    /// The adapter with this locally unique identifier
+    /// ([`AdapterInfo::luid`]), without asking for video support: the
+    /// graphics card the user chose (ADR-0345).
+    Adapter(i64),
     /// The WARP software rasterizer. For tests: it runs everywhere, slowly.
     Warp,
 }
@@ -135,7 +139,9 @@ fn adapter_and_driver(
         AdapterPreference::Vendor(vendor) => {
             (Some(find_vendor_adapter(vendor)?), D3D_DRIVER_TYPE_UNKNOWN)
         }
-        AdapterPreference::Video(luid) => (Some(find_adapter(luid)?), D3D_DRIVER_TYPE_UNKNOWN),
+        AdapterPreference::Video(luid) | AdapterPreference::Adapter(luid) => {
+            (Some(find_adapter(luid)?), D3D_DRIVER_TYPE_UNKNOWN)
+        }
     })
 }
 
@@ -521,6 +527,20 @@ mod tests {
             Err(error) => println!("WARP takes no video support here: {error}"),
         }
         let gone = D3d11Device::create(AdapterPreference::Video(i64::MAX));
+        assert!(matches!(gone, Err(GpuError::NoAdapter(_))), "{gone:?}");
+    }
+
+    /// WARP by its identifier, as a graphics card the user chose is opened.
+    #[test]
+    fn an_adapter_is_opened_by_its_identifier_and_a_missing_one_is_said() {
+        let listed = enumerate_adapters().expect("DXGI lists its adapters");
+        let Some(warp) = listed.iter().find(|adapter| adapter.software) else {
+            println!("SKIPPED: DXGI lists no software adapter");
+            return;
+        };
+        let device = D3d11Device::create(AdapterPreference::Adapter(warp.luid)).expect("WARP");
+        assert_eq!(device.adapter().luid, warp.luid);
+        let gone = D3d11Device::create(AdapterPreference::Adapter(i64::MAX));
         assert!(matches!(gone, Err(GpuError::NoAdapter(_))), "{gone:?}");
     }
 

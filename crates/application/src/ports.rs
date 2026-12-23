@@ -19,6 +19,7 @@ pub mod emergency_reserve;
 pub mod encoding;
 pub mod exposure;
 pub mod global_hotkeys;
+pub mod graphics_cards;
 pub mod instant_delay;
 pub mod keep_awake;
 pub mod library_index;

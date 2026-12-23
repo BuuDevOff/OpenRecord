@@ -68,7 +68,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
     "v14.json", "v15.json", "v16.json", "v17.json", "v18.json", "v19.json", "v20.json",
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
-    "v26.json", "v27.json", "v28.json",
+    "v26.json", "v27.json", "v28.json", "v29.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -465,6 +465,14 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     assert_eq!(v28.repaired_copies_folder().unwrap(), None);
     assert_eq!(v28.emergency_reserve_mib().unwrap(), None);
     assert_eq!(v28.keep_days().unwrap(), None);
+    // Before version 30, the graphics card and the threads automatic.
+    let v29 = open("preferences/v29.json");
+    assert_eq!(v29.keep_days().unwrap(), Some(30));
+    let processing = v29.processing().unwrap();
+    assert_eq!(
+        (processing.graphics_card, processing.software_threads),
+        (None, None)
+    );
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

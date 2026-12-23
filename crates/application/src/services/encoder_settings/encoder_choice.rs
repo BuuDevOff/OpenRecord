@@ -28,6 +28,15 @@ pub enum EncoderInUse {
 /// Why an encoder that comes earlier in the order is not used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PassedOver {
+    /// The graphics card chosen on the Advanced page is not there: the
+    /// order is followed as if none was chosen (ADR-0345).
+    ChosenCardMissing,
+    /// The graphics card chosen on the Advanced page is not an NVIDIA one
+    /// (ADR-0345).
+    ChosenCardNotNvidia,
+    /// The graphics card chosen on the Advanced page has no H.264 encoder
+    /// (ADR-0345).
+    ChosenCardNoEncoder,
     /// No NVIDIA graphics card is there.
     NoNvidia,
     /// An NVIDIA graphics card is there, but its driver or the card does
@@ -45,6 +54,10 @@ pub enum PassedOver {
     /// Microsoft's H.264 encoder did not open.
     MicrosoftNotOpened,
 }
+
+/// What Record says while the graphics card chosen is not there.
+pub const CARD_MISSING: &str = "The graphics card chosen in Settings is not there: \
+     the automatic choice is used instead.";
 
 /// The encoder chosen, and the ones passed over, in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,10 +108,17 @@ impl EncoderChoice {
     }
 
     /// What Record says while it runs on this encoder because another did
-    /// not open; `None` when the first choice opened.
+    /// not open, or because the graphics card chosen is not there; `None`
+    /// when the first choice opened.
     #[must_use]
     pub fn fallback_note(&self) -> Option<String> {
-        let refused = self.after_refusal()?.words();
+        let Some(refused) = self.after_refusal() else {
+            return self
+                .passed
+                .contains(&PassedOver::ChosenCardMissing)
+                .then(|| CARD_MISSING.to_owned());
+        };
+        let refused = refused.words();
         let mut sentence = format!(
             "{refused} did not open: {} is used instead.",
             self.encoder.words()
@@ -115,6 +135,23 @@ mod tests {
     use super::*;
 
     const AMD: EncoderInUse = EncoderInUse::HardwareH264(BackendKind::HardwareAmd);
+
+    #[test]
+    fn a_chosen_card_that_is_gone_is_said_unless_an_encoder_failed_after_it() {
+        let mut choice = EncoderChoice {
+            encoder: AMD,
+            passed: vec![PassedOver::ChosenCardMissing, PassedOver::NoNvidia],
+        };
+        assert_eq!(choice.fallback_note().as_deref(), Some(CARD_MISSING));
+        choice.encoder = EncoderInUse::MicrosoftH264;
+        choice.passed.extend(AMD.refusal());
+        assert!(choice.fallback_note().unwrap().contains("did not open"));
+        choice.passed = vec![
+            PassedOver::ChosenCardNotNvidia,
+            PassedOver::ChosenCardNoEncoder,
+        ];
+        assert_eq!(choice.fallback_note(), None, "as the user chose");
+    }
 
     #[test]
     fn an_encoder_that_did_not_open_is_named_with_the_one_used_instead() {

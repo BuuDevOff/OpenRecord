@@ -39,6 +39,7 @@ mod delay_effects;
 mod delay_live;
 mod delay_plan;
 mod delay_policy;
+mod processing;
 mod startup;
 mod upkeep;
 
@@ -62,6 +63,8 @@ pub use delay_policy::{
     DelayFailure, DelayPolicyPreferences, DelayProfile, DelayStorageMode, MAX_DELAY_DISK_GIB,
     MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
 };
+
+pub use processing::{thread_choices, ProcessingPreferences, MAX_SOFTWARE_THREADS};
 
 pub use delay::{
     check_preset_name, is_large_drop, DelayPreferences, PresetError, UserDelayPreset,
@@ -1158,6 +1161,24 @@ pub trait PreferencesStore: Send + Sync {
         let _ = settings;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the output encoder settings",
+        ))
+    }
+
+    /// The graphics card and the threads chosen on the Advanced page
+    /// (ADR-0345): both automatic until the user chooses, and for a store
+    /// that does not keep them. Always
+    /// [valid](ProcessingPreferences::is_valid).
+    fn processing(&self) -> Result<ProcessingPreferences, ApplicationError> {
+        Ok(ProcessingPreferences::default())
+    }
+
+    /// Keep `processing`. Fails without changing anything when it is not
+    /// [valid](ProcessingPreferences::is_valid), or when the store does not
+    /// keep it.
+    fn save_processing(&self, processing: ProcessingPreferences) -> Result<(), ApplicationError> {
+        let _ = processing;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the graphics card and the threads",
         ))
     }
 

@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 29:
+//! Format, version 30:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 29,
+//!   "version": 30,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -158,9 +158,22 @@
 //!     "repaired_copies_folder": "E:\\Repaired",
 //!     "emergency_reserve_mib": 512,
 //!     "keep_days": 30
+//!   },
+//!   "processing": {
+//!     "graphics_card": { "vendor_id": 4318, "device_id": 9860, "copy": 0 },
+//!     "software_threads": 4
 //!   }
 //! }
 //! ```
+//!
+//! `processing` holds the choices of Settings > Advanced about the outputs
+//! (ADR-0345): the graphics card that composes and encodes, by its PCI
+//! numbers and its place among the cards of its model, 0 to 15, never by
+//! its name (`null` for the automatic choice), and how many threads a
+//! software encoder may use, 1 to 64 (`null` for as many as it chooses). It
+//! is `null` while both are automatic. A number out of bounds makes the
+//! file corrupt. Version 29 is the same without it, which then reads as
+//! `null`.
 //!
 //! `upkeep` holds what the user chose about the files Open Record writes
 //! for itself (ADR-0344): the folder of repaired copies, an absolute path
@@ -312,7 +325,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 29. Every field is read
+//! versions are read and rewritten as version 30. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -362,8 +375,8 @@ use openrecord_application::ports::preferences::{
     AudioRoutingMode, BackdropMaterial, BackgroundHotkeys, DelayEffectsPreferences,
     DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
     DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice,
-    PreferencesStore, PreviewDetail, RecoveryPreferences, ReplayPreferences, UserDelayPreset,
-    WindowPlacement,
+    PreferencesStore, PreviewDetail, ProcessingPreferences, RecoveryPreferences, ReplayPreferences,
+    UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -389,6 +402,7 @@ mod delay_live;
 mod delay_plan;
 mod delay_policy;
 mod output_video;
+mod processing;
 mod upkeep;
 
 use delay_effects::{decode_delay_effects, encode_delay_effects, StoredDelayEffects};
@@ -396,12 +410,13 @@ use delay_live::{decode_delay_live, encode_delay_live, StoredDelayLive};
 use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
 use delay_policy::{decode_delay_policy, encode_delay_policy, StoredDelayPolicy};
 use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
+use processing::{decode_processing, encode_processing, StoredProcessing};
 use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 29;
+const VERSION: u64 = 30;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -512,6 +527,7 @@ struct Saved {
     delay_effects: Option<DelayEffectsPreferences>,
     delay_live: Option<DelayLivePreferences>,
     upkeep: Upkeep,
+    processing: ProcessingPreferences,
 }
 
 impl Default for Saved {
@@ -546,6 +562,7 @@ impl Default for Saved {
             delay_effects: None,
             delay_live: None,
             upkeep: Upkeep::default(),
+            processing: ProcessingPreferences::default(),
         }
     }
 }
@@ -1099,6 +1116,22 @@ impl PreferencesStore for JsonPreferencesStore {
         self.save_upkeep(|upkeep| upkeep.keep_days = days)
     }
 
+    fn processing(&self) -> Result<ProcessingPreferences, ApplicationError> {
+        Ok(self.lock().processing)
+    }
+
+    fn save_processing(&self, processing: ProcessingPreferences) -> Result<(), ApplicationError> {
+        if !processing.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the graphics card or the threads are out of bounds".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let mut next = current.clone();
+        next.processing = processing;
+        self.write(&mut current, next)
+    }
+
     fn interface_language(&self) -> Result<Option<String>, ApplicationError> {
         Ok(self.lock().language.clone())
     }
@@ -1215,7 +1248,8 @@ struct Envelope {
 /// no `system_notifications`, versions 1 to 22 no `output_video` and
 /// versions 1 to 23 no `delay_plan`, versions 1 to 24 no
 /// `delay_policy`, versions 1 to 26 no `delay_effects`, versions 1 to
-/// 27 no `delay_live`, versions 1 to 28 no `upkeep`.
+/// 27 no `delay_live`, versions 1 to 28 no `upkeep`,
+/// versions 1 to 29 no `processing`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1306,6 +1340,9 @@ struct File {
     /// Missing before version 29: nothing chosen.
     #[serde(default)]
     upkeep: Option<StoredUpkeep>,
+    /// Missing before version 30: both automatic.
+    #[serde(default)]
+    processing: Option<StoredProcessing>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1559,6 +1596,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         delay_effects: decode_delay_effects(file.delay_effects.as_ref())?,
         delay_live: decode_delay_live(file.delay_live)?,
         upkeep: decode_upkeep(file.upkeep)?,
+        processing: decode_processing(file.processing)?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -2016,6 +2054,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         delay_effects: saved.delay_effects.as_ref().and_then(encode_delay_effects),
         delay_live: saved.delay_live.as_ref().map(encode_delay_live),
         upkeep: encode_upkeep(&saved.upkeep)?,
+        processing: encode_processing(saved.processing),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -2071,7 +2110,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 29";
+    const CURRENT_VERSION: &str = "\"version\": 30";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
