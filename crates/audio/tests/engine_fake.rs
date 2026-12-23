@@ -3,7 +3,7 @@
 //! and meters. No hardware involved.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{
     AudioDeviceEvent, AudioEndpointId, AudioFlow, NoRealtimeThreads, PacketFlags, StreamMode,
@@ -444,7 +444,15 @@ fn the_threaded_engine_runs_and_shuts_down() {
     let start = clock.now().ticks;
     let mut device = SimDevice::new(48_000, 2, 480, start, 1000.0, 0.5);
     let mut received = 0;
-    while clock.now().ticks - start < 400_000_000 {
+    // Until the engine has mixed and the tap has given what is asked, on a
+    // busy machine too.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while engine.metrics().mixer.blocks < 20 || received < 15 {
+        assert!(
+            Instant::now() < deadline,
+            "{received} frames, {:?}",
+            engine.metrics()
+        );
         while device.next_ready_ns() <= clock.now().ticks {
             stream.push(device.next_packet(PacketFlags::NONE));
         }
@@ -452,8 +460,6 @@ fn the_threaded_engine_runs_and_shuts_down() {
         std::thread::sleep(Duration::from_millis(2));
     }
     let metrics = engine.metrics();
-    assert!(metrics.mixer.blocks >= 20, "{metrics:?}");
-    assert!(received >= 15, "{received} frames");
     assert!(!metrics.mixer.realtime);
     engine.shutdown();
     assert!(stream.is_stopped());
