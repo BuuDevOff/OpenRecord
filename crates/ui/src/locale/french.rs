@@ -359,9 +359,9 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::OutputWebmHelp,
-        "WebM prend une image AV1 et un son Opus. Un enregistrement avec une image H.264 ou \
-         un son AAC est refusé avant de démarrer\u{a0}: choisissez Opus pour ses pistes dans \
-         Paramètres, Audio.",
+        "WebM prend une image AV1 ou VP9 et un son Opus. Un enregistrement avec une image \
+         H.264 ou un son AAC est refusé avant de démarrer\u{a0}: choisissez VP9 s’il est \
+         proposé, et Opus pour ses pistes dans Paramètres, Audio.",
     ),
     (Key::OutputSaved, "Enregistré."),
     (

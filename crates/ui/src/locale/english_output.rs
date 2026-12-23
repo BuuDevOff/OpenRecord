@@ -5,6 +5,24 @@ use super::Key;
 
 /// The keys of the encoder section with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
+    // The codec of recordings, on the Recording page (ADR-0343).
+    (Key::OutputCodecLabel, "Recording codec"),
+    (Key::OutputCodecUsual, "Usual"),
+    (
+        Key::OutputCodecVp9Help,
+        "VP9 is encoded on the processor, apart from what Go Live streams, so the recording \
+         is 1280×720 at 30 frames per second at most. The bitrate is the one chosen in \
+         Settings, Output. Go Live keeps its usual codec.",
+    ),
+    (
+        Key::OutputCodecNoVp9,
+        "VP9 is not offered: this computer has no encoder for it. It comes with VP9 Video \
+         Extensions, from the Microsoft Store; start Open Record again once they are installed.",
+    ),
+    (
+        Key::RemuxNotVp9,
+        "Recordings in VP9 are not converted: Open Record does not write VP9 in a classic MP4.",
+    ),
     (Key::OutputEncoderSection, "Video encoder"),
     (
         Key::OutputEncoderUnknown,

@@ -9,6 +9,26 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[];
 
 /// The keys of the encoder section with their French text.
 pub(super) const TABLE: &[(Key, &str)] = &[
+    // Le codec des enregistrements, sur la page Enregistrement (ADR-0343).
+    (Key::OutputCodecLabel, "Codec des enregistrements"),
+    (Key::OutputCodecUsual, "Habituel"),
+    (
+        Key::OutputCodecVp9Help,
+        "VP9 est encodé par le processeur, à part de ce que diffuse le direct\u{a0}: \
+         l’enregistrement fait donc au plus 1280×720 à 30\u{a0}images par seconde. Le débit \
+         est celui choisi dans Paramètres, Sortie. Le direct garde son codec habituel.",
+    ),
+    (
+        Key::OutputCodecNoVp9,
+        "VP9 n’est pas proposé\u{a0}: cet ordinateur n’a pas d’encodeur pour lui. Il vient \
+         avec Extensions vidéo VP9, dans le Microsoft Store\u{a0}; relancez Open Record une \
+         fois l’extension installée.",
+    ),
+    (
+        Key::RemuxNotVp9,
+        "Les enregistrements en VP9 ne sont pas convertis\u{a0}: Open Record n’écrit pas de \
+         VP9 dans un MP4 classique.",
+    ),
     (Key::OutputEncoderSection, "Encodeur vidéo"),
     (Key::OutputEncoderUnknown, "Cette version n’indique pas quel encodeur enregistre, ses réglages ne peuvent donc pas être choisis ici."),
     (Key::OutputEncoderReading, "Lecture des réglages de l’encodeur…"),

@@ -40,6 +40,9 @@ use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
+mod codec;
+#[cfg(test)]
+mod codec_tests;
 mod output;
 #[cfg(test)]
 mod output_tests;

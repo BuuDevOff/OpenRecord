@@ -1,9 +1,10 @@
 //! The Output section of the Recording page (ADR-0149): the format
-//! recordings are written in (ADR-0123), the replay buffer's length and
+//! recordings are written in (ADR-0123) and their codec (ADR-0343, in
+//! `codec.rs`), the replay buffer's length and
 //! memory cap (ADR-0121), and whether finished recordings are converted
 //! to a classic MP4 on their own (ADR-0122).
 //!
-//! The three choices come from the preferences port and are saved
+//! The choices come from the preferences port and are saved
 //! through it, on the background executor, one save at a time. The
 //! format and the conversion are saved as soon as they are picked; the
 //! replay fields are checked as they are typed and saved with Save or
@@ -20,7 +21,7 @@ use gpui::{
 use gpui::{Subscription, WeakEntity};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{PreferencesStore, ReplayPreferences};
-use openrecord_application::ports::recorder::RecordingContainer;
+use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
 use openrecord_application::services::remux::AutoRemux;
 
 use crate::components::{
@@ -113,6 +114,8 @@ pub(in crate::views::settings) fn parse_replay(
 pub(in crate::views::settings) enum OutputChoice {
     /// The format of the next recordings.
     Container(RecordingContainer),
+    /// The codec of the next recordings.
+    Codec(RecordingCodec),
     /// The replay buffer's length and cap.
     Replay(ReplayPreferences),
     /// The automatic conversion.
@@ -143,10 +146,11 @@ impl OutputNotice {
     }
 }
 
-/// The three choices as saved.
+/// The choices as saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::views::settings) struct OutputChoices {
     pub(in crate::views::settings) container: RecordingContainer,
+    pub(in crate::views::settings) codec: RecordingCodec,
     pub(in crate::views::settings) replay: ReplayPreferences,
     pub(in crate::views::settings) remux: AutoRemux,
 }
@@ -156,6 +160,7 @@ impl OutputChoices {
     fn with(mut self, choice: OutputChoice) -> Self {
         match choice {
             OutputChoice::Container(container) => self.container = container,
+            OutputChoice::Codec(codec) => self.codec = codec,
             OutputChoice::Replay(replay) => self.replay = replay,
             OutputChoice::Remux(remux) => self.remux = remux,
         }
@@ -192,6 +197,8 @@ pub(in crate::views::settings) struct OutputSection {
     /// answers, the button may be gone, so the keyboard goes back to the
     /// length field.
     refocus: bool,
+    /// The page waits, or waited, for the encoders to be listed.
+    pub(super) waits_for_vp9: bool,
 }
 
 impl OutputSection {
@@ -264,6 +271,7 @@ fn store(preferences: &dyn PreferencesStore, choice: OutputChoice) -> Result<(),
         OutputChoice::Container(container) => preferences.save_recording_container(
             (container != RecordingContainer::default()).then_some(container),
         ),
+        OutputChoice::Codec(codec) => preferences.save_recording_codec(codec),
         OutputChoice::Replay(replay) => preferences
             .save_replay_preferences((replay != ReplayPreferences::DEFAULT).then_some(replay)),
         OutputChoice::Remux(remux) => preferences.save_auto_remux(remux),
@@ -280,6 +288,7 @@ fn load(preferences: &dyn PreferencesStore) -> OutputChoices {
             .ok()
             .flatten()
             .unwrap_or_default(),
+        codec: preferences.recording_codec().unwrap_or_default(),
         replay: preferences
             .replay_preferences()
             .ok()
@@ -462,6 +471,7 @@ impl SettingsView {
         };
         let view = cx.entity().downgrade();
         let container = self.container_choice(shown.container, &view, language, palette, cx);
+        let codec = self.recording_codec_choice(shown, &view, language, palette, cx);
         let replay = self.replay_fields(palette, cx);
         let remux = self.remux_choice(shown.remux, &view, language, palette, cx);
         let notice = self.recording.output.notice.as_ref().map(|notice| {
@@ -475,6 +485,7 @@ impl SettingsView {
         });
         panel
             .child(container)
+            .children(codec)
             .child(replay)
             .child(remux)
             .children(notice)
@@ -563,7 +574,11 @@ impl SettingsView {
         let can_reset = idle
             && !(parsed == Ok(ReplayPreferences::DEFAULT)
                 && saved == Some(ReplayPreferences::DEFAULT));
-        let stream_only = program_facts::replay_source(program_facts::current(cx)).map(|key| {
+        // A recording in VP9 has an encoder of its own.
+        let in_vp9 = output.shown().is_some_and(OutputChoices::in_vp9);
+        let source = program_facts::replay_source(program_facts::current(cx))
+            .or(in_vp9.then_some(Key::ReplayStreamOnly));
+        let stream_only = source.map(|key| {
             note(text(key, language), palette)
                 .debug_selector(|| "recording-replay-stream-only".to_owned())
         });
@@ -663,7 +678,17 @@ impl SettingsView {
             &on_select,
         )
         .aria_label(title);
-        labelled(title, choices).child(note(text(Key::RemuxHelp, language), palette))
+        let in_vp9 = self
+            .recording
+            .output
+            .shown()
+            .is_some_and(OutputChoices::in_vp9);
+        labelled(title, choices)
+            .child(note(text(Key::RemuxHelp, language), palette))
+            .children(
+                (in_vp9 && current != AutoRemux::Off)
+                    .then(|| note(text(Key::RemuxNotVp9, language), palette)),
+            )
     }
 
     fn output_button(
@@ -685,7 +710,7 @@ impl SettingsView {
 
 /// A segmented control's handler: saves the choice `pick` gives for the
 /// option picked.
-fn chooser(
+pub(super) fn chooser(
     view: &WeakEntity<SettingsView>,
     pick: impl Fn(usize) -> Option<OutputChoice> + 'static,
 ) -> OnChange<usize> {
@@ -699,7 +724,7 @@ fn chooser(
 }
 
 /// `control` under its title.
-fn labelled(title: &'static str, control: Stateful<Div>) -> Div {
+pub(super) fn labelled(title: &'static str, control: Stateful<Div>) -> Div {
     div()
         .flex()
         .flex_col()

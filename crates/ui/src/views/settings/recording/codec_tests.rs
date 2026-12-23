@@ -1,0 +1,172 @@
+//! The codec of recordings on the Recording page (ADR-0343): offered
+//! where the format takes VP9 and the computer has an encoder, chosen from
+//! the keyboard, and the reason said, in both languages, where it has
+//! none. The section runs in GPUI's test window over in-memory ports.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui::{Entity, VisualTestContext};
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
+use openrecord_application::services::encoder_settings::output::OutputEncoder;
+use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+
+use super::codec::{shown, Shown, CODEC_FOCUS};
+use super::output::{OutputChoice, CONTAINER_FOCUS};
+use super::output_tests::{control, frame, open_with, press, tab_to};
+use crate::locale::{text, Key, Language};
+use crate::services::UiServices;
+use crate::views::settings::SettingsView;
+
+/// The encoders of a computer, whether VP9 is among them set by the test.
+#[derive(Debug, Default)]
+struct Encoders {
+    vp9: Mutex<Option<bool>>,
+    asked: AtomicUsize,
+}
+
+impl OutputEncoderSource for Encoders {
+    fn output_encoder(&self) -> Option<OutputEncoder> {
+        None
+    }
+
+    fn records_vp9(&self) -> Option<bool> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        *self.vp9.lock().unwrap()
+    }
+}
+
+fn open(
+    container: RecordingContainer,
+    vp9: Option<bool>,
+) -> (
+    VisualTestContext,
+    Entity<SettingsView>,
+    Arc<InMemoryPreferencesStore>,
+    Arc<Encoders>,
+) {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    preferences
+        .save_recording_container(Some(container))
+        .unwrap();
+    let encoders = Arc::new(Encoders::default());
+    *encoders.vp9.lock().unwrap() = vp9;
+    let (cx, view) = open_with(UiServices {
+        preferences: Arc::clone(&preferences) as _,
+        output_encoder: Arc::clone(&encoders) as _,
+        ..UiServices::in_memory()
+    });
+    (cx, view, preferences, encoders)
+}
+
+fn offered(view: &Entity<SettingsView>, cx: &VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.focus.existing(CODEC_FOCUS, 0).is_some())
+}
+
+#[test]
+fn vp9_is_offered_where_the_format_and_the_computer_take_it() {
+    let nothing = Shown {
+        choice: false,
+        said: None,
+    };
+    for container in RecordingContainer::ALL {
+        for codec in RecordingCodec::ALL {
+            for has_encoder in [None, Some(false), Some(true)] {
+                let shown = shown(container, codec, has_encoder);
+                let takes_vp9 = matches!(
+                    container,
+                    RecordingContainer::Matroska | RecordingContainer::WebM
+                );
+                let expected = match (takes_vp9, codec, has_encoder) {
+                    (false, ..) | (true, RecordingCodec::Usual, None) => nothing,
+                    (true, codec, Some(false)) => Shown {
+                        choice: codec == RecordingCodec::Vp9,
+                        said: Some(Key::OutputCodecNoVp9),
+                    },
+                    (true, RecordingCodec::Usual, Some(true)) => Shown {
+                        choice: true,
+                        said: None,
+                    },
+                    (true, RecordingCodec::Vp9, _) => Shown {
+                        choice: true,
+                        said: Some(Key::OutputCodecVp9Help),
+                    },
+                };
+                assert_eq!(shown, expected, "{container} {codec:?} {has_encoder:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn vp9_is_chosen_from_the_keyboard_and_kept() {
+    let (mut cx, view, preferences, _) = open(RecordingContainer::WebM, Some(true));
+    let codec = control(&view, &cx, CODEC_FOCUS);
+    tab_to(&mut cx, &codec, "the codec");
+    press(&mut cx, "right");
+    assert_eq!(preferences.recording_codec().unwrap(), RecordingCodec::Vp9);
+    // Such a recording does not fill the replay, and the page says so.
+    assert!(cx.debug_bounds("recording-replay-stream-only").is_some());
+    press(&mut cx, "left");
+    assert_eq!(
+        preferences.recording_codec().unwrap(),
+        RecordingCodec::Usual
+    );
+    assert!(cx.debug_bounds("recording-replay-stream-only").is_none());
+}
+
+/// A format that takes no VP9 shows no choice and asks for no encoder; the
+/// choice is kept for when the format comes back.
+#[test]
+fn mp4_shows_no_codec_and_looks_for_no_encoder() {
+    let (mut cx, view, preferences, encoders) = open(RecordingContainer::ClassicMp4, Some(true));
+    preferences
+        .save_recording_codec(RecordingCodec::Vp9)
+        .unwrap();
+    frame(&mut cx);
+    assert!(!offered(&view, &cx));
+    assert_eq!(encoders.asked.load(Ordering::Relaxed), 0);
+
+    view.update(&mut cx, |view, cx| {
+        view.save_output(OutputChoice::Container(RecordingContainer::Matroska), cx);
+    });
+    frame(&mut cx);
+    assert!(offered(&view, &cx));
+    assert!(encoders.asked.load(Ordering::Relaxed) > 0);
+}
+
+/// The encoders are listed off the page: it is drawn at once, and again
+/// when they are known.
+#[test]
+fn a_computer_without_an_encoder_is_told_why_vp9_is_not_offered() {
+    let (mut cx, view, _, encoders) = open(RecordingContainer::Matroska, None);
+    assert!(!offered(&view, &cx));
+    assert!(cx.debug_bounds("recording-output-codec-note").is_none());
+
+    *encoders.vp9.lock().unwrap() = Some(false);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    frame(&mut cx);
+    assert!(!offered(&view, &cx), "nothing to choose");
+    assert!(cx.debug_bounds("recording-output-codec-note").is_some());
+    // The format above it can still be reached.
+    let format = control(&view, &cx, CONTAINER_FOCUS);
+    tab_to(&mut cx, &format, "the recording format");
+}
+
+#[test]
+fn the_reason_and_the_limits_are_said_in_both_languages() {
+    for language in Language::ALL {
+        let none = text(Key::OutputCodecNoVp9, language);
+        assert!(none.contains("Microsoft Store"), "{none}");
+        assert!(none.starts_with("VP9 "), "{none}");
+        let help = text(Key::OutputCodecVp9Help, language);
+        assert!(help.contains("1280×720") && help.contains("30"), "{help}");
+    }
+    assert_ne!(
+        text(Key::OutputCodecNoVp9, Language::English),
+        text(Key::OutputCodecNoVp9, Language::French)
+    );
+}

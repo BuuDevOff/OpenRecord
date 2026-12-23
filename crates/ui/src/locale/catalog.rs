@@ -1342,6 +1342,16 @@ keys! {
     OutputContainerHelp = "settings.recording.output.container_help",
     /// Under the recording format, when WebM is chosen.
     OutputWebmHelp = "settings.recording.output.webm_help",
+    /// The title of the codec of recordings (ADR-0343).
+    OutputCodecLabel = "settings.recording.output.codec_label",
+    /// The codec recordings have without a choice.
+    OutputCodecUsual = "settings.recording.output.codec_usual",
+    /// Under the codec, when VP9 is chosen.
+    OutputCodecVp9Help = "settings.recording.output.codec_vp9_help",
+    /// Where the format takes VP9 and the computer has no encoder for it.
+    OutputCodecNoVp9 = "settings.recording.output.codec_no_vp9",
+    /// Under the automatic conversion, when recordings are in VP9.
+    RemuxNotVp9 = "settings.recording.output.remux_not_vp9",
     /// After a save.
     OutputSaved = "settings.recording.output.saved",
     /// The choice was not saved: `{reason}`.

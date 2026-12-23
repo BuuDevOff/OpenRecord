@@ -19,7 +19,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     AppearancePreferences, DiskSpaceLimits, PreferencesStore, ReplayPreferences,
 };
-use openrecord_application::ports::recorder::RecordingContainer;
+use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
 use openrecord_application::ports::virtual_camera::CameraName;
 use openrecord_application::services::remux::AutoRemux;
 use openrecord_domain::naming::FileNameTemplate;
@@ -192,6 +192,9 @@ fn the_section_says_true_short_sentences() {
             Key::ReplaySecondsOutOfRange,
             Key::ReplayMemoryOutOfRange,
             Key::RemuxHelp,
+            Key::RemuxNotVp9,
+            Key::OutputCodecVp9Help,
+            Key::OutputCodecNoVp9,
         ] {
             let line = text(key, language);
             assert!(line.starts_with(char::is_uppercase), "{line}");
@@ -258,7 +261,7 @@ impl PreferencesStore for NoOutputChoices {
 
 /// Let the background executor run, draw a frame, and let what the frame
 /// started run too.
-fn frame(cx: &mut VisualTestContext) {
+pub(super) fn frame(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(Window::simulate_next_frame);
     cx.run_until_parked();
@@ -267,11 +270,16 @@ fn frame(cx: &mut VisualTestContext) {
 /// The Settings tab on its Recording page, in English, over
 /// `preferences`.
 fn open(preferences: Arc<dyn PreferencesStore>) -> (VisualTestContext, Entity<SettingsView>) {
-    let mut app = TestAppContext::single();
-    app.set_global(UiServices {
+    open_with(UiServices {
         preferences,
         ..UiServices::in_memory()
-    });
+    })
+}
+
+/// [`open`] over `services`.
+pub(super) fn open_with(services: UiServices) -> (VisualTestContext, Entity<SettingsView>) {
+    let mut app = TestAppContext::single();
+    app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
@@ -296,7 +304,7 @@ fn open(preferences: Arc<dyn PreferencesStore>) -> (VisualTestContext, Entity<Se
 }
 
 /// Press and release `key`, as a keyboard does, then draw.
-fn press(cx: &mut VisualTestContext, key: &'static str) {
+pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = Keystroke::parse(key).expect("a key name");
     cx.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
@@ -312,7 +320,7 @@ fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
 }
 
 /// Press Tab until `target` has the focus; fails if it never does.
-fn tab_to(cx: &mut VisualTestContext, target: &FocusHandle, what: &str) {
+pub(super) fn tab_to(cx: &mut VisualTestContext, target: &FocusHandle, what: &str) {
     for _ in 0..=MOST_STOPS {
         if focused(cx).as_ref() == Some(target) {
             return;
@@ -323,7 +331,7 @@ fn tab_to(cx: &mut VisualTestContext, target: &FocusHandle, what: &str) {
 }
 
 /// The handle of the page control `kind`, once drawn.
-fn control(view: &Entity<SettingsView>, cx: &VisualTestContext, kind: &str) -> FocusHandle {
+pub(super) fn control(view: &Entity<SettingsView>, cx: &VisualTestContext, kind: &str) -> FocusHandle {
     view.read_with(cx, |view, _| view.focus.existing(kind, 0))
         .unwrap_or_else(|| panic!("{kind} is not drawn"))
 }
@@ -408,6 +416,7 @@ fn the_section_opens_with_the_saved_choices() {
         shown(&view, &mut cx),
         Some(OutputChoices {
             container: RecordingContainer::Matroska,
+            codec: RecordingCodec::Usual,
             replay,
             remux: AutoRemux::To(Container::Mp4),
         })
