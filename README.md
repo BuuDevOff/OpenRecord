@@ -39,9 +39,9 @@ still change. There is no published release yet (the workspace version is
   3090 Ti). Most features below are covered by automated tests, many of them
   headless or with simulated devices; few have been tried by hand in the
   app's window. Each feature says what was and was not checked.
-- Linux and macOS are built, linted and tested in CI, but the app has never
-  been run on them, and capture, audio devices and recording are not wired
-  there.
+- Linux and macOS are built, linted and tested in CI (the badge above
+  says how its last run ended), but the app has never been run on them,
+  and capture, audio devices and recording are not wired there.
 - This page was checked against the code of commit `4fd3d107` (2026-12-23).
 - Evidence for every feature (commits, tests, what was not checked) is in
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
@@ -274,8 +274,7 @@ cargo build -p openrecord-desktop --release
 The binary is `openrecord` (`target/release/openrecord.exe` on Windows); run
 it with `cargo run -p openrecord-desktop --release`. Use a release build to
 record: in a debug build the software AV1 encoder falls behind and loses
-frames. A debug `cargo build -p openrecord-desktop` was run on Windows 11 for
-this page; the release build and the app were not run for it.
+frames. Nothing was built or run for this version of the page.
 
 Settings, destinations, scenes, the audio routing and the workspace layout
 are versioned JSON files in `%LOCALAPPDATA%\OpenRecord` on Windows
