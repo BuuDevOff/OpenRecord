@@ -1,6 +1,6 @@
 # ADR-0295: Sources stay on air while they are edited, and what plays goes on
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.2 (sources), 5.7a (studio mode); ADR-0061

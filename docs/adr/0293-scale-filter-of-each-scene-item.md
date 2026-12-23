@@ -1,6 +1,6 @@
 # ADR-0293: Scale filter of each scene item
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.4 (source inspector, transform handles, keyboard

@@ -1,6 +1,6 @@
 # ADR-0324: The Media Foundation encoders in the app, and VP8 and VP9
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.1c.2 (VP8/VP9, H.264 and HEVC on other GPUs),

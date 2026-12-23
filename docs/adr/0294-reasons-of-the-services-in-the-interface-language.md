@@ -1,6 +1,6 @@
 # ADR-0294: The reasons of the services in the language of the interface
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** ADR-0118 (the localization catalog), ADR-0158 (text made

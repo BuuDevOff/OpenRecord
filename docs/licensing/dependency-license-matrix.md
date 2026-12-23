@@ -54,7 +54,7 @@ B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro
 Lopo, Mozilla, Amazon). cargo-deny, cargo-about and the tables below read
 the declared expression only, so this licence is written by hand here and
 in the notices (`tools/release/about.hbs`). BSD-3-Clause is on the
-allow-list. ADR-0310 (proposed) says why the crate was added; its patent
+allow-list. ADR-0310 (accepted) says why the crate was added; its patent
 licences are in
 [`codec-patents-and-redistribution.md`](codec-patents-and-redistribution.md#opus-flac-pcm-and-mp3).
 

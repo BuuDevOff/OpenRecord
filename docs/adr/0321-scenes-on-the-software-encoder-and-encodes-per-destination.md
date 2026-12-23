@@ -1,6 +1,6 @@
 # ADR-0321: Scenes on the software encoder, and an encode per destination that asks for one
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 8.1f and 9.4b; ADR-0061 (the program canvas),

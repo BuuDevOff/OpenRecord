@@ -1,6 +1,6 @@
 # ADR-0304: The sound of the scenes, and sources of the network
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 5, "Implement sources"; ADR-0021 (the

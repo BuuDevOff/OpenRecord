@@ -1,6 +1,6 @@
 # ADR-0312: SRT and WHIP publishing
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 9.2, 9.2c, 9.9. Builds on

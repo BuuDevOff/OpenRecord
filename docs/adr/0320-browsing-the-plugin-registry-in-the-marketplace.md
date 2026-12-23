@@ -1,6 +1,6 @@
 # ADR-0320: Browsing the plugin registry in the Marketplace
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.9 and 12.4; ADR-0064 (packages, trust, the

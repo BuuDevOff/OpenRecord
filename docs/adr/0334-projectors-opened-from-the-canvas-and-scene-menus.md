@@ -1,6 +1,6 @@
 # ADR-0334: Projectors opened from the canvas and scene menus
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7 and 3.3; ADR-0166 (the projector model, its

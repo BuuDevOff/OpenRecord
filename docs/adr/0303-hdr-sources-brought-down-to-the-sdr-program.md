@@ -1,6 +1,6 @@
 # ADR-0303: HDR sources brought down to the SDR program
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.8 (SDR/HDR negotiation, colour spaces,

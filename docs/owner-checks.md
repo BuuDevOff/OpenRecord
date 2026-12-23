@@ -259,31 +259,9 @@ Release and law:
   alpha, or ask for a fix first.
   ([gaps](security/threat-model.md#7-gaps-most-serious-first))
 
-Decision records written on or after 2026-12-22 that still say Proposed,
-to accept or to send back (the [index](adr/README.md) links them):
-
-- [ ] Instant Delay: ADR-0300 (changed while live), ADR-0301 (clips and
-  replays), ADR-0302 (profiles and storage).
-- [ ] Encoding: ADR-0310 (Opus), ADR-0321 (scenes without NVENC),
-  ADR-0324 (Media Foundation reaches the AMD and Intel encoders, without
-  AMD's own kit) and ADR-0330 (the graphics card's encoder), ADR-0340
-  (sound starts and ends with the picture).
-- [ ] Scenes and capture: ADR-0284 (mirrored items), ADR-0291
-  (transitions, Mobile Program), ADR-0293 (scale filters), ADR-0295
-  (sources stay on air), ADR-0296 (camera formats), ADR-0303 (HDR),
-  ADR-0304 and ADR-0333 (sound of videos, network sources), ADR-0313
-  (browser sources), ADR-0331 and ADR-0332 (widgets and one set of
-  inputs), ADR-0334 (projectors).
-- [ ] Sound: ADR-0323 (sources in Settings, keyed nodes, device outputs).
-- [ ] Streaming, chat and accounts: ADR-0280 (chat pictures), ADR-0305
-  (chats written to), ADR-0312 (SRT and WHIP), ADR-0341 (platform rules
-  and titles).
-- [ ] Plugins: ADR-0290 (install from files), ADR-0306 (media protocol),
-  ADR-0311 (component sandbox), ADR-0320 (Marketplace).
-- [ ] App and project: ADR-0294 (reasons in French), ADR-0314 (one
-  instance and your defaults), ADR-0315 (panels in windows), ADR-0322
-  (library index), ADR-0325 (audits and releases), ADR-0326 (OBS
-  baseline).
+- [ ] The decision records the [index](adr/README.md) still lists as
+  proposed: accept them, or send them back. Every one written until
+  2026-12-22 is accepted.
 
 How it should behave:
 

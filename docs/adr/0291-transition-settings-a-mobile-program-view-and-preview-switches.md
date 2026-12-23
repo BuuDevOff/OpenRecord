@@ -1,6 +1,6 @@
 # ADR-0291: Transition settings, a Mobile Program view and preview switches
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.7, 5.7a and 5.7b; ADR-0078 (studio mode),

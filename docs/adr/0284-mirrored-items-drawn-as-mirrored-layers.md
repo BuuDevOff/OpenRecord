@@ -1,6 +1,6 @@
 # ADR-0284: Mirrored items drawn as mirrored layers
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.7 (GPU compositor: transforms); ADR-0017

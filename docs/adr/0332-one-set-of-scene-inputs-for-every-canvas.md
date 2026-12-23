@@ -1,6 +1,6 @@
 # ADR-0332: One set of scene inputs for every canvas
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.2 and 7.9. Code in

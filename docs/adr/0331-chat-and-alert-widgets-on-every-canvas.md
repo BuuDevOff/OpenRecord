@@ -1,6 +1,6 @@
 # ADR-0331: The chat and alert widgets on every canvas of the app
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.2, 10.5 and 10.6; ADR-0232 and ADR-0239 (the

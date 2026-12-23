@@ -1,6 +1,6 @@
 # ADR-0323: Sources added in Settings, application audio, and keyed and conditional nodes
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1i and 6.1j (VOD track and a mix per

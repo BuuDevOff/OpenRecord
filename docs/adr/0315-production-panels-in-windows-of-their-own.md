@@ -1,6 +1,6 @@
 # ADR-0315: Production panels in windows of their own
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 11.5, 11.5e and 10.4; ADR-0041 (the Production

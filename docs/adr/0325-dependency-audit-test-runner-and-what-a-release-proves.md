@@ -1,6 +1,6 @@
 # ADR-0325: Dependency audit, test runner and what a release proves
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 14.1b (cargo-audit, cargo-nextest), 14.6

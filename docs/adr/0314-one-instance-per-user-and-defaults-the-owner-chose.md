@@ -1,6 +1,6 @@
 # ADR-0314: One instance per user, and defaults the owner chose on 2026-12-22
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.4, 13.4, 17.8b, 17.10d; ADR-0036 (updates),

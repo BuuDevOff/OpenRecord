@@ -1,6 +1,6 @@
 # ADR-0322: The recordings library keeps an index in the data folder
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.6d and 8.7; ADR-0063 ("The recording library

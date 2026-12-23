@@ -1,6 +1,6 @@
 # ADR-0296: One device asked for in two formats
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.4 and 5.2a; ADR-0271 (camera and capture card

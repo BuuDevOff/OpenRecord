@@ -1,6 +1,7 @@
 # ADR-0190: Stream titles per destination, and platform terms on simultaneous streams
 
-- **Status:** accepted (2026-12-22, by the owner)
+- **Status:** accepted (2026-12-22, by the owner); decision 5 is
+  changed by ADR-0341: the terms are shown, and a start is not refused
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 9 ("Implement provider

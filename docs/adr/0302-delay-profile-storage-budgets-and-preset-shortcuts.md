@@ -1,6 +1,6 @@
 # ADR-0302: The delay's profile, storage and budgets, and a shortcut for each preset
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.9b, 17.10b to 17.10d; ADR-0089 (Instant Delay),

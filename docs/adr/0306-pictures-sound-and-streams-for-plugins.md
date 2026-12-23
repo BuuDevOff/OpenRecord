@@ -1,6 +1,6 @@
 # ADR-0306: Pictures, sound and streams for plugins, on their two pipes
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** ADR-0064 (media plugins as processes, shared memory

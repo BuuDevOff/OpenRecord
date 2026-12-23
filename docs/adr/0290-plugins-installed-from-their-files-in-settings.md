@@ -1,6 +1,6 @@
 # ADR-0290: Plugins installed from their files in Settings
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** ADR-0064 (packages, trust, install and rollback rules),

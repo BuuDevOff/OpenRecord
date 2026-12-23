@@ -1,6 +1,6 @@
 # ADR-0305: Chats written to, their alerts, and the chat widget's motion and tall-canvas layout
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 10; ADR-0214 (chat providers, rate

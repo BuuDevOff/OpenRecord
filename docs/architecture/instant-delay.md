@@ -678,7 +678,7 @@ One-slot mailbox, latest target wins:
 
 ### 6.5 Changes while live, as built (17.5b to 17.5e)
 
-Code: `crates/application/src/services/live/delay` (ADR-0300, proposed).
+Code: `crates/application/src/services/live/delay` (ADR-0300, accepted).
 One controller per delayed destination runs on the scheduler's thread; the
 quick control's commands reach them through their mailboxes, after the
 confirmation, the free space and the plan of the destinations were
@@ -733,7 +733,7 @@ ADR-0244). Nothing detects a span: the user marks them.
 
 Code: `delay_flashback/director.rs`, `delay_protection/clip.rs`,
 `delay_fillers.rs`, `delay_cinema` and `live/delay/fillers.rs` in
-`crates/application/src/services` (ADR-0301, proposed).
+`crates/application/src/services` (ADR-0301, accepted).
 
 - **What the user chooses** is `DelayEffectsPreferences`, on the page
   Instant Delay, bounded by the profile: Competitive replays the last

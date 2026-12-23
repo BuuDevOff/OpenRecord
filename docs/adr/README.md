@@ -215,47 +215,45 @@ supersede an earlier one; we never edit history.
 | [0273](0273-studio-mode-in-the-app.md) | Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program | accepted |
 | [0274](0274-media-playlists-and-audio-file-sources.md) | Media playlists and audio file sources | accepted |
 | [0276](0276-a-pipeline-per-running-canvas.md) | A program pipeline per running canvas | accepted |
-| [0280](0280-chat-pictures-and-the-chat-widget-platform-filter.md) | Chat pictures, and the chat widget's platform filter | proposed |
+| [0280](0280-chat-pictures-and-the-chat-widget-platform-filter.md) | Chat pictures, and the chat widget's platform filter | accepted |
 | [0281](0281-benchmark-scenario-matrix-and-streaming-harness.md) | The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol | accepted |
 | [0282](0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md) | The leak guard, the fallback order and a delay per destination in Go Live | accepted |
-| [0284](0284-mirrored-items-drawn-as-mirrored-layers.md) | Mirrored items drawn as mirrored layers | proposed |
+| [0284](0284-mirrored-items-drawn-as-mirrored-layers.md) | Mirrored items drawn as mirrored layers | accepted |
 | [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
-| [0290](0290-plugins-installed-from-their-files-in-settings.md) | Plugins installed from their files in Settings | proposed |
-| [0291](0291-transition-settings-a-mobile-program-view-and-preview-switches.md) | Transition settings, a Mobile Program view and preview switches | proposed |
+| [0290](0290-plugins-installed-from-their-files-in-settings.md) | Plugins installed from their files in Settings | accepted |
+| [0291](0291-transition-settings-a-mobile-program-view-and-preview-switches.md) | Transition settings, a Mobile Program view and preview switches | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
-| [0293](0293-scale-filter-of-each-scene-item.md) | Scale filter of each scene item | proposed |
-| [0294](0294-reasons-of-the-services-in-the-interface-language.md) | The reasons of the services in the language of the interface | proposed |
-| [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | proposed |
-| [0296](0296-one-device-asked-for-in-two-formats.md) | One device asked for in two formats: one open, the running picture lent, and the words for it | proposed |
-| [0300](0300-delay-changed-while-the-stream-runs.md) | The delay taken on, changed and let go while the stream runs | proposed |
-| [0301](0301-delay-clips-replays-skips-and-content-at-another-speed.md) | Clips, chosen replays, marked skips and content at another speed in Instant Delay | proposed |
-| [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | proposed |
-| [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
-| [0304](0304-the-sound-of-the-scenes-and-sources-of-the-network.md) | The sound of the scenes, and sources of the network | proposed |
-| [0305](0305-chat-written-to-its-alerts-and-the-widgets-motion.md) | Chats written to, their alerts, and the chat widget's motion and tall-canvas layout | proposed |
-| [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
-| [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
-| [0311](0311-component-plugins-in-a-wasmtime-sandbox.md) | Component plugins run in a wasmtime sandbox, under the same supervisor | proposed |
-| [0312](0312-srt-and-whip-publishing.md) | SRT and WHIP publishing | proposed |
-| [0313](0313-browser-sources-through-the-systems-webview2.md) | Browser sources through the system's WebView2, in a process of their own | proposed |
-| [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
-| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
-| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
-| [0320](0320-browsing-the-plugin-registry-in-the-marketplace.md) | Browsing the plugin registry in the Marketplace | Proposed |
-| [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | proposed |
-| [0322](0322-library-index-in-the-data-folder.md) | The recordings library keeps an index in the data folder | proposed |
-| [0323](0323-sources-added-in-settings-application-audio-and-keyed-nodes.md) | Sources added in Settings, application audio, and keyed and conditional nodes | proposed |
-| [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
-| [0324](0324-media-foundation-encoders-in-the-app-and-vp8-vp9.md) | The Media Foundation encoders in the app, and VP8 and VP9 | proposed |
-| [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
-| [0326](0326-pinned-obs-baseline-and-the-owners-benchmark-runs.md) | A pinned OBS baseline, and the owner's benchmark runs in one command each | proposed |
-| [0330](0330-a-graphics-cards-encoder-reads-the-composed-textures.md) | A graphics card's encoder reads the composed textures, and gives way with words | proposed |
-| [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | proposed |
-| [0332](0332-one-set-of-scene-inputs-for-every-canvas.md) | One set of scene inputs for every canvas | proposed |
-| [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | proposed |
-| [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | proposed |
-| [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | proposed |
-| [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | Proposed |
+| [0293](0293-scale-filter-of-each-scene-item.md) | Scale filter of each scene item | accepted |
+| [0294](0294-reasons-of-the-services-in-the-interface-language.md) | The reasons of the services in the language of the interface | accepted |
+| [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | accepted |
+| [0296](0296-one-device-asked-for-in-two-formats.md) | One device asked for in two formats: one open, the running picture lent, and the words for it | accepted |
+| [0300](0300-delay-changed-while-the-stream-runs.md) | The delay taken on, changed and let go while the stream runs | accepted |
+| [0301](0301-delay-clips-replays-skips-and-content-at-another-speed.md) | Clips, chosen replays, marked skips and content at another speed in Instant Delay | accepted |
+| [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | accepted |
+| [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | accepted |
+| [0304](0304-the-sound-of-the-scenes-and-sources-of-the-network.md) | The sound of the scenes, and sources of the network | accepted |
+| [0305](0305-chat-written-to-its-alerts-and-the-widgets-motion.md) | Chats written to, their alerts, and the chat widget's motion and tall-canvas layout | accepted |
+| [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | accepted |
+| [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | accepted |
+| [0311](0311-component-plugins-in-a-wasmtime-sandbox.md) | Component plugins run in a wasmtime sandbox, under the same supervisor | accepted |
+| [0312](0312-srt-and-whip-publishing.md) | SRT and WHIP publishing | accepted |
+| [0313](0313-browser-sources-through-the-systems-webview2.md) | Browser sources through the system's WebView2, in a process of their own | accepted |
+| [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | accepted |
+| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | accepted |
+| [0320](0320-browsing-the-plugin-registry-in-the-marketplace.md) | Browsing the plugin registry in the Marketplace | accepted |
+| [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | accepted |
+| [0322](0322-library-index-in-the-data-folder.md) | The recordings library keeps an index in the data folder | accepted |
+| [0323](0323-sources-added-in-settings-application-audio-and-keyed-nodes.md) | Sources added in Settings, application audio, and keyed and conditional nodes | accepted |
+| [0324](0324-media-foundation-encoders-in-the-app-and-vp8-vp9.md) | The Media Foundation encoders in the app, and VP8 and VP9 | accepted |
+| [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | accepted |
+| [0326](0326-pinned-obs-baseline-and-the-owners-benchmark-runs.md) | A pinned OBS baseline, and the owner's benchmark runs in one command each | accepted |
+| [0330](0330-a-graphics-cards-encoder-reads-the-composed-textures.md) | A graphics card's encoder reads the composed textures, and gives way with words | accepted |
+| [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | accepted |
+| [0332](0332-one-set-of-scene-inputs-for-every-canvas.md) | One set of scene inputs for every canvas | accepted |
+| [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | accepted |
+| [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | accepted |
+| [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | accepted |
+| [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | accepted |
 | [0342](0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md) | The sound of a plugin as an input of the routing | Proposed |
 | [0347](0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md) | The ci workflow runs lints and groups of tests side by side | Proposed |
 

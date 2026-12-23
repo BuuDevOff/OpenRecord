@@ -1,6 +1,6 @@
 # ADR-0311: Component plugins run in a wasmtime sandbox, under the same supervisor
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 12.2 and 12.3; ADR-0064 (the two kinds of

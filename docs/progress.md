@@ -78,17 +78,17 @@ It stands at the top of `docs/owner-checks.md`.
   ticked, `00a01ad5`).
 - **Changed while the stream runs.** Raise, skip, catch up, return to
   live, finish what waits, or stop and save it as a file (`e8dafe5a`,
-  `18e04466`, `dc92e5bf`; ADR-0300, proposed). A longer delay makes its
+  `18e04466`, `dc92e5bf`; ADR-0300, accepted). A longer delay makes its
   storage off the window's thread (`ff3b2e04`, `8c74efbd`).
 - **Where it waits.** On disk, in memory, or on disk behind a memory
   window, with budgets, a profile, the size it takes, and a shortcut per
-  preset (`24c7389b`, `804c401c`, `58325723`; ADR-0302, proposed). The
+  preset (`24c7389b`, `804c401c`, `58325723`; ADR-0302, accepted). The
   replay buffer reads the same store instead of a copy of its own
   (`edbb49bc`).
 - **What plays meanwhile.** The last moments, a clip, a scene, replays
   with a REPLAY sign, jumps over marked spans, and with the Cinematic
   profile slow motion and a faster catch-up (`bfa6bc25`, `7496e5d9`,
-  `e6825bcd`, `dadfd5b5`, `c6b9f388`; ADR-0301, proposed). The tracks of
+  `e6825bcd`, `dadfd5b5`, `c6b9f388`; ADR-0301, accepted). The tracks of
   WHIP destinations are delayed too (`44f8dc28`, `4cb20e82`).
 - **Tests.** Numbered pictures decoded by FFmpeg at loopback receivers
   name their capture time, through a dropped connection, a damaged record
@@ -109,11 +109,11 @@ It stands at the top of `docs/owner-checks.md`.
 
 - **Scenes and H.264 without NVIDIA.** Scenes are composed by Direct3D 11
   on every computer, each canvas on a pipeline of its own (`6b548722`;
-  ADR-0321, proposed). Without NVENC the encoder is the AMD, Intel or
+  ADR-0321, accepted). Without NVENC the encoder is the AMD, Intel or
   other card's H.264 through Media Foundation, on the composed textures,
   then Microsoft's, then rav1e at 640×360; one that does not open gives
   way with a sentence (`2bd7295a`, `f7b78b46`, `d0532b1b`, `e0b421d8`,
-  `4f72282b`; ADR-0324, ADR-0330, proposed). VP8 and VP9 encode in tests
+  `4f72282b`; ADR-0324, ADR-0330, accepted). VP8 and VP9 encode in tests
   and are not offered (`b6a095a6`).
   - Not run: an AMD or Intel encoder, a computer without a graphics card.
 - **An encode per channel that asks for one.** Another codec, bitrate,
@@ -122,11 +122,11 @@ It stands at the top of `docs/owner-checks.md`.
   gets the program's one.
 - **Opus**, from libopus built with the program, for recorded tracks and
   for WHIP; the codec of each track is chosen in Settings > Audio
-  (`2de78d41`, `f3fa35a3`, `3450d461`, `e6cd0083`; ADR-0310, proposed).
+  (`2de78d41`, `f3fa35a3`, `3450d461`, `e6cd0083`; ADR-0310, accepted).
   Building now needs CMake.
 - **Recordings whole at both ends.** The first and last sounds of a
   recording were cut by the frames an encoder holds; they are kept
-  (`c2b34ece`, `d581e6e8`, `fe15d59f`, `d3067bc1`; ADR-0340, proposed).
+  (`c2b34ece`, `d581e6e8`, `fe15d59f`, `d3067bc1`; ADR-0340, accepted).
   Every part of a split recording is converted (`ede11541`), a replay has
   its recovery journal while it is saved (`a22cf875`), Record works again
   after a graphics driver reset (`22e08fcf`), lost frames and an empty
@@ -144,7 +144,7 @@ It stands at the top of `docs/owner-checks.md`.
   - Not run: a disk that really fills up, a split or a second canvas on
     a hardware encoder.
 - **Library and recovery.** An index of recordings (`b6364855`,
-  `e88a2abe`; ADR-0322, proposed), a delete refused while the file is
+  `e88a2abe`; ADR-0322, accepted), a delete refused while the file is
   written (`25d33ec9`), a repair that keeps the stop level free
   (`4b9c5e9a`), stems in time across a gap and from MP4 and MOV
   (`a80ebbb2`, `73b474e1`), the startup scan's switch honoured
@@ -154,20 +154,20 @@ It stands at the top of `docs/owner-checks.md`.
 
 - **HDR to SDR.** HDR displays, PQ and HLG files and capture card modes
   are brought down to the SDR program (`60f14322`, `0a6f86af`,
-  `a6bbfb48`; ADR-0303, proposed). Three generated PQ clips were read
+  `a6bbfb48`; ADR-0303, accepted). Three generated PQ clips were read
   with this machine's decoders. Not run: an HDR display or card, an HLG
   file. HDR output is not written.
 - **New sources.** The full-screen game in front, through
   Windows.Graphics.Capture, nothing loaded into it (`bc89bfa4`); a web
   page through the system's WebView2 in a confined process (`952363d4`,
-  `526d912f`, `b359141f`, `806fe9b1`; ADR-0313, proposed); a video read
-  over `http` or `https` (`40a2c7a4`; ADR-0304, proposed); a plugin's
+  `526d912f`, `b359141f`, `806fe9b1`; ADR-0313, accepted); a video read
+  over `http` or `https` (`40a2c7a4`; ADR-0304, accepted); a plugin's
   picture or text (`80b2da44`).
   - Not run: a real game, WebView2 itself (its test is ignored and waits
     for the owner). The network video has no sound.
 - **Videos are heard, in time.** The sound of video files and playlists
   follows the picture on air (`7f25a64a`, `b757f0d5`, `83a4a977`,
-  `83afcb2e`; ADR-0333, proposed): on clips made by ffmpeg each flash is
+  `83afcb2e`; ADR-0333, accepted): on clips made by ffmpeg each flash is
   within one picture of its beep, and an hour of sound showed no drift
   (`7f98e04e`). Nothing was heard on a device.
 - **Compositor.** Mirrored, leaning and nested-clipped items
@@ -199,7 +199,7 @@ It stands at the top of `docs/owner-checks.md`.
 - **Sources in the app.** Settings > Audio adds, delays and removes
   microphones, devices and single applications, chooses the VOD track and
   gives each channel its mix (`023bf550`, `8714e4f8`, `a19dcf22`;
-  ADR-0323, proposed), and keeps each device's buffer size (`50f6cf6d`,
+  ADR-0323, accepted), and keeps each device's buffer size (`50f6cf6d`,
   `30f59c61`, `4989f7e0`, `e9e3f971`; ADR-0285).
 - **Routing.** Sidechain and conditional nodes (`0c275a23`), buses played
   on devices of their own (`d2dc8ca0`), a WAV sound served on the network
@@ -213,20 +213,20 @@ It stands at the top of `docs/owner-checks.md`.
 #### Streaming, accounts and chat (sections 9 and 10)
 
 - **SRT and WHIP, in the app** (`4016d6d0`, `cf67b8ee`, `29268e5d`,
-  `c8a342c6`; ADR-0312, proposed): SRT with a latency, a stream ID and a
+  `c8a342c6`; ADR-0312, accepted): SRT with a latency, a stream ID and a
   passphrase, WHIP with a bearer token. Tested on loopback, SRT also
   against libsrt through ffmpeg; no other WHIP server was tried.
 - **Destinations.** The upload speed and the relay in Settings
   (`1c52ad0c`, `42df66c8`, `0ee0ce96`, `08322a83`); titles and categories
   sent at Go Live to Twitch, YouTube, Kick and X; each platform's rule on
   streaming elsewhere, read from its page on 2026-12-22 and shown as
-  information (`978ae3b1`, `aad39cc8`; ADR-0341, proposed); a warning
+  information (`978ae3b1`, `aad39cc8`; ADR-0341, accepted); a warning
   that plain RTMP sends the key in clear (`3812b1e5`).
 - **Chat.** Twitch is written to with a linked account and gives alerts,
   YouTube is read and written, Kick is written to only (`b681a290`,
-  `e2af23d0`, `f02cd3ca`; ADR-0305, proposed); emote pictures, avatars
+  `e2af23d0`, `f02cd3ca`; ADR-0305, accepted); emote pictures, avatars
   and badges, off until turned on (`4213fa57`, `97488c44`, `19d7432b`;
-  ADR-0280, proposed).
+  ADR-0280, accepted).
   - Not run: any platform. The chat and part of the title interfaces were
     written from their references as known and are to be verified.
 - **Stream keys in Windows' store.** The three live tests passed on a
@@ -236,22 +236,22 @@ It stands at the top of `docs/owner-checks.md`.
 #### Plugins (section 12)
 
 - **Settings > Plugins** installs, updates, takes back and uninstalls
-  (`f307f459`, `b6aae00e`; ADR-0290, proposed); the **Marketplace**
+  (`f307f459`, `b6aae00e`; ADR-0290, accepted); the **Marketplace**
   browses a signed registry the user names (`1298f6e3`, `10b9911a`;
-  ADR-0320, proposed). Open Record runs none.
+  ADR-0320, accepted). Open Record runs none.
 - **Media, templates and a packaging tool** (`3c5d1798`, `6921ef33`,
-  `3a389a8f`; ADR-0306, proposed). The mixer and Go Live offer no
+  `3a389a8f`; ADR-0306, accepted). The mixer and Go Live offer no
   plugin's effect or destination yet.
 - **Confinement.** Program plugins start with a restricted token at low
   integrity (`31e5f407`, `66372f13`; ADR-0269); WebAssembly components
   run on wasmtime with no file, network or clock (`7f39cd35`;
-  ADR-0311, proposed). Not run: a plugin on screen, a registry over the
+  ADR-0311, accepted). Not run: a plugin on screen, a registry over the
   Internet.
 
 #### Interface and platform (sections 3 and 11)
 
 - **French everywhere**, the services' reasons included (`767079f9`,
-  `e75d431e`, `466271ba`; ADR-0294, proposed). No native speaker has read
+  `e75d431e`, `466271ba`; ADR-0294, accepted). No native speaker has read
   it.
 - **One Open Record at a time** (`6261a2ff`, `e9ba4a1b`; ADR-0314);
   **panels in windows of their own** (`3520b82c`, `61ff8dac`; ADR-0315);
@@ -291,7 +291,7 @@ It stands at the top of `docs/owner-checks.md`.
   two unmaintained crates explained (`2a80a6e2`); a bill of materials, the
   installer's whole life checked, an attestation, the C runtime inside
   the program (`8ddd7bd8`, `f7323229`, `48cfe3cb`, `99799f98`; ADR-0325,
-  proposed). Dry runs were green on `2ce2171e` and `9b502f2f`. No release
+  accepted). Dry runs were green on `2ce2171e` and `9b502f2f`. No release
   was published and nothing is signed with a certificate.
 - **Licences.** 586 third-party crates are linked, none under a GPL-family
   licence alone (`3a94e1a8`, `0d30d448`, `8ed4851a`).
@@ -301,7 +301,7 @@ It stands at the top of `docs/owner-checks.md`.
 - Harness runs on the CPU and WARP, on a machine busy with builds, not a
   baseline (`098b668c`, `52be6697`, `983fbf2f`); the owner's runs as one
   command each beside a pinned OBS Studio 33.0.3 (`d167ac5c`, `72486eb9`,
-  `bbf61b43`; ADR-0326, proposed); rav1e against x264 at equal bitrates
+  `bbf61b43`; ADR-0326, accepted); rav1e against x264 at equal bitrates
   on two synthetic clips, figures in `docs/benchmarks.md` (`2450ba7d`,
   `5f7c3cbd`).
   - Not run: any OBS measurement, an idle machine, the hardware encoder.

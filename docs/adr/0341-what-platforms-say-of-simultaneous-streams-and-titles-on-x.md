@@ -1,6 +1,6 @@
 # ADR-0341: What the platforms say of simultaneous streams, as information, and titles on X
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 9 ("Implement provider

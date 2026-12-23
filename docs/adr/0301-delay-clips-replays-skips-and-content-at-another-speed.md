@@ -1,6 +1,6 @@
 # ADR-0301: Clips, chosen replays, marked skips and content at another speed in Instant Delay
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.6b, 17.6c, 17.7a to 17.7d; ADR-0089 (Instant

@@ -1,6 +1,6 @@
 # ADR-0340: The sound of a program recording starts and ends with its picture
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.1m, 8.1f, 8.3 and 9.6c. Code in

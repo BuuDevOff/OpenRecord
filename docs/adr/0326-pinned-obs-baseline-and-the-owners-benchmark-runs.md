@@ -1,6 +1,6 @@
 # ADR-0326: A pinned OBS baseline, and the owner's benchmark runs in one command each
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 15; ADR-0015 (resource monitor),

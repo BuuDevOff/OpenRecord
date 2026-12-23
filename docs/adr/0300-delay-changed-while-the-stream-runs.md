@@ -1,6 +1,6 @@
 # ADR-0300: The delay taken on, changed and let go while the stream runs
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 17.2c, 17.2d, 17.5b to 17.5e, 17.6b, 17.6c; ADR-0089 (stream

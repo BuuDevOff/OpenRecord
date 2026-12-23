@@ -1,6 +1,6 @@
 # ADR-0313: Browser sources through the system's WebView2, in a process of their own
 
-- **Status:** Proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.2 and 5.3; ADR-0001 (no web view for the

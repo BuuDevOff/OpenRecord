@@ -1,6 +1,6 @@
 # ADR-0330: A graphics card's encoder reads the composed textures, and gives way with words
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 2.1e.2b, 7.1c.2 and 7.2b; ADR-0324 (the Media

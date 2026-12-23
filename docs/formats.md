@@ -29,7 +29,7 @@ the reason, before a single byte is written (ADR-0070, proposed).
 - **Encoder in Open Record**: which encoder makes the codec today. "None
   yet" means Open Record can put such packets in a file but cannot make
   them itself. Opus is encoded by
-  libopus, built into the program on every platform (ADR-0310, proposed).
+  libopus, built into the program on every platform (ADR-0310, accepted).
   FLAC and PCM are encoded by Open Record itself on
   every platform (ADR-0080; FLAC with fixed and linear predictors,
   ADR-0226). AAC is encoded by Windows (Media Foundation), so AAC audio is
@@ -70,7 +70,7 @@ Matroska or WebM is chosen in Settings > Recording (ADR-0123, ADR-0149,
 ADR-0264, proposed). Each
 recorded track of the audio routing has its codec, chosen in Settings >
 Audio: AAC; Opus, which MP4, Classic MP4, MKV and WebM take (ADR-0310,
-proposed); or FLAC or PCM, which only MKV takes (ADR-0226). In a format
+accepted); or FLAC or PCM, which only MKV takes (ADR-0226). In a format
 that does not take a track's codec the recording is refused with the
 sentence that names the codec, before anything is written. Settings offers
 FLAC and PCM in 24-bit samples; the routing file also holds their 16-bit

@@ -1,6 +1,6 @@
 # ADR-0333: Videos heard in time with their pictures
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23, by the owner)
 - **Date:** 2026-12-22
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` sections 5.2 and 6.2; ADR-0193 (video files),
