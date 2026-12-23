@@ -1,7 +1,7 @@
 //! Which files of the sources could not be heard, and why (ADR-0333).
 //!
-//! The backend writes the refusal of a file it opens, the follower that
-//! of the file a picture shows; the engine port reads them
+//! The backend writes the refusal of a file it opens or reads, the
+//! follower that of the file a picture shows; the engine port reads them
 //! ([`AudioEnginePort::sound_trouble`]). A source has at most one: that
 //! of the file it tried last, gone once a file of it plays or once no
 //! plan names it.

@@ -301,7 +301,7 @@ impl AudioFileBackend {
             endpoint: id.clone(),
             format,
             shared,
-            reader: Box::new(move |shared| reader.run(shared)),
+            reader: self.reading(source, move |shared| reader.run(shared)),
             rings,
             inner: Arc::clone(&self.inner),
         }))
@@ -336,10 +336,27 @@ impl AudioFileBackend {
             endpoint: id.clone(),
             format: decoded_format(),
             shared,
-            reader: Box::new(move |shared| reader.run(shared)),
+            reader: self.reading(source, move |shared| reader.run(shared)),
             rings,
             inner: Arc::clone(&self.inner),
         }))
+    }
+
+    /// What the reader thread of `source` runs: `run`, then the problem of
+    /// a file that opened and could not be read to its end.
+    fn reading(
+        &self,
+        source: &AudioFileSource,
+        run: impl FnOnce(&Shared) + Send + 'static,
+    ) -> ReaderBody {
+        let problems = Arc::clone(&self.inner.problems);
+        let (key, path) = (source.key, source.path.clone());
+        Box::new(move |shared| {
+            run(shared);
+            if shared.failed.load(Ordering::Acquire) {
+                problems.refused(key, &path, SoundProblem::Unreadable);
+            }
+        })
     }
 
     /// The stream that follows `sound`. It opens whatever its files are:

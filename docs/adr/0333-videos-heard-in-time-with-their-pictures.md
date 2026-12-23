@@ -119,7 +119,8 @@ ffmpeg.
   with a file that cannot be opened, one that shows nothing and Next, on a
   manual clock; the troubles told by source.
 - `cargo test -p openrecord-audio --lib --test sound_trouble`: the problem
-  kept, replaced and forgotten.
+  kept, replaced and forgotten, also of a file that opens and cannot be
+  read.
 - `cargo test -p openrecord-capture --test sound_of_videos`: in MP4, MOV,
   Matroska (H.264 and AAC) and WMV files, read from the start and after a
   seek, each beep is less than a picture from its flash; a gap of three
