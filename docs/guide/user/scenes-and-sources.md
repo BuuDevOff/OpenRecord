@@ -228,7 +228,7 @@ choice or change a number by 50 ms (500 with Shift), Enter takes a typed
 number, and Escape puts it back or closes the settings.
 
 A stinger is read again at each start. If its folder is gone, the change
-is drawn as a cut and the settings say why; the folder stays chosen.
+is drawn as a cut and the studio row says why; the folder stays chosen.
 
 ### Turning a preview off
 

@@ -10,7 +10,8 @@
 //! [`StudioStingers`], whose reads block on the disk and run on the
 //! background executor while the panel says so. A folder that cannot be
 //! played leaves the transition as it was. Choosing Stinger before any
-//! folder changes nothing yet: the panel asks for the folder.
+//! folder changes nothing yet: the panel asks for the folder. While the
+//! panel is closed, the row says that a stinger is drawn as a cut, and why.
 //!
 //! The controls are Tab stops: the arrow keys move in a choice and step a
 //! number, Enter takes a typed number and so does leaving its field,
@@ -209,16 +210,17 @@ impl TransitionPanel {
         !matches!(self.shown, Shown::Closed)
     }
 
-    /// Open the panel, or close it.
+    /// Open the panel, or close it. Opening keeps why a read that ended
+    /// while it was closed failed.
     pub(super) fn toggle(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         self.shown = if self.is_open() {
+            self.start_over();
             Shown::Closed
         } else if window.last_input_was_keyboard() {
             Shown::Opening
         } else {
             Shown::Open
         };
-        self.start_over();
         self.sync(cx);
     }
 
@@ -664,15 +666,36 @@ impl TransitionPanel {
         if let Some(notice) = &self.notice {
             return Some((notice.clone(), true));
         }
+        if let Some(said) = self.drawn_as_a_cut(self.target, language) {
+            return Some((said, true));
+        }
         if self.kind() != TransitionKind::Stinger {
             return None;
         }
-        let stingers = self.stingers.as_ref()?;
-        if let Some(reason) = stingers.problem(self.first()) {
-            let said = because(Key::StudioStingerNotReady, &reason, language);
-            return Some((said.into(), true));
-        }
+        self.stingers.as_ref()?;
         (self.wants_stinger || self.stinger().is_none())
             .then(|| (text(Key::StudioStingerNone, language).into(), false))
+    }
+
+    /// Why the stinger of one of the `target` canvases is drawn as a cut:
+    /// it is that canvas's transition and could not be read.
+    fn drawn_as_a_cut(&self, target: CanvasTarget, language: Language) -> Option<SharedString> {
+        let stingers = self.stingers.as_ref()?;
+        let reason = target
+            .canvases()
+            .filter(|canvas| self.plays_stinger(*canvas))
+            .find_map(|canvas| stingers.problem(canvas))?;
+        Some(because(Key::StudioStingerNotReady, &reason, language).into())
+    }
+
+    /// The problem the row says while the panel, which says it otherwise,
+    /// is closed: a read that failed since, or a stinger drawn as a cut.
+    pub(super) fn trouble(&self, language: Language) -> Option<SharedString> {
+        if self.is_open() {
+            return None;
+        }
+        self.notice
+            .clone()
+            .or_else(|| self.drawn_as_a_cut(CanvasTarget::Both, language))
     }
 }

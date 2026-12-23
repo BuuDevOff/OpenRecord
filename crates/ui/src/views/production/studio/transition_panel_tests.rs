@@ -6,12 +6,17 @@
 //! frame. Fake ports; the view runs in GPUI's test window (ADR-0040),
 //! nothing on screen.
 
+use std::cell::RefCell;
+use std::future::poll_fn;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 
-use gpui::{px, size, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    px, size, App, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, Window,
+};
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -20,7 +25,8 @@ use openrecord_application::services::studio::stingers::{StingerLoader, StudioSt
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::FrameRate;
 use openrecord_domain::studio::{
-    CanvasTarget, StudioCanvas, Transition, TransitionKind, WipeDirection,
+    CanvasStingers, CanvasTarget, StingerSettings, StudioCanvas, Transition, TransitionKind,
+    WipeDirection,
 };
 
 use super::super::actions::STUDIO_MODE;
@@ -28,7 +34,9 @@ use super::super::ProductionView;
 use super::program_view_tests::{frames, press, CountingPreview, Outputs};
 use super::transition_panel::{Number, TransitionPanel};
 use crate::locale::{self, Language, LanguageChoice};
-use crate::native::file_dialog::{FakeFileDialogs, OpenRequest, Picked};
+use crate::native::file_dialog::{
+    Answer, DialogsGlobal, FakeFileDialogs, FileDialogs, OpenRequest, Picked, SaveRequest,
+};
 use crate::services::{StudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -476,6 +484,55 @@ impl Rig {
             Arc::clone(services.studio.stingers.as_ref().expect("stingers"))
         })
     }
+
+    /// The stinger the last run left on `target`, at 30 images per second
+    /// cutting at 100 ms, not read yet, with a fade in use.
+    fn keep_stinger(&mut self, folder: &str, target: CanvasTarget) {
+        let rate = FrameRate { num: 30, den: 1 };
+        let mut kept = CanvasStingers::default();
+        let stinger = StingerSettings::new(folder, rate, 100).unwrap();
+        kept.set(target, Some(&stinger));
+        self.stingers().keep(&kept);
+        frames(&mut self.cx, 2);
+    }
+
+    /// What the row says while the settings are closed, when it draws it.
+    fn trouble(&mut self) -> Option<String> {
+        let said = self.panel().read_with(&self.cx, |panel, _| {
+            panel
+                .trouble(Language::English)
+                .map(|said| said.to_string())
+        });
+        let drawn = self.cx.debug_bounds("studio-settings-trouble").is_some();
+        assert_eq!(drawn, said.is_some());
+        said
+    }
+}
+
+/// A stinger the start could not read is a cut on air: the row says so
+/// with the settings closed, for either canvas.
+#[test]
+fn a_stinger_drawn_as_a_cut_is_said_on_the_row() {
+    let mut rig = open(SIZES[0].0, SIZES[0].1);
+    rig.keep_stinger("stingers/empty", CanvasTarget::Both);
+    rig.studio.set_canvas_transition(
+        CanvasTarget::One(MOBILE),
+        Transition::stinger(334, 100).unwrap(),
+    );
+    assert_eq!(rig.stingers().read_kept(), 0);
+    frames(&mut rig.cx, 4);
+    let why = "The stinger is drawn as a cut: The stinger folder holds no image.";
+    assert_eq!(rig.trouble().as_deref(), Some(why));
+
+    // Open, the panel says it instead, for both canvases too.
+    rig.open_settings();
+    assert_eq!(rig.trouble(), None);
+    assert_eq!(rig.said(Language::English), Some((why.to_owned(), true)));
+
+    // Another kind everywhere: nothing is drawn as a cut any more.
+    rig.studio.set_transition(Transition::DEFAULT);
+    press(&mut rig.cx, "escape");
+    assert_eq!(rig.trouble(), None);
 }
 
 /// The cut point stops at the end of the last image, which can be a
@@ -501,4 +558,66 @@ fn the_cut_point_stops_at_the_end_of_the_last_image() {
     let stinger = |ms, cut| Transition::stinger(ms, cut).unwrap();
     assert_eq!(rig.transitions(), [stinger(334, 166), stinger(167, 166)]);
     assert_eq!(rig.said(Language::English), None);
+}
+
+/// A folder dialog open until the test answers it.
+#[derive(Clone, Default)]
+struct SlowDialog(Rc<RefCell<Asked>>);
+
+#[derive(Default)]
+struct Asked {
+    folder: Option<PathBuf>,
+    waker: Option<Waker>,
+}
+
+impl SlowDialog {
+    fn answer(&self, folder: &str) {
+        let mut asked = self.0.borrow_mut();
+        asked.folder = Some(PathBuf::from(folder));
+        asked.waker.take().expect("the dialog is open").wake();
+    }
+}
+
+impl FileDialogs for SlowDialog {
+    fn open(&self, _: OpenRequest, _: &App) -> Answer<Vec<PathBuf>> {
+        let asked = Rc::clone(&self.0);
+        Box::pin(poll_fn(move |cx| {
+            let mut asked = asked.borrow_mut();
+            if let Some(folder) = asked.folder.take() {
+                return Poll::Ready(Picked::Chosen(vec![folder]));
+            }
+            asked.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }))
+    }
+
+    fn save(&self, _: SaveRequest, _: &App) -> Answer<PathBuf> {
+        unreachable!("the settings save no file")
+    }
+}
+
+/// The settings closed before the folder is read: that it was refused is
+/// said on the row, then in the settings opened again.
+#[test]
+fn a_folder_refused_once_the_settings_are_closed_is_still_said() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    let dialog = SlowDialog::default();
+    let shown = Rc::new(dialog.clone());
+    rig.cx.update(|_, cx| cx.set_global(DialogsGlobal(shown)));
+    rig.open_settings();
+    press(&mut rig.cx, "end");
+    rig.tab_to(|panel| panel.focus.folder.clone(), "the folder");
+    press(&mut rig.cx, "enter");
+    press(&mut rig.cx, "escape");
+    assert!(!rig.is_open());
+    dialog.answer("stingers/empty");
+    frames(&mut rig.cx, 4);
+    let why = "The stinger was not used: The stinger folder holds no image.";
+    assert_eq!(rig.trouble().as_deref(), Some(why));
+    assert_eq!(rig.transitions(), [Transition::DEFAULT; 2]);
+    rig.open_settings();
+    assert_eq!(rig.said(Language::English), Some((why.to_owned(), true)));
+    // Read once: closing the settings lets it go.
+    press(&mut rig.cx, "escape");
+    assert_eq!(rig.trouble(), None);
 }

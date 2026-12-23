@@ -362,6 +362,26 @@ impl StudioBar {
         ))
     }
 
+    /// What keeps the transitions from being drawn as the row says, under
+    /// the row while the settings are closed.
+    pub(in super::super) fn settings_trouble(
+        &self,
+        palette: &Palette,
+        cx: &App,
+    ) -> Option<Stateful<Div>> {
+        let said = self.settings.read(cx).trouble(locale::language(cx))?;
+        Some(
+            div()
+                .id("studio-settings-trouble")
+                .debug_selector(|| "studio-settings-trouble".to_owned())
+                .w_full()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.error_text)
+                .role(Role::Alert)
+                .child(said),
+        )
+    }
+
     /// The settings under the row, while they are open.
     pub(in super::super) fn settings_shown(&self, cx: &App) -> Option<Entity<TransitionPanel>> {
         self.settings

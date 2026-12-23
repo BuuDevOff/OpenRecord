@@ -377,10 +377,12 @@ impl Render for StudioBar {
             .debug_selector(|| "studio-bar".to_owned())
             .child(self.mode_switch(enabled, &palette, window, cx));
         let settings = self.settings_shown(cx);
+        let trouble = self.settings_trouble(&palette, cx);
         if !enabled {
             // A scene picked goes on air with the transition too.
             return row
                 .child(self.settings_button(&palette, window, cx))
+                .children(trouble)
                 .children(settings);
         }
         row = row.child(self.canvas_choice(&palette, window, cx));
@@ -415,7 +417,7 @@ impl Render for StudioBar {
             );
         }
         // On a line of its own: it is as wide as the row.
-        row.children(settings)
+        row.children(trouble).children(settings)
     }
 }
 

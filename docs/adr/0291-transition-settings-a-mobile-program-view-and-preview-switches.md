@@ -77,8 +77,9 @@ Constraints:
    again in version 2. At startup the settings are put back at once and
    the images of a kept stinger are read on a thread of its own, started
    only when one was chosen; until then, and when the folder is gone, a
-   stinger is drawn as a cut and the panel says why. The folder stays
-   chosen, for a drive that comes back.
+   stinger is drawn as a cut and the panel says why, or the row while the
+   panel is closed: the button would otherwise name a stinger nobody sees.
+   The folder stays chosen, for a drive that comes back.
 5. **A Mobile Program view.** The app builds a second program preview over
    a 1080 × 1920 canvas following the Mobile Program, through the same
    shared captures as the others (ADR-0194) and with a renderer of its
