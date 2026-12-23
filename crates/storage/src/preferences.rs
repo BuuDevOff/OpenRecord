@@ -2013,6 +2013,17 @@ fn encode_replay(replay: ReplayPreferences) -> StoredReplay {
     }
 }
 
+fn encode_window(window: &WindowPlacement) -> StoredWindow {
+    StoredWindow {
+        x: window.x,
+        y: window.y,
+        width: window.width,
+        height: window.height,
+        maximized: window.maximized,
+        display: window.display.clone(),
+    }
+}
+
 /// Serialise the preferences: pretty-printed, with a final newline. A
 /// folder whose name is not Unicode is refused before it gets here.
 fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
@@ -2060,14 +2071,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
                     RecordedTracks::Only(ids) => Some(ids.iter().map(|id| id.get()).collect()),
                 },
             }),
-        window: saved.window.as_ref().map(|window| StoredWindow {
-            x: window.x,
-            y: window.y,
-            width: window.width,
-            height: window.height,
-            maximized: window.maximized,
-            display: window.display.clone(),
-        }),
+        window: saved.window.as_ref().map(encode_window),
         adaptive_policy: saved.adaptive.map(encode_adaptive),
         instant_delay: saved.delay.as_ref().map(encode_delay),
         delay_folder: encode_folder(saved.delay_folder.as_ref())?,
