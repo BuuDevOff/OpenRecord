@@ -43,7 +43,8 @@ an H.264 encoder ([which one](recording-and-library.md#which-encoder)), and
 made smaller without one (640×360 for a 1920×1080 canvas, at
 most 30 frames per second); a recording or a destination chooses its canvas
 ([Recording](recording-and-library.md#settings--recording),
-[Streaming](streaming.md#destinations)). The preview draws the PC canvas only.
+[Streaming](streaming.md#destinations)). The Production tab draws the PC
+canvas and, while a Mobile canvas is on, the Mobile one beside it.
 
 ## Advanced
 
