@@ -107,6 +107,19 @@ impl Stream {
             }
         }
     }
+
+    /// Emergency protection while the stream plays out what it holds: that
+    /// is not to be seen any more, so every output ends now, and the
+    /// stream with them.
+    fn cut_short(&mut self) {
+        if let Some(running) = &self.running {
+            for (_, mailbox) in &running.mailboxes {
+                let _ = mailbox.post_target(TargetCommand::hold_back(self.target));
+            }
+        }
+        self.holding = true;
+        info!("emergency protection: what waits is not played, the stream ends");
+    }
 }
 
 /// What the stream's owner closes: see [`InstantDelay::played_out`].
@@ -300,7 +313,8 @@ impl InstantDelay {
             return refused(NOTHING_TO_HOLD);
         };
         if stream.finishing {
-            return refused(CHANGE_WHILE_FINISHING);
+            stream.cut_short();
+            return Ok(());
         }
         let mut resolved = lock(&self.plan)
             .clone()
@@ -329,9 +343,6 @@ impl InstantDelay {
                 // It ended meanwhile: nothing leaves any more.
                 return Ok(());
             };
-            if stream.finishing {
-                return refused(CHANGE_WHILE_FINISHING);
-            }
             stream.stored(made);
         }
         let Phase::Live(stream) = &mut *phase else {

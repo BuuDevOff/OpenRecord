@@ -1226,6 +1226,31 @@ fn a_channel_that_finished_during_an_emergency_is_held_back_when_started_again()
 }
 
 #[test]
+fn emergency_protection_ends_at_once_a_stream_that_plays_out() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    rig.feed_behind(75, i64::MAX);
+    wait_until("a second of delay", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    assert_eq!(rig.live.stop_delayed(DelayedStop::Finish, None), Ok(()));
+    wait_until("the countdown", || rig.delay.readout().countdown.is_some());
+    assert_eq!(
+        rig.delay.command(DelayCommand::EmergencyProtection, false),
+        Ok(())
+    );
+    // The clock stands still: what waits is not due, and never leaves.
+    wait_until("the stream to end", || {
+        matches!(rig.live.status(), LiveStatus::Ready { problem: None })
+    });
+    let due = usize::try_from(rig.launcher.capture.next_index() - 30).unwrap();
+    assert!(rig.received() <= due, "{} of {due} due", rig.received());
+    assert!(!rig.delay.hook().status().active, "the store sleeps again");
+}
+
+#[test]
 fn emergency_protection_that_cannot_store_anything_says_so_and_is_not_shown_on() {
     let rig = rig(MemoryStorage {
         refuse: Some("The disk is full.".into()),

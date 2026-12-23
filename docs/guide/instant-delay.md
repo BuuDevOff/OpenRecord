@@ -126,7 +126,9 @@ just before is shown only if it is older than the delay you choose. The
 button says **Emergency: held back** meanwhile. When each channel has its
 own delay, the one you choose here ends the hold too: a channel set to more
 keeps its own.
-A channel you stop and start again meanwhile stays held back too.
+A channel you stop and start again meanwhile stays held back too. Pressed
+while the stream plays out what waits, it ends the stream at once, and what
+waited is not shown.
 
 ## Changing the delay while live
 
