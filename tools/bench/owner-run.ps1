@@ -111,7 +111,9 @@ function Start-Receivers([int]$Count) {
     }
 }
 
-function Measure-Application([string]$Application, [scriptblock]$Start, [scriptblock]$Log) {
+# The two blocks see this function's variables before those of the step that
+# wrote them, and names ignore case: no parameter is named as one of those.
+function Measure-Application([string]$Application, [scriptblock]$Start, [scriptblock]$FindLog) {
     $settings = $Scenarios[$Scenario]
     $runs = Join-Path $Out 'runs'
     New-Item -ItemType Directory -Force $runs | Out-Null
@@ -139,7 +141,7 @@ function Measure-Application([string]$Application, [scriptblock]$Start, [scriptb
         Write-Host "Kept $file (nothing was encoded, so no log is read)."
         return
     }
-    Invoke-Bench @('attach-log', $file, (& $Log))
+    Invoke-Bench @('attach-log', $file, (& $FindLog))
 }
 
 switch ($Step) {

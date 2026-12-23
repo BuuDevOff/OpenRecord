@@ -293,3 +293,30 @@ fn the_obs_profile_holds_the_settings_of_the_protocol() {
         script.contains("if ($Scenarios[$name].Streams) { 'none' } else { 'obs_nvenc_h264_tex' }")
     );
 }
+
+/// PowerShell looks a block's variables up where the block is called, and
+/// their names ignore case: a parameter `$Log` of the function that calls
+/// it hid the `$log` of the step, and the app's log went to a file named
+/// after the block.
+#[test]
+fn no_parameter_hides_a_variable_the_steps_set() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/bench/owner-run.ps1");
+    let script = std::fs::read_to_string(path)
+        .expect("the script")
+        .to_ascii_lowercase();
+    let (functions, steps) = script.split_once("switch ($step) {").expect("the steps");
+    let parameters = functions
+        .split_once("function measure-application(")
+        .and_then(|(_, rest)| rest.split_once(") {"))
+        .map(|(parameters, _)| parameters)
+        .expect("the function that calls the steps' blocks");
+    let names: Vec<&str> = parameters
+        .split(',')
+        .filter_map(|parameter| parameter.rsplit('$').next())
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    for name in names {
+        assert!(!steps.contains(&format!("${name} = ")), "${name}");
+    }
+}
