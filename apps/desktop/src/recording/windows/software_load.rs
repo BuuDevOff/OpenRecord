@@ -49,15 +49,22 @@ mod tests {
     use std::sync::Arc;
 
     use futures::executor::block_on;
+    use openrecord_application::in_memory::InMemoryPreferencesStore;
     use openrecord_application::ports::encoding::EncodingPort;
+    use openrecord_application::ports::recorder::{Recorder, RecorderStatus};
     use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+    use openrecord_application::services::program_output::ProgramOutputs;
+    use openrecord_application::services::recorder::RecorderService;
     use openrecord_application::services::software_encoding::KeepUpAdvice;
     use openrecord_encoding::Rav1eBackend;
     use openrecord_media_core::{PixelFormat, SystemMediaClock, VideoFrame};
+    use openrecord_muxing::Muxer;
 
     use super::super::output_settings::{path_controls, settle};
-    use super::super::{EncoderChoice, ProgramEncoder};
+    use super::super::{EncoderChoice, ProgramEncoder, WgcVideo};
     use super::*;
+    use crate::recording::launch::AvLauncher;
+    use crate::recording::{folder_service, program_record::ProgramRecorder};
 
     #[test]
     fn only_the_encoders_of_the_processor_ask_for_its_memory() {
@@ -93,8 +100,22 @@ mod tests {
         ));
         let source = ProgramEncoder::new(Arc::clone(&program));
         assert_eq!(source.software_encoding(), None, "nothing probed for it");
-        // What the first status of Record or Go Live does.
-        assert!(!program.records());
+        // Production, which the app opens on, asks for Record's status as
+        // soon as it is shown; nothing is started.
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&program) as _,
+            Arc::new(Muxer::default()),
+        ));
+        let own = AvLauncher::new(
+            WgcVideo::new(EncoderChoice::Software),
+            None,
+            Arc::new(SystemMediaClock::new()),
+        );
+        let recorder = RecorderService::new(
+            Arc::new(ProgramRecorder::new(program, outputs, Arc::new(own))),
+            folder_service(Arc::new(InMemoryPreferencesStore::default()), None, None),
+        );
+        assert!(matches!(recorder.status(), RecorderStatus::Ready { .. }));
         let encoding = source.software_encoding().expect("rav1e was chosen");
         assert_eq!(encoding.encoder, SoftwareEncoder::Rav1e);
     }
