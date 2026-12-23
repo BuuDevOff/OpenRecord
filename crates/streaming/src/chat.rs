@@ -14,6 +14,7 @@
 #[cfg(test)]
 mod fuzz_tests;
 mod irc;
+mod timed_read;
 mod twitch;
 mod twitch_alerts;
 mod twitch_events;

@@ -44,6 +44,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 
 use super::irc::{IrcMessage, LineReader};
+use super::timed_read::TimedRead;
 use super::twitch_alerts::{alert_for, Gifts};
 use super::twitch_events::{event_for, sent_message, TWITCH};
 use crate::tls::{self, TlsTrust};
@@ -551,7 +552,7 @@ impl Worker {
         Ok(())
     }
 
-    fn connect(&self) -> Result<StreamOwned<ClientConnection, TcpStream>, ChatError> {
+    fn connect(&self) -> Result<StreamOwned<ClientConnection, TimedRead>, ChatError> {
         let address = resolve(&self.config.host, self.config.port)?;
         let socket = TcpStream::connect_timeout(&address, self.config.connect_timeout)
             .map_err(|_| ChatError::Network)?;
@@ -559,11 +560,9 @@ impl Worker {
         // The handshake may take up to the connection timeout; reads then
         // wake every `POLL` to look at the stop flag.
         socket
-            .set_read_timeout(Some(self.config.connect_timeout))
-            .map_err(|_| ChatError::Network)?;
-        socket
             .set_write_timeout(Some(self.config.connect_timeout))
             .map_err(|_| ChatError::Network)?;
+        let socket = TimedRead::new(socket, self.config.connect_timeout);
         let config = tls::client_config(&self.config.trust).map_err(|_| ChatError::Tls)?;
         let name = ServerName::try_from(self.config.host.clone()).map_err(|_| ChatError::Tls)?;
         let connection = ClientConnection::new(config, name).map_err(|e| tls_error(&e))?;
@@ -574,10 +573,7 @@ impl Worker {
                 .complete_io(&mut stream.sock)
                 .map_err(|e| io_error(&e))?;
         }
-        stream
-            .sock
-            .set_read_timeout(Some(POLL))
-            .map_err(|_| ChatError::Network)?;
+        stream.sock.set_limit(POLL);
         Ok(stream)
     }
 }
