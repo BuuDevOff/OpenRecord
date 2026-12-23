@@ -253,9 +253,15 @@ impl FakeRtmp {
             // that stops reading pushes back quickly.
             socket.set_recv_buffer_size(8 * 1024).unwrap();
         }
-        socket
-            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
-            .unwrap();
+        // A loaded Windows may have no buffer or port left for a moment.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while let Err(error) = socket.bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into()) {
+            assert!(
+                error.raw_os_error() == Some(NO_BUFFER_SPACE) && Instant::now() < deadline,
+                "{error}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
         socket.listen(16).unwrap();
         let listener: TcpListener = socket.into();
         listener.set_nonblocking(true).unwrap();
@@ -387,6 +393,9 @@ impl Shared {
 /// Between two looks at a connection that has nothing. Never a read with a
 /// time limit: Windows loses what comes as the limit runs out.
 const NAP: Duration = Duration::from_millis(2);
+
+/// `WSAENOBUFS`.
+const NO_BUFFER_SPACE: i32 = 10055;
 
 enum Io {
     Plain(TcpStream),
