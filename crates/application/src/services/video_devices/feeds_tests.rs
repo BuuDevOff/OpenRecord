@@ -311,3 +311,21 @@ fn every_problem_has_its_own_sentence() {
     assert_eq!(reasons.len(), DeviceProblem::ALL.len());
     assert_eq!(DeviceProblem::of_reason("Choose a display."), None);
 }
+
+/// A camera the program before still held as this one started: once the
+/// tries are used up, the view does not wait for a Reconnect.
+#[test]
+fn a_device_that_would_not_open_is_tried_again_later() {
+    let catalog = FakeCatalog::with_camera();
+    let capture = Arc::new(FakeCapture::default());
+    capture.device().refuse = Some(VideoDeviceError::Busy);
+    let feeds = feeds_of(&catalog, &capture).with_second_wind(Duration::from_millis(50));
+    let mut feed = subscribe(&feeds);
+    wait_for(&mut feed, "the refusal", |feed| {
+        feed.problem() == Some(DeviceProblem::Busy)
+    });
+    // Long enough for every try, and for several later ones.
+    std::thread::sleep(Duration::from_millis(300));
+    capture.device().refuse = None;
+    wait_for(&mut feed, "a frame", |feed| feed.frame().is_some());
+}
