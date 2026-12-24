@@ -164,8 +164,10 @@ Virtual camera and installer:
   [owner's test plan](adr/0033-virtual-camera-self-install.md#owners-test-plan)
   of ADR-0033: the permission prompt, the camera in the Camera app and in
   one meeting application, a rename, the removal. Its
-  files are on this machine since 2026-12-22; no session saw how the
-  prompt went, and no application has shown the camera yet.
+  files are on this machine since 2026-12-22, and no session saw how the
+  prompt went. On 2026-12-24 the owner reported that the camera works in
+  another application, without saying which. Left: a second application,
+  the rename and the removal.
 - [ ] The installer, from the artifacts of a `release` run started by
   hand (`gh workflow run release.yml`, which publishes nothing):
   install, start, turn on system notifications (Settings > General), put

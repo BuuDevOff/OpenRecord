@@ -53,6 +53,15 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — The virtual camera seen in another application
+
+- Owner evidence: the owner started the virtual camera, watched it from
+  another application and reports that it works. It is the first time an
+  application outside the tests has shown it (task 7.9d).
+- Not known: which application and which build. Not checked: a second
+  application, the permission prompt, a rename and the removal, so 7.9d
+  stays open.
+
 ### 2026-12-24 — No picture of the screen skipped or drawn twice
 
 - Implementation: ADR-0359. Windows is asked for frames twice as often as

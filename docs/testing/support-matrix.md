@@ -95,7 +95,7 @@ alpha, the beta or the stable of the gates in
 
 | Backend | Evidence | Blocks | What clears it |
 |---|---|---|---|
-| Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process. The component is installed on the owner's machine (its library, dated 2026-12-22, and its key were read there); no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
+| Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process. The component is installed on the owner's machine (its library, dated 2026-12-22, and its key were read there); the owner saw the camera work in another application, not named, on 2026-12-24 | beta | the camera seen in the Camera app and one meeting application, by name |
 | Virtual camera, Windows 10 | none: Windows 10 has no such interface | no | stated in the app |
 | Credential Manager | component: keys stored, replaced, read and deleted in the real store of a CI machine made for the run (`os_credential_store_live`, the `credential-store` workflow); never from the app, nor on a user's machine | alpha | one destination saved with a key, then Go Live after a restart |
 | Video files, Media Foundation's decoders | component: files the workspace writes, and HDR10 ones (`video_file_source`, `hdr_video_file`) | no | a decoder the system lacks is refused by name |
