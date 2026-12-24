@@ -16,6 +16,9 @@
 //! COM apartment and starts Media Foundation for as long as the stream
 //! lives.
 //!
+//! A file opened to be shown in some room is decoded and made to fit by
+//! the graphics card (`on_the_card`, ADR-0357).
+//!
 //! COM and Media Foundation calls need `unsafe`; every block states why it
 //! is sound.
 
@@ -28,9 +31,10 @@ use std::sync::Arc;
 use openrecord_application::ports::program::{
     VideoFileInfo, VideoFilePicture, VideoFileReader, VideoFileStream,
 };
+use openrecord_application::services::picture_fit::fit_size;
 use openrecord_media_core::hdr::{P010Planes, P010ToBgra, PictureArea};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
-use tracing::warn;
+use tracing::{debug, warn};
 use windows::core::{GUID, HRESULT, HSTRING};
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION,
@@ -60,11 +64,13 @@ use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
 pub(crate) mod edits;
 mod matroska;
+mod on_the_card;
 mod ten_bit;
 pub(crate) mod yuv;
 
 use self::edits::Shifts;
-use self::yuv::{nv12_to_bgra, Area, Nv12, YuvMatrix};
+use self::on_the_card::Card;
+use self::yuv::{nv12_to_bgra, opaque, Area, Nv12, YuvMatrix};
 
 /// Media Foundation's time unit, in nanoseconds.
 const UNIT_NS: u64 = 100;
@@ -90,8 +96,20 @@ impl VideoFileReader for MediaFoundationVideoFiles {
             }
             Ok(_) => {}
         }
-        let stream = MfVideoStream::open(path)?;
+        let stream = MfVideoStream::open(path, None)?;
         Ok(Box::new(stream))
+    }
+
+    /// Decoded and made to fit by the graphics card, which costs the
+    /// processor a small part of what whole pictures do; as
+    /// [`open`](VideoFileReader::open) where the card cannot.
+    fn open_for(&self, path: &Path, room: (u32, u32)) -> Result<Box<dyn VideoFileStream>, String> {
+        if path.is_file() {
+            if let Some(stream) = MfVideoStream::on_the_card(path, room) {
+                return Ok(Box::new(stream));
+            }
+        }
+        self.open(path)
     }
 }
 
@@ -185,6 +203,10 @@ struct MfVideoStream {
     seek_to: Option<u64>,
     /// A sample read ahead while looking for the picture of a seek.
     ahead: Option<Raw>,
+    /// The time of the last picture given since the last seek.
+    given: Option<u64>,
+    /// The graphics card that decodes, and the room its pictures fit.
+    card: Option<(Card, (u32, u32))>,
     // Dropped after the reader, which needs Media Foundation running.
     _runtime: MfRuntime,
 }
@@ -254,23 +276,30 @@ struct Opened {
 }
 
 /// Open `path` and set its video track's output.
-fn open_reader(path: &Path) -> Result<Opened, String> {
-    open_url(&HSTRING::from(path.as_os_str()), open_refusal)
+fn open_reader(path: &Path, card: Option<&Card>) -> Result<Opened, String> {
+    open_url(&HSTRING::from(path.as_os_str()), open_refusal, card)
 }
 
 /// Open the file or the address `url` and set its video track's output;
-/// `refused` says why it does not open.
-fn open_url(url: &HSTRING, refused: fn(HRESULT) -> String) -> Result<Opened, String> {
+/// `refused` says why it does not open. On `card`, it decodes there.
+fn open_url(
+    url: &HSTRING,
+    refused: fn(HRESULT) -> String,
+    card: Option<&Card>,
+) -> Result<Opened, String> {
     let mut attributes: Option<IMFAttributes> = None;
-    // SAFETY: the out pointer is a local; one attribute.
-    unsafe { MFCreateAttributes(&raw mut attributes, 1) }
+    // SAFETY: the out pointer is a local; three attributes at most.
+    unsafe { MFCreateAttributes(&raw mut attributes, 3) }
         .map_err(|_| "The video could not be opened.".to_owned())?;
     let attributes = attributes.ok_or("The video could not be opened.")?;
-    // SAFETY: a UINT32 attribute of the attribute store just created.
-    // The reader's own converter gives RGB32 from what no NV12 comes out
-    // of (10-bit video).
-    unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1) }
-        .map_err(|_| "The video could not be opened.".to_owned())?;
+    match card {
+        Some(card) => card.ask(&attributes),
+        // SAFETY: a UINT32 attribute of the attribute store just created.
+        // The reader's own converter gives RGB32 from what no NV12 comes
+        // out of (10-bit video).
+        None => unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1) },
+    }
+    .map_err(|_| "The video could not be opened.".to_owned())?;
     // SAFETY: `url` is NUL-terminated; the attributes are live.
     let reader = unsafe { MFCreateSourceReaderFromURL(url, &attributes) }
         .map_err(|error| refused(error.code()))?;
@@ -324,7 +353,7 @@ pub(crate) fn open_address(
         reader,
         info,
         geometry,
-    } = open_url(&HSTRING::from(address), refused)?;
+    } = open_url(&HSTRING::from(address), refused, None)?;
     Ok(Box::new(MfVideoStream {
         // Never opened again: a stream of the network is not sought.
         path: PathBuf::new(),
@@ -335,18 +364,20 @@ pub(crate) fn open_address(
         shift: 0,
         seek_to: None,
         ahead: None,
+        given: None,
+        card: None,
         _runtime: runtime,
     }))
 }
 
 impl MfVideoStream {
-    fn open(path: &Path) -> Result<Self, String> {
+    fn open(path: &Path, card: Option<Card>) -> Result<Self, String> {
         let runtime = MfRuntime::acquire()?;
         let Opened {
             reader,
             info,
             geometry,
-        } = open_reader(path)?;
+        } = open_reader(path, card.as_ref())?;
         Ok(Self {
             path: path.to_owned(),
             reader,
@@ -355,8 +386,39 @@ impl MfVideoStream {
             shift: Shifts::of(path).video,
             seek_to: None,
             ahead: None,
+            given: None,
+            card: card.map(|card| (card, (0, 0))),
             _runtime: runtime,
         })
+    }
+
+    /// `path` decoded by the graphics card, its pictures made to fit
+    /// `room`; `None` where it cannot be, and for HDR video, whose tone
+    /// mapping is made here.
+    fn on_the_card(path: &Path, room: (u32, u32)) -> Option<Self> {
+        let _runtime = MfRuntime::acquire().ok()?;
+        let mut stream = Self::open(path, Some(Card::shared()?)).ok()?;
+        if stream.geometry.output == Output::P010 {
+            return None;
+        }
+        stream.fit_in(room).then_some(stream)
+    }
+
+    /// Have the card make the pictures fit `room`; `false` when it cannot.
+    fn fit_in(&mut self, room: (u32, u32)) -> bool {
+        let Some((_, fitted)) = &mut self.card else {
+            return false;
+        };
+        let size = fit_size((self.info.width, self.info.height), room);
+        if !on_the_card::fit_output(&self.reader, size) {
+            return false;
+        }
+        let Ok(geometry) = geometry(&self.reader) else {
+            return false;
+        };
+        *fitted = room;
+        self.geometry = geometry;
+        true
     }
 
     /// The next sample of the video track, not converted.
@@ -416,14 +478,9 @@ impl MfVideoStream {
             None => self.read(),
         }
     }
-}
 
-impl VideoFileStream for MfVideoStream {
-    fn info(&self) -> VideoFileInfo {
-        self.info
-    }
-
-    fn next_picture(&mut self) -> Result<Option<VideoFilePicture>, String> {
+    /// The picture showing at the time sought, else the next one.
+    fn next_shown(&mut self) -> Result<Option<VideoFilePicture>, String> {
         let raw = match self.seek_to.take() {
             None => self.next_raw()?,
             Some(target) => {
@@ -446,6 +503,48 @@ impl VideoFileStream for MfVideoStream {
         raw.map(|raw| picture(&raw)).transpose()
     }
 
+    /// Go on without the graphics card, which took the file but does not
+    /// decode it, as some do with AV1 pictures of a few pixels: at the
+    /// picture `sought`, else after the last one given.
+    fn leave_the_card(&mut self, sought: Option<u64>) -> Result<(), String> {
+        let Opened {
+            reader, geometry, ..
+        } = open_reader(&self.path, None)?;
+        self.ahead = None;
+        // The reader goes before the card it decodes on.
+        self.reader = reader;
+        self.geometry = geometry;
+        self.card = None;
+        let given = self.given;
+        if let Some(at_ns) = sought.or(given) {
+            self.seek(at_ns)?;
+        }
+        if sought.is_none() && given.is_some() {
+            let _ = self.next_shown()?;
+        }
+        Ok(())
+    }
+}
+
+impl VideoFileStream for MfVideoStream {
+    fn info(&self) -> VideoFileInfo {
+        self.info
+    }
+
+    fn next_picture(&mut self) -> Result<Option<VideoFilePicture>, String> {
+        let sought = self.seek_to;
+        let mut next = self.next_shown();
+        if next.is_err() && self.card.is_some() {
+            debug!("the graphics card does not decode this video: the processor does");
+            self.leave_the_card(sought)?;
+            next = self.next_shown();
+        }
+        if let Ok(Some(picture)) = &next {
+            self.given = Some(picture.at_ns);
+        }
+        next
+    }
+
     fn seek(&mut self, at_ns: u64) -> Result<(), String> {
         // Some sources cannot seek (Matroska without the index Media
         // Foundation wants): the file is opened again and read from its
@@ -455,12 +554,17 @@ impl VideoFileStream for MfVideoStream {
                 reader,
                 info: _,
                 geometry,
-            } = open_reader(&self.path)
+            } = open_reader(&self.path, self.card.as_ref().map(|(card, _)| card))
                 .map_err(|_| "The video file cannot be read from there.".to_owned())?;
             self.reader = reader;
             self.geometry = geometry;
+            if let Some((_, room)) = self.card {
+                // Whole pictures are right too, only dearer.
+                let _ = self.fit_in(room);
+            }
         }
         self.ahead = None;
+        self.given = None;
         self.seek_to = Some(at_ns);
         Ok(())
     }
@@ -469,6 +573,12 @@ impl VideoFileStream for MfVideoStream {
     /// but not converted.
     fn skip_to(&mut self, at_ns: u64) {
         self.seek_to = Some(self.seek_to.map_or(at_ns, |wanted| wanted.max(at_ns)));
+    }
+
+    fn set_room(&mut self, room: (u32, u32)) {
+        // A size the card refuses leaves the one before, which is right
+        // too: the player makes every picture fit.
+        let _ = self.fit_in(room);
     }
 }
 
@@ -672,7 +782,7 @@ fn picture(raw: &Raw) -> Result<VideoFilePicture, String> {
             width,
             height,
             stride: width * 4,
-            data: Arc::from(pixels.into_boxed_slice()),
+            data: pixels,
             color_space: ColorSpace::SRGB,
             pts: Timestamp::from_nanos(i64::try_from(raw.at_ns).unwrap_or(i64::MAX)),
         },
@@ -681,7 +791,7 @@ fn picture(raw: &Raw) -> Result<VideoFilePicture, String> {
 
 /// BGRA rows of the display area of a locked buffer, or `None` when the
 /// buffer is too short.
-pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
+pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Arc<[u8]>> {
     let (coded_width, coded_height) = (geometry.coded.0 as usize, geometry.coded.1 as usize);
     match geometry.output {
         Output::Nv12 => {
@@ -721,7 +831,7 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
                 chroma_pitch: pitch,
             };
             let area = geometry.area;
-            geometry.ten_bit.as_ref()?.convert(
+            let pixels = geometry.ten_bit.as_ref()?.convert(
                 &picture,
                 PictureArea {
                     x: area.x as usize,
@@ -729,7 +839,8 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
                     width: area.width as usize,
                     height: area.height as usize,
                 },
-            )
+            )?;
+            Some(Arc::from(pixels))
         }
         Output::Rgb32 { bottom_up } => {
             let pitch = if coded_height > 0 && bytes.len().is_multiple_of(coded_height) {
@@ -739,9 +850,9 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
             };
             let area = geometry.area;
             let width = area.width as usize * 4;
-            let mut out = Vec::with_capacity(width * area.height as usize);
-            for row in area.y..area.y + area.height {
-                let row = row as usize;
+            let mut pixels = opaque(width * area.height as usize);
+            let out = Arc::get_mut(&mut pixels)?;
+            for (row, out) in (area.y as usize..).zip(out.chunks_exact_mut(width.max(1))) {
                 let stored = if bottom_up {
                     coded_height.checked_sub(row + 1)?
                 } else {
@@ -749,14 +860,13 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
                 };
                 let start = stored * pitch + area.x as usize * 4;
                 let line = bytes.get(start..start + width)?;
-                out.extend(
-                    line.as_chunks::<4>()
-                        .0
-                        .iter()
-                        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX]),
-                );
+                let from = line.as_chunks::<4>().0;
+                for (pixel, from) in out.as_chunks_mut::<4>().0.iter_mut().zip(from) {
+                    // The fourth byte is unset; it is the last one.
+                    *pixel = (u32::from_le_bytes(*from) | 0xFF00_0000).to_le_bytes();
+                }
             }
-            Some(out)
+            Some(pixels)
         }
     }
 }

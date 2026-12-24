@@ -8,6 +8,14 @@
 //! full range. The arithmetic is integer, 16 fractional bits, rounded to
 //! the nearest value and clamped.
 
+use std::sync::Arc;
+
+/// `bytes` bytes of white, opaque BGRA, to be written over in the memory
+/// the picture then keeps: a picture made apart would be copied there.
+pub(super) fn opaque(bytes: usize) -> Arc<[u8]> {
+    std::iter::repeat_n(u8::MAX, bytes).collect()
+}
+
 /// Which coefficients turn Y'CbCr into R'G'B'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum YuvMatrix {
@@ -95,21 +103,62 @@ impl Coefficients {
         }
     }
 
-    fn bgra(&self, y: u8, cb: u8, cr: u8) -> [u8; 4] {
-        let luma = (i32::from(y) - self.luma_offset) * self.luma;
-        let cb = i32::from(cb) - 128;
-        let cr = i32::from(cr) - 128;
-        let channel = |value: i32| {
-            let rounded = (value + 32_768) >> 16;
-            u8::try_from(rounded.clamp(0, 255)).unwrap_or(u8::MAX)
-        };
-        [
-            channel(luma + self.blue_cb * cb),
-            channel(luma - self.green_cb * cb - self.green_cr * cr),
-            channel(luma + self.red_cr * cr),
-            u8::MAX,
-        ]
+    /// What the Cb Cr pair of each pixel adds to its blue, green and red.
+    fn tint(&self, first: usize, chroma: &[u8], tint: &mut Tint) {
+        let pixels = tint.blue.iter_mut().zip(&mut tint.green);
+        for (column, ((blue, green), red)) in pixels.zip(&mut tint.red).enumerate() {
+            let at = ((first & 1) + column) & !1;
+            let cb = i32::from(chroma[at]) - 128;
+            let cr = i32::from(chroma[at + 1]) - 128;
+            *blue = self.blue_cb * cb;
+            *green = -self.green_cb * cb - self.green_cr * cr;
+            *red = self.red_cr * cr;
+        }
     }
+
+    /// A row of BGRA `pixels` from its luma and what its colour adds.
+    fn row(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: this processor has AVX2, which is all it asks.
+            unsafe { self.row_avx2(pixels, luma, tint) };
+            return;
+        }
+        self.row_with(pixels, luma, tint);
+    }
+
+    /// [`Self::row_with`] compiled for AVX2: the same arithmetic on eight
+    /// pixels at once.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn row_avx2(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
+        self.row_with(pixels, luma, tint);
+    }
+
+    // Compiled into both callers, for the instructions each may use.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn row_with(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
+        // Plain slices walked together and pixels written whole, for the
+        // compiler to convert several at once.
+        let (pixels, _) = pixels.as_chunks_mut::<4>();
+        let colours = tint.blue.iter().zip(&tint.green).zip(&tint.red);
+        for ((pixel, &y), ((&blue, &green), &red)) in pixels.iter_mut().zip(luma).zip(colours) {
+            // Rounded to the nearest, once for the three channels.
+            let luma = (i32::from(y) - self.luma_offset) * self.luma + 32_768;
+            let channel = |tint: i32| ((luma + tint) >> 16).clamp(0, 255).cast_unsigned();
+            let packed = channel(blue) | channel(green) << 8 | channel(red) << 16 | 0xFF << 24;
+            *pixel = packed.to_le_bytes();
+        }
+    }
+}
+
+/// What the colour of each pixel of a row adds to its channels, the same
+/// for two rows.
+struct Tint {
+    blue: Vec<i32>,
+    green: Vec<i32>,
+    red: Vec<i32>,
 }
 
 /// Convert `area` of `picture` to opaque BGRA rows, `area.width * 4`
@@ -120,24 +169,33 @@ pub(crate) fn nv12_to_bgra(
     area: Area,
     matrix: YuvMatrix,
     full_range: bool,
-) -> Option<Vec<u8>> {
+) -> Option<Arc<[u8]>> {
     let coefficients = Coefficients::new(matrix, full_range);
     let width = area.width as usize;
-    let mut out = Vec::with_capacity(width * area.height as usize * 4);
-    for row in area.y..area.y + area.height {
-        let row = row as usize;
+    let mut pixels = opaque(width * area.height as usize * 4);
+    let out = Arc::get_mut(&mut pixels)?;
+    let mut tint = Tint {
+        blue: vec![0; width],
+        green: vec![0; width],
+        red: vec![0; width],
+    };
+    let mut tinted = None;
+    let first = area.x as usize;
+    let rows = out.chunks_exact_mut((width * 4).max(1));
+    for (row, pixels) in (area.y as usize..).zip(rows) {
         let luma_start = row * picture.luma_pitch + area.x as usize;
         let luma = picture.luma.get(luma_start..luma_start + width)?;
-        let chroma_row = (row / 2) * picture.chroma_pitch;
-        for (column, &y) in luma.iter().enumerate() {
-            // The Cb Cr pair this pixel shares with its even or odd
-            // neighbour.
-            let pair = chroma_row + ((area.x as usize + column) & !1);
-            let chroma = picture.chroma.get(pair..pair + 2)?;
-            out.extend_from_slice(&coefficients.bgra(y, chroma[0], chroma[1]));
+        if tinted != Some(row / 2) {
+            let chroma_row = (row / 2) * picture.chroma_pitch;
+            let chroma = picture
+                .chroma
+                .get(chroma_row + (first & !1)..chroma_row + (first + width).next_multiple_of(2))?;
+            coefficients.tint(first, chroma, &mut tint);
+            tinted = Some(row / 2);
         }
+        coefficients.row(pixels, luma, &tint);
     }
-    Some(out)
+    Some(pixels)
 }
 
 #[cfg(test)]
@@ -168,6 +226,38 @@ mod tests {
         got.iter()
             .zip(want)
             .all(|(&got, want)| got.abs_diff(want) <= 1)
+    }
+
+    #[test]
+    #[ignore = "measures the conversion of a 1080p picture"]
+    fn a_1080p_picture_takes() {
+        let (width, height) = (1920_usize, 1080_usize);
+        let luma: Vec<u8> = (0..width * height).map(|at| at.to_le_bytes()[0]).collect();
+        let chroma: Vec<u8> = (0..width * height / 2)
+            .map(|at| at.to_le_bytes()[0])
+            .collect();
+        let picture = Nv12 {
+            luma: &luma,
+            luma_pitch: width,
+            chroma: &chroma,
+            chroma_pitch: width,
+        };
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let begun = std::time::Instant::now();
+        for _ in 0..200 {
+            std::hint::black_box(nv12_to_bgra(
+                std::hint::black_box(&picture),
+                area,
+                YuvMatrix::Bt709,
+                false,
+            ));
+        }
+        println!("{:?} a picture", begun.elapsed() / 200);
     }
 
     #[test]

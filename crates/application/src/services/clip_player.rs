@@ -296,7 +296,7 @@ impl File {
     }
 
     fn open(self) -> Result<Playback, String> {
-        let stream = self.videos.open(&self.path)?;
+        let stream = self.videos.open_for(&self.path, self.room)?;
         let info = stream.info();
         if info.width == 0 || info.height == 0 {
             return Err("This video has no picture.".to_owned());
@@ -457,7 +457,10 @@ impl Playback {
                     }
                 }
                 Command::Room(room) => {
-                    fit_again |= room != self.room;
+                    if room != self.room {
+                        fit_again = true;
+                        self.stream.set_room(room);
+                    }
                     self.room = room;
                 }
             }

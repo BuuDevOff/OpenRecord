@@ -84,6 +84,9 @@ pub fn fitted(frame: &VideoFrame, room: (u32, u32)) -> Option<Fitted> {
     }
     let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
     let (fit_width, fit_height) = fit_size(size, room);
+    if (fit_width, fit_height) == size {
+        return Some(as_it_is(data, (width, height, stride), order));
+    }
     let across = columns(size.0, fit_width);
     let down = columns(size.1, fit_height);
     let taps = across.taps * down.taps;
@@ -111,6 +114,35 @@ pub fn fitted(frame: &VideoFrame, room: (u32, u32)) -> Option<Fitted> {
         height: fit_height,
         bgra: Arc::from(out),
     })
+}
+
+/// The picture in `data` at its own size: the rows without what follows
+/// them, blue first and opaque. A video that fits its room takes this way
+/// for each of its pictures.
+fn as_it_is(
+    data: &[u8],
+    (width, height, stride): (usize, usize, usize),
+    order: [usize; 3],
+) -> Fitted {
+    let row_len = width * 4;
+    let mut out = vec![u8::MAX; row_len * height];
+    for (to, from) in out.chunks_exact_mut(row_len).zip(data.chunks(stride)) {
+        for (to, from) in to
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(from.as_chunks::<4>().0)
+        {
+            to[0] = from[order[0]];
+            to[1] = from[order[1]];
+            to[2] = from[order[2]];
+        }
+    }
+    Fitted {
+        width: u32::try_from(width).unwrap_or(u32::MAX),
+        height: u32::try_from(height).unwrap_or(u32::MAX),
+        bgra: Arc::from(out),
+    }
 }
 
 /// The pixels read along one side.

@@ -370,6 +370,80 @@ fn seek_through(stream: &mut dyn VideoFileStream, name: &str) {
     }
 }
 
+/// The Library's player asks for pictures of its own size, which the
+/// graphics card decodes where it can. Whoever decodes, each picture is the
+/// same one: its time, its square and its colours.
+#[test]
+fn a_picture_asked_smaller_shows_the_same_thing() {
+    let scratch = Scratch::new("room");
+    let path = scratch.path("clip.mp4");
+    write_clip(Container::Mp4, false, &path);
+    let Some(mut whole) = open_or_skip(&path) else {
+        return;
+    };
+    let mut fitted = MediaFoundationVideoFiles::new()
+        .open_for(&path, (80, 80))
+        .expect("the file opened just before");
+    let info = fitted.info();
+    assert_eq!((info.width, info.height), (WIDTH, HEIGHT));
+    let mut compare = |whole: &mut dyn VideoFileStream, name: &str, sizes: &[(u32, u32)]| {
+        let (Some(a), Some(b)) = (
+            whole.next_picture().unwrap(),
+            fitted.next_picture().unwrap(),
+        ) else {
+            panic!("{name}: a picture is missing");
+        };
+        assert_eq!(a.at_ns, b.at_ns, "{name}");
+        let (
+            VideoFrame::Cpu { data: full, .. },
+            VideoFrame::Cpu {
+                width,
+                height,
+                stride,
+                data,
+                ..
+            },
+        ) = (&a.frame, &b.frame)
+        else {
+            panic!("CPU frames");
+        };
+        // A machine whose card decodes nothing gives the whole picture.
+        assert!(
+            sizes.contains(&(*width, *height)) || (*width, *height) == (WIDTH, HEIGHT),
+            "{name}: {width}x{height}"
+        );
+        // Away from the square's edges, which a smaller picture blurs.
+        let (left, _) = square(&a.frame).expect("a square");
+        for (x, y) in [(left + 12, 45), (left + 60, 45), (left + 12, 10)] {
+            let from = y * WIDTH as usize * 4 + x * 4;
+            let at = y * *height as usize / HEIGHT as usize * *stride as usize
+                + x * *width as usize / WIDTH as usize * 4;
+            for channel in 0..3 {
+                assert!(
+                    full[from + channel].abs_diff(data[at + channel]) <= 4,
+                    "{name} at {x},{y}: {:?} then {:?}",
+                    &full[from..from + 4],
+                    &data[at..at + 4]
+                );
+            }
+        }
+        println!("{name}: {width}x{height}");
+    };
+    for picture in 0..10 {
+        compare(whole.as_mut(), &format!("picture {picture}"), &[(80, 45)]);
+    }
+    whole.seek(1_010_000_000).unwrap();
+    fitted.seek(1_010_000_000).unwrap();
+    fitted.set_room((120, 120));
+    for picture in 30..34 {
+        let (a, b) = (
+            whole.next_picture().unwrap().expect("a picture"),
+            fitted.next_picture().unwrap().expect("a picture"),
+        );
+        assert_eq!(a.at_ns, b.at_ns, "picture {picture} after a seek");
+    }
+}
+
 #[test]
 fn a_reader_behind_the_clock_skips_to_the_picture_due() {
     let scratch = Scratch::new("skip");

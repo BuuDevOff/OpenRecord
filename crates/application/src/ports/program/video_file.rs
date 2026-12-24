@@ -58,6 +58,19 @@ pub trait VideoFileReader: Send + Sync {
     /// does not repeat the path: the file is missing or cannot be read,
     /// holds no video, or this system has no decoder for its format.
     fn open(&self, path: &Path) -> Result<Box<dyn VideoFileStream>, String>;
+
+    /// Open the video at `path` to be shown in `room`, in pixels: its
+    /// pictures may come already made to fit it, never enlarged, when that
+    /// costs less than whole ones. [`VideoFileStream::info`] still gives
+    /// the size of the video. The default gives whole pictures.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    fn open_for(&self, path: &Path, room: (u32, u32)) -> Result<Box<dyn VideoFileStream>, String> {
+        let _ = room;
+        self.open(path)
+    }
 }
 
 /// An open video file, read on the thread that opened it.
@@ -93,5 +106,11 @@ pub trait VideoFileStream {
     /// which is the default.
     fn skip_to(&mut self, at_ns: u64) {
         let _ = at_ns;
+    }
+
+    /// The room of [`VideoFileReader::open_for`] changed: the pictures read
+    /// from now on may fit the new one. The default does nothing.
+    fn set_room(&mut self, room: (u32, u32)) {
+        let _ = room;
     }
 }

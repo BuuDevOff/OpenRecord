@@ -516,7 +516,7 @@ fn frame_of(bytes: &[u8], geometry: &Geometry, at_units: i64) -> Option<VideoFra
         width,
         height,
         stride: width * 4,
-        data: std::sync::Arc::from(pixels.into_boxed_slice()),
+        data: pixels,
         color_space: ColorSpace::SRGB,
         pts: Timestamp::from_nanos(at_units.max(0).saturating_mul(UNIT_NS)),
     })
