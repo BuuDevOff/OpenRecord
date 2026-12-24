@@ -2080,4 +2080,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceThisWindowsAccountCannotBeGiven,
         "This Windows account cannot be given the camera.",
     ),
+    (
+        Key::ServiceTheListeningDeviceDidNotStart,
+        "The listening device did not start.",
+    ),
+    (
+        Key::ServiceNoListeningDeviceWasFound,
+        "No listening device was found.",
+    ),
+    (
+        Key::ServiceTheListeningDeviceCouldNotBeOpened,
+        "The listening device could not be opened.",
+    ),
+    (
+        Key::ServiceTheSoundOfThisVideoStopped,
+        "The sound of this video stopped.",
+    ),
+    (
+        Key::ServiceOpenRecordCannotPlaySoundOn,
+        "Open Record cannot play sound on this system yet.",
+    ),
+    (
+        Key::ServiceAPictureOfThisVideoCould,
+        "A picture of this video could not be read.",
+    ),
+    (
+        Key::ServiceThisPictureCouldNotBeRead,
+        "This picture could not be read.",
+    ),
+    (
+        Key::ServiceOpenRecordCannotPlayVideosOn,
+        "Open Record cannot play videos on this system yet.",
+    ),
 ];

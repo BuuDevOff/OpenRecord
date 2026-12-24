@@ -10,6 +10,7 @@ use gpui::{
     Render, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
 };
 
+use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::production::ProductionEvent;
 use super::recovery::RecoveryView;
@@ -38,6 +39,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 pub enum Tab {
     /// The production workspace.
     Production,
+    /// What Open Record made: recordings, replays and screenshots.
+    Library,
     /// Configuration, appearance included.
     Settings,
     /// Plugins.
@@ -46,7 +49,12 @@ pub enum Tab {
 
 impl Tab {
     /// Every tab, in display order.
-    pub const ALL: [Self; 3] = [Self::Production, Self::Settings, Self::Marketplace];
+    pub const ALL: [Self; 4] = [
+        Self::Production,
+        Self::Library,
+        Self::Settings,
+        Self::Marketplace,
+    ];
 
     /// User-facing name, in English.
     #[must_use]
@@ -58,6 +66,7 @@ impl Tab {
     pub(crate) fn label_in(self, language: Language) -> &'static str {
         let key = match self {
             Self::Production => Key::ShellTabProduction,
+            Self::Library => Key::ShellTabLibrary,
             Self::Settings => Key::ShellTabSettings,
             Self::Marketplace => Key::ShellTabMarketplace,
         };
@@ -66,7 +75,7 @@ impl Tab {
 
     /// The labels of [`Tab::ALL`] in `language`, for the tab bar: no
     /// allocation.
-    fn labels(language: Language) -> [SharedString; 3] {
+    fn labels(language: Language) -> [SharedString; 4] {
         Self::ALL.map(|tab| SharedString::new_static(tab.label_in(language)))
     }
 
@@ -100,6 +109,7 @@ pub struct Shell {
     tabs_focus: FocusHandle,
     logo: Arc<Image>,
     production: Entity<ProductionView>,
+    library: Entity<LibraryTab>,
     settings_view: Entity<SettingsView>,
     marketplace: Entity<MarketplaceView>,
     /// The notice of earlier recordings that need attention, above every
@@ -250,6 +260,7 @@ impl Shell {
             placement,
             notifications,
             production,
+            library: cx.new(|cx| LibraryTab::new(window, cx)),
             marketplace: marketplace_tab(cx),
             update,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
@@ -410,6 +421,12 @@ impl Shell {
         if self.tab == Tab::Production && tab != Tab::Production {
             self.production.update(cx, ProductionView::hide);
         }
+        if self.tab == Tab::Library && tab != Tab::Library {
+            self.library.update(cx, LibraryTab::leave);
+        }
+        if tab == Tab::Library && self.tab != Tab::Library {
+            self.library.update(cx, LibraryTab::shown);
+        }
         if tab == Tab::Marketplace {
             // Reads what is in memory; connects to nothing.
             self.marketplace.update(cx, MarketplaceView::shown);
@@ -550,6 +567,7 @@ impl Render for Shell {
 
         let content = match self.tab {
             Tab::Production => self.production.clone().into_any_element(),
+            Tab::Library => self.library.clone().into_any_element(),
             Tab::Settings => self.settings_view.clone().into_any_element(),
             // Its title and its categories sit straight on it.
             Tab::Marketplace => div()

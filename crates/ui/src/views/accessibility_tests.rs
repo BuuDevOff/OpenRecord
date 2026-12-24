@@ -113,6 +113,7 @@ pub(super) fn delayed(profile: DelayProfile) -> UiServices {
 pub(super) fn open_settings_page(cx: &mut VisualTestContext, category: SettingsCategory) {
     tab_to(cx, TAB_BAR);
     press(cx, "right");
+    press(cx, "right");
     press(cx, "enter");
     tab_to(cx, RAIL);
     let down = SettingsCategory::ALL
@@ -210,7 +211,9 @@ fn every_stop_of_production_has_a_role_and_a_name() {
 /// category rail, as a screen reader meets it; the failures, by page.
 fn walk_every_settings_page(cx: &mut VisualTestContext) -> Vec<String> {
     tab_to(cx, TAB_BAR);
-    // Right then Enter opens Settings, on its first category.
+    // Right past Library, then Enter opens Settings, on its first
+    // category.
+    press(cx, "right");
     press(cx, "right");
     press(cx, "enter");
     let mut problems = Vec::new();
@@ -291,6 +294,7 @@ fn the_platform_picker_and_the_destination_form_have_named_stops() {
     let mut cx = open_over(populated());
     tab_to(&mut cx, TAB_BAR);
     press(&mut cx, "right");
+    press(&mut cx, "right");
     press(&mut cx, "enter");
     // Destinations, the fourth category.
     tab_to(&mut cx, RAIL);
@@ -309,7 +313,17 @@ fn the_platform_picker_and_the_destination_form_have_named_stops() {
 }
 
 #[test]
-fn the_tab_bar_is_a_named_list_of_three_named_tabs() {
+fn every_stop_of_the_library_has_a_role_and_a_name() {
+    let mut cx = open_over(populated());
+    tab_to(&mut cx, TAB_BAR);
+    press(&mut cx, "right");
+    press(&mut cx, "enter");
+    let problems = walk(&mut cx, "Library");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_tab_bar_is_a_named_list_of_four_named_tabs() {
     let mut cx = open();
     tab_to(&mut cx, TAB_BAR);
     let bar = tree(&mut cx)
@@ -320,7 +334,10 @@ fn the_tab_bar_is_a_named_list_of_three_named_tabs() {
         (bar.role.as_str(), bar.name()),
         ("TabList", Some("Sections"))
     );
-    assert_eq!(tabs(&mut cx), ["Production", "Settings", "Marketplace"]);
+    assert_eq!(
+        tabs(&mut cx),
+        ["Production", "Library", "Settings", "Marketplace"]
+    );
 }
 
 #[test]
@@ -339,7 +356,10 @@ fn the_tabs_are_named_in_the_language_of_the_interface() {
         .cloned()
         .expect("the tab bar is a node");
     assert_eq!(bar.name(), Some("Sections"));
-    assert_eq!(tabs(&mut cx), ["Production", "Paramètres", "Marketplace"]);
+    assert_eq!(
+        tabs(&mut cx),
+        ["Production", "Bibliothèque", "Paramètres", "Marketplace"]
+    );
     // Leave the thread in English for the next test.
     cx.update(|_, cx| {
         crate::locale::choose(

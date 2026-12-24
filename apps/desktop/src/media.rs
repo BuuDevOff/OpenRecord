@@ -12,6 +12,10 @@
 //!   as it is, AAC through Media Foundation on Windows.
 //! - [`ReplayControl`] hands the recording module's replay save to the
 //!   Replay control.
+//! - [`player`] and [`pictures`] show, in the Library tab, the videos
+//!   and the screenshots Open Record made (ADR-0354): the player reads a
+//!   file only once the user chose it, and opens the default listening
+//!   device only while it plays one with sound.
 //! - [`trash`] moves a recording the user chose to delete in the library
 //!   to the system's recycle bin, with its recovery journal and dismissal
 //!   marker, never a file being recorded (ADR-0228).
@@ -33,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_player::{ClipPlayer, ClipSounds};
 use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
@@ -43,6 +48,8 @@ use openrecord_application::ports::remux::stems::{StemError, StemProgress, Stems
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::ports::volume_space::VolumeSpaceProbe;
+use openrecord_application::services::clip_player::ClipPlayerService;
+use openrecord_application::services::library_pictures::LibraryPictures;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
@@ -51,12 +58,14 @@ use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::ScreenshotService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_audio_codecs::stems::StemCodecs;
+use openrecord_capture::ImageFileLoader;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_platform::SystemRecycleBin;
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
 use openrecord_storage::paths::data_dir;
 use openrecord_storage::{
-    FsEmergencyReserve, FsLibraryIndex, FsScreenshotWriter, FsVolumeSpace, LIBRARY_INDEX_FILE,
+    FsEmergencyReserve, FsLibraryIndex, FsScreenshotLibrary, FsScreenshotWriter, FsVolumeSpace,
+    LIBRARY_INDEX_FILE,
 };
 use openrecord_ui::media::{RecordingRemuxer, RecordingStemExporter, ReplaySaver};
 use openrecord_ui::{MediaServices, Persistence, UiServices};
@@ -67,6 +76,10 @@ use crate::recording::RemuxJobs;
 /// The extension of the marker a dismissal writes next to a recording
 /// (ADR-0126): `clip.mp4.ordismissed`.
 const DISMISSAL_EXTENSION: &str = "ordismissed";
+
+/// The largest picture the Library tab reads: an uncompressed screenshot
+/// of an 8K canvas is about 133 MB.
+const LARGEST_PICTURE: u64 = 256 * 1024 * 1024;
 
 /// The outputs saved beside a recording that the Production tab offers
 /// (ADR-0121, ADR-0122): the replay of `program` and screenshots of what
@@ -113,6 +126,9 @@ pub fn services(
             headroom,
         ) as _),
         library: Some(library_at_run(services.preferences_persistence, data_dir()) as _),
+        screenshots: Some(Arc::new(FsScreenshotLibrary) as _),
+        player: player(),
+        pictures: Some(Arc::new(pictures()) as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(Arc::new(LibraryJob {
             inner: remux(headroom, Some(Arc::clone(&watch))),
@@ -240,6 +256,45 @@ pub fn screenshots(
 #[must_use]
 pub fn library() -> Arc<FileRecordingLibrary> {
     Arc::new(FileRecordingLibrary::default())
+}
+
+/// The Library tab's player; `None` on a system without a video reader
+/// yet. Building it opens no file and no device.
+#[must_use]
+pub fn player() -> Option<Arc<dyn ClipPlayer>> {
+    let videos = crate::scene_inputs::video_files()?;
+    Some(Arc::new(ClipPlayerService::new(videos, clip_sounds())))
+}
+
+/// The sound of the videos played, on the default listening device, apart
+/// from the audio engine: it enters no mix and no track.
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
+fn clip_sounds() -> Option<Arc<dyn ClipSounds>> {
+    use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
+
+    // The device tells how much it played; the clock only stamps blocks,
+    // which nothing here reads.
+    let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
+    Some(Arc::new(openrecord_audio::ClipSoundPlayer::new(
+        Arc::new(WasapiBackend::new(clock, Arc::new(MmcssThreads))),
+        Arc::new(openrecord_capture::audio_file::MediaFoundationAudioFiles::new()),
+    )))
+}
+
+/// No reader of compressed sound outside Windows yet.
+#[cfg(not(windows))]
+fn clip_sounds() -> Option<Arc<dyn ClipSounds>> {
+    None
+}
+
+/// The pictures of the Library tab: screenshots and thumbnails.
+#[must_use]
+pub fn pictures() -> LibraryPictures {
+    LibraryPictures::new(
+        Arc::new(ImageFileLoader::new().with_largest_file(LARGEST_PICTURE)),
+        crate::scene_inputs::video_files(),
+    )
 }
 
 /// The library of a run: [`library`], with its index in the data

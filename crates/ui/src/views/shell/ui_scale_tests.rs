@@ -238,6 +238,10 @@ fn every_tab_and_settings_page_fits_at_each_interface_scale() {
                 check_controls(&page, window, scale, true, &mut seen, &mut cx);
             }
 
+            show(&shell, Tab::Library, None, &mut cx);
+            let library = format!("{case}, Library");
+            check_controls(&library, window, scale, false, &mut seen, &mut cx);
+
             show(&shell, Tab::Marketplace, None, &mut cx);
             let marketplace = format!("{case}, Marketplace");
             check_controls(&marketplace, window, scale, false, &mut seen, &mut cx);

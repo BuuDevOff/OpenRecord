@@ -306,6 +306,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesBufferNotChanged, "La taille du tampon n’a pas été changée\u{a0}: {error}."),
     // Les onglets de la fenêtre.
     (Key::ShellTabProduction, "Production"),
+    (Key::ShellTabLibrary, "Bibliothèque"),
     (Key::ShellTabSettings, "Paramètres"),
     (Key::ShellTabMarketplace, "Marketplace"),
     (Key::ShellTabs, "Sections"),

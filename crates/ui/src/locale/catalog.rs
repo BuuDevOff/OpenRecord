@@ -1179,6 +1179,14 @@ keys! {
     ServiceOpenRecordCouldNotAskWindows = "service.open_record_could_not_ask_windows",
     ServiceTheCameraComponentOfThisBuild = "service.the_camera_component_of_this_build",
     ServiceThisWindowsAccountCannotBeGiven = "service.this_windows_account_cannot_be_given",
+    ServiceTheListeningDeviceDidNotStart = "service.the_listening_device_did_not_start",
+    ServiceNoListeningDeviceWasFound = "service.no_listening_device_was_found",
+    ServiceTheListeningDeviceCouldNotBeOpened = "service.the_listening_device_could_not_be_opened",
+    ServiceTheSoundOfThisVideoStopped = "service.the_sound_of_this_video_stopped",
+    ServiceOpenRecordCannotPlaySoundOn = "service.open_record_cannot_play_sound_on",
+    ServiceAPictureOfThisVideoCould = "service.a_picture_of_this_video_could",
+    ServiceThisPictureCouldNotBeRead = "service.this_picture_could_not_be_read",
+    ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
     /// The title of a page's list of what is true in this build.
     PageInThisBuild = "settings.page.in_this_build",
     /// The title of a page's list of what will come.
@@ -3084,6 +3092,34 @@ keys! {
     LibraryStemsCancelled = "library.stems_cancelled",
     LibraryStemsNotExported = "library.stems_not_exported",
     LibraryNoMatch = "library.no_match",
+    // The Library tab (ADR-0354).
+    LibraryNoRecordings = "library.no_recordings",
+    LibraryNoReplays = "library.no_replays",
+    LibraryNoScreenshots = "library.no_screenshots",
+    LibraryReplays = "library.replays",
+    LibraryScreenshots = "library.screenshots",
+    LibraryKinds = "library.kinds",
+    LibraryPlace = "library.place",
+    LibraryPrevious = "library.previous",
+    LibraryNext = "library.next",
+    LibraryChooseVideo = "library.choose_video",
+    LibraryChooseVideoBody = "library.choose_video_body",
+    LibraryChoosePhoto = "library.choose_photo",
+    LibraryChoosePhotoBody = "library.choose_photo_body",
+    LibraryPlayLater = "library.play_later",
+    LibraryPlayer = "library.player",
+    LibraryPlayerUnavailable = "library.player_unavailable",
+    LibraryOpening = "library.opening",
+    LibraryPlay = "library.play",
+    LibraryPause = "library.pause",
+    LibraryPosition = "library.position",
+    LibraryMute = "library.mute",
+    LibraryUnmute = "library.unmute",
+    LibraryVolume = "library.volume",
+    LibraryPhoto = "library.photo",
+    LibraryPhotoUnavailable = "library.photo_unavailable",
+    LibraryZoom = "library.zoom",
+    LibraryZoomFit = "library.zoom_fit",
     LibraryTrashUnavailable = "library.trash_unavailable",
     LibraryMissing = "library.missing",
     LibraryOrderName = "library.order_name",
@@ -5156,6 +5192,8 @@ keys! {
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",
+    /// The Library tab.
+    ShellTabLibrary = "window.tab.library",
     /// The Settings tab.
     ShellTabSettings = "window.tab.settings",
     /// The Marketplace tab.

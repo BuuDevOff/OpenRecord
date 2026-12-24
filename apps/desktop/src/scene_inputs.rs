@@ -194,7 +194,7 @@ scene_view!(ProgramCanvas, on_canvas);
 /// The video file reader of this system: Media Foundation.
 #[cfg(windows)]
 #[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
-fn video_files() -> Option<Arc<dyn VideoFileReader>> {
+pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
     #[cfg(test)]
     if let Some(videos) = stand_ins::videos() {
         return Some(videos);
@@ -206,7 +206,7 @@ fn video_files() -> Option<Arc<dyn VideoFileReader>> {
 
 /// No video file reader outside Windows yet: such a source says so.
 #[cfg(not(windows))]
-fn video_files() -> Option<Arc<dyn VideoFileReader>> {
+pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
     None
 }
 

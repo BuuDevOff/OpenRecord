@@ -316,6 +316,15 @@ fn every_tab_and_settings_page_fits_four_displays_at_four_scales() {
                 );
             }
 
+            show(&shell, Tab::Library, None, &mut cx);
+            check_controls(
+                &format!("{case}, Library"),
+                window,
+                false,
+                &mut seen,
+                &mut cx,
+            );
+
             show(&shell, Tab::Marketplace, None, &mut cx);
             check_controls(
                 &format!("{case}, Marketplace"),
@@ -447,7 +456,8 @@ fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window()
     let bar = shell.read_with(&cx, |shell, _| shell.tabs_focus.clone());
     cx.update(|window, cx| window.focus(&bar, cx));
     frames(&mut cx, 1);
-    // The tab bar: Right then Enter opens Settings.
+    // The tab bar: Right past Library, then Enter opens Settings.
+    press(&mut cx, "right");
     press(&mut cx, "right");
     press(&mut cx, "enter");
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Settings);
@@ -483,10 +493,11 @@ fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window()
     press(&mut cx, "up");
     assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST.prev());
     // Shift+Tab goes back past the search field to the tab bar; Left
-    // then Enter, Production.
+    // past Library then Enter, Production.
     press(&mut cx, "shift-tab");
     press(&mut cx, "shift-tab");
     assert_eq!(focused(&mut cx), Some(bar));
+    press(&mut cx, "left");
     press(&mut cx, "left");
     press(&mut cx, "enter");
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);

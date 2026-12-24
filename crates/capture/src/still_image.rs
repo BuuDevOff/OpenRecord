@@ -49,6 +49,15 @@ impl ImageFileLoader {
         Self::default()
     }
 
+    /// This loader, reading files of up to `bytes`: Open Record's own
+    /// screenshots are not compressed, and one of an 8K canvas is larger
+    /// than what an image source takes.
+    #[must_use]
+    pub const fn with_largest_file(mut self, bytes: u64) -> Self {
+        self.largest_file = bytes;
+        self
+    }
+
     /// A loader with other limits, for tests.
     #[cfg(test)]
     fn with_limits(max_file_bytes: u64, max_side: u32, max_pixels: u64) -> Self {

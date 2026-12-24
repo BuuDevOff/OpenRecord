@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use gpui::SharedString;
 use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::recording_library::{Library, LibraryEntry, LibraryState};
+use openrecord_application::ports::recording_library::{
+    Library, LibraryEntry, LibraryKind, LibraryState,
+};
 use openrecord_application::ports::recovery::{display_name, plain_bytes, plain_duration};
 use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{arrange, LibraryFilter, LibraryOrder};
@@ -24,6 +26,12 @@ pub const NO_FOLDER: Key = Key::LibraryNoFolder;
 pub const NO_FOLDER_YET: Key = Key::LibraryNoFolderYet;
 /// The folder holds no recording.
 pub const EMPTY: Key = Key::LibraryEmpty;
+/// The folder holds no recording Open Record made.
+pub const NO_RECORDINGS: Key = Key::LibraryNoRecordings;
+/// The folder holds no replay.
+pub const NO_REPLAYS: Key = Key::LibraryNoReplays;
+/// The folder holds no screenshot.
+pub const NO_SCREENSHOTS: Key = Key::LibraryNoScreenshots;
 /// The folder holds recordings, none of them shown by the filter.
 pub const NO_MATCH: Key = Key::LibraryNoMatch;
 /// Why Convert to MP4 is disabled without a remuxer.
@@ -198,6 +206,8 @@ pub struct Row {
     pub exportable: bool,
     /// Whether it is being recorded.
     pub recording: bool,
+    /// Width and height of its picture, for a screenshot.
+    pub pixels: Option<(u32, u32)>,
 }
 
 /// The step that runs on a file.
@@ -257,6 +267,9 @@ pub struct Abilities {
 /// The library's state.
 #[derive(Debug, Clone)]
 pub struct LibraryModel {
+    /// The only files of the list: those Open Record made, of this kind.
+    /// `None` lists every recording of the folder.
+    pub kind: Option<LibraryKind>,
     /// What the list stands on.
     pub listing: Listing,
     /// The recordings the filter shows, in the order chosen.
@@ -291,6 +304,7 @@ pub struct LibraryModel {
 impl Default for LibraryModel {
     fn default() -> Self {
         Self {
+            kind: None,
             listing: Listing::NotRead,
             rows: Vec::new(),
             order: LibraryOrder::default(),
@@ -345,6 +359,10 @@ impl LibraryModel {
         match answer {
             ReadAnswer::Listed(library) => {
                 self.entries = library.entries;
+                if let Some(kind) = self.kind {
+                    self.entries
+                        .retain(|entry| entry.made_here && entry.kind() == kind);
+                }
                 self.read_at = now;
                 self.say_rows();
                 self.folder = Some(library.folder);
@@ -386,6 +404,27 @@ impl LibraryModel {
         self.drop_stale_question();
     }
 
+    /// List the files of `kind` alone from the next read on; those listed
+    /// go until then.
+    pub fn show_kind(&mut self, kind: LibraryKind) {
+        self.kind = Some(kind);
+        self.listing = Listing::NotRead;
+        self.filter = LibraryFilter::default();
+        self.question = None;
+        self.message = None;
+        self.clear_rows();
+    }
+
+    /// Why the list has no file, once read.
+    fn empty(&self) -> Key {
+        match self.kind {
+            None => EMPTY,
+            Some(LibraryKind::Recording) => NO_RECORDINGS,
+            Some(LibraryKind::Replay) => NO_REPLAYS,
+            Some(LibraryKind::Screenshot) => NO_SCREENSHOTS,
+        }
+    }
+
     /// No lister: the list says so.
     pub fn unavailable(&mut self) {
         self.listing = Listing::Problem(Problem::Said(UNAVAILABLE));
@@ -424,7 +463,7 @@ impl LibraryModel {
             Listing::Reading if self.rows.is_empty() => said(READING),
             Listing::Problem(Problem::Said(key)) => said(*key),
             Listing::Problem(Problem::Port(reason)) => Some(service_words(reason).into()),
-            Listing::Read if self.entries.is_empty() => said(EMPTY),
+            Listing::Read if self.entries.is_empty() => said(self.empty()),
             Listing::Read if self.rows.is_empty() => said(NO_MATCH),
             Listing::Reading | Listing::Read => None,
         }
@@ -583,6 +622,9 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         || text(Key::LibraryDateUnknown, language).to_owned(),
         |at| age(at, now, language),
     )];
+    if let Some((width, height)) = entry.pixels {
+        details.push(format!("{width} × {height}"));
+    }
     if let Some(duration) = entry.duration {
         details.push(plain_duration(duration));
     }
@@ -607,6 +649,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
                 _ => false,
             },
         recording: entry.state == LibraryState::Recording,
+        pixels: entry.pixels,
     }
 }
 
@@ -781,6 +824,51 @@ mod tests {
         assert_eq!(row.state, None);
         assert!(row.convertible);
         assert!(!row.details.contains("Videos"));
+    }
+
+    #[test]
+    fn a_kind_lists_only_what_open_record_made_of_it() {
+        let recording = entry("Clip.mp4", LibraryState::Complete, Container::FMp4);
+        let mut foreign = entry("Holiday.mp4", LibraryState::Complete, Container::Mp4);
+        foreign.made_here = false;
+        let replay = entry(
+            "Replay 2026-12-22 14-03-05.mp4",
+            LibraryState::Complete,
+            Container::Mp4,
+        );
+        let mut shot = entry("Shot.png", LibraryState::Complete, Container::Mp4);
+        shot.container = None;
+        shot.duration = None;
+        shot.pixels = Some((1920, 1080));
+        let all = vec![recording, foreign, replay, shot];
+        let mut model = LibraryModel::default();
+        read(&mut model, all.clone(), ALL);
+        assert_eq!(model.rows.len(), 4, "the dock lists the folder");
+        for (kind, name, empty) in [
+            (LibraryKind::Recording, "Clip.mp4", NO_RECORDINGS),
+            (
+                LibraryKind::Replay,
+                "Replay 2026-12-22 14-03-05.mp4",
+                NO_REPLAYS,
+            ),
+            (LibraryKind::Screenshot, "Shot.png", NO_SCREENSHOTS),
+        ] {
+            model.show_kind(kind);
+            assert_eq!(model.rows.len(), 0);
+            read(&mut model, all.clone(), ALL);
+            let names: Vec<_> = model.rows.iter().map(|row| row.name.as_ref()).collect();
+            assert_eq!(names, [name]);
+            read(&mut model, Vec::new(), ALL);
+            assert_eq!(
+                model.placeholder(Language::English).as_deref(),
+                Some(text(empty, Language::English))
+            );
+        }
+        read(&mut model, all, ALL);
+        assert_eq!(
+            model.rows[0].details.as_ref(),
+            "2 h ago · 1920 × 1080 · 412 MB"
+        );
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! The views reach them through `UiServices::media`. Each one is
 //! optional: without it the Production tab keeps its control disabled and
 //! says why. The library lists through the application's
-//! [`RecordingLibrary`] port (ADR-0228). For the rest the composition root
+//! [`RecordingLibrary`] port (ADR-0228); its tab plays videos with a
+//! [`ClipPlayer`] and shows still pictures with a [`PictureReader`]
+//! (ADR-0354). For the rest the composition root
 //! hands over the application services ([`ScreenshotService`],
 //! [`RemuxService`], [`StemExportService`], [`RecordingTrash`]), which
 //! implement the traits here, or adapters of its own. Every call but the folder opener's
@@ -18,11 +20,14 @@ use std::sync::Arc;
 
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_player::ClipPlayer;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
+use openrecord_application::services::library_pictures::LibraryPictures;
+use openrecord_application::services::picture_fit::Fitted;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
@@ -154,6 +159,35 @@ impl RecordingFiles for RecordingTrash {
     }
 }
 
+/// Reads the still pictures of the Library tab (ADR-0354): a screenshot,
+/// and the first picture of a video. Both calls block, and have closed the
+/// file when they return.
+pub trait PictureReader: Send + Sync {
+    /// The image at `path`, made to fit `room`, in pixels.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be shown, in one sentence without a path.
+    fn photo(&self, path: &Path, room: (u32, u32)) -> Result<Fitted, String>;
+
+    /// The first picture of the video at `path`, made to fit `room`.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be shown, in one sentence without a path.
+    fn first_picture(&self, path: &Path, room: (u32, u32)) -> Result<Fitted, String>;
+}
+
+impl PictureReader for LibraryPictures {
+    fn photo(&self, path: &Path, room: (u32, u32)) -> Result<Fitted, String> {
+        LibraryPictures::photo(self, path, room)
+    }
+
+    fn first_picture(&self, path: &Path, room: (u32, u32)) -> Result<Fitted, String> {
+        LibraryPictures::first_picture(self, path, room)
+    }
+}
+
 /// Shows a folder or a file in the system's file manager. The two
 /// openers are called on the UI thread: they hand the request to the
 /// platform and return.
@@ -198,6 +232,12 @@ pub struct MediaServices {
     pub screenshot: Option<Arc<dyn ScreenshotTaker>>,
     /// The recordings library's list.
     pub library: Option<Arc<dyn RecordingLibrary>>,
+    /// The Library tab's list of screenshots.
+    pub screenshots: Option<Arc<dyn RecordingLibrary>>,
+    /// The Library tab's player.
+    pub player: Option<Arc<dyn ClipPlayer>>,
+    /// The Library tab's photo viewer and thumbnails.
+    pub pictures: Option<Arc<dyn PictureReader>>,
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
@@ -219,6 +259,9 @@ impl MediaServices {
             replay: None,
             screenshot: None,
             library: None,
+            screenshots: None,
+            player: None,
+            pictures: None,
             in_progress: None,
             remux: None,
             stems: None,
@@ -240,6 +283,9 @@ impl std::fmt::Debug for MediaServices {
             .field("replay", &self.replay.is_some())
             .field("screenshot", &self.screenshot.is_some())
             .field("library", &self.library.is_some())
+            .field("screenshots", &self.screenshots.is_some())
+            .field("player", &self.player.is_some())
+            .field("pictures", &self.pictures.is_some())
             .field("in_progress", &self.in_progress.is_some())
             .field("remux", &self.remux.is_some())
             .field("stems", &self.stems.is_some())
@@ -258,6 +304,9 @@ mod tests {
         assert!(media.replay.is_none());
         assert!(media.screenshot.is_none());
         assert!(media.library.is_none());
+        assert!(media.screenshots.is_none());
+        assert!(media.player.is_none());
+        assert!(media.pictures.is_none());
         assert!(media.remux.is_none());
         assert!(media.stems.is_none());
         assert!(media.files.is_none());

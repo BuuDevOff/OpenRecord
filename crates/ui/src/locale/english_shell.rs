@@ -291,6 +291,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesBufferNotChanged, "The buffer size was not changed: {error}."),
     // The window's tabs.
     (Key::ShellTabProduction, "Production"),
+    (Key::ShellTabLibrary, "Library"),
     (Key::ShellTabSettings, "Settings"),
     (Key::ShellTabMarketplace, "Marketplace"),
     (Key::ShellTabs, "Sections"),

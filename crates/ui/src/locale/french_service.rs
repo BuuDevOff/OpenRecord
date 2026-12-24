@@ -2024,4 +2024,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceThisWindowsAccountCannotBeGiven,
         "Ce compte Windows ne peut pas recevoir la caméra.",
     ),
+    (
+        Key::ServiceTheListeningDeviceDidNotStart,
+        "Le périphérique d’écoute n’a pas démarré.",
+    ),
+    (
+        Key::ServiceNoListeningDeviceWasFound,
+        "Aucun périphérique d’écoute n’a été trouvé.",
+    ),
+    (
+        Key::ServiceTheListeningDeviceCouldNotBeOpened,
+        "Le périphérique d’écoute n’a pas pu être ouvert.",
+    ),
+    (
+        Key::ServiceTheSoundOfThisVideoStopped,
+        "Le son de cette vidéo s’est arrêté.",
+    ),
+    (
+        Key::ServiceOpenRecordCannotPlaySoundOn,
+        "Open Record ne sait pas encore lire le son sur ce système.",
+    ),
+    (
+        Key::ServiceAPictureOfThisVideoCould,
+        "Une image de cette vidéo n’a pas pu être lue.",
+    ),
+    (
+        Key::ServiceThisPictureCouldNotBeRead,
+        "Cette image n’a pas pu être lue.",
+    ),
+    (
+        Key::ServiceOpenRecordCannotPlayVideosOn,
+        "Open Record ne sait pas encore lire les vidéos sur ce système.",
+    ),
 ];

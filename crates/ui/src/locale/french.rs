@@ -59,6 +59,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
 pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_indicators::SAME_AS_ENGLISH,
     super::french_panels::SAME_AS_ENGLISH,
+    super::french_library::SAME_AS_ENGLISH,
     super::french_scenes::SAME_AS_ENGLISH,
     super::french_inspector::SAME_AS_ENGLISH,
     super::french_transform::SAME_AS_ENGLISH,

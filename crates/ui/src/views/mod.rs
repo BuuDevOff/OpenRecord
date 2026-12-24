@@ -6,6 +6,7 @@ pub(crate) mod a11y_audit;
 mod accessibility_tests;
 #[cfg(test)]
 mod french_tests;
+pub(crate) mod library;
 mod marketplace;
 mod on_air_switch;
 mod production;

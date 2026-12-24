@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
+use openrecord_application::ports::clip_player::{ClipPhase, ClipPlayer, ClipState};
 use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, Scene, SceneComposer,
 };
@@ -35,6 +36,8 @@ use openrecord_application::ports::muxing::{
     AudioTrackConfig, Container, MuxingPort, TrackConfig, VideoTrackConfig,
 };
 use openrecord_application::ports::program::{VideoFileReader, VideoFileStream};
+use openrecord_application::services::clip_player::ClipPlayerService;
+use openrecord_application::services::library_pictures::LibraryPictures;
 use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
 use openrecord_application::services::scene::SceneService;
 use openrecord_audio_codecs::MfAacEncoder;
@@ -624,4 +627,71 @@ fn a_playlist_plays_its_files_one_after_the_other_on_the_canvas() {
     wait_for_picture(&seen, 3);
     assert_eq!(canvas.shown().not_drawn, []);
     opened.session.stop().unwrap();
+}
+
+/// The Library tab's player and thumbnails over the real reader: a
+/// recording Open Record wrote opens on its first picture, plays to its
+/// end, goes where it is sent and lets its file go (ADR-0354). No
+/// listening device is opened: the file has no sound.
+#[test]
+fn the_library_plays_a_recording_open_record_wrote() {
+    let folder = Scratch::new("library-player");
+    let path = folder.path("Recording.mp4");
+    write_clip(Container::Mp4, false, &path);
+    if open_or_skip(&path).is_none() {
+        return;
+    }
+    let videos: Arc<dyn VideoFileReader> = Arc::new(MediaFoundationVideoFiles::new());
+    let pictures =
+        LibraryPictures::new(Arc::new(ImageFileLoader::new()), Some(Arc::clone(&videos)));
+    let thumbnail = pictures.first_picture(&path, (80, 80)).unwrap();
+    assert_eq!((thumbnail.width, thumbnail.height), (80, 45));
+
+    let player = ClipPlayerService::new(videos, None);
+    let wait = |what: &str, done: &dyn Fn(&ClipState) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(&player.state()) {
+            assert!(
+                Instant::now() < deadline,
+                "waited for {what}: {:?}",
+                player.state()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let shows = |index: u64| {
+        player.picture().is_some_and(|picture| {
+            let row = (ROW * WIDTH * 4) as usize;
+            let left = usize::try_from(index).unwrap() * 2;
+            let bright = |x: usize| picture.bgra[row + x * 4] > 180;
+            (picture.width, picture.height) == (WIDTH, HEIGHT)
+                && bright(left + 8)
+                && !bright(left + 32)
+        })
+    };
+    player.open(&path, (WIDTH, HEIGHT));
+    wait("the file", &|state| state.phase == ClipPhase::Ready);
+    wait("the first picture", &|_| shows(0));
+    let opened = player.state();
+    assert_eq!((opened.playing, opened.pixels), (false, (WIDTH, HEIGHT)));
+    assert_eq!(
+        opened.duration.map(|duration| duration.as_millis()),
+        Some(2_000)
+    );
+
+    player.seek(Duration::from_millis(1_010));
+    wait("the picture sent to", &|_| shows(30));
+    let started = Instant::now();
+    player.play();
+    wait("the end", &|state| state.ended);
+    let took = started.elapsed();
+    assert!(
+        took > Duration::from_millis(700),
+        "a second left, played in {took:?}"
+    );
+    assert!(shows(59), "it stays on its last picture");
+
+    player.close();
+    player.wait_closed();
+    std::fs::remove_file(&path).expect("no thread holds the file");
 }

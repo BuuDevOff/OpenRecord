@@ -31,8 +31,12 @@
 //! row's Delete. Every port call runs on the background executor; the
 //! folder opener hands its request to the platform. Nothing here logs a
 //! path.
+//!
+//! The Library tab ([`crate::views::library`]) lists with the same view,
+//! one kind of file at a time ([`tab_list`]).
 
 mod model;
+pub(in crate::views) mod tab_list;
 #[cfg(test)]
 mod tests;
 
@@ -42,12 +46,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    div, prelude::*, App, Context, Div, ElementId, FocusHandle, FontWeight, Role, SharedString,
-    Stateful, Window,
+    div, prelude::*, AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Role,
+    SharedString, Stateful, Window,
 };
 use openrecord_application::cancellation::{cancellation_pair, Canceller};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::RecorderStatus;
+use openrecord_application::ports::recording_library::LibraryKind;
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::recording_library::{LibraryFilter, LibraryOrder};
 use openrecord_application::services::remux::RemuxFailure;
@@ -56,6 +61,7 @@ use self::model::{
     name_of, stems_message, Abilities, Allowed, Deletion, LibraryModel, Outcome, ReadAnswer, Row,
     CONVERT_HINT, DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
 };
+use self::tab_list::TabList;
 use super::actions::CloseDrawer;
 use crate::components::{focus_ring, ghost_button, tooltip};
 use crate::locale::{fill, text, Key, Language};
@@ -175,6 +181,8 @@ pub struct LibraryView {
     /// for since it started.
     reading: bool,
     read_again: bool,
+    /// What the list adds in the Library tab; none in the dock.
+    tab: Option<TabList>,
     /// How often it was drawn.
     #[cfg(test)]
     draws: usize,
@@ -200,6 +208,7 @@ impl LibraryView {
             focus_next: None,
             reading: false,
             read_again: false,
+            tab: None,
             #[cfg(test)]
             draws: 0,
         }
@@ -214,7 +223,11 @@ impl LibraryView {
             cx.notify();
             return;
         };
-        let Some(lister) = services.media.library.clone() else {
+        let lister = match self.model.kind {
+            Some(LibraryKind::Screenshot) => services.media.screenshots.clone(),
+            _ => services.media.library.clone(),
+        };
+        let Some(lister) = lister else {
             self.model.unavailable();
             cx.notify();
             return;
@@ -282,6 +295,7 @@ impl LibraryView {
                     .apply_read(read, answer, abilities, SystemTime::now())
                 {
                     view.sync_stops(cx);
+                    view.keep_selection(cx);
                     cx.notify();
                 }
             })
@@ -352,6 +366,7 @@ impl LibraryView {
     fn next_filter(&mut self, cx: &mut Context<'_, Self>) {
         self.model.next_filter();
         self.sync_stops(cx);
+        self.keep_selection(cx);
         cx.notify();
     }
 
@@ -492,12 +507,16 @@ impl LibraryView {
         };
         // The row goes: the focus waits on Refresh.
         self.stops.refresh.focus(window, cx);
+        let release = self.release_for_deletion(&path, cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let message = cx
                 .background_executor()
                 .spawn(async move {
                     let name = name_of(&path);
+                    if let Some(release) = release {
+                        release();
+                    }
                     match files.delete(&path) {
                         Ok(()) => Outcome::Deleted { name },
                         Err(reason) => Outcome::NotDeleted { name, reason },
@@ -734,18 +753,20 @@ impl LibraryView {
             |view, _, cx| view.next_filter(cx),
         )
         .debug_selector(|| "library-filter".to_owned());
+        // Every screenshot is finished: there is nothing to choose from.
+        let filtered = self.model.kind != Some(LibraryKind::Screenshot);
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(spacing::XS))
             .child(order)
-            .child(filter)
+            .children(filtered.then_some(filter))
     }
 
-    /// One recording: its name, its details, where it stands, its
-    /// actions, and the question when it is asked about it.
-    fn row(
+    /// What can be done with `row`'s file: the buttons, the progress of a
+    /// stem export, and the question when it is asked about it.
+    fn file_actions(
         &self,
         index: usize,
         row: &Row,
@@ -753,7 +774,7 @@ impl LibraryView {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
+    ) -> Vec<AnyElement> {
         let stops = &self.stops.rows[index];
         let path = row.path.clone();
         let show = Self::action(
@@ -803,6 +824,33 @@ impl LibraryView {
         .debug_selector(|| format!("library-delete-{index}"));
         let asked = self.model.question.as_deref() == Some(row.path.as_path());
         let question = asked.then(|| self.question(row, language, palette, window, cx));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(show)
+            .children(convert)
+            .children(stems)
+            .child(delete);
+        let mut drawn = vec![buttons.into_any_element()];
+        drawn.extend(progress.map(IntoElement::into_any_element));
+        drawn.extend(question.map(IntoElement::into_any_element));
+        drawn
+    }
+
+    /// One recording: its name, its details, where it stands, its
+    /// actions, and the question when it is asked about it.
+    fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let actions = self.file_actions(index, row, language, palette, window, cx);
         div()
             .id(ElementId::NamedInteger("library-row".into(), index as u64))
             .role(Role::Group)
@@ -836,19 +884,7 @@ impl LibraryView {
                     .text_color(palette.text_muted)
                     .child(text(state, language))
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(show)
-                    .children(convert)
-                    .children(stems)
-                    .child(delete),
-            )
-            .children(progress)
-            .children(question)
+            .children(actions)
     }
 
     /// Convert to MP4, or Cancel while `row` is being converted.
@@ -1020,6 +1056,52 @@ impl LibraryView {
     }
 }
 
+impl LibraryView {
+    /// What the list says in place of files, if anything.
+    fn placeholder(&self, language: Language, palette: &Palette) -> Option<Stateful<Div>> {
+        self.model.placeholder(language).map(|text| {
+            div()
+                .id("library-placeholder")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(text)
+                .debug_selector(|| "library-placeholder".to_owned())
+        })
+    }
+
+    /// The dock's list: every file with its actions.
+    fn dock_rows(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let rows: Vec<Stateful<Div>> = self
+            .model
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.row(index, row, language, palette, window, cx))
+            .collect();
+        div()
+            .id("library-list")
+            .role(Role::List)
+            .aria_label(text(Key::LibraryRecordings, language))
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .children(self.placeholder(language, palette))
+            .children(rows)
+            .into_any_element()
+    }
+}
+
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -1034,6 +1116,11 @@ impl Render for LibraryView {
         let palette = cx.global::<Appearance>().settings.palette();
         let toolbar = self.toolbar(language, &palette, window, cx);
         let arrangement = self.arrangement(language, &palette, window, cx);
+        let list = if self.tab.is_some() {
+            self.tab_rows(language, &palette, window, cx)
+        } else {
+            self.dock_rows(language, &palette, window, cx)
+        };
         let message = self.model.message(language).map(|message| {
             div()
                 .id("library-message")
@@ -1043,23 +1130,6 @@ impl Render for LibraryView {
                 .text_color(palette.text_muted)
                 .child(message)
                 .debug_selector(|| "library-message".to_owned())
-        });
-        let rows: Vec<Stateful<Div>> = self
-            .model
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(index, row, language, &palette, window, cx))
-            .collect();
-        let placeholder = self.model.placeholder(language).map(|text| {
-            div()
-                .id("library-placeholder")
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .text_size(px(font_size::CAPTION))
-                .text_color(palette.text_muted)
-                .child(text)
-                .debug_selector(|| "library-placeholder".to_owned())
         });
         div()
             .id("library")
@@ -1071,20 +1141,7 @@ impl Render for LibraryView {
             .child(toolbar)
             .child(arrangement)
             .children(message)
-            .child(
-                div()
-                    .id("library-list")
-                    .role(Role::List)
-                    .aria_label(text(Key::LibraryRecordings, language))
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .children(placeholder)
-                    .children(rows),
-            )
+            .child(list)
     }
 }
 

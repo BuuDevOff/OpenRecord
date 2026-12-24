@@ -33,11 +33,11 @@ mod inspector;
 #[cfg(test)]
 mod keyboard_flow_tests;
 mod layout;
-mod library;
+pub(super) mod library;
 mod light;
 mod live;
 #[cfg(test)]
-mod media_fakes;
+pub(super) mod media_fakes;
 mod mixer;
 mod panels;
 mod readout;
