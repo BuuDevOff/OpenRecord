@@ -50,6 +50,7 @@ pub mod video_devices;
 mod window_watch;
 
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use crossbeam_channel::bounded;
@@ -490,12 +491,25 @@ impl WindowsCapturePort {
 /// 24H2 and later); older builds ignore the request and deliver on every
 /// change.
 fn cap_delivery_rate(session: &GraphicsCaptureSession, config: &VideoCaptureConfig) {
-    if let Some(interval) = config.frame_rate.frame_duration() {
+    if let Some(interval) = shortest_wait(config.frame_rate) {
         let ticks_100ns = i64::try_from(interval.as_nanos() / 100).unwrap_or(i64::MAX);
         let _ = session.SetMinUpdateInterval(TimeSpan {
             duration: ticks_100ns,
         });
     }
+}
+
+/// The shortest time between two frames asked of Windows for `rate`: half
+/// a frame (ADR-0359).
+///
+/// Windows shows a change on the next refresh of its compositor and passes
+/// over one that comes sooner than this after the last delivered. Asked
+/// for a whole frame, it waits for the first refresh after it: 60 frames a
+/// second are 50 on a screen of 100 Hz. Half a frame, rounded up to a
+/// refresh, is never longer than a frame on a screen that refreshes at
+/// least twice as often, and one refresh on the others.
+fn shortest_wait(rate: FrameRate) -> Option<Duration> {
+    rate.frame_duration().map(|frame| frame / 2)
 }
 
 #[async_trait]
@@ -714,6 +728,29 @@ mod tests {
         // SAFETY: both out-pointers are valid for one write.
         unsafe { CoGetApartmentType(&raw mut kind, &raw mut qualifier) }.ok()?;
         Some((kind, qualifier))
+    }
+
+    /// Frames a second Windows delivers of a picture that changes on every
+    /// refresh: the wait asked for, rounded up to a refresh.
+    fn delivered(rate: FrameRate, refresh_hz: f64) -> f64 {
+        let wait = shortest_wait(rate).unwrap().as_secs_f64();
+        refresh_hz / (wait * refresh_hz - 1e-6).ceil().max(1.0)
+    }
+
+    #[test]
+    fn no_screen_is_captured_slower_than_the_canvas_or_than_it_refreshes() {
+        for rate in [FrameRate::FPS_30, FrameRate::FPS_60] {
+            let wanted = f64::from(rate.num) / f64::from(rate.den);
+            for refresh in [
+                50.0, 59.94, 60.0, 75.0, 100.0, 120.0, 144.0, 165.0, 240.0, 360.0,
+            ] {
+                let got = delivered(rate, refresh);
+                assert!(
+                    got >= wanted.min(refresh) - 1e-3,
+                    "{got} frames a second of {wanted} at {refresh} Hz"
+                );
+            }
+        }
     }
 
     #[test]

@@ -66,6 +66,7 @@ use self::slideshow::Player;
 use self::sounds::{Playing, Sounds};
 use self::video_file::{Resume, VideoPlayer};
 
+use super::frame_interval;
 use super::layers::FrameInfo;
 use crate::ports::browser_page::PageProblem;
 use crate::ports::capture::{
@@ -116,10 +117,11 @@ struct Live {
 }
 
 impl Live {
-    fn new(opened: VideoCaptureOpenResult) -> Self {
+    /// `opened`, read once every `tick`.
+    fn new(opened: VideoCaptureOpenResult, tick: std::time::Duration) -> Self {
         Self {
             session: opened.session,
-            frames: Newest::follow(opened.frames),
+            frames: Newest::follow(opened.frames, tick),
             events: opened.events,
             signal: true,
         }
@@ -902,7 +904,7 @@ impl Input {
         if signal == Some(false) {
             // Nothing is left to show, and the last picture would
             // stay on air: a game that was closed.
-            let _ = live.frames.take();
+            while live.frames.take().is_some() {}
             self.captured = None;
             return self.frame.take().is_some();
         }
@@ -1068,9 +1070,10 @@ fn open_capture(
         frame_queue_capacity: 2,
         event_queue_capacity: 8,
     };
+    let tick = frame_interval(ports.frame_rate);
     helper("openrecord-preview-capture", move || {
         start_capture(capture.as_ref(), what, &target, config, crop.as_ref())
-            .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
+            .map(|opened| Opened::Capture(Box::new(Live::new(opened, tick))))
     })
 }
 

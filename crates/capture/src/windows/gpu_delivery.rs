@@ -22,7 +22,8 @@ const TIMER_DEPTH: usize = 8;
 
 /// Pool textures per queued frame: the capture queue, plus the canvas's
 /// pending frame, the frame being converted and the canvas's last frame
-/// (ADR-0017).
+/// (ADR-0017). A scene's input empties the queue, and holds as many: the
+/// two frames waiting for a tick and the one drawn (ADR-0359).
 pub(super) const TEXTURES_BEYOND_QUEUE: usize = 3;
 
 /// The GPU objects a capture session uses on the zero-copy path.

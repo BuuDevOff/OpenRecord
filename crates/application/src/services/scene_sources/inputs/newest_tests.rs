@@ -12,6 +12,7 @@ use openrecord_domain::ids::SourceId;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
 
+use super::newest::Newest;
 use super::{InputPorts, Inputs, State};
 use crate::ports::capture::{
     CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
@@ -122,6 +123,58 @@ fn shade_of(inputs: &Inputs, source: SourceId) -> Option<u8> {
     match frames.get(infos.get(&source)?.index)? {
         VideoFrame::Cpu { data, .. } => data.first().copied(),
         VideoFrame::Gpu { .. } => None,
+    }
+}
+
+/// The shade newly drawn, if any, at each of 60 ticks a second when a frame comes at
+/// each of `at` milliseconds, on ticks that start at `phase` ms.
+fn drawn(at: &[u32], phase: f64) -> Vec<Option<u8>> {
+    let tick = Duration::from_secs(1) / 60;
+    let (sender, frames) = crossbeam_channel::bounded(at.len());
+    let newest = Newest::follow(frames, tick);
+    let mut coming = at.iter().zip(1_u8..).peekable();
+    let mut shades = Vec::new();
+    let mut now = phase;
+    while coming.peek().is_some() {
+        while let Some((at, shade)) = coming.next_if(|(at, _)| f64::from(**at) <= now) {
+            let mut frame = change(shade);
+            frame.capture_pts = Timestamp::from_nanos(i64::from(*at) * 1_000_000);
+            sender.send(frame).unwrap();
+        }
+        shades.push(newest.take().map(|taken| match taken.frame {
+            VideoFrame::Cpu { data, .. } => data[0],
+            VideoFrame::Gpu { .. } => unreachable!("the test sends CPU frames"),
+        }));
+        now += tick.as_secs_f64() * 1_000.0;
+    }
+    shades
+}
+
+/// 60 pictures a second as a screen composed at 100 Hz shows them.
+#[test]
+fn a_source_as_fast_as_the_ticks_has_every_picture_drawn_wherever_the_ticks_fall() {
+    let at: Vec<u32> = (0..40)
+        .flat_map(|n| [50 * n, 50 * n + 20, 50 * n + 40])
+        .collect();
+    let all: Vec<u8> = (1..=120).collect();
+    for phase in 0..17 {
+        let ticks = drawn(&at, f64::from(phase) + 0.5);
+        // Until two frames wait at once, a tick may find none.
+        let repeats = ticks.iter().filter(|shade| shade.is_none()).count();
+        assert!(repeats <= 1, "phase {phase}: {repeats} repeats");
+        let shades: Vec<u8> = ticks.into_iter().flatten().collect();
+        assert!(shades.len() >= 118, "phase {phase}: {} drawn", shades.len());
+        assert_eq!(shades, all[..shades.len()], "phase {phase}");
+    }
+}
+
+#[test]
+fn a_source_twice_as_fast_as_the_ticks_is_drawn_at_its_newest() {
+    let at: Vec<u32> = (0..100).map(|n| n * 8).collect();
+    for (tick, shade) in (0_u32..).zip(drawn(&at, 0.5)) {
+        let now = 0.5 + f64::from(tick) * 1_000.0 / 60.0;
+        let newest = at.iter().filter(|at| f64::from(**at) <= now).count();
+        assert_eq!(shade.map(usize::from), Some(newest), "tick {tick}");
     }
 }
 
