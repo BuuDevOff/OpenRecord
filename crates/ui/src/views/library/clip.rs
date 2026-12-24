@@ -43,6 +43,8 @@ pub(super) struct ClipView {
     player: Option<Arc<dyn ClipPlayer>>,
     /// The file shown.
     file: Option<PathBuf>,
+    /// How long the list says it is.
+    listed: Option<Duration>,
     /// Where it was when the tab was left: it opens there again.
     left_at: Option<Duration>,
     state: ClipState,
@@ -117,6 +119,7 @@ impl ClipView {
         Self {
             player,
             file: None,
+            listed: None,
             left_at: None,
             state: ClipState::default(),
             picture: None,
@@ -135,13 +138,16 @@ impl ClipView {
         }
     }
 
-    /// Show `file` at its start, paused, or nothing.
+    /// Show `file`, as long as the list says it is, at its start, paused,
+    /// or nothing.
     pub(super) fn show(
         &mut self,
-        file: Option<PathBuf>,
+        file: Option<(PathBuf, Option<Duration>)>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let (file, listed) = file.map_or((None, None), |(file, length)| (Some(file), length));
+        self.listed = listed;
         if self.file == file {
             return;
         }
@@ -353,10 +359,12 @@ impl ClipView {
         cx.stop_propagation();
     }
 
-    /// How long the file is; a file that does not say is as long as it was
-    /// played.
-    fn length(&self) -> Duration {
-        self.state.duration.unwrap_or(self.state.position)
+    /// How long the file is: what it says, else what the list read in it (a
+    /// fragmented MP4 says nothing at its start), and never less than where
+    /// it was played to.
+    pub(super) fn length(&self) -> Duration {
+        let said = self.state.duration.or(self.listed).unwrap_or_default();
+        said.max(self.state.position)
     }
 
     /// What the picture's place says when there is none, if anything.

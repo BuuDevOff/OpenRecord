@@ -153,7 +153,7 @@ impl LibraryTab {
             (LibraryKind::Screenshot, Some(file)) => {
                 (None, Some((file.path, file.pixels.unwrap_or_default())))
             }
-            (_, Some(file)) => (Some(file.path), None),
+            (_, Some(file)) => (Some((file.path, file.duration)), None),
         };
         self.clip.update(cx, |view, cx| view.show(clip, window, cx));
         self.photo

@@ -208,6 +208,8 @@ pub struct Row {
     pub recording: bool,
     /// Width and height of its picture, for a screenshot.
     pub pixels: Option<(u32, u32)>,
+    /// How long it plays, when its samples were read.
+    pub duration: Option<Duration>,
 }
 
 /// The step that runs on a file.
@@ -650,6 +652,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
             },
         recording: entry.state == LibraryState::Recording,
         pixels: entry.pixels,
+        duration: entry.duration,
     }
 }
 

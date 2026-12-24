@@ -12,6 +12,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, uniform_list, AnyElement, ClickEvent, Context, Div, EventEmitter,
@@ -66,6 +67,8 @@ pub(in crate::views) struct Chosen {
     pub name: gpui::SharedString,
     /// Width and height of its picture, for a screenshot.
     pub pixels: Option<(u32, u32)>,
+    /// How long it plays, when the list read it.
+    pub duration: Option<Duration>,
     /// Whether it is being recorded.
     pub recording: bool,
     /// Its place in the list and the length of the list.
@@ -154,6 +157,7 @@ impl LibraryView {
             path: row.path.clone(),
             name: row.name.clone(),
             pixels: row.pixels,
+            duration: row.duration,
             recording: row.recording,
             place: (index, self.model.rows.len()),
         })

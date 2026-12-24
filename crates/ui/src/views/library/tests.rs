@@ -36,7 +36,8 @@ fn name(path: &Path) -> String {
         .into_owned()
 }
 
-/// A player of a ten-minute file, always at a new picture.
+/// A player of a ten-minute file, always at a new picture. A fragmented
+/// one does not say how long it is.
 struct FakePlayer {
     log: Log,
     state: Mutex<ClipState>,
@@ -55,7 +56,7 @@ impl ClipPlayer for FakePlayer {
         self.say(format!("open {}", name(path)));
         *self.state.lock().unwrap() = ClipState {
             phase: self.opens.clone(),
-            duration: Some(Duration::from_secs(600)),
+            duration: (!name(path).starts_with("Fragmented")).then_some(Duration::from_secs(600)),
             pixels: (1920, 1080),
             sound: ClipSoundState::Heard,
             ..ClipState::default()
@@ -384,6 +385,20 @@ fn a_deletion_waits_until_nothing_holds_the_file() {
     );
     assert_eq!(opened.names(), ["Two.mp4"]);
     assert!(opened.cx.debug_bounds("library-choose").is_some());
+}
+
+#[test]
+fn a_file_that_does_not_say_its_length_has_the_one_of_the_list() {
+    let mut fragmented = video("Fragmented.mp4");
+    fragmented.duration = Some(Duration::from_secs(90));
+    let mut opened = open_with(vec![fragmented], ClipPhase::Ready);
+    opened.click("library-line-0");
+    assert_eq!(opened.state().phase, ClipPhase::Ready);
+    assert_eq!(opened.state().duration, None);
+    let length = opened
+        .tab
+        .read_with(&opened.cx, |tab, cx| tab.clip.read(cx).length());
+    assert_eq!(length, Duration::from_secs(90));
 }
 
 #[test]
