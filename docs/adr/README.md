@@ -265,6 +265,7 @@ supersede an earlier one; we never edit history.
 | [0354](0354-the-library-tab-and-its-player.md) | The Library tab, what it lists, and its player | Proposed |
 | [0355](0355-previews-share-one-graphics-device.md) | The previews share one graphics device, and captures stay on it | Proposed |
 | [0356](0356-the-panel-says-which-memory-and-which-engine.md) | The performance panel says which memory and which engine | Proposed |
+| [0357](0357-memory-given-back-and-video-decoded-on-the-card.md) | Memory is given back, and the player decodes on the card | Proposed |
 
 ## Writing a new ADR
 

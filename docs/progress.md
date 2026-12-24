@@ -53,6 +53,24 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — Memory given back, and a lighter player
+
+- Task / milestone: `TASK.md` 13 and 8.3, asked by the owner after a run
+  of the app.
+- Implementation: ADR-0357. The driver's memory is given back after a
+  recording, the replay's ring takes what it holds, the player decodes on
+  the graphics card, pictures are converted faster, a camera that would not
+  open is tried again, and the player shows the length the list read.
+- Tests and actual results: new tests for each. The one that compares the
+  card with the processor found that this card takes a 160×90 AV1 file and
+  then gives no picture: the reader now goes on without the card.
+- Platforms verified / not verified: Windows 11 with one NVIDIA card. The
+  camera's new tries ran on a fake device only.
+- Benchmark evidence: `docs/benchmarks.md`, "Memory given back, and the
+  Library's player".
+- Known limitations: the memory of the whole app while it records was not
+  measured again with these changes.
+
 ### 2026-12-24 — Memory and GPU use, the Library tab, a camera that lets go
 
 The owner's app showed 1.1 GiB of memory and 24 % of GPU. Read from

@@ -2016,6 +2016,48 @@ cargo test --release -p openrecord-compositor \
 capture read back once and uploaded to each. This is not the memory of the
 app, which was not measured again.
 
+## Memory given back, and the Library's player (ADR-0357)
+
+Measured on 2026-12-24. Windows 11, NVIDIA RTX 3090 Ti, release build
+without link-time optimisation, no window. One run each.
+
+**After a recording.** 240 pictures of 3440×1440 drawn on a 1080p canvas
+and encoded by NVENC (H.264, 60 fps, two B-frames), twice in a row.
+
+```text
+cargo test --release -p openrecord-tests --test recording_memory_live \
+  -- --ignored --nocapture
+```
+
+| Private memory | |
+|---|---|
+| Device alone | 53 MiB |
+| Recording ended, before the trim | 234 to 255 MiB |
+| After the trim | 71 to 75 MiB |
+
+**Playing a 57 s 1080p60 H.264 recording**, five seconds of play. Set
+`OPENRECORD_CLIP` to the file.
+
+```text
+cargo test --release -p openrecord-tests --test clip_player_live \
+  -- --ignored --nocapture
+```
+
+| Size shown | | On the processor | On the card |
+|---|---|---|---|
+| 1200×675 | Pictures shown | 111 | 299 |
+| | Processor | 136 % of a core | 34 % |
+| | Private memory | 213 MiB | 195 MiB |
+| 2400×1350 | Pictures shown | 214 | 260 |
+| | Processor | 137 % of a core | 67 % |
+
+**Converting a 1080p NV12 picture to BGRA**, mean of 200 in a row, `rustc
+-O`: 7.15 ms before, 3.19 ms after. The test is
+`video_file::yuv::tests::a_1080p_picture_takes`.
+
+These are parts of the app. The whole app, with its window, is not in this
+table.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU

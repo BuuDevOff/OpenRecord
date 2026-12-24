@@ -29,11 +29,22 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - The performance panel shows the memory in use next to the memory
   reserved, and says which engine of the graphics card is the busy one:
   while recording it is mostly the video encoder.
+- The memory the graphics driver takes for a recording is given back once
+  nothing records: 75 MiB stay instead of 255 in a test without a window.
+- The replay buffer takes the memory of what it holds instead of filling
+  its limit.
+- The Library plays videos on the graphics card: a 1080p60 recording plays
+  at its 60 pictures a second instead of 22, for 34 % of a processor core
+  instead of 136. HDR videos are still decoded by the processor.
+- Pictures of cameras and videos are converted about twice as fast.
 
 ### Fixed
 
 - Closing a camera no longer leaves a thread and its pictures behind when
   the camera has stopped answering. Not tried on a real camera.
+- A camera that was busy or failed to open is tried again by itself every
+  ten seconds, without Reconnect.
+- The player shows the length of recordings that do not say it themselves.
 
 ## [0.1.0-alpha.1] - 2026-12-24
 
