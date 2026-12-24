@@ -41,12 +41,16 @@
 //!   (ADR-0199);
 //! - [`device_settings`]: what Settings > Audio shows and sets about the
 //!   devices of the running engine, buffer sizes included (ADR-0285);
+//! - [`clip_sound`]: the sound of a recording played in the Library tab,
+//!   straight to the listening device and never through the engine
+//!   (ADR-0354);
 //! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod applications;
+pub mod clip_sound;
 pub mod config;
 pub mod control;
 pub mod device_settings;
@@ -66,6 +70,7 @@ pub mod sync;
 pub mod taps;
 pub mod testing;
 
+pub use clip_sound::ClipSoundPlayer;
 pub use config::{AudioEngineConfig, ResamplerQuality};
 pub use engine::monitor_output::{MonitorOutput, MonitorSource};
 pub use engine::{AudioEngine, ManualDriver};
