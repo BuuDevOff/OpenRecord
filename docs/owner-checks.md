@@ -166,8 +166,8 @@ Virtual camera and installer:
   one meeting application, a rename, the removal. Its
   files are on this machine since 2026-12-22, and no session saw how the
   prompt went. On 2026-12-24 the owner reported that the camera works in
-  another application, without saying which. Left: a second application,
-  the rename and the removal.
+  the Windows Camera app. Left: one meeting application, the rename and
+  the removal.
 - [ ] The installer, from the artifacts of a `release` run started by
   hand (`gh workflow run release.yml`, which publishes nothing):
   install, start, turn on system notifications (Settings > General), put

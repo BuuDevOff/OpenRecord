@@ -175,8 +175,8 @@ tried" means nobody has done it by hand in the app's window yet.
   Virtual camera names it and removes it. The camera is fed with
   the studio's Program, or the active scene outside studio mode, while
   another application watches it. The install ran
-  on the owner's machine; the camera was seen working in one other
-  application, and the rename and the removal are still to be checked.
+  on the owner's machine; the camera was seen working in the
+  Windows Camera app, and a meeting application, the rename and the removal are still to be checked.
 - **Plugins.** Settings > Plugins installs a plugin from one file or from
   its folder, signed by a publisher you trust, shows what it may do first,
   and updates, takes
