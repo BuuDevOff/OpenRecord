@@ -33,10 +33,10 @@ mod timings;
 
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use futures::channel::mpsc;
@@ -605,6 +605,17 @@ impl ProgramPreviewService {
     }
 }
 
+/// The first tick after `now` of the clock all previews share: those on
+/// screen draw at the same moments, so the window shows their pictures
+/// with one redraw instead of one for each (ADR-0358).
+fn next_tick(now: Instant, interval: Duration) -> Instant {
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    let since = now.saturating_duration_since(*FIRST.get_or_init(|| now));
+    let into = since.as_nanos() % interval.as_nanos().max(1);
+    let left = interval.as_nanos().saturating_sub(into);
+    now + Duration::from_nanos(u64::try_from(left).unwrap_or(u64::MAX))
+}
+
 /// What the last drawn frame was drawn from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Drawn {
@@ -755,10 +766,7 @@ impl Inner {
             }
             let now = Instant::now();
             if tick <= now {
-                tick += interval;
-                if tick <= now {
-                    tick = now + interval;
-                }
+                tick = next_tick(now, interval);
             }
             crossbeam_channel::select! {
                 recv(stop) -> _ => break,

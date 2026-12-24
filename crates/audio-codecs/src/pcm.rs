@@ -208,9 +208,9 @@ impl PcmTimeline {
         }
         let first = (taken + before) / self.packet;
         self.jumps.push((first, self.left_out() + gap - silence));
-        tracing::warn!(
+        tracing::info!(
             seconds = gap / rate.max(1),
-            "the sound stopped for a while (the computer slept?) and goes on"
+            "the sound goes on after a hole (not taken for a while, or the computer slept)"
         );
         Ok(silence)
     }

@@ -791,6 +791,7 @@ impl OpenedAudio {
         self,
         events: TimelineReceiver,
         pause: Option<Arc<PauseTimeline>>,
+        on_demand: Option<OnDemand>,
         cancel: CancellationToken,
     ) -> std::io::Result<(AudioRuntime, Vec<Receiver<EncodedPacket>>)> {
         let mut packets = Vec::with_capacity(self.subscriptions.len());
@@ -807,6 +808,7 @@ impl OpenedAudio {
             hold_blocks: self.hold_blocks,
             end_grace: self.end_grace,
             pause,
+            on_demand,
             cancel,
         }
         .spawn("openrecord-audio-gate")?;
@@ -920,8 +922,36 @@ pub struct AudioGate {
     /// The spans a recording was paused for, cut out of every track
     /// as they are out of the video (TASK.md 8.1b); `None`: never paused.
     pub pause: Option<Arc<PauseTimeline>>,
+    /// The tracks encoded only while something takes them; `None`: every
+    /// track always is.
+    pub on_demand: Option<OnDemand>,
     /// Cancellation.
     pub cancel: CancellationToken,
+}
+
+/// Tracks whose encoder rests while nothing takes what it makes: the
+/// stream's mixes of a program that only records (ADR-0358).
+///
+/// Their sound is left out before the encoder, which goes over the hole
+/// as it does over a computer's sleep: what it makes afterwards is at its
+/// place in time.
+pub struct OnDemand {
+    /// The first of these tracks; those before it are always encoded.
+    pub from: usize,
+    /// Whether something takes them now. Asked for each block.
+    pub wanted: Box<dyn Fn() -> bool + Send>,
+}
+
+/// A resting encoder still gets one block this often, in engine samples:
+/// a hole of more than a day would end it.
+const RESTING_BLOCK_EVERY: i64 = 3_600 * ENGINE_SAMPLE_RATE as i64;
+
+impl std::fmt::Debug for OnDemand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnDemand")
+            .field("from", &self.from)
+            .finish_non_exhaustive()
+    }
 }
 
 impl std::fmt::Debug for AudioGate {
@@ -1066,6 +1096,8 @@ struct Track {
     held: VecDeque<CapturedAudioFrame>,
     /// End of the audio forwarded so far, in engine samples.
     forwarded_until: Option<i64>,
+    /// Start of the last block its encoder was given.
+    encoded_at: Option<i64>,
     report: AudioGateTrackReport,
 }
 
@@ -1091,6 +1123,7 @@ struct GateRun {
     origin: Option<i64>,
     progress: Option<i64>,
     end: Option<i64>,
+    on_demand: Option<OnDemand>,
     cancel: CancellationToken,
 }
 
@@ -1189,8 +1222,11 @@ impl GateRun {
                 );
                 self.tracks[index].held.push_front(rest);
             }
-            if let Sent::Cancelled = self.send(index, piece) {
-                return Sent::Cancelled;
+            if !self.rests(index, start + skip) {
+                self.tracks[index].encoded_at = Some(start + skip);
+                if let Sent::Cancelled = self.send(index, piece) {
+                    return Sent::Cancelled;
+                }
             }
             self.tracks[index].forwarded_until = Some(take_until);
             if !self.tracks[index].open() {
@@ -1246,6 +1282,7 @@ impl GateRun {
         taps: Vec<Receiver<CapturedAudioFrame>>,
         outputs: Vec<Sender<CapturedAudioFrame>>,
         mixed_down: Vec<bool>,
+        on_demand: Option<OnDemand>,
         cancel: CancellationToken,
     ) -> Self {
         Self {
@@ -1259,14 +1296,29 @@ impl GateRun {
                     output: Some(output),
                     held: VecDeque::new(),
                     forwarded_until: None,
+                    encoded_at: None,
                     report: AudioGateTrackReport::default(),
                 })
                 .collect(),
             origin: None,
             progress: None,
             end: None,
+            on_demand,
             cancel,
         }
+    }
+
+    /// Whether track `index`'s encoder rests instead of taking the block
+    /// that starts at `start`.
+    fn rests(&self, index: usize, start: i64) -> bool {
+        let Some(on_demand) = &self.on_demand else {
+            return false;
+        };
+        index >= on_demand.from
+            && self.tracks[index]
+                .encoded_at
+                .is_some_and(|last| start - last < RESTING_BLOCK_EVERY)
+            && !(on_demand.wanted)()
     }
 
     /// Take in the video's timeline; `Some` stops the gate.
@@ -1355,9 +1407,10 @@ impl AudioGate {
             hold_blocks,
             end_grace,
             pause,
+            on_demand,
             cancel,
         } = self;
-        let mut run = GateRun::new(taps, outputs, mixed_down, cancel);
+        let mut run = GateRun::new(taps, outputs, mixed_down, on_demand, cancel);
         let mut wake = Some(events.wake.clone());
         let mut deadline: Option<Instant> = None;
         let cancel = run.cancel.receiver().clone();
@@ -1538,6 +1591,7 @@ mod tests {
             hold_blocks,
             end_grace: Duration::from_secs(5),
             pause: None,
+            on_demand: None,
             cancel,
         }
         .spawn("test-gate")
@@ -1749,6 +1803,71 @@ mod tests {
     }
 
     #[test]
+    fn a_track_nobody_takes_is_left_out_until_somebody_does() {
+        let (tap, tap_rx) = unbounded();
+        let (stream_tap, stream_tap_rx) = unbounded();
+        let (output_tx, output) = unbounded();
+        let (stream_tx, stream) = unbounded();
+        let (events, events_rx) = timeline();
+        let (_canceller, cancel) = cancellation_pair();
+        let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = Arc::clone(&live);
+        let gate = AudioGate {
+            taps: vec![tap_rx, stream_tap_rx],
+            outputs: vec![output_tx, stream_tx],
+            mixed_down: Vec::new(),
+            events: events_rx,
+            hold_blocks: 100,
+            end_grace: Duration::from_secs(5),
+            pause: None,
+            on_demand: Some(OnDemand {
+                from: 1,
+                wanted: Box::new(move || asked.load(std::sync::atomic::Ordering::Acquire)),
+            }),
+            cancel,
+        }
+        .spawn("test-gate")
+        .unwrap();
+        events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
+        events.send(TimelineEvent::Progress(Timestamp::new(30, 30)));
+        // The stream's block first: once the recorded one came out, the
+        // gate has dealt with both.
+        let step = |start: i64| {
+            stream_tap.send(block(start)).unwrap();
+            tap.send(block(start)).unwrap();
+            let taken = output.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(taken.frame.pts.ticks, start);
+            while !stream_tap.is_empty() {
+                std::thread::yield_now();
+            }
+        };
+        for start in [0, 480, 960, 1_440] {
+            step(start);
+        }
+        live.store(true, std::sync::atomic::Ordering::Release);
+        for start in [1_920, 2_400] {
+            step(start);
+        }
+        events.send(TimelineEvent::End(Timestamp::new(2, 30)));
+        for tap in [&tap, &stream_tap] {
+            tap.send(block(2_880)).unwrap();
+        }
+        let report = gate.join().unwrap();
+        assert_eq!(report.exit, AudioGateExit::Ended);
+        assert!(report.tracks.iter().all(|track| track.reached_end));
+        let starts: Vec<i64> = stream.iter().map(|frame| frame.frame.pts.ticks).collect();
+        // The first block tells the encoder where the sound starts. Whether
+        // the last one before going live is still taken is a matter of
+        // when the gate came to it.
+        assert_eq!(starts.first(), Some(&0));
+        assert!(
+            !starts.contains(&480) && !starts.contains(&960),
+            "{starts:?}"
+        );
+        assert!(starts.ends_with(&[1_920, 2_400, 2_880]), "{starts:?}");
+    }
+
+    #[test]
     fn cancellation_stops_a_blocked_gate() {
         let (tap, tap_rx) = unbounded();
         let (output_tx, _output) = bounded(1);
@@ -1762,6 +1881,7 @@ mod tests {
             hold_blocks: 10,
             end_grace: Duration::from_secs(5),
             pause: None,
+            on_demand: None,
             cancel,
         }
         .spawn("test-gate")

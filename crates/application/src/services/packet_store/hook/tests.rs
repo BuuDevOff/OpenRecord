@@ -139,6 +139,9 @@ fn both_holders_share_one_store_until_the_last_lets_go() {
     let replay = fixture.hook.hold(Holder::Replay).expect("joins");
     let second = fixture.hook.hold(Holder::Delay).expect("joins");
     assert_eq!(fixture.media.opened(), 1);
+    // The audio only a stream carries is for the delays alone.
+    let tap = tap(&fixture.hook);
+    assert!(tap.takes_stream_audio());
     assert_eq!(fixture.threads.started(), 1);
     let status = fixture.hook.status();
     assert_eq!((status.delay_holds, status.replay_holds), (2, 1));
@@ -147,6 +150,7 @@ fn both_holders_share_one_store_until_the_last_lets_go() {
     drop(second);
     assert!(fixture.hook.status().active, "the replay still holds");
     assert_eq!(fixture.threads.running(), 1);
+    assert!(!tap.takes_stream_audio());
     assert_eq!(replay.holder(), Holder::Replay);
     drop(replay);
     fixture.assert_dormant();

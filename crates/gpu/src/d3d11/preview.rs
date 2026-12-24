@@ -21,9 +21,10 @@
 //!   maps it. A caller that reads the previous frame while the GPU draws
 //!   the current one never waits; a caller that needs the frame it just
 //!   submitted waits for it, without holding the context guard: the map is
-//!   retried with `D3D11_MAP_FLAG_DO_NOT_WAIT`, and the guard is taken only
+//!   tried with `D3D11_MAP_FLAG_DO_NOT_WAIT`, and the guard is taken only
 //!   for each try and for the unmap (ADR-0017 forbids holding it across a
-//!   wait).
+//!   wait). Between two tries the thread sleeps until Windows says that
+//!   the GPU has finished the frame (ADR-0358).
 //!
 //! [`ComposeEngine`]: super::ComposeEngine
 
@@ -48,6 +49,7 @@ use super::compose::{
 };
 use super::context::ContextGuard;
 use super::device::D3d11Device;
+use super::done::Done;
 use super::timing::GpuTimer;
 use crate::GpuError;
 
@@ -65,9 +67,13 @@ pub const MAX_RING_DEPTH: usize = 8;
 /// the GPU as stuck.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long a blocking read yields between tries before it sleeps between
-/// them: a preview frame normally finishes well within this.
-const SPIN: Duration = Duration::from_millis(2);
+/// Longest sleep of a blocking read before it looks at the device again:
+/// a device that is lost may never say that a frame is finished.
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
+/// Sleep between two tries once the GPU was said to have finished and the
+/// frame cannot be mapped yet.
+const SHORTLY: Duration = Duration::from_micros(200);
 
 /// A frame submitted to the GPU, to read with [`PreviewEngine::read`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +149,8 @@ struct Staging {
     texture: ID3D11Texture2D,
     /// Sequence of the frame it holds, until that frame is read.
     holds: Option<u64>,
+    /// Set when the GPU has finished the frame.
+    done: Done,
 }
 
 /// Everything sized to the preview.
@@ -441,7 +449,7 @@ impl PreviewEngine {
         self.timers = timers;
         LayerPipeline::unbind(guard);
         result?;
-        guard.flush();
+        guard.flush_then_set(&targets.staging[slot].done);
 
         self.sequence = sequence;
         let staging = &mut targets.staging[slot];
@@ -488,7 +496,7 @@ impl PreviewEngine {
                 ticket.sequence
             )));
         }
-        let texture = &targets.staging[ticket.slot].texture;
+        let Staging { texture, done, .. } = &targets.staging[ticket.slot];
         let started = Instant::now();
         let mut waited = false;
         let mapped = loop {
@@ -506,10 +514,8 @@ impl PreviewEngine {
                     "the GPU did not finish a preview frame within {READ_TIMEOUT:?}"
                 )));
             }
-            if elapsed < SPIN {
-                std::thread::yield_now();
-            } else {
-                std::thread::sleep(Duration::from_micros(200));
+            if done.wait(LOOK_AGAIN) {
+                std::thread::sleep(SHORTLY);
             }
         };
         let mapped_at = Instant::now();
@@ -561,6 +567,7 @@ impl PreviewEngine {
                 Ok(Staging {
                     texture: device.create_texture_from_desc(&staging_desc)?,
                     holds: None,
+                    done: Done::new()?,
                 })
             })
             .collect::<Result<Vec<_>, GpuError>>()?;

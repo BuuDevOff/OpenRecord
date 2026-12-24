@@ -17,6 +17,7 @@ mod compose;
 mod context;
 mod copy;
 mod device;
+mod done;
 mod hdr;
 mod pool;
 mod preview;

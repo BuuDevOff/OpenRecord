@@ -176,14 +176,16 @@ fn framing_of(code: u8) -> Option<PacketFraming> {
     })
 }
 
-/// CRC-32 (IEEE 802.3, reflected, as in zlib and PNG), one table lookup
-/// per byte. The workspace's `crc32fast` is not a dependency of this
+/// CRC-32 (IEEE 802.3, reflected, as in zlib and PNG), sixteen bytes at a
+/// time with one table for each, since every packet kept for a replay goes
+/// through it. The workspace's `crc32fast` is not a dependency of this
 /// crate (ADR-0089: no new dependency).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Crc32(u32);
 
-const TABLE: [u32; 256] = {
-    let mut table = [0_u32; 256];
+/// `TABLES[n][byte]` is the checksum of `byte` followed by `n` zero bytes.
+static TABLES: [[u32; 256]; 16] = {
+    let mut tables = [[0_u32; 256]; 16];
     let mut index = 0;
     while index < 256 {
         #[allow(clippy::cast_possible_truncation)] // index < 256
@@ -197,10 +199,20 @@ const TABLE: [u32; 256] = {
             };
             bit += 1;
         }
-        table[index] = crc;
+        tables[0][index] = crc;
         index += 1;
     }
-    table
+    let mut zeros = 1;
+    while zeros < 16 {
+        let mut index = 0;
+        while index < 256 {
+            let shorter = tables[zeros - 1][index];
+            tables[zeros][index] = (shorter >> 8) ^ tables[0][(shorter & 0xFF) as usize];
+            index += 1;
+        }
+        zeros += 1;
+    }
+    tables
 };
 
 impl Crc32 {
@@ -210,9 +222,20 @@ impl Crc32 {
 
     #[must_use]
     pub(crate) fn update(mut self, bytes: &[u8]) -> Self {
-        for &byte in bytes {
+        let (blocks, rest) = bytes.as_chunks::<16>();
+        for block in blocks {
+            let mut mixed = *block;
+            for (byte, crc) in mixed.iter_mut().zip(self.0.to_le_bytes()) {
+                *byte ^= crc;
+            }
+            self.0 = mixed
+                .iter()
+                .zip(TABLES.iter().rev())
+                .fold(0, |crc, (&byte, table)| crc ^ table[usize::from(byte)]);
+        }
+        for &byte in rest {
             let low = self.0.to_le_bytes()[0];
-            self.0 = (self.0 >> 8) ^ TABLE[usize::from(low ^ byte)];
+            self.0 = (self.0 >> 8) ^ TABLES[0][usize::from(low ^ byte)];
         }
         self
     }

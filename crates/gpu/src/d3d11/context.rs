@@ -11,9 +11,13 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use windows::Win32::Graphics::Direct3D11::{ID3D11DeviceContext, ID3D11Multithread};
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11DeviceContext, ID3D11DeviceContext3, ID3D11Multithread, D3D11_CONTEXT_TYPE_ALL,
+};
 
 use super::device::D3d11Device;
+use super::done::Done;
 
 /// The immediate context of a [`D3d11Device`], private to this crate.
 ///
@@ -101,6 +105,21 @@ impl<'a> ContextGuard<'a> {
         // SAFETY: Flush has no preconditions; the guard gives this thread
         // the context.
         unsafe { self.context().Flush() };
+    }
+
+    /// [`flush`](Self::flush), and have `done` set once the GPU has
+    /// finished everything queued so far. On a system without the call
+    /// that does it, `done` is set at once: its reader then finds the GPU
+    /// still busy and has to ask again.
+    pub(super) fn flush_then_set(&self, done: &Done) {
+        if let Ok(context) = self.context().cast::<ID3D11DeviceContext3>() {
+            // SAFETY: the event is alive during the call, which keeps what
+            // it needs of it; the guard gives this thread the context.
+            unsafe { context.Flush1(D3D11_CONTEXT_TYPE_ALL, Some(done.handle())) };
+        } else {
+            self.flush();
+            done.set();
+        }
     }
 }
 

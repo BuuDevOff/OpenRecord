@@ -525,7 +525,7 @@ impl Recording {
             )
             .map_err(thread_error)?;
             let (runtime, audio_packets) = opened
-                .spawn(events_rx, Some(Arc::clone(&pause)), token.clone())
+                .spawn(events_rx, Some(Arc::clone(&pause)), None, token.clone())
                 .map_err(thread_error)?;
             let mut inputs = vec![(0, packets_rx)];
             inputs.extend(

@@ -299,6 +299,9 @@ pub struct StoreHook {
     /// Whether the replay buffer holds the store: the recorded audio
     /// tracks the stream does not carry are stored then.
     extras: AtomicBool,
+    /// Whether a delay holds the store: it needs the stream's audio
+    /// tracks, the ones that are not recorded too.
+    delayed: AtomicBool,
     /// The fan-out's end of the hand-off, while awake.
     feed: Mutex<Option<StoreFeed>>,
     /// The medium asked of the writer in force.
@@ -333,6 +336,7 @@ impl StoreHook {
             state: Mutex::new(State::default()),
             session: AtomicU64::new(0),
             extras: AtomicBool::new(false),
+            delayed: AtomicBool::new(false),
             feed: Mutex::new(None),
             next: Arc::default(),
             unstamped: AtomicU64::new(0),
@@ -388,6 +392,7 @@ impl StoreHook {
             return Err(error);
         }
         self.extras.store(state.replay > 0, Ordering::Release);
+        self.delayed.store(state.delay > 0, Ordering::Release);
         Ok(StoreHold {
             hook: Arc::clone(self),
             holder,
@@ -492,6 +497,7 @@ impl StoreHook {
         let count = state.count(holder);
         *count = count.saturating_sub(1);
         self.extras.store(state.replay > 0, Ordering::Release);
+        self.delayed.store(state.delay > 0, Ordering::Release);
         if state.delay > 0 || state.replay > 0 {
             // The delay's storage goes back when the replay stays alone;
             // the delay keeps its own without the replay.
@@ -632,6 +638,12 @@ impl StoreTap {
         };
         self.hook.offer(session, 0, packet, true, self.clock.now());
         std::mem::take(&mut self.keyframe)
+    }
+
+    /// Whether the store needs the audio only a stream carries: for a
+    /// delay, never for the replay buffer, which saves recorded tracks.
+    pub(crate) fn takes_stream_audio(&self) -> bool {
+        self.hook.delayed.load(Ordering::Acquire)
     }
 
     /// Store audio `packet` of the stream's audio track `index` while the

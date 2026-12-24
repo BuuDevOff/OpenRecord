@@ -90,7 +90,7 @@ impl Default for AudioEngineConfig {
             always_resample: false,
             drift_correction: true,
             control_period: Duration::from_millis(50),
-            tap_period: Duration::from_millis(5),
+            tap_period: Duration::from_millis(10),
             log_period: Duration::from_secs(10),
         }
     }

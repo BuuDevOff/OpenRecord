@@ -100,7 +100,8 @@ use crate::services::recording::{
     SplitLimits, SplitLog, SplitPlan, SplitSetup, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
 };
 use crate::services::recording_audio::{
-    timeline, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe, RecordingAudio,
+    timeline, AudioRecordingReport, AudioRuntime, OnDemand, OpenedAudio, OriginProbe,
+    RecordingAudio,
 };
 use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError};
 use crate::services::streaming::{
@@ -452,6 +453,15 @@ struct Branches {
 }
 
 impl Branches {
+    /// Whether anything takes the audio only a stream carries.
+    fn take_stream_audio(&self) -> bool {
+        self.stream.is_some()
+            || self
+                .store
+                .as_ref()
+                .is_some_and(StoreTap::takes_stream_audio)
+    }
+
     /// Keep `packet` of recorded track `track` until the video comes to
     /// it.
     fn hold_ahead(&mut self, track: usize, packet: &EncodedPacket) {
@@ -1096,9 +1106,20 @@ impl ProgramPipeline {
                 return Err(thread_error(error));
             }
         };
+        let branches = Arc::new(Mutex::new(Branches::default()));
         let (audio_runtime, audio_packets) = match opened {
             Some(opened) => {
-                match opened.spawn(timeline_rx, Some(Arc::clone(&pause)), token.clone()) {
+                // What only a stream carries is encoded while there is one,
+                // or while a delay keeps it for one (ADR-0358). A program
+                // without a recorded track runs for a stream from the
+                // start.
+                let outputs = Arc::clone(&branches);
+                let on_demand = (routes.recorded > 0).then(|| OnDemand {
+                    from: routes.recorded,
+                    wanted: Box::new(move || lock(&outputs).take_stream_audio()),
+                });
+                let pause = Some(Arc::clone(&pause));
+                match opened.spawn(timeline_rx, pause, on_demand, token.clone()) {
                     Ok((runtime, packets)) => (Some(runtime), packets),
                     Err(error) => {
                         canceller.cancel();
@@ -1110,7 +1131,6 @@ impl ProgramPipeline {
             }
             None => (None, Vec::new()),
         };
-        let branches = Arc::new(Mutex::new(Branches::default()));
         let stored_tracks = routes.stored.clone();
         let fanout = {
             let branches = Arc::clone(&branches);

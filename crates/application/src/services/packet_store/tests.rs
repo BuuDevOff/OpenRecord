@@ -124,6 +124,21 @@ fn record_size(packet: &EncodedPacket) -> u64 {
 fn the_checksum_is_crc_32_of_ieee_802_3() {
     assert_eq!(Crc32::new().update(b"123456789").finish(), 0xCBF4_3926);
     assert_eq!(Crc32::new().finish(), 0);
+    // Whatever the length and wherever it is cut, the same as one bit at a
+    // time.
+    let bytes: Vec<u8> = (0_u32..75)
+        .map(|i| (i * 151 + 7).to_le_bytes()[0])
+        .collect();
+    for end in 0..=bytes.len() {
+        let slow = bytes[..end].iter().fold(!0_u32, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+            })
+        });
+        let (head, tail) = bytes[..end].split_at(end / 3);
+        assert_eq!(Crc32::new().update(&bytes[..end]).finish(), !slow);
+        assert_eq!(Crc32::new().update(head).update(tail).finish(), !slow);
+    }
     let whole = Crc32::new().update(b"hello world").finish();
     let split = Crc32::new().update(b"hello").update(b" world").finish();
     assert_eq!(whole, split);

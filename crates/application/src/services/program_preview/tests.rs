@@ -364,6 +364,19 @@ fn an_edit_is_drawn_at_once_not_at_the_next_tick() {
 }
 
 #[test]
+fn every_preview_ticks_at_the_same_moments() {
+    let interval = Duration::from_micros(33_333);
+    let now = Instant::now();
+    let tick = next_tick(now, interval);
+    assert!(tick > now && tick <= now + interval);
+    // Another preview, which asks a little before that tick, is given the
+    // same one; at the tick, the next.
+    let before = tick.checked_sub(Duration::from_micros(1)).unwrap();
+    assert_eq!(next_tick(before, interval), tick);
+    assert_eq!(next_tick(tick, interval), tick + interval);
+}
+
+#[test]
 fn subscribers_wake_once_per_frame_published() {
     let f = fixture();
     let mut frames = f.preview.subscribe();
