@@ -62,6 +62,14 @@ pub trait PacketMedium: Send + Sync + fmt::Debug {
     /// [`MediumError::TooLong`] when `out` is longer than the capacity;
     /// [`MediumError::Failed`] when the medium fails.
     fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError>;
+
+    /// The store holds the bytes from logical `oldest` to `newest` and
+    /// nothing before: a medium may take its next bytes from the room of
+    /// the others instead of growing to its capacity. Told before
+    /// anything is written past `newest`. The default does nothing.
+    fn release(&self, oldest: u64, newest: u64) {
+        let _ = (oldest, newest);
+    }
 }
 
 /// What the holders of an awake store ask its medium for (TASK.md 17.2c,

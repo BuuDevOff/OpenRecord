@@ -1,8 +1,10 @@
 //! The RAM-only medium of the packet store (spec § 4.4).
 //!
-//! The capacity is split into segments, each allocated the first time it
-//! is written and reused afterwards: an idle store takes no memory, a
-//! warm one allocates nothing. Each segment has its own lock, held for
+//! The capacity is split into segments, each given memory the first time
+//! it is written. Once the store holds none of its bytes, its memory
+//! serves the next segment written: an idle store takes no memory, a warm
+//! one allocates nothing, and the medium takes what the store held at most
+//! rather than its capacity. Each segment has its own lock, held for
 //! one copy, so the writer and a reader contend only when they touch the
 //! same segment at the same time.
 
@@ -20,7 +22,16 @@ pub struct MemoryMedium {
     capacity: u64,
     segment: usize,
     segments: Vec<Mutex<Vec<u8>>>,
+    spare: Mutex<Spare>,
     allocated: AtomicU64,
+}
+
+/// The memory of the segments the store holds nothing of any more.
+#[derive(Debug, Default)]
+struct Spare {
+    /// The logical position of the first segment not taken back yet.
+    from: u64,
+    segments: Vec<Vec<u8>>,
 }
 
 impl MemoryMedium {
@@ -49,6 +60,7 @@ impl MemoryMedium {
             capacity,
             segment,
             segments: (0..count).map(|_| Mutex::new(Vec::new())).collect(),
+            spare: Mutex::default(),
             allocated: AtomicU64::new(0),
         }
     }
@@ -63,6 +75,24 @@ impl MemoryMedium {
         self.segments[index]
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn spare(&self) -> MutexGuard<'_, Spare> {
+        self.spare.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Zeroed memory for a segment of `size` bytes: that of one taken back,
+    /// or new.
+    fn memory(&self, size: usize) -> Vec<u8> {
+        let mut spare = self.spare();
+        let fits = spare.segments.iter().rposition(|kept| kept.len() == size);
+        if let Some(index) = fits {
+            let mut memory = spare.segments.swap_remove(index);
+            memory.fill(0);
+            return memory;
+        }
+        self.allocated.fetch_add(size as u64, Ordering::Relaxed);
+        vec![0; size]
     }
 
     /// Call `each(segment, offset in it, range start in the call, length)`
@@ -106,9 +136,7 @@ impl PacketMedium for MemoryMedium {
         self.pieces(position, bytes.len(), |index, offset, start, length| {
             let mut segment = self.lock(index);
             if segment.is_empty() {
-                let size = self.segment_len(index);
-                segment.resize(size, 0);
-                self.allocated.fetch_add(size as u64, Ordering::Relaxed);
+                *segment = self.memory(self.segment_len(index));
             }
             segment[offset..offset + length].copy_from_slice(&bytes[start..start + length]);
         })
@@ -124,5 +152,29 @@ impl PacketMedium for MemoryMedium {
                 target.copy_from_slice(&segment[offset..offset + length]);
             }
         })
+    }
+
+    fn release(&self, oldest: u64, newest: u64) {
+        let mut spare = self.spare();
+        // A store that moved here starts far from zero: at most one turn
+        // of the ring can hold memory to take back.
+        let turn = (oldest / self.capacity).saturating_sub(1) * self.capacity;
+        let mut at = spare.from.max(turn);
+        loop {
+            let index = usize::try_from(at % self.capacity / self.segment as u64).unwrap_or(0);
+            let end = at + self.segment_len(index) as u64;
+            if end > oldest {
+                break;
+            }
+            // Written again already, one turn later: it is held.
+            if at + self.capacity >= newest {
+                let memory = std::mem::take(&mut *self.lock(index));
+                if !memory.is_empty() {
+                    spare.segments.push(memory);
+                }
+            }
+            at = end;
+        }
+        spare.from = at;
     }
 }

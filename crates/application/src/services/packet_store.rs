@@ -981,6 +981,7 @@ impl StoreWriter {
         raw[16..20].copy_from_slice(&header.checksum.to_le_bytes());
         let head = self.shared.head.load(Ordering::Relaxed);
         self.make_room(meta, head, size, header.capture, capacity);
+        medium.release(self.shared.tail.load(Ordering::Relaxed), head);
         medium.write_at(head, &raw)?;
         let mut at = head + HEADER_LEN as u64;
         for part in parts {

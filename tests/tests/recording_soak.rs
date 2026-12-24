@@ -14,8 +14,8 @@
 //!   minute, saves the replay between two readings, and reads the live
 //!   heap (counted by the allocator), the private memory, the handles and
 //!   the threads of the process [`READINGS`] times, each time once the
-//!   file and the replay have what was fed. Once the replay's
-//!   memory has wrapped, none may go above what the first minutes held by
+//!   file and the replay have what was fed. Once the replay has let its
+//!   first pictures go, none may go above what the first minutes held by
 //!   more than a small slack. The ignored variant simulates
 //!   `OPENRECORD_SOAK_SIMULATED_MINUTES` (240 by default).
 //! - The stalled run blocks the file's writes while the source goes on:
@@ -1263,8 +1263,8 @@ fn long_run(minutes: i64) {
         frames
     );
     assert!(log.files.iter().all(|file| file.audio_packets > 0));
-    // The replay's memory was full, so it can only have gone round.
-    assert_eq!(held.memory, REPLAY_BYTES, "the replay's memory has wrapped");
+    // Far more than its limit went through the replay.
+    assert!(held.memory > 0 && held.memory <= REPLAY_BYTES, "{held:?}");
     check(&readings, parts);
     rig.check_pictures();
 }

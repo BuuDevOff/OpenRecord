@@ -686,6 +686,53 @@ fn the_memory_medium_takes_memory_only_as_it_is_written() {
 }
 
 #[test]
+fn a_segment_no_longer_held_gives_its_memory_to_the_next_one() {
+    let medium = MemoryMedium::with_segment(1000, 100);
+    medium.write_at(0, &[1; 250]).expect("write");
+    assert_eq!(medium.allocated(), 300);
+    // The third segment is still held in part.
+    medium.release(210, 250);
+    medium.write_at(250, &[2; 250]).expect("write");
+    assert_eq!(medium.allocated(), 300, "two segments served again");
+    let mut out = [0; 290];
+    medium.read_at(210, &mut out).expect("read");
+    assert_eq!(out[..40], [1; 40]);
+    assert_eq!(out[40..], [2; 250]);
+    // A store that moved here is several turns further, and has already
+    // written past the end again: what it holds stays.
+    let moved = MemoryMedium::with_segment(1000, 100);
+    moved.write_at(5_900, &[3; 600]).expect("write");
+    moved.release(5_900, 6_500);
+    let mut out = [0; 600];
+    moved.read_at(5_900, &mut out).expect("read");
+    assert_eq!(out, [3; 600]);
+    moved.release(6_500, 6_500);
+    moved.write_at(6_500, &[4; 600]).expect("write");
+    assert_eq!(moved.allocated(), 600);
+}
+
+/// The replay's cap is what it may take, not what it takes: fifteen
+/// seconds of a light video leave most of it to the rest of the computer.
+#[test]
+fn a_store_takes_the_memory_of_what_it_holds_not_its_capacity() {
+    let (store, mut writer) = store(1024 * 1024, 4096);
+    let _keeper = store.open_cursor(delay(1)).expect("cursor");
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    for index in 0..(40 * GOP) {
+        writer
+            .append(0, &frame(index, 2_000), captured(index))
+            .expect("append");
+    }
+    let stats = store.stats();
+    assert!(stats.expired_bytes > 2 * 1024 * 1024, "{stats:?}");
+    let group = u64::try_from(GOP).unwrap() * 2_100;
+    assert!(
+        stats.allocated <= stats.held_bytes + 2 * group + 4 * 4096,
+        "{stats:?}"
+    );
+}
+
+#[test]
 fn a_reader_finds_the_oldest_keyframe_from_a_position_and_steps_over_payloads() {
     let (store, mut writer) = store(1024 * 1024, DEFAULT_SEGMENT);
     let _keeper = store.open_cursor(delay(60)).expect("cursor");
