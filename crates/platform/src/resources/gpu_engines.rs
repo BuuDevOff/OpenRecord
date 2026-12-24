@@ -26,6 +26,7 @@
 //!
 //! Pure code, compiled on Windows and for tests everywhere.
 
+use openrecord_application::ports::resources::GpuEngine;
 use std::collections::{HashMap, HashSet};
 
 use super::cpu::clamp_percent;
@@ -223,6 +224,25 @@ pub struct ProcessEngines {
     pub other: f32,
 }
 
+impl ProcessEngines {
+    /// The engine this process gives the most work, when it gives any and
+    /// its type is a known one.
+    pub(crate) fn busiest(self) -> Option<GpuEngine> {
+        [
+            (self.three_d, Some(GpuEngine::ThreeD)),
+            (self.video_encode, Some(GpuEngine::VideoEncode)),
+            (self.video_decode, Some(GpuEngine::VideoDecode)),
+            (self.copy, Some(GpuEngine::Copy)),
+            (self.other, None),
+        ]
+        .into_iter()
+        .filter(|(load, _)| *load > 0.0)
+        // The first of equal ones.
+        .reduce(|most, next| if next.0 > most.0 { next } else { most })
+        .and_then(|(_, engine)| engine)
+    }
+}
+
 /// Sums of one engine's load across all processes and for this process.
 #[derive(Debug, Clone, Copy, Default)]
 struct EngineLoad {
@@ -373,6 +393,24 @@ mod tests {
 
     fn close(actual: Option<f32>, expected: f32) -> bool {
         actual.is_some_and(|value| (value - expected).abs() < 1e-4)
+    }
+
+    #[test]
+    fn the_busiest_engine_is_named_when_it_works_and_is_known() {
+        let idle = ProcessEngines::default();
+        assert_eq!(idle.busiest(), None);
+        let recording = ProcessEngines {
+            three_d: 3.1,
+            video_encode: 38.0,
+            ..idle
+        };
+        assert_eq!(recording.busiest(), Some(GpuEngine::VideoEncode));
+        let unknown = ProcessEngines {
+            three_d: 3.0,
+            other: 9.0,
+            ..idle
+        };
+        assert_eq!(unknown.busiest(), None);
     }
 
     #[test]

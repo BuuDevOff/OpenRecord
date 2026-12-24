@@ -171,6 +171,7 @@ impl Backend {
         let process_cpu_percent = self.process_cpu_percent();
         let system_cpu_percent = self.system_cpu_percent();
         let process_memory_bytes = ffi::private_bytes(&self.target);
+        let process_resident_bytes = ffi::working_set_bytes(&self.target);
         let memory = ffi::memory_status();
         let now = Instant::now();
         let gpu = self.gpu_busy(now);
@@ -179,12 +180,17 @@ impl Backend {
             process_cpu_percent,
             system_cpu_percent,
             process_memory_bytes,
+            process_resident_bytes,
             system_memory_used_bytes: memory
                 .map(|status| status.total_phys.saturating_sub(status.avail_phys)),
             system_memory_total_bytes: *self
                 .installed_memory
                 .get_or_init(ffi::installed_memory_bytes),
             process_gpu_percent: gpu.process,
+            process_gpu_engine: self
+                .engines
+                .filter(|_| gpu.process.is_some())
+                .and_then(ProcessEngines::busiest),
             system_gpu_percent: gpu.system,
             process_gpu_memory_bytes: match *self.target {
                 Target::Own => self.process_vram(now),
@@ -407,6 +413,7 @@ mod tests {
         assert_eq!(first.process_gpu_percent, None);
         assert_eq!(first.system_gpu_percent, None);
         assert!(first.process_memory_bytes.is_some());
+        assert!(first.process_resident_bytes.is_some_and(|bytes| bytes > 0));
         assert!(first.system_memory_used_bytes.is_some());
         std::thread::sleep(Duration::from_millis(100));
         let second = backend.sample();

@@ -9,7 +9,7 @@
 //! Nothing here estimates: a value the monitor did not measure is a dash.
 
 use gpui::SharedString;
-use openrecord_application::ports::resources::ResourceSnapshot;
+use openrecord_application::ports::resources::{GpuEngine, ResourceSnapshot};
 
 use crate::locale::{say, say_with, Key};
 
@@ -75,6 +75,18 @@ pub fn memory_of(used: Option<u64>, total: Option<u64>) -> String {
     }
 }
 
+/// The name of the GPU figure of a process whose busiest engine is
+/// `engine`: a recording keeps the video encoder busy, not the drawing.
+const fn engine_name(engine: Option<GpuEngine>) -> Key {
+    match engine {
+        None => Key::PanelGpu,
+        Some(GpuEngine::ThreeD) => Key::PanelGpuDrawing,
+        Some(GpuEngine::Copy) => Key::PanelGpuCopy,
+        Some(GpuEngine::VideoEncode) => Key::PanelGpuEncoder,
+        Some(GpuEngine::VideoDecode) => Key::PanelGpuDecoder,
+    }
+}
+
 /// The resource figures, formatted for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceReadout {
@@ -82,6 +94,10 @@ pub struct ResourceReadout {
     pub process_cpu: SharedString,
     /// Busiest GPU engine used by Open Record.
     pub process_gpu: SharedString,
+    /// What names that figure: the engine, when it is known.
+    pub process_gpu_name: Key,
+    /// Physical memory Open Record holds.
+    pub process_resident: SharedString,
     /// Private memory committed by Open Record.
     pub process_memory: SharedString,
     /// Dedicated video memory used by Open Record.
@@ -118,6 +134,8 @@ impl Default for ResourceReadout {
         Self {
             process_cpu: dash.clone(),
             process_gpu: dash.clone(),
+            process_gpu_name: Key::PanelGpu,
+            process_resident: dash.clone(),
             process_memory: dash.clone(),
             process_vram: dash.clone(),
             system_cpu: dash.clone(),
@@ -149,6 +167,8 @@ impl ResourceReadout {
             label: readout_label(&cpu, &gpu, &memory, &vram),
             process_cpu: cpu,
             process_gpu: gpu,
+            process_gpu_name: engine_name(snapshot.process_gpu_engine.filter(|_| !priming)),
+            process_resident: bytes(snapshot.process_resident_bytes).into(),
             process_memory: memory,
             process_vram: vram,
             system_cpu: rate(snapshot.system_cpu_percent),
@@ -170,6 +190,7 @@ impl ResourceReadout {
         Self {
             process_cpu: dash.clone(),
             process_gpu: dash.clone(),
+            process_gpu_name: Key::PanelGpu,
             system_cpu: dash.clone(),
             system_gpu: dash,
             label: readout_label(DASH, DASH, &self.process_memory, &self.process_vram),
@@ -230,9 +251,11 @@ mod tests {
             process_cpu_percent: Some(3.2),
             system_cpu_percent: Some(17.0),
             process_memory_bytes: Some(300 * MIB),
+            process_resident_bytes: Some(120 * MIB),
             system_memory_used_bytes: Some(12 * GIB),
             system_memory_total_bytes: Some(64 * GIB),
             process_gpu_percent: Some(8.0),
+            process_gpu_engine: Some(GpuEngine::VideoEncode),
             system_gpu_percent: Some(21.0),
             process_gpu_memory_bytes: Some(512 * MIB),
             video_encode_percent: None,
@@ -244,6 +267,8 @@ mod tests {
         let readout = ResourceReadout::from_snapshot(&measured(), false);
         assert_eq!(readout.process_cpu, "3 %");
         assert_eq!(readout.process_gpu, "8 %");
+        assert_eq!(readout.process_gpu_name, Key::PanelGpuEncoder);
+        assert_eq!(readout.process_resident, "120 MiB");
         assert_eq!(readout.process_memory, "300 MiB");
         assert_eq!(readout.process_vram, "512 MiB");
         assert_eq!(readout.system_cpu, "17 %");

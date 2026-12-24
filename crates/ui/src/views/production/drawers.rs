@@ -200,12 +200,17 @@ pub(super) fn performance_body(
             section("Open Record", palette)
                 .child(stat_row("CPU", readout.process_cpu.clone(), palette))
                 .child(stat_row(
-                    say(Key::PanelGpu),
+                    say(readout.process_gpu_name),
                     readout.process_gpu.clone(),
                     palette,
                 ))
                 .child(stat_row(
-                    say(Key::PanelMemory),
+                    say(Key::PanelMemoryInUse),
+                    readout.process_resident.clone(),
+                    palette,
+                ))
+                .child(stat_row(
+                    say(Key::PanelMemoryReserved),
                     readout.process_memory.clone(),
                     palette,
                 ))

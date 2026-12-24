@@ -90,9 +90,14 @@ impl Backend {
         let process = read(ProcFile::SelfStat, &mut self.text)
             .then(|| procfs::self_stat_cpu_ticks(&self.text))
             .flatten();
-        let process_memory = read(ProcFile::SelfStatus, &mut self.text)
-            .then(|| procfs::status_private_bytes(&self.text))
-            .flatten();
+        let (process_memory, process_resident) = if read(ProcFile::SelfStatus, &mut self.text) {
+            (
+                procfs::status_private_bytes(&self.text),
+                procfs::status_resident_bytes(&self.text),
+            )
+        } else {
+            (None, None)
+        };
         let memory = if read(ProcFile::MemInfo, &mut self.text) {
             procfs::meminfo(&self.text)
         } else {
@@ -125,12 +130,14 @@ impl Backend {
             process_cpu_percent,
             system_cpu_percent,
             process_memory_bytes: process_memory,
+            process_resident_bytes: process_resident,
             system_memory_used_bytes: memory
                 .total
                 .zip(memory.available)
                 .map(|(total, available)| total.saturating_sub(available)),
             system_memory_total_bytes: memory.total,
             process_gpu_percent: None,
+            process_gpu_engine: None,
             system_gpu_percent: None,
             process_gpu_memory_bytes: None,
             video_encode_percent: None,
@@ -172,7 +179,7 @@ mod tests {
         }
     }
 
-    const STATUS: &str = "RssAnon:\t 1024 kB\nVmSwap:\t 0 kB\n";
+    const STATUS: &str = "VmRSS:\t 3072 kB\nRssAnon:\t 1024 kB\nVmSwap:\t 0 kB\n";
     const MEMINFO: &str = "MemTotal: 8000 kB\nMemAvailable: 6000 kB\n";
 
     fn close(actual: Option<f32>, expected: f32) -> bool {
@@ -192,6 +199,7 @@ mod tests {
         assert_eq!(snapshot.process_cpu_percent, None);
         assert_eq!(snapshot.system_cpu_percent, None);
         assert_eq!(snapshot.process_memory_bytes, Some(1024 * 1024));
+        assert_eq!(snapshot.process_resident_bytes, Some(3 * 1024 * 1024));
         assert_eq!(snapshot.system_memory_used_bytes, Some(2000 * 1024));
         assert_eq!(snapshot.system_memory_total_bytes, Some(8000 * 1024));
         assert_eq!(snapshot.process_gpu_percent, None);

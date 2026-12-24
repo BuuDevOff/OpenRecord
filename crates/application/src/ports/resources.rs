@@ -30,6 +30,9 @@ pub struct ResourceSnapshot {
     pub system_cpu_percent: Option<f32>,
     /// Private memory committed by this process, in bytes.
     pub process_memory_bytes: Option<u64>,
+    /// Physical memory this process holds now, in bytes: pages it shares
+    /// with others included, committed ones it never touched left out.
+    pub process_resident_bytes: Option<u64>,
     /// Physical memory in use on the machine, in bytes.
     pub system_memory_used_bytes: Option<u64>,
     /// Physical memory installed, in bytes.
@@ -37,6 +40,8 @@ pub struct ResourceSnapshot {
     /// Busiest GPU engine used by this process since the previous sample,
     /// as a percentage (0 to 100).
     pub process_gpu_percent: Option<f32>,
+    /// Which engine that is, while it works at all.
+    pub process_gpu_engine: Option<GpuEngine>,
     /// Busiest GPU engine on the whole system since the previous sample,
     /// as a percentage (0 to 100).
     pub system_gpu_percent: Option<f32>,
@@ -48,6 +53,20 @@ pub struct ResourceSnapshot {
     /// software encoder uses none), and where the system does not tell
     /// the engines apart.
     pub video_encode_percent: Option<f32>,
+}
+
+/// An engine of a graphics card: they work side by side, each with a load
+/// of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuEngine {
+    /// Draws, scales and computes.
+    ThreeD,
+    /// Moves pictures to and from the card.
+    Copy,
+    /// Encodes video.
+    VideoEncode,
+    /// Decodes video.
+    VideoDecode,
 }
 
 /// Measures CPU, memory and GPU use.
