@@ -19,7 +19,7 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State at `bcc56c22` (2026-12-23). **Pre-alpha, no release published.** The
+State at `bcc56c22` (2026-12-23). **Pre-alpha; `0.1.0-alpha.1` is the first release.** The
 app runs on Windows 11, in English and French; Linux and macOS build and
 test on CI only.
 
@@ -52,6 +52,23 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 "CI" in the entry on the rounds up to `bcc56c22`.
 
 ## Entries
+
+### 2026-12-24 — License 1.0, and the first version to install
+
+- **License.** By the owner's decision, `LICENSE` is the Open Record
+  License 1.0: the MIT text plus a ban on resale. Parts of the code may go
+  into paid products whose value comes mainly from something else,
+  contributors keep their copyright, and there is no agreement to sign.
+  No lawyer has read it.
+- 🟡 **`0.1.0-alpha.1`**, published by the owner's decision before the
+  proposed alpha gate passed: the checks from the installer were not done.
+  Windows files only; Linux and macOS are built and checked, not published.
+  - Evidence: `ci` green on `3d92fa79`, the code of this version (run
+    51458693193); a dry run of the release on it (51458734471), whose
+    installer was installed, upgraded, rolled back and removed on a hosted
+    Windows, settings kept.
+  - Not done: a code signature, and any use of the installed program on a
+    computer with a screen.
 
 ### 2026-12-23 — Sound after the computer slept, a shortcut held down
 

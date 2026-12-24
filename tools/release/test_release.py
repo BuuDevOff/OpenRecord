@@ -73,10 +73,23 @@ class Notes(unittest.TestCase):
             "SHA256SUMS.txt",
             "THIRD-PARTY-NOTICES.html",
             "gh attestation verify",
-            "Nothing is code-signed",
+            "not code-signed",
         ):
             self.assertIn(part, text)
-        self.assertNotIn("Nothing is code-signed", release.downloads("0.1.0", windows_signed=True))
+        self.assertNotIn("not code-signed", release.downloads("0.1.0", windows_signed=True))
+
+    def test_the_notes_offer_no_file_that_is_not_published(self):
+        text = release.downloads("0.1.0")
+        for part in (".dmg", ".AppImage", ".tar.gz", "macos-arm64", "linux-x64"):
+            self.assertNotIn(part, text)
+
+    def test_the_files_come_between_the_opening_words_and_the_lists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "CHANGELOG.md").write_text("## [0.1.0]\n\nHello.\n\n### Added\n\n- A thing.\n", encoding="utf-8")
+            text = release.notes("0.1.0", "0.1.0", root=root)
+        places = [text.index(part) for part in ("Hello.", "## Downloads", "## Changes", "### Added", "- A thing.")]
+        self.assertEqual(places, sorted(places))
 
 
 if __name__ == "__main__":

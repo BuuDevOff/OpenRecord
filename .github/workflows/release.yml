@@ -10,8 +10,10 @@ name: release
 #   version, CHANGELOG.md must have a "## [<version>]" section: the three
 #   programs are built from that commit, made into those files with the
 #   license files, a bill of materials (SBOM) per platform and
-#   SHA256SUMS.txt, and published as the release v<version> with that
-#   section as its notes. A 0.x version is published as a pre-release.
+#   SHA256SUMS.txt. The Windows files are published as the release
+#   v<version> with that section as its notes; those of Linux and macOS,
+#   where the app cannot capture yet, are built and checked only. A 0.x
+#   version is published as a pre-release.
 # - Run by hand (Actions > release > Run workflow), it builds and packs the
 #   chosen branch as a dry run and keeps the files as the run's artifacts.
 #   A run by hand never publishes.
@@ -452,8 +454,10 @@ jobs:
 
       # The installers as they are, and a portable archive for Windows and
       # Linux, named like the archive, with file times set to the commit.
+      # A release holds the Windows files only (owner decision, 2026-12-24).
       - name: Pack
         env:
+          PUBLISH: ${{ needs.plan.outputs.publish }}
           LABEL: ${{ needs.plan.outputs.label }}
         run: |
           set -euo pipefail
@@ -475,10 +479,13 @@ jobs:
             (cd stage && find "$name" -type f | sort)
           }
           pack windows-x64 zip
-          pack linux-x64 tar
           cp "parts/OpenRecord-$LABEL-windows-x64-setup.exe" \
-            "parts/OpenRecord-$LABEL-macos-arm64.dmg" \
-            "parts/OpenRecord-$LABEL-linux-x64.AppImage" sbom/* dist/
+            "sbom/OpenRecord-$LABEL-windows-x64.cdx.json" dist/
+          if [ "$PUBLISH" != true ]; then
+            pack linux-x64 tar
+            cp "parts/OpenRecord-$LABEL-macos-arm64.dmg" \
+              "parts/OpenRecord-$LABEL-linux-x64.AppImage" sbom/* dist/
+          fi
           (cd dist && sha256sum -- * > SHA256SUMS.txt)
           ls -l dist
           cat dist/SHA256SUMS.txt

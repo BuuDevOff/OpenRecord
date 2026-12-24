@@ -3,22 +3,21 @@
 ## Project status
 
 Open Record is **pre-alpha**: the Windows app records, previews and recovers
-recordings from a source build of `main`, but it is not yet a shipping
-product. There are no releases, signed or not. There is no production
-deployment and no installed user base to coordinate with. This policy is in
-place early so that security research on `main` and on future alpha/beta
-builds has a clear reporting channel from day one.
+recordings, but it is not yet a shipping product. Its releases are
+pre-releases for testers and are not code-signed. This policy is in place
+early so that security research on `main` and on the alpha and beta builds
+has a clear reporting channel from day one.
 
 ## Supported versions
 
 | Version        | Supported for security fixes      |
 |----------------|-----------------------------------|
 | `main`         | yes (best effort, pre-alpha)      |
-| any `v0.x`     | once released                     |
+| newest `v0.x`  | yes (best effort, pre-alpha)      |
 | any `v1.x`     | planned, on reaching stable       |
 
-No binaries are published yet; vulnerability triage is currently limited
-to source review.
+A fix goes into `main` and the next `v0.x`; older `v0.x` versions are not
+patched.
 
 ## Reporting a vulnerability
 

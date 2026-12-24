@@ -46,9 +46,12 @@ is [`TASK.md`](../../TASK.md); the evidence for each feature is in
 - **Platform.** Windows; it has been run on Windows 11 only. The app
   builds on Linux and macOS, but there it captures nothing, opens no
   audio device and cannot record or stream; it has never been run there.
-- **Installing.** There is no published release yet. Build the app from
-  source as the [README](../../README.md#build) says, and use a release
-  build to record.
+- **Installing.** Take the Windows installer
+  (`OpenRecord-<version>-windows-x64-setup.exe`) from the
+  [releases page](https://github.com/BuuDevOff/OpenRecord/releases). It
+  needs no administrator rights. It is not code-signed: when Windows warns
+  about an unknown publisher, choose More info, then Run anyway. To build
+  from source instead, follow the [README](../../README.md#build).
 - **GPU.** With an NVIDIA GPU (driver 570 or newer) Record and Go Live use
   the NVENC hardware encoder. On another GPU they use the H.264 encoder
   its driver gives to Windows, or the software H.264 encoder of Windows

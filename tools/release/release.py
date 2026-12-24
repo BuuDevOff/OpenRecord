@@ -142,15 +142,10 @@ def plan(event: str, sha: str, exists: str, root: Path = ROOT) -> dict[str, str]
     return out
 
 
-# What the notes say of signatures. The macOS app is never notarized: there
-# is no Apple Developer ID (ADR-0325).
-UNSIGNED = """- Nothing is code-signed (the macOS app has only an ad-hoc signature).
-  Windows SmartScreen warns about an unknown publisher; on macOS, remove
-  the quarantine flag with `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`."""
-WINDOWS_SIGNED = """- The Windows program and installer are code-signed. The Linux program is
-  not signed, and the macOS app has only an ad-hoc signature: on macOS,
-  remove the quarantine flag with
-  `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`."""
+# What the notes say of signatures (ADR-0325).
+UNSIGNED = """- The program and its installer are not code-signed: Windows SmartScreen warns
+  about an unknown publisher. Choose More info, then Run anyway."""
+WINDOWS_SIGNED = "- The program and its installer are code-signed."
 
 
 def downloads(label: str, windows_signed: bool = False) -> str:
@@ -158,26 +153,20 @@ def downloads(label: str, windows_signed: bool = False) -> str:
     return f"""
 ## Downloads
 
-One file to download and open per platform:
+For Windows 10 and 11, x64. Run on Windows 11 only.
 
-| File | Platform | State |
-|---|---|---|
-| `OpenRecord-{label}-windows-x64-setup.exe` | Windows 10 and 11, x64 | Installer: installs Open Record for you (no administrator rights needed), with a Start menu shortcut and an uninstaller. The app has been run on Windows 11. |
-| `OpenRecord-{label}-macos-arm64.dmg` | macOS on Apple silicon | Disk image: drag `Open Record.app` to Applications. Built and checked in CI, never run as an app. No capture or recording on macOS yet. |
-| `OpenRecord-{label}-linux-x64.AppImage` | Linux x64, built on Ubuntu 24.04 | One program: make it executable (`chmod +x`) and run it. It uses the system's graphics and font libraries (fontconfig, Wayland or X11, xkbcommon). Built and checked in CI, never run as an app. No capture or recording on Linux yet. |
-
-Without installing:
-
-| File | Platform |
+| File | What it is |
 |---|---|
-| `OpenRecord-{label}-windows-x64.zip` | `openrecord.exe`, to run from any folder. |
-| `OpenRecord-{label}-linux-x64.tar.gz` | `openrecord` with `openrecord.desktop` and its icon. |
-| `OpenRecord-{label}-<platform>.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6) of that platform's program: every Rust crate in it, with its version, license and checksum. |
+| `OpenRecord-{label}-windows-x64-setup.exe` | The installer: no administrator rights needed, a Start menu shortcut and an uninstaller. |
+| `OpenRecord-{label}-windows-x64.zip` | The same program, to run from any folder without installing. |
+| `OpenRecord-{label}-windows-x64.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6): every Rust crate in the program, with its version, license and checksum. |
 | `SHA256SUMS.txt` | SHA-256 of every file above. |
 
+Linux and macOS come later: the app is built and tested there, but cannot
+capture or record yet.
+
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
-`THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies). The
-AppImage also holds the license of the AppImage runtime.
+`THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
 
 - This is a pre-alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
@@ -185,7 +174,8 @@ AppImage also holds the license of the AppImage runtime.
 - Every file above carries an attestation that this repository's workflow
   built it from the tagged commit:
   `gh attestation verify <file> --repo BuuDevOff/OpenRecord`.
-- The license is a draft (`LICENSE`): source available, not open source.
+- The Open Record License 1.0: use it, change it and share it, even in your own
+  products, but do not resell it. What you record is yours.
 """
 
 
@@ -234,7 +224,11 @@ def notes(section: str, label: str, windows_signed: bool = False, root: Path = R
     body = changelog_section(changelog, section)
     if body is None:
         fail(f"CHANGELOG.md has no '## [{section}]' section")
-    return f"{body}\n{downloads(label, windows_signed)}"
+    # The files come after the opening words of the section, before its lists,
+    # which can be long.
+    opening, heading, lists = body.partition("### ")
+    changes = f"\n## Changes\n\n{heading}{lists}\n" if heading else ""
+    return f"{opening.rstrip()}\n{downloads(label, windows_signed)}{changes}"
 
 
 def main(argv: list[str]) -> None:

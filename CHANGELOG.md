@@ -11,6 +11,20 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-24
+
+The first version to install, for testers, on Windows. The app has been
+run on one computer (Windows 11, NVIDIA RTX 3090 Ti) and much of it was
+only tested by programs, not by hand: do not rely on it for a recording
+you cannot afford to lose. No live platform has received a stream from it
+yet, and no webcam or microphone was tried. On Linux and macOS it opens no
+capture, audio device or recording. Nothing is code-signed.
+
+Open Record is now under the Open Record License 1.0, which replaces the
+draft: the MIT license with one more condition, do not resell Open Record.
+Parts of the code may go into other products, paid ones included, and
+everyone who wrote a part of it owns that part.
+
 ### Added
 
 - Recordings can be in VP9, in MKV or WebM, where Windows has an encoder
