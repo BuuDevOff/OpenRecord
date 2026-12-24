@@ -53,6 +53,38 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — Memory and GPU use, the Library tab, a camera that lets go
+
+The owner's app showed 1.1 GiB of memory and 24 % of GPU. Read from
+outside, without touching it: about 541 MiB was in physical memory, the
+rest reserved; the 24 % was the video encoder, and drawing took 3 % of the
+3D engine; it had 12 to 13 graphics devices and 185 threads open.
+
+- 🟡 **Previews on one graphics device** (ADR-0355, proposed). Pictures no
+  longer go through memory between a capture and the previews.
+  - Measured with the app's renderers, three previews of 3440×1440 at 30 a
+    second on an RTX 3090 Ti, 10 s, one run each: 20.9 to 2.4 ms a picture,
+    59 to 10 % of a core, 274 to 191 MiB private, 202 to 80 MiB in physical
+    memory (`docs/benchmarks.md`).
+  - Not done: the app as a whole was not measured again, and about 236 MiB
+    of the memory it had reserved is not explained. The load of the encoder
+    is the same.
+- **The Performance panel** names the busy engine, and shows the memory in
+  use next to the memory reserved (ADR-0356, proposed).
+- 🟡 **A camera lets go of its reader** (`device_capture.rs`). Seven threads
+  of closed cameras were still waiting in the owner's app. Reproduced with
+  a camera made in the test that stops answering: the reader before waited
+  for good, the new one leaves nothing after 5 openings. Not tried on a
+  real camera.
+- 🟡 **The Library tab** (ADR-0354, proposed): recordings, replays and
+  screenshots made by Open Record, a player and a picture viewer.
+  - Tested over files the muxers wrote, read by Media Foundation, and over
+    a listening device made in the test. Not watched or heard for real.
+- Checks before the push, on Windows 11: the lint with warnings denied, the
+  architecture and secret checks, and the four test groups, about 8 500
+  tests. `cpu_load` failed while the groups ran side by side at 100 % of
+  the processor, and passed alone.
+
 ### 2026-12-24 — License 1.0, and the first version to install
 
 - **License.** By the owner's decision, `LICENSE` is the Open Record
@@ -67,6 +99,9 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
     51458693193); a dry run of the release on it (51458734471), whose
     installer was installed, upgraded, rolled back and removed on a hosted
     Windows, settings kept.
+  - Published on 2026-12-24 at 01:37 UTC as a pre-release, tag on
+    `430b0251`, run 51480653724: the setup, the zip, the SBOM and
+    `SHA256SUMS.txt`.
   - Not done: a code signature, and any use of the installed program on a
     computer with a screen.
 

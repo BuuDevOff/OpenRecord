@@ -140,6 +140,24 @@ on NVENC hardware for this guide.
   or cannot be seen, even while you record.
 - The status line names the saved file and offers **Show in folder**.
 
+## The Library tab
+
+**Library**, between Production and Settings, shows what Open Record made
+in the recordings folder and nothing else, in three lists: **Recordings**,
+**Replays** and **Screenshots**. A file that another program made is left
+out, whatever its name.
+
+- Choose a video to see it, or double-click it to play it. Space or Enter
+  on the picture plays and pauses; on the position, the arrow keys, Page
+  Up, Page Down, Home and End move in the video. The sound goes to the default
+  listening device and enters no mix; if you also capture the desktop
+  sound, it is captured like that of any program.
+- Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
+  turn the wheel to move over it.
+- A replay you renamed is listed with the recordings.
+- Videos play on Windows only for now. For AV1 or VP9, Windows may need
+  its extension; the player says so.
+
 ## The recordings library
 
 **Library** in the transport bar, or Ctrl+Shift+L, opens the

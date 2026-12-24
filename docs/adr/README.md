@@ -262,6 +262,9 @@ supersede an earlier one; we never edit history.
 | [0349](0349-the-software-encoders-at-their-limits.md) | The software encoders at their limits | Proposed |
 | [0346](0346-plugins-in-one-file-and-the-registrys-news.md) | Plugins in one file, and the registry's news | Proposed |
 | [0351](0351-one-copy-of-a-settings-file-per-older-version.md) | One copy of a settings file is kept per older format version | Proposed |
+| [0354](0354-the-library-tab-and-its-player.md) | The Library tab, what it lists, and its player | Proposed |
+| [0355](0355-previews-share-one-graphics-device.md) | The previews share one graphics device, and captures stay on it | Proposed |
+| [0356](0356-the-panel-says-which-memory-and-which-engine.md) | The performance panel says which memory and which engine | Proposed |
 
 ## Writing a new ADR
 

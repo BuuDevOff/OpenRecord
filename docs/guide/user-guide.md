@@ -66,7 +66,8 @@ is [`TASK.md`](../../TASK.md); the evidence for each feature is in
 
 ## The window
 
-The window has its own title bar with three tabs: **Production**,
+The window has its own title bar with four tabs: **Production**,
+**Library** ([what Open Record made](user/recording-and-library.md#the-library-tab)),
 **Settings** and **Marketplace**.
 
 **Production** is where you build scenes, watch the preview, mix the

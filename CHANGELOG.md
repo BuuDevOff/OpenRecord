@@ -11,6 +11,30 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- A Library tab between Production and Settings, with the recordings, the
+  replays and the screenshots Open Record made, and no other file. Videos
+  play in the app, with their sound on the default listening device, and
+  screenshots open in a viewer that zooms. Playing needs Windows, and its
+  AV1 or VP9 extension for those formats.
+
+### Changed
+
+- The previews and the captures they show stay on one device of the
+  graphics card instead of going through memory. In a test with three
+  previews of a 3440×1440 display they take 2.4 ms a picture instead of
+  20.9, 10 % of a processor core instead of 59, and 80 MiB of physical
+  memory instead of 202. Record and Go Live are drawn as before.
+- The performance panel shows the memory in use next to the memory
+  reserved, and says which engine of the graphics card is the busy one:
+  while recording it is mostly the video encoder.
+
+### Fixed
+
+- Closing a camera no longer leaves a thread and its pictures behind when
+  the camera has stopped answering. Not tried on a real camera.
+
 ## [0.1.0-alpha.1] - 2026-12-24
 
 The first version to install, for testers, on Windows. The app has been
