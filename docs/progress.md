@@ -68,8 +68,11 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   camera's new tries ran on a fake device only.
 - Benchmark evidence: `docs/benchmarks.md`, "Memory given back, and the
   Library's player".
-- Known limitations: the memory of the whole app while it records was not
-  measured again with these changes.
+  The whole app took 388 MiB while recording, 458 before, with one capture
+  less in the scene.
+- Known limitations: one run on one computer. The app was not seen drawing
+  its previews again after a recording: another window covered it. A test
+  draws a preview across the driver's memory release instead.
 
 ### 2026-12-24 — Memory and GPU use, the Library tab, a camera that lets go
 

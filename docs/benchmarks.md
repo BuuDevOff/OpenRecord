@@ -2055,8 +2055,28 @@ cargo test --release -p openrecord-tests --test clip_player_live \
 -O`: 7.15 ms before, 3.19 ms after. The test is
 `video_file::yuv::tests::a_1080p_picture_takes`.
 
-These are parts of the app. The whole app, with its window, is not in this
-table.
+**The whole app while it records**, release build at `12b458b8` against
+the one at `07074cbc`, on the same computer the same day. Studio mode, two
+canvases in preview, a camera and a 3440×1440 display in the scene, a
+1080p60 NVENC recording with six audio tracks. Read from outside the
+process.
+
+| | `07074cbc` | `12b458b8` |
+|---|---|---|
+| Recording, working set | 458 MiB | 388 MiB |
+| Recording, private memory | 721 MiB | 640 MiB |
+| Recording, processor | not read | 37 to 40 % of a core |
+| Recording, dedicated graphics memory | not read | 318 MiB |
+| Before recording, working set | not comparable | 213 MiB |
+| Before recording, private memory | not comparable | 335 MiB |
+| After, working set | 320 MiB | 243 MiB, window covered |
+| After, private memory | 683 MiB | 364 MiB, window covered |
+
+One run each, so read them as orders of size. The scenes were not quite
+the same: the window source of the first run was closed in the second,
+which had one capture less. After the second recording another window
+covered the app, which then draws nothing. The recording of the second run
+has 4,300 pictures in 71.68 s and decodes without an error.
 
 ## Metrics
 
