@@ -28,8 +28,9 @@
 //! - [`library_index`]: what the recordings library read of the finished
 //!   recordings, in a versioned JSON file that can always be rebuilt
 //!   (ADR-0063, ADR-0322);
-//! - [`png`] and [`screenshot`]: a minimal PNG encoder and the screenshot
-//!   files written with it (`TASK.md` 8.7);
+//! - [`png`], [`screenshot`] and [`screenshot_library`]: a minimal PNG
+//!   encoder, the screenshot files written with it (`TASK.md` 8.7) and the
+//!   list of those a folder holds (ADR-0354);
 //! - [`settings_archive`]: export, import and reset of the settings, with
 //!   import and reset applied at the next start (ADR-0063, ADR-0159);
 //! - [`upload_settings`]: the upload the user entered and the optional
@@ -64,6 +65,7 @@ pub mod preferences;
 pub mod removed_destinations;
 pub mod scenes;
 pub mod screenshot;
+pub mod screenshot_library;
 pub mod settings_archive;
 pub mod studio_state;
 pub mod upload_settings;
@@ -87,6 +89,7 @@ pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileEr
 pub use removed_destinations::{FileRemovedDestinations, REMOVED_DESTINATIONS_FILE};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 pub use screenshot::FsScreenshotWriter;
+pub use screenshot_library::FsScreenshotLibrary;
 pub use settings_archive::{apply_pending, FsSettingsArchive, PENDING_SETTINGS_FILE};
 pub use studio_state::{JsonStudioStateStore, OpenedStudioState, STUDIO_STATE_FILE};
 pub use upload_settings::{JsonUploadSettingsStore, OpenedUploadSettings, UPLOAD_SETTINGS_FILE};

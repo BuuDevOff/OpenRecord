@@ -39,13 +39,16 @@
 //!       "duration_ns": 1500000000,
 //!       "video_tracks": 1,
 //!       "audio_tracks": 2,
-//!       "codecs": ["av01", "mp4a", "mp4a"]
+//!       "codecs": ["av01", "mp4a", "mp4a"],
+//!       "made_here": true
 //!     }]
 //!   }]
 //! }
 //! ```
 //!
-//! A repaired copy also has `copy_of`, the recording it was made from.
+//! A repaired copy also has `copy_of`, the recording it was made from. A
+//! recording without `made_here`, kept before the library said who made a
+//! file, is read again.
 
 use std::fmt;
 use std::fs;
@@ -356,6 +359,10 @@ struct Recording {
     /// The recording a repaired copy was made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy_of: Option<String>,
+    /// Whether Open Record made it (ADR-0354). A file written before the
+    /// library asked does not say, and its recording is read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made_here: Option<bool>,
 }
 
 impl Recording {
@@ -393,6 +400,7 @@ impl Recording {
             audio_tracks: entry.audio_tracks,
             codecs: entry.codecs.clone(),
             copy_of,
+            made_here: Some(entry.made_here),
         })
     }
 
@@ -427,6 +435,8 @@ impl Recording {
                     LibraryState::Complete
                 },
                 copy_of,
+                made_here: self.made_here?,
+                pixels: None,
             },
             journal,
         })

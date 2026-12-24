@@ -366,7 +366,7 @@ fn a_whole_repaired_copy_is_listed_with_its_duration_tracks_and_source() {
 }
 
 #[test]
-fn a_video_only_recording_remuxes_and_the_copy_stays_out_of_the_library() {
+fn a_video_only_recording_remuxes_and_the_library_lists_the_copy() {
     let dir = fresh_dir("library-remux");
     // 90 frames at 30 fps, a keyframe every 15: the single-track writer.
     let recording = record("clip.mp4", 90, 15, End::Finalized);
@@ -384,16 +384,16 @@ fn a_video_only_recording_remuxes_and_the_copy_stays_out_of_the_library() {
     assert_eq!(fs::metadata(&done.output).unwrap().len(), plan.output_len);
     assert_eq!(fs::read(&source).unwrap(), recording.media);
 
-    // The classic copy has no journal and no fragments: the scanner does
-    // not take it for a recording, so the library lists the original
-    // only.
+    // The classic copy has no journal and no fragments: its `moov` says
+    // that Open Record wrote it (`library_classic.rs`).
     let listed = library().list(&dir, &[]).unwrap();
-    let names: Vec<_> = listed
+    let mut names: Vec<_> = listed
         .entries
         .iter()
         .map(|entry| entry.name.as_str())
         .collect();
-    assert_eq!(names, ["clip.mp4"]);
+    names.sort_unstable();
+    assert_eq!(names, ["clip.mp4", "clip.remuxed.mp4"]);
 
     let present = Command::new("ffprobe")
         .arg("-version")

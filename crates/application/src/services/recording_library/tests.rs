@@ -22,6 +22,8 @@ fn entry(name: &str, state: LibraryState) -> LibraryEntry {
         codecs: Vec::new(),
         state,
         copy_of: None,
+        made_here: true,
+        pixels: None,
     }
 }
 

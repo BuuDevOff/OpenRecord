@@ -23,6 +23,8 @@ fn recording(folder: &Path, name: &str) -> IndexedRecording {
             codecs: vec!["av01".to_owned(), "mp4a".to_owned(), "mp4a".to_owned()],
             state: LibraryState::Complete,
             copy_of: None,
+            made_here: true,
+            pixels: None,
         },
         journal: Some(FileFingerprint {
             len: 512,
@@ -189,6 +191,23 @@ fn an_index_too_large_to_be_read_back_is_not_written() {
     index.replace(&folder, vec![recording(&folder, "a.mp4")]);
     assert!(!path.exists());
     assert_eq!(names(&index.recordings(&folder)), ["a.mp4"]);
+}
+
+#[test]
+fn a_recording_kept_before_its_maker_was_said_is_read_again() {
+    let dir = TempDir::new("library-index-maker");
+    let path = dir.path().join(LIBRARY_INDEX_FILE);
+    let folder = dir.path().join("videos");
+    FsLibraryIndex::new(path.clone()).replace(&folder, vec![recording(&folder, "a.mp4")]);
+    let mut kept: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let said = kept
+        .pointer_mut("/roots/0/recordings/0")
+        .and_then(serde_json::Value::as_object_mut)
+        .unwrap()
+        .remove("made_here");
+    assert_eq!(said, Some(serde_json::Value::Bool(true)));
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(FsLibraryIndex::new(path).recordings(&folder), []);
 }
 
 #[test]

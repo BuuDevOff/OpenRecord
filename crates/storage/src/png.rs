@@ -5,6 +5,8 @@
 //! chunk per 1 MiB of zlib stream. The zlib stream holds stored (not
 //! compressed) deflate blocks of at most 65,535 bytes, so the encoder
 //! needs no compression library: a file is about as large as the pixels.
+//! A `tEXt` chunk right after the header names Open Record as the software
+//! that made the picture, which is how the library knows its own (ADR-0354).
 //! Chunk CRCs (ISO 3309, the polynomial of PNG section 5.5) and the zlib
 //! Adler-32 are computed here.
 //!
@@ -21,6 +23,14 @@ const STORED_MAX: usize = 65_535;
 const IDAT_MAX: usize = 1 << 20;
 /// Largest width or height PNG allows: 2^31 - 1.
 const DIMENSION_MAX: u32 = i32::MAX as u32;
+/// The `tEXt` payload that names the software which made the picture: a
+/// keyword PNG registers (section 11.3.3), a zero byte, the text.
+const MADE_BY: &[u8] = b"Software\0Open Record";
+/// Where the `tEXt` chunk starts: after the signature and `IHDR`.
+pub(crate) const MARK_AT: usize = 8 + 25;
+/// Bytes from the start of a file to the end of its `tEXt` chunk: all
+/// [`picture_size`] and [`made_here`] look at.
+pub const HEAD_LEN: usize = MARK_AT + 12 + MADE_BY.len();
 
 /// Why an image could not be encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +57,9 @@ pub fn max_png_len(width: u32, height: u32) -> u64 {
     zlib_len(raw)
         .and_then(|zlib| {
             let chunks = zlib.div_ceil(IDAT_MAX as u64).max(1);
-            // Signature, IHDR (25), IEND (12), 12 bytes around each IDAT.
-            zlib.checked_add(8 + 25 + 12)?
+            // Signature, IHDR and tEXt, IEND (12), 12 bytes around each
+            // IDAT.
+            zlib.checked_add(HEAD_LEN as u64 + 12)?
                 .checked_add(chunks.checked_mul(12)?)
         })
         .unwrap_or(u64::MAX)
@@ -99,7 +110,7 @@ pub fn encode_bgra(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, PngE
     }
     let zlib = zlib_stored(&raw);
 
-    let mut out = Vec::with_capacity(zlib.len() + 64 + 12 * (zlib.len() / IDAT_MAX + 1));
+    let mut out = Vec::with_capacity(zlib.len() + HEAD_LEN + 12 + 12 * (zlib.len() / IDAT_MAX + 1));
     out.extend_from_slice(&SIGNATURE);
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&u32::try_from(width).unwrap_or(0).to_be_bytes());
@@ -108,11 +119,33 @@ pub fn encode_bgra(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, PngE
     // compression 0, filter method 0, no interlace.
     ihdr.extend_from_slice(&[8, if opaque { 2 } else { 6 }, 0, 0, 0]);
     chunk(&mut out, *b"IHDR", &ihdr);
+    chunk(&mut out, *b"tEXt", MADE_BY);
     for part in zlib.chunks(IDAT_MAX) {
         chunk(&mut out, *b"IDAT", part);
     }
     chunk(&mut out, *b"IEND", &[]);
     Ok(out)
+}
+
+/// Width and height of the picture whose file starts with `head`; `None`
+/// when it is not a PNG file.
+#[must_use]
+pub fn picture_size(head: &[u8]) -> Option<(u32, u32)> {
+    let ihdr = head
+        .strip_prefix(&SIGNATURE)?
+        .strip_prefix(b"\0\0\0\x0DIHDR")?;
+    let side = |at: usize| Some(u32::from_be_bytes(ihdr.get(at..at + 4)?.try_into().ok()?));
+    let (width, height) = (side(0)?, side(4)?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// Whether the PNG file that starts with `head` says Open Record made it,
+/// as [`encode_bgra`] writes it.
+#[must_use]
+pub fn made_here(head: &[u8]) -> bool {
+    head.get(MARK_AT + 4..HEAD_LEN - 4)
+        .and_then(|chunk| chunk.strip_prefix(b"tEXt"))
+        .is_some_and(|text| text == MADE_BY)
 }
 
 /// A zlib stream of stored deflate blocks holding `raw`.
@@ -293,11 +326,15 @@ mod tests {
         let png = encode_bgra(width, height, &bgra).unwrap();
         let found = chunks(&png);
         let kinds: Vec<_> = found.iter().map(|(kind, _)| kind).collect();
-        assert_eq!(kinds, [b"IHDR", b"IDAT", b"IEND"]);
+        assert_eq!(kinds, [b"IHDR", b"tEXt", b"IDAT", b"IEND"]);
+        assert_eq!(found[1].1, MADE_BY);
+        assert_eq!(picture_size(&png[..HEAD_LEN]), Some((width, height)));
+        assert!(made_here(&png[..HEAD_LEN]));
+        assert!(!made_here(&png[..HEAD_LEN - 5]));
         let ihdr = &found[0].1;
         assert_eq!(ihdr[..8], [0, 0, 0, 5, 0, 0, 0, 3]);
         assert_eq!(ihdr[8..], [8, 2, 0, 0, 0]);
-        let raw = inflate_stored(&found[1].1);
+        let raw = inflate_stored(&found[2].1);
         assert_eq!(raw.len(), 3 * (1 + 5 * 3));
         for (y, row) in raw.chunks(16).enumerate() {
             assert_eq!(row[0], 0);
@@ -315,7 +352,7 @@ mod tests {
         let png = encode_bgra(2, 2, &bgra).unwrap();
         let found = chunks(&png);
         assert_eq!(found[0].1[9], 6);
-        let raw = inflate_stored(&found[1].1);
+        let raw = inflate_stored(&found[2].1);
         assert_eq!(raw[1..5], [bgra[2], bgra[1], bgra[0], 0xFF]);
         assert_eq!(raw[14..18], [bgra[14], bgra[13], bgra[12], 0x80]);
         assert_eq!(png.len() as u64, max_png_len(2, 2));

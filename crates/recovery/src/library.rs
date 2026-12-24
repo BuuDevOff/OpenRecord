@@ -11,9 +11,17 @@
 //! - each repaired copy next to a recording (`<stem>.recovered.<ext>`),
 //!   which the scan names without reading: the library reads its headers
 //!   the same way, for its size, duration and tracks;
-//! - not the files the scan does not take for recordings, nor journals
-//!   whose recording is gone, nor the empty file that holds the name of a
-//!   conversion while it is written.
+//! - each classic MP4 or MOV file Open Record wrote that has no journal:
+//!   a conversion next to its recording, and a recording moved or renamed
+//!   without its journal, which the scan has nothing to say about;
+//! - not the other files the scan does not take for recordings, nor
+//!   journals whose recording is gone, nor the empty file that holds the
+//!   name of a conversion while it is written.
+//!
+//! A classic file's duration and tracks are read from its `moov`
+//! ([`crate::classic`]), which the scan does not look into. Each entry
+//! says whether Open Record made its file (ADR-0354): it has a journal,
+//! or it holds the mark its muxers leave ([`crate::origin`]).
 //!
 //! Interrupted recordings are listed from their headers alone, like the
 //! others: the checksums of their journals, which take a read of the
@@ -46,6 +54,8 @@ use openrecord_application::ports::recovery::{
 use tracing::{info, warn};
 
 use crate::adapter::{FileRecovery, RecoveryConfig};
+use crate::classic::{read_classic, ClassicMovie};
+use crate::origin::made_here;
 use crate::scanner::{fingerprint_of, is_recent, probe_file};
 
 /// The extension a conversion adds to its file's name while it writes it
@@ -92,6 +102,8 @@ impl FileRecordingLibrary {
 type Kept = HashMap<PathBuf, IndexedRecording>;
 
 /// Whether `kept` was read from the file and the journal as they are now.
+/// One kept without its duration is read again: a list made before the
+/// library read classic files left it out.
 fn is_unchanged(
     kept: &IndexedRecording,
     file: FileFingerprint,
@@ -100,6 +112,7 @@ fn is_unchanged(
     file.modified.is_some()
         && kept.entry.bytes == Some(file.len)
         && kept.entry.modified == file.modified
+        && kept.entry.duration.is_some()
         && kept.journal == journal
 }
 
@@ -119,7 +132,8 @@ impl Listing {
 
     /// List a recording the scan read.
     fn session(&mut self, session: &SessionScan) {
-        let Some(entry) = recording_entry(session) else {
+        let classic = classic_of(session);
+        let Some(entry) = recording_entry(session, classic.as_ref()) else {
             return;
         };
         let journal = session.fingerprints.journal;
@@ -218,6 +232,7 @@ impl FileRecordingLibrary {
         }
         let config = self.recovery.config();
         let (file, content) = probe_file(&config.walk_limits(), copy);
+        let content = content.or_else(|| Some(read_classic(copy)?.content));
         let entry = copy_entry(copy, source, file, content.as_ref());
         if content.is_some() && !is_recent(file, config.recent_window, now) {
             listing.indexed.push(IndexedRecording {
@@ -229,11 +244,32 @@ impl FileRecordingLibrary {
     }
 }
 
-/// The entry of a scanned recording, or `None` when it is not one to
-/// list: a file the scan does not take for a recording, a journal
-/// without its file, the name a conversion took.
-fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
+/// What the classic MP4 or MOV file of `session` holds, when the scan had
+/// nothing to say about its content.
+fn classic_of(session: &SessionScan) -> Option<ClassicMovie> {
+    let unread = session.recoverable.is_none()
+        && matches!(
+            session.status,
+            SessionStatus::Clean | SessionStatus::NotARecording
+        );
+    let classic = matches!(
+        container_of(&session.media, None),
+        Some(Container::FMp4 | Container::Mov)
+    );
+    (unread && classic)
+        .then(|| read_classic(&session.media))
+        .flatten()
+}
+
+/// The entry of a scanned recording, with what its `classic` movie holds
+/// if it is one, or `None` when it is not one to list: a file neither the
+/// scan nor its movie takes for a recording, a journal without its file,
+/// the name a conversion took.
+fn recording_entry(session: &SessionScan, classic: Option<&ClassicMovie>) -> Option<LibraryEntry> {
     let state = match session.status {
+        SessionStatus::NotARecording if classic.is_some_and(|movie| movie.ours) => {
+            LibraryState::Complete
+        }
         SessionStatus::NotARecording
         | SessionStatus::Unrecoverable(UnrecoverableReason::MediaMissing) => return None,
         SessionStatus::Unrecoverable(UnrecoverableReason::Empty) if is_being_converted(session) => {
@@ -253,13 +289,20 @@ fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
         &session.media,
         session.media_name(),
         state,
-        session.recoverable.as_ref(),
+        session
+            .recoverable
+            .as_ref()
+            .or(classic.map(|movie| &movie.content)),
     );
     entry.bytes = media.map(|media| media.len);
     entry.modified = media.and_then(|media| media.modified);
+    // Only Open Record writes journals, and only its own outputs are named
+    // as being written; for any other file, what is in it says.
+    entry.made_here = session.journal.is_some()
+        || state == LibraryState::Recording
+        || classic.map_or_else(|| made_here(&session.media), |movie| movie.ours);
     // Complete without fragments to describe: a recording finished in
-    // place as classic MP4 (ADR-0264). Its duration and tracks are in a
-    // classic moov, which the scan does not read.
+    // place as classic MP4 (ADR-0264), even when its moov is not read.
     if state == LibraryState::Complete
         && session.recoverable.is_none()
         && entry.container == Some(Container::FMp4)
@@ -332,6 +375,7 @@ fn copy_entry(
     entry.bytes = file.map(|file| file.len);
     entry.modified = file.and_then(|file| file.modified);
     entry.copy_of = Some(source.to_path_buf());
+    entry.made_here = made_here(copy);
     entry
 }
 
@@ -370,6 +414,8 @@ fn described(
         }),
         state,
         copy_of: None,
+        made_here: false,
+        pixels: None,
     }
 }
 

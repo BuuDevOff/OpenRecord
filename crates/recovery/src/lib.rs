@@ -43,7 +43,9 @@
 //! - The recording library (ADR-0228): [`FileRecordingLibrary`] lists a
 //!   recordings folder through the scanner, with the size, duration,
 //!   tracks and state of each recording and of each repaired copy, whose
-//!   headers it reads the same way.
+//!   headers it reads the same way, and with those of the classic MP4 and
+//!   MOV files Open Record wrote, read from their `moov`. It says which
+//!   files Open Record made (ADR-0354).
 //!
 //! The desktop app scans its recordings folder with one [`FileRecovery`]
 //! at startup and shows the report, with a confirmation before any
@@ -63,6 +65,7 @@
 
 mod adapter;
 mod bmff;
+mod classic;
 mod classify;
 mod dismissal;
 mod ebml;
@@ -70,6 +73,7 @@ mod journal;
 mod library;
 mod matroska;
 mod naming;
+mod origin;
 mod progress;
 mod repair;
 mod scanner;

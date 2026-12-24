@@ -175,10 +175,12 @@ fn a_screenshot_in_studio_mode_is_the_program_on_air_and_never_the_preview() {
     use openrecord_capture::ImageSequenceLoader;
 
     /// The grey of the first pixel of a saved PNG: its rows are stored as
-    /// they are, after the 8-byte signature, the 25-byte header chunk, the
-    /// data chunk's 8 bytes, 2 of zlib, 5 of the block and the row's filter.
+    /// they are, after the data chunk's name, 2 bytes of zlib, 5 of the
+    /// block and the row's filter.
     fn grey(shot: &Screenshot) -> u8 {
-        std::fs::read(&shot.path).unwrap()[8 + 25 + 8 + 2 + 5 + 1]
+        let png = std::fs::read(&shot.path).unwrap();
+        let data = png.windows(4).position(|name| name == b"IDAT").unwrap();
+        png[data + 4 + 2 + 5 + 1]
     }
 
     let scratch = Scratch::new("screenshot-studio");

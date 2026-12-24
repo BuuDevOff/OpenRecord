@@ -71,6 +71,67 @@ pub struct LibraryEntry {
     pub state: LibraryState,
     /// For a repaired copy, the recording it was made from.
     pub copy_of: Option<PathBuf>,
+    /// Whether Open Record made it: the file or its journal says so. A
+    /// video another program put in the folder is listed with `false`.
+    pub made_here: bool,
+    /// Width and height of a screenshot, in pixels; `None` for a video.
+    pub pixels: Option<(u32, u32)>,
+}
+
+/// What Open Record made a file for (ADR-0354).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LibraryKind {
+    /// A recording, its repaired copy or its conversion.
+    Recording,
+    /// A replay, or what the viewers of a delayed stream did not see.
+    Replay,
+    /// A picture of the program.
+    Screenshot,
+}
+
+impl LibraryEntry {
+    /// What it was made for. Recordings and replays are the same files
+    /// inside: the name a replay is given ([`REPLAY_PREFIXES`] and its
+    /// time) tells them apart, so a replay the user renames is listed with
+    /// the recordings.
+    #[must_use]
+    pub fn kind(&self) -> LibraryKind {
+        if self.pixels.is_some() {
+            LibraryKind::Screenshot
+        } else if REPLAY_PREFIXES
+            .iter()
+            .any(|prefix| named_at_a_time(&self.name, prefix).is_some())
+        {
+            LibraryKind::Replay
+        } else {
+            LibraryKind::Recording
+        }
+    }
+}
+
+/// What the names of replays start with, before their time: the replay
+/// buffer's, and the unseen content of a delayed stream (ADR-0300).
+pub const REPLAY_PREFIXES: [&str; 2] = ["Replay", "Delayed"];
+
+/// What the names of screenshots start with, before their time.
+pub const SCREENSHOT_PREFIX: &str = "Screenshot";
+
+/// What follows `prefix` and a time in `name`, as Open Record names its
+/// replays and screenshots: `Replay 2026-12-22 14-03-05`. `None` for any
+/// other name.
+#[must_use]
+pub fn named_at_a_time<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    const SHAPE: &[u8] = b" 0000-00-00 00-00-00";
+    let rest = name.strip_prefix(prefix)?;
+    let (time, after) = rest.split_at_checked(SHAPE.len())?;
+    let shaped = time.bytes().zip(SHAPE).all(|(byte, &shape)| {
+        if shape == b'0' {
+            byte.is_ascii_digit()
+        } else {
+            byte == shape
+        }
+    });
+    shaped.then_some(after)
 }
 
 /// The library of one folder.
@@ -115,4 +176,66 @@ pub trait RecordingLibrary: Send + Sync {
     ///
     /// When the folder cannot be read.
     fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(name: &str, pixels: Option<(u32, u32)>) -> LibraryEntry {
+        LibraryEntry {
+            path: PathBuf::from(name),
+            name: name.to_owned(),
+            container: None,
+            bytes: None,
+            modified: None,
+            duration: None,
+            video_tracks: 0,
+            audio_tracks: 0,
+            codecs: Vec::new(),
+            state: LibraryState::Complete,
+            copy_of: None,
+            made_here: true,
+            pixels,
+        }
+    }
+
+    #[test]
+    fn a_replay_is_told_by_the_name_open_record_gives_it() {
+        for name in [
+            "Replay 2026-12-22 14-03-05.mp4",
+            "Replay 2026-12-22 14-03-05-2.mkv",
+            "Replay 2026-12-22 14-03-05.recovered.mp4",
+            "Delayed 2026-12-22 14-03-05.mp4",
+        ] {
+            assert_eq!(named(name, None).kind(), LibraryKind::Replay, "{name}");
+        }
+        for name in [
+            "Open Record 2026-12-22 14-03-05.mp4",
+            "Replay.mp4",
+            "Replay of the final.mp4",
+            "Replay 2026-12-22 14.03.05.mp4",
+            "Replays 2026-12-22 14-03-05.mp4",
+            "Replay 2026-12-22 14-03-0é.mp4",
+        ] {
+            assert_eq!(named(name, None).kind(), LibraryKind::Recording, "{name}");
+        }
+        assert_eq!(
+            named("holiday.png", Some((1920, 1080))).kind(),
+            LibraryKind::Screenshot
+        );
+    }
+
+    #[test]
+    fn what_follows_the_time_is_given_back() {
+        assert_eq!(
+            named_at_a_time("Screenshot 2026-12-22 14-03-05-3.png", SCREENSHOT_PREFIX),
+            Some("-3.png")
+        );
+        // As Windows names its own.
+        assert_eq!(
+            named_at_a_time("Screenshot 2026-12-22 140305.png", SCREENSHOT_PREFIX),
+            None
+        );
+    }
 }

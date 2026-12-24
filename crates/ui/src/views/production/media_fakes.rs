@@ -433,6 +433,8 @@ pub fn entry(name: &str, state: LibraryState, container: Container) -> LibraryEn
         codecs: vec!["avc1".to_owned(), "Opus".to_owned()],
         state,
         copy_of: None,
+        made_here: true,
+        pixels: None,
     }
 }
 
