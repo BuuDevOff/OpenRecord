@@ -23,7 +23,6 @@ use openrecord_application::ports::projector::{ProjectorFeeds, ProjectorWindow};
 use openrecord_application::services::program_preview::{PreviewPorts, ProgramPreviewService};
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
-use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::projector::ProjectorSource;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::MediaClock;
@@ -150,7 +149,7 @@ impl ProjectorFeeds for AppProjectors {
                 let program = Arc::new(
                     preview
                         .with_program(Arc::clone(&self.studio), canvas, Arc::clone(&self.clock))
-                        .with_transitions(Arc::new(CpuPreviewRenderer::new())),
+                        .with_transitions(crate::preview::transitions(Arc::clone(&self.clock))),
                 );
                 self.stingers.follow(canvas, &program);
                 program

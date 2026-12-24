@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ impl StillImageLoader for NoImages {
 }
 
 #[derive(Debug)]
-struct Idle(VideoCaptureSourceDescriptor);
+struct Idle(VideoCaptureSourceDescriptor, Arc<AtomicBool>);
 
 impl VideoCaptureSession for Idle {
     fn start(&mut self) -> Result<(), CaptureError> {
@@ -50,6 +51,10 @@ impl VideoCaptureSession for Idle {
     fn metrics(&self) -> VideoCaptureMetricsSnapshot {
         VideoCaptureMetricsSnapshot::default()
     }
+
+    fn is_device_lost(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
 }
 
 /// What the graphics device lets the port do.
@@ -64,6 +69,8 @@ enum Device {
 
 /// One display, each session of which sends a picture at once.
 struct Port {
+    /// Whether the device of the sessions is gone, which only they can say.
+    gone: Arc<AtomicBool>,
     device: Mutex<Device>,
     /// How many times it was asked to list its sources: one per try.
     tries: Mutex<u32>,
@@ -120,7 +127,7 @@ impl VideoCapturePort for Port {
             .unwrap();
         self.sessions.lock().unwrap().push((frame_tx, event_tx));
         Ok(VideoCaptureOpenResult {
-            session: Box::new(Idle(source.clone())),
+            session: Box::new(Idle(source.clone(), Arc::clone(&self.gone))),
             frames,
             events,
         })
@@ -150,6 +157,7 @@ impl Rig {
         let (source, _) = scenes.add_source(scene, kind, None).unwrap();
         let clock = Arc::new(ManualMediaClock::new());
         let port = Arc::new(Port {
+            gone: Arc::default(),
             device: Mutex::new(Device::Works),
             tries: Mutex::new(0),
             sessions: Mutex::new(Vec::new()),
@@ -233,6 +241,32 @@ fn a_display_comes_back_by_itself_after_its_device_was_lost() {
         assert_eq!(rig.problem(), None);
         assert_eq!(rig.tries(), before + 1);
     }
+}
+
+#[test]
+fn a_still_display_whose_device_is_gone_comes_back_too() {
+    let mut rig = Rig::shown();
+    // No picture comes and nothing is said, as on a display that does not
+    // change: captures of CPU frames do not ask.
+    rig.port.gone.store(true, Ordering::Relaxed);
+    rig.pass(Duration::from_secs(1));
+    assert!(rig.drawn());
+    rig.inputs = std::mem::replace(
+        &mut rig.inputs,
+        Inputs::new(InputPorts {
+            capture: None,
+            capture_unavailable: String::new(),
+            images: Arc::new(NoImages),
+            frame_rate: FrameRate::FPS_30,
+        }),
+    )
+    .with_gpu_frames();
+    rig.pass(Duration::from_millis(1));
+    assert_eq!(rig.problem().as_deref(), Some(DEVICE_LOST));
+    rig.port.gone.store(false, Ordering::Relaxed);
+    rig.pass(FIRST_PAUSE);
+    rig.poll_until("the picture back", Rig::drawn);
+    assert_eq!((rig.problem(), rig.tries()), (None, 2));
 }
 
 #[test]

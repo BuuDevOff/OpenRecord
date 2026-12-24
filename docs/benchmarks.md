@@ -1987,6 +1987,35 @@ thread together, over every run above (`bench-after.exe` and
 kcycles per packet at 1080p after against 507 to 616 before, and 163 to
 207 at 2160p against 424 to 610.
 
+## Previews through memory and on the card (ADR-0355)
+
+Three previews of 960×540 of a 3440×1440 BGRA capture, 30 pictures a
+second for 10 s, on 2026-12-24. Windows 11, NVIDIA RTX 3090 Ti, release
+build, synthetic pictures, no window. One run each, a process each. Memory
+and processor were read from outside the process (`PrivateUsage`,
+`WorkingSetSize`, `GetProcessTimes`), the last reading before it ended;
+the processor figure covers its start and its last second at rest too.
+
+```text
+cargo test --release -p openrecord-compositor \
+  --test previews_on_the_card_measure through_memory -- --ignored --nocapture
+cargo test --release -p openrecord-compositor \
+  --test previews_on_the_card_measure on_the_card -- --ignored --nocapture
+```
+
+| | Through memory | On the card |
+|---|---|---|
+| A picture in the three previews, mean | 20.93 ms | 2.41 ms |
+| Slowest of 300 | 35.9 ms | 10.2 ms |
+| Moved over the bus, a picture | 81.9 MiB | 6.0 MiB |
+| Processor | 59 % of a core | 10 % of a core |
+| Private memory | 274 MiB | 191 MiB |
+| Working set | 202 MiB | 80 MiB |
+
+"Through memory" is the path before ADR-0355: a device per preview, the
+capture read back once and uploaded to each. This is not the memory of the
+app, which was not measured again.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU

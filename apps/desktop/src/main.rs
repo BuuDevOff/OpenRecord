@@ -182,7 +182,7 @@ use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::{ImageFileLoader, ImageSequenceLoader};
-use openrecord_compositor::{CpuPreviewRenderer, CpuSceneFilterer, FolderStingerLoader};
+use openrecord_compositor::FolderStingerLoader;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
@@ -1336,8 +1336,8 @@ fn with_studio(
     let program = Arc::new(
         program_preview(scenes, ports, media)
             .with_program(Arc::clone(&studio), StudioCanvas::Pc, Arc::clone(&clock))
-            .with_sound_clock(clock)
-            .with_transitions(Arc::new(CpuPreviewRenderer::new())),
+            .with_sound_clock(Arc::clone(&clock))
+            .with_transitions(preview::transitions(clock)),
     );
     let stingers = Arc::new(StudioStingers::new(
         Arc::clone(&studio),
@@ -1434,17 +1434,24 @@ fn program_preview(
 ) -> ProgramPreviewService {
     media.apply(
         ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
-            .with_filters(Arc::new(CpuSceneFilterer::new())),
+            .with_filters(preview::filters())
+            .with_gpu_frames(),
     )
 }
 
 /// Display and window capture through Windows.Graphics.Capture, or DXGI
 /// Desktop Duplication (displays only, the pointer drawn in) where this
-/// Windows build lacks WGC (ADR-0140); frames on the CPU, stamped on
-/// `clock`.
+/// Windows build lacks WGC (ADR-0140); stamped on `clock`. WGC's frames
+/// stay on the previews' device (ADR-0355), the other's are on the CPU.
 #[cfg(windows)]
 fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    let port = openrecord_capture::windows::duplication::display_capture_port(Arc::clone(clock));
+    use openrecord_capture::windows::{duplication, WindowsCapturePort};
+    let clock = Arc::clone(clock);
+    let port: Arc<dyn VideoCapturePort> = if WindowsCapturePort::is_supported() {
+        Arc::new(WindowsCapturePort::on_shared_device(clock, preview::CARD))
+    } else {
+        duplication::display_capture_port(clock)
+    };
     (Some(port), String::new())
 }
 

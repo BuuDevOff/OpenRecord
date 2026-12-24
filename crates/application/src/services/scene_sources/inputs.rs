@@ -894,7 +894,7 @@ impl Input {
             self.state = State::Problem(lost.into());
             return true;
         }
-        if device_lost {
+        if device_lost || (gpu_frames && live.session.is_device_lost()) {
             self.lose_device(now);
             return true;
         }

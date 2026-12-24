@@ -30,7 +30,6 @@ use openrecord_application::services::studio::saved::{
 };
 use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
-use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::MediaClock;
@@ -82,8 +81,8 @@ pub(crate) fn with_mobile_program(
         // The standard Mobile canvas, as the PC view has the standard PC one.
         crate::program_preview(scenes, ports, media)
             .with_canvas(Size::new(1080, 1920))
-            .with_program(studio, StudioCanvas::Mobile, clock)
-            .with_transitions(Arc::new(CpuPreviewRenderer::new())),
+            .with_program(studio, StudioCanvas::Mobile, Arc::clone(&clock))
+            .with_transitions(crate::preview::transitions(clock)),
     );
     if let Some(stingers) = &services.studio.stingers {
         let view = Arc::clone(&program);

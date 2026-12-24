@@ -393,6 +393,10 @@ impl VideoCaptureSession for SharedSession {
     fn metrics(&self) -> VideoCaptureMetricsSnapshot {
         self.hub.metrics(self.id)
     }
+
+    fn is_device_lost(&self) -> bool {
+        self.hub.session().is_device_lost()
+    }
 }
 
 impl Drop for SharedSession {

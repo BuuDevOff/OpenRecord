@@ -6,6 +6,10 @@
 //!   cannot be created, or the GPU is lost, the CPU renderer draws instead
 //!   until a new device is made, after a retry delay; after a few failed
 //!   attempts the CPU draws from then on (`RecoveringPreviewRenderer`).
+//! - Every preview, its filters, its fades and the captures it shows are on
+//!   one device, [`CARD`]'s, which the process shares: the picture of a
+//!   display stays on the graphics card from the capture to the preview,
+//!   and only the small finished picture is copied to memory (ADR-0355).
 //! - Elsewhere the CPU renderer draws.
 //!
 //! Either way the renders are timed on the capture's clock and summarised
@@ -18,6 +22,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_application::ports::compositor::{PreviewTransitionRenderer, SceneFilterer};
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_compositor::{ThrottleConfig, ThrottledPreviewRenderer, TimedPreviewRenderer};
@@ -26,6 +31,15 @@ use openrecord_media_core::MediaClock;
 pub(crate) mod pressure;
 
 use pressure::{ProgramLoad, UnderLoad};
+
+/// The adapter the previews and their captures share a device on: the
+/// default one, and in the tests the software one, never the hardware.
+#[cfg(all(windows, not(test)))]
+pub(crate) const CARD: openrecord_gpu::d3d11::AdapterPreference =
+    openrecord_gpu::d3d11::AdapterPreference::Default;
+#[cfg(all(windows, test))]
+pub(crate) const CARD: openrecord_gpu::d3d11::AdapterPreference =
+    openrecord_gpu::d3d11::AdapterPreference::Warp;
 
 /// The renderer of the program preview, timed and throttled on `clock`,
 /// under the load of the app's program ([`pressure::program_load`]).
@@ -55,9 +69,33 @@ fn around(
     Arc::new(UnderLoad::new(throttled, Arc::clone(load), clock))
 }
 
+/// Draws the fades and wipes of the Program views (ADR-0195), as the
+/// previews draw their scenes: on the card, on the CPU without one.
+#[cfg(windows)]
+pub(crate) fn transitions(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewTransitionRenderer> {
+    drawing_on(CARD, clock)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn transitions(_clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewTransitionRenderer> {
+    Arc::new(openrecord_compositor::CpuPreviewRenderer::new())
+}
+
+/// The filters of a preview: on the card for a capture that is there, on
+/// the CPU otherwise.
+#[cfg(windows)]
+pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
+    Arc::new(openrecord_compositor::SharedDeviceFilterer::new(CARD))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
+    Arc::new(openrecord_compositor::CpuSceneFilterer::new())
+}
+
 #[cfg(windows)]
 fn drawing(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
-    drawing_on(openrecord_gpu::d3d11::AdapterPreference::Default, clock)
+    drawing_on(CARD, clock)
 }
 
 /// Direct3D 11 on the adapter `preference` picks, recovered after a loss,
@@ -66,16 +104,17 @@ fn drawing(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
 fn drawing_on(
     preference: openrecord_gpu::d3d11::AdapterPreference,
     clock: Arc<dyn MediaClock>,
-) -> Arc<dyn PreviewRenderer> {
+) -> Arc<openrecord_compositor::RecoveringPreviewRenderer<openrecord_compositor::D3d11PreviewFactory>>
+{
     use openrecord_compositor::{
-        CpuPreviewRenderer, D3d11PreviewFactory, RecoveringPreviewRenderer,
+        D3d11PreviewFactory, ReadBackPreviewRenderer, RecoveringPreviewRenderer,
     };
     use openrecord_gpu::RecoveryPolicy;
 
     Arc::new(RecoveringPreviewRenderer::new(
         D3d11PreviewFactory { preference },
         RecoveryPolicy::DEFAULT,
-        Box::new(CpuPreviewRenderer::new()),
+        Box::new(ReadBackPreviewRenderer::new(preference)),
         clock,
     ))
 }

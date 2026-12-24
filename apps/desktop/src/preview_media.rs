@@ -90,7 +90,10 @@ fn region_capture(clock: &Arc<dyn MediaClock>) -> Arc<dyn RegionCapturePort> {
     use openrecord_capture::windows::duplication::DxgiDuplicationPort;
     use openrecord_capture::windows::WindowsCapturePort;
     if WindowsCapturePort::is_supported() {
-        Arc::new(WindowsCapturePort::new(Arc::clone(clock)))
+        Arc::new(WindowsCapturePort::on_shared_device(
+            Arc::clone(clock),
+            crate::preview::CARD,
+        ))
     } else {
         Arc::new(DxgiDuplicationPort::new(Arc::clone(clock)))
     }

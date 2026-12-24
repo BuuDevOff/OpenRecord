@@ -64,6 +64,8 @@ mod d3d11_preview;
 mod d3d11_uploads;
 pub mod filters;
 pub mod hdr;
+#[cfg(windows)]
+mod on_the_card;
 mod preview;
 mod preview_effects;
 mod preview_throttle;
@@ -92,6 +94,8 @@ pub use d3d11_hdr::{p010_params, D3d11HdrConverter};
 #[cfg(windows)]
 pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 #[cfg(windows)]
+pub use on_the_card::{ReadBackPreviewRenderer, SharedDeviceFilterer};
+#[cfg(windows)]
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
 pub use preview::CpuPreviewRenderer;
 pub use preview_effects::CpuSceneFilterer;
@@ -102,7 +106,7 @@ pub use preview_throttle::{
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 #[cfg(windows)]
 pub use recovering_preview::D3d11PreviewFactory;
-pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
+pub use recovering_preview::{PreviewFallback, RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, ClipEdge, Crop, Layer, LayerClip, Rect, Scene};
 pub use stinger::{Stinger, StingerStep};
 pub use stinger_loader::FolderStingerLoader;

@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use openrecord_application::ports::compositor::{CompositorError, Scene};
+use openrecord_application::ports::compositor::{
+    CompositorError, PreviewTransition, PreviewTransitionRenderer, Scene,
+};
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_gpu::{
     DeviceEvent, DeviceFactory, DeviceLossStats, DeviceSupervisor, RecoveryPolicy,
@@ -45,6 +47,12 @@ pub struct RecoveryStats {
     pub fallback_frames: u64,
 }
 
+/// What draws while there is no device: scenes, and the fades and wipes
+/// between them.
+pub trait PreviewFallback: PreviewRenderer + PreviewTransitionRenderer {}
+
+impl<T: PreviewRenderer + PreviewTransitionRenderer> PreviewFallback for T {}
+
 /// A preview renderer on a supervised device, with a fallback (see the
 /// module documentation).
 pub struct RecoveringPreviewRenderer<F>
@@ -52,7 +60,7 @@ where
     F: DeviceFactory,
 {
     supervisor: Mutex<DeviceSupervisor<F>>,
-    fallback: Box<dyn PreviewRenderer>,
+    fallback: Box<dyn PreviewFallback>,
     clock: Arc<dyn MediaClock>,
     gpu_frames: AtomicU64,
     fallback_frames: AtomicU64,
@@ -73,7 +81,7 @@ impl<F: DeviceFactory> RecoveringPreviewRenderer<F> {
     pub fn new(
         factory: F,
         policy: RecoveryPolicy,
-        fallback: Box<dyn PreviewRenderer>,
+        fallback: Box<dyn PreviewFallback>,
         clock: Arc<dyn MediaClock>,
     ) -> Self {
         Self {
@@ -150,6 +158,38 @@ fn report(events: Vec<DeviceEvent>) {
     }
 }
 
+impl<F: DeviceFactory> RecoveringPreviewRenderer<F> {
+    /// What `draw` draws on the device; `None` when there is none or it
+    /// fails, and the fallback draws.
+    fn on_the_device(
+        &self,
+        draw: impl FnOnce(&F::Device) -> Result<Vec<u8>, CompositorError>,
+    ) -> Option<Vec<u8>> {
+        let now = self.now();
+        let mut supervisor = self.supervisor();
+        let drawn = match supervisor.device(now) {
+            None => None,
+            Some(gpu) => match draw(gpu) {
+                Ok(rows) => Some(rows),
+                Err(error) => {
+                    if !supervisor.observe_failure(None, now) {
+                        debug!(%error, "this preview frame is drawn on the CPU");
+                    }
+                    None
+                }
+            },
+        };
+        report(supervisor.take_events());
+        drop(supervisor);
+        let drawn_by = match &drawn {
+            Some(_) => &self.gpu_frames,
+            None => &self.fallback_frames,
+        };
+        drawn_by.fetch_add(1, Ordering::Relaxed);
+        drawn
+    }
+}
+
 impl<F> PreviewRenderer for RecoveringPreviewRenderer<F>
 where
     F: DeviceFactory + Send,
@@ -162,30 +202,31 @@ where
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError> {
-        let now = self.now();
-        let drawn = {
-            let mut supervisor = self.supervisor();
-            let drawn = match supervisor.device(now) {
-                None => None,
-                Some(gpu) => match gpu.render(scene, sources, width, height) {
-                    Ok(rows) => Some(rows),
-                    Err(error) => {
-                        if !supervisor.observe_failure(None, now) {
-                            debug!(%error, "this preview frame is drawn on the CPU");
-                        }
-                        None
-                    }
-                },
-            };
-            report(supervisor.take_events());
-            drawn
-        };
-        if let Some(rows) = drawn {
-            self.gpu_frames.fetch_add(1, Ordering::Relaxed);
-            return Ok(rows);
+        match self.on_the_device(|gpu| gpu.render(scene, sources, width, height)) {
+            Some(rows) => Ok(rows),
+            None => self.fallback.render(scene, sources, width, height),
         }
-        self.fallback_frames.fetch_add(1, Ordering::Relaxed);
-        self.fallback.render(scene, sources, width, height)
+    }
+}
+
+impl<F> PreviewTransitionRenderer for RecoveringPreviewRenderer<F>
+where
+    F: DeviceFactory + Send,
+    F::Device: PreviewTransitionRenderer + Send,
+{
+    fn render_transition(
+        &self,
+        frame: &PreviewTransition<'_>,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        match self.on_the_device(|gpu| gpu.render_transition(frame, sources, width, height)) {
+            Some(rows) => Ok(rows),
+            None => self
+                .fallback
+                .render_transition(frame, sources, width, height),
+        }
     }
 }
 
@@ -209,8 +250,9 @@ mod windows {
         }
     }
 
-    /// Makes a Direct3D 11 device on the adapter a preference picks and a
-    /// [`D3d11PreviewRenderer`] on it.
+    /// Makes a [`D3d11PreviewRenderer`] on the device the process shares on
+    /// the adapter a preference picks (ADR-0355): every preview and the
+    /// captures it draws are on that one.
     #[derive(Debug, Clone, Copy)]
     pub struct D3d11PreviewFactory {
         /// Which adapter.
@@ -222,7 +264,7 @@ mod windows {
 
         fn create(&mut self) -> Result<D3d11PreviewRenderer, GpuError> {
             let started = Instant::now();
-            let device = D3d11Device::create(self.preference)?;
+            let device = D3d11Device::shared(self.preference)?;
             let renderer = D3d11PreviewRenderer::new(device)
                 .map_err(|error| GpuError::Invalid(error.to_string()))?;
             info!(
@@ -322,6 +364,18 @@ mod tests {
     /// The CPU stand-in: frames of 0xCC.
     #[derive(Debug)]
     struct FakeCpu;
+
+    impl PreviewTransitionRenderer for FakeCpu {
+        fn render_transition(
+            &self,
+            frame: &PreviewTransition<'_>,
+            sources: &[VideoFrame],
+            width: u32,
+            height: u32,
+        ) -> Result<Vec<u8>, CompositorError> {
+            self.render(frame.to, sources, width, height)
+        }
+    }
 
     impl PreviewRenderer for FakeCpu {
         fn render(

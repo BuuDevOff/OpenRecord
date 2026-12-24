@@ -170,6 +170,8 @@ struct Inner {
     /// Passes layers through their filter chains (ADR-0127); without it
     /// they are drawn unfiltered.
     filters: Option<Arc<dyn SceneFilterer>>,
+    /// Whether captures may hand textures of the renderer's device.
+    gpu_frames: bool,
     /// Draws the fades and wipes of the Program (ADR-0195); without it
     /// they are shown as cuts.
     transitions: Option<Arc<dyn PreviewTransitionRenderer>>,
@@ -238,6 +240,7 @@ impl ProgramPreviewService {
                 chat: None,
                 alerts: None,
                 filters: None,
+                gpu_frames: false,
                 transitions: None,
                 folders: None,
                 videos: None,
@@ -311,6 +314,16 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_filters(mut self, filters: Arc<dyn SceneFilterer>) -> Self {
         self.inner_mut().filters = Some(filters);
+        self
+    }
+
+    /// The same preview, whose captures may deliver GPU frames (ADR-0355):
+    /// the renderer, the filters and the transition renderer it is given
+    /// must then read textures of the device the captures use. A running
+    /// preview is stopped first.
+    #[must_use]
+    pub fn with_gpu_frames(mut self) -> Self {
+        self.inner_mut().gpu_frames = true;
         self
     }
 
@@ -641,6 +654,9 @@ impl Inner {
         .with_network_videos(self.network.clone())
         .with_plugins(self.plugins.clone())
         .with_browser_pages(self.browsers.clone());
+        if self.gpu_frames {
+            inputs = inputs.with_gpu_frames();
+        }
         if let Some(clock) = &self.sound_clock {
             let rank = match self.program {
                 Some(_) => SoundRank::ProgramView,

@@ -577,6 +577,13 @@ impl VideoCaptureSession for WgcCaptureSession {
             signal_losses: self.shared.signal_losses.load(Ordering::Relaxed),
         }
     }
+
+    fn is_device_lost(&self) -> bool {
+        match &self.shared.sink {
+            FrameSink::Gpu(delivery) => delivery.device().removed_reason().is_err(),
+            FrameSink::Readback(_) => false,
+        }
+    }
 }
 
 impl Drop for WgcCaptureSession {

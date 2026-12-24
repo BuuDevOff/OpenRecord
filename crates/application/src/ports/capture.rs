@@ -252,6 +252,13 @@ pub trait VideoCaptureSession: Send + std::fmt::Debug {
 
     /// Snapshot of observable metrics.
     fn metrics(&self) -> VideoCaptureMetricsSnapshot;
+
+    /// Whether the graphics device its frames live on is gone. A session
+    /// also says so with [`CaptureEvent::DeviceLost`], but only when a frame
+    /// arrives, and none may arrive any more.
+    fn is_device_lost(&self) -> bool {
+        false
+    }
 }
 
 /// Video capture factory port.

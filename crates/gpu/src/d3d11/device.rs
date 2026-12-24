@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use windows::core::Interface;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -230,6 +230,21 @@ impl fmt::Debug for D3d11Device {
     }
 }
 
+/// The devices shared, each as long as someone holds it.
+static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
+
+type Shared = (AdapterPreference, Weak<D3d11Device>);
+
+/// The device of `shared` on the adapter `preference` selects, when it is
+/// held and was not lost.
+fn held(shared: &[Shared], preference: AdapterPreference) -> Option<Arc<D3d11Device>> {
+    shared
+        .iter()
+        .filter(|(on, _)| *on == preference)
+        .filter_map(|(_, device)| device.upgrade())
+        .find(|device| device.removed_reason().is_ok())
+}
+
 impl D3d11Device {
     /// Create a device on the adapter `preference` selects.
     ///
@@ -298,6 +313,37 @@ impl D3d11Device {
         });
         tracing::info!(device = ?created, "Direct3D 11 device created");
         Ok(created)
+    }
+
+    /// The device this process shares on the adapter `preference` selects,
+    /// made when nothing holds one or when the one held was lost.
+    ///
+    /// A device costs memory and a pool of driver threads whatever is done
+    /// with it, and textures cannot be drawn on another one: the previews
+    /// and their captures use this one (ADR-0355). Nothing is kept once its
+    /// last user drops it. A pipeline that must not wait for the previews'
+    /// work makes its own with [`create`](Self::create).
+    pub fn shared(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
+        // Held while a device is made: two users starting together share it.
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.retain(|(_, device)| device.strong_count() > 0);
+        if let Some(device) = held(&shared, preference) {
+            return Ok(device);
+        }
+        let device = Self::create(preference)?;
+        shared.retain(|(on, _)| *on != preference);
+        shared.push((preference, Arc::downgrade(&device)));
+        Ok(device)
+    }
+
+    /// The device [`shared`](Self::shared) would give, when someone holds
+    /// one that works. Never makes one.
+    #[must_use]
+    pub fn shared_now(preference: AdapterPreference) -> Option<Arc<Self>> {
+        held(
+            &SHARED.lock().unwrap_or_else(PoisonError::into_inner),
+            preference,
+        )
     }
 
     /// This device's process-unique identity.
@@ -503,6 +549,27 @@ fn missing(what: &str) -> GpuError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_device_is_one_until_its_last_user_lets_go() {
+        // No other test of this process shares one.
+        assert!(D3d11Device::shared_now(AdapterPreference::Warp).is_none());
+        let first = D3d11Device::shared(AdapterPreference::Warp).expect("WARP");
+        let id = first.id();
+        let second = D3d11Device::shared(AdapterPreference::Warp).expect("WARP");
+        assert_eq!(second.id(), id);
+        let own = D3d11Device::create(AdapterPreference::Warp).expect("WARP");
+        assert_ne!(own.id(), id, "a device of its own stays its own");
+        drop(first);
+        let third = D3d11Device::shared(AdapterPreference::Warp).expect("WARP");
+        assert_eq!(third.id(), id);
+        let now = D3d11Device::shared_now(AdapterPreference::Warp);
+        assert_eq!(now.map(|device| device.id()), Some(id));
+        drop((second, third));
+        assert!(D3d11Device::shared_now(AdapterPreference::Warp).is_none());
+        let after = D3d11Device::shared(AdapterPreference::Warp).expect("WARP");
+        assert_ne!(after.id(), id, "nothing is kept once unused");
+    }
 
     #[test]
     fn feature_levels_split_into_major_and_minor() {

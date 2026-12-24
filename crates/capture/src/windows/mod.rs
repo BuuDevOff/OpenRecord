@@ -12,6 +12,8 @@
 //! - [`WindowsCapturePort::with_gpu`]: copied once on the GPU into a pooled
 //!   texture of a shared `openrecord_gpu` device, as `VideoFrame::Gpu`,
 //!   without any readback (ADR-0017).
+//! - [`WindowsCapturePort::on_shared_device`]: the same on the device the
+//!   process shares, for the previews (ADR-0355).
 //!
 //! The desktop of a display in HDR is captured in half floats and brought
 //! down to 8-bit SDR on either path (`hdr_display`, ADR-0303).
@@ -58,9 +60,10 @@ use openrecord_application::ports::capture::{
 };
 use openrecord_application::services::window_keys::{self, WindowIdentity};
 use openrecord_application::ApplicationError;
-use openrecord_gpu::d3d11::D3d11Device;
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameRate, MediaClock};
+use tracing::info;
 use windows::core::IInspectable;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
@@ -173,6 +176,9 @@ enum Delivery {
     Readback,
     /// Pooled textures of this shared device.
     Gpu(Arc<D3d11Device>),
+    /// Pooled textures of the device the process shares on this adapter
+    /// when the session opens; [`Self::Readback`] when there is none.
+    Shared(AdapterPreference),
 }
 
 impl WindowsCapturePort {
@@ -203,12 +209,26 @@ impl WindowsCapturePort {
         }
     }
 
-    /// The shared device frames are delivered on, when the port keeps them
-    /// on the GPU.
+    /// A port that stamps frames on `clock` and keeps them on the device the
+    /// process shares on the adapter `preference` picks
+    /// ([`D3d11Device::shared`], ADR-0355), as [`with_gpu`](Self::with_gpu)
+    /// does on a given one. The device is taken as each session opens: one
+    /// opened after a loss is on the new device. Without any device, frames
+    /// are copied to the CPU as [`new`](Self::new) does.
+    #[must_use]
+    pub fn on_shared_device(clock: Arc<dyn MediaClock>, preference: AdapterPreference) -> Self {
+        Self {
+            clock,
+            delivery: Delivery::Shared(preference),
+        }
+    }
+
+    /// The given device frames are delivered on, when the port was made
+    /// with one.
     #[must_use]
     pub fn gpu_device(&self) -> Option<&Arc<D3d11Device>> {
         match &self.delivery {
-            Delivery::Readback => None,
+            Delivery::Readback | Delivery::Shared(_) => None,
             Delivery::Gpu(device) => Some(device),
         }
     }
@@ -268,8 +288,15 @@ impl WindowsCapturePort {
         config: &VideoCaptureConfig,
         sdr_white_nits: Option<f32>,
     ) -> Result<(FrameSink, IDirect3DDevice), CaptureError> {
-        match &self.delivery {
-            Delivery::Readback => {
+        let device = match &self.delivery {
+            Delivery::Readback => None,
+            Delivery::Gpu(device) => Some(Arc::clone(device)),
+            Delivery::Shared(preference) => D3d11Device::shared(*preference)
+                .inspect_err(|error| info!(%error, "no shared device: frames go to the CPU"))
+                .ok(),
+        };
+        match device {
+            None => {
                 let gpu = d3d::GpuContext::new(
                     d3d::create_device().map_err(|error| backend_error(&error))?,
                 )
@@ -277,9 +304,9 @@ impl WindowsCapturePort {
                 let winrt = gpu.winrt().clone();
                 Ok((FrameSink::Readback(Mutex::new(gpu)), winrt))
             }
-            Delivery::Gpu(device) => {
+            Some(device) => {
                 let delivery = GpuDelivery::new(
-                    Arc::clone(device),
+                    device,
                     config.frame_queue_capacity + TEXTURES_BEYOND_QUEUE,
                     sdr_white_nits,
                 )
