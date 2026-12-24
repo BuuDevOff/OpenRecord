@@ -190,43 +190,366 @@ fn the_capture_names_its_backend() {
     );
 }
 
-#[test]
-fn a_read_that_never_returns_is_a_gap_and_does_not_hold_the_stream() {
-    // A stalled driver: the first read gives a picture, the second blocks
-    // until the test lets it go.
-    let (release, stalled) = crossbeam_channel::bounded::<()>(0);
-    let mut first = true;
-    let reads = Reads::spawn(move || {
-        if !std::mem::take(&mut first) {
-            let _ = stalled.recv();
+/// A camera made here: a media source of one RGB32 stream that gives
+/// `samples` pictures, then stalls, as a driver without a signal does.
+mod stalled {
+    // `#[implement]` generates `#[inline(always)]` conversions.
+    #![allow(clippy::inline_always)]
+
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use windows::core::{implement, IUnknown, IUnknownImpl, Interface, Ref, GUID, HRESULT};
+    use windows::Win32::Media::MediaFoundation::{
+        IMFAsyncCallback, IMFAsyncResult, IMFMediaEvent, IMFMediaEventGenerator_Impl,
+        IMFMediaEventQueue, IMFMediaSource, IMFMediaSource_Impl, IMFMediaStream,
+        IMFMediaStream_Impl, IMFPresentationDescriptor, IMFStreamDescriptor, MEMediaSample,
+        MENewStream, MESourceStarted, MEStreamStarted, MFCreateEventQueue, MFCreateMediaType,
+        MFCreateMemoryBuffer, MFCreatePresentationDescriptor, MFCreateSample,
+        MFCreateStreamDescriptor, MFMediaType_Video, MFVideoFormat_RGB32,
+        MFVideoInterlace_Progressive, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MFMEDIASOURCE_IS_LIVE,
+        MF_E_SHUTDOWN, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+        MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+
+    type Result<T> = windows::core::Result<T>;
+
+    pub const SIZE: (u32, u32) = (64, 48);
+
+    /// Counts itself while it lives: the buffers of a stream live with it.
+    #[derive(Debug)]
+    pub struct Alive(Arc<AtomicU32>);
+
+    impl Alive {
+        fn new(count: &Arc<AtomicU32>) -> Self {
+            count.fetch_add(1, Ordering::SeqCst);
+            Self(Arc::clone(count))
         }
-        Ok(Some(VideoFrame::Cpu {
-            format: PixelFormat::Bgra8,
-            width: 1,
-            height: 1,
-            stride: 4,
-            data: std::sync::Arc::from(vec![0_u8; 4].into_boxed_slice()),
-            color_space: ColorSpace::SRGB,
-            pts: Timestamp::from_nanos(0),
-        }))
-    })
-    .unwrap();
-    let picture = reads.next(Duration::from_secs(30)).unwrap();
-    assert!(picture.is_some());
-    assert!(reads.next(Duration::from_millis(20)).unwrap().is_none());
-    // Closing does not wait for the stuck read either.
-    reads.settle(Duration::from_millis(20));
-    drop(release);
-    assert!(reads.next(Duration::from_secs(30)).unwrap().is_some());
+    }
+
+    impl Drop for Alive {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn queue() -> Result<IMFMediaEventQueue> {
+        // SAFETY: Media Foundation runs: the test holds an `MfRuntime`.
+        unsafe { MFCreateEventQueue() }
+    }
+
+    fn say(queue: &IMFMediaEventQueue, kind: i32, object: &IUnknown) -> Result<()> {
+        // SAFETY: a live queue and object.
+        unsafe {
+            queue.QueueEventParamUnk(kind.cast_unsigned(), &GUID::zeroed(), HRESULT(0), object)
+        }
+    }
+
+    #[allow(missing_debug_implementations)] // Only a source for the reader.
+    #[implement(IMFMediaSource)]
+    pub struct Camera {
+        events: IMFMediaEventQueue,
+        descriptor: IMFStreamDescriptor,
+        samples: u32,
+        stream: Mutex<Option<(IMFMediaStream, IMFMediaEventQueue)>>,
+        over: AtomicBool,
+        alive: Arc<AtomicU32>,
+        _alive: Alive,
+    }
+
+    // SAFETY: Media Foundation's queues and descriptors are free-threaded in
+    // the multithreaded apartment the tests run in; the rest is atomics.
+    unsafe impl Send for Camera {}
+    // SAFETY: as above.
+    unsafe impl Sync for Camera {}
+
+    impl Camera {
+        pub fn source(samples: u32, alive: &Arc<AtomicU32>) -> Result<IMFMediaSource> {
+            let pack = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+            // SAFETY: plain attributes of a type made here.
+            let descriptor = unsafe {
+                let kind = MFCreateMediaType()?;
+                kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                kind.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+                kind.SetUINT64(&MF_MT_FRAME_SIZE, pack(SIZE.0, SIZE.1))?;
+                kind.SetUINT64(&MF_MT_FRAME_RATE, pack(30, 1))?;
+                kind.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+                kind.SetUINT32(
+                    &MF_MT_INTERLACE_MODE,
+                    MFVideoInterlace_Progressive.0.cast_unsigned(),
+                )?;
+                MFCreateStreamDescriptor(1, &[Some(kind)])?
+            };
+            Ok(Self {
+                events: queue()?,
+                descriptor,
+                samples,
+                stream: Mutex::default(),
+                over: AtomicBool::new(false),
+                alive: Arc::clone(alive),
+                _alive: Alive::new(alive),
+            }
+            .into())
+        }
+
+        fn live(&self) -> Result<()> {
+            if self.over.load(Ordering::SeqCst) {
+                return Err(MF_E_SHUTDOWN.into());
+            }
+            Ok(())
+        }
+    }
+
+    impl IMFMediaEventGenerator_Impl for Camera_Impl {
+        fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
+            // SAFETY: a live queue.
+            unsafe { self.events.GetEvent(flags.0) }
+        }
+        fn BeginGetEvent(
+            &self,
+            callback: Ref<'_, IMFAsyncCallback>,
+            state: Ref<'_, IUnknown>,
+        ) -> Result<()> {
+            // SAFETY: as above.
+            unsafe { self.events.BeginGetEvent(callback.as_ref(), state.as_ref()) }
+        }
+        fn EndGetEvent(&self, result: Ref<'_, IMFAsyncResult>) -> Result<IMFMediaEvent> {
+            // SAFETY: as above.
+            unsafe { self.events.EndGetEvent(result.as_ref()) }
+        }
+        fn QueueEvent(
+            &self,
+            kind: u32,
+            extended: *const GUID,
+            status: HRESULT,
+            value: *const PROPVARIANT,
+        ) -> Result<()> {
+            // SAFETY: the caller's pointers, passed on.
+            unsafe {
+                self.events
+                    .QueueEventParamVar(kind, extended, status, value)
+            }
+        }
+    }
+
+    impl IMFMediaSource_Impl for Camera_Impl {
+        fn GetCharacteristics(&self) -> Result<u32> {
+            self.live()?;
+            Ok(MFMEDIASOURCE_IS_LIVE.0.cast_unsigned())
+        }
+        fn CreatePresentationDescriptor(&self) -> Result<IMFPresentationDescriptor> {
+            self.live()?;
+            // SAFETY: one live stream descriptor, selected.
+            unsafe {
+                let made = MFCreatePresentationDescriptor(Some(&[Some(self.descriptor.clone())]))?;
+                made.SelectStream(0)?;
+                Ok(made)
+            }
+        }
+        fn Start(
+            &self,
+            _: Ref<'_, IMFPresentationDescriptor>,
+            _: *const GUID,
+            _: *const PROPVARIANT,
+        ) -> Result<()> {
+            self.live()?;
+            let events = queue()?;
+            let stream: IMFMediaStream = Stream {
+                events: events.clone(),
+                descriptor: self.descriptor.clone(),
+                source: self.to_interface(),
+                left: AtomicU32::new(self.samples),
+                _alive: Alive::new(&self.alive),
+            }
+            .into();
+            say(&self.events, MENewStream.0, &stream.cast()?)?;
+            // SAFETY: live queues; no value.
+            unsafe {
+                let none = PROPVARIANT::default();
+                let zero = GUID::zeroed();
+                self.events.QueueEventParamVar(
+                    MESourceStarted.0.cast_unsigned(),
+                    &raw const zero,
+                    HRESULT(0),
+                    &raw const none,
+                )?;
+                events.QueueEventParamVar(
+                    MEStreamStarted.0.cast_unsigned(),
+                    &raw const zero,
+                    HRESULT(0),
+                    &raw const none,
+                )?;
+            }
+            *self.stream.lock().unwrap() = Some((stream, events));
+            Ok(())
+        }
+        fn Stop(&self) -> Result<()> {
+            self.live()
+        }
+        fn Pause(&self) -> Result<()> {
+            self.live()
+        }
+        fn Shutdown(&self) -> Result<()> {
+            self.live()?;
+            self.over.store(true, Ordering::SeqCst);
+            // SAFETY: live queues; each is shut down once.
+            unsafe {
+                self.events.Shutdown()?;
+                if let Some((_, events)) = self.stream.lock().unwrap().take() {
+                    events.Shutdown()?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[implement(IMFMediaStream)]
+    struct Stream {
+        events: IMFMediaEventQueue,
+        descriptor: IMFStreamDescriptor,
+        source: IMFMediaSource,
+        left: AtomicU32,
+        _alive: Alive,
+    }
+
+    // SAFETY: Media Foundation's queues and descriptors are free-threaded in
+    // the multithreaded apartment the tests run in; the rest is atomics.
+    unsafe impl Send for Stream {}
+    // SAFETY: as above.
+    unsafe impl Sync for Stream {}
+
+    impl IMFMediaEventGenerator_Impl for Stream_Impl {
+        fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
+            // SAFETY: a live queue.
+            unsafe { self.events.GetEvent(flags.0) }
+        }
+        fn BeginGetEvent(
+            &self,
+            callback: Ref<'_, IMFAsyncCallback>,
+            state: Ref<'_, IUnknown>,
+        ) -> Result<()> {
+            // SAFETY: as above.
+            unsafe { self.events.BeginGetEvent(callback.as_ref(), state.as_ref()) }
+        }
+        fn EndGetEvent(&self, result: Ref<'_, IMFAsyncResult>) -> Result<IMFMediaEvent> {
+            // SAFETY: as above.
+            unsafe { self.events.EndGetEvent(result.as_ref()) }
+        }
+        fn QueueEvent(
+            &self,
+            kind: u32,
+            extended: *const GUID,
+            status: HRESULT,
+            value: *const PROPVARIANT,
+        ) -> Result<()> {
+            // SAFETY: the caller's pointers, passed on.
+            unsafe {
+                self.events
+                    .QueueEventParamVar(kind, extended, status, value)
+            }
+        }
+    }
+
+    impl IMFMediaStream_Impl for Stream_Impl {
+        fn GetMediaSource(&self) -> Result<IMFMediaSource> {
+            Ok(self.source.clone())
+        }
+        fn GetStreamDescriptor(&self) -> Result<IMFStreamDescriptor> {
+            Ok(self.descriptor.clone())
+        }
+        fn RequestSample(&self, token: Ref<'_, IUnknown>) -> Result<()> {
+            let left = self.left.load(Ordering::SeqCst);
+            if left == 0 {
+                // The driver stalls: the sample never comes.
+                return Ok(());
+            }
+            self.left.store(left - 1, Ordering::SeqCst);
+            let bytes = SIZE.0 * SIZE.1 * 4;
+            // SAFETY: a buffer and a sample made here; the token is the
+            // caller's.
+            unsafe {
+                let buffer = MFCreateMemoryBuffer(bytes)?;
+                buffer.SetCurrentLength(bytes)?;
+                let sample = MFCreateSample()?;
+                sample.AddBuffer(&buffer)?;
+                sample.SetSampleTime(0)?;
+                sample.SetSampleDuration(333_333)?;
+                if let Some(token) = token.as_ref() {
+                    sample.SetUnknown(
+                        &windows::Win32::Media::MediaFoundation::MFSampleExtension_Token,
+                        token,
+                    )?;
+                }
+                say(&self.events, MEMediaSample.0, &sample.cast()?)
+            }
+        }
+    }
+}
+
+fn camera(samples: u32, alive: &std::sync::Arc<std::sync::atomic::AtomicU32>) -> MfDeviceStream {
+    let runtime = MfRuntime::acquire().unwrap();
+    let source = stalled::Camera::source(samples, alive).unwrap();
+    let mode = {
+        // SAFETY: a live source of one stream of one type.
+        let kind = unsafe {
+            let descriptor = source.CreatePresentationDescriptor().unwrap();
+            let (mut selected, mut stream) = (BOOL::default(), None);
+            descriptor
+                .GetStreamDescriptorByIndex(0, &raw mut selected, &raw mut stream)
+                .unwrap();
+            let handler = stream.unwrap().GetMediaTypeHandler().unwrap();
+            handler.GetMediaTypeByIndex(0).unwrap()
+        };
+        mode_of(&kind).unwrap()
+    };
+    MfDeviceStream::over(source, None, mode, runtime).unwrap()
 }
 
 #[test]
-fn a_failed_read_ends_the_stream() {
-    let reads = Reads::spawn(|| Err(VideoDeviceError::NotFound)).unwrap();
-    let wait = Duration::from_secs(30);
-    assert_eq!(reads.next(wait).err(), Some(VideoDeviceError::NotFound));
-    assert!(matches!(
-        reads.next(wait),
-        Err(VideoDeviceError::Backend { .. })
-    ));
+fn a_camera_that_stalls_is_a_gap_and_leaves_nothing_behind_once_closed() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let alive = std::sync::Arc::new(AtomicU32::new(0));
+    for _ in 0..5 {
+        let mut stream = camera(3, &alive);
+        let mut pictures = 0;
+        for _ in 0..20 {
+            if let Some(frame) = stream.next_frame().unwrap() {
+                let (width, height, ..) = pixels(&frame);
+                assert_eq!((width, height), stalled::SIZE);
+                pictures += 1;
+            } else if pictures == 3 {
+                break;
+            }
+        }
+        assert_eq!(pictures, 3);
+        // The next sample was asked for and never comes.
+        assert!(stream.next_frame().unwrap().is_none());
+        assert!(alive.load(Ordering::SeqCst) > 0);
+        let closing = std::time::Instant::now();
+        drop(stream);
+        assert!(closing.elapsed() < CLOSE_WAIT, "{:?}", closing.elapsed());
+    }
+    // Media Foundation lets go on its own threads.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while alive.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(alive.load(Ordering::SeqCst), 0, "sources and streams kept");
+}
+
+/// Media Foundation never answers a read that was waiting when its source
+/// was shut down: what a synchronous read waited for without end.
+#[test]
+fn a_read_is_never_answered_once_the_source_is_shut_down_and_holds_nothing() {
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let mut stream = camera(1, &alive);
+    while stream.next_frame().unwrap().is_none() {}
+    shut_down(&stream.source, None);
+    let asked = std::time::Instant::now();
+    assert!(stream.next_frame().unwrap().is_none());
+    assert!(asked.elapsed() < READ_WAIT * 4, "{:?}", asked.elapsed());
+    let closing = std::time::Instant::now();
+    drop(stream);
+    assert!(closing.elapsed() < CLOSE_WAIT, "{:?}", closing.elapsed());
 }
