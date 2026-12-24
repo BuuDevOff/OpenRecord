@@ -286,6 +286,11 @@ encoder runtimes. This section records what the vendors' own pages say.
 This section is our reading of the texts below, not legal advice:
 counsel to confirm before the owner relies on it.
 
+**Since 2026-12-24 `LICENSE` is the Open Record License 1.0.** The clauses
+named below are those of the draft it replaced. The ban on competing
+products (§3.6) is gone; the ban on resale stays (condition 2), so the
+conclusion is the same: GPL code cannot be combined with Open Record.
+
 - **GPL-2.0** (text read from the `LICENSE-GPLv2` file in the `self_cell`
   1.3.0 package):
   - §2(b): a work that contains or is derived from the Program must be

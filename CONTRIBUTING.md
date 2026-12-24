@@ -8,7 +8,7 @@ Before contributing please read:
 
 - [README.md](README.md) — development status and project goals
 - [TASK.md](TASK.md) — the authoritative, dependency-ordered roadmap
-- [LICENSE](LICENSE) — the draft Source Available license
+- [LICENSE](LICENSE) — the Open Record License 1.0
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [SECURITY.md](SECURITY.md)
 - [The developer guide](docs/dev/README.md) — building and testing on
@@ -27,7 +27,7 @@ Before contributing please read:
    equivalent to "works".
 3. **No OBS code copies.** OBS Studio is a behavioral reference. Its
    GPL-licensed source must not be copied, translated or adapted into Open
-   Record while the project is under a Source Available license.
+   Record: its license forbids resale, which the GPL does not allow.
 4. **No secrets in Git.** Keys, tokens, credentials, personal recordings and
    local configuration stay out of the repository. See `.gitignore`.
 5. **No destructive history rewriting.** No `git push --force` on `main` or on
@@ -145,7 +145,8 @@ Releases are built and published by `.github/workflows/release.yml`
 
 When `ci` passes on that commit, the workflow builds the Windows, Linux and
 macOS programs, packs them with the license files and checksums, and
-publishes `v<version>` with the changelog section as its notes. A `0.x`
+publishes the Windows files as `v<version>` with the changelog section as
+its notes. A `0.x`
 version is a pre-release. Do not call a release alpha, beta or stable
 before its gate in
 [`docs/progress/release-review.md`](docs/progress/release-review.md#release-gates)
@@ -218,14 +219,14 @@ are explicit blockers, not silent assumptions.
 
 By submitting a contribution you agree that:
 
-1. You have the right to license your contribution under the Open Record
-   license in effect at the time of merge.
-2. Your contribution may be re-licensed under the final approved Open Record
-   license, including variants adopted after the current draft.
+1. You own your contribution or have the right to submit it, and you license
+   it to everyone under the [Open Record License 1.0](LICENSE).
+2. You keep the copyright in what you wrote. The project cannot put your
+   contribution under other terms without your agreement.
 3. You preserve third-party copyright notices and licenses, and declare any
    third-party code you include in your contribution.
 
-A formal CLA or DCO may be introduced before the first alpha release.
+There is no other agreement to sign.
 
 ## Questions
 

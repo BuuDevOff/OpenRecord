@@ -5,6 +5,13 @@ adopted: who holds the copyright, what in this repository belongs to
 others, whether contributors should sign an agreement, and whether the
 dependencies' licences allow the terms of `LICENSE` 0.2-DRAFT.
 
+- **Decided by the owner on 2026-12-24:** `LICENSE` is now the Open Record
+  License 1.0, the MIT text plus a ban on resale. Everyone who wrote a part
+  owns that part and licenses it under the same terms; no CLA and no DCO.
+  So the project cannot change the terms of someone else's part without
+  their agreement. The copyright line names the account `BuuDevOff` and the
+  contributors; no lawyer has read the licence. What follows was written
+  before, about the draft 0.2, and explains the choices there were.
 - **Not legal advice.** An analysis for the owner and for counsel. It
   changes no licence, and the owner signs what is decided at the end.
 - **State:** 2026-12-22, `main` at `b757f0d5`.

@@ -51,7 +51,7 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 # Deny any transitive dependency whose license would conflict with the Open
-# Record license draft. Today GPL-only crates are rejected by the
+# Record license. Today GPL-only crates are rejected by the
 # [licenses] allow-list below; a proposal for this list, for the owner,
 # is in the dependency matrix (docs/licensing/dependency-license-matrix.md).
 deny = []
@@ -59,7 +59,7 @@ deny = []
 [licenses]
 version = 2
 # Allowed-list approach: only licenses explicitly reviewed for compatibility
-# with the Open Record Source Available draft may ship. Audited in ADRs.
+# with the Open Record License may ship. Audited in ADRs.
 # Which crates use each license, and its duties for a binary release:
 # docs/licensing/dependency-license-matrix.md.
 allow = [
@@ -74,14 +74,14 @@ allow = [
     "CC0-1.0",
     "MPL-2.0",
 ]
-# Deny copyleft licenses that are incompatible with the current Source
-# Available draft until an owner decision is recorded. See TASK.md section 2.
+# Deny copyleft licenses that are incompatible with the Open Record
+# License until an owner decision is recorded. See TASK.md section 2.
 exceptions = []
 confidence-threshold = 0.9
 
 [licenses.private]
-# Our own crates are `publish = false` and carry the draft Open Record
-# license (LicenseRef-OpenRecord-SAL-0.2-DRAFT), which is not an SPDX
+# Our own crates are `publish = false` and carry the Open Record
+# License (LicenseRef-OpenRecord-1.0), which is not an SPDX
 # identifier. The allow-list above governs third-party code only.
 ignore = true
 

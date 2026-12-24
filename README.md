@@ -17,7 +17,7 @@
   <a href="https://github.com/BuuDevOff/OpenRecord/graphs/contributors"><img src="https://img.shields.io/github/contributors/BuuDevOff/OpenRecord" alt="Contributors" /></a>
   <br/>
   <a href="docs/progress.md"><img src="https://img.shields.io/badge/status-pre--alpha-red" alt="Status: pre-alpha" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Source%20Available%20%28draft%29-orange" alt="License: Source Available (draft)" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Open%20Record%201.0-blue" alt="License: Open Record License 1.0" /></a>
   <a href="#platforms"><img src="https://img.shields.io/badge/checked%20on-Windows%2011-blue" alt="Checked on Windows 11" /></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-dea584" alt="Rust 1.100.1" /></a>
 </p>
@@ -32,8 +32,9 @@ Electron, no Tauri, no web shell.
 
 **Pre-alpha. Windows only for now, and not yet stable.** Do not rely on it
 for recordings you cannot afford to lose. Settings files and interfaces can
-still change. There is no published release yet (the workspace version is
-`0.0.0`): build from source.
+still change. The first version for testers is `0.1.0-alpha.1`, on the
+[releases page](https://github.com/BuuDevOff/OpenRecord/releases); it is
+not code-signed, so Windows warns before it opens the installer.
 
 - The app has been opened and run on **one Windows 11 machine** (NVIDIA RTX
   3090 Ti). Most features below are covered by automated tests, many of them
@@ -195,7 +196,7 @@ tried" means nobody has done it by hand in the app's window yet.
   Advanced reports what this computer offers (GPU adapters, capture APIs,
   encoders).
 - **Updates.** Settings > Updates checks the GitHub releases; a development
-  build or version `0.0.0` never checks, so no update has been offered yet.
+  build or version `0.0.0` never checks. No update has been offered yet.
 
 ### Built, not yet reached by the app
 
@@ -217,7 +218,7 @@ Code with tests that the app does not use yet:
   scene is laid out there, and records and streams it.
 - HDR recordings and streams, the sound of a network video, and
   capturing a game that Windows.Graphics.Capture cannot see.
-- Installers published as releases.
+- Signed installers.
 
 ## Screenshots
 
@@ -400,9 +401,8 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 every change records its evidence in [`docs/progress.md`](docs/progress.md),
 and "compiles on three OSes" does not count as "works on three OSes".
 
-By submitting a pull request you agree that your contribution may be
-re-licensed under the final approved license. A CLA may be adopted before the
-first alpha release.
+You keep the copyright in what you contribute, and license it under the
+same terms as the rest of the project.
 
 ### Contributors
 
@@ -417,18 +417,20 @@ private process described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Open Record is distributed under a **draft Source Available license**
-(see [LICENSE](LICENSE)). This is **not** OSI-approved open source. In short:
+The [Open Record License 1.0](LICENSE) is the MIT license with one more
+condition: do not resell Open Record.
 
-- You may use Open Record, including commercially, to record, stream and
-  sell the content you produce.
-- You may not sell Open Record or modified copies of it.
-- You may not use its code, components or core functionality to build a
-  competing capture, streaming, mixing or encoding product.
-- Redistribution keeps the license, the NOTICE file and attribution.
+- You may use, copy, change and share the code, and use parts of it in
+  your own products, commercial ones included.
+- You may not sell Open Record, a modified copy of it, or a product or
+  service whose value comes mainly from it.
+- What you record and stream is yours: sell it, monetise it.
+- Keep the copyright notice and the license. Everyone who wrote a part of
+  the code owns that part.
 
-The license is a draft pending legal review (governing law, CLA and
-trademark policy are still open) and is not yet in force.
+Because it forbids resale, it is not an open source license by the
+[Open Source Definition](https://opensource.org/osd): the source is open to
+read, change and share, with that one limit.
 
 ## Attribution
 

@@ -1,220 +1,45 @@
-Open Record Source Available License
-Version 0.2-DRAFT (2026-12-12)
+Open Record License 1.0
 
-STATUS: THIS LICENSE IS A WORKING DRAFT PENDING OWNER AND LEGAL REVIEW.
-IT IS NOT YET IN FORCE. It is published to collect feedback and to make the
-intended terms explicit. Nothing in this draft creates a legally binding
-obligation until the owner and, where appropriate, legal counsel have
-reviewed, amended and approved a final version. Until that happens, the
-Software is made available to the public strictly under the terms of this
-DRAFT, on a best-effort basis, and the owner reserves the right to modify,
-withdraw or replace it entirely at any time.
+Copyright (c) 2026 BuuDevOff and the Open Record contributors
 
-This license is NOT OSI-approved open source. It is a Source Available
-license: You may use the Software, including commercially, to produce and
-distribute content, but You may not sell the Software or use its code,
-components or core functionality to build a competing product.
+Everyone who wrote a part of this software owns the copyright in that part
+and licenses it to you under these terms.
 
-Copyright (c) 2026 BuuDevOff. All rights reserved. The copyright holder of
-record will be confirmed and may be amended during owner review.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish and distribute the Software, and to use the
+Software or parts of it in other products, commercial ones included, and to
+permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
 
--------------------------------------------------------------------------------
+1. Keep the notice. The copyright notice above and this license shall be
+   included in all copies or substantial portions of the Software, which stay
+   under this license.
 
-1. Definitions
+2. Do not resell it. You may not sell the Software. To sell means to ask for
+   money or anything else of value, such as a price, a subscription, a license
+   fee or a fee for hosted access, in exchange for:
 
-   1.1 "Software" means the Open Record source code, binaries, documentation,
-       build tooling and any other material distributed in this repository,
-       excluding third-party components distributed under their own licenses.
+   a. the Software or a copy of it, modified or not, as source code or as a
+      program; or
+   b. a product or service whose value comes entirely or mainly from the
+      Software.
 
-   1.2 "Licensor" means the copyright holder identified above.
+   A product that uses parts of the Software and whose value comes mainly from
+   something else may be sold.
 
-   1.3 "You" means any individual or legal entity exercising rights under
-       this License, directly or through an agent.
+3. What you make with it is yours. This license puts no condition on the
+   recordings, streams and other content you make with the Software: you may
+   sell them and earn money from them. Donations that give no access in return,
+   and paid support, training or custom work, are not a sale of the Software.
 
-   1.4 "Modification" means any addition to, deletion from or alteration of
-       the Software, in whole or in part.
+Components written by others keep their own licenses; see NOTICE and
+THIRD-PARTY-NOTICES.html.
 
-   1.5 "Distribute" means to make the Software or a Modification of it
-       available to any third party, in source or binary form, including by
-       network service, download, physical media or redistribution within an
-       organization that is not solely controlled by You.
-
-   1.6 "Commercial Sale" means charging a fee specifically for the Software
-       or for a Modification of it, whether as a direct purchase price, a
-       subscription fee, a per-user fee, a per-installation fee, or any
-       equivalent arrangement in which payment is directly conditioned on
-       access to the Software or Modification.
-
-   1.7 "Competing Product" means any software, library, software
-       development kit, service or device whose purpose is screen, window,
-       game, camera or audio capture, scene composition, audio mixing,
-       video or audio encoding, recording or live streaming, or that
-       otherwise substitutes for the Software or for one of its core
-       components, whether offered free of charge or for a fee.
-
-2. Grant
-
-   Subject to compliance with this License, the Licensor grants You a
-   worldwide, royalty-free, non-exclusive, non-transferable and revocable
-   license to:
-
-   (a) obtain, inspect and study the source code of the Software;
-   (b) use the Software for personal, educational, research, internal
-       evaluation, contribution and content-production purposes, including
-       personal and professional recording and streaming of content that
-       You own or are otherwise authorized to capture and distribute;
-   (c) make Modifications of the Software for the purposes permitted above;
-   (d) Distribute the Software and Modifications under the conditions of
-       Section 3.
-
-3. Conditions
-
-   3.1 Attribution. Any Distribution of the Software or a Modification must
-       prominently preserve:
-
-       (a) this License in full, including this notice and all copyright
-           notices;
-       (b) the NOTICE file and any other attribution, copyright,
-           trademark and patent notices contained in the Software;
-       (c) a clear reference to the upstream project at
-           https://github.com/BuuDevOff/OpenRecord and to the name
-           "Open Record";
-       (d) an unambiguous statement identifying which portions, if any,
-           are Modifications introduced by You, and when they were made.
-
-   3.2 Source availability of Modifications. If You Distribute a
-       Modification in binary form, You must offer the corresponding source
-       of the Modification under this License, at no additional charge, to
-       every recipient of the binary.
-
-   3.3 No Commercial Sale of the Software. You may not engage in a
-       Commercial Sale of the Software or of a Modification. Charging for
-       support, hosting, training, integration services, custom development
-       work or content produced with the Software is not a Commercial Sale
-       of the Software, provided that access to the Software itself and to
-       its Modifications remains available to the paying party under this
-       License.
-
-   3.4 Donations and sponsorship. Accepting voluntary donations, grants or
-       sponsorships that are not conditioned on access to the Software or a
-       Modification is expressly permitted and is not a Commercial Sale.
-
-   3.5 Commercial use of the Software and its output. You may use the
-       Software for commercial purposes, including in a business or
-       professional setting, to capture, record, stream and distribute
-       content. Monetized streaming, advertising, sponsorships, paid
-       subscriptions, client work and the sale of recordings or other
-       content produced with the Software are permitted and are not a
-       Commercial Sale under Section 3.3. This License places no
-       restriction on the content You produce.
-
-   3.6 No Competing Products. You may not, without the prior written
-       permission of the Licensor, use the Software, a Modification, or
-       any part of their source code, components, libraries, algorithms or
-       architecture to build, offer, Distribute or sell a Competing
-       Product. This Section does not restrict:
-
-       (a) Modifications made, and forks published, solely to contribute
-           them to the upstream project;
-       (b) private use of Modifications that are not Distributed;
-       (c) extensions built against an official Open Record plugin
-           software development kit, which will be governed by its own
-           terms once published.
-
-   3.7 No endorsement. You may not use the name, logo, trademarks or any
-       other identifying marks of the Licensor or of Open Record to endorse
-       or promote derived products or services without the prior written
-       permission of the Licensor.
-
-   3.8 Trademark. This License does not grant any trademark rights. The
-       name "Open Record" and any related logos are reserved. Fair
-       descriptive use of the name to refer to the Software is permitted.
-
-   3.9 Preservation of third-party licenses. The Software incorporates or
-       may incorporate third-party components distributed under their own
-       licenses. Those components remain governed by their respective
-       licenses, which take precedence over this License for those
-       components. The NOTICE file lists such components and their terms.
-
-   3.10 Prohibited uses. You may not use the Software in a manner that
-       violates applicable law, including laws governing privacy,
-       surveillance, interception of communications, copyright and
-       platform terms of service. You must not use the Software to bypass
-       digital rights management or platform content protection measures.
-
-4. Contributions
-
-   4.1 Unless You explicitly declare otherwise, any contribution You
-       intentionally submit for inclusion in the Software shall be
-       licensable by the Licensor under this License, and You represent
-       that You have the right to grant that license.
-
-   4.2 The owner may adopt a Contributor License Agreement (CLA) or
-       Developer Certificate of Origin (DCO) process before the first
-       stable release. Pending that, the preceding paragraph controls.
-
-   4.3 The Licensor reserves the right to re-license the Software under a
-       different license in the future, including an OSI-approved open
-       source license, after consulting contributors as appropriate.
-
-5. Termination
-
-   5.1 This License terminates automatically if You materially breach any
-       of its terms. Upon termination You must cease all use and
-       Distribution of the Software and destroy all copies in your
-       possession or control, except where applicable law prohibits such
-       destruction.
-
-   5.2 The Licensor may reinstate this License to You at the Licensor's
-       sole discretion upon written notice.
-
-   5.3 Sections 6 and 7 survive termination.
-
-6. Disclaimer of Warranty
-
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT,
-   TITLE, ACCURACY AND SECURITY. YOU ASSUME ALL RISK ARISING OUT OF YOUR
-   USE AND DISTRIBUTION OF THE SOFTWARE.
-
-7. Limitation of Liability
-
-   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
-   LICENSOR OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-   SPECIAL, EXEMPLARY OR CONSEQUENTIAL DAMAGES, OR FOR ANY LOST PROFITS,
-   LOST REVENUE, LOST DATA, SERVICE INTERRUPTION OR LOSS OF GOODWILL,
-   HOWEVER CAUSED AND UNDER ANY THEORY OF LIABILITY, ARISING OUT OF OR IN
-   CONNECTION WITH THIS LICENSE OR THE USE, INABILITY TO USE OR
-   DISTRIBUTION OF THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-   SUCH DAMAGES.
-
-8. Governing law and severability
-
-   8.1 [OPEN QUESTION — AWAITING OWNER DECISION] The governing law and
-       jurisdiction for this License will be specified by the owner before
-       the license is finalized.
-
-   8.2 If any provision of this License is held unenforceable, the
-       remaining provisions remain in effect to the maximum extent
-       permitted by law.
-
--------------------------------------------------------------------------------
-
-END OF DRAFT.
-
-Review checklist for the owner and legal counsel (non-binding):
-
-  * Confirm the copyright holder of record and any assignment arrangements.
-  * Decided by the owner on 2026-12-12: commercial use of the Software and
-    of its output is permitted (Section 3.5); selling the Software and
-    building a Competing Product from it are prohibited (Sections 3.3,
-    3.6, definition 1.7). Have counsel review the scope and enforceability
-    of Section 3.6 in the chosen jurisdiction.
-  * Decide Section 8.1 (governing law and jurisdiction).
-  * Decide whether to add a time-delayed open source conversion (e.g.
-    BSL-style) and on what terms.
-  * Decide whether to require a CLA/DCO (Section 4.2) and which.
-  * Audit dependency licenses for compatibility with Sections 3.1-3.3
-    before any dependency with restrictive terms (e.g. GPL) is adopted.
-  * Review trademark strategy (Sections 3.7-3.8).
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

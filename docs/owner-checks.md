@@ -31,8 +31,9 @@ is Ctrl+Shift+J.
 - [ ] **Record with a microphone.** Settings > Audio > Sources, add it,
   record ten seconds and play the file. No microphone has ever been
   opened by Open Record.
-- [ ] **Name the copyright holder**: your full legal name or a company,
-  and the country. The licence draft cannot take effect without it.
+- [ ] **Name the copyright holder**, if you want a legal name or a company
+  on the licence: it names the account `BuuDevOff` today, and a licence is
+  easier to enforce for a person or a company.
   ([who owns what](licensing/ownership-and-contributions.md#what-the-owner-decides))
 - [ ] **Turn on private vulnerability reporting**: GitHub > Settings >
   Advanced Security (or `gh api -X PUT
@@ -269,9 +270,8 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
 
 Release and law:
 
-- [ ] The final licence with counsel: governing law (`LICENSE` 8.1), the
-  reach of 3.6, a conversion to open source with time, the trademark
-  policy; and a CLA, a DCO or neither for contributors.
+- [ ] Have a lawyer read `LICENSE` (the Open Record License 1.0, chosen on
+  2026-12-24), and decide a policy for the name and the logo.
 - [ ] The patent questions of H.264, HEVC and AAC, and four licence
   questions: [codecs](licensing/codec-patents-and-redistribution.md#owner-decisions),
   [dependencies](licensing/dependency-license-matrix.md#owner-decisions).

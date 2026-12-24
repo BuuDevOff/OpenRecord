@@ -1,9 +1,8 @@
 Open Record
-Copyright (c) 2026 BuuDevOff. All rights reserved.
+Copyright (c) 2026 BuuDevOff and the Open Record contributors
 
-This product includes software distributed under the Open Record Source
-Available License (draft). See the LICENSE file for the full text of the
-license.
+This product is distributed under the Open Record License 1.0. See the
+LICENSE file for its full text.
 
 This project is designed to interoperate with, and in some cases to link
 against, third-party components. Those components remain governed by their
@@ -91,8 +90,7 @@ their copyrights are acknowledged:
   GPL-2.0-or-later. See https://github.com/obsproject/obs-studio .
   OBS is referenced in documentation as a behavioral reference ONLY. No
   OBS source code is copied, translated or adapted into Open Record under
-  the draft Source Available license, which is incompatible with GPL
-  redistribution terms.
+  its license, which is incompatible with GPL redistribution terms.
 
 - FFmpeg — Copyright (c) FFmpeg contributors, licensed under LGPL-2.1-or-later
   or GPL-2.0-or-later depending on the configuration used. See

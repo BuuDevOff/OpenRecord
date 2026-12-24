@@ -82,9 +82,10 @@ GitHub's private vulnerability reporting is off, so the link of
 
 ## Licensing
 
-- **`LICENSE` is 0.2-DRAFT and says it is not in force.** Open: the
-  holder's legal name, CLA or DCO, governing law, counsel on 3.6, a
-  conversion with time, trademark policy (1.5a). The review of who owns
+- **`LICENSE` is the Open Record License 1.0** since 2026-12-24, by the
+  owner's decision: MIT plus no resale, contributors keep their copyright,
+  no CLA. Open: a lawyer has not read it, and there is no policy for the
+  name and the logo (1.5a). The review of who owns
   what and of the agreements is
   [`../licensing/ownership-and-contributions.md`](../licensing/ownership-and-contributions.md).
 - **Dependencies:** the
@@ -152,6 +153,10 @@ release; `cargo run -p xtask -- check-secrets` clean.
 6. File formats and the plugin protocol are frozen under the rules of
    `CONTRIBUTING.md`.
 
+**The owner published `0.1.0-alpha.1` before this gate passed** (decision of
+2026-12-24): the checks of point 2 were not done from the installer, and the
+README has no screenshots yet. The release notes say what was not tried.
+
 Linux and macOS are not part of these gates: their files ship marked
 untested, or not at all, until "After V1" is done.
 
@@ -165,7 +170,7 @@ Sections 3 and 8 to 13 have no open box.
 
 | Box | What is left | Waits for |
 |---|---|---|
-| 1.5a Owner and legal approval of the final license | governing law (`LICENSE` 8.1), counsel on 3.6, CLA or DCO, conversion with time, trademark policy | a decision, an account or counsel |
+| 1.5a Owner and legal approval of the final license | a lawyer's reading of the Open Record License 1.0, a policy for the name | a decision, an account or counsel |
 | Identify actual copyright holder | the holder's legal name; the rest is reviewed in `docs/licensing/ownership-and-contributions.md` | a decision, an account or counsel |
 | 1.7b Branch protection on `main` with the `ci` and `cargo-deny` checks required | `bash tools/github/protect-main.sh --apply`, once nobody pushes straight to `main`; it asks for cargo-audit too since `a24aa959` | a decision, an account or counsel |
 
