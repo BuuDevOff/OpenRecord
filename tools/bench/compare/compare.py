@@ -273,12 +273,16 @@ def table():
         for p in('idle','rec','after'):
             for k in('cpu','ws','private','vram','gpu_3d','gpu_encode'): line(p+' '+k,lambda r:[r[p][k]] if p in r else [])
         for k in('created_ms','stop_ms','lost_ms','mbps'): line(k,lambda r:[f[k] for f in r.get('files',[])])
+def shown():
+    """A recording without the clip on the display says nothing."""
+    _,x,y=display(); on=[r for _,r in windows(player.pid) if r[0]<=x+90<r[2] and r[1]<=y+90<r[3]]
+    if not on: sys.exit('the clip is not on the display any more: run this again')
 def campaign(what):
     order=lambda n:('or','obs') if n%2 else ('obs','or')
     setup(*((3840,2160,40000) if what=='uhd' else (1920,1080,12000)))
     for n in range(0 if what=='start' else 1,ARGS.runs+1):
-        if what=='solo': [take([a],'1080p',n,25,40,2) for a in order(n)]
-        if what=='uhd': [take([a],'2160p',n,0,30,0) for a in order(n)]
+        if what=='solo': [(take([a],'1080p',n,25,40,2),shown()) for a in order(n)]
+        if what=='uhd': [(take([a],'2160p',n,0,30,0),shown()) for a in order(n)]
         if what=='both': take(['or','obs'],'both',n,20,35,2)
         if what=='start':  # run 0 fills the caches and is left out of the table
             for a in order(n): r=launch(a); time.sleep(1); put(tag='start',app=a,run=n,launch=r,close_ms=close(a)); time.sleep(2)
@@ -288,7 +292,7 @@ if __name__=='__main__':
         if not(ARGS.openrecord and ARGS.obs and ARGS.clip): sys.exit('give --openrecord, --obs and --clip')
         if any(p.info['name'] in('openrecord.exe','obs64.exe') for p in psutil.process_iter(['name'])): sys.exit('close Open Record and OBS first')
         _,x,y=display()
-        player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip]); time.sleep(4)
+        player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-an','-fs','-noborder','-alwaysontop','-left',str(x+90),'-top',str(y+90),'-loop','0',ARGS.clip],env={**os.environ,'SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS':'0'}); time.sleep(4); shown()
     try:
         for x in runs: campaign(x)
     finally:

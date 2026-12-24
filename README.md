@@ -332,8 +332,8 @@ NVIDIA RTX 3090 Ti, release builds:
   window in 0.33 s (OBS 1.27 s) and records with 175 MiB of memory (OBS
   242 MiB). While recording, Open Record takes about 9 % of a core and OBS
   12 %, with ranges that overlap (3 and 5 runs, counted in cycles). OBS uses
-  less video memory and repeats fewer pictures (0.02 %, Open Record
-  0.69 %, a defect to fix)
+  less video memory. Open Record repeats 1 or 2 pictures of about 2870 and
+  OBS 2, over 3 and 2 runs
   ([every figure and its limits](docs/benchmarks/obs-2026-12-24/README.md)).
 
 The runs against the pinned OBS version are still to be made

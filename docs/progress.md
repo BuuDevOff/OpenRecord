@@ -53,6 +53,25 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — No picture of the screen skipped or drawn twice
+
+- Implementation: ADR-0359. Windows is asked for frames twice as often as
+  the canvas draws, since it passed over those that came a little early;
+  and an input keeps the last two frames of a source about as fast as the
+  canvas, each for its own slot.
+- Measured on one Windows 11 computer with an NVIDIA card, a clip at 60 on
+  a display at 60 Hz, the main one at 100 Hz: 23, 24 and 28 repeated
+  pictures of about 2870 before, 1, 1 and 2 after, 2 and 2 for OBS Studio
+  ([figures](benchmarks/obs-2026-12-24/README.md)).
+- `compare.py` now stops when its clip is no longer on the display.
+- Tests and actual results: clippy without a warning; 8508 of 8509 tests
+  passed on this Windows computer in one go. `cpu_load` read 6.21 % for a
+  floor of 6.25 % while the other tests kept every core busy; alone it
+  passed five times out of five.
+- Limits: a picture can be drawn one slot later than before; screens at
+  other rates are covered by tests on numbers only; about 0.4 % of a core
+  and 18 MiB more.
+
 ### 2026-12-24 — Less processor time, at rest and while recording
 
 - Task / milestone: `TASK.md` 13 and 15, asked by the owner.

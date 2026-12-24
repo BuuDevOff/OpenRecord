@@ -60,7 +60,7 @@ to highest.
   run each, recording took 9.0 % and 8.6 %, idle 4.9 % and 7.0 %.
 - Without sound. The meters of a real one draw the window more often.
 - Pictures equal to the one before: 32 and 80 of about 2870 before, 25, 28
-  and 44 after, 0 to 2 for OBS. The defect below is still there.
+  and 44 after, 0 to 2 for OBS. ADR-0359 removed them, see below.
 - Starts took 0.33 to 0.92 s in these runs, with the old build as with the
   new one, and OBS 1.2 to 3.5 s: the computer was busier.
 
@@ -82,6 +82,25 @@ to highest.
 | Stop key to file released | 87 ms (54–106) | 122 ms (111–123) |
 | Pictures equal to the one before | 2 of 6802 | 0 of 7137 |
 
+## Repeated pictures, before and after ADR-0359
+
+The display of the clip refreshes at 60 Hz and the main one at 100 Hz.
+Same clip and settings, 48 s each, the builds in turn.
+
+| | Before | After | OBS Studio |
+|---|---|---|---|
+| Pictures equal to the one before, of about 2870 | 23, 24, 28 | 1, 1, 2 | 2, 2 |
+| Processor, recording (2 runs in turn) | 9.3 % | 9.7 % | not in these runs |
+| Processor, idle | 5.0 % | 5.4 % | not in these runs |
+| Private bytes, recording | 345 MiB | 363 MiB | not in these runs |
+| Video memory, recording | 232 MiB | 258 MiB | not in these runs |
+
+The first run of each build and those of OBS come from two series of
+which only the first recordings count: the clip was missing from the
+others, for both applications, so they were left out. The four runs in turn are in
+`results-repeats.jsonl`. Not measured again: 2160p, both at once, and
+screens at other rates.
+
 ## What to take from it
 
 - Open Record starts, starts a recording and closes sooner, and holds
@@ -89,9 +108,9 @@ to highest.
 - Open Record used more of the processor than OBS until ADR-0358. Since
   then it uses about as much while recording, and a little less idle.
 - OBS uses less video memory.
-- **A defect of Open Record:** 14 to 25 pictures of each 48 s 1080p
-  recording repeat the one before, although its log counts
-  `repeated=0`. The cause is not known yet.
+- Until ADR-0359, 14 to 44 pictures of each 48 s 1080p recording of Open
+  Record repeated the one before, although its log counted `repeated=0`.
+  Since then it is 1 or 2, as for OBS.
 - Every recording decodes without an error, and no log of Open Record
   counts a skipped picture. OBS's logs name no lagged or skipped frame.
 
