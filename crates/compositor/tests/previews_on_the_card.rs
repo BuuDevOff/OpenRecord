@@ -121,6 +121,24 @@ fn every_preview_draws_a_capture_on_one_shared_device() {
     assert_eq!(first.stats().uploaded, 1);
 }
 
+/// The driver gives its spare memory back while the previews go on, as when
+/// a recording or a video ends (ADR-0357).
+#[test]
+fn a_preview_draws_the_same_after_the_driver_gave_memory_back() {
+    let device = D3d11Device::shared(WARP).unwrap();
+    let captured = [on_the_card(&device, 40), on_the_cpu(90)];
+    let expected = CpuPreviewRenderer::new()
+        .render(&scene(&[0, 1]), &[on_the_cpu(40), on_the_cpu(90)], 16, 8)
+        .unwrap();
+    let preview = renderer();
+    for _ in 0..3 {
+        let drawn = preview.render(&scene(&[0, 1]), &captured, 16, 8).unwrap();
+        assert_close(&drawn, &expected);
+        device.trim();
+    }
+    assert_eq!(preview.stats().gpu_frames, 3);
+}
+
 #[test]
 fn a_fade_between_captures_is_drawn_on_the_card() {
     let device = D3d11Device::shared(WARP).unwrap();
