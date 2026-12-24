@@ -5,8 +5,9 @@
 //! mono.
 //!
 //! HEVC comes from NVENC, or the GPU's Media Foundation encoder, when the
-//! GPU makes it. AV1 comes from rav1e, on a computer with those too, which then composes the canvas on the same
-//! device and reads it back.
+//! GPU makes it, and AV1 from NVENC on a card that makes it (ADR-0360).
+//! On the others AV1 comes from rav1e, which then composes the canvas on
+//! the same device and reads it back.
 
 use std::sync::Arc;
 
@@ -49,7 +50,10 @@ impl WindowsProgram {
         let mut stream = self.beside(canvas)?;
         stream.encode = Some(*encode);
         let prepared = self.prepared();
-        if encode.codec == Some(VideoCodec::Av1) && prepared.path != VideoPath::SoftwareAv1 {
+        if encode.codec == Some(VideoCodec::Av1)
+            && prepared.path != VideoPath::SoftwareAv1
+            && !prepared.encodes_av1()
+        {
             // rav1e, the canvas composed where the program's captures are.
             stream.choice = EncoderChoice::Software;
             stream.prepared = PreparedSlot::default();

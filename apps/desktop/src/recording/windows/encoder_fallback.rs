@@ -25,6 +25,7 @@ use openrecord_application::services::encoder_settings::encoder_choice::{
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::ApplicationError;
 use openrecord_encoding::Rav1eBackend;
+use openrecord_nvenc::NVENC_BACKEND_ID;
 
 use super::super::plan::{start_failure, VideoPath};
 use super::{Prepared, WindowsProgram};
@@ -198,7 +199,8 @@ impl WindowsProgram {
 
 /// The encoders of `found` with the codecs a launcher opens each for:
 /// H.264 and, on a graphics card, the HEVC a stream may ask for
-/// (`stream_encode`), and the software AV1 encoder's own. A stream profile
+/// (`stream_encode`), with NVENC the AV1 a stream or a recording asks for
+/// (ADR-0360), and the software AV1 encoder's own. A stream profile
 /// checked against them is refused where it is edited rather than when it
 /// goes live.
 pub fn launched(found: Vec<BackendDescriptor>) -> Vec<BackendDescriptor> {
@@ -210,6 +212,8 @@ pub fn launched(found: Vec<BackendDescriptor>) -> Vec<BackendDescriptor> {
                 &[VideoCodec::Av1]
             } else if encoder.kind == BackendKind::Software {
                 &[VideoCodec::H264]
+            } else if encoder.id.as_str() == NVENC_BACKEND_ID {
+                &[VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1]
             } else {
                 &[VideoCodec::H264, VideoCodec::Hevc]
             };

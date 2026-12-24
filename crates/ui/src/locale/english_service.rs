@@ -375,6 +375,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "No VP9 encoder works here.",
     ),
     (
+        Key::ServiceRecordingInAv1OnAnEncoder,
+        "Recording in AV1 on an encoder of its own.",
+    ),
+    (
+        Key::ServiceAv1HasNoWorkingEncoderOn,
+        "AV1 has no working encoder on this computer: recording in the usual codec.",
+    ),
+    (
+        Key::ServiceNoAv1EncoderWorksHere,
+        "No AV1 encoder works here.",
+    ),
+    (
         Key::ServiceNoSceneIsOnAirOn,
         "Nothing is on air on this canvas: add a source to its scene first.",
     ),

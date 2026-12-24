@@ -30,7 +30,8 @@ test on CI only.
   widgets and plugins, with filters, masks and transitions.
 - **Encoders:** NVENC, then the H.264 of an AMD, Intel or other card,
   then Microsoft's, then software AV1 at a small size; the graphics card
-  can be chosen, and a recording can be in VP9 on an encoder of its own.
+  can be chosen, and a recording can be in VP9, or in AV1 where the card
+  encodes it (never run yet), on an encoder of its own.
 - **Recordings** go to MP4, MKV, WebM or MOV, with the chosen tracks in
   AAC, Opus, FLAC or PCM, split by size or time, watched for free space,
   journalled for recovery and listed in a library.
@@ -52,6 +53,23 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 "CI" in the entry on the rounds up to `bcc56c22`.
 
 ## Entries
+
+### 2026-12-24 — AV1 on NVIDIA cards, not run yet
+
+- Task / milestone: `TASK.md` 7.1c and 7.2a, asked by the owner.
+- Implementation: ADR-0360. NVENC's AV1 on the cards that list it (GeForce
+  RTX 40 and later), for recordings, chosen in Settings > Recording, and
+  for the channels that ask for AV1, at the canvas's own size.
+- Tests and actual results: clippy without a warning; 8522 of 8524 tests
+  passed on this Windows computer in one go. The two others passed when run
+  again: the table of formats of ADR-0070, brought up to date, and
+  `cpu_load`, which fails while the other tests keep every core busy.
+- The `av1C` record read from a real AV1 sequence header (rav1e's) is the
+  one rav1e gives. On the RTX 3090 Ti, H.264 and HEVC still encode through
+  the guarded structures and switch rate; the live test `av1` answers that
+  the card does not encode it.
+- **Not verified: no AV1 picture was ever encoded by this code.** It needs
+  a GeForce RTX 40 or later (`docs/owner-checks.md`, section 4).
 
 ### 2026-12-24 — The virtual camera seen in the Windows Camera app
 

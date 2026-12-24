@@ -1,12 +1,13 @@
-//! A recording in the video codec chosen for recordings alone (ADR-0343).
+//! A recording in the video codec chosen for recordings alone (ADR-0343,
+//! ADR-0360).
 //!
 //! Each start reads the choice of Settings with the container it writes
-//! ([`RecordingCodec::in_container`]). VP9 never comes from the program's
-//! encoder, which Go Live streams from: the picture asked for, the
+//! ([`RecordingCodec::in_container`]). AV1 and VP9 never come from the
+//! program's encoder, which Go Live streams from: the picture asked for, the
 //! program's or that of a canvas beside it, is recorded on a pipeline of
-//! its own ([`ProgramSide::vp9_launcher`]), and Go Live is left as it is.
+//! its own ([`ProgramSide::codec_launcher`]), and Go Live is left as it is.
 //!
-//! A computer without a VP9 encoder, or whose encoder does not open,
+//! A computer without an encoder for it, or whose encoder does not open,
 //! records as usual and says so rather than losing the recording. Where
 //! the container does not take the usual codec either, the start is
 //! refused for the missing encoder.
@@ -41,6 +42,41 @@ pub const VP9_NOT_USED: &str =
 /// launch failure has.
 pub const NO_VP9_ENCODER: &str = "No VP9 encoder works here.";
 
+/// Under Record while live, when the recording is in AV1.
+pub const AV1_BESIDE_STREAM: &str = "Recording in AV1 on an encoder of its own.";
+
+/// Under Record when AV1 is chosen and does not run.
+pub const AV1_NOT_USED: &str =
+    "AV1 has no working encoder on this computer: recording in the usual codec.";
+
+/// [`NO_VP9_ENCODER`], for AV1.
+pub const NO_AV1_ENCODER: &str = "No AV1 encoder works here.";
+
+/// What Record says of a recording in a codec of its own.
+struct Words {
+    beside_stream: &'static str,
+    not_used: &'static str,
+    no_encoder: &'static str,
+}
+
+/// The words for `codec`; `None` for the usual one, which has no encoder
+/// of its own.
+const fn words(codec: RecordingCodec) -> Option<Words> {
+    match codec {
+        RecordingCodec::Usual => None,
+        RecordingCodec::Av1 => Some(Words {
+            beside_stream: AV1_BESIDE_STREAM,
+            not_used: AV1_NOT_USED,
+            no_encoder: NO_AV1_ENCODER,
+        }),
+        RecordingCodec::Vp9 => Some(Words {
+            beside_stream: VP9_BESIDE_STREAM,
+            not_used: VP9_NOT_USED,
+            no_encoder: NO_VP9_ENCODER,
+        }),
+    }
+}
+
 type Launched = Result<Box<dyn LaunchedRecording>, LaunchError>;
 
 /// The file asked for: where, in what, split how, with which tracks.
@@ -60,26 +96,26 @@ impl ProgramRecorder {
         self
     }
 
-    /// Whether a recording into `container` is asked for in VP9 now.
-    fn asks_vp9(&self, container: RecordingContainer) -> bool {
+    /// The codec a recording into `container` is asked for in now.
+    fn asked_codec(&self, container: RecordingContainer) -> RecordingCodec {
         let Some(preferences) = &self.codecs else {
-            return false;
+            return RecordingCodec::Usual;
         };
         let chosen = preferences.recording_codec().unwrap_or_else(|error| {
             warn!(%error, "the codec of recordings could not be read; the usual one is used");
             RecordingCodec::default()
         });
-        chosen.in_container(container) == RecordingCodec::Vp9
+        chosen.in_container(container)
     }
 
-    /// What Record captures when the next recording is in VP9; `None` when
-    /// it is not, or when a start found no encoder for it.
-    pub(super) fn vp9_setup(&self) -> Option<Result<String, String>> {
+    /// What Record captures when the next recording is in a codec of its
+    /// own; `None` when it is not, or when there is no encoder for it.
+    pub(super) fn chosen_setup(&self) -> Option<Result<String, String>> {
         let container = self.codecs.as_ref()?.recording_container().ok()?;
-        if !self.asks_vp9(container.unwrap_or_default()) {
-            return None;
+        match self.asked_codec(container.unwrap_or_default()) {
+            RecordingCodec::Usual => None,
+            codec => self.program.codec_setup(codec),
         }
-        self.program.vp9_setup()
     }
 
     /// The recording `asked` for of `beside`, the program's picture without
@@ -91,34 +127,38 @@ impl ProgramRecorder {
         (path, container, split, tracks): Asked<'_>,
         usual: impl FnOnce() -> Launched,
     ) -> Launched {
-        if !self.asks_vp9(container) {
+        let codec = self.asked_codec(container);
+        let Some(words) = words(codec) else {
             return usual();
-        }
+        };
         let (program, outputs) = match beside {
             Some((program, outputs)) => (Arc::clone(program), Arc::clone(outputs)),
             None => self.on_program(),
         };
-        if let Some(vp9) = program.vp9_launcher(self.valve.clone()) {
+        if let Some(own) = program.codec_launcher(codec, self.valve.clone()) {
             // The launcher's own picture is that canvas's.
             let choice = RecordingChoice {
                 canvas: None,
                 tracks: tracks.clone(),
             };
-            match vp9.launch_selected(path, container, split.cloned(), &choice) {
+            match own.launch_selected(path, container, split.cloned(), &choice) {
                 Err(LaunchError::Failed(reason)) if reason == ENCODER_NOT_STARTED => {
-                    warn!("the VP9 encoder did not open");
+                    warn!(?codec, "the encoder of the recording did not open");
                 }
                 launched => {
-                    return launched.map(|run| Noted::over(run, VP9_BESIDE_STREAM, Some(outputs)))
+                    return launched.map(|run| Noted::over(run, words.beside_stream, Some(outputs)))
                 }
             }
         }
-        info!("no VP9 encoder works here: the recording takes the usual codec");
+        info!(
+            ?codec,
+            "no encoder for it works here: the recording takes the usual codec"
+        );
         match usual() {
-            Ok(run) => Ok(Noted::over(run, VP9_NOT_USED, None)),
+            Ok(run) => Ok(Noted::over(run, words.not_used, None)),
             Err(LaunchError::Failed(reason)) if refuses_the_picture(container, &reason) => {
                 info!(reason, "the container does not take the usual codec");
-                Err(LaunchError::Failed(NO_VP9_ENCODER.to_owned()))
+                Err(LaunchError::Failed(words.no_encoder.to_owned()))
             }
             Err(error) => Err(error),
         }
@@ -197,7 +237,9 @@ mod tests {
 
     #[test]
     fn a_start_says_the_encoder_is_missing_only_for_the_picture() {
-        assert!(NO_VP9_ENCODER.chars().count() <= 31);
+        for codec in RecordingCodec::ALL {
+            assert!(words(codec).is_none_or(|words| words.no_encoder.chars().count() <= 31));
+        }
         for (reason, picture) in [
             ("WebM cannot hold H.264 video.", true),
             ("WebM cannot hold HEVC video.", true),

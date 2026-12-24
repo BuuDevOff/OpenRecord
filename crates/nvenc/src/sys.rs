@@ -24,6 +24,12 @@
 //!   The multi-pass values come from `nvenc` 0.1.0's `enums.rs`:
 //!   <https://docs.rs/crate/nvenc/0.1.0/source/src/sys/enums.rs>.
 //!
+//! - [`ConfigAv1`] and [`av1_flag`] (ADR-0360): the same pages. The two
+//!   sources agree on every offset used but `filmGrainParams`: `nvenc`
+//!   0.1.0 holds the structure where `bindgen` asserts a pointer, and the
+//!   asserted size, 1552 bytes, only holds with the pointer. No GPU here
+//!   encodes AV1, so these were never read back from a driver.
+//!
 //! [`ReconfigureParams`] (ADR-0090) embeds [`InitializeParams`], so its
 //! size shows where the two sources differ: `nvenc` 0.1.0 (API 13.0) gives
 //! `NV_ENC_INITIALIZE_PARAMS` a `reserved1[284]` tail, 1800 bytes in all,
@@ -153,6 +159,8 @@ pub mod guid {
     pub const H264_PROFILE_HIGH: GUID = GUID::from_u128(0xe7cb_c309_4f7a_4b89_af2a_d537_c92b_e310);
     /// `NV_ENC_HEVC_PROFILE_MAIN_GUID`.
     pub const HEVC_PROFILE_MAIN: GUID = GUID::from_u128(0xb514_c39a_b55b_40fa_878f_f125_3b4d_fdec);
+    /// `NV_ENC_AV1_PROFILE_MAIN_GUID`.
+    pub const AV1_PROFILE_MAIN: GUID = GUID::from_u128(0x5f2a_39f5_f14e_4f95_9a9e_b76d_568f_cf97);
     /// `NV_ENC_PRESET_P1_GUID` to `NV_ENC_PRESET_P7_GUID`, fastest first.
     pub const PRESETS: [GUID; 7] = [
         GUID::from_u128(0xfc0a_8d3e_45f8_4cf8_80c7_2988_7159_0ebf),
@@ -511,6 +519,95 @@ pub struct ConfigHevc {
     pub reserved2: [*mut c_void; 64],
 }
 
+/// `NV_ENC_CONFIG_AV1`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigAv1 {
+    /// `level`.
+    pub level: u32,
+    /// `tier`.
+    pub tier: u32,
+    /// `minPartSize`.
+    pub min_part_size: u32,
+    /// `maxPartSize`.
+    pub max_part_size: u32,
+    /// `outputAnnexBFormat` to `enableFilmGrainParams` bit fields
+    /// ([`av1_flag`]), then the input and output bit depths of 12.1, which
+    /// are kept as the preset sets them.
+    pub flags: u32,
+    /// `idrPeriod`.
+    pub idr_period: u32,
+    /// `intraRefreshPeriod` to `numTileRows`: five fields kept as the
+    /// preset sets them.
+    pub fields: [u32; 5],
+    /// Alignment padding before the pointers (`reserved2` in 13.0).
+    pub padding: u32,
+    /// `tileWidths`.
+    pub tile_widths: *mut u32,
+    /// `tileHeights`.
+    pub tile_heights: *mut u32,
+    /// `maxTemporalLayersMinus1`.
+    pub max_temporal_layers_minus1: u32,
+    /// `colorPrimaries` (ITU-T H.273).
+    pub color_primaries: u32,
+    /// `transferCharacteristics` (ITU-T H.273).
+    pub transfer_characteristics: u32,
+    /// `matrixCoefficients` (ITU-T H.273).
+    pub matrix_coefficients: u32,
+    /// `colorRange`: 1 for the full range.
+    pub color_range: u32,
+    /// `chromaSamplePosition`: 0 for unknown.
+    pub chroma_sample_position: u32,
+    /// `useBFramesAsRef`.
+    pub use_bframes_as_ref: u32,
+    /// Alignment padding before the pointer.
+    pub padding2: u32,
+    /// `filmGrainParams`.
+    pub film_grain_params: *mut c_void,
+    /// `numFwdRefs`.
+    pub num_fwd_refs: u32,
+    /// `numBwdRefs`.
+    pub num_bwd_refs: u32,
+    /// 13.0: the bit depths ([`AV1_BIT_DEPTHS`]) to `tfLevel`, then
+    /// `reserved1`. Kept as the preset sets them, but for depths of 0.
+    pub reserved1: [u32; 235],
+    /// Alignment padding before the pointers.
+    pub padding3: u32,
+    /// `reserved2[62]`.
+    pub reserved2: [*mut c_void; 62],
+}
+
+/// `NV_ENC_BIT_DEPTH_8` of API 13.0, from `enums.rs` of `nvenc` 0.1.0.
+pub const BIT_DEPTH_8: u32 = 8;
+
+/// Where API 13.0 has `outputBitDepth` and `inputBitDepth` in the
+/// `reserved1` of [`ConfigH264`].
+pub const H264_BIT_DEPTHS: usize = 0;
+
+/// The same in [`ConfigHevc`], after `tfLevel` and
+/// `disableDeblockingFilterIDC`.
+pub const HEVC_BIT_DEPTHS: usize = 2;
+
+/// The same in [`ConfigAv1`]. `nvenc` 0.1.0 names `inputBitDepth` alone,
+/// and is then one word shorter than the asserted size: the output's is
+/// taken to come before it, as in the two others. Not cross-checked.
+pub const AV1_BIT_DEPTHS: usize = 0;
+
+/// Bits of [`ConfigAv1::flags`].
+pub mod av1_flag {
+    /// `outputAnnexBFormat`: the length-delimited format of the AV1
+    /// specification's annex B instead of the low-overhead one.
+    pub const OUTPUT_ANNEX_B: u32 = 1;
+    /// `disableSeqHdr`.
+    pub const DISABLE_SEQ_HDR: u32 = 1 << 4;
+    /// `repeatSeqHdr`: a sequence header with every key frame.
+    pub const REPEAT_SEQ_HDR: u32 = 1 << 5;
+    /// `chromaFormatIDC`, two bits.
+    pub const CHROMA_FORMAT: u32 = 3 << 7;
+    /// `chromaFormatIDC` of 4:2:0.
+    pub const CHROMA_420: u32 = 1 << 7;
+}
+
 /// `NV_ENC_CODEC_CONFIG`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -519,6 +616,8 @@ pub union CodecConfig {
     pub h264: ConfigH264,
     /// `hevcConfig`.
     pub hevc: ConfigHevc,
+    /// `av1Config`.
+    pub av1: ConfigAv1,
     /// `reserved[320]`.
     pub reserved: [u32; 320],
 }
@@ -1157,6 +1256,15 @@ layout!(
     tier @ 4, min_cu_size @ 8, max_cu_size @ 12, flags @ 16, idr_period @ 20, fields @ 24,
     vui @ 64, ltr_trust_mode @ 176, use_bframes_as_ref @ 180, num_ref_l0 @ 184,
     num_ref_l1 @ 188, reserved1 @ 192, reserved2 @ 1048,
+);
+layout!(
+    ConfigAv1, size 1552, align 8,
+    level @ 0, tier @ 4, min_part_size @ 8, max_part_size @ 12, flags @ 16, idr_period @ 20,
+    fields @ 24, tile_widths @ 48, tile_heights @ 56, max_temporal_layers_minus1 @ 64,
+    color_primaries @ 68, transfer_characteristics @ 72, matrix_coefficients @ 76,
+    color_range @ 80, chroma_sample_position @ 84, use_bframes_as_ref @ 88,
+    film_grain_params @ 96, num_fwd_refs @ 104, num_bwd_refs @ 108, reserved1 @ 112,
+    reserved2 @ 1056,
 );
 layout!(CodecConfig, size 1792, align 8);
 layout!(

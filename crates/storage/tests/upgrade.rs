@@ -69,7 +69,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
     "v14.json", "v15.json", "v16.json", "v17.json", "v18.json", "v19.json", "v20.json",
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
-    "v26.json", "v27.json", "v28.json", "v29.json", "v30.json",
+    "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -478,6 +478,9 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let v30 = open("preferences/v30.json");
     assert!(v30.processing().unwrap().graphics_card.is_some());
     assert_eq!(v30.recording_codec().unwrap(), RecordingCodec::Usual);
+    // Before version 32, VP9 was the only other codec of recordings.
+    let v31 = open("preferences/v31.json");
+    assert_eq!(v31.recording_codec().unwrap(), RecordingCodec::Vp9);
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

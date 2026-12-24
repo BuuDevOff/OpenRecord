@@ -111,7 +111,9 @@ impl Codec {
     #[must_use]
     pub const fn encoded_by(self) -> Option<&'static str> {
         match self {
-            Self::Video(VideoCodec::Av1) => Some("rav1e (software, every platform)"),
+            Self::Video(VideoCodec::Av1) => {
+                Some("NVENC (Windows, GeForce RTX 40 and later), rav1e (software, every platform)")
+            }
             Self::Video(VideoCodec::H264 | VideoCodec::Hevc) => {
                 Some("NVENC (Windows, NVIDIA), Media Foundation (Windows)")
             }

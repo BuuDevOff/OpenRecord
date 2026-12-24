@@ -243,6 +243,11 @@ fn smoke() {
         assert!(preset.rate_control_mode <= 2, "{preset:?}");
         assert!(preset.idr_period > 0, "{preset:?}");
         assert!(preset.vui_video_format <= 5, "{preset:?}");
+        // Left unsaid by the drivers seen; 8 is what this backend encodes.
+        assert!(
+            preset.bit_depths == [0, 0] || preset.bit_depths == [8, 8],
+            "{preset:?}"
+        );
     }
     let described = block_on(backend.describe_backends()).unwrap();
     assert_eq!(described.len(), 1, "{described:?}");
@@ -267,6 +272,115 @@ fn smoke() {
     assert_eq!(record[0], 1, "hvcC version");
     assert_eq!(record[1] & 0x1F, 1, "Main profile");
     println!("H.264 and HEVC ({hevc_b_frames} B-frames) encoded through canary-guarded structures");
+}
+
+/// The OBU types of a packet in the low-overhead format, each OBU with its
+/// size.
+fn obu_types(data: &[u8]) -> Vec<u8> {
+    let (mut at, mut types) = (0, Vec::new());
+    while at < data.len() {
+        let header = data[at];
+        assert_eq!(header & 0x82, 0x02, "an OBU with its size at {at}");
+        types.push((header >> 3) & 0x0F);
+        at += 1 + usize::from(header & 0x04 != 0);
+        let (mut size, mut shift) = (0, 0);
+        loop {
+            let byte = data[at];
+            at += 1;
+            size |= usize::from(byte & 0x7F) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        at += size;
+    }
+    assert_eq!(at, data.len(), "the OBUs fill the packet");
+    types
+}
+
+/// AV1 (ADR-0360) on a GPU that encodes it, GeForce RTX 40 and later:
+/// OBUs with their sizes, a sequence header with each key frame, one
+/// packet for each picture in display order, the rate switched while it
+/// runs. Everywhere else it says that it checked nothing.
+#[test]
+fn av1() {
+    let Some((device, backend, probe)) = backend() else {
+        return;
+    };
+    let found = probe.codecs.iter().find(|found| found.codec == Codec::Av1);
+    let Some(found) = found else {
+        assert!(!probe.av1_listed, "listed and not read: {probe:?}");
+        println!("SKIPPED: {} does not encode AV1", probe.adapter);
+        return;
+    };
+    println!("driver API {:?}, {}", probe.max_api_version, probe.adapter);
+    println!("{found:#?}");
+    assert!(found.usable(), "{found:?}");
+    let (width, height) = (640, 360);
+    let wanted = VideoEncoderConfig {
+        rate_control: RateControlMode::ConstantQuality { quality: 23 },
+        ..config(VideoCodec::Av1, width, height, 0)
+    };
+    let mut encoder =
+        block_on(backend.open_video_encoder(&BackendId::new(NVENC_BACKEND_ID), wanted))
+            .unwrap_or_else(|error| panic!("opening AV1: {error}"));
+    let record = encoder.codec_config().expect("av1C");
+    println!("av1C {record:02x?}");
+    assert_eq!((record.len(), record[0]), (4, 0x81));
+    let pool = TexturePool::new(
+        Arc::clone(&device),
+        TexturePoolConfig::nv12_render_target(2, 2),
+    )
+    .unwrap();
+    let texture = pool.acquire(width, height).unwrap().into_handle();
+    let mut packets = Vec::new();
+    for index in 0..20 {
+        if index == 10 {
+            let bitrate = RateControlMode::ConstantBitrate {
+                bitrate_kbps: 2_000,
+                buffer_ms: 1_000,
+            };
+            encoder.switch_rate(bitrate, true).unwrap();
+        }
+        encoder
+            .feed(&frame(&texture, width, height, index))
+            .unwrap();
+        encoder.drain(&mut packets).unwrap();
+    }
+    encoder.flush(&mut packets).unwrap();
+    // The stream as NVENC made it, to read elsewhere, whatever is wrong
+    // with it below.
+    if let Some(path) = std::env::var_os("OPENRECORD_AV1_OUT") {
+        let stream: Vec<u8> = packets.iter().flat_map(|p| p.data.to_vec()).collect();
+        std::fs::write(path, stream).unwrap();
+    }
+    assert_eq!(packets.len(), 20, "one packet per picture");
+    for (index, packet) in (0..).zip(&packets) {
+        assert_eq!(packet.video_codec, Some(VideoCodec::Av1));
+        assert_eq!(packet.framing, PacketFraming::Obu);
+        assert_eq!(packet.pts.ticks, FrameRate::FPS_30.pts(index).ticks);
+        assert_eq!(packet.dts, packet.pts);
+        let types = obu_types(&packet.data);
+        println!(
+            "picture {index}: key {}, {} bytes, OBUs {types:?}",
+            packet.is_keyframe,
+            packet.data.len()
+        );
+        assert_eq!(packet.is_keyframe, index == 0 || index == 10, "{index}");
+        // 1: sequence header; 6: frame; 3: frame header.
+        assert_eq!(types.contains(&1), packet.is_keyframe, "{index}");
+        assert!(types.contains(&6) || types.contains(&3), "{index}");
+    }
+    assert_eq!(
+        bitstream::av1_decoder_configuration(&packets[0].data).unwrap()[..],
+        record[..],
+        "the record says what the stream says"
+    );
+    println!(
+        "AV1 encoded by {} through canary-guarded structures",
+        probe.adapter
+    );
 }
 
 /// The colour fields of the VUI of an SPS (H.264 7.3.2.1.1 and E.1.1,

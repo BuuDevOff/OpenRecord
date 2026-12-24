@@ -716,6 +716,18 @@ mod tests {
         assert_eq!(record[1] >> 5, 0, "Main profile");
     }
 
+    /// The record made for NVENC's streams (ADR-0360), read out of a real
+    /// sequence header: rav1e's own record says the same.
+    #[test]
+    fn the_record_read_from_a_sequence_header_is_the_encoders_own() {
+        let mut encoder = Rav1eVideoEncoder::new(config(PixelFormat::I420, 30)).unwrap();
+        let record = encoder.codec_config().unwrap();
+        let packets = encode(&mut encoder, PixelFormat::I420, 0..2, None);
+        let read =
+            openrecord_media_core::bitstream::av1_decoder_configuration(&packets[0].data).unwrap();
+        assert_eq!(read, record);
+    }
+
     #[test]
     fn unsupported_configs_are_rejected_with_a_reason() {
         let mut b_frames = config(PixelFormat::I420, 30);

@@ -13,6 +13,17 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputCodecLabel, "Codec des enregistrements"),
     (Key::OutputCodecUsual, "Habituel"),
     (
+        Key::OutputCodecAv1Help,
+        "AV1 est encodé par la carte graphique, à part de ce que diffuse le direct, à la \
+         taille et à la fréquence du canevas. Le débit est celui choisi dans Paramètres, \
+         Sortie\u{a0}; les images B ne sont pas utilisées. Le direct garde son codec habituel.",
+    ),
+    (
+        Key::OutputCodecNoAv1,
+        "Cette carte graphique n’encode pas en AV1\u{a0}: choisissez un autre codec. Une \
+         GeForce RTX\u{a0}40 ou plus récente l’encode.",
+    ),
+    (
         Key::OutputCodecVp9Help,
         "VP9 est encodé par le processeur, à part de ce que diffuse le direct\u{a0}: \
          l’enregistrement fait donc au plus 1280×720 à 30\u{a0}images par seconde. Le débit \

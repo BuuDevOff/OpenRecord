@@ -1,8 +1,9 @@
 //! The codec of recordings in the Output section of the Recording page
-//! (ADR-0343): the usual one, or VP9 where the format chosen takes it and
-//! the computer has an encoder for it. Where it has none the page says so
-//! and does not offer it. Which encoders there are is looked for off the
-//! page, the first time a format that takes VP9 is shown, never at launch.
+//! (ADR-0343): the usual one, or VP9 or AV1 (ADR-0360) where the format
+//! chosen takes it and the computer has an encoder for it. Where it has
+//! none for VP9 the page says so and does not offer it; most graphics cards
+//! have none for AV1, which is said only once it was chosen. Which encoders there are is looked for off the
+//! page, the first time a format that takes them is shown, never at launch.
 
 use std::time::Duration;
 
@@ -29,44 +30,96 @@ const ASK_EVERY: Duration = Duration::from_millis(250);
 const MOST_ASKED: usize = 120;
 
 /// What the page shows of the codec.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::views::settings) struct Shown {
-    /// The two codecs can be chosen from.
-    pub(in crate::views::settings) choice: bool,
+    /// The codecs to choose from; empty where only the usual one is left.
+    pub(in crate::views::settings) choices: Vec<RecordingCodec>,
     /// What is said under it.
     pub(in crate::views::settings) said: Option<Key>,
 }
 
-/// Whether recordings in `container` can be in VP9.
-fn takes_vp9(container: RecordingContainer) -> bool {
-    RecordingCodec::Vp9.in_container(container) == RecordingCodec::Vp9
+/// The encoders of the computer for the codecs of recordings alone;
+/// `None` while it is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::views::settings) struct Found {
+    pub(in crate::views::settings) av1: Option<bool>,
+    pub(in crate::views::settings) vp9: Option<bool>,
+}
+
+impl Found {
+    /// What `services` say of the codecs `container` takes; nothing is
+    /// asked of the others, which are given as missing.
+    fn asked(services: Option<&UiServices>, container: RecordingContainer) -> Self {
+        let ask = |codec, has: fn(&UiServices) -> Option<bool>| {
+            if takes(container, codec) {
+                has(services?)
+            } else {
+                Some(false)
+            }
+        };
+        Self {
+            av1: ask(RecordingCodec::Av1, |services| {
+                services.output_encoder.records_av1()
+            }),
+            vp9: ask(RecordingCodec::Vp9, |services| {
+                services.output_encoder.records_vp9()
+            }),
+        }
+    }
+
+    /// Whether there is an encoder for `codec`.
+    const fn has(self, codec: RecordingCodec) -> Option<bool> {
+        match codec {
+            RecordingCodec::Usual => Some(true),
+            RecordingCodec::Av1 => self.av1,
+            RecordingCodec::Vp9 => self.vp9,
+        }
+    }
+
+    const fn is_known(self) -> bool {
+        self.av1.is_some() && self.vp9.is_some()
+    }
+}
+
+/// Whether recordings in `container` can be in `codec`.
+fn takes(container: RecordingContainer, codec: RecordingCodec) -> bool {
+    codec.in_container(container) == codec
 }
 
 /// What is shown for recordings in `container` with `codec` saved, on a
-/// computer that has a VP9 encoder or not; `None` while that is not known.
+/// computer that has the encoders of `found`.
 pub(in crate::views::settings) fn shown(
     container: RecordingContainer,
     codec: RecordingCodec,
-    has_encoder: Option<bool>,
+    found: Found,
 ) -> Shown {
-    let chosen = codec == RecordingCodec::Vp9;
-    if !takes_vp9(container) {
-        return Shown {
-            choice: false,
-            said: None,
-        };
+    let codec = codec.in_container(container);
+    // A choice already made can always be taken back.
+    let mut choices = RecordingCodec::ALL.to_vec();
+    choices.retain(|choice| {
+        takes(container, *choice) && (*choice == codec || found.has(*choice) == Some(true))
+    });
+    if choices == [RecordingCodec::Usual] {
+        choices.clear();
     }
-    Shown {
-        // A choice already made can always be taken back.
-        choice: chosen || has_encoder == Some(true),
-        said: match has_encoder {
-            Some(false) => Some(Key::OutputCodecNoVp9),
-            _ => chosen.then_some(Key::OutputCodecVp9Help),
-        },
-    }
+    let no_vp9 = takes(container, RecordingCodec::Vp9) && found.vp9 == Some(false);
+    let said = match codec {
+        RecordingCodec::Av1 if found.av1 == Some(false) => Some(Key::OutputCodecNoAv1),
+        RecordingCodec::Av1 => Some(Key::OutputCodecAv1Help),
+        _ if no_vp9 => Some(Key::OutputCodecNoVp9),
+        RecordingCodec::Vp9 => Some(Key::OutputCodecVp9Help),
+        RecordingCodec::Usual => None,
+    };
+    Shown { choices, said }
 }
 
 impl OutputChoices {
+    /// Whether the next recordings are asked for in a codec of their own,
+    /// apart from the encoder Go Live streams from.
+    pub(super) fn in_own_codec(self) -> bool {
+        self.codec.in_container(self.container) != RecordingCodec::Usual
+    }
+
     /// Whether the next recordings are asked for in VP9.
     pub(super) fn in_vp9(self) -> bool {
         self.codec.in_container(self.container) == RecordingCodec::Vp9
@@ -77,6 +130,7 @@ impl OutputChoices {
 fn label(codec: RecordingCodec, language: Language) -> &'static str {
     match codec {
         RecordingCodec::Usual => text(Key::OutputCodecUsual, language),
+        RecordingCodec::Av1 => Codec::Video(VideoCodec::Av1).name(),
         RecordingCodec::Vp9 => Codec::Video(VideoCodec::Vp9).name(),
     }
 }
@@ -92,34 +146,30 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
-        if !takes_vp9(choices.container) {
-            return None;
+        let found = Found::asked(cx.try_global::<UiServices>(), choices.container);
+        if !found.is_known() {
+            self.wait_for_encoders(cx);
         }
-        let has_encoder = cx
-            .try_global::<UiServices>()
-            .and_then(|services| services.output_encoder.records_vp9());
-        if has_encoder.is_none() {
-            self.wait_for_vp9(cx);
-        }
-        let shown = shown(choices.container, choices.codec, has_encoder);
+        let shown = shown(choices.container, choices.codec, found);
         let said = shown.said.map(|key| {
             note(text(key, language), palette)
                 .debug_selector(|| "recording-output-codec-note".to_owned())
         });
-        if !shown.choice {
+        if shown.choices.is_empty() {
             return said.map(|said| div().child(said));
         }
-        let labels =
-            RecordingCodec::ALL.map(|codec| SharedString::new_static(label(codec, language)));
-        let selected = RecordingCodec::ALL
+        let labels: Vec<SharedString> = shown
+            .choices
+            .iter()
+            .map(|codec| SharedString::new_static(label(*codec, language)))
+            .collect();
+        let selected = shown
+            .choices
             .iter()
             .position(|codec| *codec == choices.codec)
             .unwrap_or_default();
-        let on_select = chooser(view, |index| {
-            RecordingCodec::ALL
-                .get(index)
-                .copied()
-                .map(OutputChoice::Codec)
+        let on_select = chooser(view, move |index| {
+            shown.choices.get(index).copied().map(OutputChoice::Codec)
         });
         let focus = self.focus.get(CODEC_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
@@ -138,17 +188,19 @@ impl SettingsView {
     }
 
     /// Draw the page again once the encoders were listed.
-    fn wait_for_vp9(&mut self, cx: &mut Context<'_, Self>) {
-        if std::mem::replace(&mut self.recording.output.waits_for_vp9, true) {
+    fn wait_for_encoders(&mut self, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.recording.output.waits_for_encoders, true) {
             return;
         }
         cx.spawn(async move |this, cx| {
             for _ in 0..MOST_ASKED {
                 cx.background_executor().timer(ASK_EVERY).await;
-                let known = this.update(cx, |_, cx| {
-                    let known = cx
-                        .try_global::<UiServices>()
-                        .is_none_or(|services| services.output_encoder.records_vp9().is_some());
+                let known = this.update(cx, |this, cx| {
+                    let known = cx.try_global::<UiServices>().is_none_or(|services| {
+                        this.recording.output.shown().is_none_or(|choices| {
+                            Found::asked(Some(services), choices.container).is_known()
+                        })
+                    });
                     if known {
                         cx.notify();
                     }

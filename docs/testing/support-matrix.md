@@ -58,6 +58,7 @@ alpha, the beta or the stable of the gates in
 | CPU compositor and preview | run | no | – |
 | NVENC H.264 | run: RTX 3090 Ti, 1080p60 to 2160p | no | – |
 | NVENC HEVC | run: 1080p60 of a nearly still screen; not under motion | no | `gpu_nvenc_hevc_motion` |
+| NVENC AV1, GeForce RTX 40 and later (ADR-0360) | untested: its structures are checked against the published layouts and its settings by tests, but no card that encodes AV1 was ever used | no | the test `av1` of `nvenc_live`, then one recording and one stream, on such a card |
 | NVENC on another NVIDIA generation, or a laptop | untested | no | one recording; the driver's own capabilities decide what is offered |
 | Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: without NVENC the app takes the H.264 encoder the graphics driver registers (ADR-0324, ADR-0330), but no hardware encoder of Media Foundation was ever opened; one that fails its trial gives way to Microsoft's software one | beta, for a machine without NVIDIA | `a_graphics_card_encodes_the_program`, run by hand with `OPENRECORD_TEST_CARD`, then one recording on an AMD and on an Intel GPU; or a line in the release notes that hardware encoding is NVIDIA only |
 | Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests, the app's own launchers included; the app takes it when neither NVENC nor a graphics card's encoder works | no | – |

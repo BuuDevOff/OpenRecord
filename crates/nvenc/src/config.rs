@@ -16,6 +16,8 @@ pub enum Codec {
     H264,
     /// HEVC, Main profile.
     Hevc,
+    /// AV1, Main profile (ADR-0360).
+    Av1,
 }
 
 impl Codec {
@@ -25,6 +27,7 @@ impl Codec {
         match self {
             Self::H264 => VideoCodec::H264,
             Self::Hevc => VideoCodec::Hevc,
+            Self::Av1 => VideoCodec::Av1,
         }
     }
 }
@@ -60,12 +63,12 @@ pub enum RateControl {
     /// Variable bitrate driven by a quality target (CQ), with no bitrate
     /// target.
     ConstantQuality {
-        /// 1 (best) to 51.
+        /// 1 (best) to 51, or to 63 for AV1.
         target: u8,
     },
     /// One quantization parameter for every picture type.
     ConstantQp {
-        /// 0 to 51.
+        /// 0 to 51, or to 255 for AV1.
         qp: u8,
     },
 }
@@ -191,7 +194,25 @@ fn kbps_to_bps(kbps: u32) -> u32 {
     kbps.saturating_mul(1_000)
 }
 
-fn rate_control(mode: RateControlMode) -> Result<RateControl, EncoderError> {
+/// The port's quality, 0 to 51 for every codec, on the scale NVENC gives
+/// `codec`: 0 to 63 for AV1.
+fn quality_target(quality: u8, codec: Codec) -> u8 {
+    match codec {
+        Codec::H264 | Codec::Hevc => quality,
+        Codec::Av1 => u8::try_from((u16::from(quality) * 63 + 25) / 51).unwrap_or(63),
+    }
+}
+
+/// The port's quantization parameter, 0 to 51, on `codec`'s own scale:
+/// AV1's quantizer index runs from 0 to 255, as for rav1e.
+fn quantizer(qp: u8, codec: Codec) -> u8 {
+    match codec {
+        Codec::H264 | Codec::Hevc => qp,
+        Codec::Av1 => qp.saturating_mul(5),
+    }
+}
+
+fn rate_control(mode: RateControlMode, codec: Codec) -> Result<RateControl, EncoderError> {
     let reject = |reason: &str| Err(EncoderError::UnsupportedConfig(reason.into()));
     match mode {
         RateControlMode::ConstantBitrate {
@@ -228,14 +249,16 @@ fn rate_control(mode: RateControlMode) -> Result<RateControl, EncoderError> {
             // source of ADR-0018 (neither documents `targetQuality`), so
             // the best quality asked for is 1, which never depends on it.
             Ok(RateControl::ConstantQuality {
-                target: quality.max(1),
+                target: quality_target(quality, codec).max(1),
             })
         }
         RateControlMode::ConstantQuantization { qp } => {
             if qp > 51 {
                 return reject("the quantization parameter runs from 0 to 51");
             }
-            Ok(RateControl::ConstantQp { qp })
+            Ok(RateControl::ConstantQp {
+                qp: quantizer(qp, codec),
+            })
         }
     }
 }
@@ -247,7 +270,12 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
     let codec = match config.codec {
         VideoCodec::H264 => Codec::H264,
         VideoCodec::Hevc => Codec::Hevc,
-        other => return reject(format!("NVENC encodes H.264 and HEVC here, not {other:?}")),
+        VideoCodec::Av1 => Codec::Av1,
+        other => {
+            return reject(format!(
+                "NVENC encodes H.264, HEVC and AV1 here, not {other:?}"
+            ))
+        }
     };
     if config.input_pixel_format != PixelFormat::Nv12 {
         return reject(format!(
@@ -273,7 +301,7 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
     }
     let space = config.color_space;
     let tuning = tuning(config.latency);
-    let rate_control = rate_control(config.rate_control)?;
+    let rate_control = rate_control(config.rate_control, codec)?;
     Ok(Settings {
         codec,
         width: config.width,
@@ -283,7 +311,14 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
         tuning,
         rate_control,
         gop_length: config.gop.keyframe_interval_frames.max(1),
-        b_frames: config.gop.max_b_frames,
+        // An AV1 packet with B-frames holds pictures that are not shown;
+        // how the driver stamps them was never seen, so none are asked
+        // for. They only spend bits better.
+        b_frames: if codec == Codec::Av1 {
+            0
+        } else {
+            config.gop.max_b_frames
+        },
         aq: aq(tuning, rate_control),
         vui: Vui {
             primaries: space.primaries.h273_code(),
@@ -572,9 +607,31 @@ mod tests {
     }
 
     #[test]
+    fn av1_takes_the_ports_scales_and_no_b_frames() {
+        let av1 = |rate_control| {
+            let mut wanted = config();
+            wanted.codec = VideoCodec::Av1;
+            wanted.latency = LatencyMode::HighQuality;
+            wanted.gop.max_b_frames = 2;
+            wanted.rate_control = rate_control;
+            settings(&wanted)
+        };
+        for (quality, target) in [(0, 1), (23, 28), (51, 63)] {
+            let found = av1(RateControlMode::ConstantQuality { quality }).unwrap();
+            assert_eq!((found.codec, found.b_frames), (Codec::Av1, 0));
+            assert_eq!(found.rate_control, RateControl::ConstantQuality { target });
+        }
+        for (qp, index) in [(0, 0), (30, 150), (51, 255)] {
+            let found = av1(RateControlMode::ConstantQuantization { qp }).unwrap();
+            assert_eq!(found.rate_control, RateControl::ConstantQp { qp: index });
+        }
+        assert!(av1(RateControlMode::ConstantQuality { quality: 52 }).is_err());
+    }
+
+    #[test]
     fn configs_nvenc_cannot_honour_are_rejected_with_a_reason() {
-        let mut av1 = config();
-        av1.codec = VideoCodec::Av1;
+        let mut vp9 = config();
+        vp9.codec = VideoCodec::Vp9;
         let mut i420 = config();
         i420.input_pixel_format = PixelFormat::I420;
         let mut odd = config();
@@ -599,7 +656,7 @@ mod tests {
         let mut cq_high = config();
         cq_high.rate_control = RateControlMode::ConstantQuality { quality: 60 };
         for bad in [
-            av1,
+            vp9,
             i420,
             odd,
             no_rate,

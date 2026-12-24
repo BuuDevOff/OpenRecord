@@ -16,7 +16,8 @@ use openrecord_media_core::PixelFormat;
 
 use crate::config::{preset_number, Caps, Codec, Tuning};
 use crate::encoder::{
-    codec_fields, codec_guid, preset_guid, profile_guid, read_caps, tuning_value, NvencEncoder,
+    bit_depths, codec_fields, codec_guid, preset_guid, profile_guid, read_caps, tuning_value,
+    NvencEncoder,
 };
 use crate::error::{map_failure, Failure, Phase};
 use crate::library::{self, ApiVersion};
@@ -47,6 +48,8 @@ pub struct PresetSummary {
     pub idr_period: u32,
     /// The codec configuration's VUI `videoFormat`.
     pub vui_video_format: u32,
+    /// The codec configuration's `outputBitDepth` and `inputBitDepth`.
+    pub bit_depths: [u32; 2],
 }
 
 /// What NVENC reports for one codec.
@@ -54,8 +57,8 @@ pub struct PresetSummary {
 pub struct CodecProbe {
     /// The codec.
     pub codec: Codec,
-    /// Whether the profile this backend uses (H.264 High, HEVC Main) is
-    /// listed.
+    /// Whether the profile this backend uses (H.264 High, HEVC Main,
+    /// AV1 Main) is listed.
     pub profile_listed: bool,
     /// How many of the presets P1 to P7 are listed.
     pub presets_listed: usize,
@@ -89,10 +92,49 @@ pub struct Probe {
     pub max_api_version: ApiVersion,
     /// The adapter's description.
     pub adapter: String,
-    /// H.264 and HEVC, when the GPU encodes them.
+    /// H.264, HEVC and AV1, when the GPU encodes them.
     pub codecs: Vec<CodecProbe>,
-    /// Whether the GPU lists AV1 encoding (not used by this backend).
+    /// Whether the GPU lists AV1 encoding, which `codecs` then holds
+    /// unless the driver refused to say more of it.
     pub av1_listed: bool,
+}
+
+/// What the driver says of `codec`, which it lists.
+fn probe_codec(session: &mut Session, codec: Codec) -> Result<CodecProbe, Failure> {
+    let guid = codec_guid(codec);
+    let profiles = session.profiles(guid)?;
+    let presets = session.presets(guid)?;
+    let input_formats = session.input_formats(guid)?;
+    let caps = read_caps(session, guid)?;
+    let async_encode = session.cap(guid, sys::caps::ASYNC_ENCODE_SUPPORT)? != 0;
+    let encoder_engines =
+        u32::try_from(session.cap(guid, sys::caps::NUM_ENCODER_ENGINES)?).unwrap_or(0);
+    let config = session.preset_config(guid, preset_guid(4), tuning_value(Tuning::LowLatency))?;
+    let (idr_period, vui_video_format) = codec_fields(codec, &config);
+    Ok(CodecProbe {
+        codec,
+        profile_listed: profiles.contains(&profile_guid(codec)),
+        presets_listed: sys::guid::PRESETS
+            .iter()
+            .filter(|preset| presets.contains(preset))
+            .count(),
+        input_formats,
+        caps,
+        async_encode,
+        encoder_engines,
+        preset_p4_low_latency: PresetSummary {
+            config_version: config.version,
+            gop_length: config.gop_length,
+            frame_interval_p: config.frame_interval_p,
+            rate_control_mode: config.rc_params.rate_control_mode,
+            average_bit_rate: config.rc_params.average_bit_rate,
+            rc_flags: config.rc_params.flags,
+            multi_pass: config.rc_params.multi_pass,
+            idr_period,
+            vui_video_format,
+            bit_depths: bit_depths(codec, &config),
+        },
+    })
 }
 
 /// Open a session on `device` and read what NVENC offers. `guard_fill` as
@@ -104,52 +146,18 @@ pub fn probe(device: &Arc<D3d11Device>, guard_fill: u8) -> Result<Probe, Encoder
     let mut session = Session::open(library, Arc::clone(device), guard_fill).map_err(error)?;
     let listed = session.codecs().map_err(error)?;
     let mut codecs = Vec::new();
-    for codec in [Codec::H264, Codec::Hevc] {
-        let guid = codec_guid(codec);
-        if !listed.contains(&guid) {
+    for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
+        if !listed.contains(&codec_guid(codec)) {
             continue;
         }
-        let profiles = session.profiles(guid).map_err(error)?;
-        let presets = session.presets(guid).map_err(error)?;
-        let input_formats = session.input_formats(guid).map_err(error)?;
-        let caps = read_caps(&mut session, guid).map_err(error)?;
-        let async_encode = session
-            .cap(guid, sys::caps::ASYNC_ENCODE_SUPPORT)
-            .map_err(error)?
-            != 0;
-        let encoder_engines = u32::try_from(
-            session
-                .cap(guid, sys::caps::NUM_ENCODER_ENGINES)
-                .map_err(error)?,
-        )
-        .unwrap_or(0);
-        let config = session
-            .preset_config(guid, preset_guid(4), tuning_value(Tuning::LowLatency))
-            .map_err(error)?;
-        let (idr_period, vui_video_format) = codec_fields(codec, &config);
-        codecs.push(CodecProbe {
-            codec,
-            profile_listed: profiles.contains(&profile_guid(codec)),
-            presets_listed: sys::guid::PRESETS
-                .iter()
-                .filter(|preset| presets.contains(preset))
-                .count(),
-            input_formats,
-            caps,
-            async_encode,
-            encoder_engines,
-            preset_p4_low_latency: PresetSummary {
-                config_version: config.version,
-                gop_length: config.gop_length,
-                frame_interval_p: config.frame_interval_p,
-                rate_control_mode: config.rc_params.rate_control_mode,
-                average_bit_rate: config.rc_params.average_bit_rate,
-                rc_flags: config.rc_params.flags,
-                multi_pass: config.rc_params.multi_pass,
-                idr_period,
-                vui_video_format,
-            },
-        });
+        match probe_codec(&mut session, codec) {
+            Ok(found) => codecs.push(found),
+            // The other codecs work without it.
+            Err(failure) if codec == Codec::Av1 => {
+                tracing::warn!(error = %failure.describe(), "AV1 is listed and not usable");
+            }
+            Err(failure) => return Err(error(failure)),
+        }
     }
     Ok(Probe {
         max_api_version: library.max_supported_version(),
@@ -157,6 +165,22 @@ pub fn probe(device: &Arc<D3d11Device>, guard_fill: u8) -> Result<Probe, Encoder
         codecs,
         av1_listed: listed.contains(&sys::guid::CODEC_AV1),
     })
+}
+
+/// The usable codecs of `probe` whose limits are given for all of them:
+/// H.264 and HEVC. AV1's own are checked when it is opened, so a card that
+/// encodes it offers the others as one that does not.
+fn bounding<'a>(usable: &[&'a CodecProbe]) -> Vec<&'a CodecProbe> {
+    let others: Vec<&CodecProbe> = usable
+        .iter()
+        .copied()
+        .filter(|codec| codec.codec != Codec::Av1)
+        .collect();
+    if others.is_empty() {
+        usable.to_vec()
+    } else {
+        others
+    }
 }
 
 /// The descriptor of an NVENC backend that found `probe`, or `None` when
@@ -167,6 +191,7 @@ pub fn descriptor(probe: &Probe) -> Option<BackendDescriptor> {
     if usable.is_empty() {
         return None;
     }
+    let bounding = bounding(&usable);
     Some(BackendDescriptor {
         id: BackendId::new(NVENC_BACKEND_ID),
         display_name: format!("NVIDIA NVENC ({})", probe.adapter),
@@ -183,19 +208,19 @@ pub fn descriptor(probe: &Probe) -> Option<BackendDescriptor> {
             RateControlModeKind::Cq,
             RateControlModeKind::Cqp,
         ],
-        max_width: usable
+        max_width: bounding
             .iter()
             .map(|codec| codec.caps.max_width)
             .min()
             .unwrap_or(0),
-        max_height: usable
+        max_height: bounding
             .iter()
             .map(|codec| codec.caps.max_height)
             .min()
             .unwrap_or(0),
         max_fps_num: 240,
         max_fps_den: 1,
-        supports_b_frames: usable.iter().all(|codec| codec.caps.max_b_frames > 0),
+        supports_b_frames: bounding.iter().all(|codec| codec.caps.max_b_frames > 0),
         supports_hdr: false,
     })
 }
@@ -209,8 +234,9 @@ pub fn descriptor(probe: &Probe) -> Option<BackendDescriptor> {
 pub fn controls(probe: &Probe) -> Option<EncoderControls> {
     let descriptor = descriptor(probe)?;
     let usable: Vec<&CodecProbe> = probe.codecs.iter().filter(|codec| codec.usable()).collect();
-    let fewest = |read: fn(&Caps) -> u32| usable.iter().map(|codec| read(&codec.caps)).min();
-    let largest = |read: fn(&Caps) -> u32| usable.iter().map(|codec| read(&codec.caps)).max();
+    let bounding = bounding(&usable);
+    let fewest = |read: fn(&Caps) -> u32| bounding.iter().map(|codec| read(&codec.caps)).min();
+    let largest = |read: fn(&Caps) -> u32| bounding.iter().map(|codec| read(&codec.caps)).max();
     Some(EncoderControls {
         descriptor,
         limits: EncoderLimits {
@@ -316,6 +342,8 @@ impl EncodingPort for NvencBackend {
 
 #[cfg(test)]
 mod tests {
+    use openrecord_application::ports::encoding::VideoCodec;
+
     use super::*;
 
     fn codec_probe(codec: Codec, max_b_frames: u32) -> CodecProbe {
@@ -346,6 +374,7 @@ mod tests {
                 multi_pass: sys::multi_pass::DISABLED,
                 idr_period: u32::MAX,
                 vui_video_format: sys::VUI_VIDEO_FORMAT_UNSPECIFIED,
+                bit_depths: [sys::BIT_DEPTH_8; 2],
             },
         }
     }
@@ -387,6 +416,34 @@ mod tests {
             codecs,
             av1_listed: false,
         }
+    }
+
+    #[test]
+    fn av1_is_offered_without_changing_the_bounds_of_the_others() {
+        let mut av1 = codec_probe(Codec::Av1, 0);
+        av1.caps.min_width = 512;
+        av1.caps.max_height = 2_048;
+        let others = vec![codec_probe(Codec::H264, 4), codec_probe(Codec::Hevc, 3)];
+        let without = probe_of(others.clone());
+        let with = probe_of(others.into_iter().chain([av1.clone()]).collect());
+        let mut described = descriptor(&with).unwrap();
+        assert!(described.supports_video_codec(VideoCodec::Av1));
+        described
+            .supported_video_codecs
+            .retain(|codec| *codec != VideoCodec::Av1);
+        assert_eq!(
+            format!("{described:?}"),
+            format!("{:?}", descriptor(&without).unwrap())
+        );
+        assert_eq!(
+            controls(&with).unwrap().limits,
+            controls(&without).unwrap().limits
+        );
+        assert_eq!(controls(&with).unwrap().b_frames(), 3);
+        // Alone, its own bounds are the ones there are.
+        let alone = controls(&probe_of(vec![av1])).unwrap();
+        assert_eq!(alone.limits.min_width, 512);
+        assert_eq!(alone.descriptor.max_height, 2_048);
     }
 
     #[test]

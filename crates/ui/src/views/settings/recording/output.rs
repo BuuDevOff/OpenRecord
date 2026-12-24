@@ -198,7 +198,7 @@ pub(in crate::views::settings) struct OutputSection {
     /// length field.
     refocus: bool,
     /// The page waits, or waited, for the encoders to be listed.
-    pub(super) waits_for_vp9: bool,
+    pub(super) waits_for_encoders: bool,
 }
 
 impl OutputSection {
@@ -574,10 +574,10 @@ impl SettingsView {
         let can_reset = idle
             && !(parsed == Ok(ReplayPreferences::DEFAULT)
                 && saved == Some(ReplayPreferences::DEFAULT));
-        // A recording in VP9 has an encoder of its own.
-        let in_vp9 = output.shown().is_some_and(OutputChoices::in_vp9);
+        // Such a recording has an encoder of its own.
+        let own_codec = output.shown().is_some_and(OutputChoices::in_own_codec);
         let source = program_facts::replay_source(program_facts::current(cx))
-            .or(in_vp9.then_some(Key::ReplayStreamOnly));
+            .or(own_codec.then_some(Key::ReplayStreamOnly));
         let stream_only = source.map(|key| {
             note(text(key, language), palette)
                 .debug_selector(|| "recording-replay-stream-only".to_owned())

@@ -1,7 +1,8 @@
 //! H.264 and HEVC bitstream helpers: Annex B splitting, the conversion of
 //! Annex B to 4-byte NAL unit lengths (ADR-0051), emulation prevention
 //! removal, the parameter-set fields the MP4 configuration records need,
-//! and the `avcC` and `hvcC` records themselves. Shared by the H.264 and
+//! and the `avcC` and `hvcC` records themselves, with the fixed part of
+//! AV1's `av1C` (ADR-0360, AV1 specification 5.3 and 5.5). Shared by the H.264 and
 //! HEVC encoder backends (NVENC, ADR-0018; Media Foundation, ADR-0062).
 //!
 //! Syntax references: ITU-T H.264 7.3.1 (NAL unit header) and 7.3.2.1.1
@@ -178,6 +179,102 @@ pub mod hevc_nal {
     pub const PPS: u8 = 34;
     /// Access unit delimiter.
     pub const AUD: u8 = 35;
+}
+
+/// The payload of the first sequence header OBU of `data`, AV1 OBUs in the
+/// low-overhead format.
+fn av1_sequence_header(data: &[u8]) -> Result<&[u8], BitstreamError> {
+    const SEQUENCE_HEADER: u8 = 1;
+    let truncated = || BitstreamError::Truncated("OBU");
+    let mut rest = data;
+    while let Some((&header, after)) = rest.split_first() {
+        if header & 0x80 != 0 {
+            return Err(BitstreamError::Invalid("OBU header"));
+        }
+        // The extension byte, then the size as LEB128, when there are.
+        rest = after
+            .get(usize::from(header & 0x04 != 0)..)
+            .ok_or_else(truncated)?;
+        let mut size = rest.len();
+        if header & 0x02 != 0 {
+            size = 0;
+            let mut shift = 0;
+            loop {
+                let (&byte, after) = rest.split_first().ok_or_else(truncated)?;
+                rest = after;
+                size |= usize::from(byte & 0x7F) << shift;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+                shift += 7;
+                // No sequence header is as large as four such bytes say.
+                if shift > 21 {
+                    return Err(BitstreamError::Invalid("OBU size"));
+                }
+            }
+        }
+        let payload = rest.get(..size).ok_or_else(truncated)?;
+        if (header >> 3) & 0x0F == SEQUENCE_HEADER {
+            return Ok(payload);
+        }
+        rest = &rest[size..];
+    }
+    Err(BitstreamError::Missing("sequence header"))
+}
+
+/// The four fixed bytes of the `av1C` record (AV1 Codec ISO Media File
+/// Format Binding, 2.3) for a Main profile, 8-bit, 4:2:0 stream whose
+/// sequence header OBU is in `sequence_header`. `configOBUs` is left out:
+/// the muxers and the streams append the sequence header of the first
+/// key frame.
+///
+/// # Errors
+///
+/// When there is no sequence header, it is cut short, or it is of another
+/// profile.
+pub fn av1_decoder_configuration(sequence_header: &[u8]) -> Result<Vec<u8>, BitstreamError> {
+    let mut bits = BitReader::new(av1_sequence_header(sequence_header)?, "sequence header");
+    if bits.bits(3)? != 0 {
+        return Err(BitstreamError::Invalid("AV1 profile"));
+    }
+    // still_picture
+    bits.skip(1)?;
+    let reduced = bits.bit()? != 0;
+    if !reduced {
+        // timing_info_present_flag
+        if bits.bit()? != 0 {
+            // num_units_in_display_tick, time_scale
+            bits.skip(64)?;
+            // equal_picture_interval
+            if bits.bit()? != 0 {
+                bits.ue()?;
+            }
+            // decoder_model_info_present_flag
+            if bits.bit()? != 0 {
+                bits.skip(5 + 32 + 5 + 5)?;
+            }
+        }
+        // initial_display_delay_present_flag, operating_points_cnt_minus_1,
+        // operating_point_idc[0]
+        bits.skip(1 + 5 + 12)?;
+    }
+    let level = bits.bits(5)?;
+    let tier = if !reduced && level > 7 {
+        bits.bit()?
+    } else {
+        0
+    };
+    let byte = |value: u32| u8::try_from(value).unwrap_or(u8::MAX);
+    Ok(vec![
+        // marker and version
+        0x81,
+        // seq_profile 0, seq_level_idx_0
+        byte(level),
+        // seq_tier_0, 8 bits, not monochrome, subsampled both ways, the
+        // chroma position unknown
+        byte(tier << 7) | 0b0000_1100,
+        0,
+    ])
 }
 
 /// Reads bits most significant first, with Exp-Golomb codes.
@@ -886,5 +983,61 @@ pub(crate) mod tests {
             hevc_decoder_configuration(&annex_b(&[&vps, &sps, &pps, &[0x4E, 0x01, 5]])),
             Err(BitstreamError::UnexpectedNalUnit(39))
         );
+    }
+
+    /// A sequence header OBU of `level` and `tier` behind a temporal
+    /// delimiter, its timing information written when `timed`.
+    fn av1_header(level: u32, tier: u32, timed: bool) -> Vec<u8> {
+        let mut bits = BitWriter::default();
+        // Main profile, not a still picture, not reduced.
+        bits.bits(3, 0).bits(1, 0).bits(1, 0);
+        bits.bits(1, u32::from(timed));
+        if timed {
+            // One unit in 60, equal intervals of one tick, a decoder model.
+            bits.bits(32, 1).bits(32, 60).bits(1, 1).bits(1, 1);
+            bits.bits(1, 1).bits(5, 9).bits(32, 1).bits(5, 9).bits(5, 9);
+        }
+        bits.bits(1, 0).bits(5, 0).bits(12, 0).bits(5, level);
+        if level > 7 {
+            bits.bits(1, tier);
+        }
+        // What follows is not read.
+        bits.bits(16, 0xFFFF);
+        let payload = bits.bytes.clone();
+        let mut data = vec![0x12, 0, 0x0A, u8::try_from(payload.len()).unwrap()];
+        data.extend(payload);
+        data
+    }
+
+    #[test]
+    fn the_av1_record_says_the_level_and_tier_of_the_sequence_header() {
+        for timed in [false, true] {
+            for (level, tier, second, third) in [
+                (5, 0, 5, 0x0C),
+                (9, 0, 9, 0x0C),
+                (13, 1, 13, 0x8C),
+                (31, 0, 31, 0x0C),
+            ] {
+                assert_eq!(
+                    av1_decoder_configuration(&av1_header(level, tier, timed)),
+                    Ok(vec![0x81, second, third, 0]),
+                    "level {level}, timed {timed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sequence_header_that_cannot_be_read_is_refused() {
+        let missing = av1_decoder_configuration(&[0x12, 0]);
+        assert_eq!(missing, Err(BitstreamError::Missing("sequence header")));
+        let whole = av1_header(9, 0, false);
+        for cut in 3..whole.len() {
+            assert!(av1_decoder_configuration(&whole[..cut]).is_err(), "{cut}");
+        }
+        // High profile, and a size that never ends.
+        assert!(av1_decoder_configuration(&[0x0A, 4, 0x20, 0, 0, 0]).is_err());
+        assert!(av1_decoder_configuration(&[0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]).is_err());
+        assert!(av1_decoder_configuration(&[0x8A, 0]).is_err());
     }
 }

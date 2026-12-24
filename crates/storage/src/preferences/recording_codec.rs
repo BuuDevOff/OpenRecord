@@ -1,9 +1,13 @@
 //! What the preferences file keeps of the video codec of recordings
-//! (ADR-0343): the field `recording_codec`, added in version 31.
+//! (ADR-0343): the field `recording_codec`, added in version 31, which may
+//! be AV1 since version 32 (ADR-0360).
 
 use openrecord_application::ports::recorder::RecordingCodec;
 
 use super::DecodeError;
+
+/// What AV1 is stored as.
+const AV1: &str = "av1";
 
 /// What VP9 is stored as.
 const VP9: &str = "vp9";
@@ -12,6 +16,7 @@ const VP9: &str = "vp9";
 pub(super) fn encode_recording_codec(codec: RecordingCodec) -> Option<String> {
     match codec {
         RecordingCodec::Usual => None,
+        RecordingCodec::Av1 => Some(AV1.to_owned()),
         RecordingCodec::Vp9 => Some(VP9.to_owned()),
     }
 }
@@ -21,6 +26,7 @@ pub(super) fn encode_recording_codec(codec: RecordingCodec) -> Option<String> {
 pub(super) fn decode_recording_codec(stored: Option<&str>) -> Result<RecordingCodec, DecodeError> {
     match stored {
         None => Ok(RecordingCodec::Usual),
+        Some(AV1) => Ok(RecordingCodec::Av1),
         Some(VP9) => Ok(RecordingCodec::Vp9),
         Some(_) => Err(DecodeError::Corrupt),
     }
@@ -71,6 +77,11 @@ mod tests {
         assert!(text.contains(&format!("\"version\": {VERSION}")), "{text}");
         assert!(text.contains("\"recording_codec\": \"vp9\""), "{text}");
 
+        store.save_recording_codec(RecordingCodec::Av1).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.recording_codec().unwrap(), RecordingCodec::Av1);
+
         // The usual codec is kept as no choice.
         store.save_recording_codec(RecordingCodec::Usual).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -79,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_codec_of_recordings_that_is_not_known_makes_the_file_corrupt() {
-        for codec in [r#""vp8""#, r#""VP9""#, r#""av1""#, "9"] {
+        for codec in [r#""vp8""#, r#""VP9""#, r#""hevc""#, "9"] {
             let text = format!(
                 r#"{{"format":"openrecord.preferences","version":31,"recording_codec":{codec}}}"#
             );

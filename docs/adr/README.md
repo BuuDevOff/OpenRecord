@@ -268,6 +268,7 @@ supersede an earlier one; we never edit history.
 | [0357](0357-memory-given-back-and-video-decoded-on-the-card.md) | Memory is given back, and the player decodes on the card | Proposed |
 | [0358](0358-less-processor-time-at-rest-and-while-recording.md) | Less processor time, at rest and while recording | Proposed |
 | [0359](0359-every-picture-of-the-screen-has-its-slot.md) | Every picture of the screen has its slot in the recording | Proposed |
+| [0360](0360-av1-on-nvidia-cards.md) | AV1 on the NVIDIA cards that encode it | Proposed |
 
 ## Writing a new ADR
 

@@ -3,7 +3,7 @@
 //! the keyboard, and the reason said, in both languages, where it has
 //! none. The section runs in GPUI's test window over in-memory ports.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
 use openrecord_application::services::remux::AutoRemux;
 
-use super::codec::{shown, Shown, CODEC_FOCUS};
+use super::codec::{shown, Found, Shown, CODEC_FOCUS};
 use super::output::{OutputChoice, CONTAINER_FOCUS};
 use super::output_tests::{control, frame, open_with, press, tab_to};
 use crate::locale::{text, Key, Language};
@@ -27,6 +27,7 @@ use crate::views::settings::SettingsView;
 #[derive(Debug, Default)]
 struct Encoders {
     vp9: Mutex<Option<bool>>,
+    av1: AtomicBool,
     asked: AtomicUsize,
 }
 
@@ -38,6 +39,10 @@ impl OutputEncoderSource for Encoders {
     fn records_vp9(&self) -> Option<bool> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         *self.vp9.lock().unwrap()
+    }
+
+    fn records_av1(&self) -> Option<bool> {
+        Some(self.av1.load(Ordering::Relaxed))
     }
 }
 
@@ -70,37 +75,90 @@ fn offered(view: &Entity<SettingsView>, cx: &VisualTestContext) -> bool {
 
 #[test]
 fn vp9_is_offered_where_the_format_and_the_computer_take_it() {
-    let nothing = Shown {
-        choice: false,
-        said: None,
-    };
+    use RecordingCodec::{Usual, Vp9};
     for container in RecordingContainer::ALL {
-        for codec in RecordingCodec::ALL {
-            for has_encoder in [None, Some(false), Some(true)] {
-                let shown = shown(container, codec, has_encoder);
-                let takes_vp9 = matches!(
-                    container,
-                    RecordingContainer::Matroska | RecordingContainer::WebM
-                );
-                let expected = match (takes_vp9, codec, has_encoder) {
-                    (false, ..) | (true, RecordingCodec::Usual, None) => nothing,
-                    (true, codec, Some(false)) => Shown {
-                        choice: codec == RecordingCodec::Vp9,
-                        said: Some(Key::OutputCodecNoVp9),
-                    },
-                    (true, RecordingCodec::Usual, Some(true)) => Shown {
-                        choice: true,
-                        said: None,
-                    },
-                    (true, RecordingCodec::Vp9, _) => Shown {
-                        choice: true,
-                        said: Some(Key::OutputCodecVp9Help),
-                    },
+        let takes_vp9 = matches!(
+            container,
+            RecordingContainer::Matroska | RecordingContainer::WebM
+        );
+        for codec in [Usual, Vp9] {
+            for vp9 in [None, Some(false), Some(true)] {
+                let av1 = Some(false);
+                let shown = shown(container, codec, Found { av1, vp9 });
+                let both = vec![Usual, Vp9];
+                let (choices, said) = match (takes_vp9, codec, vp9) {
+                    (false, ..) | (true, Usual, None) => (Vec::new(), None),
+                    (true, Usual, Some(false)) => (Vec::new(), Some(Key::OutputCodecNoVp9)),
+                    (true, Usual, Some(true)) => (both, None),
+                    (true, _, Some(false)) => (both, Some(Key::OutputCodecNoVp9)),
+                    (true, ..) => (both, Some(Key::OutputCodecVp9Help)),
                 };
-                assert_eq!(shown, expected, "{container} {codec:?} {has_encoder:?}");
+                assert_eq!(
+                    shown,
+                    Shown { choices, said },
+                    "{container} {codec:?} {vp9:?}"
+                );
             }
         }
     }
+}
+
+#[test]
+fn av1_is_offered_in_every_format_where_the_card_encodes_it() {
+    use RecordingCodec::{Av1, Usual, Vp9};
+    for container in RecordingContainer::ALL {
+        let takes_vp9 = matches!(
+            container,
+            RecordingContainer::Matroska | RecordingContainer::WebM
+        );
+        let every = if takes_vp9 {
+            vec![Usual, Av1, Vp9]
+        } else {
+            vec![Usual, Av1]
+        };
+        let card = Found {
+            av1: Some(true),
+            vp9: Some(true),
+        };
+        assert_eq!(shown(container, Usual, card).choices, every, "{container}");
+        let chosen = shown(container, Av1, card);
+        assert_eq!(chosen.choices, every);
+        assert_eq!(chosen.said, Some(Key::OutputCodecAv1Help));
+        // Settings brought from a computer whose card encodes it.
+        let gone = shown(
+            container,
+            Av1,
+            Found {
+                av1: Some(false),
+                ..card
+            },
+        );
+        assert_eq!(gone.choices, every, "it can be taken back");
+        assert_eq!(gone.said, Some(Key::OutputCodecNoAv1));
+    }
+}
+
+/// MP4 takes AV1 and no VP9: the choice is there, only for that card, and
+/// the replay is said to come from the stream while the file can still be
+/// converted.
+#[test]
+fn av1_is_chosen_in_mp4_and_kept() {
+    let (mut cx, view, preferences, encoders) = open(RecordingContainer::ClassicMp4, None);
+    assert!(!offered(&view, &cx));
+    encoders.av1.store(true, Ordering::Relaxed);
+    view.update(&mut cx, |_, cx| cx.notify());
+    frame(&mut cx);
+    let codec = control(&view, &cx, CODEC_FOCUS);
+    tab_to(&mut cx, &codec, "the codec");
+    press(&mut cx, "right");
+    assert_eq!(preferences.recording_codec().unwrap(), RecordingCodec::Av1);
+    assert!(cx.debug_bounds("recording-replay-stream-only").is_some());
+    assert!(cx.debug_bounds("recording-remux-not-vp9").is_none());
+    press(&mut cx, "left");
+    assert_eq!(
+        preferences.recording_codec().unwrap(),
+        RecordingCodec::Usual
+    );
 }
 
 #[test]
@@ -174,6 +232,9 @@ fn the_reason_and_the_limits_are_said_in_both_languages() {
         assert!(none.starts_with("VP9 "), "{none}");
         let help = text(Key::OutputCodecVp9Help, language);
         assert!(help.contains("1280×720") && help.contains("30"), "{help}");
+        for key in [Key::OutputCodecAv1Help, Key::OutputCodecNoAv1] {
+            assert!(text(key, language).contains("AV1"));
+        }
     }
     assert_ne!(
         text(Key::OutputCodecNoVp9, Language::English),

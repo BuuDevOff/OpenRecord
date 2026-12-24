@@ -294,4 +294,13 @@ impl OutputEncoderSource for ProgramEncoder {
     fn records_vp9(&self) -> Option<bool> {
         self.program.vp9_offered()
     }
+
+    fn records_av1(&self) -> Option<bool> {
+        let known = self.program.av1_offered();
+        if known.is_none() {
+            // Asks for the probe that says so.
+            self.output_encoder();
+        }
+        known
+    }
 }

@@ -248,6 +248,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Aucun encodeur VP9 ne marche ici.",
     ),
     (
+        Key::ServiceRecordingInAv1OnAnEncoder,
+        "Enregistrement en AV1 sur son propre encodeur.",
+    ),
+    (
+        Key::ServiceAv1HasNoWorkingEncoderOn,
+        "Aucun encodeur AV1 ne fonctionne sur cet ordinateur\u{a0}: enregistrement dans le codec habituel.",
+    ),
+    (
+        Key::ServiceNoAv1EncoderWorksHere,
+        "Aucun encodeur AV1 ne marche ici.",
+    ),
+    (
         Key::ServiceNoSceneIsOnAirOn,
         "Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une source à sa scène.",
     ),

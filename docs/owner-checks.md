@@ -228,6 +228,11 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
   renderer only: judge them by eye in the app.
 - [ ] HEVC under motion:
   `cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1 gpu_nvenc_hevc_motion`
+- [ ] **AV1 on a GeForce RTX 40 or later**, which the development machine
+  is not (ADR-0360). Keep what it prints:
+  `cargo test -p openrecord-nvenc --test nvenc_live av1 -- --nocapture`
+  Then, in the app, one recording with AV1 chosen in Settings > Recording,
+  played back.
 - [ ] The Recycle Bin, with a file made for it on the system drive, on a
   USB drive and on a network share; only the first goes to the bin:
   `$env:OPENRECORD_RECYCLE_CHECK='<file>'; cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`
@@ -294,8 +299,8 @@ Release and law:
   (recordings in VP9), 0345 (keys of the rail and the preview, the card and
   the threads), 0346 (a plugin in one file, news from the registry), 0347
   (CI in shares), 0348 (titles sent once the stream runs), 0349 (software
-  encoders at their limits) and 0351 (a copy of the settings files of an
-  older version).
+  encoders at their limits), 0351 (a copy of the settings files of an
+  older version) and 0360 (AV1 on NVIDIA cards).
 
 How it should behave:
 

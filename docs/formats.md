@@ -9,7 +9,7 @@ the reason, before a single byte is written (ADR-0070, proposed).
 
 | Codec | Encoder in Open Record | MP4 | fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
-| AV1 | rav1e (software, every platform) | yes | yes | yes | yes | yes |
+| AV1 | NVENC (Windows, GeForce RTX 40 and later), rav1e (software, every platform) | yes | yes | yes | yes | yes |
 | H.264 | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | HEVC | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
@@ -26,7 +26,8 @@ the reason, before a single byte is written (ADR-0070, proposed).
 - **no (format)**: the format itself does not hold the codec. WebM holds
   AV1, VP8 and VP9 video and Opus or Vorbis audio only; use Matroska
   (`.mkv`) for H.264, HEVC, AAC, FLAC or PCM.
-- **Encoder in Open Record**: which encoder makes the codec today. "None
+- **Encoder in Open Record**: which encoder makes the codec today. NVENC's
+  AV1 was never run yet, for want of such a card (ADR-0360). "None
   yet" means Open Record can put such packets in a file but cannot make
   them itself. Opus is encoded by
   libopus, built into the program on every platform (ADR-0310, accepted).
@@ -63,9 +64,10 @@ with AAC in MKV.
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio. Record a WebM file with sound by
   choosing Opus for the recorded tracks in Settings > Audio; the picture
-  must be AV1, or VP9, chosen under the format in Settings > Recording
-  where Windows has an encoder for it (ADR-0343, proposed): 1280×720 at 30
-  frames per second at most. VP8 is not offered.
+  must be AV1 or VP9, chosen under the format in Settings > Recording: AV1
+  where the graphics card encodes it (ADR-0360, proposed), VP9 where Windows
+  has an encoder for it (ADR-0343, proposed), at 1280×720 and 30 frames per
+  second at most. VP8 is not offered.
 
 A recording is written as fragmented MP4 unless Classic MP4, MOV,
 Matroska or WebM is chosen in Settings > Recording (ADR-0123, ADR-0149,

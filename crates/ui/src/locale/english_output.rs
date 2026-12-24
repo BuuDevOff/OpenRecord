@@ -9,6 +9,17 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputCodecLabel, "Recording codec"),
     (Key::OutputCodecUsual, "Usual"),
     (
+        Key::OutputCodecAv1Help,
+        "AV1 is encoded on the graphics card, apart from what Go Live streams, at the size \
+         and frame rate of the canvas. The bitrate is the one chosen in Settings, Output; \
+         B-frames are not used. Go Live keeps its usual codec.",
+    ),
+    (
+        Key::OutputCodecNoAv1,
+        "This graphics card does not encode AV1: choose another codec. A GeForce RTX 40 or \
+         later encodes it.",
+    ),
+    (
         Key::OutputCodecVp9Help,
         "VP9 is encoded on the processor, apart from what Go Live streams, so the recording \
          is 1280×720 at 30 frames per second at most. The bitrate is the one chosen in \

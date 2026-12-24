@@ -219,6 +219,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 7.1b Software AV1 fallback (rav1e, ADR-0009), tested on every CI platform.
   - [ ] 7.1c H.264, HEVC, VP8/VP9 backends.
     - [x] 7.1c.1 H.264 and HEVC through NVENC on Windows (ADR-0018).
+    - [ ] 7.1c.3 AV1 through NVENC on GeForce RTX 40 and later (ADR-0360). Written and offered for recordings and streams; left: a run on such a card, none being at hand.
     - [ ] 7.1c.2 VP8/VP9, and H.264/HEVC on other GPUs and platforms. Done so far (cross-section round 5, 2026-12-22): H.264 and HEVC through Media Foundation encoder MFTs, a hardware MFT first, then Microsoft's software encoders, with the configuration record given at open (`a0616daa`, `5baef68e`, `f6c3f456`; ADR-0237, accepted); the software MFTs are tested on this machine. Left: VP8 and VP9 are written (`b6a095a6`, ADR-0324) but the app does not offer them; no graphics card's encoder was opened. H.264 through Media Foundation is in the app since `2bd7295a`.
 - [ ] Integrate NVENC, AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox where supported; document hardware/driver constraints.
   - [x] 7.2a NVENC on Windows: loaded at run time from System32, NVIDIA driver 570 or newer (API 13.0); per-codec caps, presets and limits read from the driver; constraints in ADR-0018.

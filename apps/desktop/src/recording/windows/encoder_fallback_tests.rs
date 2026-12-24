@@ -23,6 +23,7 @@ use openrecord_encoding::media_foundation::controls;
 use openrecord_encoding::{Rav1eBackend, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 use openrecord_gpu::d3d11::{AdapterInfo, AdapterPreference};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
+use openrecord_nvenc::NVENC_BACKEND_ID;
 
 use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
@@ -345,9 +346,19 @@ fn the_card_with_an_encoder_is_the_one_composed_on() {
 fn only_what_the_launchers_open_is_listed() {
     let found = launched(vec![
         described(
+            NVENC_BACKEND_ID,
+            BackendKind::HardwareNvidia,
+            &[VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1],
+        ),
+        described(
             MF_HARDWARE_BACKEND_ID,
             BackendKind::HardwareAmd,
-            &[VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Vp9],
+            &[
+                VideoCodec::H264,
+                VideoCodec::Hevc,
+                VideoCodec::Av1,
+                VideoCodec::Vp9,
+            ],
         ),
         described("hevc.only", BackendKind::HardwareIntel, &[VideoCodec::Hevc]),
         described(
@@ -364,6 +375,8 @@ fn only_what_the_launchers_open_is_listed() {
     assert_eq!(
         listed,
         [
+            vec![VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1],
+            // The AV1 of another vendor's encoder is never opened.
             vec![VideoCodec::H264, VideoCodec::Hevc],
             vec![VideoCodec::H264],
             vec![VideoCodec::Av1],

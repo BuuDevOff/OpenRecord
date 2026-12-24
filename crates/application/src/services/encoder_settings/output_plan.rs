@@ -68,6 +68,13 @@ pub trait OutputEncoderSource: Send + Sync {
     fn records_vp9(&self) -> Option<bool> {
         None
     }
+
+    /// Whether the graphics card that records encodes AV1 (ADR-0360);
+    /// `None` while it is not known. Never waits: the first call may start
+    /// looking.
+    fn records_av1(&self) -> Option<bool> {
+        Some(false)
+    }
 }
 
 /// No encoder is named: the in-memory services, and systems that record

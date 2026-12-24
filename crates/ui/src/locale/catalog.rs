@@ -728,6 +728,9 @@ keys! {
     ServiceRecordingInVp9OnAnEncoder = "service.recording_in_vp9_on_an_encoder",
     ServiceVp9HasNoWorkingEncoderOn = "service.vp9_has_no_working_encoder_on",
     ServiceNoVp9EncoderWorksHere = "service.no_vp9_encoder_works_here",
+    ServiceRecordingInAv1OnAnEncoder = "service.recording_in_av1_on_an_encoder",
+    ServiceAv1HasNoWorkingEncoderOn = "service.av1_has_no_working_encoder_on",
+    ServiceNoAv1EncoderWorksHere = "service.no_av1_encoder_works_here",
     ServiceNoSceneIsOnAirOn = "service.no_scene_is_on_air_on",
     ServiceTheEncoderRefusesASetting = "service.the_encoder_refuses_a_setting",
     Service1SourceOfTheSceneIs = "service.1_source_of_the_scene_is",
@@ -1369,6 +1372,10 @@ keys! {
     OutputCodecLabel = "settings.recording.output.codec_label",
     /// The codec recordings have without a choice.
     OutputCodecUsual = "settings.recording.output.codec_usual",
+    /// Under the codec, when AV1 is chosen (ADR-0360).
+    OutputCodecAv1Help = "settings.recording.output.codec_av1_help",
+    /// When AV1 is chosen and the graphics card does not encode it.
+    OutputCodecNoAv1 = "settings.recording.output.codec_no_av1",
     /// Under the codec, when VP9 is chosen.
     OutputCodecVp9Help = "settings.recording.output.codec_vp9_help",
     /// Where the format takes VP9 and the computer has no encoder for it.

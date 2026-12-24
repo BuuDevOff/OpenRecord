@@ -12,7 +12,8 @@
 //! reused arenas, so the encoder copies a payload once, out of the locked
 //! bitstream, without allocating. That copy turns NVENC's Annex B start
 //! codes into 4-byte NAL unit lengths, the form MP4 and FLV store, so the
-//! muxer and RTMP take packets as they are (ADR-0051). The inputs of
+//! muxer and RTMP take packets as they are (ADR-0051); AV1's OBUs carry
+//! their sizes and are copied as they come (ADR-0360). The inputs of
 //! pictures read by `drain` are unmapped in the next guard section (`feed`
 //! or `flush`), so each frame takes the context guard once and `drain`
 //! never waits for it.
@@ -131,6 +132,29 @@ impl Arenas {
         bitstream::annex_b_to_length_prefixed(payload, arena)?;
         Ok(arena.split().freeze())
     }
+
+    /// `payload` as a packet, copied as it is.
+    fn copied(&mut self, payload: &[u8]) -> Bytes {
+        let arena = self.room(payload.len());
+        arena.extend_from_slice(payload);
+        arena.split().freeze()
+    }
+
+    /// The packet of `codec` that `payload` holds.
+    fn packet(&mut self, codec: Codec, payload: &[u8]) -> Result<Bytes, bitstream::BitstreamError> {
+        match codec {
+            Codec::H264 | Codec::Hevc => self.length_prefixed(payload),
+            Codec::Av1 => Ok(self.copied(payload)),
+        }
+    }
+}
+
+/// How the packets of `codec` are framed.
+const fn framing(codec: Codec) -> PacketFraming {
+    match codec {
+        Codec::H264 | Codec::Hevc => PacketFraming::LengthPrefixed4,
+        Codec::Av1 => PacketFraming::Obu,
+    }
 }
 
 /// The GUID of `codec`.
@@ -138,14 +162,17 @@ pub(crate) fn codec_guid(codec: Codec) -> GUID {
     match codec {
         Codec::H264 => sys::guid::CODEC_H264,
         Codec::Hevc => sys::guid::CODEC_HEVC,
+        Codec::Av1 => sys::guid::CODEC_AV1,
     }
 }
 
-/// The profile this backend encodes for `codec`: H.264 High, HEVC Main.
+/// The profile this backend encodes for `codec`: H.264 High, HEVC Main, AV1
+/// Main.
 pub(crate) fn profile_guid(codec: Codec) -> GUID {
     match codec {
         Codec::H264 => sys::guid::H264_PROFILE_HIGH,
         Codec::Hevc => sys::guid::HEVC_PROFILE_MAIN,
+        Codec::Av1 => sys::guid::AV1_PROFILE_MAIN,
     }
 }
 
@@ -263,11 +290,50 @@ pub(crate) fn apply(settings: &Settings, config: &mut sys::EncodeConfig) {
             hevc.use_bframes_as_ref = sys::BFRAME_REF_MODE_DISABLED;
             apply_vui(&mut hevc.vui, settings.vui);
         }
+        Codec::Av1 => {
+            // SAFETY: as above, for the `av1` member of an AV1 session.
+            let av1 = unsafe { &mut config.codec_config.av1 };
+            av1.idr_period = settings.gop_length;
+            av1.use_bframes_as_ref = sys::BFRAME_REF_MODE_DISABLED;
+            // OBUs with their sizes, the sequence header with every key
+            // frame: what the muxers and the streams read.
+            av1.flags &= !(sys::av1_flag::OUTPUT_ANNEX_B
+                | sys::av1_flag::DISABLE_SEQ_HDR
+                | sys::av1_flag::CHROMA_FORMAT);
+            av1.flags |= sys::av1_flag::REPEAT_SEQ_HDR | sys::av1_flag::CHROMA_420;
+            av1.color_primaries = u32::from(settings.vui.primaries);
+            av1.transfer_characteristics = u32::from(settings.vui.transfer);
+            av1.matrix_coefficients = u32::from(settings.vui.matrix);
+            av1.color_range = u32::from(settings.vui.full_range);
+            // The `av1C` record says the same.
+            av1.chroma_sample_position = 0;
+            // The presets seen leave them at 0, which is no depth.
+            let depths = &mut av1.reserved1[sys::AV1_BIT_DEPTHS..][..2];
+            if *depths == [0, 0] {
+                depths.fill(sys::BIT_DEPTH_8);
+            }
+        }
     }
 }
 
+/// API 13.0's `outputBitDepth` and `inputBitDepth` of the codec
+/// configuration of `codec` in `config`.
+pub(crate) fn bit_depths(codec: Codec, config: &sys::EncodeConfig) -> [u32; 2] {
+    // SAFETY: every member is plain data, so any bytes read are valid.
+    let (h264, hevc, av1) = unsafe {
+        let codec = &config.codec_config;
+        (&codec.h264, &codec.hevc, &codec.av1)
+    };
+    let (words, at) = match codec {
+        Codec::H264 => (&h264.reserved1[..], sys::H264_BIT_DEPTHS),
+        Codec::Hevc => (&hevc.reserved1[..], sys::HEVC_BIT_DEPTHS),
+        Codec::Av1 => (&av1.reserved1[..], sys::AV1_BIT_DEPTHS),
+    };
+    [words[at], words[at + 1]]
+}
+
 /// `(idrPeriod, VUI videoFormat)` of the codec configuration of `codec`
-/// in `config`.
+/// in `config`; the video format is unspecified in AV1, which has none.
 pub(crate) fn codec_fields(codec: Codec, config: &sys::EncodeConfig) -> (u32, u32) {
     match codec {
         Codec::H264 => {
@@ -280,6 +346,11 @@ pub(crate) fn codec_fields(codec: Codec, config: &sys::EncodeConfig) -> (u32, u3
             // SAFETY: as above.
             let hevc = unsafe { config.codec_config.hevc };
             (hevc.idr_period, hevc.vui.video_format)
+        }
+        Codec::Av1 => {
+            // SAFETY: as above.
+            let av1 = unsafe { config.codec_config.av1 };
+            (av1.idr_period, sys::VUI_VIDEO_FORMAT_UNSPECIFIED)
         }
     }
 }
@@ -314,7 +385,7 @@ struct Pending {
     _texture: GpuTextureHandle,
 }
 
-/// An NVENC H.264 or HEVC encoder reading NV12 textures of one
+/// An NVENC H.264, HEVC or AV1 encoder reading NV12 textures of one
 /// Direct3D 11 device.
 pub struct NvencEncoder {
     session: Session,
@@ -414,6 +485,7 @@ impl NvencEncoder {
         let record = match settings.codec {
             Codec::H264 => bitstream::avc_decoder_configuration(&parameter_sets),
             Codec::Hevc => bitstream::hevc_decoder_configuration(&parameter_sets),
+            Codec::Av1 => bitstream::av1_decoder_configuration(&parameter_sets),
         }
         .map_err(|error| {
             EncoderError::InitializationFailed(format!(
@@ -622,10 +694,10 @@ impl NvencEncoder {
             return Ok(None);
         };
         self.ready -= 1;
-        let arenas = &mut self.arenas;
+        let (arenas, codec) = (&mut self.arenas, self.settings.codec);
         let read = self
             .session
-            .read(entry.output, |payload| arenas.length_prefixed(payload));
+            .read(entry.output, |payload| arenas.packet(codec, payload));
         self.free.push(entry.output);
         self.done.push(entry);
         let (data, readout) = read.map_err(|failure| self.encode_error(&failure))?;
@@ -639,8 +711,8 @@ impl NvencEncoder {
             .packet(readout.timestamp)
             .map_err(|error| backend_error(error.to_string()))?;
         Ok(Some(EncodedPacket {
-            video_codec: Some(self.settings.codec.video_codec()),
-            framing: PacketFraming::LengthPrefixed4,
+            video_codec: Some(codec.video_codec()),
+            framing: framing(codec),
             data,
             pts,
             dts,
@@ -947,6 +1019,59 @@ mod tests {
         assert_eq!(hevc.idr_period, 120);
         assert_eq!(hevc.use_bframes_as_ref, sys::BFRAME_REF_MODE_DISABLED);
         assert_eq!(hevc.vui.video_signal_type_present_flag, 1);
+    }
+
+    #[test]
+    fn settings_override_the_preset_for_av1() {
+        let mut config = sys::EncodeConfig::zeroed();
+        // A preset asking for annex B, no sequence header and 4:4:4.
+        let other = 1 << 9;
+        // SAFETY: every member is plain data.
+        let preset = unsafe { &mut config.codec_config.av1 };
+        preset.flags = other
+            | sys::av1_flag::OUTPUT_ANNEX_B
+            | sys::av1_flag::DISABLE_SEQ_HDR
+            | sys::av1_flag::CHROMA_FORMAT;
+        preset.level = 24;
+        apply(
+            &settings(Codec::Av1, RateControl::ConstantQuality { target: 28 }, 0),
+            &mut config,
+        );
+        assert_eq!(config.profile_guid, sys::guid::AV1_PROFILE_MAIN);
+        assert_eq!(config.frame_interval_p, 1);
+        assert_eq!(config.rc_params.target_quality, 28);
+        // SAFETY: the AV1 member was just written by `apply`.
+        let av1 = unsafe { config.codec_config.av1 };
+        assert_eq!(
+            av1.flags,
+            other | sys::av1_flag::REPEAT_SEQ_HDR | sys::av1_flag::CHROMA_420
+        );
+        assert_eq!((av1.level, av1.idr_period), (24, 120));
+        // The preset here says no depth.
+        assert_eq!(bit_depths(Codec::Av1, &config), [8, 8]);
+        assert_eq!(av1.reserved1[2..], [0; 233]);
+        assert_eq!(
+            (
+                av1.color_primaries,
+                av1.transfer_characteristics,
+                av1.matrix_coefficients,
+                av1.color_range
+            ),
+            (1, 1, 1, 0)
+        );
+    }
+
+    #[test]
+    fn av1_packets_are_the_drivers_bytes_and_nal_units_get_lengths() {
+        let mut arenas = Arenas::new();
+        // Bytes that hold a start code are no NAL units in AV1.
+        let payload = [0x12, 0, 0x32, 4, 0, 0, 0, 1];
+        let packet = arenas.packet(Codec::Av1, &payload).unwrap();
+        assert_eq!(&packet[..], payload);
+        assert_eq!(framing(Codec::Av1), PacketFraming::Obu);
+        let packet = arenas.packet(Codec::Hevc, &[0, 0, 0, 1, 0x40]).unwrap();
+        assert_eq!(&packet[..], [0, 0, 0, 1, 0x40]);
+        assert_eq!(framing(Codec::Hevc), PacketFraming::LengthPrefixed4);
     }
 
     #[test]

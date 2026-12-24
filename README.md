@@ -115,7 +115,8 @@ tried" means nobody has done it by hand in the app's window yet.
   encoder (NVENC, or the graphics driver's or Windows' own through Media
   Foundation) at each canvas's size, without one in software AV1, a
   1920×1080 canvas made 640×360. MKV and WebM can be recorded in VP9, at
-  1280×720 and 30 fps at most. Settings > Output sets the encoder's
+  1280×720 and 30 fps at most, and every format in AV1 on a GeForce RTX 40
+  or later (written, never run on such a card yet). Settings > Output sets the encoder's
   rate, bitrate and keyframes, Settings > Advanced the graphics card and
   the threads of a software encoder. A recording that stops on its own or
   loses a device says so in a notification.

@@ -55,6 +55,9 @@ use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
+mod av1_recording;
+#[cfg(test)]
+mod av1_recording_tests;
 #[cfg(test)]
 mod browser_inputs_tests;
 pub mod camera;

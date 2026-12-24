@@ -171,10 +171,11 @@
 //! ```
 //!
 //! `recording_codec` is the video codec chosen for recordings alone
-//! (ADR-0343): `"vp9"`, or `null` for the one of the encoder Record and Go
+//! (ADR-0343): `"av1"`, `"vp9"`, or `null` for the one of the encoder Record and Go
 //! Live share. It is kept whatever `recording_container` is, and applies
 //! where that container takes it. Another name makes the file corrupt.
-//! Version 30 is the same without it, which then reads as `null`.
+//! Version 31 is the same without `"av1"` (ADR-0360), and version 30
+//! without the field, which then reads as `null`.
 //!
 //! `processing` holds the choices of Settings > Advanced about the outputs
 //! (ADR-0345): the graphics card that composes and encodes, by its PCI
@@ -429,7 +430,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 31;
+const VERSION: u64 = 32;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -2157,7 +2158,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 31";
+    const CURRENT_VERSION: &str = "\"version\": 32";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

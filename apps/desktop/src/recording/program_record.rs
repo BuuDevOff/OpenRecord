@@ -39,7 +39,7 @@ use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
+    LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice, RecordingCodec,
     RecordingContainer, RecordingLauncher, SplitRequest,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
@@ -113,19 +113,21 @@ pub trait ProgramSide: Send + Sync {
         None
     }
 
-    /// What starts a recording of its picture in VP9 on an encoder of its
-    /// own (ADR-0343), its files written through `valve`; `None` when
-    /// there is no encoder for it. Asked at a start: it looks for one.
-    fn vp9_launcher(
+    /// What starts a recording of its picture in `codec` on an encoder of
+    /// its own (ADR-0343, ADR-0360), its files written through `valve`;
+    /// `None` when there is no encoder for it. Asked at a start: it looks
+    /// for one.
+    fn codec_launcher(
         self: Arc<Self>,
+        _codec: RecordingCodec,
         _valve: Option<SpaceValve>,
     ) -> Option<Arc<dyn RecordingLauncher>> {
         None
     }
 
-    /// What such a recording captures, or why it cannot; `None` when a
-    /// start found no encoder for it. Looks for none.
-    fn vp9_setup(&self) -> Option<Result<String, String>> {
+    /// What such a recording captures, or why it cannot; `None` when there
+    /// is known to be no encoder for it.
+    fn codec_setup(&self, _codec: RecordingCodec) -> Option<Result<String, String>> {
         None
     }
 }
@@ -167,15 +169,24 @@ impl ProgramSide for WindowsProgram {
         self.fallback_note()
     }
 
-    fn vp9_launcher(
+    fn codec_launcher(
         self: Arc<Self>,
+        codec: RecordingCodec,
         valve: Option<SpaceValve>,
     ) -> Option<Arc<dyn RecordingLauncher>> {
-        self.records_in_vp9(valve)
+        match codec {
+            RecordingCodec::Usual => None,
+            RecordingCodec::Av1 => self.records_in_av1(valve),
+            RecordingCodec::Vp9 => self.records_in_vp9(valve),
+        }
     }
 
-    fn vp9_setup(&self) -> Option<Result<String, String>> {
-        (!self.lacks_vp9()).then(|| WindowsProgram::vp9_setup(self))
+    fn codec_setup(&self, codec: RecordingCodec) -> Option<Result<String, String>> {
+        match codec {
+            RecordingCodec::Usual => None,
+            RecordingCodec::Av1 => self.av1_setup(),
+            RecordingCodec::Vp9 => (!self.lacks_vp9()).then(|| WindowsProgram::vp9_setup(self)),
+        }
     }
 }
 
@@ -291,8 +302,8 @@ fn has_extension(path: &Path, container: RecordingContainer) -> bool {
 
 impl RecordingLauncher for ProgramRecorder {
     fn setup(&self) -> Result<String, String> {
-        if let Some(vp9) = self.vp9_setup() {
-            return vp9;
+        if let Some(own) = self.chosen_setup() {
+            return own;
         }
         if self.program.records() {
             self.program.setup()
