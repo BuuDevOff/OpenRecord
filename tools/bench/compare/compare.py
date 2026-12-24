@@ -97,16 +97,30 @@ def gpu(r,pids):
     m=lambda k:sum(v for n,v in r[k] if int(n.split('_')[1]) in pids)/2**20
     g={t:max(x.values()) for t,x in e.items()}
     return dict(gpu_3d=g.get('3D',0),gpu_encode=g.get('VideoEncode',0),gpu_copy=g.get('Copy',0),gpu_compute=max([v for t,v in g.items() if 'ompute' in t] or [0]),vram=m('ded'),gpu_shared=m('sha'))
+def ticks():
+    """How fast the counter behind the cycle times runs: this thread's own while it does nothing but work."""
+    K.QueryThreadCycleTime.argtypes=[W.HANDLE,C.POINTER(C.c_ulonglong)]; K.GetCurrentThread.restype=W.HANDLE; best=0
+    for _ in range(5):
+        a,b=C.c_ulonglong(),C.c_ulonglong(); t=now(); K.QueryThreadCycleTime(K.GetCurrentThread(),C.byref(a))
+        while now()-t<0.05: pass
+        K.QueryThreadCycleTime(K.GetCurrentThread(),C.byref(b)); best=max(best,(b.value-a.value)/(now()-t))
+    return best
+def cycles(pid):
+    """Processor cycles a process used. Its times in Windows are counted in whole 15.6 ms ticks, which miss or double small loads."""
+    K.OpenProcess.restype=W.HANDLE; K.QueryProcessCycleTime.argtypes=[W.HANDLE,C.POINTER(C.c_ulonglong)]; K.CloseHandle.argtypes=[W.HANDLE]
+    h=K.OpenProcess(0x1000,False,pid); n=C.c_ulonglong()
+    if not h: return None
+    ok=K.QueryProcessCycleTime(h,C.byref(n)); K.CloseHandle(h); return n.value if ok else None
 def sample(procs,seconds):
     """procs: {key: psutil.Process}. Means over `seconds`, one sample a second."""
     q=Pdh(); dwm=[p.pid for p in psutil.process_iter(['name']) if p.info['name']=='dwm.exe']
-    cores=psutil.cpu_count(); last={}; rows={k:[] for k in procs}; sysr=[]
+    hz=ticks(); last={}; rows={k:[] for k in procs}; sysr=[]
     psutil.cpu_percent(); t0=now(); t_last=t0
     def cpu(ps): 
         d={}
         for p in ps:
-            try: c=p.cpu_times(); d[p.pid]=c.user+c.system
-            except psutil.Error: pass
+            c=cycles(p.pid)
+            if c is not None: d[p.pid]=c/hz
         return d
     for k,p in procs.items(): last[k]=cpu(tree(p))
     for i in range(seconds):

@@ -53,6 +53,27 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — Less processor time, at rest and while recording
+
+- Task / milestone: `TASK.md` 13 and 15, asked by the owner.
+- Implementation: ADR-0358. A preview sleeps until the card has finished
+  its picture, all previews draw at the same moments, the streaming mix is
+  not encoded while nothing takes it, the packet store's checksum takes
+  sixteen bytes at a time and the sound's taps are read every 10 ms.
+- Correction: the entry below says that OBS uses half the processor. That
+  came from Windows' processor times, too coarse for loads this small.
+  `tools/bench/compare/compare.py` now counts cycles.
+- Tests and actual results: clippy without a warning and all 8506 tests on
+  the owner's computer. Recording 1080p60 went from 15.1 % of a core to
+  9.2 %, idle from 9.5 % to 5.8 %; OBS 32.2.2 took 12.1 % and 7.0 % (2, 3
+  and 5 runs, docs/benchmarks/obs-2026-12-24). Every recording decodes
+  without an error.
+- Limits: one computer, an NVIDIA card, no sound, few runs, and the ranges
+  of the two applications overlap. A stream that starts during a recording
+  is covered by tests with a fake encoder, not tried with a real platform.
+  The repeated pictures are still not explained. The display is still
+  captured twice, for the previews and for the recording.
+
 ### 2026-12-24 — First runs beside OBS Studio
 
 - Task / milestone: `TASK.md` 15, asked by the owner.

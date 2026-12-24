@@ -30,20 +30,45 @@ with other pages.
 | Working set, recording | 175 MiB (173–180) | 242 MiB (241–243) | Open Record |
 | Private bytes, idle | 145 MiB (144–146) | 199 MiB (199–200) | Open Record |
 | Private bytes, recording | 332 MiB (332–337) | 349 MiB (348–351) | Open Record |
-| Processor, idle | 7.9 % (6.8–8.4) | 6.5 % (4.8–14.2) | overlap |
-| Processor, recording | 13.1 % (10.7–14.8) | 6.2 % (5.7–13.5) | OBS |
 | Video memory, idle | 88 MiB | 38 MiB | OBS |
 | Video memory, recording | 210 MiB | 174 MiB | OBS |
 | 3D engine, recording | 2.9 % (2.9–3.0) | 3.3 % (3.2–3.4) | Open Record |
 | Encode engine, recording | 32.6 % (32.0–32.9) | 32.8 % (32.4–33.0) | same |
 | Pictures equal to the one before | 79 of 11419 (0.69 %) | 2 of 11912 (0.02 %) | OBS |
 
+## Processor, 1080p60, counted in cycles
+
+This page first gave Open Record 13.1 % and OBS 6.2 % while recording.
+**Those figures were wrong.** They came from the processor times of
+Windows, which count whole ticks of 15.6 ms and miss or double loads this
+small: they put OBS near 6 % or near 13 % from one run to the next. The
+tool now reads the cycles each process used, and the runs were made again
+the same evening, alternating with OBS. Share of one core; median, lowest
+to highest.
+
+| | Open Record before | Open Record after ([ADR-0358](../../adr/0358-less-processor-time-at-rest-and-while-recording.md)) | OBS Studio |
+|---|---|---|---|
+| Runs | 2 | 3 | 5 |
+| Idle | 9.5 % (9.3–9.8) | 5.8 % (5.3–7.2) | 7.0 % (6.3–7.6) |
+| Recording | 15.1 % (14.0–16.1) | 9.2 % (8.2–10.4) | 12.1 % (9.1–12.4) |
+
+- Before is the build of the other tables. Its two runs were made after
+  the three of the new build, not in turn with them, each set in turn with
+  runs of OBS.
+- The ranges of Open Record after and of OBS overlap: the two are close,
+  and few runs were made. Counted thread by thread in an earlier single
+  run each, recording took 9.0 % and 8.6 %, idle 4.9 % and 7.0 %.
+- Without sound. The meters of a real one draw the window more often.
+- Pictures equal to the one before: 32 and 80 of about 2870 before, 25, 28
+  and 44 after, 0 to 2 for OBS. The defect below is still there.
+- Starts took 0.33 to 0.92 s in these runs, with the old build as with the
+  new one, and OBS 1.2 to 3.5 s: the computer was busier.
+
 ## At once, 1080p60 (3 runs)
 
 | | Open Record | OBS Studio |
 |---|---|---|
 | Working set, recording | 177 MiB | 242 MiB |
-| Processor, recording | 12.0 % (11.9–12.5) | 5.5 % (4.8–6.9) |
 | Stop key to file released | 95 ms (69–115) | 112 ms (105–127) |
 | Pictures equal to the one before | 55 of 8035 (0.68 %) | 3 of 8038 (0.04 %) |
 
@@ -53,7 +78,6 @@ with other pages.
 |---|---|---|
 | Working set, recording | 209 MiB (209–214) | 329 MiB (328–329) |
 | Private bytes, recording | 781 MiB (771–794) | 836 MiB (836–836) |
-| Processor, recording | 12.7 % (12.3–12.8) | 10.6 % (4.9–12.8) |
 | Video memory, recording | 610 MiB (598–626) | 659 MiB (659–659) |
 | Stop key to file released | 87 ms (54–106) | 122 ms (111–123) |
 | Pictures equal to the one before | 2 of 6802 | 0 of 7137 |
@@ -62,9 +86,9 @@ with other pages.
 
 - Open Record starts, starts a recording and closes sooner, and holds
   less memory.
-- OBS uses about half the processor at 1080p60, and less video memory.
-  Two runs without the Mobile canvas (`pc-only`) measured 12.3 %: the
-  second preview is not the reason.
+- Open Record used more of the processor than OBS until ADR-0358. Since
+  then it uses about as much while recording, and a little less idle.
+- OBS uses less video memory.
 - **A defect of Open Record:** 14 to 25 pictures of each 48 s 1080p
   recording repeat the one before, although its log counts
   `repeated=0`. The cause is not known yet.
@@ -82,8 +106,8 @@ with other pages.
   its replay memory cannot be turned off: it was set to 1 s and 1 MiB.
 - Starts are warm: the first one is left out. A key press is seen by
   polling, every 40 ms in Open Record and 25 ms in OBS.
-- The processor time of OBS falls in two groups, near 6 % and near 13 %,
-  from run to run; why is not known.
+- The `cpu` of `results.jsonl` comes from the processor times of Windows
+  and is not to be used. That of `results-cycles.jsonl` comes from cycles.
 
 ## Again
 
