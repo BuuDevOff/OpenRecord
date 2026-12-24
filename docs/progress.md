@@ -53,6 +53,25 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-24 — First runs beside OBS Studio
+
+- Task / milestone: `TASK.md` 15, asked by the owner.
+- Implementation: `tools/bench/compare/compare.py` starts both
+  applications with settings of their own, drives them with the same kind
+  of system-wide shortcut and reads both from outside.
+- Tests and actual results: 37 launches of the two, OBS being 32.2.2, on the owner's
+  computer (docs/benchmarks/obs-2026-12-24). Open Record starts, starts a
+  recording and closes sooner and holds less memory; OBS uses half the
+  processor at 1080p60 and less video memory.
+- Found: 14 to 25 pictures of each 48 s 1080p recording repeat the one
+  before, and the log counts none of them. Also, a window left on another
+  display came back on the main one after some starts. Neither is
+  explained or fixed yet.
+- Limits: not the pinned OBS version, a computer in use, 40 s measured
+  per run, no streaming, sound or picture quality. CI: the macOS test
+  `the_pacer_allocates_nothing_through_loops_and_restarts` failed once on
+  `e213c5cc` and passed when run again; the cause was not looked for.
+
 ### 2026-12-24 — Memory given back, and a lighter player
 
 - Task / milestone: `TASK.md` 13 and 8.3, asked by the owner after a run

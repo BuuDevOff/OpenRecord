@@ -38,8 +38,11 @@ honest.
   `18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107`,
   unpacked in portable mode with the profiles of `tools/bench/obs-profile`.
   It stays the reference for every later comparison until the owner moves
-  it on purpose, and then every comparison is made again. No OBS run has
-  been made yet.
+  it on purpose, and then every comparison is made again. No run of
+  33.0.3 has been made yet. Short runs beside OBS 32.2.2, driven by
+  `tools/bench/compare/compare.py`, are in
+  [obs-2026-12-24](benchmarks/obs-2026-12-24/README.md), with where each
+  application does better.
 - Open Record version: pinned per release tag, or by commit for runs
   between releases.
 

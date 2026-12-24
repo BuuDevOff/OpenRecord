@@ -1,0 +1,68 @@
+{
+  "format": "openrecord.preferences",
+  "version": 31,
+  "check_for_updates": false,
+  "appearance": {
+    "theme": "dark",
+    "window_opacity": 27,
+    "blur": 9,
+    "material": "acrylic",
+    "glow": 12,
+    "light": 40,
+    "opaque": false,
+    "opaque_canvases": true,
+    "pointer_sheen": false
+  },
+  "recordings_folder": "@RECORDINGS@",
+  "file_name_template": null,
+  "virtual_camera": null,
+  "disk_space": null,
+  "canvases": null,
+  "audio_routing_mode": null,
+  "recording_container": "fragmented_mp4",
+  "replay_buffer": {
+    "seconds": 1,
+    "max_mib": 1
+  },
+  "auto_remux": null,
+  "display": {
+    "ui_scale": 100,
+    "motion": "system",
+    "preview": "full"
+  },
+  "hotkeys": {
+    "production::ToggleRecord": "ctrl-shift-f24"
+  },
+  "file_splitting": null,
+  "recording_selection": {
+    "canvases": "pc",
+    "tracks": null
+  },
+  "window": null,
+  "adaptive_policy": null,
+  "instant_delay": null,
+  "delay_folder": null,
+  "language": null,
+  "recovery": null,
+  "background_hotkeys": [
+    "production::ToggleRecord"
+  ],
+  "system_notifications": false,
+  "output_video": {
+    "rate_control": "cbr",
+    "bitrate_kbps": "@KBPS@",
+    "peak_kbps": "@KBPS@",
+    "quality": 23,
+    "keyframe_seconds": 2,
+    "b_frames": 0,
+    "low_latency": true,
+    "preset": "balanced"
+  },
+  "delay_plan": null,
+  "delay_policy": null,
+  "delay_effects": null,
+  "delay_live": null,
+  "upkeep": null,
+  "processing": null,
+  "recording_codec": null
+}

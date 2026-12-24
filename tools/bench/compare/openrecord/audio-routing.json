@@ -1,0 +1,101 @@
+{
+  "format": "openrecord.audio-routing",
+  "version": 3,
+  "document": {
+    "next_id": 11,
+    "inputs": [],
+    "tracks": [
+      {
+        "id": 1,
+        "name": "Track 1",
+        "color": "#4f8cff",
+        "layout": "stereo",
+        "language": "und",
+        "metadata": [],
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      }
+    ],
+    "buses": [
+      {
+        "id": 8,
+        "name": "Master",
+        "kind": "master",
+        "layout": "stereo",
+        "color": "#e6e8ee",
+        "strip": {
+          "gain": 1.0,
+          "muted": false,
+          "solo": false,
+          "pan": 0.0
+        }
+      }
+    ],
+    "processors": [],
+    "connections": [
+      {
+        "id": 10,
+        "from": {
+          "bus": 8
+        },
+        "to": {
+          "track": 1
+        },
+        "gain": 1.0,
+        "muted": false,
+        "tap": "post_fader",
+        "map": null
+      }
+    ],
+    "routes": {
+      "recording": [
+        {
+          "track": 1,
+          "codec": "aac_lc",
+          "bitrate_kbps": 160
+        }
+      ],
+      "default_playback": 1,
+      "streaming": {
+        "bus": 8
+      },
+      "vod": null,
+      "monitoring": {
+        "bus": null,
+        "device": null
+      },
+      "destination_mixes": []
+    },
+    "editor": {
+      "positions": [
+        {
+          "node": {
+            "bus": 8
+          },
+          "x": 320.0,
+          "y": 0.0
+        },
+        {
+          "node": {
+            "track": 1
+          },
+          "x": 640.0,
+          "y": 0.0
+        }
+      ],
+      "groups": [],
+      "viewport": {
+        "x": 0.0,
+        "y": 0.0,
+        "zoom": 1.0
+      }
+    },
+    "effects": []
+  },
+  "presets": [],
+  "effect_presets": []
+}

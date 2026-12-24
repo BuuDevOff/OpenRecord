@@ -327,8 +327,15 @@ NVIDIA RTX 3090 Ti, release builds:
   scrolling text, and 1 to 2 VMAF points lower on hard motion from 3 Mb/s up
   ([table](docs/benchmarks.md#quality-at-equal-bitrates-adr-0326)).
 
-No comparison with OBS Studio itself has been run. The version, its
-settings and the commands are ready
+- **Beside OBS Studio 32.2.2**, same clip, encoder and bitrate, 1080p60
+  recording, 4 short runs each on a computer in use: Open Record shows its
+  window in 0.33 s (OBS 1.27 s) and records with 175 MiB of memory (OBS
+  242 MiB); OBS uses half the processor (6 % of a core, Open Record 13 %)
+  and less video memory, and repeats fewer pictures (0.02 %, Open Record
+  0.69 %, a defect to fix)
+  ([every figure and its limits](docs/benchmarks/obs-2026-12-24/README.md)).
+
+The runs against the pinned OBS version are still to be made
 ([the owner's runs](docs/benchmarks.md#the-owners-runs-adr-0326)).
 What was tried on which system and hardware is in the
 [support matrix](docs/testing/support-matrix.md).

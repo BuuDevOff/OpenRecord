@@ -1,0 +1,65 @@
+{
+  "format": "openrecord.scenes",
+  "version": 1,
+  "next_id": 42,
+  "active_scene": 18,
+  "collection": {
+    "name": "Untitled",
+    "sources": [
+      {
+        "id": 40,
+        "name": "Display",
+        "kind": {
+          "type": "display",
+          "target": {
+            "key": "windows.display:\\\\.\\@DISPLAY@",
+            "label": "@DISPLAY@"
+          },
+          "cursor": true
+        }
+      }
+    ],
+    "scenes": [
+      {
+        "id": 18,
+        "name": "Scene",
+        "items": [
+          {
+            "id": 41,
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "transform": {
+              "position": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "alignment": "top_left",
+              "scale": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "rotation_deg": 0.0,
+              "crop": {
+                "left": 0,
+                "top": 0,
+                "right": 0,
+                "bottom": 0
+              },
+              "bounds": {
+                "width": 1920.0,
+                "height": 1080.0,
+                "fit": "contain",
+                "align": "center"
+              }
+            },
+            "content": {
+              "type": "source",
+              "source": 40
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
