@@ -34,8 +34,10 @@ pub const FRAME_RATE: FrameRate = FrameRate::FPS_30;
 /// Frames between two keyframes: two seconds. Fragments end on keyframes,
 /// so this is also about the most a crash can lose (ADR-0013).
 pub const KEYFRAME_INTERVAL: u32 = 60;
-/// Captured frames that may wait for the canvas.
-const CAPTURE_QUEUE: usize = 8;
+/// Captured frames that may wait for the canvas, which takes them as they
+/// come. Each one is a whole picture of the source on the graphics card,
+/// so no more than a short hold-up needs.
+const CAPTURE_QUEUE: usize = 4;
 /// Encoded packets that may wait for the muxer.
 const PACKET_QUEUE: usize = 64;
 /// How long a stop waits for the pipeline to drain before cancelling it.

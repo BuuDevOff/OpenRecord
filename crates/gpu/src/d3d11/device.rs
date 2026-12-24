@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1,
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIDevice3, IDXGIFactory1,
     DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
 };
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
@@ -423,6 +423,27 @@ impl D3d11Device {
         inspectable
             .cast()
             .map_err(|e| self.error("QueryInterface(IDirect3DDevice)", &e))
+    }
+
+    /// Have the driver give back the memory it keeps for later work, once
+    /// this device has none (`IDXGIDevice3::Trim`).
+    ///
+    /// The context forgets everything bound to it, and the next draw has to
+    /// make the driver's buffers again: call it when a pipeline ends, not
+    /// between two frames.
+    pub fn trim(&self) {
+        {
+            let context = self.lock_context();
+            // SAFETY: the guard gives this thread the live context alone;
+            // every pipeline binds all it needs before it draws.
+            unsafe { context.context().ClearState() };
+            context.flush();
+        }
+        if let Ok(dxgi) = self.device.cast::<IDXGIDevice3>() {
+            // SAFETY: `dxgi` is the DXGI view of this live device; Trim has
+            // no other precondition.
+            unsafe { dxgi.Trim() };
+        }
     }
 
     /// `Ok` while the device works; [`GpuError::DeviceRemoved`] with the

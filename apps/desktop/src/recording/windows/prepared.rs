@@ -11,6 +11,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use openrecord_application::ports::graphics_cards::GraphicsCardId;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
@@ -102,6 +103,39 @@ struct Slot {
     running: Arc<()>,
 }
 
+/// How long after the last pipeline ended its memory is given back: its
+/// encoder and its captures close on threads of their own, and an output
+/// often starts right after another.
+const REST_AFTER: Duration = Duration::from_secs(2);
+
+/// Held by each pipeline that runs on what a slot keeps. Once the last one
+/// is dropped, the driver gives its spare memory back: about 160 MiB after
+/// a 1080p recording on an NVIDIA card.
+#[derive(Debug)]
+pub(super) struct InUse {
+    slot: PreparedSlot,
+    /// Taken as it is dropped.
+    running: Option<Arc<()>>,
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.running = None;
+        if Arc::strong_count(&self.slot.0.running) > 1 {
+            return;
+        }
+        let slot = self.slot.clone();
+        let rest = move || {
+            std::thread::sleep(REST_AFTER);
+            slot.rest();
+        };
+        let thread = std::thread::Builder::new().name("graphics-rest".to_owned());
+        if let Err(error) = thread.spawn(rest) {
+            warn!(%error, "the graphics driver keeps its spare memory");
+        }
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -130,8 +164,29 @@ impl PreparedSlot {
     }
 
     /// Held by a pipeline while it runs on what is kept.
-    pub(super) fn in_use(&self) -> Arc<()> {
-        Arc::clone(&self.0.running)
+    pub(super) fn in_use(&self) -> InUse {
+        InUse {
+            slot: self.clone(),
+            running: Some(Arc::clone(&self.0.running)),
+        }
+    }
+
+    /// Give back the memory the driver keeps for a pipeline, unless one
+    /// runs again. Whether anything was asked to.
+    fn rest(&self) -> bool {
+        let _probing = lock(&self.0.probing);
+        if Arc::strong_count(&self.0.running) > 1 {
+            return false;
+        }
+        let Some(kept) = self.get() else {
+            return false;
+        };
+        let scenes = kept.scene_device.made.get().and_then(Option::as_ref);
+        for device in kept.device.iter().chain(scenes) {
+            device.trim();
+        }
+        info!("nothing records: the graphics driver gave its spare memory back");
+        true
     }
 
     /// Drop what is kept when it was prepared for another card than
@@ -290,6 +345,21 @@ mod tests {
         assert!(first.scene_device.may_compose());
         let again = software.for_start(never, |_| None);
         assert!(Arc::ptr_eq(&device, again.scene_device.get().unwrap()));
+    }
+
+    #[test]
+    fn memory_is_given_back_only_while_no_pipeline_runs() {
+        let slot = PreparedSlot::default();
+        assert!(!slot.rest(), "nothing is kept");
+        let kept = slot.for_start(on_a_device, |_| None);
+        let (first, second) = (slot.in_use(), slot.in_use());
+        assert!(!slot.rest(), "two pipelines run");
+        drop(first);
+        assert!(!slot.rest(), "one still runs");
+        drop(second);
+        assert!(slot.rest());
+        // The device goes on working after that.
+        assert!(Arc::ptr_eq(&kept, &slot.for_start(never, |_| None)));
     }
 
     #[test]

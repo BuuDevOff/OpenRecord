@@ -32,7 +32,7 @@ use openrecord_media_core::{FrameStorage, VideoFrame};
 use tracing::{info, warn};
 
 use super::super::plan::VideoPath;
-use super::prepared::PreparedSlot;
+use super::prepared::{InUse, PreparedSlot};
 use super::{
     media_foundation, prepare, software_scene, Assembly, EncoderChoice, Prepared, WgcVideo,
     WindowsProgram,
@@ -256,7 +256,7 @@ pub(super) fn on_threads(
 #[derive(Debug)]
 pub(super) struct Running {
     converter: Box<dyn FrameConverter>,
-    _on: Arc<()>,
+    _on: InUse,
 }
 
 impl Running {
