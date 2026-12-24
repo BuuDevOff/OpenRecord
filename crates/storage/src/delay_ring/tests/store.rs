@@ -293,6 +293,9 @@ fn readers_on_other_threads_never_see_a_torn_or_corrupt_block() {
                 let (mut packets, mut overruns) = (0_u64, 0_u64);
                 let mut last = -1;
                 loop {
+                    // Asked before the read: once the last frame is written,
+                    // nothing pending means that everything was read.
+                    let written = done.load(Ordering::Acquire);
                     match cursor.next(&mut buf) {
                         Ok(Read::Packet(packet)) => {
                             let index = index_of(packet.dts);
@@ -302,11 +305,7 @@ fn readers_on_other_threads_never_see_a_torn_or_corrupt_block() {
                             packets += 1;
                         }
                         Ok(Read::Epoch(_)) => {}
-                        Ok(Read::Pending) if done.load(Ordering::Acquire) => {
-                            if matches!(cursor.next(&mut buf), Ok(Read::Pending)) {
-                                break;
-                            }
-                        }
+                        Ok(Read::Pending) if written => break,
                         Ok(Read::Pending) => thread::yield_now(),
                         Err(StoreError::Overrun { .. }) => {
                             overruns += 1;
