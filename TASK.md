@@ -497,6 +497,36 @@ Owner request (2026-12-21); partly built: since cross-section round 7 a delay se
   - [x] 17.11c Linux and macOS, and NVIDIA, AMD, Intel and software encoders, each verified or marked untested. Done (2026-12-22): the table 'Instant Delay: encoders and systems (TASK.md 17.11c)' in `docs/benchmarks.md` gives each one its state. Verified in tests on Windows 11: rav1e AV1, Media Foundation software H.264 with B-frames and Media Foundation AAC, whose real packets go through the delayed path (`instant_delay_encoders`), and synthetic H.264 and AAC over loopback RTMP. Marked untested: NVENC on NVIDIA, the hardware encoders of AMD, Intel and NVIDIA through Media Foundation, software HEVC, Opus for WHIP (made-up packets only, `14a6e39b`), and everything on Linux and macOS (after V1). No hardware encoder ran with the delay. An encoder added to streaming later needs its own row.
   - [x] 17.11d User guide: what the protection covers and what it cannot (data already sent, platform buffers, lowered delays, destinations at 0). Done (2026-12-22): `docs/guide/instant-delay.md` covers what the protection covers and cannot (data already sent, platform buffers, lowered delays, destinations at 0), says plainly what is not wired, and since cross-section round 7 what the app's delayed Go Live does (`8e9f1ce9`, `00c571f7`).
 
+## 18. Built-in gameplay clipping
+Owner request (2026-12-25): a replay system built into the app, in the spirit of Medal. Open Record waits in the background while the user plays, and one key saves what just happened. What exists today is the base: the replay buffer and the Replay button (section 8, ADR-0121) save up to 20 minutes back, but only while a recording or a stream runs, only for the first enabled canvas and only from a button. No game is ever injected into or hooked: capture stays on Windows.Graphics.Capture, so nothing here should trouble an anti-cheat.
+
+- [ ] Clip key and feedback.
+  - [ ] 18.1a A **Save clip** shortcut, changeable in Settings > Hotkeys, that works while the game is in front (the background shortcuts of ADR-0248). A key another program holds is reported.
+  - [ ] 18.1b Feedback without leaving the game: a short sound and a small notice, each with a switch, for a saved clip and for one that could not be saved, with the reason. The notice and the sound stay out of the recording and the stream.
+  - [ ] 18.1c More than one length: a key for the default length and optional ones for others, such as 15 s, 30 s, 1 min and 5 min, all read from the same buffer.
+- [ ] Clipping without recording or streaming.
+  - [ ] 18.2a ADR: a clipping mode that starts the program pipeline for the replay buffer alone (ADR-0121 decision 7 says it never does today), how it lives with Record, Go Live and Instant Delay on one encoder, and what it costs at rest.
+  - [ ] 18.2b The mode in the app: a switch in Production and in Settings, a visible sign while it runs, and Record or Go Live starting and stopping without emptying the buffer.
+  - [ ] 18.2c The buffer on disk for long lengths, over the ring file of 17.3, so 20 minutes do not have to fit in memory; bounded, and removed at the end or after a crash.
+  - [ ] 18.2d The Mobile canvas: a clip of the PC canvas, the Mobile one or both.
+- [ ] Knowing the game.
+  - [ ] 18.3a Tell which full-screen or borderless game is in front from its program, with a list the user can correct. Stays on the computer: nothing is sent anywhere.
+  - [ ] 18.3b Optional: clipping turns on when a game starts and off when it closes. Off by default, as it records without a press.
+  - [ ] 18.3c Clips named and sorted by game, in a folder per game if wanted.
+- [ ] After the clip.
+  - [ ] 18.4a A Clips view in the Library: by game and date, with thumbnails, favourites and playback.
+  - [ ] 18.4b Trim a clip: at keyframes without encoding again, or to the frame by encoding only what the cut needs. The original is kept until the user removes it.
+  - [ ] 18.4c Export a 9:16 version of a clip, framed by the user.
+  - [ ] 18.4d A limit on the space clips take, with a warning first; favourites are never removed on their own.
+- [ ] Running in the background.
+  - [ ] 18.5a A notification area icon with Save clip, Clipping on or off, and Quit; closing the window can keep clipping, by the user's choice.
+  - [ ] 18.5b Start with Windows, off by default.
+- [ ] Measure and check.
+  - [ ] 18.6a Processor, memory, video memory and disk use of the clipping mode at 1080p60 and 1440p60, and the frame rate and frame times of a real game with it on and off, published in `docs/benchmarks.md`.
+  - [ ] 18.6b Clips saved by hand from real games, full-screen and borderless, with sound: right moment, right length, in sync.
+
+Not planned here: hosting clips online, accounts of Open Record's own, and highlights found automatically from game events.
+
 ## After V1: Linux and macOS
 
 _V1 is Windows first (owner decision, 2026-12-22). These items keep their numbers and stay required for Linux and macOS support; nothing here is dropped. They need desktops this project does not have yet. The progress graph counts the numbered sections above only._
