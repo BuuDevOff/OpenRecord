@@ -77,6 +77,7 @@ keys! {
     HotkeysClose = "settings.hotkeys.close",
     HotkeysPreviewOnly = "settings.hotkeys.preview_only",
     HotkeysRecord = "settings.hotkeys.record",
+    HotkeysSaveClip = "settings.hotkeys.save_clip",
     HotkeysStudioMode = "settings.hotkeys.studio_mode",
     HotkeysTransition = "settings.hotkeys.transition",
     HotkeysSwap = "settings.hotkeys.swap",
@@ -1191,6 +1192,8 @@ keys! {
     ServiceAPictureOfThisVideoCould = "service.a_picture_of_this_video_could",
     ServiceThisPictureCouldNotBeRead = "service.this_picture_could_not_be_read",
     ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
+    ServiceClipsNeedAnEncoder = "service.clips_need_an_encoder",
+    ServiceClipsCouldNotStart = "service.clips_could_not_start",
     /// The title of a page's list of what is true in this build.
     PageInThisBuild = "settings.page.in_this_build",
     /// The title of a page's list of what will come.
@@ -1399,6 +1402,14 @@ keys! {
     ReplayMemoryHelp = "settings.recording.output.replay_memory_help",
     /// What the replay holds where Record does not feed it.
     ReplayStreamOnly = "settings.recording.output.replay_stream_only",
+    /// Clips kept with no recording and no stream: the choice's title.
+    ClipsLabel = "settings.recording.output.clips_label",
+    /// They are kept only while recording or live.
+    ClipsOff = "settings.recording.output.clips_off",
+    /// They are always kept.
+    ClipsOn = "settings.recording.output.clips_on",
+    /// Under the choice; `{shortcut}` saves one.
+    ClipsHelp = "settings.recording.output.clips_help",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.
@@ -2220,6 +2231,15 @@ keys! {
     PanelReplayUnwired = "production.panels.replay_unwired",
     PanelScreenshotUnwired = "production.panels.screenshot_unwired",
     PanelReplayReady = "production.panels.replay_ready",
+    /// The same on the status line, with its shortcut.
+    PanelReplayHint = "production.panels.replay_hint",
+    /// The status line over Replay while clips are kept without a
+    /// recording.
+    PanelClipsOnHint = "production.panels.clips_on_hint",
+    /// The same, short, for a screen reader.
+    PanelClipsOn = "production.panels.clips_on",
+    /// Clips are on but cannot be kept: `{reason}`.
+    PanelClipsWaiting = "production.panels.clips_waiting",
     PanelScreenshotReady = "production.panels.screenshot_ready",
     PanelReplaySaving = "production.panels.replay_saving",
     PanelScreenshotSaving = "production.panels.screenshot_saving",
@@ -2481,6 +2501,10 @@ keys! {
     SystemNoticeReplaySaved = "notifications.system.replay_saved",
     /// Its body.
     SystemNoticeReplaySavedBody = "notifications.system.replay_saved_body",
+    /// What the system shows of a replay that was not saved.
+    SystemNoticeReplayFailed = "notifications.system.replay_failed",
+    /// Its body.
+    SystemNoticeReplayFailedBody = "notifications.system.replay_failed_body",
     /// What the system shows of a finished remux.
     SystemNoticeRemuxDone = "notifications.system.remux_done",
     /// Its body.

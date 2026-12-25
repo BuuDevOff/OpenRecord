@@ -2,7 +2,7 @@
 //! background (ADR-0248, on top of ADR-0065 and ADR-0160).
 //!
 //! The Hotkeys page has a switch for each shortcut the tab can run with
-//! its window behind others: Record, the studio commands, the Instant
+//! its window behind others: Record, Save clip, the studio commands, the Instant
 //! Delay shortcuts (TASK.md 17.10d) and those that show a scene. A shortcut
 //! switched on is registered with the system through the
 //! [`GlobalHotkeys`] port, on its current keys, and its presses reach the
@@ -36,8 +36,10 @@ use crate::locale::{say, say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive, StudioCanvas, StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
+    DelayReturnToLive, SaveClip, StudioCanvas, StudioSwap, StudioTransition, ToggleRecord,
+    ToggleStudioMode,
 };
+use crate::views::production::controls::Capture;
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
 use crate::views::production::{scene_shortcuts, ProductionView};
@@ -46,12 +48,13 @@ use crate::views::production::{scene_shortcuts, ProductionView};
 const POLL: Duration = Duration::from_millis(40);
 
 /// The shortcuts the tab can run in the background: they act without
-/// the window (Record, the studio commands, the Instant Delay shortcuts
+/// the window (Record, Save clip, the studio commands, the Instant Delay shortcuts
 /// and the scenes). The panels and the preview-only layout change the window,
 /// which is behind.
 pub fn offered(id: &str) -> bool {
     [
         ToggleRecord::name_for_type(),
+        SaveClip::name_for_type(),
         ToggleStudioMode::name_for_type(),
         StudioTransition::name_for_type(),
         StudioSwap::name_for_type(),
@@ -93,6 +96,8 @@ pub fn attach(cx: &mut Context<'_, ProductionView>) {
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
     if id == ToggleRecord::name_for_type() {
         toggle_record(view, cx);
+    } else if id == SaveClip::name_for_type() {
+        view.run_capture(Capture::Replay, cx);
     } else if id == ToggleStudioMode::name_for_type() {
         view.studio.update(cx, StudioBar::toggle_mode);
     } else if id == StudioTransition::name_for_type() {

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::Context;
+use openrecord_application::ports::clips::ClipState;
 
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
 use super::ProductionView;
@@ -40,6 +41,8 @@ pub(super) struct CaptureState {
     /// Counts the notes, so that an expiry meant for an older one leaves
     /// a newer one alone.
     notes: u64,
+    /// Where the clips kept without a recording stand (ADR-0364).
+    clips: ClipState,
 }
 
 impl CaptureState {
@@ -103,6 +106,13 @@ impl CaptureState {
         self.note.take().is_some()
     }
 
+    /// Take where the clips stand. Returns whether it changed.
+    pub(super) fn apply_clips(&mut self, clips: ClipState) -> bool {
+        let changed = self.clips != clips;
+        self.clips = clips;
+        changed
+    }
+
     /// The controls for `wired` (whether a service stands behind Replay,
     /// then Screenshot). Cheap: the texts are static or kept.
     pub(super) fn controls(&self, wired: [bool; 2]) -> OutputControls<'_> {
@@ -112,6 +122,7 @@ impl CaptureState {
             self.note.as_ref().map(|note| note.said().into()),
             self.follow_up.as_ref(),
         )
+        .with_clips(self.clips.clone())
     }
 
     /// "Show in folder" for the last save, while its note is shown.
@@ -136,7 +147,8 @@ pub(super) fn notification_of(
             .with_body(say(Key::PanelReplayBody))
             .told_outside(BackgroundEvent::ReplaySaved),
         Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason).said())
-            .with_details(reason.clone()),
+            .with_details(reason.clone())
+            .told_outside(BackgroundEvent::ReplayFailed),
     })
 }
 
@@ -357,7 +369,7 @@ mod tests {
             "Could not save the replay: The replay buffer holds nothing to save yet."
         );
         assert_eq!(failed.details, Some(reason));
-        assert_eq!(failed.outside, None);
+        assert_eq!(failed.outside, Some(BackgroundEvent::ReplayFailed));
 
         assert_eq!(
             notification_of(Capture::Screenshot, &Ok(clip("Shot.png"))),

@@ -420,3 +420,14 @@ fn binding_the_defaults_again_keeps_the_changes_on_top() {
     assert_eq!(press(&view, &mut cx, "f9"), ["record"]);
     assert_eq!(press(&view, &mut cx, "ctrl-shift-r"), NOTHING);
 }
+
+#[test]
+fn save_clip_leaves_f8_to_what_the_user_gave_it() {
+    const CLIP: &str = "production::SaveClip";
+    assert_eq!(ShortcutTable::defaults().keys(CLIP), Some("f8"));
+    let table = ShortcutTable::new(&overrides(&[(RECORD, "f8")]));
+    assert_eq!(table.keys(RECORD), Some("f8"));
+    assert_eq!(table.keys(CLIP), Some("f10"));
+    let table = ShortcutTable::new(&overrides(&[(RECORD, "f8"), (CHAT, "f10")]));
+    assert_eq!(table.keys(CLIP), Some("f7"));
+}

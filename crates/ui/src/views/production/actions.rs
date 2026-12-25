@@ -30,6 +30,8 @@ actions!(
         TogglePreviewOnly,
         /// Start recording, or stop the recording that runs.
         ToggleRecord,
+        /// Save a clip of the last moments (`TASK.md` 18.1a).
+        SaveClip,
         /// Turn studio mode on or off (TASK.md 5.7a).
         ToggleStudioMode,
         /// Send the Preview to the Program on the chosen canvases.
@@ -139,6 +141,13 @@ pub const DELAY_EMERGENCY: Shortcut = secondary_shift!("e", "E");
 /// Returns to live. G for go live again: L is the library, V pastes
 /// plain text in fields.
 pub const DELAY_RETURN: Shortcut = secondary_shift!("g", "G");
+/// Saves a clip of the last moments. A function key alone, pressed with
+/// one finger in a game.
+pub const SAVE_CLIP: Shortcut = Shortcut {
+    keys: "f8",
+    label: "F8",
+    aria: "F8",
+};
 /// Closes the open drawer, and leaves preview only.
 pub const CLOSE: Shortcut = Shortcut {
     keys: "escape",
@@ -148,13 +157,14 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 18] = [
+pub const SHORTCUTS: [Shortcut; 19] = [
     CHAT,
     PERFORMANCE,
     MIXER,
     CLOSE,
     PREVIEW_ONLY,
     RECORD,
+    SAVE_CLIP,
     STUDIO_MODE,
     TRANSITION,
     SWAP,
@@ -169,8 +179,8 @@ pub const SHORTCUTS: [Shortcut; 18] = [
     DELAY_RETURN,
 ];
 
-/// The eighteen bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 18] {
+/// The nineteen bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 19] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -179,6 +189,7 @@ pub fn bindings() -> [KeyBinding; 18] {
         KeyBinding::new(CLOSE.keys, CloseDrawer, context),
         KeyBinding::new(PREVIEW_ONLY.keys, TogglePreviewOnly, context),
         KeyBinding::new(RECORD.keys, ToggleRecord, context),
+        KeyBinding::new(SAVE_CLIP.keys, SaveClip, context),
         KeyBinding::new(STUDIO_MODE.keys, ToggleStudioMode, context),
         KeyBinding::new(TRANSITION.keys, StudioTransition, context),
         KeyBinding::new(SWAP.keys, StudioSwap, context),

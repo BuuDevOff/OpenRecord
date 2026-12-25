@@ -54,6 +54,28 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-25 — Clips while you play
+
+- Task / milestone: `TASK.md` 18.1a, 18.2a and part of 18.2b. ADR-0364.
+- Save clip is a shortcut, F8 by default, that also works in the background.
+  With **Keep clips ready** on **Always**, the program pipeline runs for the
+  replay buffer alone, without a recording or a stream; a keeper opens it
+  again when it ends on its own. The preferences are in format 33.
+- Tests and actual results, on Windows: the 1917 tests of the interface
+  crate, the 423 unit tests of storage and the 468 of the app pass.
+- Run on Windows 11 with an RTX 3090 Ti, in an optimised build with a test
+  profile: F8 with a full-screen window in front saved 16.4 s (H.264, 986
+  frames at 60 fps, six AAC tracks) that FFmpeg decodes without an error, and
+  the key did not reach that window. A recording made meanwhile lost no frame
+  and clips went on after it. Clips came back on at the next start. The app
+  closed in 0.1 s.
+- Cost with a still scene and the window shown: 2.0 % to 7.2 % of one core,
+  204 to 451 MiB of private memory, NVENC 29 % busy. With the window minimised
+  and clips on: 8.0 %, 446 MiB, NVENC 37 %. One run of 20 to 24 s each.
+- Not done: no real game, no exclusive full screen, no measure of a game's
+  frame rate, no key held by another program tried. No sound says that a clip
+  was saved. Starting Record or Go Live empties the buffer.
+
 ### 2026-12-25 — Shorter documentation for the public launch
 
 - README, benchmark page, documentation index, user guide entry and

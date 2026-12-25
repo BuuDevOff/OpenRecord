@@ -53,6 +53,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeysCanvas,
         "Choose the canvases a Transition acts on: both, PC or Mobile",
     ),
+    (Key::HotkeysSaveClip, "Save a clip of the last moments"),
     (Key::HotkeysLibrary, "Open or close the recordings library"),
     (Key::HotkeysDelayOn, "Turn the last Instant Delay used on"),
     (Key::HotkeysDelayOff, "Turn Instant Delay off"),

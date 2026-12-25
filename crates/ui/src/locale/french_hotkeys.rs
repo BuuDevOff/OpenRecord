@@ -60,6 +60,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Choisir les canevas sur lesquels agit une transition\u{a0}: les deux, PC ou Mobile",
     ),
     (
+        Key::HotkeysSaveClip,
+        "Enregistrer un clip des derniers instants",
+    ),
+    (
         Key::HotkeysLibrary,
         "Ouvrir ou fermer la bibliothèque des enregistrements",
     ),

@@ -56,6 +56,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Enregistrer la mémoire de replay dans le dossier des enregistrements.",
     ),
     (
+        Key::PanelReplayHint,
+        "Enregistrer un clip des derniers instants ({shortcut}).",
+    ),
+    (
+        Key::PanelClipsOnHint,
+        "Clips activés\u{a0}: {shortcut} enregistre les derniers instants.",
+    ),
+    (
+        Key::PanelClipsOn,
+        "Clips activés",
+    ),
+    (
+        Key::PanelClipsWaiting,
+        "Aucun clip n’est gardé\u{a0}: {reason}",
+    ),
+    (
         Key::PanelScreenshotReady,
         "Enregistrer l’image du programme dans le dossier des enregistrements.",
     ),

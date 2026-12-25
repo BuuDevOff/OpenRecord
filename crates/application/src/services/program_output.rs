@@ -1959,11 +1959,14 @@ struct Outputs {
     recordings: u64,
     /// The replay buffer fed by every pipeline while it is set. It rides
     /// along a recording or a stream and never starts or keeps a
-    /// pipeline on its own.
+    /// pipeline on its own: `clipping` does.
     replay: Option<Arc<ReplayBuffer>>,
     /// The packet store's hook, tapped by every pipeline while it is set;
     /// like the replay, it never starts or keeps a pipeline.
     store: Option<Arc<StoreHook>>,
+    /// The pipeline runs for the replay buffer even with no recording and
+    /// no stream (ADR-0364).
+    clipping: bool,
     /// Set while the stream is sent below its configured bitrate
     /// (ADR-0220).
     lowered: Option<LoweredStream>,
@@ -2213,8 +2216,9 @@ impl ProgramOutputs {
 
     /// Feed `replay` from the running pipeline and every later one, or
     /// with `None` stop feeding the one set (TASK.md 8.3, ADR-0121). The
-    /// replay never starts a pipeline: it fills while a recording or a
-    /// stream runs, and keeps what it holds when they stop.
+    /// replay never starts a pipeline: it fills while a recording, a
+    /// stream or the clips ([`Self::start_clipping`]) run, and keeps what
+    /// it holds when they stop.
     pub fn set_replay(&self, replay: Option<Arc<ReplayBuffer>>) {
         let mut outputs = lock(&self.outputs);
         if let Some(pipeline) = &outputs.pipeline {
@@ -2316,7 +2320,7 @@ impl ProgramOutputs {
 
     /// Stop the pipeline when no output is left on it.
     fn stop_idle_pipeline(&self, outputs: &mut Outputs) -> Option<PipelineReport> {
-        if outputs.recording.is_some() || outputs.stream.is_some() {
+        if outputs.recording.is_some() || outputs.stream.is_some() || outputs.clipping {
             return None;
         }
         outputs.rate = None;
@@ -2400,6 +2404,7 @@ impl ProgramOutputs {
             return Err(OutputError::AlreadyRecording);
         }
         Self::restore_before_recording(&mut outputs)?;
+        self.give_way(&mut outputs);
         let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
@@ -2558,8 +2563,8 @@ impl ProgramOutputs {
         })
     }
 
-    /// Stop the recording. With no stream running the whole pipeline
-    /// stops and drains into the file; otherwise the recording is
+    /// Stop the recording. With no stream running and no clips kept the
+    /// whole pipeline stops and drains into the file; otherwise the recording is
     /// detached at the current picture and the stream goes on: the stop
     /// waits for the sound of that picture, which takes a few tens of
     /// milliseconds, for at most [`RECORDING_SOUND_LIMIT`]. The file is
@@ -2587,6 +2592,7 @@ impl ProgramOutputs {
         } else {
             if let Some(pipeline) = &outputs.pipeline {
                 recording.audio_cut_short = pipeline.end_recording(self.recording_sound);
+                pipeline.resume_for_clips();
             }
             recording.ended.take()
         };
@@ -2660,6 +2666,7 @@ impl ProgramOutputs {
         {
             return Err(OutputError::Paused);
         }
+        self.give_way(&mut outputs);
         let attached = self.attach_stream(&mut outputs, max_kbps, start);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
@@ -2833,6 +2840,10 @@ impl ProgramOutputs {
     }
 }
 
+mod clipping;
+pub use clipping::CLIPS_NEED_H264;
+#[cfg(test)]
+mod clipping_tests;
 mod clips;
 #[cfg(test)]
 mod clips_tests;

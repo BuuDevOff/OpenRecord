@@ -1213,6 +1213,22 @@ pub trait PreferencesStore: Send + Sync {
         ))
     }
 
+    /// Whether the last moments are kept ready for a clip with no recording
+    /// and no stream (ADR-0364): off until the user turns it on, and for a
+    /// store that does not keep it, as it captures the scene and its sound.
+    fn clipping(&self) -> Result<bool, ApplicationError> {
+        Ok(false)
+    }
+
+    /// Keep `on`. A store that does not keep it refuses, changing
+    /// nothing.
+    fn save_clipping(&self, on: bool) -> Result<(), ApplicationError> {
+        let _ = on;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the clips switch",
+        ))
+    }
+
     /// The shortcuts that work while Open Record is in the background
     /// (ADR-0248), empty until the user switches one on. Never an invalid
     /// set: an adapter refuses to store or return one. A store that does
@@ -1926,6 +1942,8 @@ mod tests {
             Err(ApplicationError::NotImplemented(_))
         ));
         assert!(Bare.system_notifications().unwrap(), "on by default");
+        assert!(!Bare.clipping().unwrap(), "captures nothing by itself");
+        assert!(Bare.save_clipping(true).is_err());
         assert!(matches!(
             Bare.save_system_notifications(false),
             Err(ApplicationError::NotImplemented(_))

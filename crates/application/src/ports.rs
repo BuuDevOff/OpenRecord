@@ -12,6 +12,7 @@ pub mod browser_page;
 pub mod capture;
 pub mod chat;
 pub mod clip_player;
+pub mod clips;
 pub mod compositor;
 pub mod decoding;
 pub mod delay_folder;

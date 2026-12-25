@@ -272,6 +272,7 @@ supersede an earlier one; we never edit history.
 | [0361](0361-several-monitoring-devices-and-devices-in-the-mixer.md) | Several monitoring devices, and the audio devices in the mixer | Proposed |
 | [0362](0362-the-mit-license.md) | The MIT license | Accepted |
 | [0363](0363-ask-to-update-at-startup.md) | Ask to update at startup | Accepted |
+| [0364](0364-clips-without-a-recording.md) | Clips without a recording or a stream | Proposed |
 
 ## Writing a new ADR
 

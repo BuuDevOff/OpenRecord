@@ -326,6 +326,22 @@ const TABLE: &[(Key, &str)] = &[
         "On this computer the replay holds what Go Live streams: a recording alone does \
          not fill it.",
     ),
+    (
+        Key::ClipsLabel,
+        "Keep clips ready",
+    ),
+    (
+        Key::ClipsOff,
+        "While recording or live",
+    ),
+    (
+        Key::ClipsOn,
+        "Always",
+    ),
+    (
+        Key::ClipsHelp,
+        "Always captures the scene and its sound in memory, without recording or streaming, and {shortcut} saves the last moments, even with a game in front. A dot on the Replay button shows it is on.",
+    ),
     (Key::ReplayNotANumber, "Type a whole number."),
     (Key::ReplaySecondsOutOfRange, "Use 1 to 1200 seconds."),
     (Key::ReplayMemoryOutOfRange, "Use 1 to 4096 MB."),

@@ -21,6 +21,7 @@ appears beside a changed row and gives it its default keys back, and
 | Esc | Close the open panel, or leave preview only |
 | Ctrl+Shift+F | Show the preview alone, or the whole tab |
 | Ctrl+Shift+R | Start recording, or stop it |
+| F8 | Save a clip of the last moments, as **Replay** does |
 | Ctrl+Shift+S | Turn studio mode on or off |
 | Ctrl+Shift+T | Send the Preview to the Program in studio mode |
 | Ctrl+Shift+X | Swap the Preview and the Program in studio mode |
@@ -40,7 +41,9 @@ cannot be changed, and it is refused to every other shortcut.
 
 If you had already given Ctrl+Shift+J to another action or to a delay preset,
 it stays there: lowering the delay then takes the first free one of
-Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F8.
+Ctrl+Shift+U, Ctrl+Shift+B, Ctrl+Shift+Y and F7. In the same way, F8 stays with what you had given it
+to: Save clip then takes the first free one of F10, F7, Ctrl+Shift+H and
+Ctrl+Shift+Y.
 
 The Instant Delay shortcuts act only when the app runs an Instant Delay,
 and while a stream is live several of them are refused in words: see
@@ -48,7 +51,7 @@ and while a stream is live several of them are refused in words: see
 
 ## Shortcuts that work in the background
 
-Record, the studio commands (studio mode, Transition, Swap and the
+Record, Save clip, the studio commands (studio mode, Transition, Swap and the
 canvas choice), the nine scene shortcuts and the seven Instant Delay
 shortcuts have an **In background** switch on the Hotkeys page. When it is
 on, the shortcut works while Open Record is behind other windows. An Instant Delay

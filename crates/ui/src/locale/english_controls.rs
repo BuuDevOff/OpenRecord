@@ -44,6 +44,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Save the replay buffer to the recordings folder.",
     ),
     (
+        Key::PanelReplayHint,
+        "Save a clip of the last moments ({shortcut}).",
+    ),
+    (
+        Key::PanelClipsOnHint,
+        "Clips are on: {shortcut} saves the last moments.",
+    ),
+    (
+        Key::PanelClipsOn,
+        "Clips are on",
+    ),
+    (
+        Key::PanelClipsWaiting,
+        "Clips are not being kept: {reason}",
+    ),
+    (
         Key::PanelScreenshotReady,
         "Save the program picture to the recordings folder.",
     ),

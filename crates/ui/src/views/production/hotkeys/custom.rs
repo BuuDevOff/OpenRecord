@@ -364,16 +364,16 @@ pub struct PresetShortcut {
 /// An action, by the function that names it, and its spare keys.
 type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
 
-/// The actions whose default keys changed after a build let the user choose
+/// The actions whose default keys changed, or are new, after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-const MOVED_DEFAULTS: [MovedDefault; 2] = [
+const MOVED_DEFAULTS: [MovedDefault; 3] = [
     (
         actions::DelayDecrease::name_for_type,
         if cfg!(target_os = "macos") {
-            ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f8"]
+            ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f7"]
         } else {
-            ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f8"]
+            ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f7"]
         },
     ),
     // Its keys were not checked against the others before ADR-0345.
@@ -383,6 +383,15 @@ const MOVED_DEFAULTS: [MovedDefault; 2] = [
             ["cmd-alt-e", "cmd-alt-t", "f6", "f4"]
         } else {
             ["ctrl-alt-e", "ctrl-alt-t", "f6", "f4"]
+        },
+    ),
+    // New in ADR-0364: a user may have given F8 to something already.
+    (
+        actions::SaveClip::name_for_type,
+        if cfg!(target_os = "macos") {
+            ["f10", "f7", "cmd-shift-h", "cmd-shift-y"]
+        } else {
+            ["f10", "f7", "ctrl-shift-h", "ctrl-shift-y"]
         },
     ),
 ];

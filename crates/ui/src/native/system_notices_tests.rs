@@ -129,6 +129,8 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
     assert_eq!(
         topics,
         [
+            // A replay saved, then one that was not.
+            NoticeTopic::Replay,
             NoticeTopic::Replay,
             // A conversion that ended, then one that failed: the later news
             // of the recordings stands.

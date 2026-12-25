@@ -21,6 +21,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeReplaySavedBody,
         "Il est dans le dossier des enregistrements.",
     ),
+    (Key::SystemNoticeReplayFailed, "Replay non enregistré"),
+    (
+        Key::SystemNoticeReplayFailedBody,
+        "Open Record dit pourquoi dans ses notifications.",
+    ),
     (Key::SystemNoticeRemuxDone, "Enregistrement converti"),
     (
         Key::SystemNoticeRemuxDoneBody,

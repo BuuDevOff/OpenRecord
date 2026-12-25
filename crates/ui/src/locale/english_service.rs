@@ -689,7 +689,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheReplayBufferHoldsNothingYet,
-        "The replay buffer holds nothing yet: record or go live first.",
+        "The replay buffer holds nothing yet: record, go live or keep clips ready first.",
     ),
     (
         Key::ServiceTheReplayBufferKeepsTheCanvas,
@@ -2123,5 +2123,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceOpenRecordCannotPlayVideosOn,
         "Open Record cannot play videos on this system yet.",
+    ),
+    (
+        Key::ServiceClipsNeedAnEncoder,
+        "Clips without a recording need an H.264 encoder on the graphics card.",
+    ),
+    (
+        Key::ServiceClipsCouldNotStart,
+        "Clips could not start.",
     ),
 ];

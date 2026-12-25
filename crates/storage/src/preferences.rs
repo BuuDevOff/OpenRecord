@@ -20,12 +20,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 31:
+//! Format, version 33:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 31,
+//!   "version": 33,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -166,9 +166,14 @@
 //!     "graphics_card": { "vendor_id": 4318, "device_id": 9860, "copy": 0 },
 //!     "software_threads": 4
 //!   },
-//!   "recording_codec": "vp9"
+//!   "recording_codec": "vp9",
+//!   "clipping": false
 //! }
 //! ```
+//!
+//! `clipping` says whether the last moments are kept ready for a clip with
+//! no recording and no stream (ADR-0364); `false` until the user turns it
+//! on. Version 32 is the same without it, which then reads as `false`.
 //!
 //! `recording_codec` is the video codec chosen for recordings alone
 //! (ADR-0343): `"av1"`, `"vp9"`, or `null` for the one of the encoder Record and Go
@@ -430,7 +435,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 32;
+const VERSION: u64 = 33;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -523,6 +528,7 @@ struct Saved {
     audio_routing_mode: Option<AudioRoutingMode>,
     recording_container: Option<RecordingContainer>,
     recording_codec: RecordingCodec,
+    clipping: bool,
     replay: Option<ReplayPreferences>,
     auto_remux: AutoRemux,
     display: Option<DisplaySettings>,
@@ -559,6 +565,7 @@ impl Default for Saved {
             audio_routing_mode: None,
             recording_container: None,
             recording_codec: RecordingCodec::Usual,
+            clipping: false,
             replay: None,
             auto_remux: AutoRemux::Off,
             display: None,
@@ -1222,6 +1229,19 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn clipping(&self) -> Result<bool, ApplicationError> {
+        Ok(self.lock().clipping)
+    }
+
+    fn save_clipping(&self, on: bool) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            clipping: on,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn system_notifications(&self) -> Result<bool, ApplicationError> {
         Ok(self.lock().system_notifications)
     }
@@ -1288,7 +1308,7 @@ struct Envelope {
 /// `delay_policy`, versions 1 to 26 no `delay_effects`, versions 1 to
 /// 27 no `delay_live`, versions 1 to 28 no `upkeep`,
 /// versions 1 to 29 no `processing`, versions 1 to 30 no
-/// `recording_codec`.
+/// `recording_codec`, versions 1 to 32 no `clipping`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1385,6 +1405,9 @@ struct File {
     /// Missing before version 31: the usual codec.
     #[serde(default)]
     recording_codec: Option<String>,
+    /// Missing before version 33.
+    #[serde(default)]
+    clipping: bool,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1640,6 +1663,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         upkeep: decode_upkeep(file.upkeep)?,
         processing: decode_processing(file.processing)?,
         recording_codec: decode_recording_codec(file.recording_codec.as_deref())?,
+        clipping: file.clipping,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -2103,6 +2127,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         upkeep: encode_upkeep(&saved.upkeep)?,
         processing: encode_processing(saved.processing),
         recording_codec: encode_recording_codec(saved.recording_codec),
+        clipping: saved.clipping,
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -2158,7 +2183,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 32";
+    const CURRENT_VERSION: &str = "\"version\": 33";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3791,6 +3816,26 @@ mod tests {
             open(&path).interface_language().unwrap().as_deref(),
             Some("de")
         );
+    }
+
+    #[test]
+    fn a_version_32_file_keeps_no_clips_until_the_user_turns_them_on() {
+        let dir = TempDir::new("prefs-v32");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":32,"check_for_updates":false}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(!store.clipping().unwrap(), "off until turned on");
+        store.save_clipping(true).unwrap();
+        assert!(open(&path).clipping().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"clipping\": true"), "{text}");
+        store.save_clipping(false).unwrap();
+        assert!(!open(&path).clipping().unwrap());
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use gpui::{Modifiers, VisualTestContext};
+use openrecord_application::ports::clips::{ClipState, ClipStatus};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::services::screenshot::ScreenshotError;
 
@@ -37,6 +38,7 @@ fn controls(
             follow_up: None,
             idle: shown.idle,
             saving: shown.saving,
+            clips: shown.clips,
         }
     })
 }
@@ -225,4 +227,47 @@ fn a_saves_note_gives_the_line_back_after_a_while() {
     frames(&mut cx, 2);
     assert_eq!(controls(&view, &mut cx).note, None);
     assert!(cx.debug_bounds("show-saved").is_none());
+}
+
+/// Clips that stand where the test says.
+struct FakeClips(std::sync::Mutex<ClipState>);
+
+impl ClipStatus for FakeClips {
+    fn state(&self) -> ClipState {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Let the view's next sample run and draw.
+fn sampled(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(super::SAMPLE_PERIOD * 2);
+    frames(cx, 2);
+}
+
+#[test]
+fn replay_carries_a_sign_while_clips_are_kept_without_a_recording() {
+    let clips = Arc::new(FakeClips(std::sync::Mutex::new(ClipState::Off)));
+    let media = MediaServices {
+        replay: Some(FakeReplay::answering(Ok(file("Replay.mp4"))) as _),
+        clips: Some(Arc::clone(&clips) as _),
+        ..MediaServices::none()
+    };
+    let Opened { mut cx, view } = open(media, None);
+    sampled(&mut cx);
+    assert!(cx.debug_bounds("clips-sign").is_none(), "nothing while off");
+
+    *clips.0.lock().unwrap() = ClipState::On;
+    sampled(&mut cx);
+    assert_eq!(controls(&view, &mut cx).clips, ClipState::On);
+    let sign = cx.debug_bounds("clips-sign").expect("a sign while on");
+    let button = cx.debug_bounds("replay").expect("Replay is drawn");
+    assert!(button.contains(&sign.center()), "it sits on Replay");
+
+    // It says why when nothing is kept, and Replay can still be pressed.
+    let why = ClipState::Waiting("Clips could not start.".to_owned());
+    *clips.0.lock().unwrap() = why.clone();
+    sampled(&mut cx);
+    assert!(cx.debug_bounds("clips-sign").is_some());
+    let shown = controls(&view, &mut cx);
+    assert_eq!((shown.clips, shown.replay.reason), (why, None));
 }

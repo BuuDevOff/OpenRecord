@@ -501,12 +501,12 @@ Owner request (2026-12-21); partly built: since cross-section round 7 a delay se
 Owner request (2026-12-25): a replay system built into the app, in the spirit of Medal. Open Record waits in the background while the user plays, and one key saves what just happened. What exists today is the base: the replay buffer and the Replay button (section 8, ADR-0121) save up to 20 minutes back, but only while a recording or a stream runs, only for the first enabled canvas and only from a button. No game is ever injected into or hooked: capture stays on Windows.Graphics.Capture, so nothing here should trouble an anti-cheat.
 
 - [ ] Clip key and feedback.
-  - [ ] 18.1a A **Save clip** shortcut, changeable in Settings > Hotkeys, that works while the game is in front (the background shortcuts of ADR-0248). A key another program holds is reported.
+  - [x] 18.1a A **Save clip** shortcut, changeable in Settings > Hotkeys, that works while the game is in front (the background shortcuts of ADR-0248). A key another program holds is reported. F8 by default; pressed with a full-screen window in front, not yet with a real game.
   - [ ] 18.1b Feedback without leaving the game: a short sound and a small notice, each with a switch, for a saved clip and for one that could not be saved, with the reason. The notice and the sound stay out of the recording and the stream.
   - [ ] 18.1c More than one length: a key for the default length and optional ones for others, such as 15 s, 30 s, 1 min and 5 min, all read from the same buffer.
 - [ ] Clipping without recording or streaming.
-  - [ ] 18.2a ADR: a clipping mode that starts the program pipeline for the replay buffer alone (ADR-0121 decision 7 says it never does today), how it lives with Record, Go Live and Instant Delay on one encoder, and what it costs at rest.
-  - [ ] 18.2b The mode in the app: a switch in Production and in Settings, a visible sign while it runs, and Record or Go Live starting and stopping without emptying the buffer.
+  - [x] 18.2a ADR: a clipping mode that starts the program pipeline for the replay buffer alone (ADR-0121 decision 7 says it never does today), how it lives with Record, Go Live and Instant Delay on one encoder, and what it costs at rest. ADR-0364.
+  - [ ] 18.2b The mode in the app: a switch in Production and in Settings, a visible sign while it runs, and Record or Go Live starting and stopping without emptying the buffer. Done: the switch in Settings, the sign on Replay, and Record or Go Live stopping without emptying the buffer. Left: a switch in Production, and starting without emptying it.
   - [ ] 18.2c The buffer on disk for long lengths, over the ring file of 17.3, so 20 minutes do not have to fit in memory; bounded, and removed at the end or after a crash.
   - [ ] 18.2d The Mobile canvas: a clip of the PC canvas, the Mobile one or both.
 - [ ] Knowing the game.

@@ -240,6 +240,7 @@ pub struct InMemoryPreferencesStore {
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
     system_notifications: Mutex<Option<bool>>,
+    clipping: Mutex<bool>,
     output_video: Mutex<Option<OutputVideoSettings>>,
     processing: Mutex<ProcessingPreferences>,
 }
@@ -649,6 +650,15 @@ impl PreferencesStore for InMemoryPreferencesStore {
 
     fn save_system_notifications(&self, on: bool) -> Result<(), ApplicationError> {
         *self.system_notifications.lock().map_err(|_| poisoned())? = Some(on);
+        Ok(())
+    }
+
+    fn clipping(&self) -> Result<bool, ApplicationError> {
+        Ok(*self.clipping.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_clipping(&self, on: bool) -> Result<(), ApplicationError> {
+        *self.clipping.lock().map_err(|_| poisoned())? = on;
         Ok(())
     }
 

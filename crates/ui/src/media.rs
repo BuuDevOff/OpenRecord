@@ -21,6 +21,7 @@ use std::sync::Arc;
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::clip_player::ClipPlayer;
+use openrecord_application::ports::clips::ClipStatus;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
@@ -228,6 +229,9 @@ impl FolderOpener for SystemFolderOpener {
 pub struct MediaServices {
     /// The Replay control's save.
     pub replay: Option<Arc<dyn ReplaySaver>>,
+    /// Whether the last moments are kept with no recording and no stream
+    /// (ADR-0364). Without it Settings does not offer to.
+    pub clips: Option<Arc<dyn ClipStatus>>,
     /// The Screenshot control's save.
     pub screenshot: Option<Arc<dyn ScreenshotTaker>>,
     /// The recordings library's list.
@@ -257,6 +261,7 @@ impl MediaServices {
     pub fn none() -> Self {
         Self {
             replay: None,
+            clips: None,
             screenshot: None,
             library: None,
             screenshots: None,
@@ -281,6 +286,7 @@ impl std::fmt::Debug for MediaServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MediaServices")
             .field("replay", &self.replay.is_some())
+            .field("clips", &self.clips.is_some())
             .field("screenshot", &self.screenshot.is_some())
             .field("library", &self.library.is_some())
             .field("screenshots", &self.screenshots.is_some())

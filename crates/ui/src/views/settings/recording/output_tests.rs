@@ -15,6 +15,7 @@ use gpui::{
 };
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::clips::NoClips;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     AppearancePreferences, DiskSpaceLimits, PreferencesStore, ReplayPreferences,
@@ -26,10 +27,11 @@ use openrecord_domain::naming::FileNameTemplate;
 
 use super::output::{
     parse_replay, remux_label, OutputChoice, OutputChoices, OutputNotice, OutputSection,
-    ReplayField, ReplayProblem, CONTAINER_FOCUS, REMUX_CHOICES, REMUX_FOCUS, REPLAY_DEFAULTS,
-    REPLAY_SAVE,
+    ReplayField, ReplayProblem, CLIPS_FOCUS, CONTAINER_FOCUS, REMUX_CHOICES, REMUX_FOCUS,
+    REPLAY_DEFAULTS, REPLAY_SAVE,
 };
 use crate::locale::{text, Key, Language, Locale};
+use crate::media::MediaServices;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -422,6 +424,7 @@ fn the_section_opens_with_the_saved_choices() {
             container: RecordingContainer::Matroska,
             codec: RecordingCodec::Usual,
             replay,
+            clips: false,
             remux: AutoRemux::To(Container::Mp4),
         })
     );
@@ -536,4 +539,38 @@ fn a_store_that_cannot_keep_the_choices_says_so_and_keeps_the_old_one() {
             .is_some_and(|said| said.starts_with("Could not save the choice: ")),
         "{said:?}"
     );
+}
+
+#[test]
+fn clips_kept_ready_also_turn_their_shortcut_on_in_the_background() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    // A build that keeps none does not offer it.
+    let (cx, view) = open(Arc::clone(&preferences) as _);
+    assert!(view.read_with(&cx, |view, _| view.focus.existing(CLIPS_FOCUS, 0).is_none()));
+
+    let (mut cx, view) = open_with(UiServices {
+        preferences: Arc::clone(&preferences) as _,
+        media: MediaServices {
+            clips: Some(Arc::new(NoClips)),
+            ..MediaServices::none()
+        },
+        ..UiServices::in_memory()
+    });
+    assert!(!preferences.clipping().unwrap(), "off until chosen");
+    let clips = control(&view, &cx, CLIPS_FOCUS);
+    tab_to(&mut cx, &clips, "the clips");
+    press(&mut cx, "right");
+    assert!(preferences.clipping().unwrap());
+    assert!(preferences
+        .background_hotkeys()
+        .unwrap()
+        .contains("production::SaveClip"));
+
+    // Off again, the shortcut stays as the user may want it for a recording.
+    press(&mut cx, "left");
+    assert!(!preferences.clipping().unwrap());
+    assert!(preferences
+        .background_hotkeys()
+        .unwrap()
+        .contains("production::SaveClip"));
 }

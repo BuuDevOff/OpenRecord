@@ -23,9 +23,11 @@ use openrecord_application::stand_ins::InMemoryGlobalHotkeys;
 
 use super::background::{chord, offered, BackgroundShortcuts, Standing, Unfit};
 use super::set_shortcuts;
+use crate::media::MediaServices;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
-use crate::views::production::actions::{ToggleChat, ToggleRecord, RECORD};
+use crate::views::production::actions::{SaveClip, ToggleChat, ToggleRecord, RECORD};
+use crate::views::production::media_fakes::{file, FakeReplay};
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -104,6 +106,7 @@ struct Opened {
     hotkeys: Arc<InMemoryGlobalHotkeys>,
     preferences: Arc<InMemoryPreferencesStore>,
     recorder: Arc<CountingRecorder>,
+    replay: Arc<FakeReplay>,
 }
 
 impl Opened {
@@ -147,11 +150,16 @@ fn open_with(
 ) -> Opened {
     move_record(&preferences, "ctrl-shift-r");
     let recorder = Arc::new(CountingRecorder::default());
+    let replay = FakeReplay::answering(Ok(file("Replay 1.mp4")));
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         global_hotkeys: Arc::clone(&hotkeys) as Arc<dyn GlobalHotkeys>,
         preferences: Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
         recorder: Arc::clone(&recorder) as Arc<dyn Recorder>,
+        media: MediaServices {
+            replay: Some(Arc::clone(&replay) as _),
+            ..MediaServices::default()
+        },
         ..UiServices::in_memory()
     });
     app.set_global(Appearance {
@@ -166,6 +174,7 @@ fn open_with(
         hotkeys,
         preferences,
         recorder,
+        replay,
     }
 }
 
@@ -266,6 +275,7 @@ fn every_standing_but_working_is_said_in_words() {
 fn only_actions_that_run_without_the_window_are_offered() {
     assert!(offered(record_id()));
     assert!(offered("production::StudioTransition"));
+    assert!(offered(SaveClip::name_for_type()));
     assert!(!offered(ToggleChat::name_for_type()));
     assert!(!offered("production::CloseDrawer"));
 }
@@ -301,6 +311,22 @@ fn a_shortcut_switched_on_is_saved_registered_and_runs_from_the_background() {
         .expect("readable")
         .is_empty());
     assert_eq!(opened.standing(record_id()), None);
+}
+
+#[test]
+fn save_clip_saves_one_replay_per_press_in_front_and_in_the_background() {
+    let clip = SaveClip::name_for_type();
+    let mut opened = open();
+    opened.cx.simulate_keystrokes("f8");
+    frames(&mut opened.cx, 4);
+    assert_eq!(opened.replay.saves(), 1, "in the window");
+
+    opened.switch(clip, true);
+    assert_eq!(opened.standing(clip), Some(Standing::Active), "F8 alone");
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    // The window behind a game draws nothing.
+    undrawn(&mut opened.cx, 4);
+    assert_eq!(opened.replay.saves(), 2, "behind another program");
 }
 
 #[test]

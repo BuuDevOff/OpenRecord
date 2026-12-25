@@ -78,14 +78,14 @@ use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleLibrary,
+    CloseDrawer, SaveClip, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleLibrary,
     ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
 };
 use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::chat::ChatPanel;
-use self::controls::{CameraAction, Hint};
+use self::controls::{CameraAction, Capture, Hint};
 use self::delay_control::QuickDelay;
 use self::held_shortcut::HeldShortcut;
 use self::indicators::{IndicatorState, Sampling};
@@ -632,6 +632,7 @@ impl ProductionView {
         let live = Arc::clone(&services.live);
         let stream = Arc::clone(&services.stream_status);
         let camera = services.camera();
+        let clips = services.media.clips.clone();
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
@@ -684,7 +685,11 @@ impl ProductionView {
                     let on_air = view.live.count_on_air(cx.background_executor().now());
                     let indicators = view.apply_outputs(&snapshot, priming);
                     let camera = view.camera.apply_problem(no_picture);
-                    if record || stream || destinations || on_air || indicators || camera {
+                    // Never waits for the pipeline.
+                    let clips = clips
+                        .as_ref()
+                        .is_some_and(|clips| view.capture.apply_clips(clips.state()));
+                    if clips || record || stream || destinations || on_air || indicators || camera {
                         view.request_redraw(cx);
                     }
                 });
@@ -943,7 +948,7 @@ impl ProductionView {
     }
 
     /// `root` with the shortcuts of the tab that work in any of its
-    /// windows: the panels, Record, the studio commands, Instant Delay and
+    /// windows: the panels, Record, Save clip, the studio commands, Instant Delay and
     /// the scenes. A command that switches something acts once however
     /// long its keys are held.
     pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
@@ -966,6 +971,9 @@ impl ProductionView {
                 if let Some(action) = view.record.shortcut_action() {
                     view.run_record(action, cx);
                 }
+            }))
+            .on_action(once(cx, |view, _: &SaveClip, cx| {
+                view.run_capture(Capture::Replay, cx);
             }))
             .on_action(once(cx, |view, _: &ToggleStudioMode, cx| {
                 view.studio.update(cx, StudioBar::toggle_mode);

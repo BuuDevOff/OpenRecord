@@ -574,8 +574,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceTheReplayBufferHoldsNothingYet,
-        "La mémoire de replay ne contient encore rien\u{a0}: enregistrez ou passez en direct \
-         d’abord.",
+        "La mémoire de replay ne contient encore rien\u{a0}: enregistrez, passez en direct ou \
+         gardez des clips prêts d’abord.",
     ),
     (
         Key::ServiceTheReplayBufferKeepsTheCanvas,
@@ -2067,5 +2067,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceOpenRecordCannotPlayVideosOn,
         "Open Record ne sait pas encore lire les vidéos sur ce système.",
+    ),
+    (
+        Key::ServiceClipsNeedAnEncoder,
+        "Les clips sans enregistrement demandent un encodeur H.264 sur la carte graphique.",
+    ),
+    (
+        Key::ServiceClipsCouldNotStart,
+        "Les clips n’ont pas pu démarrer.",
     ),
 ];

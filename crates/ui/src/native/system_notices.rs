@@ -30,6 +30,8 @@ use crate::locale::{text, Key, Language};
 pub enum BackgroundEvent {
     /// A replay was saved.
     ReplaySaved,
+    /// A replay asked for was not saved.
+    ReplayFailed,
     /// A recording was remuxed (converted) to its final container.
     RemuxFinished,
     /// The automatic conversion of a recording failed: there is no
@@ -87,8 +89,9 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ReplaySaved,
+        Self::ReplayFailed,
         Self::RemuxFinished,
         Self::RemuxFailed,
         Self::TitleNotSet(TitleProblem::Account),
@@ -113,7 +116,10 @@ impl BackgroundEvent {
     /// The topic its notice replaces on.
     pub(crate) const fn topic(self) -> NoticeTopic {
         match self {
-            Self::ReplaySaved | Self::DelayClipSaved | Self::DelayClipFailed => NoticeTopic::Replay,
+            Self::ReplaySaved
+            | Self::ReplayFailed
+            | Self::DelayClipSaved
+            | Self::DelayClipFailed => NoticeTopic::Replay,
             Self::RemuxFinished | Self::RemuxFailed | Self::RecordingEnded(_) => {
                 NoticeTopic::Recording
             }
@@ -129,6 +135,10 @@ impl BackgroundEvent {
             Self::ReplaySaved => (
                 Key::SystemNoticeReplaySaved,
                 Key::SystemNoticeReplaySavedBody,
+            ),
+            Self::ReplayFailed => (
+                Key::SystemNoticeReplayFailed,
+                Key::SystemNoticeReplayFailedBody,
             ),
             Self::RemuxFinished => (Key::SystemNoticeRemuxDone, Key::SystemNoticeRemuxDoneBody),
             Self::RemuxFailed => (
@@ -203,9 +213,11 @@ impl BackgroundEvent {
             Self::ReplaySaved | Self::RemuxFinished | Self::InputBack | Self::DelayClipSaved => {
                 NotificationTone::Done
             }
-            Self::RemuxFailed | Self::NoSound | Self::DelayClipFailed | Self::RecordingEnded(_) => {
-                NotificationTone::Failure
-            }
+            Self::ReplayFailed
+            | Self::RemuxFailed
+            | Self::NoSound
+            | Self::DelayClipFailed
+            | Self::RecordingEnded(_) => NotificationTone::Failure,
             Self::TitleNotSet(_)
             | Self::ChannelDropped
             | Self::LowSpaceStop

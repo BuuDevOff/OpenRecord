@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::SharedString;
+use openrecord_application::ports::clips::ClipState;
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus};
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
@@ -38,18 +39,21 @@ pub struct HintKeys {
     pub chat: SharedString,
     /// Open or close the recordings library.
     pub library: SharedString,
+    /// Save a clip.
+    pub clip: SharedString,
 }
 
 #[cfg(test)]
 impl HintKeys {
     /// The default keys of this build.
     pub fn defaults() -> Self {
-        use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+        use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD, SAVE_CLIP};
         Self {
             record: RECORD.label.into(),
             performance: PERFORMANCE.label.into(),
             chat: CHAT.label.into(),
             library: LIBRARY.label.into(),
+            clip: SAVE_CLIP.label.into(),
         }
     }
 }
@@ -68,6 +72,23 @@ fn chat_hint(shortcut: &str) -> SharedString {
 fn library_hint(shortcut: &str) -> SharedString {
     say_with(Key::PanelLibraryHint, &[("shortcut", shortcut)]).into()
 }
+/// What Replay says under the pointer: what a press does with its
+/// `shortcut`, or why it cannot be pressed.
+fn clip_hint(outputs: &OutputControls<'_>, shortcut: &str) -> SharedString {
+    if let Some(blocked) = &outputs.replay.reason {
+        return blocked.clone();
+    }
+    match &outputs.clips {
+        ClipState::Off => say_with(Key::PanelReplayHint, &[("shortcut", shortcut)]),
+        ClipState::On => say_with(Key::PanelClipsOnHint, &[("shortcut", shortcut)]),
+        ClipState::Waiting(reason) => say_with(
+            Key::PanelClipsWaiting,
+            &[("reason", &service_words(reason))],
+        ),
+    }
+    .into()
+}
+
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
 pub const REPLAY_UNWIRED: Key = Key::PanelReplayUnwired;
@@ -567,6 +588,8 @@ pub struct OutputControls<'a> {
     pub(crate) idle: Key,
     /// A save runs.
     pub saving: bool,
+    /// Where the clips kept without a recording stand.
+    pub clips: ClipState,
 }
 
 impl<'a> OutputControls<'a> {
@@ -607,7 +630,15 @@ impl<'a> OutputControls<'a> {
             follow_up,
             idle,
             saving: pending[0] || pending[1],
+            clips: ClipState::Off,
         }
+    }
+
+    /// The same, with the clips at `clips`.
+    #[must_use]
+    pub fn with_clips(mut self, clips: ClipState) -> Self {
+        self.clips = clips;
+        self
     }
 
     /// `capture`'s availability.
@@ -835,7 +866,7 @@ impl StatusLine<'_> {
                 .as_ref()
                 .map_or_else(|| self.record.hint(&self.keys.record), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
-            Hint::Replay => self.outputs.hint(Capture::Replay),
+            Hint::Replay => clip_hint(self.outputs, &self.keys.clip),
             Hint::Screenshot => self.outputs.hint(Capture::Screenshot),
             Hint::Readout => readout_hint(&self.keys.performance),
             Hint::Library => library_hint(&self.keys.library),
@@ -1377,6 +1408,7 @@ mod tests {
             performance: "F9".into(),
             chat: "Ctrl+Alt+C".into(),
             library: "Alt+L".into(),
+            clip: "F10".into(),
         };
         let line = |record: &RecordControl, hovered| {
             StatusLine {

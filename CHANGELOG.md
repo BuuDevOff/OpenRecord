@@ -11,6 +11,20 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- Clips while you play: **Keep clips ready** in Settings > Recording keeps the
+  last moments of the scene with no recording and no stream. A dot on the
+  Replay button shows that it is on. It needs an H.264 encoder on the graphics
+  card, and is off until you turn it on.
+- A Save clip shortcut, F8, which also works while a game is in front. If F8
+  was already yours, it keeps what you gave it.
+- A clip that could not be saved is told outside the window too.
+
+### Changed
+
+- The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
+
 ## [0.1.0-alpha.2] - 2026-12-25
 
 The second version for testers, on Windows. As before, it was run on one

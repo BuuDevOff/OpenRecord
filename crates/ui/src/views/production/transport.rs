@@ -30,7 +30,9 @@ use gpui::{
     Role, SharedString, Stateful, Window,
 };
 
-use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+use openrecord_application::ports::clips::ClipState;
+
+use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD, SAVE_CLIP};
 use super::capture;
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
@@ -48,7 +50,7 @@ use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
 };
-use crate::locale::{say, Key};
+use crate::locale::{say, say_with, service_words, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
@@ -251,6 +253,7 @@ fn hint_keys(cx: &App) -> HintKeys {
         performance: shown_shortcut(cx, PERFORMANCE).label,
         chat: shown_shortcut(cx, CHAT).label,
         library: shown_shortcut(cx, LIBRARY).label,
+        clip: shown_shortcut(cx, SAVE_CLIP).label,
     }
 }
 
@@ -363,8 +366,41 @@ fn capture_buttons(
     ]
     .map(|(output, capture, availability, stop)| {
         let pressed = Pressed::capture(say(output.label), capture, availability);
-        output_button(output, pressed, stop, palette, window, cx)
+        let button = output_button(output, pressed, stop, palette, window, cx);
+        if capture == Capture::Replay {
+            button.children(clips_sign(&outputs.clips, palette))
+        } else {
+            button
+        }
     })
+}
+
+/// The dot on Replay while the clips are kept without a recording
+/// (ADR-0364): lit while they are, a warning while they cannot be. Read
+/// out as a status; the pointer on Replay says it in words.
+fn clips_sign(clips: &ClipState, palette: &Palette) -> Option<Stateful<Div>> {
+    let (tone, said) = match clips {
+        ClipState::Off => return None,
+        ClipState::On => (StatusTone::Accent, say(Key::PanelClipsOn).to_owned()),
+        ClipState::Waiting(reason) => (
+            StatusTone::Warning,
+            say_with(
+                Key::PanelClipsWaiting,
+                &[("reason", &service_words(reason))],
+            ),
+        ),
+    };
+    Some(
+        div()
+            .id("clips-sign")
+            .absolute()
+            .top(px(2.0))
+            .right(px(2.0))
+            .role(Role::Status)
+            .aria_label(said)
+            .child(status_dot(tone, palette))
+            .debug_selector(|| "clips-sign".to_owned()),
+    )
 }
 
 /// What a press on an output control does.
@@ -478,6 +514,7 @@ fn output_button(
     };
     div()
         .id(output.area)
+        .relative()
         .flex_none()
         .on_hover(cx.listener(move |view, hovered: &bool, _, cx| view.hover(hint, *hovered, cx)))
         .child(element)

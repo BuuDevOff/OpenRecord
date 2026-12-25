@@ -18,7 +18,7 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful,
 };
-use gpui::{Subscription, WeakEntity};
+use gpui::{Action, Subscription, WeakEntity};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{PreferencesStore, ReplayPreferences};
 use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
@@ -32,6 +32,8 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
+use crate::views::production::actions::{SaveClip, SAVE_CLIP};
+use crate::views::production::hotkeys::{shown_shortcut, BackgroundShortcuts};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
 
@@ -45,6 +47,8 @@ pub(in crate::views::settings) const CONTAINER_FOCUS: &str = "recording-output-c
 pub(in crate::views::settings) const REPLAY_SAVE: &str = "recording-output-replay-save";
 /// The replay buffer's Use defaults button.
 pub(in crate::views::settings) const REPLAY_DEFAULTS: &str = "recording-output-replay-default";
+/// The choice of clips without a recording.
+pub(in crate::views::settings) const CLIPS_FOCUS: &str = "recording-output-clips";
 /// The automatic conversion's choice.
 pub(in crate::views::settings) const REMUX_FOCUS: &str = "recording-output-remux";
 
@@ -118,6 +122,8 @@ pub(in crate::views::settings) enum OutputChoice {
     Codec(RecordingCodec),
     /// The replay buffer's length and cap.
     Replay(ReplayPreferences),
+    /// Whether clips are kept with no recording and no stream.
+    Clips(bool),
     /// The automatic conversion.
     Remux(AutoRemux),
 }
@@ -152,6 +158,7 @@ pub(in crate::views::settings) struct OutputChoices {
     pub(in crate::views::settings) container: RecordingContainer,
     pub(in crate::views::settings) codec: RecordingCodec,
     pub(in crate::views::settings) replay: ReplayPreferences,
+    pub(in crate::views::settings) clips: bool,
     pub(in crate::views::settings) remux: AutoRemux,
 }
 
@@ -162,6 +169,7 @@ impl OutputChoices {
             OutputChoice::Container(container) => self.container = container,
             OutputChoice::Codec(codec) => self.codec = codec,
             OutputChoice::Replay(replay) => self.replay = replay,
+            OutputChoice::Clips(clips) => self.clips = clips,
             OutputChoice::Remux(remux) => self.remux = remux,
         }
         self
@@ -274,6 +282,7 @@ fn store(preferences: &dyn PreferencesStore, choice: OutputChoice) -> Result<(),
         OutputChoice::Codec(codec) => preferences.save_recording_codec(codec),
         OutputChoice::Replay(replay) => preferences
             .save_replay_preferences((replay != ReplayPreferences::DEFAULT).then_some(replay)),
+        OutputChoice::Clips(on) => preferences.save_clipping(on),
         OutputChoice::Remux(remux) => preferences.save_auto_remux(remux),
     }
     .map_err(|error| error.to_string())
@@ -294,6 +303,7 @@ fn load(preferences: &dyn PreferencesStore) -> OutputChoices {
             .ok()
             .flatten()
             .unwrap_or_default(),
+        clips: preferences.clipping().unwrap_or_default(),
         remux: preferences.auto_remux().unwrap_or_default(),
     }
 }
@@ -429,6 +439,12 @@ impl SettingsView {
             this.update(cx, |view, cx| {
                 let saved = result.is_ok();
                 view.recording.output.finish_save(choice, result);
+                if saved && choice == OutputChoice::Clips(true) {
+                    // The key is pressed with a game in front.
+                    BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| {
+                        shortcuts.set(SaveClip::name_for_type(), true, cx);
+                    });
+                }
                 if let (true, OutputChoice::Replay(replay)) = (saved, choice) {
                     let typed = view
                         .typed_replay(cx)
@@ -472,6 +488,7 @@ impl SettingsView {
         let view = cx.entity().downgrade();
         let container = self.container_choice(shown.container, &view, language, palette, cx);
         let codec = self.recording_codec_choice(shown, &view, language, palette, cx);
+        let clips = self.clips_choice(shown.clips, &view, language, palette, cx);
         let replay = self.replay_fields(palette, cx);
         let remux = self.remux_choice(shown.remux, &view, language, palette, cx);
         let notice = self.recording.output.notice.as_ref().map(|notice| {
@@ -487,6 +504,7 @@ impl SettingsView {
             .child(container)
             .children(codec)
             .child(replay)
+            .children(clips)
             .child(remux)
             .children(notice)
     }
@@ -643,6 +661,41 @@ impl SettingsView {
                     .child(reset)
                     .child(save),
             )
+    }
+
+    /// Whether the last moments are kept with no recording and no stream
+    /// (ADR-0364); `None` where this build cannot.
+    fn clips_choice(
+        &mut self,
+        on: bool,
+        view: &WeakEntity<Self>,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        cx.try_global::<UiServices>()?.media.clips.as_ref()?;
+        let labels =
+            [Key::ClipsOff, Key::ClipsOn].map(|key| SharedString::new_static(text(key, language)));
+        let on_select = chooser(view, |index| Some(OutputChoice::Clips(index == 1)));
+        let focus = self.focus.get(CLIPS_FOCUS, 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let title = text(Key::ClipsLabel, language);
+        let choices = choice(
+            "recording-clips",
+            &labels,
+            usize::from(on),
+            &focus,
+            ringed,
+            palette,
+            &on_select,
+        )
+        .aria_label(title);
+        let help = fill(
+            Key::ClipsHelp,
+            language,
+            &[("shortcut", &shown_shortcut(cx, SAVE_CLIP).label)],
+        );
+        Some(labelled(title, choices).child(note(help, palette)))
     }
 
     /// Whether finished recordings are converted on their own.

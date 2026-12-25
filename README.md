@@ -86,7 +86,7 @@ it has been checked.
 | Recording to MP4, MOV, MKV and WebM | Available | Real recordings with NVENC |
 | Scenes, sources, filters, studio mode | Available | Displays, images and text; no real camera or game yet |
 | PC and Mobile canvases | Available | Automated tests, previews on screen |
-| Clipping (Replay) | Available | Automated tests |
+| Clipping (Replay) while recording or streaming | Available | Automated tests |
 | Mixer, routing, effects, multitrack | Available | Simulated devices |
 | Multistreaming | Available | Local servers |
 | Dynamic delay | Available | Automated tests |
@@ -94,7 +94,7 @@ it has been checked.
 | Virtual camera | Available | Windows Camera app |
 | Recovery of interrupted recordings | Available | Automated tests |
 | AV1 on GeForce RTX 40 and later | Available | Never run on such a card |
-| Clipping with a hotkey, and without recording or streaming | In development | |
+| Clipping with a hotkey, and without recording or streaming | In development, in the source | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
 | Arranging sources separately on the Mobile canvas | In development | |
 | Plugins for audio effects and destinations | In development | |
 | Public plugin registry | In development | |

@@ -75,6 +75,8 @@ covered by tests.
     codec with a note, and WebM is refused when that codec is H.264.
   - **Replay buffer**: **Replay length, in seconds** (1 to 1200) and
     **Replay memory, in MB** (1 to 4096).
+  - **Keep clips ready**: **While recording or live**, or **Always**: see
+    [Clips while you play](#clips-while-you-play).
   - **Convert finished recordings**: **Off** or **Classic MP4**, which
     copies each recording that stopped cleanly into a classic MP4 beside
     it when the disk has room; the recording itself is kept. A
@@ -130,6 +132,7 @@ on NVENC hardware for this guide.
   canvas turned on in Settings > Video, the PC one by default: with only
   the Mobile canvas recorded or streamed beside it, Replay says so and
   saves nothing. Turn the PC canvas off to keep the Mobile one.
+  F8 does the same as the button: see [Hotkeys](hotkeys.md).
 - **Screenshot** saves the picture of the PC canvas that is on air as a PNG
   in the recordings folder; in studio mode, the Program and never the
   Preview. It is taken from what the Production tab draws: the PNG has the
@@ -138,6 +141,32 @@ on NVENC hardware for this guide.
   and there is nothing to save while the PC canvas's preview is turned off
   or cannot be seen, even while you record.
 - The status line names the saved file and offers **Show in folder**.
+
+### Clips while you play
+
+To clip without recording or streaming:
+
+1. Put the game in your scene, as a display or a window.
+2. In Settings > Recording, set **Keep clips ready** to **Always**. This also
+   lets F8 work while Open Record is in the background.
+3. Play. Press F8 to save the last moments to the recordings folder.
+
+The dot on the **Replay** button shows that clips are on. A yellow dot means
+that nothing is being kept: point at the button to read why. Open Record tries
+again every few seconds.
+
+- Everything in your scene is captured, with its sound: a camera or a
+  microphone in it too. Nothing is written to the disk until you save a clip.
+- The setting is kept, so clips are ready again at the next start. In safe
+  mode they stay off.
+- It needs an H.264 encoder on the graphics card, which works for as long as
+  clips are on.
+- A clip is as long as **Replay length**, or shorter when **Replay memory** is
+  full first. At 20 Mbit/s, one minute takes about 150 MB.
+- Starting a recording or a stream empties what was kept, then fills it again.
+  Stopping it does not. While a recording is paused, clips are paused too.
+- No sound tells you that a clip was saved. Windows may hold back
+  notifications while a game fills the screen.
 
 ## The Library tab
 

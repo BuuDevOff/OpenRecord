@@ -162,6 +162,7 @@ use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::adaptive_policy::AdaptiveLoop;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
+use openrecord_application::services::clip_keeper::ClipKeeper;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
@@ -336,6 +337,7 @@ fn main() {
         stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
+    keep_clips(&mut services, &program, &run);
     let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
@@ -1496,6 +1498,23 @@ fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
         adaptive.ask_stop();
         run.end_at_exit("adaptive policy", adaptive);
     }
+}
+
+/// Keep the last moments of `program` ready for a clip while the user's
+/// switch asks for it (ADR-0364), until the exit of `run` stops their
+/// capture with the outputs. Not on a safe start, which captures nothing
+/// by itself.
+fn keep_clips(services: &mut UiServices, program: &recording::Program, run: &lifecycle::Run) {
+    if run.mode().is_safe() {
+        return;
+    }
+    let keeper = ClipKeeper::start(
+        Arc::clone(&program.outputs),
+        Arc::clone(&services.preferences),
+        recording::REPLAY_SETTINGS_POLL,
+    );
+    services.media.clips = Some(Arc::new(keeper.status()));
+    run.stop_at_exit("clips", keeper);
 }
 
 /// Follow the replay settings and the routing conditions no more. The

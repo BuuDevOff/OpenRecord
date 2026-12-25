@@ -386,6 +386,22 @@ const TABLE: &[(Key, &str)] = &[
         "Sur cet ordinateur, le replay contient ce que diffuse le direct\u{a0}: un \
          enregistrement seul ne le remplit pas.",
     ),
+    (
+        Key::ClipsLabel,
+        "Garder des clips prêts",
+    ),
+    (
+        Key::ClipsOff,
+        "Pendant un enregistrement ou un direct",
+    ),
+    (
+        Key::ClipsOn,
+        "Toujours",
+    ),
+    (
+        Key::ClipsHelp,
+        "Toujours capture la scène et son audio en mémoire, sans enregistrer ni diffuser, et {shortcut} enregistre les derniers instants, même avec un jeu au premier plan. Un point sur le bouton Replay indique que c’est actif.",
+    ),
     (Key::ReplayNotANumber, "Saisissez un nombre entier."),
     (
         Key::ReplaySecondsOutOfRange,

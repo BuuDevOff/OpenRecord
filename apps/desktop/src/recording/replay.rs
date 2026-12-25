@@ -116,7 +116,7 @@ impl std::fmt::Display for ReplaySaveError {
         match self {
             Self::Off => f.write_str("The replay buffer is off."),
             Self::Empty => {
-                f.write_str("The replay buffer holds nothing yet: record or go live first.")
+                f.write_str("The replay buffer holds nothing yet: record, go live or keep clips ready first.")
             }
             Self::OtherCanvas(name) => write!(
                 f,
