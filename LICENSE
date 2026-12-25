@@ -1,40 +1,16 @@
-Open Record License 1.0
+MIT License
 
 Copyright (c) 2026 BuuDevOff and the Open Record contributors
 
-Everyone who wrote a part of this software owns the copyright in that part
-and licenses it to you under these terms.
-
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to use,
-copy, modify, merge, publish and distribute the Software, and to use the
-Software or parts of it in other products, commercial ones included, and to
-permit persons to whom the Software is furnished to do so, subject to the
-following conditions:
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-1. Keep the notice. The copyright notice above and this license shall be
-   included in all copies or substantial portions of the Software, which stay
-   under this license.
-
-2. Do not resell it. You may not sell the Software. To sell means to ask for
-   money or anything else of value, such as a price, a subscription, a license
-   fee or a fee for hosted access, in exchange for:
-
-   a. the Software or a copy of it, modified or not, as source code or as a
-      program; or
-   b. a product or service whose value comes entirely or mainly from the
-      Software.
-
-   A product that uses parts of the Software and whose value comes mainly from
-   something else may be sold.
-
-3. What you make with it is yours. This license puts no condition on the
-   recordings, streams and other content you make with the Software: you may
-   sell them and earn money from them. Donations that give no access in return,
-   and paid support, training or custom work, are not a sale of the Software.
-
-Components written by others keep their own licenses; see NOTICE and
-THIRD-PARTY-NOTICES.html.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

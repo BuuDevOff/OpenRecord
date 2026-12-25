@@ -5,8 +5,9 @@ adopted: who holds the copyright, what in this repository belongs to
 others, whether contributors should sign an agreement, and whether the
 dependencies' licences allow the terms of `LICENSE` 0.2-DRAFT.
 
-- **Decided by the owner on 2026-12-24:** `LICENSE` is now the Open Record
-  License 1.0, the MIT text plus a ban on resale. Everyone who wrote a part
+- **Decided by the owner on 2026-12-25:** `LICENSE` is the MIT License
+  (ADR-0362); for one day it was the same text plus a ban on resale.
+  Everyone who wrote a part
   owns that part and licenses it under the same terms; no CLA and no DCO.
   So the project cannot change the terms of someone else's part without
   their agreement. The copyright line names the account `BuuDevOff` and the

@@ -82,10 +82,9 @@ GitHub's private vulnerability reporting is off, so the link of
 
 ## Licensing
 
-- **`LICENSE` is the Open Record License 1.0** since 2026-12-24, by the
-  owner's decision: MIT plus no resale, contributors keep their copyright,
-  no CLA. Open: a lawyer has not read it, and there is no policy for the
-  name and the logo (1.5a). The review of who owns
+- **`LICENSE` is the MIT License** since 2026-12-25, by the owner's
+  decision (ADR-0362): contributors keep their copyright, no CLA. Open:
+  there is no policy for the name and the logo. The review of who owns
   what and of the agreements is
   [`../licensing/ownership-and-contributions.md`](../licensing/ownership-and-contributions.md).
 - **Dependencies:** the
@@ -170,7 +169,6 @@ Sections 3 and 8 to 13 have no open box.
 
 | Box | What is left | Waits for |
 |---|---|---|
-| 1.5a Owner and legal approval of the final license | a lawyer's reading of the Open Record License 1.0, a policy for the name | a decision, an account or counsel |
 | Identify actual copyright holder | the holder's legal name; the rest is reviewed in `docs/licensing/ownership-and-contributions.md` | a decision, an account or counsel |
 | 1.7b Branch protection on `main` with the `ci` and `cargo-deny` checks required | `bash tools/github/protect-main.sh --apply`, once nobody pushes straight to `main`; it asks for cargo-audit too since `a24aa959` | a decision, an account or counsel |
 

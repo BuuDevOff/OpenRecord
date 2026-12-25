@@ -55,8 +55,7 @@ the official text.
 
 The project's own constraints come first:
 
-- Open Record's licence (`LICENSE`) forbids resale, so it is not an
-  OSI licence, and `deny.toml` allows MIT, Apache-2.0 (with or without
+- Open Record is under the MIT licence (`LICENSE`), and `deny.toml` allows MIT, Apache-2.0 (with or without
   the LLVM exception), BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, CC0-1.0
   and MPL-2.0 only. Anything under the GPL is out, whatever the format.
 - No new crates.io dependency may be added without a review; none was

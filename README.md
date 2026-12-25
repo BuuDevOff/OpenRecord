@@ -17,7 +17,7 @@
   <a href="https://github.com/BuuDevOff/OpenRecord/graphs/contributors"><img src="https://img.shields.io/github/contributors/BuuDevOff/OpenRecord" alt="Contributors" /></a>
   <br/>
   <a href="docs/progress.md"><img src="https://img.shields.io/badge/status-pre--alpha-red" alt="Status: pre-alpha" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Open%20Record%201.0-blue" alt="License: Open Record License 1.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a>
   <a href="#platforms"><img src="https://img.shields.io/badge/checked%20on-Windows%2011-blue" alt="Checked on Windows 11" /></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-dea584" alt="Rust 1.100.1" /></a>
 </p>
@@ -426,20 +426,13 @@ private process described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-The [Open Record License 1.0](LICENSE) is the MIT license with one more
-condition: do not resell Open Record.
+Open Record is open source, under the [MIT License](LICENSE).
 
-- You may use, copy, change and share the code, and use parts of it in
-  your own products, commercial ones included.
-- You may not sell Open Record, a modified copy of it, or a product or
-  service whose value comes mainly from it.
-- What you record and stream is yours: sell it, monetise it.
-- Keep the copyright notice and the license. Everyone who wrote a part of
-  the code owns that part.
-
-Because it forbids resale, it is not an open source license by the
-[Open Source Definition](https://opensource.org/osd): the source is open to
-read, change and share, with that one limit.
+- You may use, copy, change, share and sell it, and use its code in your
+  own products, closed ones included.
+- Keep the copyright notice and the license text with the copies.
+- Everyone who wrote a part of the code owns that part.
+- What you record and stream is yours.
 
 ## Attribution
 

@@ -11,8 +11,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+Open Record is now open source, under the MIT License, which replaces the
+Open Record License 1.0: selling it is no longer forbidden. Everyone who
+wrote a part of it still owns that part.
+
 ### Added
 
+- A Devices button in the mixer: add, change and remove the devices sound
+  comes from, the headsets you listen on and the outputs the mix plays on.
+- Monitoring plays on up to four devices at once, such as two headsets.
+  Tested with fake devices only.
+- A sound source can be given another device and keeps its strip, its
+  routes and its effects.
 - A Library tab between Production and Settings, with the recordings, the
   replays and the screenshots Open Record made, and no other file. Videos
   play in the app, with their sound on the default listening device, and
@@ -21,6 +31,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Settings use the width of the window: panels in columns, lists for
+  devices, and nothing drawn outside its frame.
 - The previews and the captures they show stay on one device of the
   graphics card instead of going through memory. In a test with three
   previews of a 3440×1440 display they take 2.4 ms a picture instead of

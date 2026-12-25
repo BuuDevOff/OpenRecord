@@ -1,12 +1,12 @@
 Open Record
 Copyright (c) 2026 BuuDevOff and the Open Record contributors
 
-This product is distributed under the Open Record License 1.0. See the
-LICENSE file for its full text.
+This product is distributed under the MIT License. See the LICENSE file
+for its full text.
 
 This project is designed to interoperate with, and in some cases to link
 against, third-party components. Those components remain governed by their
-own licenses, which take precedence over the Open Record license for those
+own licenses, which take precedence over the license of Open Record for those
 components. The complete list for a release is made with it: the file
 THIRD-PARTY-NOTICES.html beside this one holds the license text of every
 component in the program and where its source is, and the release's bill
@@ -112,9 +112,8 @@ their copyrights are acknowledged:
   as planned integration targets; obligations will be transcribed into
   this NOTICE and the SBOM when integration occurs.
 
-Per the attribution clause of the Open Record license, any redistribution
-of Open Record must preserve this NOTICE together with LICENSE and all
-copyright notices.
+Any redistribution of Open Record must keep the copyright notice and the
+text of LICENSE; please keep this NOTICE with them.
 
 For questions about third-party notices and license obligations, open an
 issue in the repository.

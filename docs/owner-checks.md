@@ -277,8 +277,8 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
 
 Release and law:
 
-- [ ] Have a lawyer read `LICENSE` (the Open Record License 1.0, chosen on
-  2026-12-24), and decide a policy for the name and the logo.
+- [ ] Decide a policy for the name and the logo: the MIT License, chosen on
+  2026-12-25, covers the code only.
 - [ ] The patent questions of H.264, HEVC and AAC, and four licence
   questions: [codecs](licensing/codec-patents-and-redistribution.md#owner-decisions),
   [dependencies](licensing/dependency-license-matrix.md#owner-decisions).

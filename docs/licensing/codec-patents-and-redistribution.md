@@ -286,10 +286,11 @@ encoder runtimes. This section records what the vendors' own pages say.
 This section is our reading of the texts below, not legal advice:
 counsel to confirm before the owner relies on it.
 
-**Since 2026-12-24 `LICENSE` is the Open Record License 1.0.** The clauses
-named below are those of the draft it replaced. The ban on competing
-products (§3.6) is gone; the ban on resale stays (condition 2), so the
-conclusion is the same: GPL code cannot be combined with Open Record.
+**Since 2026-12-25 `LICENSE` is the MIT License (ADR-0362).** The clauses
+named below are those of the draft of before. The MIT License forbids
+nothing the GPL allows, so the two can be combined, but the program made
+that way must be distributed as a whole under the GPL. The project does
+not want that, so GPL code still stays out.
 
 - **GPL-2.0** (text read from the `LICENSE-GPLv2` file in the `self_cell`
   1.3.0 package):

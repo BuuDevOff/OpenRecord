@@ -269,6 +269,8 @@ supersede an earlier one; we never edit history.
 | [0358](0358-less-processor-time-at-rest-and-while-recording.md) | Less processor time, at rest and while recording | Proposed |
 | [0359](0359-every-picture-of-the-screen-has-its-slot.md) | Every picture of the screen has its slot in the recording | Proposed |
 | [0360](0360-av1-on-nvidia-cards.md) | AV1 on the NVIDIA cards that encode it | Proposed |
+| [0361](0361-several-monitoring-devices-and-devices-in-the-mixer.md) | Several monitoring devices, and the audio devices in the mixer | Proposed |
+| [0362](0362-the-mit-license.md) | The MIT license | Accepted |
 
 ## Writing a new ADR
 

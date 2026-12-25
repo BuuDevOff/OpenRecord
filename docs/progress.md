@@ -54,6 +54,33 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-25 — The MIT license
+
+- Task / milestone: `TASK.md` 1.5a, decided by the owner in an interview.
+- `LICENSE` is the unmodified MIT License (ADR-0362), in place of the Open
+  Record License 1.0. Selling Open Record is no longer forbidden; everyone
+  who wrote a part keeps its copyright, with nothing to sign.
+- Tests and actual results: `cargo deny check licenses` passes.
+- Not done: a policy for the name and the logo.
+
+### 2026-12-25 — Audio devices in the mixer, several headsets, wider settings
+
+- Task / milestone: `TASK.md` 6.5b, asked by the owner.
+- Implementation: ADR-0361. A Devices button in the mixer adds, changes and
+  removes the sources, the monitoring devices and the outputs. Monitoring
+  plays on up to four devices at once, each behind a feedback guard of its
+  own; the routing file is at version 13. Settings lay their panels out in
+  columns, with lists for the devices.
+- Tests and actual results: 8548 of 8550 tests passed on this Windows
+  computer in one go. The two others are waits that ran out while the other
+  tests kept every core busy: the audio in the packet store, and a
+  throttled destination (117 frames of 118). Run alone, both passed five
+  times out of five. Clippy gives no warning.
+- Looked at on screen at 1500×1060 and 1200×750, at 125 %: every page of
+  Settings in the first size, and the dialog in both.
+- **Not verified:** nothing was heard. Two headsets, a microphone and
+  another device for a source were tried over fake devices only.
+
 ### 2026-12-24 — AV1 on NVIDIA cards, not run yet
 
 - Task / milestone: `TASK.md` 7.1c and 7.2a, asked by the owner.

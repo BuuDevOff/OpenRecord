@@ -174,8 +174,7 @@ Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 - Every file above carries an attestation that this repository's workflow
   built it from the tagged commit:
   `gh attestation verify <file> --repo BuuDevOff/OpenRecord`.
-- The Open Record License 1.0: use it, change it and share it, even in your own
-  products, but do not resell it. What you record is yours.
+- Open source under the MIT License. What you record is yours.
 """
 
 

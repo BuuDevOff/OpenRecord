@@ -8,7 +8,7 @@ Before contributing please read:
 
 - [README.md](README.md) — development status and project goals
 - [TASK.md](TASK.md) — the authoritative, dependency-ordered roadmap
-- [LICENSE](LICENSE) — the Open Record License 1.0
+- [LICENSE](LICENSE) — the MIT License
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [SECURITY.md](SECURITY.md)
 - [The developer guide](docs/dev/README.md) — building and testing on
@@ -27,7 +27,8 @@ Before contributing please read:
    equivalent to "works".
 3. **No OBS code copies.** OBS Studio is a behavioral reference. Its
    GPL-licensed source must not be copied, translated or adapted into Open
-   Record: its license forbids resale, which the GPL does not allow.
+   Record: the whole program would then have to be under the GPL, and it is
+   under the MIT License.
 4. **No secrets in Git.** Keys, tokens, credentials, personal recordings and
    local configuration stay out of the repository. See `.gitignore`.
 5. **No destructive history rewriting.** No `git push --force` on `main` or on
@@ -220,7 +221,7 @@ are explicit blockers, not silent assumptions.
 By submitting a contribution you agree that:
 
 1. You own your contribution or have the right to submit it, and you license
-   it to everyone under the [Open Record License 1.0](LICENSE).
+   it to everyone under the [MIT License](LICENSE).
 2. You keep the copyright in what you wrote. The project cannot put your
    contribution under other terms without your agreement.
 3. You preserve third-party copyright notices and licenses, and declare any
