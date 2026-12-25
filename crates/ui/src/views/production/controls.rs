@@ -89,6 +89,19 @@ fn clip_hint(outputs: &OutputControls<'_>, shortcut: &str) -> SharedString {
     .into()
 }
 
+/// What the switch of the clips says under the pointer.
+fn clips_switch_hint(clips: &ClipState) -> SharedString {
+    match clips {
+        ClipState::Off => say(Key::PanelClipsTurnOn).into(),
+        ClipState::On => say(Key::PanelClipsTurnOff).into(),
+        ClipState::Waiting(reason) => say_with(
+            Key::PanelClipsWaiting,
+            &[("reason", &service_words(reason))],
+        )
+        .into(),
+    }
+}
+
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
 pub const REPLAY_UNWIRED: Key = Key::PanelReplayUnwired;
@@ -803,6 +816,8 @@ pub enum Hint {
     VirtualCamera,
     /// Replay.
     Replay,
+    /// The switch of the clips.
+    Clips,
     /// Screenshot.
     Screenshot,
     /// The compact resource readout.
@@ -867,6 +882,7 @@ impl StatusLine<'_> {
                 .map_or_else(|| self.record.hint(&self.keys.record), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => clip_hint(self.outputs, &self.keys.clip),
+            Hint::Clips => clips_switch_hint(&self.outputs.clips),
             Hint::Screenshot => self.outputs.hint(Capture::Screenshot),
             Hint::Readout => readout_hint(&self.keys.performance),
             Hint::Library => library_hint(&self.keys.library),

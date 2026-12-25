@@ -600,6 +600,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          gardé\u{a0}: libérez de l’espace et recommencez.",
     ),
     (
+        Key::ServiceTheClipSettingsCouldNotBeRead,
+        "Les réglages des clips n’ont pas pu être lus.",
+    ),
+    (
         Key::ServiceTheReplayCouldNotBeWritten,
         "Le replay n’a pas pu être écrit.",
     ),

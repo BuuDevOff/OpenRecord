@@ -27,7 +27,7 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     div, prelude::*, App, Context, Div, Entity, FocusHandle, FontFeatures, MouseButton, Pixels,
-    Role, SharedString, Stateful, Window,
+    Role, SharedString, Stateful, Toggled, Window,
 };
 
 use openrecord_application::ports::clips::ClipState;
@@ -67,6 +67,10 @@ const COMPACT_BELOW: f32 = 1200.0;
 /// From this window width the bar shows the library's toggle; see
 /// [`has_room_for_library`].
 const LIBRARY_FROM: f32 = 1360.0;
+
+/// From this window width the bar shows the switch of the clips, beside
+/// the control that saves one; narrower windows have it in Settings.
+const CLIPS_FROM: f32 = 1440.0;
 
 /// How readily the time on air gives way, beside the summary's text
 /// (which shrinks at 1): it keeps its width until that text is gone.
@@ -116,6 +120,8 @@ pub(super) struct TransportFocus {
     pub(super) pause: FocusHandle,
     pub(super) camera: FocusHandle,
     pub(super) replay: FocusHandle,
+    /// The switch of the clips.
+    pub(super) clips: FocusHandle,
     pub(super) screenshot: FocusHandle,
     pub(super) follow_up: FocusHandle,
     pub(super) readout: FocusHandle,
@@ -135,6 +141,7 @@ impl TransportFocus {
             pause: stop(),
             camera: stop(),
             replay: stop(),
+            clips: stop(),
             screenshot: stop(),
             follow_up: stop(),
             readout: stop(),
@@ -225,6 +232,7 @@ pub(super) fn render(
                 .children(camera_setup::render(view, palette, cx)),
         )
         .child(replay_button)
+        .children(clips_switch(view, &outputs.clips, palette, window, cx))
         .child(screenshot_button)
         .child(hairline(palette))
         .child(status_line(status, palette))
@@ -401,6 +409,37 @@ fn clips_sign(clips: &ClipState, palette: &Palette) -> Option<Stateful<Div>> {
             .child(status_dot(tone, palette))
             .debug_selector(|| "clips-sign".to_owned()),
     )
+}
+
+/// The switch of the clips (ADR-0364), where this build keeps them and the
+/// window has room for it.
+fn clips_switch(
+    view: &ProductionView,
+    clips: &ClipState,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Option<Stateful<Div>> {
+    cx.try_global::<UiServices>()?.media.clips.as_ref()?;
+    if window.viewport_size().width < px(CLIPS_FROM) {
+        return None;
+    }
+    let on = *clips != ClipState::Off;
+    let element = ghost_button("clips-switch", on, false, palette)
+        .role(Role::Switch)
+        .aria_label(say(Key::PanelClipsName))
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .on_click(cx.listener(move |view, _, _, cx| view.switch_clips(!on, cx)))
+        .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Clips, *hovered, cx)))
+        .child(say(Key::PanelClips))
+        .debug_selector(|| "clips-switch".to_owned());
+    Some(reachable(
+        element,
+        &view.transport.clips,
+        radius::SM,
+        palette,
+        window,
+    ))
 }
 
 /// What a press on an output control does.

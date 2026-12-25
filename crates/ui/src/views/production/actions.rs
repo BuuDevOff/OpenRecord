@@ -32,6 +32,12 @@ actions!(
         ToggleRecord,
         /// Save a clip of the last moments (`TASK.md` 18.1a).
         SaveClip,
+        /// Save a clip of the first shorter length (`TASK.md` 18.1c).
+        SaveClip1,
+        /// Save a clip of the second shorter length.
+        SaveClip2,
+        /// Save a clip of the third shorter length.
+        SaveClip3,
         /// Turn studio mode on or off (TASK.md 5.7a).
         ToggleStudioMode,
         /// Send the Preview to the Program on the chosen canvases.
@@ -148,6 +154,33 @@ pub const SAVE_CLIP: Shortcut = Shortcut {
     label: "F8",
     aria: "F8",
 };
+/// Saves a clip of the first shorter length: F8 with a modifier, as the
+/// three below.
+pub const SAVE_CLIP_1: Shortcut = Shortcut {
+    keys: "shift-f8",
+    label: "Shift+F8",
+    aria: "Shift+F8",
+};
+/// Saves a clip of the second shorter length.
+pub const SAVE_CLIP_2: Shortcut = if cfg!(target_os = "macos") {
+    Shortcut {
+        keys: "cmd-f8",
+        label: "Cmd+F8",
+        aria: "Meta+F8",
+    }
+} else {
+    Shortcut {
+        keys: "ctrl-f8",
+        label: "Ctrl+F8",
+        aria: "Control+F8",
+    }
+};
+/// Saves a clip of the third shorter length.
+pub const SAVE_CLIP_3: Shortcut = Shortcut {
+    keys: "alt-f8",
+    label: "Alt+F8",
+    aria: "Alt+F8",
+};
 /// Closes the open drawer, and leaves preview only.
 pub const CLOSE: Shortcut = Shortcut {
     keys: "escape",
@@ -157,7 +190,7 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 19] = [
+pub const SHORTCUTS: [Shortcut; 22] = [
     CHAT,
     PERFORMANCE,
     MIXER,
@@ -165,6 +198,9 @@ pub const SHORTCUTS: [Shortcut; 19] = [
     PREVIEW_ONLY,
     RECORD,
     SAVE_CLIP,
+    SAVE_CLIP_1,
+    SAVE_CLIP_2,
+    SAVE_CLIP_3,
     STUDIO_MODE,
     TRANSITION,
     SWAP,
@@ -179,8 +215,8 @@ pub const SHORTCUTS: [Shortcut; 19] = [
     DELAY_RETURN,
 ];
 
-/// The nineteen bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 19] {
+/// The bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 22] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -190,6 +226,9 @@ pub fn bindings() -> [KeyBinding; 19] {
         KeyBinding::new(PREVIEW_ONLY.keys, TogglePreviewOnly, context),
         KeyBinding::new(RECORD.keys, ToggleRecord, context),
         KeyBinding::new(SAVE_CLIP.keys, SaveClip, context),
+        KeyBinding::new(SAVE_CLIP_1.keys, SaveClip1, context),
+        KeyBinding::new(SAVE_CLIP_2.keys, SaveClip2, context),
+        KeyBinding::new(SAVE_CLIP_3.keys, SaveClip3, context),
         KeyBinding::new(STUDIO_MODE.keys, ToggleStudioMode, context),
         KeyBinding::new(TRANSITION.keys, StudioTransition, context),
         KeyBinding::new(SWAP.keys, StudioSwap, context),

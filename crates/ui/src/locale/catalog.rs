@@ -78,6 +78,9 @@ keys! {
     HotkeysPreviewOnly = "settings.hotkeys.preview_only",
     HotkeysRecord = "settings.hotkeys.record",
     HotkeysSaveClip = "settings.hotkeys.save_clip",
+    HotkeysSaveClip1 = "settings.hotkeys.save_clip_1",
+    HotkeysSaveClip2 = "settings.hotkeys.save_clip_2",
+    HotkeysSaveClip3 = "settings.hotkeys.save_clip_3",
     HotkeysStudioMode = "settings.hotkeys.studio_mode",
     HotkeysTransition = "settings.hotkeys.transition",
     HotkeysSwap = "settings.hotkeys.swap",
@@ -817,6 +820,7 @@ keys! {
     ServiceThereIsNotEnoughFreeDisk = "service.there_is_not_enough_free_disk",
     ServiceTooManyReplaysHaveTheSame = "service.too_many_replays_have_the_same",
     ServiceTheDiskFilledUpWhileThe = "service.the_disk_filled_up_while_the",
+    ServiceTheClipSettingsCouldNotBeRead = "service.the_clip_settings_could_not_be_read",
     ServiceTheReplayCouldNotBeWritten = "service.the_replay_could_not_be_written",
     ServiceThereIsNoProgramPictureTo = "service.there_is_no_program_picture_to",
     ServiceTheProgramPictureCannotBeSaved = "service.the_program_picture_cannot_be_saved",
@@ -1410,6 +1414,36 @@ keys! {
     ClipsOn = "settings.recording.output.clips_on",
     /// Under the choice; `{shortcut}` saves one.
     ClipsHelp = "settings.recording.output.clips_help",
+    /// The title of the Saved clips section.
+    ClipsSection = "settings.recording.clips.title",
+    /// The shorter lengths' title.
+    ClipLengths = "settings.recording.clips.lengths",
+    /// What the shorter lengths do.
+    ClipLengthsHelp = "settings.recording.clips.lengths_help",
+    /// A length's field: `{shortcut}`.
+    ClipLengthLabel = "settings.recording.clips.length_label",
+    /// What a length may be.
+    ClipLengthHelp = "settings.recording.clips.length_help",
+    /// The audio tracks of clips: the title.
+    ClipTracks = "settings.recording.clips.tracks",
+    /// Every recorded track goes in clips.
+    ClipEveryTrack = "settings.recording.clips.every_track",
+    /// When the choice of tracks applies.
+    ClipTracksHelp = "settings.recording.clips.tracks_help",
+    /// No track is chosen for clips.
+    ClipNoTrack = "settings.recording.clips.no_track",
+    /// The full-screen game's switch.
+    ClipGame = "settings.recording.clips.game",
+    /// When the clips show it.
+    ClipGameHelp = "settings.recording.clips.game_help",
+    /// The notice's switch.
+    ClipNotice = "settings.recording.clips.notice",
+    /// Where the notice shows.
+    ClipNoticeHelp = "settings.recording.clips.notice_help",
+    /// The sound's switch.
+    ClipSound = "settings.recording.clips.sound",
+    /// When the sound plays.
+    ClipSoundHelp = "settings.recording.clips.sound_help",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.
@@ -2238,6 +2272,20 @@ keys! {
     PanelClipsOnHint = "production.panels.clips_on_hint",
     /// The same, short, for a screen reader.
     PanelClipsOn = "production.panels.clips_on",
+    /// The switch of the clips, in the bar.
+    PanelClips = "production.panels.clips",
+    /// The switch's accessible name.
+    PanelClipsName = "production.panels.clips_name",
+    /// What turning it on does.
+    PanelClipsTurnOn = "production.panels.clips_turn_on",
+    /// What turning it off does.
+    PanelClipsTurnOff = "production.panels.clips_turn_off",
+    /// The switch could not be saved.
+    PanelClipsNotSaved = "production.panels.clips_not_saved",
+    /// The notice over the game: a clip was saved.
+    PanelClipSaved = "production.panels.clip_saved",
+    /// The notice over the game: it was not.
+    PanelClipNotSaved = "production.panels.clip_not_saved",
     /// Clips are on but cannot be kept: `{reason}`.
     PanelClipsWaiting = "production.panels.clips_waiting",
     PanelScreenshotReady = "production.panels.screenshot_ready",

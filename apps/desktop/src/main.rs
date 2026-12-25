@@ -120,6 +120,7 @@ mod accounts;
 mod adaptive;
 mod browser_pages;
 mod chat_wiring;
+mod clip_feedback;
 mod delay_clips;
 mod instant_delay;
 mod kept_live;

@@ -72,20 +72,22 @@ use gpui::{
     KeyDownEvent, MouseButton, Pixels, Point, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
 use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, SaveClip, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleLibrary,
-    ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
+    CloseDrawer, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
+    StudioTransition, ToggleChat, ToggleLibrary, ToggleMixer, TogglePerformance, TogglePreviewOnly,
+    ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
 };
 use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::chat::ChatPanel;
-use self::controls::{CameraAction, Capture, Hint};
+use self::controls::{CameraAction, Hint};
 use self::delay_control::QuickDelay;
 use self::held_shortcut::HeldShortcut;
 use self::indicators::{IndicatorState, Sampling};
@@ -973,7 +975,16 @@ impl ProductionView {
                 }
             }))
             .on_action(once(cx, |view, _: &SaveClip, cx| {
-                view.run_capture(Capture::Replay, cx);
+                view.run_clip(ClipLength::Whole, cx);
+            }))
+            .on_action(once(cx, |view, _: &SaveClip1, cx| {
+                view.run_clip(ClipLength::Short(0), cx);
+            }))
+            .on_action(once(cx, |view, _: &SaveClip2, cx| {
+                view.run_clip(ClipLength::Short(1), cx);
+            }))
+            .on_action(once(cx, |view, _: &SaveClip3, cx| {
+                view.run_clip(ClipLength::Short(2), cx);
             }))
             .on_action(once(cx, |view, _: &ToggleStudioMode, cx| {
                 view.studio.update(cx, StudioBar::toggle_mode);

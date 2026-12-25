@@ -40,7 +40,7 @@ use std::time::Duration;
 use openrecord_application::ports::muxing::{
     Codec, Container, MuxError, MuxSink, MuxSummary, MuxingPort, SyncWrite, TrackConfig,
 };
-use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::preferences::{ClipLength, ClipPreferences, PreferencesStore};
 use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
 use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
@@ -107,6 +107,8 @@ pub enum ReplaySaveError {
     /// The disk filled up while the replay was written, even with the
     /// reserve given back; nothing is left on disk.
     Full,
+    /// The choices about clips could not be read.
+    Choices,
     /// The file could not be created or written.
     Write,
 }
@@ -131,6 +133,7 @@ impl std::fmt::Display for ReplaySaveError {
             Self::Full => f.write_str(
                 "The disk filled up while the replay was saved, so it was not kept: free some space and save again.",
             ),
+            Self::Choices => f.write_str("The clip settings could not be read."),
             Self::Write => f.write_str("The replay could not be written."),
         }
     }
@@ -173,6 +176,8 @@ pub struct ReplaySaver {
     watch: Option<Arc<OutputSpaceWatch>>,
     /// Lists the replay while it is written.
     in_use: Arc<OutputsInUse>,
+    /// Where the choices about clips are read at each save.
+    preferences: Option<Arc<dyn PreferencesStore>>,
     /// The canvases beside the program, which feed no replay.
     canvases: Option<Arc<dyn CanvasOutputs>>,
     /// Tests: the volume the replay's file is written on.
@@ -207,6 +212,7 @@ impl ReplaySaver {
             headroom: SpaceThresholds::DEFAULT.critical_floor,
             watch: None,
             in_use: Arc::default(),
+            preferences: None,
             canvases: None,
             #[cfg(test)]
             volume: None,
@@ -228,6 +234,26 @@ impl ReplaySaver {
     pub fn with_outputs_in_use(mut self, outputs: Arc<OutputsInUse>) -> Self {
         self.in_use = outputs;
         self
+    }
+
+    /// Read the tracks and the lengths of clips in `preferences` at each
+    /// save, so a choice applies to what the buffer already holds.
+    #[must_use]
+    pub fn with_clip_choices(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
+        self.preferences = Some(preferences);
+        self
+    }
+
+    /// The choices about clips. When they cannot be read, no clip is
+    /// saved: it could hold a track the user left out.
+    fn clip_choices(&self) -> Result<ClipPreferences, ReplaySaveError> {
+        let Some(preferences) = &self.preferences else {
+            return Ok(ClipPreferences::default());
+        };
+        preferences.clip_preferences().map_err(|error| {
+            warn!(%error, "the choices about clips could not be read");
+            ReplaySaveError::Choices
+        })
     }
 
     /// Say which canvas the replay keeps when only one of `canvases`
@@ -290,6 +316,17 @@ impl ReplaySaver {
     ///
     /// Why nothing was saved; nothing is left on disk then.
     pub fn save(&self) -> Result<SavedReplay, ReplaySaveError> {
+        self.save_length(ClipLength::Whole)
+    }
+
+    /// [`Self::save`], with only the last seconds `length` asks for, from
+    /// the keyframe at or before them, and the audio tracks chosen for
+    /// clips.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save`].
+    pub fn save_length(&self, length: ClipLength) -> Result<SavedReplay, ReplaySaveError> {
         let replay = self.outputs.replay().ok_or(ReplaySaveError::Off)?;
         let clip = replay.snapshot().map_err(|error| match error {
             ReplayError::Empty => self.nothing_held(),
@@ -298,6 +335,12 @@ impl ReplaySaver {
                 ReplaySaveError::Write
             }
         })?;
+        let choices = self.clip_choices()?;
+        let clip = match choices.seconds(length) {
+            Some(seconds) => clip.last(Duration::from_secs(u64::from(seconds))),
+            None => clip,
+        }
+        .keeping(&choices.tracks);
         let container = self.folder.recording_container();
         check_container(container, clip.tracks())?;
         let estimate = clip

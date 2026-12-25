@@ -6,6 +6,7 @@ use std::path::Path;
 use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
 use openrecord_application::ports::recorder::LocalTime;
 use openrecord_application::ports::recording_library::{LibraryState, RecordingLibrary};
@@ -465,15 +466,15 @@ fn a_stem_export_under_the_stop_level_stops_and_leaves_nothing() {
 
 #[test]
 fn the_replay_control_answers_what_its_save_gives() {
-    let refused = ReplayControl::new(|| Err("The replay buffer is off.".to_owned()));
+    let refused = ReplayControl::new(|_| Err("The replay buffer is off.".to_owned()));
     assert_eq!(
-        (&refused as &dyn ReplaySaver).save(),
+        (&refused as &dyn ReplaySaver).save(ClipLength::Whole),
         Err("The replay buffer is off.".to_owned())
     );
     let file = PathBuf::from("Replay.mp4");
-    let written = ReplayControl::new(move || Ok(file.clone()));
+    let written = ReplayControl::new(move |_| Ok(file.clone()));
     assert_eq!(
-        (&written as &dyn ReplaySaver).save(),
+        (&written as &dyn ReplaySaver).save(ClipLength::Whole),
         Ok(PathBuf::from("Replay.mp4"))
     );
 }
@@ -583,7 +584,7 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
 
     // Nothing recorded or streamed yet: the replay holds nothing.
     let replay = media.replay.expect("a replay save");
-    let refused = replay.save().expect_err("nothing to save");
+    let refused = replay.save(ClipLength::Whole).expect_err("nothing to save");
     assert!(refused.contains("nothing"), "{refused}");
     // The in-memory preview draws nothing.
     let shot = media.screenshot.expect("a screenshot").take();

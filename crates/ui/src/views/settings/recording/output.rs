@@ -18,7 +18,7 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful,
 };
-use gpui::{Action, Subscription, WeakEntity};
+use gpui::{Subscription, WeakEntity};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{PreferencesStore, ReplayPreferences};
 use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
@@ -32,7 +32,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
-use crate::views::production::actions::{SaveClip, SAVE_CLIP};
+use crate::views::production::actions::SAVE_CLIP;
 use crate::views::production::hotkeys::{shown_shortcut, BackgroundShortcuts};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
@@ -442,7 +442,7 @@ impl SettingsView {
                 if saved && choice == OutputChoice::Clips(true) {
                     // The key is pressed with a game in front.
                     BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| {
-                        shortcuts.set(SaveClip::name_for_type(), true, cx);
+                        shortcuts.set_clips(cx);
                     });
                 }
                 if let (true, OutputChoice::Replay(replay)) = (saved, choice) {

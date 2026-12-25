@@ -40,6 +40,9 @@ use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
+mod clips;
+#[cfg(test)]
+mod clips_tests;
 mod codec;
 #[cfg(test)]
 mod codec_tests;
@@ -165,6 +168,8 @@ pub(super) struct RecordingPage {
     split: split::SplitSection,
     /// The Canvases and tracks section.
     selection: selection::SelectionSection,
+    /// The Saved clips section.
+    clips: clips::ClipsSection,
 }
 
 impl RecordingPage {
@@ -172,6 +177,7 @@ impl RecordingPage {
     /// comes back.
     pub(super) fn leave(&mut self) {
         self.selection.leave();
+        self.clips.leave();
     }
 
     /// The format the next recording is written in, as the Output section
@@ -415,6 +421,7 @@ impl SettingsView {
             .child(self.names_section(palette, cx))
             .child(self.space_section(palette, cx))
             .child(self.output_section(palette, cx))
+            .children(self.clips_section(palette, cx))
             .child(self.split_section(palette, cx))
             .child(self.selection_section(palette, cx))
             .child(fact_list(

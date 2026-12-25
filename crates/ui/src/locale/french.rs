@@ -387,6 +387,66 @@ const TABLE: &[(Key, &str)] = &[
          enregistrement seul ne le remplit pas.",
     ),
     (
+        Key::ClipsSection,
+        "Clips enregistrés",
+    ),
+    (
+        Key::ClipLengths,
+        "Clips plus courts",
+    ),
+    (
+        Key::ClipLengthsHelp,
+        "Chaque raccourci enregistre les dernières secondes du replay, jamais plus que ce qu’il contient. Changez les touches dans Raccourcis.",
+    ),
+    (
+        Key::ClipLengthLabel,
+        "{shortcut} enregistre les dernières (secondes)",
+    ),
+    (
+        Key::ClipLengthHelp,
+        "De 1 à 1200 secondes. Un clip commence sur une image clé\u{a0}: il peut durer jusqu’à deux secondes de plus.",
+    ),
+    (
+        Key::ClipTracks,
+        "Pistes audio des clips",
+    ),
+    (
+        Key::ClipEveryTrack,
+        "Toutes les pistes enregistrées",
+    ),
+    (
+        Key::ClipTracksHelp,
+        "Appliqué à l’enregistrement du clip. D’ici là, toutes les pistes enregistrées restent en mémoire. Choisissez les sources de chaque piste dans le mixeur.",
+    ),
+    (
+        Key::ClipNoTrack,
+        "Les clips n’ont pas de son\u{a0}: aucune piste n’est choisie.",
+    ),
+    (
+        Key::ClipGame,
+        "Montrer le jeu en plein écran",
+    ),
+    (
+        Key::ClipGameHelp,
+        "Quand un jeu ou une autre application remplit l’écran au premier plan, les clips le montrent à la place de votre scène. Les enregistrements et les lives montrent toujours votre scène, et les clips aussi pendant ce temps.",
+    ),
+    (
+        Key::ClipNotice,
+        "Afficher un message par-dessus le jeu",
+    ),
+    (
+        Key::ClipNoticeHelp,
+        "Pour un clip enregistré, ou qui n’a pas pu l’être. Pas pendant un enregistrement ni un live\u{a0}: il serait dans l’image. Un jeu en plein écran exclusif peut le cacher.",
+    ),
+    (
+        Key::ClipSound,
+        "Jouer un son",
+    ),
+    (
+        Key::ClipSoundHelp,
+        "Pas non plus pendant un enregistrement ni un live. Un clip enregistré peu après peut contenir le message ou le son.",
+    ),
+    (
         Key::ClipsLabel,
         "Garder des clips prêts",
     ),

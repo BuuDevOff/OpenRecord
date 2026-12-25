@@ -367,7 +367,7 @@ type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
 /// The actions whose default keys changed, or are new, after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-const MOVED_DEFAULTS: [MovedDefault; 3] = [
+const MOVED_DEFAULTS: [MovedDefault; 6] = [
     (
         actions::DelayDecrease::name_for_type,
         if cfg!(target_os = "macos") {
@@ -393,6 +393,23 @@ const MOVED_DEFAULTS: [MovedDefault; 3] = [
         } else {
             ["f10", "f7", "ctrl-shift-h", "ctrl-shift-y"]
         },
+    ),
+    // New with the lengths of clips.
+    (
+        actions::SaveClip1::name_for_type,
+        ["shift-f7", "shift-f9", "shift-f6", "shift-f5"],
+    ),
+    (
+        actions::SaveClip2::name_for_type,
+        if cfg!(target_os = "macos") {
+            ["cmd-f7", "cmd-f9", "cmd-f6", "cmd-f5"]
+        } else {
+            ["ctrl-f7", "ctrl-f9", "ctrl-f6", "ctrl-f5"]
+        },
+    ),
+    (
+        actions::SaveClip3::name_for_type,
+        ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
     ),
 ];
 

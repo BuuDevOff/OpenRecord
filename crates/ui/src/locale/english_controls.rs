@@ -48,6 +48,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Save a clip of the last moments ({shortcut}).",
     ),
     (
+        Key::PanelClips,
+        "Clips",
+    ),
+    (
+        Key::PanelClipsName,
+        "Keep clips ready",
+    ),
+    (
+        Key::PanelClipsTurnOn,
+        "Keep the last moments ready for a clip, without recording.",
+    ),
+    (
+        Key::PanelClipsTurnOff,
+        "Clips are on. Turn them off to stop capturing.",
+    ),
+    (
+        Key::PanelClipsNotSaved,
+        "The clips switch could not be saved.",
+    ),
+    (
+        Key::PanelClipSaved,
+        "Clip saved",
+    ),
+    (
+        Key::PanelClipNotSaved,
+        "Clip not saved",
+    ),
+    (
         Key::PanelClipsOnHint,
         "Clips are on: {shortcut} saves the last moments.",
     ),

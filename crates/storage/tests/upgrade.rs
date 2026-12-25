@@ -30,7 +30,7 @@ use openrecord_application::ports::audio_routing::{
     AudioPresetCodec, AudioRoutingRepository, EffectPresetFiles,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
-use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::preferences::{ClipPreferences, PreferencesStore};
 use openrecord_application::ports::recorder::RecordingCodec;
 use openrecord_application::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository};
 use openrecord_application::ports::settings_archive::{PendingSettings, SettingsArchive};
@@ -71,6 +71,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
     "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
     "v32.json",
+    "v33.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -486,6 +487,10 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let v32 = open("preferences/v32.json");
     assert_eq!(v32.recording_codec().unwrap(), RecordingCodec::Av1);
     assert!(!v32.clipping().unwrap());
+    // The clips were switched on before their choices existed.
+    let v33 = open("preferences/v33.json");
+    assert!(v33.clipping().unwrap());
+    assert_eq!(v33.clip_preferences().unwrap(), ClipPreferences::default());
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

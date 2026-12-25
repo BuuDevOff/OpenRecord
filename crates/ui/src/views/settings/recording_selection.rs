@@ -470,7 +470,7 @@ impl SettingsView {
     /// A switch named `label`, reachable with Tab, that runs `flip` when
     /// pressed.
     #[allow(clippy::too_many_arguments)]
-    fn selection_switch(
+    pub(super) fn selection_switch(
         &mut self,
         kind: &'static str,
         index: u64,

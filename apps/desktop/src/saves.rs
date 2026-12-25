@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::services::screenshot::{Screenshot, ScreenshotError};
 use openrecord_ui::media::{ReplaySaver, ScreenshotTaker};
 use openrecord_ui::MediaServices;
@@ -100,9 +101,9 @@ struct Counted<T: ?Sized> {
 }
 
 impl ReplaySaver for Counted<dyn ReplaySaver> {
-    fn save(&self) -> Result<PathBuf, String> {
+    fn save(&self, length: ClipLength) -> Result<PathBuf, String> {
         let _saving = self.saves.begin();
-        self.inner.save()
+        self.inner.save(length)
     }
 }
 
@@ -157,7 +158,7 @@ mod tests {
     }
 
     impl ReplaySaver for Slow {
-        fn save(&self) -> Result<PathBuf, String> {
+        fn save(&self, _: ClipLength) -> Result<PathBuf, String> {
             self.write();
             Ok(PathBuf::from("replay.mp4"))
         }
@@ -175,7 +176,7 @@ mod tests {
         type Save = Box<dyn FnOnce(MediaServices) + Send>;
         let saves: [Save; 2] = [
             Box::new(|media| {
-                let saved = media.replay.unwrap().save();
+                let saved = media.replay.unwrap().save(ClipLength::Whole);
                 assert_eq!(saved, Ok(PathBuf::from("replay.mp4")));
             }),
             Box::new(|media| {

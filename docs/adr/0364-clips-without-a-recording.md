@@ -3,11 +3,13 @@
 - **Status:** Proposed
 - **Date:** 2026-12-25
 - **Authors:** BuuDevOff
-- **Related:** `TASK.md` 18.1a, 18.2a and 18.2b; ADR-0072 and ADR-0090 (one
+- **Related:** `TASK.md` 18.1, 18.2a and 18.2b; ADR-0072 and ADR-0090 (one
   pipeline for the recording and the stream), ADR-0121 (the replay buffer),
   ADR-0248 (shortcuts in the background), ADR-0276 (one pipeline per canvas).
 - **Code:** `crates/application/src/services/program_output/clipping.rs`,
-  `crates/application/src/services/clip_keeper.rs`.
+  `crates/application/src/services/clip_keeper.rs`, `game_picture.rs`,
+  `program_canvas/game.rs`, `replay_buffer.rs` (`ReplayClip::keeping`, `last`),
+  `crates/platform/src/clip_notice.rs`.
 - **Supersedes / superseded by:** decision 7 of ADR-0121, "`set_replay` never
   starts or keeps a pipeline on its own", for the mode below only. The rest
   of ADR-0121 stands.
@@ -55,7 +57,33 @@ is in front, and a buffer that fills with no recording and no stream.
    the user turns it on, and shown while it is on. The switch is kept with
    the preferences (format 33), so clips are ready at the next start too.
 
+8. **Clips show the full-screen game in front, not the scene.** A game does
+   not have to be a source of the scene. While Clips alone holds the pipeline
+   and a window fills a display in front, the canvas draws that window whole,
+   over black. The scene's own sources stay open. It is a switch in Settings,
+   on by default (format 34).
+9. **A recording or a stream never holds a picture of that game.** Its start
+   asks for the scene and waits, one second at most, until the encoder took a
+   picture of it. Past that it opens a pipeline of its own. The canvas marks
+   every frame that shows the game, repeats included. The fan-out keeps their
+   packets from the recording and the stream, and the first picture of the
+   scene is a keyframe.
+10. **The tracks are chosen when a clip is saved.** The buffer holds every
+    recorded track until then, and Settings says so. The choice names routing
+    tracks, not places in the file, and is kept with what the buffer holds, so
+    it applies after the pipeline ended too.
+11. **Shorter clips come from the same buffer.** Three more shortcuts save the
+    last 15, 30 and 60 seconds, or other lengths up to 20 minutes. A clip
+    begins at the keyframe at or before its length.
+12. **The notice and the sound stay silent during a recording or a stream.**
+    Windows can hide a window from captures, but no code here may ask for that
+    (ADR-0132). The notice is a small window that takes neither the focus nor
+    the mouse. A game captured as a window does not contain it.
+
 ## Consequences
+
+- While the game is shown, two captures run: the scene's and the game's.
+- A clip can contain the sound that said the previous one was saved.
 
 - One capture and one encoder run for as long as Clips is on. On the
   owner's computer (Windows 11, RTX 3090 Ti, a still scene at 1920x1080 and
@@ -65,7 +93,18 @@ is in front, and a buffer that fills with no recording and no stream.
 - Clips keeps the first enabled canvas only, as the replay buffer does.
 - The length kept is still bounded by the memory cap of the buffer.
 
+- A program that fills the screen and is not a game, such as a video player,
+  is shown as well.
+- A game in exclusive full screen may not be captured, and can hide the
+  notice. Neither was tried with a real game.
+
 ## Alternatives considered
+
+- **Hide the notice from captures** (`SetWindowDisplayAffinity`): it would work
+  during a recording too, but ADR-0132 keeps that call out of the code base
+  altogether.
+- **Encode only the chosen tracks:** less memory, but a change of the choice
+  would empty the buffer.
 
 - **A pipeline of its own for clips:** two captures and two encoders as soon
   as the user records, for the same picture.

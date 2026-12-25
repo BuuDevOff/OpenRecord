@@ -54,6 +54,9 @@ mod device_tests;
 #[cfg(test)]
 mod edit_tests;
 mod effects;
+mod game;
+#[cfg(test)]
+mod game_tests;
 #[cfg(test)]
 mod mask_tests;
 mod masks;
@@ -106,6 +109,7 @@ use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
+use crate::services::game_picture::{GamePicture, GAME_FRAME};
 use crate::services::scene::sounds::{SoundBoard, SoundRank};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
@@ -116,6 +120,7 @@ use crate::services::scene_sources::stage::Layout;
 use crate::services::scene_sources::{frame_interval, reasons};
 use crate::services::studio::CollectionOnAir;
 
+use self::game::GameView;
 use self::masks::Masks;
 pub use self::mix::TransitionComposerFactory;
 use self::mix::{Composer, Other, Outgoing};
@@ -234,6 +239,9 @@ pub struct ProgramCanvas {
     /// Where frame times and capture-to-output latencies go (ADR-0240).
     metrics: Arc<dyn RenderMetrics>,
     shown: Arc<Mutex<CanvasShown>>,
+    /// When the clips show the full-screen game instead of the scene
+    /// (ADR-0364); without it they never do.
+    game: Option<Arc<GamePicture>>,
     /// How much its videos' sound matters beside the other views' of the
     /// same videos (ADR-0333).
     sound_rank: SoundRank,
@@ -284,6 +292,7 @@ impl ProgramCanvas {
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
+            game: None,
             sound_rank: SoundRank::Program,
         }
     }
@@ -293,6 +302,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_sound_rank(mut self, rank: SoundRank) -> Self {
         self.sound_rank = rank;
+        self
+    }
+
+    /// The same canvas, drawing the full-screen game in front instead of
+    /// the scene while `game` asks for it (ADR-0364).
+    #[must_use]
+    pub fn with_game(mut self, game: Arc<GamePicture>) -> Self {
+        self.game = Some(game);
         self
     }
 
@@ -527,6 +544,7 @@ impl VideoCapturePort for ProgramCanvas {
             frames: frames_tx,
             source: source.id.clone(),
             shown: Arc::clone(&self.shown),
+            game: self.game.clone(),
             sound_rank: self.sound_rank,
             counts: Arc::default(),
         };
@@ -577,6 +595,7 @@ struct Runner {
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
     shown: Arc<Mutex<CanvasShown>>,
+    game: Option<Arc<GamePicture>>,
     sound_rank: SoundRank,
     counts: Arc<Counts>,
 }
@@ -669,10 +688,25 @@ impl Runner {
         .with_clock(Arc::clone(&self.clock))
     }
 
+    /// What draws the full-screen game, when this canvas may.
+    fn game_view(&self) -> Option<GameView> {
+        let inputs = Inputs::new(InputPorts {
+            capture: self.ports.capture.clone(),
+            capture_unavailable: self.ports.capture_unavailable.clone(),
+            images: Arc::clone(&self.ports.images),
+            frame_rate: self.frame_rate,
+        })
+        .with_gpu_frames()
+        .with_clock(Arc::clone(&self.clock));
+        GameView::new(Arc::clone(self.game.as_ref()?), inputs)
+    }
+
     /// Compose on every slot until told to stop or nobody reads.
     fn run(mut self, stop: &Receiver<()>) {
         let mut inputs = self.inputs();
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
+        let mut game = self.game_view();
+        let game_frame = CaptureSourceId::new(GAME_FRAME);
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
@@ -716,12 +750,20 @@ impl Runner {
                 }
                 slot = Instant::now();
             }
+            // Drawn over nothing of the scene, its transition included.
+            let size = Size::new(self.config.canvas.width, self.config.canvas.height);
+            let in_front = game.as_mut().and_then(|game| game.lay_out(size, pts));
+            let (laid, showing, source) = match in_front {
+                Some(game) => (game, Shot::default(), &game_frame),
+                None => (laid, showing, &self.source),
+            };
+            let source = source.clone();
             match self.compose_shot(laid, showing, pts, &mut filter_failed, &mut mix_failed) {
                 Ok(frame) => {
                     failed = false;
                     let captured = CapturedVideoFrame {
                         frame,
-                        source: self.source.clone(),
+                        source,
                         capture_pts: pts,
                         dropped_since_last,
                     };
@@ -754,6 +796,9 @@ impl Runner {
             }
         }
         inputs.close_all();
+        if let Some(game) = &mut game {
+            game.close();
+        }
         info!("the program canvas stopped");
     }
 

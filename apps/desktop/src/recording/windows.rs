@@ -35,6 +35,7 @@ use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
 use openrecord_application::services::delay_protection::slate::EmergencySlate;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
+use openrecord_application::services::game_picture::GamePicture;
 use openrecord_application::services::multi_canvas::StreamEncode;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
@@ -556,6 +557,7 @@ fn with_scene_inputs(
 /// card's Media Foundation encoder with no readback (ADR-0061 section 14,
 /// step 3, ADR-0330). What the device moved while it ran is
 /// logged at its stop (ADR-0128).
+#[cfg(test)]
 fn assemble_scene(
     device: &Arc<D3d11Device>,
     (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
@@ -564,9 +566,32 @@ fn assemble_scene(
     program: Option<&FollowedProgram>,
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
+    assemble_with_game(
+        device,
+        (display, capture),
+        clock,
+        scene,
+        program,
+        shape,
+        Arc::default(),
+    )
+}
+
+/// [`assemble_scene`], drawing the full-screen game for the clips while
+/// `game` asks for it (ADR-0364).
+fn assemble_with_game(
+    device: &Arc<D3d11Device>,
+    (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
+    clock: &Arc<dyn MediaClock>,
+    scene: &SceneSource,
+    program: Option<&FollowedProgram>,
+    shape: SceneShape,
+    game: Arc<GamePicture>,
+) -> (Assembly, Arc<ProgramCanvas>) {
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     let canvas = Arc::new(with_scene_inputs(
         device_canvas(device, scene, program, Some(capture), shape, clock)
+            .with_game(game)
             .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _),
         scene,
         display,
@@ -811,6 +836,8 @@ pub struct WindowsProgram {
     vp9: vp9_recording::Listing,
     /// What the pipeline last started was opened with (ADR-0364).
     opened: unchanged::Opened,
+    /// When the clips show the full-screen game (ADR-0364).
+    game: Arc<GamePicture>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -849,6 +876,7 @@ impl WindowsProgram {
             encode: None,
             vp9: vp9_recording::Listing::default(),
             opened: unchanged::Opened::default(),
+            game: Arc::default(),
         }
     }
 
@@ -1076,12 +1104,12 @@ impl WindowsProgram {
         let followed = self.followed();
         let (clock, followed) = (&self.clock, followed.as_ref());
         let path = prepared.path;
-        let assemble = if path.reads_textures() {
-            assemble_scene
+        let (parts, canvas) = if path.reads_textures() {
+            let game = Arc::clone(&self.game);
+            assemble_with_game(device, capture, clock, scene, followed, shape, game)
         } else {
-            software_scene::assemble
+            software_scene::assemble(device, capture, clock, scene, followed, shape)
         };
-        let (parts, canvas) = assemble(device, capture, clock, scene, followed, shape);
         let parts = Assembly {
             encoding: path.encoding_with(Some(device), self.threads()),
             ..parts
@@ -1179,6 +1207,10 @@ impl ProgramLauncher for WindowsProgram {
 
     fn sound_changed(&self) -> Option<bool> {
         self.opened.sound_differs(self.sound_now())
+    }
+
+    fn game_picture(&self) -> Option<Arc<GamePicture>> {
+        Some(Arc::clone(&self.game))
     }
 
     fn slate(&self) -> Option<EmergencySlate> {

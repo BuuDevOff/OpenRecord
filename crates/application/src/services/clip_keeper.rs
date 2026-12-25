@@ -75,6 +75,12 @@ impl Turns {
         if self.not_before.is_some_and(|at| Instant::now() < at) {
             return;
         }
+        // Clips that cannot be read show the scene.
+        let game = self
+            .preferences
+            .clip_preferences()
+            .is_ok_and(|clips| clips.game);
+        self.outputs.set_clip_game(game);
         let picture = Picture::read(self.preferences.as_ref());
         let result = if self.on {
             let renew = picture.is_some() && picture != self.picture;

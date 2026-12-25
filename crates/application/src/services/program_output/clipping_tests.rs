@@ -2,6 +2,7 @@
 //! with no recording and no stream, is joined by them as they start when
 //! nothing changed, and goes on after them.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -328,4 +329,180 @@ fn the_clips_follow_changed_tracks_and_ignore_settings_that_change_nothing() {
     assert_eq!(rig.launches(), 2, "the picture waits for its settings");
     assert!(matches!(rig.outputs.keep_clipping(true), Ok(true)));
     assert_eq!(rig.launches(), 3);
+}
+
+/// [`holding`], its clips showing a full-screen game.
+fn playing() -> (Rig, Arc<GamePicture>) {
+    let game = Arc::new(GamePicture::default());
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.game = Some(Arc::clone(&game));
+    *launcher.changed.lock().unwrap() = Some((false, false));
+    let rig = Rig::over(launcher);
+    rig.outputs.set_clip_game(true);
+    rig.outputs.start_clipping().expect("clips start");
+    assert!(game.is_wanted());
+    // As the canvas does before it composes one.
+    assert!(game.compose(Timestamp::from_nanos(0)));
+    assert_eq!(rig.launcher.capture.feed_as(GAME_FRAME, 10), 10);
+    wait_until("10 packets held", || rig.replay.status().packets == 10);
+    (rig, game)
+}
+
+/// Starts with `start` while the canvas goes back to the scene, then feeds
+/// what was still on its way of the game and more of the scene.
+fn start_over_the_game(rig: &Rig, game: &GamePicture, start: impl FnOnce()) {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (done, capture) = (&done, &rig.launcher.capture);
+        scope.spawn(move || {
+            while !done.load(Ordering::Acquire) {
+                let shows = if game.is_wanted() {
+                    GAME_FRAME
+                } else {
+                    "test:manual"
+                };
+                capture.feed_as(shows, 1);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        start();
+        done.store(true, Ordering::Release);
+    });
+}
+
+#[test]
+fn a_recording_over_a_game_joins_the_clips_and_holds_the_scene_alone() {
+    let (rig, game) = playing();
+    start_over_the_game(&rig, &game, || {
+        rig.record();
+    });
+    assert_eq!(rig.launches(), 1, "the seconds held stay");
+    assert!(!game.is_wanted());
+    // The keeper does not bring the game back while it records.
+    assert!(matches!(rig.outputs.keep_clipping(false), Ok(false)));
+    assert!(!game.is_wanted());
+    rig.launcher.capture.feed(5);
+    wait_until("recorded packets", || rig.muxing.len(0) >= 5);
+    rig.outputs.stop_recording().expect("the recording stops");
+    assert!(rig.replay.status().packets > 15, "nothing was let go");
+    // The game is back in the clips.
+    assert!(matches!(rig.outputs.keep_clipping(false), Ok(true)));
+    assert!(game.is_wanted());
+    rig.outputs.stop_clipping();
+    assert!(!game.is_wanted());
+}
+
+/// Three late frames of the game, then more of the scene. Returns when
+/// the last one was captured, in nanoseconds.
+fn feed_late_game_frames(rig: &Rig) -> i64 {
+    let capture = &rig.launcher.capture;
+    assert_eq!(capture.feed(2), 2);
+    assert_eq!(capture.feed_as(GAME_FRAME, 3), 3);
+    assert_eq!(capture.feed(4), 4);
+    let last = FrameRate::FPS_30.pts(capture.next_index() - 1);
+    last.as_nanos().expect("a time")
+}
+
+/// None of the pictures captured at `seen` shows the game.
+fn shows_the_scene_alone(rig: &Rig, seen: &[i64]) {
+    let game = rig.launcher.capture.of_the_game.lock().unwrap();
+    assert!(game.len() >= 13, "the game was fed");
+    assert_ne!(seen, &[] as &[i64], "the clip holds pictures");
+    let shown: Vec<_> = seen.iter().filter(|at| game.contains(at)).collect();
+    assert!(shown.is_empty(), "the game got out: {shown:?}");
+}
+
+#[test]
+fn a_game_frame_still_on_its_way_reaches_the_clips_and_no_recording() {
+    let (rig, game) = playing();
+    start_over_the_game(&rig, &game, || {
+        rig.record();
+    });
+    let last = feed_late_game_frames(&rig);
+    let written = || rig.muxing.contents.lock().unwrap().clone();
+    wait_until("the last frame", || written().contains(&last));
+    rig.outputs.stop_recording().expect("the recording stops");
+    shows_the_scene_alone(&rig, &written());
+    let file = rig.muxing.file(0);
+    assert!(file.first().is_some_and(|first| first.1), "from a keyframe");
+    // The scene after the late frames refers to none of them.
+    assert!(file[file.len() - 4].1, "the scene is back on a keyframe");
+    // Clips hold everything fed.
+    let fed = usize::try_from(rig.launcher.capture.next_index()).unwrap();
+    assert_eq!(rig.replay.status().packets, fed);
+}
+
+#[test]
+fn a_canvas_that_never_goes_back_to_the_scene_is_left_for_a_new_pipeline() {
+    let (rig, game) = playing();
+    // Nothing is fed: no frame of the scene comes.
+    rig.record();
+    assert_eq!(rig.launches(), 2, "a pipeline that never showed the game");
+    assert!(!game.is_wanted());
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    wait_until("5 recorded packets", || rig.muxing.len(0) == 5);
+    shows_the_scene_alone_of(&rig);
+}
+
+fn shows_the_scene_alone_of(rig: &Rig) {
+    let written = rig.muxing.contents.lock().unwrap().clone();
+    let game = rig.launcher.capture.of_the_game.lock().unwrap();
+    assert!(written.iter().all(|at| !game.contains(at)));
+}
+
+#[test]
+fn a_recording_after_a_paused_one_still_keeps_the_seconds_held() {
+    let (rig, game) = playing();
+    start_over_the_game(&rig, &game, || {
+        rig.record();
+    });
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    rig.outputs.pause_recording().expect("it pauses");
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    rig.outputs.resume_recording().expect("it goes on");
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    rig.outputs.stop_recording().expect("the recording stops");
+    assert!(matches!(rig.outputs.keep_clipping(false), Ok(true)));
+    let at = FrameRate::FPS_30.pts(rig.launcher.capture.next_index());
+    assert!(game.compose(at));
+    assert_eq!(rig.launcher.capture.feed_as(GAME_FRAME, 3), 3);
+    start_over_the_game(&rig, &game, || {
+        rig.record();
+    });
+    assert_eq!(rig.launches(), 1, "the pause moved no capture time");
+}
+
+#[test]
+fn a_stream_over_a_game_is_sent_the_scene_alone() {
+    let (rig, game) = playing();
+    let transport = Arc::new(LaneTransport::default());
+    let service = streaming(Arc::clone(&transport));
+    start_over_the_game(&rig, &game, || {
+        rig.outputs
+            .start_stream(None, |layout| {
+                // A delayed stream shows what is captured from here on: the
+                // game is over before.
+                assert!(!game.is_wanted());
+                assert!(game.back_to_scene(Duration::ZERO));
+                service.start(vec![target()], layout)
+            })
+            .expect("the stream starts");
+    });
+    assert_eq!(rig.launches(), 1);
+    let sent = || -> Vec<i64> {
+        let all = transport.contents(1, 0);
+        all.iter()
+            .filter(|(video, _)| *video)
+            .map(|(_, at)| *at)
+            .collect()
+    };
+    // The connection is made in the background.
+    wait_until("the stream to be sent", || {
+        rig.launcher.capture.feed(1);
+        !sent().is_empty()
+    });
+    let last = feed_late_game_frames(&rig);
+    wait_until("the last frame", || sent().contains(&last));
+    shows_the_scene_alone(&rig, &sent());
+    rig.outputs.stop_stream().expect("the stream stops");
 }

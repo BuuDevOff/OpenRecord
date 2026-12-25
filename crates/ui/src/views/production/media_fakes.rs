@@ -14,6 +14,7 @@ use gpui::{
 };
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
@@ -57,6 +58,8 @@ pub fn file(name: &str) -> PathBuf {
 pub struct FakeReplay {
     pub answer: Mutex<Result<PathBuf, String>>,
     pub saves: AtomicUsize,
+    /// The length each save asked for.
+    pub lengths: Mutex<Vec<ClipLength>>,
 }
 
 impl FakeReplay {
@@ -64,6 +67,7 @@ impl FakeReplay {
         Arc::new(Self {
             answer: Mutex::new(answer),
             saves: AtomicUsize::new(0),
+            lengths: Mutex::default(),
         })
     }
 
@@ -73,7 +77,8 @@ impl FakeReplay {
 }
 
 impl ReplaySaver for FakeReplay {
-    fn save(&self) -> Result<PathBuf, String> {
+    fn save(&self, length: ClipLength) -> Result<PathBuf, String> {
+        self.lengths.lock().expect("the lengths").push(length);
         self.saves.fetch_add(1, Ordering::SeqCst);
         self.answer.lock().expect("the answer").clone()
     }

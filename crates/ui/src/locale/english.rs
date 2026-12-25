@@ -327,6 +327,66 @@ const TABLE: &[(Key, &str)] = &[
          not fill it.",
     ),
     (
+        Key::ClipsSection,
+        "Saved clips",
+    ),
+    (
+        Key::ClipLengths,
+        "Shorter clips",
+    ),
+    (
+        Key::ClipLengthsHelp,
+        "Each shortcut saves the last seconds of the replay buffer, never more than it holds. Change the keys in Hotkeys.",
+    ),
+    (
+        Key::ClipLengthLabel,
+        "{shortcut} saves the last (seconds)",
+    ),
+    (
+        Key::ClipLengthHelp,
+        "From 1 to 1200 seconds. A clip starts on a keyframe, so it can be up to two seconds longer.",
+    ),
+    (
+        Key::ClipTracks,
+        "Audio tracks in clips",
+    ),
+    (
+        Key::ClipEveryTrack,
+        "Every recorded track",
+    ),
+    (
+        Key::ClipTracksHelp,
+        "Applied when a clip is saved. Until then the buffer holds every recorded track in memory. Choose which sources feed a track in the mixer.",
+    ),
+    (
+        Key::ClipNoTrack,
+        "Clips have no sound: no track is chosen.",
+    ),
+    (
+        Key::ClipGame,
+        "Show the full-screen game",
+    ),
+    (
+        Key::ClipGameHelp,
+        "When a game or another app fills the screen in front, clips show it instead of your scene. Recordings and streams always show your scene, and so do clips while one runs.",
+    ),
+    (
+        Key::ClipNotice,
+        "Show a notice over the game",
+    ),
+    (
+        Key::ClipNoticeHelp,
+        "For a saved clip, or one that could not be saved. Not while you record or stream, as it would be in the picture. A game in exclusive full screen can hide it.",
+    ),
+    (
+        Key::ClipSound,
+        "Play a sound",
+    ),
+    (
+        Key::ClipSoundHelp,
+        "Not while you record or stream either. A clip saved soon after can hold the notice or the sound.",
+    ),
+    (
         Key::ClipsLabel,
         "Keep clips ready",
     ),

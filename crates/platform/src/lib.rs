@@ -33,7 +33,8 @@
 //! transparency settings (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
-//! the toasts' app id (`toast/win32.rs`), of the global hotkeys
+//! the toasts' app id (`toast/win32.rs`), of the clip notice
+//! (`clip_notice/win32.rs`), of the global hotkeys
 //! (`hotkeys/win32.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher
@@ -50,6 +51,7 @@
 pub mod backdrop;
 pub mod browser_source;
 pub mod capabilities;
+pub mod clip_notice;
 pub mod clock;
 pub mod contrast;
 pub mod exposure;
@@ -67,6 +69,7 @@ pub mod toast;
 
 pub use backdrop::SystemWindowBackdrop;
 pub use capabilities::SystemPlatformCapabilities;
+pub use clip_notice::SystemClipSignals;
 pub use contrast::SystemHighContrast;
 pub use exposure::SystemExposureTracker;
 pub use hotkeys::SystemGlobalHotkeys;

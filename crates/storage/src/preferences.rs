@@ -167,9 +167,16 @@
 //!     "software_threads": 4
 //!   },
 //!   "recording_codec": "vp9",
-//!   "clipping": false
+//!   "clipping": false,
+//!   "clips": { "tracks": [1, 3], "lengths": [15, 30, 60], "notice": true, "sound": false }
 //! }
 //! ```
+//!
+//! `clips` holds the choices about saved clips (ADR-0364): the recorded
+//! tracks they keep by identifier, increasing (`null` for every one), the
+//! three shorter lengths in seconds, 1 to 1200, and whether a notice shows
+//! and a sound plays. It is `null` while nothing was changed. Version 33 is
+//! the same without it.
 //!
 //! `clipping` says whether the last moments are kept ready for a clip with
 //! no recording and no stream (ADR-0364); `false` until the user turns it
@@ -388,11 +395,11 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_keep_days, is_valid_language_tag, is_valid_recordings_folder,
     is_valid_reserve_mib, AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme,
-    AudioRoutingMode, BackdropMaterial, BackgroundHotkeys, DelayEffectsPreferences,
-    DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
-    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice,
-    PreferencesStore, PreviewDetail, ProcessingPreferences, RecoveryPreferences, ReplayPreferences,
-    UserDelayPreset, WindowPlacement,
+    AudioRoutingMode, BackdropMaterial, BackgroundHotkeys, ClipPreferences,
+    DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences, DelayPolicyPreferences,
+    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
+    MotionChoice, PreferencesStore, PreviewDetail, ProcessingPreferences, RecoveryPreferences,
+    ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingCodec, RecordingContainer, RecordingSelection,
@@ -414,6 +421,7 @@ use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
 use crate::original::Original;
 
+mod clips;
 mod delay_effects;
 mod delay_live;
 mod delay_plan;
@@ -423,6 +431,7 @@ mod processing;
 mod recording_codec;
 mod upkeep;
 
+use clips::{decode_clips, encode_clips, StoredClips};
 use delay_effects::{decode_delay_effects, encode_delay_effects, StoredDelayEffects};
 use delay_live::{decode_delay_live, encode_delay_live, StoredDelayLive};
 use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
@@ -435,7 +444,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 33;
+const VERSION: u64 = 34;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -529,6 +538,7 @@ struct Saved {
     recording_container: Option<RecordingContainer>,
     recording_codec: RecordingCodec,
     clipping: bool,
+    clips: ClipPreferences,
     replay: Option<ReplayPreferences>,
     auto_remux: AutoRemux,
     display: Option<DisplaySettings>,
@@ -566,6 +576,7 @@ impl Default for Saved {
             recording_container: None,
             recording_codec: RecordingCodec::Usual,
             clipping: false,
+            clips: ClipPreferences::default(),
             replay: None,
             auto_remux: AutoRemux::Off,
             display: None,
@@ -1242,6 +1253,24 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn clip_preferences(&self) -> Result<ClipPreferences, ApplicationError> {
+        Ok(self.lock().clips.clone())
+    }
+
+    fn save_clip_preferences(&self, clips: &ClipPreferences) -> Result<(), ApplicationError> {
+        if !clips.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the choices about clips are out of bounds".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            clips: clips.clone(),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn system_notifications(&self) -> Result<bool, ApplicationError> {
         Ok(self.lock().system_notifications)
     }
@@ -1308,7 +1337,8 @@ struct Envelope {
 /// `delay_policy`, versions 1 to 26 no `delay_effects`, versions 1 to
 /// 27 no `delay_live`, versions 1 to 28 no `upkeep`,
 /// versions 1 to 29 no `processing`, versions 1 to 30 no
-/// `recording_codec`, versions 1 to 32 no `clipping`.
+/// `recording_codec`, versions 1 to 32 no `clipping`,
+/// versions 1 to 33 no `clips`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1408,6 +1438,9 @@ struct File {
     /// Missing before version 33.
     #[serde(default)]
     clipping: bool,
+    /// Missing before version 34: the defaults.
+    #[serde(default)]
+    clips: Option<StoredClips>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1664,6 +1697,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         processing: decode_processing(file.processing)?,
         recording_codec: decode_recording_codec(file.recording_codec.as_deref())?,
         clipping: file.clipping,
+        clips: decode_clips(file.clips)?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -2128,6 +2162,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         processing: encode_processing(saved.processing),
         recording_codec: encode_recording_codec(saved.recording_codec),
         clipping: saved.clipping,
+        clips: encode_clips(&saved.clips),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -2183,7 +2218,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 33";
+    const CURRENT_VERSION: &str = "\"version\": 34";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

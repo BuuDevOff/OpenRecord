@@ -11,6 +11,7 @@ pub mod audio_routing;
 pub mod browser_page;
 pub mod capture;
 pub mod chat;
+pub mod clip_notice;
 pub mod clip_player;
 pub mod clips;
 pub mod compositor;

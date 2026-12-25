@@ -22,6 +22,7 @@ appears beside a changed row and gives it its default keys back, and
 | Ctrl+Shift+F | Show the preview alone, or the whole tab |
 | Ctrl+Shift+R | Start recording, or stop it |
 | F8 | Save a clip of the last moments, as **Replay** does |
+| Shift+F8, Ctrl+F8, Alt+F8 | Save a shorter clip: 15, 30 or 60 seconds, set in Settings > Recording |
 | Ctrl+Shift+S | Turn studio mode on or off |
 | Ctrl+Shift+T | Send the Preview to the Program in studio mode |
 | Ctrl+Shift+X | Swap the Preview and the Program in studio mode |

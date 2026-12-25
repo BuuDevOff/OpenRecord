@@ -146,17 +146,18 @@ on NVENC hardware for this guide.
 
 To clip without recording or streaming:
 
-1. Put the game in your scene, as a display or a window.
-2. In Settings > Recording, set **Keep clips ready** to **Always**. This also
-   lets F8 work while Open Record is in the background.
-3. Play. Press F8 to save the last moments to the recordings folder.
+1. In Settings > Recording, set **Keep clips ready** to **Always**, or press
+   **Clips** in the Production bar of a wide window. This also lets the clip
+   shortcuts work while Open Record is in the background.
+2. Play in full screen or borderless. Press F8 to save the last moments to
+   the recordings folder. For a game in a window, put it in your scene.
 
 The dot on the **Replay** button shows that clips are on. A yellow dot means
 that nothing is being kept: point at the button to read why. Open Record tries
 again every few seconds.
 
-- Everything in your scene is captured, with its sound: a camera or a
-  microphone in it too. Nothing is written to the disk until you save a clip.
+- The sound of your recorded tracks is captured, a microphone included, and
+  everything in your scene when it is what clips show, a camera included. Nothing is written to the disk until you save a clip.
 - The setting is kept, so clips are ready again at the next start. In safe
   mode they stay off.
 - It needs an H.264 encoder on the graphics card, which works for as long as
@@ -166,8 +167,18 @@ again every few seconds.
 - Starting or stopping a recording or a stream keeps the seconds already held.
   They start again from empty when the canvas, encoder or audio track settings
   changed since. While a recording is paused, clips are paused too.
-- No sound tells you that a clip was saved. Windows may hold back
-  notifications while a game fills the screen.
+- When a game or another program fills the screen in front, clips show it
+  instead of your scene. Recordings and streams always show your scene, and so
+  do clips while one runs. **Show the full-screen game** turns this off.
+- **Audio tracks** chooses what a clip holds. Until you save one, every recorded
+  track stays in memory.
+- Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. You can
+  change the lengths, but a clip is never longer than what is held.
+- A notice over the game and a short sound tell you whether a clip was saved.
+  Both stay silent while you record or stream, because they would end up in
+  it. A clip saved soon after another can contain the sound. A game in
+  exclusive full screen may hide the notice, and may not be captured: use its
+  borderless mode.
 
 ## The Library tab
 

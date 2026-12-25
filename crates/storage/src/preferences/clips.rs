@@ -1,0 +1,142 @@
+//! What the preferences file keeps about clips (ADR-0364): the field
+//! `clips`, added in version 34.
+
+use openrecord_application::ports::preferences::{ClipPreferences, CLIP_LENGTHS};
+use openrecord_application::ports::recorder::RecordedTracks;
+use openrecord_domain::ids::AudioTrackId;
+use serde::{Deserialize, Serialize};
+
+use super::DecodeError;
+
+/// [`ClipPreferences`] as stored.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct StoredClips {
+    /// The tracks a clip holds, `null` for every recorded one.
+    tracks: Option<Vec<u64>>,
+    lengths: [u32; CLIP_LENGTHS],
+    game: bool,
+    notice: bool,
+    sound: bool,
+}
+
+/// `clips` as stored, `None` while nothing was changed.
+pub(super) fn encode_clips(clips: &ClipPreferences) -> Option<StoredClips> {
+    (*clips != ClipPreferences::default()).then(|| StoredClips {
+        tracks: match &clips.tracks {
+            RecordedTracks::All => None,
+            RecordedTracks::Only(ids) => Some(ids.iter().map(|id| id.get()).collect()),
+        },
+        lengths: clips.lengths,
+        game: clips.game,
+        notice: clips.notice,
+        sound: clips.sound,
+    })
+}
+
+/// What `stored` holds; invalid tracks or a length out of bounds make the
+/// file corrupt, like every other field.
+pub(super) fn decode_clips(stored: Option<StoredClips>) -> Result<ClipPreferences, DecodeError> {
+    let Some(stored) = stored else {
+        return Ok(ClipPreferences::default());
+    };
+    let clips = ClipPreferences {
+        tracks: stored.tracks.map_or(RecordedTracks::All, |ids| {
+            RecordedTracks::Only(ids.into_iter().map(AudioTrackId::from_raw).collect())
+        }),
+        lengths: stored.lengths,
+        game: stored.game,
+        notice: stored.notice,
+        sound: stored.sound,
+    };
+    if clips.is_valid() {
+        Ok(clips)
+    } else {
+        Err(DecodeError::Corrupt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use openrecord_application::ports::preferences::{ClipPreferences, PreferencesStore};
+    use openrecord_application::ports::recorder::RecordedTracks;
+    use openrecord_domain::ids::AudioTrackId;
+
+    use super::super::{decode, DecodeError, JsonPreferencesStore, VERSION};
+    use crate::paths::PREFERENCES_FILE;
+    use crate::test_support::TempDir;
+
+    fn open(path: &Path) -> JsonPreferencesStore {
+        let opened = JsonPreferencesStore::open(path).unwrap();
+        assert_eq!(opened.set_aside, None);
+        opened.store
+    }
+
+    #[test]
+    fn a_version_33_file_keeps_its_switch_and_takes_the_choices() {
+        let dir = TempDir::new("prefs-v33");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":33,"check_for_updates":false,"clipping":true}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(store.clipping().unwrap(), "the clips stay on");
+        assert_eq!(
+            store.clip_preferences().unwrap(),
+            ClipPreferences::default()
+        );
+
+        let chosen = ClipPreferences {
+            tracks: RecordedTracks::only([AudioTrackId::from_raw(3), AudioTrackId::from_raw(1)]),
+            lengths: [10, 45, 300],
+            game: false,
+            notice: true,
+            sound: false,
+        };
+        store.save_clip_preferences(&chosen).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.clip_preferences().unwrap(), chosen);
+        assert!(store.clipping().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("\"version\": {VERSION}")), "{text}");
+
+        // Refused, changing nothing.
+        let refused = ClipPreferences {
+            lengths: [0, 30, 60],
+            ..chosen.clone()
+        };
+        assert!(store.save_clip_preferences(&refused).is_err());
+        assert_eq!(store.clip_preferences().unwrap(), chosen);
+
+        // The defaults are kept as nothing chosen.
+        store
+            .save_clip_preferences(&ClipPreferences::default())
+            .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"clips\": null"), "{text}");
+    }
+
+    #[test]
+    fn choices_out_of_bounds_make_the_file_corrupt() {
+        for clips in [
+            r#"{"tracks":null,"lengths":[0,30,60],"game":true,"notice":true,"sound":true}"#,
+            r#"{"tracks":null,"lengths":[15,30,1201],"game":true,"notice":true,"sound":true}"#,
+            r#"{"tracks":null,"lengths":[15,30],"game":true,"notice":true,"sound":true}"#,
+            r#"{"tracks":[2,1],"lengths":[15,30,60],"game":true,"notice":true,"sound":true}"#,
+            r#"{"tracks":[1,1],"lengths":[15,30,60],"game":true,"notice":true,"sound":true}"#,
+        ] {
+            let text =
+                format!(r#"{{"format":"openrecord.preferences","version":34,"clips":{clips}}}"#);
+            assert_eq!(
+                decode(text.as_bytes()).err(),
+                Some(DecodeError::Corrupt),
+                "{clips}"
+            );
+        }
+    }
+}

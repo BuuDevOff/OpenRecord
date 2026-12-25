@@ -19,13 +19,21 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   card, and is off until you turn it on.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
+- Clips show the full-screen game in front instead of the scene. Recordings and
+  streams always show the scene. A switch in Settings turns this off.
+- The audio tracks a clip holds can be chosen in Settings > Recording.
+- Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. The
+  lengths can be changed.
+- A small notice over the game and a short sound say whether a clip was saved.
+  Each has a switch, and both stay silent while you record or stream.
+- A **Clips** switch in the Production bar, in windows at least 1440 px wide.
 - A clip that could not be saved is told outside the window too.
 - Record and Go Live no longer empty the seconds kept for clips, unless the
   canvas, encoder or audio track settings changed since.
 
 ### Changed
 
-- The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
+- The settings file is in version 34: version 0.1.0-alpha.2 cannot read it.
 
 ### Fixed
 

@@ -37,7 +37,7 @@ use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 /// More Tab presses than the page has stops.
-const MOST_STOPS: usize = 80;
+const MOST_STOPS: usize = 120;
 
 fn problem(field: ReplayField, message: Key) -> Result<ReplayPreferences, ReplayProblem> {
     Err(ReplayProblem { field, message })
