@@ -1,16 +1,20 @@
 //! The Library tab (ADR-0354): what Open Record made and saved in the
 //! recordings folder, in three lists (recordings, replays, screenshots),
-//! with a player for the videos and a viewer for the pictures.
+//! as a grid of cards, with a player for the videos and a viewer for the
+//! pictures.
 //!
 //! The list is the one of the Production tab's dock
 //! ([`LibraryView`]), told to show one kind of file and only those Open
 //! Record made: it reads the folder, sorts, filters, converts, exports and
-//! deletes in one place. This view puts beside it the file chosen, in the
-//! [`clip`] player or the [`photo`] viewer, and what can be done with it.
+//! deletes in one place. The grid takes the whole tab until a file is
+//! chosen: a panel beside it then shows the file in the [`clip`] player or
+//! the [`photo`] viewer, with what can be done with it. Close, or Escape,
+//! gives the room back to the grid.
 //!
 //! No file stays open for nothing: the player closes its file when the tab
-//! is left, when another list is shown and before a deletion, which waits
-//! until every thread let it go.
+//! is left or the panel closed, when another list is shown and before a
+//! deletion, which waits until every thread let it go. So does the video
+//! that plays on a card under the pointer.
 
 mod clip;
 mod photo;
@@ -22,14 +26,16 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{
-    div, prelude::*, AnyWindowHandle, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    Role, SharedString, Stateful, Window,
+    div, prelude::*, relative, AnyWindowHandle, Context, Div, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, Role, SharedString, Stateful, Window,
 };
 use openrecord_application::ports::recording_library::LibraryKind;
 
 use self::clip::ClipView;
 use self::photo::PhotoView;
-use crate::components::{empty_state, focus_ring, ghost_button, glass_panel, segmented, OnChange};
+use crate::components::{
+    focus_ring, ghost_button, glass_panel, icon_button, segmented, tooltip, IconName, OnChange,
+};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -39,8 +45,8 @@ use crate::views::production::library::tab_list::{
 };
 use crate::views::production::library::LibraryView;
 
-/// Width of the list.
-const LIST_WIDTH: f32 = 380.0;
+/// The share of the tab the file chosen takes beside the grid.
+const PANEL_SHARE: f32 = 0.6;
 
 /// The lists, in the order they are shown.
 const KINDS: [LibraryKind; 3] = [
@@ -59,6 +65,7 @@ pub(super) struct LibraryTab {
     kinds: FocusHandle,
     previous: FocusHandle,
     next: FocusHandle,
+    close: FocusHandle,
     window: AnyWindowHandle,
 }
 
@@ -83,13 +90,14 @@ impl LibraryTab {
         let kind = LibraryKind::Recording;
         // Held while a thumbnail or a photo is read from a file.
         let reading: Arc<Mutex<()>> = Arc::default();
-        let player = cx
-            .try_global::<UiServices>()
-            .and_then(|services| services.media.player.clone());
+        let players = cx.try_global::<UiServices>().map(|services| {
+            let media = &services.media;
+            [media.player.clone(), media.glance.clone()]
+        });
         let release: Release = {
             let reading = Arc::clone(&reading);
             Arc::new(move || {
-                if let Some(player) = &player {
+                for player in players.iter().flatten().flatten() {
                     player.wait_closed();
                 }
                 drop(reading.lock().unwrap_or_else(PoisonError::into_inner));
@@ -114,6 +122,7 @@ impl LibraryTab {
             kinds: stop(),
             previous: stop(),
             next: stop(),
+            close: stop(),
             window: window.window_handle(),
         }
     }
@@ -131,8 +140,10 @@ impl LibraryTab {
         });
     }
 
-    /// Another tab is shown: nothing plays, no file stays open.
+    /// Another tab is shown: nothing plays, no file stays open and no
+    /// thumbnail stays in memory.
     pub(super) fn leave(&mut self, cx: &mut Context<'_, Self>) {
+        self.list.update(cx, LibraryView::rest);
         self.clip.update(cx, ClipView::close);
     }
 
@@ -211,10 +222,11 @@ impl LibraryTab {
         file: &Chosen,
         language: Language,
         palette: &Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let (index, count) = file.place;
+        let shown = &*window;
         let step = |id: &'static str, label, focus: &FocusHandle, forward: bool, end: bool| {
             let label = text(label, language);
             let element = reachable(
@@ -223,7 +235,7 @@ impl LibraryTab {
                     .child(label),
                 focus,
                 palette,
-                window,
+                shown,
             )
             .debug_selector(move || id.to_owned());
             if end {
@@ -243,11 +255,24 @@ impl LibraryTab {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(font_size::BODY))
-                    .line_height(px(line_height::BODY))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(file.name.clone()),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(font_size::TITLE))
+                            .line_height(px(line_height::TITLE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(font_size::CAPTION))
+                            .line_height(px(line_height::CAPTION))
+                            .text_color(palette.text_muted)
+                            .child(file.details.clone()),
+                    ),
             )
             .child(
                 div()
@@ -277,33 +302,54 @@ impl LibraryTab {
                 true,
                 index + 1 >= count,
             ))
+            .child(self.close_button(language, palette, window, cx))
     }
 
-    /// The file chosen, or what to do to see one.
+    /// Gives the panel's room back to the grid.
+    fn close_button(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let says = text(Key::LibraryCloseFile, language);
+        let button = reachable(
+            icon_button("library-close", IconName::Close, false, palette).aria_label(says),
+            &self.close,
+            palette,
+            window,
+        )
+        .on_click(cx.listener(|tab, _, window, cx| {
+            tab.list.update(cx, |list, cx| list.choose_none(window, cx));
+        }))
+        .debug_selector(|| "library-close".to_owned());
+        tooltip(
+            button,
+            "library-close-tip",
+            says,
+            &self.close,
+            palette,
+            window,
+            cx,
+        )
+    }
+
+    /// The file chosen, if any, with what can be done with it.
     fn beside(
         &self,
         language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
+    ) -> Option<Div> {
+        let file = self.list.read(cx).chosen()?;
         let panel = glass_panel(palette)
-            .flex_1()
-            .min_w(px(0.0))
+            .flex_none()
+            .w(relative(PANEL_SHARE))
             .h_full()
-            .min_h(px(0.0));
-        let (title, detail) = match self.kind {
-            LibraryKind::Screenshot => (Key::LibraryChoosePhoto, Key::LibraryChoosePhotoBody),
-            LibraryKind::Recording | LibraryKind::Replay => {
-                (Key::LibraryChooseVideo, Key::LibraryChooseVideoBody)
-            }
-        };
-        let Some(file) = self.list.read(cx).chosen() else {
-            return panel.items_center().justify_center().child(
-                empty_state(text(title, language), text(detail, language), palette)
-                    .debug_selector(|| "library-choose".to_owned()),
-            );
-        };
+            .min_h(px(0.0))
+            .debug_selector(|| "library-panel".to_owned());
         let actions = self.list.update(cx, |list, cx| {
             list.chosen_actions(language, palette, window, cx)
         });
@@ -326,10 +372,12 @@ impl LibraryTab {
         } else {
             self.clip.clone().into_any_element()
         };
-        panel
-            .child(self.title(&file, language, palette, window, cx))
-            .child(div().flex_1().min_h(px(0.0)).w_full().child(shown))
-            .children(actions)
+        Some(
+            panel
+                .child(self.title(&file, language, palette, window, cx))
+                .child(div().flex_1().min_h(px(0.0)).w_full().child(shown))
+                .children(actions),
+        )
     }
 }
 
@@ -339,6 +387,12 @@ impl Render for LibraryTab {
         let language = locale::language(cx);
         let kinds = self.kinds(language, &palette, window, cx);
         let beside = self.beside(language, &palette, window, cx);
+        let (toolbar, controls) = self.list.update(cx, |list, cx| {
+            (
+                list.toolbar(language, &palette, window, cx),
+                list.tab_controls(language, &palette, window, cx),
+            )
+        });
         div()
             .id("library-tab")
             .on_key_down(cx.listener(Self::on_key))
@@ -346,7 +400,18 @@ impl Render for LibraryTab {
             .flex()
             .flex_col()
             .gap(px(spacing::M))
-            .child(div().flex().flex_none().child(kinds))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::S))
+                    .child(kinds)
+                    .child(toolbar),
+            )
+            .children(controls)
             .child(
                 div()
                     .flex_1()
@@ -355,21 +420,21 @@ impl Render for LibraryTab {
                     .flex()
                     .gap(px(spacing::M))
                     .child(
-                        glass_panel(&palette)
-                            .flex_none()
-                            .w(px(LIST_WIDTH))
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .h_full()
                             .min_h(px(0.0))
                             .child(self.list.clone()),
                     )
-                    .child(beside),
+                    .children(beside),
             )
     }
 }
 
 impl LibraryTab {
     /// Tab goes from control to control, as in Settings; Escape drops the
-    /// question about a deletion.
+    /// question about a deletion, else closes the file chosen.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -379,9 +444,9 @@ impl LibraryTab {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
             "escape" => {
-                let dropped = self
-                    .list
-                    .update(cx, |list, cx| list.drop_question(window, cx));
+                let dropped = self.list.update(cx, |list, cx| {
+                    list.drop_question(window, cx) || list.choose_none(window, cx)
+                });
                 if !dropped {
                     return;
                 }

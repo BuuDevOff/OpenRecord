@@ -43,5 +43,6 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `layout.svg` | the workspace layout |
 | `detach.svg` | open a panel in its own window |
 | `attach.svg` | bring a panel back to the main window |
+| `search.svg` | search |
 
 Licence: the project's own licence.

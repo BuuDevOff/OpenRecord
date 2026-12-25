@@ -245,6 +245,9 @@ pub struct MediaServices {
     pub screenshots: Option<Arc<dyn RecordingLibrary>>,
     /// The Library tab's player.
     pub player: Option<Arc<dyn ClipPlayer>>,
+    /// What plays a video on its card in the Library tab while the pointer
+    /// rests there: a player without sound, apart from the other.
+    pub glance: Option<Arc<dyn ClipPlayer>>,
     /// The Library tab's photo viewer and thumbnails.
     pub pictures: Option<Arc<dyn PictureReader>>,
     /// The files being written, which the library lists without reading.
@@ -272,6 +275,7 @@ impl MediaServices {
             library: None,
             screenshots: None,
             player: None,
+            glance: None,
             pictures: None,
             in_progress: None,
             remux: None,
@@ -297,6 +301,7 @@ impl std::fmt::Debug for MediaServices {
             .field("library", &self.library.is_some())
             .field("screenshots", &self.screenshots.is_some())
             .field("player", &self.player.is_some())
+            .field("glance", &self.glance.is_some())
             .field("pictures", &self.pictures.is_some())
             .field("in_progress", &self.in_progress.is_some())
             .field("remux", &self.remux.is_some())

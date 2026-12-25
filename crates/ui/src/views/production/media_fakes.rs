@@ -42,7 +42,7 @@ use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
-const FRAME: Duration = Duration::from_micros(16_667);
+pub const FRAME: Duration = Duration::from_micros(16_667);
 
 /// The folder the fakes list.
 pub fn folder() -> PathBuf {

@@ -1,6 +1,6 @@
-//! The Library tab in a headless window: its three lists, the player and
-//! the photo viewer over fakes, its deletions, and all of it from the
-//! keyboard. Nothing is read from the disk and nothing is heard.
+//! The Library tab in a headless window: its three lists, the search, the
+//! player and the photo viewer over fakes, the video under the pointer, its
+//! deletions, and all of it from the keyboard. Nothing is read from the disk and nothing is heard.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -22,8 +22,9 @@ use crate::locale::{choose, Language, LanguageChoice};
 use crate::media::{MediaServices, PictureReader, RecordingFiles};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::library::glance::{LONGEST, REST};
 use crate::views::production::media_fakes::{
-    entry, file, frames, press, FakeFiles, FakeFolder, FakeLister, FakeOpener,
+    entry, file, frames, press, FakeFiles, FakeFolder, FakeLister, FakeOpener, FRAME,
 };
 
 /// What was asked of the fakes, in order.
@@ -114,6 +115,8 @@ struct FakePictures {
     log: Log,
     /// The size of a screenshot in its file.
     pixels: (u32, u32),
+    /// The size of the first picture of a video.
+    first: (u32, u32),
 }
 
 impl PictureReader for FakePictures {
@@ -131,7 +134,7 @@ impl PictureReader for FakePictures {
             .lock()
             .unwrap()
             .push(format!("thumbnail {}", name(path)));
-        Ok(picture(4, 2))
+        Ok(picture(self.first.0, self.first.1))
     }
 }
 
@@ -167,6 +170,8 @@ struct Opened {
     cx: VisualTestContext,
     tab: Entity<LibraryTab>,
     log: Log,
+    /// What was asked of the player under the pointer.
+    glances: Log,
     videos: Arc<FakeLister>,
 }
 
@@ -206,7 +211,13 @@ fn newest_first(mut entries: Vec<LibraryEntry>) -> Vec<LibraryEntry> {
 }
 
 fn open_with(entries: Vec<LibraryEntry>, opens: ClipPhase) -> Opened {
+    open_sized(entries, opens, (4, 2))
+}
+
+/// `first` is the size of the thumbnails read.
+fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -> Opened {
     let log = Log::default();
+    let glances = Log::default();
     let videos = FakeLister::with(newest_first(entries));
     let shots = newest_first(vec![shot("Shot.png"), shot("Other.png")]);
     let media = MediaServices {
@@ -215,11 +226,17 @@ fn open_with(entries: Vec<LibraryEntry>, opens: ClipPhase) -> Opened {
         player: Some(Arc::new(FakePlayer {
             log: Arc::clone(&log),
             state: Mutex::default(),
+            opens: opens.clone(),
+        }) as _),
+        glance: Some(Arc::new(FakePlayer {
+            log: Arc::clone(&glances),
+            state: Mutex::default(),
             opens,
         }) as _),
         pictures: Some(Arc::new(FakePictures {
             log: Arc::clone(&log),
             pixels: (400, 200),
+            first,
         }) as _),
         files: Some(Arc::new(LoggedFiles {
             log: Arc::clone(&log),
@@ -240,12 +257,14 @@ fn open_with(entries: Vec<LibraryEntry>, opens: ClipPhase) -> Opened {
     let window = app.open_window(size(px(1440.0), px(900.0)), LibraryTab::new);
     let tab = window.root(&mut app).expect("the root is the tab");
     let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.update(|window, _| window.activate_window());
     tab.update(&mut cx, LibraryTab::shown);
     frames(&mut cx, 4);
     Opened {
         cx,
         tab,
         log,
+        glances,
         videos,
     }
 }
@@ -271,6 +290,49 @@ impl Opened {
         frames(&mut self.cx, 3);
     }
 
+    /// What was asked of the player under the pointer since the last call.
+    fn glanced(&self) -> Vec<String> {
+        std::mem::take(&mut *self.glances.lock().unwrap())
+    }
+
+    fn is_drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    /// Move the pointer to the middle of `selector`.
+    fn point_at(&mut self, selector: &'static str) {
+        let at = self.cx.debug_bounds(selector).unwrap().center();
+        self.cx.simulate_mouse_move(at, None, Modifiers::none());
+        frames(&mut self.cx, 2);
+    }
+
+    /// Let `time` pass, a frame at a time.
+    fn wait(&mut self, time: Duration) {
+        let count = time.as_millis().div_ceil(FRAME.as_millis());
+        frames(&mut self.cx, u32::try_from(count).unwrap());
+    }
+
+    /// A double click where `selector` is before the first press.
+    fn double_click(&mut self, selector: &'static str) {
+        let position = self.cx.debug_bounds(selector).unwrap().center();
+        for click_count in [1, 2] {
+            self.cx.simulate_event(MouseDownEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            self.cx.simulate_event(MouseUpEvent {
+                position,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            frames(&mut self.cx, 3);
+        }
+    }
+
     fn names(&self) -> Vec<String> {
         self.tab.read_with(&self.cx, |tab, cx| {
             let list = tab.list.read(cx);
@@ -294,7 +356,7 @@ impl Opened {
 fn each_list_has_its_own_files_and_none_of_another_program() {
     let mut opened = opened();
     assert_eq!(opened.names(), ["One.mp4", "Two.mp4"]);
-    assert!(opened.cx.debug_bounds("library-choose").is_some());
+    assert!(!opened.is_drawn("library-panel"));
     assert!(opened.cx.debug_bounds("library-filter").is_some());
     opened.show(LibraryKind::Replay);
     assert_eq!(opened.names(), ["Replay 2026-12-22 14-03-05.mp4"]);
@@ -317,23 +379,7 @@ fn a_click_shows_a_video_paused_and_a_double_click_plays_it() {
     assert!(opened.cx.debug_bounds("library-picture").is_some());
     assert!(!opened.state().playing);
 
-    let at = opened.cx.debug_bounds("library-line-1").unwrap().center();
-    for click_count in [1, 2] {
-        opened.cx.simulate_event(MouseDownEvent {
-            position: at,
-            modifiers: Modifiers::none(),
-            button: MouseButton::Left,
-            click_count,
-            first_mouse: false,
-        });
-        opened.cx.simulate_event(MouseUpEvent {
-            position: at,
-            modifiers: Modifiers::none(),
-            button: MouseButton::Left,
-            click_count,
-        });
-    }
-    frames(&mut opened.cx, 3);
+    opened.double_click("library-line-1");
     assert_eq!(opened.asked(), ["volume 100", "open Two.mp4", "play"]);
     assert!(opened.state().playing);
     opened.click("library-play");
@@ -384,7 +430,7 @@ fn a_deletion_waits_until_nothing_holds_the_file() {
         "closed before the deletion, then nothing is chosen"
     );
     assert_eq!(opened.names(), ["Two.mp4"]);
-    assert!(opened.cx.debug_bounds("library-choose").is_some());
+    assert!(!opened.is_drawn("library-panel"));
 }
 
 #[test]
@@ -467,25 +513,163 @@ fn a_screenshot_is_read_for_its_place_and_whole_once_zoomed() {
 }
 
 #[test]
-fn only_the_lines_in_view_get_a_thumbnail() {
-    let many = (0..500).map(|at| video(&format!("{at:03}.mp4"))).collect();
+fn a_double_click_plays_the_file_even_where_the_panel_opens() {
+    let many = (0..40).map(|at| video(&format!("{at:02}.mp4"))).collect();
     let mut opened = open_with(many, ClipPhase::Ready);
-    frames(&mut opened.cx, 10);
+    // On the right, where the panel comes with the first click.
+    opened.double_click("library-line-9");
+    assert_eq!(opened.asked(), ["volume 100", "open 09.mp4", "play"]);
+    assert!(opened.state().playing);
+}
+
+#[test]
+fn the_panel_is_there_only_with_a_file_chosen() {
+    let many = (0..40).map(|at| video(&format!("{at:02}.mp4"))).collect();
+    let mut opened = open_with(many, ClipPhase::Ready);
+    let width = |opened: &mut Opened| opened.cx.debug_bounds("library-list").unwrap().size.width;
+    let whole = width(&mut opened);
+    opened.click("library-line-30");
+    assert!(opened.is_drawn("library-panel"));
+    assert!(width(&mut opened) < whole * 0.5);
+    let list = opened.cx.debug_bounds("library-list").unwrap();
+    let card = opened.cx.debug_bounds("library-line-30").unwrap();
+    assert!(
+        list.contains(&card.center()),
+        "the card chosen stays in view"
+    );
+    opened.asked();
+    opened.click("library-close");
+    assert!(!opened.is_drawn("library-panel"));
+    assert_eq!(opened.asked(), ["close"]);
+    assert_eq!(width(&mut opened), whole);
+
+    // The focus is back in the grid: the keyboard goes on from there.
+    press(&mut opened.cx, "end");
+    assert_eq!(opened.asked(), ["volume 100", "open 39.mp4"]);
+    press(&mut opened.cx, "escape");
+    assert!(!opened.is_drawn("library-panel"));
+    assert_eq!(opened.asked(), ["close"]);
+}
+
+#[test]
+fn the_search_narrows_the_grid_and_escape_empties_it() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.asked();
+    opened.click("library-search");
+    opened.cx.simulate_input("two");
+    frames(&mut opened.cx, 3);
+    assert_eq!(opened.names(), ["Two.mp4"]);
+    assert_eq!(opened.asked(), ["close"], "the file shown was not found");
+    opened.cx.simulate_input(" x");
+    frames(&mut opened.cx, 3);
+    assert_eq!(opened.names(), [""; 0]);
+    assert!(opened.is_drawn("library-placeholder"));
+    press(&mut opened.cx, "escape");
+    assert_eq!(opened.names(), ["One.mp4", "Two.mp4"]);
+}
+
+#[test]
+fn a_video_plays_on_its_card_once_the_pointer_rests_there() {
+    let mut opened = opened();
+    opened.point_at("library-line-0");
+    opened.wait(REST / 2);
+    opened.point_at("library-line-1");
+    opened.wait(REST / 2);
+    assert_eq!(opened.glanced(), ["close"], "crossing a card opens nothing");
+    opened.wait(REST);
+    assert_eq!(opened.glanced(), ["open Two.mp4", "play"]);
+    assert!(opened.is_drawn("library-glance"));
+    assert_eq!(opened.asked(), [""; 0], "the player is left alone");
+    opened.point_at("library-count");
+    assert_eq!(opened.glanced(), ["close"]);
+    assert!(!opened.is_drawn("library-glance"));
+
+    // Forgotten there, it ends by itself.
+    opened.point_at("library-line-0");
+    opened.wait(LONGEST + REST * 2);
+    assert_eq!(opened.glanced(), ["open One.mp4", "play", "close"]);
+}
+
+#[test]
+fn what_plays_under_the_pointer_lets_its_file_go() {
+    let playing = || {
+        let mut opened = opened();
+        opened.point_at("library-line-0");
+        opened.wait(REST * 2);
+        assert_eq!(opened.glanced(), ["open One.mp4", "play"]);
+        opened
+    };
+    let mut opened = playing();
+    opened.click("library-line-0");
+    assert_eq!(opened.glanced(), ["close"], "it is open beside the grid");
+    opened.point_at("library-count");
+    opened.point_at("library-line-0");
+    opened.wait(REST * 2);
+    assert_eq!(opened.glanced(), [""; 0]);
+
+    let mut opened = playing();
+    opened.tab.update(&mut opened.cx, LibraryTab::leave);
+    frames(&mut opened.cx, 2);
+    assert_eq!(opened.glanced(), ["close"]);
+
+    let mut opened = playing();
+    opened.show(LibraryKind::Screenshot);
+    assert_eq!(opened.glanced(), ["close"]);
+    opened.point_at("library-line-1");
+    opened.wait(REST * 2);
+    assert_eq!(opened.glanced(), [""; 0], "a screenshot does not play");
+}
+
+#[test]
+fn a_deletion_waits_for_what_plays_under_the_pointer_too() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.click("library-delete-0");
+    opened.point_at("library-line-1");
+    opened.wait(REST * 2);
+    assert_eq!(opened.glanced(), ["open Two.mp4", "play"]);
+    let list = opened.tab.read_with(&opened.cx, |tab, _| tab.list.clone());
+    opened.cx.update(|window, cx| {
+        list.update(cx, |list, cx| list.confirm_delete(window, cx));
+    });
+    frames(&mut opened.cx, 3);
+    assert_eq!(opened.glanced(), ["close", "wait closed"]);
+    assert_eq!(opened.names(), ["Two.mp4"]);
+}
+
+#[test]
+fn a_file_being_recorded_does_not_play_under_the_pointer() {
+    let mut recording = video("Now.mp4");
+    recording.state = LibraryState::Recording;
+    let mut opened = open_with(vec![recording], ClipPhase::Ready);
+    opened.point_at("library-line-0");
+    opened.wait(REST * 2);
+    assert_eq!(opened.glanced(), [""; 0]);
+}
+
+#[test]
+fn only_the_cards_in_view_get_a_thumbnail_and_the_memory_is_bounded() {
+    let many = (0..300).map(|at| video(&format!("{at:03}.mp4"))).collect();
+    // Half a megabyte each.
+    let mut opened = open_sized(many, ClipPhase::Ready, (480, 270));
+    frames(&mut opened.cx, 60);
     let shown = |opened: &Opened| {
         opened
             .tab
             .read_with(&opened.cx, |tab, cx| tab.list.read(cx).thumbnails_shown())
     };
     let first = shown(&opened);
-    assert!((5..30).contains(&first), "{first} thumbnails");
+    assert!((5..50).contains(&first), "{first} thumbnails");
     let list = opened.tab.read_with(&opened.cx, |tab, _| tab.list.clone());
-    // As far as the end, a screen at a time.
-    for index in (0..500).step_by(8) {
+    for index in (0..300).step_by(10) {
         list.update(&mut opened.cx, |list, cx| list.choose(index, cx));
-        frames(&mut opened.cx, 12);
+        frames(&mut opened.cx, 20);
     }
     let kept = shown(&opened);
-    assert!((100..=200).contains(&kept), "{kept} thumbnails kept");
+    assert!((30..=48).contains(&kept), "{kept} thumbnails kept");
+    opened.tab.update(&mut opened.cx, LibraryTab::leave);
+    assert_eq!(shown(&opened), 0, "none once the tab is left");
 }
 
 #[test]
@@ -494,8 +678,8 @@ fn the_keyboard_alone_chooses_plays_and_moves_in_a_video() {
     let list = opened.tab.read_with(&opened.cx, |tab, _| tab.list.clone());
     let focus = list.read_with(&opened.cx, |list, _| list.list_focus().unwrap());
     opened.cx.update(|window, cx| window.focus(&focus, cx));
-    press(&mut opened.cx, "down");
-    press(&mut opened.cx, "down");
+    press(&mut opened.cx, "right");
+    press(&mut opened.cx, "right");
     press(&mut opened.cx, "enter");
     assert_eq!(
         opened.asked(),

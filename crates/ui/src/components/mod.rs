@@ -53,6 +53,7 @@ pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
 pub use toggle::{toggle, SWITCH_RADIUS};
+pub(crate) use tooltip::pointer_left;
 pub use tooltip::{pointer_tooltip, tooltip};
 
 use std::rc::Rc;

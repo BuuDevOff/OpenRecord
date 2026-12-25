@@ -136,6 +136,7 @@ pub fn services(
         library: Some(library_at_run(services.preferences_persistence, data_dir()) as _),
         screenshots: Some(Arc::new(FsScreenshotLibrary) as _),
         player: player(),
+        glance: glance(),
         pictures: Some(Arc::new(pictures()) as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(Arc::new(LibraryJob {
@@ -288,6 +289,13 @@ pub fn library() -> Arc<FileRecordingLibrary> {
 pub fn player() -> Option<Arc<dyn ClipPlayer>> {
     let videos = crate::scene_inputs::video_files()?;
     Some(Arc::new(ClipPlayerService::new(videos, clip_sounds())))
+}
+
+/// A second player, for the video under the pointer: it has no sound to
+/// open.
+fn glance() -> Option<Arc<dyn ClipPlayer>> {
+    let videos = crate::scene_inputs::video_files()?;
+    Some(Arc::new(ClipPlayerService::new(videos, None)))
 }
 
 /// The sound of the videos played, on the default listening device, apart

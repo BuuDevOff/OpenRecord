@@ -75,12 +75,14 @@ pub enum IconName {
     Detach,
     /// Bring a panel back: an arrow entering a frame.
     Attach,
+    /// Search: a magnifying glass.
+    Search,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -113,6 +115,7 @@ impl IconName {
         Self::Layout,
         Self::Detach,
         Self::Attach,
+        Self::Search,
     ];
 
     /// File name of the drawing, without the folder.
@@ -150,6 +153,7 @@ impl IconName {
             Self::Layout => "layout.svg",
             Self::Detach => "detach.svg",
             Self::Attach => "attach.svg",
+            Self::Search => "search.svg",
         }
     }
 }

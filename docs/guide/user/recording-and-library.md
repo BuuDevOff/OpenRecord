@@ -187,7 +187,15 @@ in the recordings folder and nothing else, in three lists: **Recordings**,
 **Replays** and **Screenshots**. A file that another program made is left
 out, whatever its name.
 
-- Choose a video to see it, or double-click it to play it. Space or Enter
+- The files are cards in a grid. The arrow keys, Page Up, Page Down, Home and
+  End move from card to card, and Enter plays the one chosen.
+- **Search by name** finds the files whose name holds every word typed. The
+  drop-downs beside it change the order, which files are shown by their state,
+  and how recent they are.
+- Leave the pointer on a video to see it play on its card, without sound, for
+  30 seconds at most.
+- Choose a video to see it beside the grid, or double-click it to play it.
+  **Close** or Escape gives the whole tab back to the grid. Space or Enter
   on the picture plays and pauses; on the position, the arrow keys, Page
   Up, Page Down, Home and End move in the video. The sound goes to the default
   listening device and enters no mix; if you also capture the desktop

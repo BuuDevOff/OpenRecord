@@ -37,12 +37,26 @@ player for both videos and pictures.
    recording. Screenshots come from their own reader.
 3. **The player** decodes on a thread of its own and draws in the tab. The
    picture follows the sound that is heard, or the clock without one. It
-   opens a file only when the user chose it; the list reads the first
-   picture of the videos it shows, one at a time.
+   opens a file only when the user chose it.
 4. **Its sound** goes to the default listening device through a stream of
    its own, never through the audio engine: it enters no mix, no track and
    no stream.
-5. **A file is let go** when the tab is left, and before it is deleted.
+5. **A file is let go** when the tab is left or the panel closed, and before
+   it is deleted.
+6. **A grid** (owner's request of 2026-12-25): one card a file, as many side
+   by side as fit. A search by name, the order, the state and the date are
+   above it. The panel with the player or the viewer is there only while a
+   file is chosen; Close and Escape give its room back.
+7. **A video plays on its card** while the pointer rests there, after 350 ms
+   and for 30 seconds at most, small and without sound. A second player
+   does it, so the file open in the panel is left as it is. It stops as soon
+   as the pointer is elsewhere or the window is not the active one, and it
+   lets its file go under the rule of point 5. This is the one case where a
+   file is opened to be played before it is chosen. A file being recorded
+   and the file open in the panel do not play there.
+8. **Thumbnails** are read for the cards in view, one at a time. At most
+   24 MiB of them stay in memory beyond those in view, and none once the tab
+   is left.
 
 ## Options considered
 
@@ -53,6 +67,11 @@ player for both videos and pictures.
   could then reach the stream.
 - **Telling files by their name.** Any file can be given such a name, and
   a recording can be renamed.
+
+- **A strip of pictures instead of a video under the pointer.** Each would
+  need a seek and a decode, for less than the video shows.
+- **One player for the card and the panel.** Passing over a card would close
+  the file being watched.
 
 ## Consequences
 

@@ -33,6 +33,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- The Library tab shows its files as a grid, with a search by name and
+  drop-downs for the order, the state and the date. The player opens beside the
+  grid when a file is chosen, and closes with Escape. A video plays without
+  sound on its card while the pointer rests there.
 - The settings file is in version 34: version 0.1.0-alpha.2 cannot read it.
 
 ### Fixed
