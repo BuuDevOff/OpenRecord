@@ -54,6 +54,34 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-25 — Finish ends a delayed stream at the press
+
+- Found by the proof test of the Instant Delay on a slow macOS runner (run
+  51726745407): one channel played one picture captured 33 ms after Finish
+  was asked. Each channel ended at the moment it took the command, not at
+  the press. Nothing left before its delay had passed.
+- The time of the press now goes with the command, the same for every
+  channel. A new test takes the command 200 ms late: it played 200 ms too
+  much before, nothing after.
+- Tests and actual results: the 2339 tests of the application crate pass on
+  Windows, and the proof test 20 times out of 20.
+
+### 2026-12-25 — Open Record asks to install the latest release at startup
+
+- Task / milestone: `TASK.md` 11.7f, asked by the owner. ADR-0363.
+- An update found by the check at startup opens a dialog: Yes downloads,
+  checks and installs it, and the installer opens the new program; No keeps
+  the running version until the next start. A portable copy opens the
+  release page.
+- Tests and actual results: the 1913 tests of the interface crate pass on
+  Windows, two of them new, over a fake installer. Seen on screen in French
+  with the real GitHub releases, in a build numbered `0.1.0-alpha.0`: the
+  question for an installed copy and for a portable one, and Escape as No.
+- The release workflow now runs the installer with the app's arguments over
+  the previous release and checks that the new program is opened.
+- Not done: Yes was not pressed on screen, so the way from the button to
+  the new program was never walked in one go.
+
 ### 2026-12-25 — The MIT license
 
 - Task / milestone: `TASK.md` 1.5a, decided by the owner in an interview.

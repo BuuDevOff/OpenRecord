@@ -690,6 +690,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateWhatsNew, "What's new"),
     (Key::UpdateHideName, "Hide until Open Record starts again"),
     (Key::UpdateHide, "Hide"),
+    // The question at startup.
+    (Key::UpdateAskTitle, "Open Record {version} is available"),
+    (
+        Key::UpdateAskInstall,
+        "You have {current}. Install the new version now? Open Record downloads it, closes, \
+         and opens again by itself.",
+    ),
+    (
+        Key::UpdateAskDownload,
+        "You have {current}. This copy cannot replace itself: Yes opens the page to download \
+         the new version from.",
+    ),
+    (Key::UpdateYesInstall, "Yes, install"),
+    (Key::UpdateYesDownload, "Yes, open the page"),
+    (Key::UpdateNo, "No"),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,

@@ -2,9 +2,11 @@
 //!
 //! When Open Record starts, unless the user turned it off on the Updates
 //! page of Settings, the published releases are listed once, off the UI
-//! thread. When a newer version is offered, a notice docks above the tab,
-//! as the recovery notice does: what is available, What's new (its
-//! release page), Update and Hide. Update, on Windows, downloads the
+//! thread. When a newer version is offered, a dialog asks whether to
+//! install it now (ADR-0363, `update_question.rs`). While something is
+//! recorded or streamed, and for a check asked for later, a notice docks
+//! above the tab instead, as the recovery notice does: what is available,
+//! What's new (its release page), Update and Hide. Update, on Windows, downloads the
 //! installer, checks it and starts it, and Open Record quits so that the
 //! installer can replace it and open it again; elsewhere it opens the
 //! release page. Nothing is installed while a recording or a stream runs.
@@ -18,7 +20,9 @@ use gpui::{
 };
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::updates::AvailableUpdate;
-use openrecord_application::services::updates::{install_update, InstallError, UpdateCheck};
+use openrecord_application::services::updates::{
+    install_update, recording_in_flight, stream_in_flight, InstallError, UpdateCheck,
+};
 
 use crate::components::{ghost_button, rim, status_dot, StatusTone};
 use crate::locale::{self, fill, text, Key, Language};
@@ -159,6 +163,8 @@ pub struct UpdateView {
     /// Hidden by the user until Open Record starts again, the next check
     /// or the next attempt to update.
     hidden: bool,
+    /// Whether the dialog asks to install the update found at startup.
+    asking: bool,
     /// The check or the download in flight.
     task: Option<Task<()>>,
     /// The Tab stops of What's new, Update and Hide.
@@ -187,6 +193,7 @@ impl UpdateView {
         let mut view = Self {
             state: UpdateState::Unchecked,
             hidden: false,
+            asking: false,
             task: None,
             stops: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         };
@@ -195,7 +202,7 @@ impl UpdateView {
                 .try_global::<UiServices>()
                 .is_some_and(|services| services.preferences.checks_for_updates().unwrap_or(true));
         if enabled {
-            view.check_now(cx);
+            view.check(true, cx);
         }
         view
     }
@@ -213,6 +220,41 @@ impl UpdateView {
     /// List the published releases now, off the UI thread. Does nothing
     /// while a check or an update runs, or when this build never checks.
     pub(crate) fn check_now(&mut self, cx: &mut Context<'_, Self>) {
+        self.check(false, cx);
+    }
+
+    /// Whether the dialog asks to install the offered update.
+    pub(crate) fn asking(&self) -> bool {
+        self.asking
+    }
+
+    /// The user's answer to the dialog: install the update now, or keep
+    /// the running version until the next start.
+    pub(crate) fn answer(&mut self, yes: bool, cx: &mut Context<'_, Self>) {
+        if !std::mem::take(&mut self.asking) {
+            return;
+        }
+        self.hidden = true;
+        cx.notify();
+        if yes {
+            self.update_now(cx);
+        }
+    }
+
+    /// Whether Update replaces this copy of Open Record, rather than
+    /// opening the release page.
+    pub(crate) fn installs_here(&self, cx: &App) -> bool {
+        self.state
+            .update()
+            .is_some_and(|update| update.package.is_some())
+            && cx
+                .try_global::<UiServices>()
+                .is_some_and(|services| services.updates.installer.is_some())
+    }
+
+    /// List the releases; `at_startup`, what is found is asked about in
+    /// the dialog, unless something is recorded or streamed by then.
+    fn check(&mut self, at_startup: bool, cx: &mut Context<'_, Self>) {
         if matches!(
             self.state,
             UpdateState::Checking | UpdateState::Installing(_)
@@ -222,9 +264,10 @@ impl UpdateView {
         let Some(check) = update_check(cx) else {
             return;
         };
-        let installer = cx
-            .try_global::<UiServices>()
-            .and_then(|services| services.updates.installer.clone());
+        let services = cx.try_global::<UiServices>();
+        let installer = services.and_then(|services| services.updates.installer.clone());
+        let outputs =
+            services.map(|services| (Arc::clone(&services.recorder), Arc::clone(&services.live)));
         let language = locale::language(cx);
         self.state = UpdateState::Checking;
         self.hidden = false;
@@ -241,16 +284,22 @@ impl UpdateView {
                         .and_then(|update| update.package.as_ref())
                         .zip(installer)
                         .is_some_and(|(package, installer)| installer.ended_early(package));
-                    Ok(found.map(|update| (update, ended_early)))
+                    let ask = at_startup
+                        && !outputs.is_some_and(|(recorder, live)| {
+                            recording_in_flight(&recorder.status())
+                                || stream_in_flight(&live.status())
+                        });
+                    Ok(found.map(|update| (update, ended_early, ask)))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                view.asking = matches!(result, Ok(Some((_, false, true))));
                 view.state = match result {
-                    Ok(Some((update, true))) => UpdateState::InstallFailed {
+                    Ok(Some((update, true, _))) => UpdateState::InstallFailed {
                         update,
                         reason: text(Key::UpdateEndedEarly, language).to_owned(),
                     },
-                    Ok(Some((update, false))) => UpdateState::Available(update),
+                    Ok(Some((update, false, _))) => UpdateState::Available(update),
                     Ok(None) => UpdateState::UpToDate,
                     Err(error) => UpdateState::CheckFailed(reason(&error)),
                 };
@@ -313,7 +362,7 @@ impl UpdateView {
     }
 
     /// Open the release page of the offered update.
-    fn open_page(&self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_page(&self, cx: &mut Context<'_, Self>) {
         if let Some(update) = self.state.update() {
             cx.open_url(&update.page);
         }
@@ -335,13 +384,7 @@ impl UpdateView {
     ) -> impl IntoElement {
         let language = locale::language(cx);
         let installing = matches!(self.state, UpdateState::Installing(_));
-        let installs_here = self
-            .state
-            .update()
-            .is_some_and(|update| update.package.is_some())
-            && cx
-                .try_global::<UiServices>()
-                .is_some_and(|services| services.updates.installer.is_some());
+        let installs_here = self.installs_here(cx);
         let strip = div()
             .id("update-notice")
             .debug_selector(|| "update-notice".to_owned())
@@ -414,7 +457,7 @@ impl UpdateView {
 impl Render for UpdateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = locale::language(cx);
-        let notice = (!self.hidden)
+        let notice = (!self.hidden && !self.asking)
             .then(|| self.state.notice(language))
             .flatten();
         let Some((tone, text)) = notice else {

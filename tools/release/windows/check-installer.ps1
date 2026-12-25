@@ -9,6 +9,9 @@
 #    roll back by running the older one again, upgrade again, uninstall.
 #    After each step the program is the one of the installer that ran last
 #    and the settings are untouched.
+# 3. Update as Open Record does (crates/updates/src/installer.rs): the older
+#    program is installed, -Setup runs with the same arguments, and the new
+#    program must then be running, opened by the installer.
 #
 # Usage: check-installer.ps1 -Setup <setup.exe> -Stage <staged files>
 #          [-Previous <older setup.exe>]
@@ -107,4 +110,28 @@ if ($Previous) {
     Assert-Settings 'on the uninstall'
     Remove-Item -Recurse -Force (Split-Path $settings)
     "Upgrade from $($old.Version) to $($new.Version), rollback, upgrade and uninstall: passed, settings kept."
+
+    Install-Setup $Previous | Out-Null
+    $update = Start-Process $Setup -PassThru -ArgumentList `
+        '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RELAUNCH=1'
+    # Read now, or the exit code is lost. Not -Wait, which would also wait
+    # for the program the installer opens.
+    $null = $update.Handle
+    if (-not $update.WaitForExit(180000)) { throw 'the update did not end within three minutes' }
+    if ($update.ExitCode -ne 0) { throw "the update exited with $($update.ExitCode)" }
+    if ((Get-Digest "$dir\openrecord.exe") -ne $built) { throw 'the update kept the old program' }
+    $deadline = (Get-Date).AddMinutes(1)
+    do {
+        $open = Get-Process openrecord -ErrorAction SilentlyContinue |
+            Where-Object Path -eq "$dir\openrecord.exe"
+        if (-not $open) {
+            if ((Get-Date) -gt $deadline) { throw 'the update did not open Open Record again' }
+            Start-Sleep -Milliseconds 100
+        }
+    } until ($open)
+    $open | Stop-Process -Force
+    $open | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+    Uninstall-Program
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Split-Path $settings)
+    "Update from $($old.Version) to $($new.Version) with the arguments of the app: passed, opened again."
 }

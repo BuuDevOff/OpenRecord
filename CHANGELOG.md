@@ -27,6 +27,11 @@ wrote a part of it still owns that part.
 
 ### Added
 
+- When Open Record starts and a newer version is out, it asks whether to
+  install it. Yes downloads and checks it, installs it and opens the new
+  version; No keeps the version you have until the next start. A portable
+  copy opens the download page instead. The question can be turned off in
+  Settings > Updates, with the check at startup.
 - A Devices button in the mixer: add, change and remove the devices sound
   comes from, the headsets you listen on and the outputs the mix plays on.
 - Monitoring plays on up to four devices at once, such as two headsets.
@@ -66,6 +71,9 @@ wrote a part of it still owns that part.
 
 ### Fixed
 
+- Ending a delayed stream with Finish stops at the press on every channel.
+  On a busy computer a channel could play a picture or two captured just
+  after it, once the delay had passed.
 - A recording of a 60 Hz display no longer repeats pictures it should have
   replaced: 1 or 2 in 48 seconds instead of 23 to 28, for about 26 MiB more
   of video memory.

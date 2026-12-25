@@ -173,8 +173,19 @@ fn services(
     services
 }
 
-/// The notice in its own window, after the check at startup settled.
+/// The notice in its own window, after the check at startup settled, with
+/// its question put aside.
 fn notice(services: UiServices) -> (Entity<UpdateView>, VisualTestContext) {
+    let (view, mut cx) = asked(services);
+    view.update(&mut cx, |view, cx| {
+        view.asking = false;
+        cx.notify();
+    });
+    (view, cx)
+}
+
+/// The notice in its own window, after the check at startup settled.
+fn asked(services: UiServices) -> (Entity<UpdateView>, VisualTestContext) {
     let mut app = TestAppContext::single();
     app.set_global(services);
     app.set_global(Appearance {
@@ -385,4 +396,53 @@ fn without_an_installer_update_opens_the_release_page() {
         matches!(state(&view, &cx), UpdateState::Available(_)),
         "nothing was installed"
     );
+}
+
+#[test]
+fn yes_installs_the_update_found_at_startup_and_no_keeps_this_version() {
+    let feed = Feed::new(Answer::Releases(vec![release()]));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let installer = Arc::new(Installer::default());
+    let (view, mut cx) = asked(services(&feed, &preferences, Some(Arc::clone(&installer))));
+    assert!(view.read_with(&cx, |view, _| view.asking()));
+    assert!(!drawn(&mut cx), "the question stands for the notice");
+
+    view.update(&mut cx, |view, cx| view.answer(false, cx));
+    cx.run_until_parked();
+    assert!(!view.read_with(&cx, |view, _| view.asking()));
+    assert!(!drawn(&mut cx), "nothing more is said until the next start");
+    assert_eq!(installer.prepared.load(Ordering::SeqCst), 0, "no download");
+    assert!(
+        matches!(state(&view, &cx), UpdateState::Available(_)),
+        "still offered on the Updates page"
+    );
+
+    let (view, mut cx) = asked(services(&feed, &preferences, Some(Arc::clone(&installer))));
+    assert!(view.read_with(&cx, |view, _| view.asking()), "asked again");
+    view.update(&mut cx, |view, cx| view.answer(true, cx));
+    cx.run_until_parked();
+    assert_eq!(installer.prepared.load(Ordering::SeqCst), 1);
+    assert_eq!(installer.launched.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_question_is_for_the_start_and_never_over_a_recording_or_a_stream() {
+    let feed = Feed::new(Answer::Releases(Vec::new()));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = asked(services(&feed, &preferences, None));
+    feed.answer(Answer::Releases(vec![release()]));
+    view.update(&mut cx, UpdateView::check_now);
+    cx.run_until_parked();
+    assert!(!view.read_with(&cx, |view, _| view.asking()), "asked for");
+    assert!(drawn(&mut cx), "the notice");
+
+    let mut busy = services(&feed, &preferences, None);
+    busy.recorder = Arc::new(Recording);
+    let mut on_air = services(&feed, &preferences, None);
+    on_air.live = Arc::new(OnAir);
+    for services in [busy, on_air] {
+        let (view, mut cx) = asked(services);
+        assert!(!view.read_with(&cx, |view, _| view.asking()));
+        assert!(drawn(&mut cx), "the notice instead");
+    }
 }

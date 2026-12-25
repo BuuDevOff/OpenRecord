@@ -17,6 +17,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use super::{Shell, Tab};
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
+use crate::views::update::UpdateView;
 
 /// More presses than any tab has stops.
 const MOST_STOPS: usize = 300;
@@ -300,7 +301,7 @@ fn the_recovery_notice_above_production_works_from_the_keyboard() {
 }
 
 #[test]
-fn the_update_notice_above_production_works_from_the_keyboard() {
+fn the_update_question_and_notice_work_from_the_keyboard() {
     use std::sync::Arc;
 
     use openrecord_application::errors::ApplicationError;
@@ -325,6 +326,36 @@ fn the_update_notice_above_production_works_from_the_keyboard() {
         UpdatePlatform::DownloadPage,
     )));
     let (mut cx, shell) = open_with(services);
+
+    // The question at startup takes the focus, keeps Tab, and Escape says
+    // No, which gives the focus back.
+    frame(&mut cx);
+    assert!(cx.debug_bounds("update-question").is_some());
+    let in_question = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let question = shell.read(cx).update_question.clone();
+            question.read(cx).holds_focus(window, cx)
+        })
+    };
+    assert!(in_question(&mut cx), "it opens with the focus");
+    for _ in 0..5 {
+        press(&mut cx, "tab");
+        frame(&mut cx);
+        assert!(in_question(&mut cx), "Tab stays in it");
+    }
+    press(&mut cx, "escape");
+    frame(&mut cx);
+    assert!(cx.debug_bounds("update-question").is_none(), "answered");
+    assert!(cx.debug_bounds("update-notice").is_none(), "No is enough");
+    assert!(production_has_the_focus(&mut cx, &shell));
+
+    // A check asked for later shows the notice.
+    shell.update(&mut cx, |shell, cx| {
+        shell.update.update(cx, UpdateView::check_now);
+    });
+    cx.run_until_parked();
+    frame(&mut cx);
+    assert!(cx.debug_bounds("update-question").is_none());
     assert!(cx.debug_bounds("update-notice").is_some());
 
     // What's new, Update, then Hide.

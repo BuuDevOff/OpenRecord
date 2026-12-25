@@ -17,6 +17,7 @@ use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::update::{UpdateHandle, UpdateView};
+use super::update_question::UpdateQuestion;
 use super::{ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
@@ -117,6 +118,8 @@ pub struct Shell {
     recovery: Entity<RecoveryView>,
     /// The notice of a newer version, above every tab (ADR-0036).
     update: Entity<UpdateView>,
+    /// The question it asks at the start, over every tab (ADR-0363).
+    update_question: Entity<UpdateQuestion>,
     /// Changes made to the settings, counted.
     edits: u64,
     /// The count of changes last saved.
@@ -253,7 +256,8 @@ impl Shell {
             }
         });
         let recovery = cx.new(RecoveryView::new);
-        leave_focus_in_notices(&production, &recovery, &update, cx);
+        let update_question = cx.new(|cx| UpdateQuestion::new(update.clone(), cx));
+        leave_focus_in_notices(&production, &recovery, &update, &update_question, cx);
         let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
         Self {
@@ -263,6 +267,7 @@ impl Shell {
             library: cx.new(|cx| LibraryTab::new(window, cx)),
             marketplace: marketplace_tab(cx),
             update,
+            update_question,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
             recovery,
             settings,
@@ -538,6 +543,15 @@ mod ui_scale_tests;
 pub(super) mod display_settings;
 
 impl Shell {
+    /// What is drawn over the tab: the toasts and the open notification
+    /// centre (ADR-0206), then the question of an update (ADR-0363).
+    fn over_the_tab(&self) -> [gpui::AnyElement; 2] {
+        [
+            self.notifications.clone().into_any_element(),
+            self.update_question.clone().into_any_element(),
+        ]
+    }
+
     /// The scale and the opacity the surface is drawn at now: whole, but
     /// while it settles after a maximize or a restore.
     fn settled(&mut self, window: &Window, cx: &App) -> (f32, f32) {
@@ -650,9 +664,7 @@ impl Render for Shell {
                             .child(content),
                         ("tab-content", self.tab.index()),
                     ))
-                    // The toasts and the open notification centre, over the
-                    // tab (ADR-0206).
-                    .child(self.notifications.clone()),
+                    .children(self.over_the_tab()),
             );
         // The surface settles, scaled up into place, after a maximize or a
         // restore. The wrapper stays when settled, so the tree never changes.
@@ -684,12 +696,15 @@ fn leave_focus_in_notices(
     production: &Entity<ProductionView>,
     recovery: &Entity<RecoveryView>,
     update: &Entity<UpdateView>,
+    question: &Entity<UpdateQuestion>,
     cx: &mut App,
 ) {
-    let (recovery, update) = (recovery.clone(), update.clone());
+    let (recovery, update, question) = (recovery.clone(), update.clone(), question.clone());
     production.update(cx, |production, _| {
         production.leave_focus_while(move |window, cx| {
-            recovery.read(cx).holds_focus(window) || update.read(cx).holds_focus(window)
+            recovery.read(cx).holds_focus(window)
+                || update.read(cx).holds_focus(window)
+                || question.read(cx).holds_focus(window, cx)
         });
     });
 }

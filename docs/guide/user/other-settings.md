@@ -111,12 +111,13 @@ on it:
 - **Check now** asks GitHub whether a newer version exists.
 - **Look for updates when Open Record starts**: once per start, in the
   background; a check that gets no answer shows nothing.
-- When a newer version exists, a notice says so. **Update** downloads the
-  installer, checks its SHA-256 against the release's checksum list and
-  starts it; Open Record closes and the installer opens it again. Nothing
-  is installed while a recording runs. Releases are not signed yet: the
-  checksum shows the file is the one the release lists, not who
-  published it.
-- A development build, or one whose version is not a release (every
-  build today is `0.0.0`), never looks for updates, and the page says
-  so.
+- When a newer version exists, Open Record asks as it starts whether to
+  install it. **No** keeps your version until the next start, which asks
+  again. **Yes**, like **Update** on this page, downloads the installer,
+  checks its SHA-256 against the release's checksum list and starts it;
+  Open Record closes and the installer opens the new version. Nothing is
+  installed while a recording or a stream runs. A portable copy, which no
+  installer put there, opens the download page instead. Releases are not
+  signed yet: the checksum shows the file is the one the release lists,
+  not who published it.
+- A development build never looks for updates, and the page says so.

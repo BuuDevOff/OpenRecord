@@ -2125,6 +2125,13 @@ keys! {
     UpdateWhatsNew = "update.whats_new",
     UpdateHideName = "update.hide_name",
     UpdateHide = "update.hide",
+    // The question at startup.
+    UpdateAskTitle = "update.ask.title",
+    UpdateAskInstall = "update.ask.install",
+    UpdateAskDownload = "update.ask.download",
+    UpdateYesInstall = "update.ask.yes_install",
+    UpdateYesDownload = "update.ask.yes_download",
+    UpdateNo = "update.ask.no",
     // Production: the stream's status, beside Go Live and on each channel's row.
     StreamNoServer = "production.stream.reason.not_configured",
     StreamNoProtocol = "production.stream.reason.unsupported_protocol",

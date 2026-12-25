@@ -774,6 +774,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Masquer jusqu’au prochain démarrage d’Open Record",
     ),
     (Key::UpdateHide, "Masquer"),
+    // The question at startup.
+    (
+        Key::UpdateAskTitle,
+        "Open Record {version} est disponible",
+    ),
+    (
+        Key::UpdateAskInstall,
+        "Vous avez la {current}. Installer la nouvelle version maintenant\u{a0}? Open Record \
+         la télécharge, se ferme, puis se rouvre tout seul.",
+    ),
+    (
+        Key::UpdateAskDownload,
+        "Vous avez la {current}. Cette copie ne peut pas se remplacer elle-même\u{a0}: Oui \
+         ouvre la page où télécharger la nouvelle version.",
+    ),
+    (Key::UpdateYesInstall, "Oui, installer"),
+    (Key::UpdateYesDownload, "Oui, ouvrir la page"),
+    (Key::UpdateNo, "Non"),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,
