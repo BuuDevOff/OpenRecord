@@ -797,6 +797,9 @@ pub(crate) struct FakeLauncher {
     pub(crate) kept: Vec<KeptMix>,
     /// The hub every pipeline encodes its audio through, as in the app.
     hub: OnceLock<Arc<AudioEncodeHub>>,
+    /// Whether the picture and the sound of a pipeline launched now would
+    /// differ from the last one's; `None`: not known.
+    pub(crate) changed: Mutex<Option<(bool, bool)>>,
 }
 
 /// The rate control of the fake launcher's encoder for `rate`.
@@ -826,6 +829,7 @@ impl FakeLauncher {
             clips: false,
             kept: Vec::new(),
             hub: OnceLock::new(),
+            changed: Mutex::default(),
         }
     }
 
@@ -881,6 +885,14 @@ impl ProgramLauncher for FakeLauncher {
         }
     }
 
+    fn picture_changed(&self) -> Option<bool> {
+        self.changed.lock().unwrap().map(|(picture, _)| picture)
+    }
+
+    fn sound_changed(&self) -> Option<bool> {
+        self.changed.lock().unwrap().map(|(_, sound)| sound)
+    }
+
     /// Its own codec, and AV1 for an encode of its own.
     fn stream_codecs(&self) -> Vec<VideoCodec> {
         vec![self.codec, VideoCodec::Av1]
@@ -888,6 +900,9 @@ impl ProgramLauncher for FakeLauncher {
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         self.rates.lock().unwrap().push(rate);
+        if let Some(changed) = self.changed.lock().unwrap().as_mut() {
+            *changed = (false, false);
+        }
         let rate_control = fake_rate(rate);
         let plan = ProgramPlan {
             source: descriptor(),

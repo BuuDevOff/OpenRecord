@@ -28,14 +28,21 @@ is in front, and a buffer that fills with no recording and no stream.
    pipeline runs without a recording or a stream, at the recording's rate,
    and feeds the replay buffer. It has no file and no thread of its own in
    the pipeline.
-3. **Record and Go Live start as they always did.** When Clips alone holds
-   the pipeline, a start stops it and opens a new one, so that the
-   canvas, encoder and sound settings of that moment apply. The buffer is
-   emptied then. When they stop, the pipeline goes on for Clips and the
-   buffer keeps what it holds.
+3. **Record and Go Live keep the seconds already held when they can.** When
+   Clips alone holds the pipeline, the start compares what the pipeline was
+   opened with (canvas, encoder, video processing, audio tracks) with what a
+   new one would be opened with now. If nothing differs, the recording or the
+   stream joins it and the buffer goes on. If something differs, a new
+   pipeline opens with the settings of that moment, and the buffer starts
+   again from empty: packets of two encoder sessions do not go in one file.
+   When they stop, the pipeline goes on for Clips and the buffer keeps what
+   it holds. A recording begins at a keyframe encoded after the start, and a
+   stream shows nothing captured before Go Live, an Instant Delay replay
+   included.
 4. **A keeper watches it.** Once a second it opens the pipeline again if it
    ended on its own (a display unplugged, the computer waking up), and when
-   the canvas or encoder settings changed while Clips alone held it. After a
+   the canvas, encoder or audio track settings changed while Clips alone held
+   it. After a
    failure it tries again every 5 seconds, and says why meanwhile.
 5. **Only where the encoder switches its rate** (`rate_control`): H.264 on a
    graphics card. The software encoder would take the processor away from
@@ -62,9 +69,11 @@ is in front, and a buffer that fills with no recording and no stream.
 
 - **A pipeline of its own for clips:** two captures and two encoders as soon
   as the user records, for the same picture.
-- **Join the running pipeline at Record:** the buffer would survive, but the
-  recording would keep the settings Clips was turned on with, without saying
-  so.
+- **Always open a new pipeline at Record:** simpler, and what the first
+  version did, but it empties the buffer at each start for settings that
+  rarely change.
+- **Always join the running one:** the recording would keep the settings Clips
+  was turned on with, without saying so.
 - **Off again at each start:** safer against a forgotten switch, but the
   user would find out at the moment they press the key. The sign on the
   transport bar covers the forgotten switch.

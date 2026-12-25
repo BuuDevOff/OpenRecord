@@ -506,7 +506,7 @@ Owner request (2026-12-25): a replay system built into the app, in the spirit of
   - [ ] 18.1c More than one length: a key for the default length and optional ones for others, such as 15 s, 30 s, 1 min and 5 min, all read from the same buffer.
 - [ ] Clipping without recording or streaming.
   - [x] 18.2a ADR: a clipping mode that starts the program pipeline for the replay buffer alone (ADR-0121 decision 7 says it never does today), how it lives with Record, Go Live and Instant Delay on one encoder, and what it costs at rest. ADR-0364.
-  - [ ] 18.2b The mode in the app: a switch in Production and in Settings, a visible sign while it runs, and Record or Go Live starting and stopping without emptying the buffer. Done: the switch in Settings, the sign on Replay, and Record or Go Live stopping without emptying the buffer. Left: a switch in Production, and starting without emptying it.
+  - [ ] 18.2b The mode in the app: a switch in Production and in Settings, a visible sign while it runs, and Record or Go Live starting and stopping without emptying the buffer. Done: the switch in Settings, the sign on Replay, and Record or Go Live starting and stopping without emptying the buffer, unless the canvas, encoder or track settings changed. Left: a switch in Production.
   - [ ] 18.2c The buffer on disk for long lengths, over the ring file of 17.3, so 20 minutes do not have to fit in memory; bounded, and removed at the end or after a crash.
   - [ ] 18.2d The Mobile canvas: a clip of the PC canvas, the Mobile one or both.
 - [ ] Knowing the game.

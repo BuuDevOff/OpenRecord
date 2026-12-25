@@ -224,6 +224,15 @@ pub struct EngineParts {
     pub clock: Arc<dyn MediaClock>,
 }
 
+/// The tracks a routing gives a program, before the engine is asked.
+struct Planned {
+    routing: ValidatedRouting,
+    plan: AudioRecordingPlan,
+    recorded: usize,
+    streamed: Option<usize>,
+    routed: Option<StreamAudio>,
+}
+
 /// The application's audio engine (ADR-0074).
 pub struct AppAudio {
     shared: Arc<Shared>,
@@ -633,8 +642,73 @@ impl AppAudio {
         }
     }
 
+    /// What the pipelines of [`shared_audio`](Self::shared_audio) encode
+    /// now, to tell whether one opened now would differ from the one that
+    /// runs: the engine, the tracks and where they go, and the sources kept
+    /// live. Levels, mutes and effects are not in it, which a running
+    /// pipeline follows. Never waits, and never logged: it holds names.
+    ///
+    /// # Errors
+    ///
+    /// Why a program opened now would have no sound.
+    pub fn shared_facts(&self) -> Result<String, NoSound> {
+        let engine = self.engine(Duration::ZERO)?;
+        // Read again and again: what a plan leaves out is said by the
+        // pipeline that opens with it.
+        let planned =
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::new(), || {
+                self.planned(true)
+            })?;
+        planned.plan.validate().map_err(|_| NoSound::Routing)?;
+        let kept: Vec<_> = self
+            .kept
+            .get()
+            .into_iter()
+            .flat_map(|sources| sources.splits(planned.routing.document()))
+            .map(|(channel, split)| (channel, split.live_inputs().clone()))
+            .collect();
+        Ok(format!(
+            "{:p} {:?} {} {:?} {:?} {kept:?}",
+            Arc::as_ptr(&engine),
+            planned.plan,
+            planned.recorded,
+            planned.streamed,
+            planned.routed,
+        ))
+    }
+
     fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {
         let engine = self.engine(wait)?;
+        let Planned {
+            routing,
+            mut plan,
+            recorded,
+            streamed,
+            routed,
+        } = self.planned(stream)?;
+        let (routed, kept) = match routed {
+            Some(routed) if stream => self.keep_live(&engine, &routing, &mut plan, routed),
+            routed => (routed, Vec::new()),
+        };
+        // Validated by each caller on the tracks it keeps: a recorded
+        // track the encoder refuses (ADR-0138) must not take the sound
+        // of a program that only streams.
+        Ok(ProgramAudio {
+            audio: RecordingAudio {
+                plan,
+                engine: engine as Arc<dyn AudioEnginePort>,
+                hub: Arc::clone(&self.hub),
+            },
+            recorded,
+            streamed,
+            routed,
+            kept,
+        })
+    }
+
+    /// The tracks the routing applied now gives a program, from the routing
+    /// and the encoders alone; those of a stream too with `stream`.
+    fn planned(&self, stream: bool) -> Result<Planned, NoSound> {
         let aac = self.encoders.aac.clone();
         let routing = match &self.routing {
             Some(routing) => validate(&routing.document()).ok(),
@@ -691,23 +765,12 @@ impl AppAudio {
         } else {
             (None, None)
         };
-        let (routed, kept) = match routed {
-            Some(routed) if stream => self.keep_live(&engine, &routing, &mut plan, routed),
-            routed => (routed, Vec::new()),
-        };
-        // Validated by each caller on the tracks it keeps: a recorded
-        // track the encoder refuses (ADR-0138) must not take the sound
-        // of a program that only streams.
-        Ok(ProgramAudio {
-            audio: RecordingAudio {
-                plan,
-                engine: engine as Arc<dyn AudioEnginePort>,
-                hub: Arc::clone(&self.hub),
-            },
+        Ok(Planned {
+            routing,
+            plan,
             recorded,
             streamed,
             routed,
-            kept,
         })
     }
 
@@ -1448,6 +1511,40 @@ mod tests {
             })),
             encoders(Some("test.aac")),
         )
+    }
+
+    #[test]
+    fn what_a_pipeline_encodes_reads_the_same_until_its_tracks_change() {
+        use openrecord_domain::audio_routing::RoutingCommand;
+
+        let audio = audio_of(
+            routing_with_destination_mixes(),
+            AudioEngineConfig::default(),
+        );
+        assert!(matches!(
+            AppAudio::still_starting(encoders(None)).shared_facts(),
+            Err(NoSound::Starting)
+        ));
+        drop(audio.shared_audio(Duration::from_secs(10)).expect("sound"));
+        let before = audio.shared_facts().expect("the engine runs");
+        assert_eq!(audio.shared_facts(), Ok(before.clone()));
+
+        // A fader is followed by the running pipeline; a renamed track is
+        // written in the files of a new one.
+        let service = audio.routing.as_ref().expect("a routing");
+        let mut bus = service.document().buses[0].clone();
+        bus.strip.gain = 0.5;
+        service
+            .edit(&RoutingCommand::UpdateBus(Box::new(bus)))
+            .expect("a level");
+        assert_eq!(audio.shared_facts(), Ok(before.clone()));
+        let mut track = service.document().tracks[0].clone();
+        track.name = "Renamed".to_owned();
+        service
+            .edit(&RoutingCommand::UpdateTrack(Box::new(track)))
+            .expect("a name");
+        assert_ne!(audio.shared_facts(), Ok(before));
+        assert!(audio.stop());
     }
 
     #[test]

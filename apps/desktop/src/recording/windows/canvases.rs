@@ -225,7 +225,7 @@ fn settings_of(preferences: Option<&dyn PreferencesStore>, id: CanvasId) -> Opti
 
 /// The set kept in `preferences`, the standard one when none is saved;
 /// `None` without a store or when it cannot be read.
-fn saved_set(preferences: Option<&dyn PreferencesStore>) -> Option<CanvasSet> {
+pub(super) fn saved_set(preferences: Option<&dyn PreferencesStore>) -> Option<CanvasSet> {
     let set = preferences?.canvas_set().ok()?;
     Some(set.unwrap_or_else(CanvasSet::standard))
 }

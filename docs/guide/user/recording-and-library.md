@@ -163,8 +163,9 @@ again every few seconds.
   clips are on.
 - A clip is as long as **Replay length**, or shorter when **Replay memory** is
   full first. At 20 Mbit/s, one minute takes about 150 MB.
-- Starting a recording or a stream empties what was kept, then fills it again.
-  Stopping it does not. While a recording is paused, clips are paused too.
+- Starting or stopping a recording or a stream keeps the seconds already held.
+  They start again from empty when the canvas, encoder or audio track settings
+  changed since. While a recording is paused, clips are paused too.
 - No sound tells you that a clip was saved. Windows may hold back
   notifications while a game fills the screen.
 

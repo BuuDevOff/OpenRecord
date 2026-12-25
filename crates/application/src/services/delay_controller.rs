@@ -534,9 +534,15 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     }
 
     /// [`Self::went_live`] when nothing of the stream was public before:
-    /// the protection covers content whatever its capture time.
+    /// the protection covers content whatever its capture time, and what
+    /// the store holds from before, kept for clips or the replay, is never
+    /// replayed.
     pub fn went_live_unseen(&mut self, now_ns: i64) {
+        if self.live {
+            return;
+        }
         self.go_live(now_ns, i64::MIN);
+        self.public_from_ns = now_ns;
     }
 
     fn go_live(&mut self, now_ns: i64, boundary_ns: i64) {

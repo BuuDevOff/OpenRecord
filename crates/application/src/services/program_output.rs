@@ -1636,6 +1636,21 @@ pub trait ProgramLauncher: Send + Sync {
         Vec::new()
     }
 
+    /// Whether a pipeline launched now would show another picture, or
+    /// encode it another way, than the one launched last: its source, its
+    /// canvas, its encoder and their settings. `None` when that is not
+    /// known, which is the default. Launches nothing.
+    fn picture_changed(&self) -> Option<bool> {
+        None
+    }
+
+    /// Whether a pipeline launched now would encode other audio tracks
+    /// than the one launched last, as
+    /// [`picture_changed`](Self::picture_changed).
+    fn sound_changed(&self) -> Option<bool> {
+        None
+    }
+
     /// The emergency slate of the pipeline launched last, encoded with its
     /// encoders' own settings (TASK.md 17.6c, ADR-0300); `None` when this
     /// launcher cannot make one, which is the default. Blocks while a
@@ -2404,7 +2419,7 @@ impl ProgramOutputs {
             return Err(OutputError::AlreadyRecording);
         }
         Self::restore_before_recording(&mut outputs)?;
-        self.give_way(&mut outputs);
+        self.join_clips(&mut outputs);
         let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
@@ -2666,7 +2681,7 @@ impl ProgramOutputs {
         {
             return Err(OutputError::Paused);
         }
-        self.give_way(&mut outputs);
+        self.join_clips(&mut outputs);
         let attached = self.attach_stream(&mut outputs, max_kbps, start);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {
@@ -2674,6 +2689,9 @@ impl ProgramOutputs {
                     healthy = report.healthy(),
                     "the pipeline started for it stopped"
                 );
+            } else if outputs.clips_alone() {
+                // The refused stream may have switched the encoder.
+                let _ = self.switch_to(&mut outputs, ProgramRate::Recording);
             }
         }
         attached

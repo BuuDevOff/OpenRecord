@@ -20,10 +20,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
 - A clip that could not be saved is told outside the window too.
+- Record and Go Live no longer empty the seconds kept for clips, unless the
+  canvas, encoder or audio track settings changed since.
 
 ### Changed
 
 - The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
+
+### Fixed
+
+- With an Instant Delay, a replay shown while the delay grew could contain
+  images captured before Go Live, when the replay buffer already held some.
 
 ## [0.1.0-alpha.2] - 2026-12-25
 

@@ -54,6 +54,20 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-25 — Record and Go Live keep the clip buffer
+
+- Task / milestone: part of `TASK.md` 18.2b. ADR-0364, decision 3.
+- A recording or a stream joins the pipeline clips already run when the
+  canvas, encoder, video processing and audio tracks are unchanged. Otherwise
+  a new pipeline opens and the buffer starts again.
+- Found on the way and fixed: with an Instant Delay, the filler played while
+  the delay grows could show what the buffer held from before Go Live (40 s in
+  the test that reproduces it).
+- Tests and actual results: 3312 tests of `openrecord-application` and
+  `openrecord-desktop` pass, clippy gives no warning. The comparison is tested
+  on the app's launcher with the software graphics adapter.
+- Not run yet: a clip saved just after Record on the real card, a real stream.
+
 ### 2026-12-25 — Clips while you play
 
 - Task / milestone: `TASK.md` 18.1a, 18.2a and part of 18.2b. ADR-0364.

@@ -2,10 +2,11 @@
 //! it is on, [`ProgramOutputs`] keep their pipeline running for the replay
 //! buffer alone.
 //!
-//! Clips holds the pipeline as a recording or a stream does, but gives way
-//! to them: a start that finds Clips alone on the pipeline stops it and
-//! opens a new one, so that the settings of that moment apply. When the
-//! last of them stops, the pipeline goes on for Clips.
+//! Clips holds the pipeline as a recording or a stream does. A start that
+//! finds Clips alone on it joins it when a pipeline opened now would be the
+//! same, so that the replay buffer keeps what it holds; when a setting
+//! changed since, it stops that pipeline and opens a new one. When the last
+//! recording or stream stops, the pipeline goes on for Clips.
 
 use tracing::info;
 
@@ -17,7 +18,7 @@ pub const CLIPS_NEED_H264: &str =
 
 impl Outputs {
     /// Whether Clips is the only thing the pipeline would run for.
-    fn clips_alone(&self) -> bool {
+    pub(super) fn clips_alone(&self) -> bool {
         self.clipping && self.recording.is_none() && self.stream.is_none()
     }
 }
@@ -61,7 +62,8 @@ impl ProgramOutputs {
     }
 
     /// While Clips alone holds the pipeline, open it again when it ended on
-    /// its own, or when `renew` says that its settings changed. Does
+    /// its own, when its audio tracks changed, or when `renew` says that
+    /// the settings of the picture did and the launcher finds they do. Does
     /// nothing otherwise: a recording or a stream whose pipeline ended
     /// says so itself. Returns whether Clips alone held the pipeline, so
     /// that the settings of now apply to it.
@@ -74,19 +76,31 @@ impl ProgramOutputs {
         if !outputs.clips_alone() {
             return Ok(false);
         }
-        if renew {
-            self.give_way(&mut outputs);
+        let renew = renew && self.launcher.picture_changed() != Some(false);
+        if renew || self.launcher.sound_changed() == Some(true) {
+            self.stop_clips_pipeline(&mut outputs);
         }
         self.pipeline(&mut outputs, ProgramRate::Recording)
             .map(|_| true)
     }
 
-    /// Before a recording or a stream starts: stop the pipeline when Clips
-    /// alone holds it, so that the start opens one with its own settings.
-    pub(super) fn give_way(&self, outputs: &mut Outputs) {
+    /// Before a recording or a stream starts: when Clips alone holds the
+    /// pipeline, leave it for the start to join if one opened now would be
+    /// the same, and stop it otherwise, so that the start opens one with
+    /// the settings of now.
+    pub(super) fn join_clips(&self, outputs: &mut Outputs) {
         if !outputs.clips_alone() {
             return;
         }
+        let same = self.launcher.picture_changed() == Some(false)
+            && self.launcher.sound_changed() == Some(false);
+        if !same {
+            self.stop_clips_pipeline(outputs);
+        }
+    }
+
+    /// Stop the pipeline Clips alone holds; the next output opens one.
+    fn stop_clips_pipeline(&self, outputs: &mut Outputs) {
         outputs.rate = None;
         if let Some(pipeline) = outputs.pipeline.take() {
             let report = self.stopped.stop(pipeline);

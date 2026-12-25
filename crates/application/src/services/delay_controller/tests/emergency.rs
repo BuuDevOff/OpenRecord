@@ -150,3 +150,24 @@ fn a_command_while_the_output_finishes_stops_it_with_nothing_more_shown() {
     assert_eq!(rig.output(), OutputState::Armed);
     assert!(!rig.events.contains(&DelayEvent::Finished), "cut short");
 }
+
+#[test]
+fn what_was_stored_before_the_stream_is_never_shown() {
+    let mut rig = Rig::new(true);
+    rig.set(5);
+    // The clips kept the store awake for a while before Go Live.
+    rig.feeding = true;
+    rig.run(40 * S);
+    let started = rig.now;
+    rig.ctl.went_live_unseen(started);
+    assert!(rig.run_until(10 * S, |rig| rig.output() == OutputState::Delayed));
+    rig.run(3 * S);
+    // An increase plays filler, which could be content stored before.
+    rig.set(20);
+    rig.run(40 * S);
+    // The replays count too.
+    let sends = rig.lane().sends();
+    let first = sends.map(|(_, _, packet)| packet.capture_ns).min();
+    let first = first.expect("the stream shows something");
+    assert!(first >= started - rig.step, "{} ns before", started - first);
+}

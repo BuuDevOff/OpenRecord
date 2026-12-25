@@ -123,6 +123,9 @@ mod transfer_log_tests;
 #[cfg(test)]
 mod transition_canvas_tests;
 mod transitions;
+mod unchanged;
+#[cfg(test)]
+mod unchanged_tests;
 mod vp9_recording;
 #[cfg(test)]
 mod vp9_recording_tests;
@@ -806,6 +809,8 @@ pub struct WindowsProgram {
     encode: Option<StreamEncode>,
     /// Whether this computer has a VP9 encoder for recordings (ADR-0343).
     vp9: vp9_recording::Listing,
+    /// What the pipeline last started was opened with (ADR-0364).
+    opened: unchanged::Opened,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -843,6 +848,7 @@ impl WindowsProgram {
             shared_capture: None,
             encode: None,
             vp9: vp9_recording::Listing::default(),
+            opened: unchanged::Opened::default(),
         }
     }
 
@@ -1116,6 +1122,8 @@ impl ProgramLauncher for WindowsProgram {
         // rav1e, Record runs on the canvases beside the program.
         let shared = prepared.path.switches_rate() || self.canvas_id.is_some();
         self.set_no_sound(None);
+        self.opened.forget();
+        let picture = self.picture_now(&prepared);
         let audio = match self.sound.as_ref().map(|sound| {
             if let Some(encode) = &self.encode {
                 sound.stream_audio(AUDIO_WAIT, encode.audio)
@@ -1133,8 +1141,20 @@ impl ProgramLauncher for WindowsProgram {
                 None
             }
         };
+        let sound = if audio.is_some() {
+            self.sound_now()
+        } else {
+            unchanged::SILENT.to_owned()
+        };
+        let opened = |pipeline| {
+            self.opened.with(picture, sound);
+            pipeline
+        };
         if audio.is_none() {
-            return self.start(&prepared, rate, None).map_err(NotReady::words);
+            return self
+                .start(&prepared, rate, None)
+                .map(opened)
+                .map_err(NotReady::words);
         }
         // The picture matters more than the sound: once more without
         // the tracks when the pipeline refused them, which an encoder that
@@ -1148,7 +1168,17 @@ impl ProgramLauncher for WindowsProgram {
                 self.set_no_sound(Some(NoSound::TracksFailed));
                 self.start(&self.prepared(), rate, None)
             })
+            .map(opened)
             .map_err(NotReady::words)
+    }
+
+    fn picture_changed(&self) -> Option<bool> {
+        self.opened
+            .picture_differs(self.picture_now(&self.prepared()))
+    }
+
+    fn sound_changed(&self) -> Option<bool> {
+        self.opened.sound_differs(self.sound_now())
     }
 
     fn slate(&self) -> Option<EmergencySlate> {

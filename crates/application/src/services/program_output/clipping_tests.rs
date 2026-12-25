@@ -1,6 +1,6 @@
 //! Clips on the program pipeline (ADR-0364): it runs for the replay buffer
-//! with no recording and no stream, gives way to them as they start, and
-//! goes on after them.
+//! with no recording and no stream, is joined by them as they start when
+//! nothing changed, and goes on after them.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -227,4 +227,105 @@ fn a_refused_start_leaves_the_clips_on() {
     assert!(refused.is_err());
     rig.fills(30);
     assert!(rig.replay.status().span > Duration::ZERO);
+}
+
+/// Clips over a launcher that says when its settings changed, one second
+/// of them held.
+fn holding() -> (Rig, usize) {
+    let launcher = FakeLauncher::new(VideoCodec::H264);
+    *launcher.changed.lock().unwrap() = Some((false, false));
+    let rig = Rig::over(launcher);
+    rig.outputs.start_clipping().expect("clips start");
+    assert_eq!(rig.launcher.capture.feed(25), 25);
+    wait_until("25 packets held", || rig.replay.status().packets == 25);
+    (rig, 25)
+}
+
+#[test]
+fn a_recording_joins_the_clips_and_the_seconds_held_stay() {
+    let (rig, held) = holding();
+    rig.record();
+    assert_eq!(rig.launches(), 1, "the same pipeline goes on");
+    assert_eq!(rig.replay.status().packets, held, "nothing was let go");
+    assert_eq!(rig.launcher.capture.feed(3), 3);
+    wait_until("the next frames held", || {
+        rig.replay.status().packets == held + 3
+    });
+    assert_eq!(rig.save().samples, 28, "from before the start to now");
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Stopped, "{report:?}");
+    assert!(
+        rig.muxing.len(0) <= 3,
+        "the file holds nothing from before its start"
+    );
+    assert_eq!(rig.launches(), 1);
+}
+
+#[test]
+fn a_stream_joins_the_clips_and_a_refused_one_gives_the_encoder_back() {
+    let (rig, held) = holding();
+    let live = ProgramRate::Stream { max_kbps: None };
+    // The encoder answers a switch as it takes a frame.
+    let feeding = |rig: &Rig, start: &mut dyn FnMut()| {
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let (done, capture) = (&done, &rig.launcher.capture);
+            scope.spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    capture.feed(1);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            start();
+            done.store(true, std::sync::atomic::Ordering::Release);
+        });
+    };
+    let rate = || lock(&rig.outputs.outputs).rate.map(|(rate, _)| rate);
+    feeding(&rig, &mut || {
+        let refused = rig
+            .outputs
+            .start_stream(None, |_| Err(StreamingError::AlreadyStreaming));
+        assert!(refused.is_err());
+        assert_eq!(rate(), Some(ProgramRate::Recording), "switched back");
+    });
+    assert!(rig.replay.status().packets >= held);
+
+    let service = streaming(Arc::new(LaneTransport::default()));
+    feeding(&rig, &mut || {
+        rig.outputs
+            .start_stream(None, |layout| service.start(vec![target()], layout))
+            .expect("the stream starts");
+        assert_eq!(rate(), Some(live));
+    });
+    assert_eq!(rig.launches(), 1, "the same pipeline goes on");
+    assert!(rig.replay.status().packets >= held, "nothing was let go");
+    rig.outputs.stop_stream().expect("the stream stops");
+    assert_eq!(rate(), Some(ProgramRate::Recording));
+    assert_eq!(rig.launches(), 1);
+}
+
+#[test]
+fn a_start_after_a_changed_setting_opens_a_pipeline_of_its_own() {
+    for changed in [(true, false), (false, true)] {
+        let (rig, _) = holding();
+        *rig.launcher.changed.lock().unwrap() = Some(changed);
+        rig.record();
+        assert_eq!(rig.launches(), 2, "{changed:?}");
+    }
+}
+
+#[test]
+fn the_clips_follow_changed_tracks_and_ignore_settings_that_change_nothing() {
+    let (rig, held) = holding();
+    assert!(matches!(rig.outputs.keep_clipping(true), Ok(true)));
+    assert_eq!(rig.launches(), 1, "the same picture");
+    assert_eq!(rig.replay.status().packets, held);
+    *rig.launcher.changed.lock().unwrap() = Some((false, true));
+    assert!(matches!(rig.outputs.keep_clipping(false), Ok(true)));
+    assert_eq!(rig.launches(), 2, "other tracks");
+    *rig.launcher.changed.lock().unwrap() = Some((true, false));
+    assert!(matches!(rig.outputs.keep_clipping(false), Ok(true)));
+    assert_eq!(rig.launches(), 2, "the picture waits for its settings");
+    assert!(matches!(rig.outputs.keep_clipping(true), Ok(true)));
+    assert_eq!(rig.launches(), 3);
 }
