@@ -255,7 +255,7 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
   baseline the budgets are read against.
 - [ ] Open Record beside OBS Studio 33.0.3, `S-02` first (about 40
   minutes): steps 3 to 8 of
-  [the owner's runs](benchmarks.md#the-owners-runs-adr-0326). No
+  [the owner's runs](benchmarks/protocol.md#the-owners-runs-adr-0326). No
   comparison with OBS exists until then.
 - [ ] The time a frame takes to compose on the graphics card, transitions
   included:

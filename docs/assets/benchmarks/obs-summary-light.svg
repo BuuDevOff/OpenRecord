@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="476" viewBox="0 0 560 476" role="img" aria-labelledby="t" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title id="t">Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 9.2 % against 12.1 %; memory (working set) 169 MiB against 243 MiB; video memory 234 MiB against 174 MiB; launch to window shown 325 ms against 1272 ms.</title>
+<rect x="0.5" y="0.5" width="559" height="475" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<image x="24" y="20" width="36" height="36" href="data:image/png;base64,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"/>
+<text x="70" y="36" font-size="17" font-weight="600" fill="#1f2328" text-anchor="start">Open Record and OBS Studio 32.2.2</text>
+<text x="70" y="55" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">1080p60 recording, NVENC H.264. Lower is better in every row.</text>
+<path d="M24 74H536" stroke="#d1d9e0"/>
+<text x="24" y="98" font-size="13" font-weight="600" fill="#59636e" text-anchor="start">While recording</text>
+<text x="24" y="124" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Processor</text>
+<text x="536" y="124" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">2.8 points less (23 % less), ranges overlap</text>
+<text x="24" y="144.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Open Record</text>
+<path d="M122 133h260.0q4 0 4 4v6q0 4 -4 4H122z" fill="#7c3aed"/>
+<path d="M355.7 140H420.0M355.7 137v6M420.0 137v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M355.7 140H420.0M355.7 137v6M420.0 137v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="428.0" y="145" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">9.2 %</text>
+<text x="24" y="162.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">OBS Studio</text>
+<path d="M122 151h340.3q4 0 4 4v6q0 4 -4 4H122z" fill="#7d8792"/>
+<path d="M382.0 158H476.0M382.0 155v6M476.0 155v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M382.0 158H476.0M382.0 155v6M476.0 155v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="484.0" y="163" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">12.1 %</text>
+<text x="24" y="194" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Memory (working set)</text>
+<text x="536" y="194" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">30 % less</text>
+<text x="24" y="214.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Open Record</text>
+<path d="M122 203h242.7q4 0 4 4v6q0 4 -4 4H122z" fill="#7c3aed"/>
+<path d="M363.4 210H370.6M363.4 207v6M370.6 207v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M363.4 210H370.6M363.4 207v6M370.6 207v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="378.6" y="215" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">169 MiB</text>
+<text x="24" y="232.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">OBS Studio</text>
+<path d="M122 221h349.1q4 0 4 4v6q0 4 -4 4H122z" fill="#7d8792"/>
+<path d="M465.8 228H476.0M465.8 225v6M476.0 225v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M465.8 228H476.0M465.8 225v6M476.0 225v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="484.0" y="233" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">243 MiB</text>
+<text x="24" y="264" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Video memory</text>
+<text x="536" y="264" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">35 % more</text>
+<text x="24" y="284.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Open Record</text>
+<path d="M122 273h349.9q4 0 4 4v6q0 4 -4 4H122z" fill="#7c3aed"/>
+<path d="M461.6 280H476.0M461.6 277v6M476.0 277v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M461.6 280H476.0M461.6 277v6M476.0 277v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="484.0" y="285" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">234 MiB</text>
+<text x="24" y="302.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">OBS Studio</text>
+<path d="M122 291h258.7q4 0 4 4v6q0 4 -4 4H122z" fill="#7d8792"/>
+<text x="392.7" y="303" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">174 MiB</text>
+<path d="M24 318H536" stroke="#d1d9e0"/>
+<text x="24" y="342" font-size="13" font-weight="600" fill="#59636e" text-anchor="start">Starting</text>
+<text x="24" y="368" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Launch to window shown</text>
+<text x="536" y="368" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">74 % less</text>
+<text x="24" y="388.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Open Record</text>
+<path d="M122 377h84.6q4 0 4 4v6q0 4 -4 4H122z" fill="#7c3aed"/>
+<path d="M207.6 384H223.9M207.6 381v6M223.9 381v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M207.6 384H223.9M207.6 381v6M223.9 381v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="231.9" y="389" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">325 ms</text>
+<text x="24" y="406.5" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">OBS Studio</text>
+<path d="M122 395h342.6q4 0 4 4v6q0 4 -4 4H122z" fill="#7d8792"/>
+<path d="M462.1 402H476.0M462.1 399v6M476.0 399v6" stroke="#ffffff" stroke-width="4" fill="none"/><path d="M462.1 402H476.0M462.1 399v6M476.0 399v6" stroke="#1f2328" stroke-width="1.5" fill="none"/>
+<text x="484.0" y="407" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">1272 ms</text>
+<path d="M24 422H536" stroke="#d1d9e0"/>
+<text x="24" y="443" font-size="12" font-weight="400" fill="#59636e" text-anchor="start">Medians; thin lines run from the lowest run to the highest. Processor: % of one core.</text>
+<text x="24" y="460" font-size="12" font-weight="400" fill="#59636e" text-anchor="start">One computer in use, short runs, 2026-12-24. Each row starts at zero, on its own scale.</text>
+</svg>

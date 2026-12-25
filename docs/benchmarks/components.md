@@ -1,0 +1,1356 @@
+# Component measurements
+
+Every measurement of a part of Open Record, from 2026-12-12 to 2026-12-24,
+as recorded on its day. Most compare a change with the code before it. They
+are not scenario results and are not compared with OBS Studio: see
+[`../benchmarks.md`](../benchmarks.md).
+
+## Component measurements so far
+
+Single-component measurements, not scenario results. Windows 11 Pro
+10.0.26300, NVIDIA RTX 3090 Ti, release builds, 2026-12-12.
+
+| Component | Measurement | Result | Reproduce |
+|-----------|-------------|--------|-----------|
+| WGC readback (ADR-0008) | GPU → CPU copy of a 3440×1440 BGRA frame | mean 5.5 ms, max 17.5 ms | `cargo test --release -p openrecord-capture --test wgc_live -- --ignored --nocapture` |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 640×360 I420 | 3.1 ms per frame | `cargo test --release -p openrecord-compositor -- --ignored --nocapture` |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 1280×720 I420 | 6.4 ms per frame | same |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 1920×1080 I420 | 12.2 ms per frame | same |
+| Live recording (ADR-0011) | primary display → 640×360 AV1 (rav1e) → fMP4, 5 s | 70 frames captured (the screen changed about 14 times a second), 0 dropped, 0 encoder-busy skips, drain on stop 0.40 s | `cargo test --release -p openrecord-tests --test wgc_recording_live -- --ignored --nocapture` |
+| Live recording with the 30 fps canvas (ADR-0012) | same, `LowLatency`, repeats after 50 ms | 99 frames captured, 0 dropped; 99 presented + 46 repeats = 145 encoded (29.0 fps), 4 slots skipped, 0 late; 4.97 s in the file, 23,510 bytes, 3 fragments; drain on stop 0.79 s | same |
+| Durable checkpoints (ADR-0013) | live recording as above, sync and journal record at every checkpoint; NTFS on an NVMe SSD (CT2000T700) | 3 runs: sync mean 1.8–2.4 ms, max 4.7 ms; journal record mean 1.3–2.0 ms, max 4.9 ms; 4–5 checkpoints per 5 s; 0 dropped | same as the live recording |
+| Idle source to file (ADR-0012) | 30 frames over 1 s then silence, `ZeroLatency`, GOP 15, 500 ms fragments | all 30 frames in complete fragments 1.24–1.26 s after the start (3 runs), while still recording; with repeats off, 15 of 30 after 10 s | `cargo test --release -p openrecord-tests --test recording_pipeline an_idle_source -- --nocapture` |
+| NVENC rate control (ADR-0018) | 640×360 noise at 30 fps for 6 s, CBR, 250 ms buffer; the bound allowed by the buffer is ±4.7 % | H.264: 1007 kb/s for 1000, 4072 for 4000; HEVC: 1028 for 1000, 4081 for 4000 | `cargo test --release -p openrecord-tests --test nvenc_clips_live cbr_spends -- --nocapture` |
+
+The converter's cost grows with the output size because of per-pixel
+overhead in the area filter; a separable two-pass filter is the obvious
+next step. Throughput under continuous full-screen motion is not
+measured yet.
+
+## Program preview (ADR-0028)
+
+Whole-app measurement, not a scenario result, taken on 2026-12-13:
+Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), NVIDIA RTX 3090 Ti. The app ran with a scratch config
+folder holding one scene: the primary display (3440×1440, 99 Hz) fitted
+to the canvas, a 400×300 BMP and a 400×300 color patch. The window was
+1456×939 at 100 % scale, so the PC canvas well was 614×345 pixels.
+Process CPU comes from `TotalProcessorTime` over 20 s, after 8 s of
+warm-up; memory is the working set and private bytes at the end of each
+run. The app was on the display it captured, so the preview kept
+changing.
+
+| Build | What was shown | Process CPU, % of one core, per run | Working set / private bytes |
+|-------|----------------|-------------------------------------|-----------------------------|
+| release `5f9258f` | the scene, display live | 35.3, 27.7 (a), 38.0 | 120–144 / 144–166 MiB |
+| release `5f9258f` | the scene with the display item hidden (drawn once) | 19.1 (b), 1.1, 0.9 | 69–77 / 86–89 MiB |
+| debug `3bf29cc` (compositor and image decoders optimized) | the scene, display live | 50.0 | 183 / 184 MiB |
+| debug `3bf29cc` | the Settings tab, no preview (window 1550×830) | 57.2 | 157 / 172 MiB |
+
+(a) A menu was open in the window during this run; the script did not
+open it. (b) Unexplained: the second launch after the build; no capture
+of the window was kept for that run.
+
+The debug app costs about half a core with or without the preview, so
+its figures say nothing about the preview. The release runs do: a live
+3440×1440 display costs about a third of one core (2.2 % of the
+machine). It was not profiled; the likely costs are the read back of
+every captured frame (5.5 ms per 3440×1440 frame, see above) and the
+composition. The CPU renderer draws the fitted display in 5.1 ms at
+640×360, 22.1 ms at 1280×720 and 41.4 ms at 1920×1080 (release,
+`cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture render_time`).
+A preview larger than about 1280×720 therefore cannot keep 30 frames a
+second on the CPU; the Direct3D 11 output that ADR-0028 lists as a
+follow-up removes both the full read back and the CPU composition.
+
+## UI rendering (ADR-0040)
+
+The "before" figures for the design-system work of `TASK.md` section
+11, taken on 2026-12-13 on the tree of the commit that adds this
+section: Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), Rust 1.100.1, `dev` profile (opt-level 0 for our crates and
+GPUI). Nothing was optimised yet.
+
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`
+opens the shell over in-memory services and a fake program preview in a
+1440×900 GPUI test window (`TestAppContext`): drawn into memory, text
+laid out by GPUI's `NoopTextSystem`, nothing on screen. Time is GPUI's
+fake clock, advanced one 60 Hz frame at a time, each step delivering the
+frame callbacks animations wait for. The second of two consecutive runs:
+
+```text
+UI render cost: GPUI test window 1440 x 900, NoopTextSystem, simulated 60 Hz frames, debug build
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              1              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        16              1              1              1             15             16
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          57.0 allocations, 24316.0 bytes per render
+  ProductionView 139.0 allocations, 38613.0 bytes per render
+allocations per frame (whole window), median of 200: 661 allocations, 130369 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 2.516 ms, p95 3.004 ms
+```
+
+The render counts and allocations were identical in both runs; the
+first run's frame times were a median of 2.918 ms and a p95 of 4.061 ms.
+
+How to read it:
+
+- A row counts the `render` calls of each view during the scenario
+  (`openrecord_ui::probe`). (a) is 2 s with nothing happening, the fake
+  preview stopped and the resource monitor of the in-memory services
+  unavailable, so it is not the idle of the real app with live meters.
+  (b) is one new frame of a running preview, counted over the 100 ms
+  that follow it. (c) moves the pointer 100 times over the left rail,
+  one frame apart; its points come from layout figures, not from a hit
+  test. (d) clicks the Settings tab and (e) presses Right on the focused
+  window-opacity slider; both count the second that follows.
+- Every row renders every view on screen together: one change anywhere
+  redraws the whole window from the shell down.
+- The test platform draws at the end of every update that changed the
+  window; a real window draws at most once per display frame, so these
+  counts are upper bounds of a real window's.
+- "Allocations inside render()" is what the body of `render` allocates
+  while it builds the view's element tree: layout, paint and the child
+  views' own renders are not in it. "Allocations per frame" is the
+  whole window's draw (every render, layout, prepaint and paint), with
+  the counting allocator of the test.
+- Frame time is the wall-clock time of one full redraw started by a
+  change of the shell. It covers the element tree and layout with no
+  glyph shaping, no rasterisation and no GPU, in an unoptimised build:
+  compare it with itself across changes, not with the app.
+- The headless smoke test (`cargo test -p openrecord-ui --test
+  headless_smoke -- --nocapture`) adds the opening: the shell renders
+  twice when the window opens (the first frame of the Production tab
+  asks for a second one), 8 times in all (its `until settled:` line)
+  until the in-memory services have all answered, then once per change.
+
+### Appearance page and slider, before the redesigned controls
+
+The same test, extended on 2026-12-13 with a scenario (f) and the
+Appearance lines below, run twice on the controls of the WP1 tree (the
+slider, switch and segmented control of 11.3a); both runs printed the
+same counts. The slider's band now carries a GPUI debug selector so the
+test can find it; GPUI records selectors only in debug builds with its
+test support, where each costs two allocations per render (8 per
+Appearance render for the four sliders), in this table and every later
+one alike.
+
+```text
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+Appearance page: SettingsView render() 348.0 allocations, 103288.0 bytes per render (mean of 50)
+  one slider key step (+1 s), whole window: 10356 allocations, 2106982 bytes; 16 frame callbacks
+  frame callbacks in the next 1 s (springs settled): 0; in 1 s after a key step with reduce motion: 0
+  slider drag, renders per step: Shell 2.0, ProductionView 0.0, ScenesRail 0.0, PreviewStage 0.0, SettingsView 2.0, RecoveryView 2.0
+  frame callbacks during the drag and 1 s after: 96
+```
+
+- "Appearance page" is the body of `SettingsView::render` on the
+  Appearance page, redrawn 50 times with nothing changed.
+- The key step counts every allocation of the whole window from the
+  Right key on the focused opacity slider to 1 s later; the two springs
+  of the slider (fill and thumb) asked for 16 frames in all.
+- (f) presses the opacity slider's thumb, moves the pointer one percent
+  to start the drag, then 20 more moves one percent apart, a frame
+  between moves. Each move changes the setting (one render) and starts
+  the glide (one more render on the next frame). `RecoveryView` renders
+  with the shell because it is an uncached child view; the Production
+  views are not on screen.
+
+### After the redesigned controls
+
+The same command on the redesigned controls (`TASK.md` 11.3, 11.3b),
+2026-12-13, commit e39e569, debug build:
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`.
+
+```text
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              1              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        17              2              2              2             15             17
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          59.0 allocations, 24476.0 bytes per render
+  ProductionView 145.0 allocations, 39789.0 bytes per render
+allocations per frame (whole window), median of 200: 695 allocations, 134921 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 3.558 ms, p95 4.174 ms
+Appearance page: SettingsView render() 308.0 allocations, 104460.0 bytes per render (mean of 50)
+  one slider key step (+1 s), whole window: 9954 allocations, 2143294 bytes; 16 frame callbacks
+  frame callbacks in the next 1 s (springs settled): 0; in 1 s after a key step with reduce motion: 0
+  slider drag, renders per step: Shell 2.0, ProductionView 0.0, ScenesRail 0.0, PreviewStage 0.0, SettingsView 2.0, RecoveryView 2.0
+  frame callbacks during the drag and 1 s after: 96
+```
+
+- **Appearance page:** 348 to 308 allocations per `SettingsView`
+  render (-11.5 %): the slider readouts come from a table built at
+  compile time instead of `format!`, its springs have fixed names
+  instead of formatted ones, and the setting labels are static strings
+  instead of owned copies. Bytes rose 1.1 % (103288 to 104460): the
+  thumb's highlight, outline and glow, the switch knob's highlight.
+- **Slider key step:** 10356 to 9954 allocations in the whole window
+  (-3.9 %), the same 16 frame callbacks; still 0 frame callbacks in the
+  second after the springs settle, and 0 with reduced motion.
+- **Drag:** still 2 renders per step of `Shell`, `SettingsView` and
+  `RecoveryView` and none of the Production views; the value bubble
+  adds no render (it reads GPUI's drag state while drawing).
+- **Production got dearer:** `ProductionView` 139 to 145 allocations
+  per render, the whole frame 661 to 695. GPUI builds the hover and
+  pressed styles of every button on each render (a boxed style each)
+  and registers two mouse listeners per pressed style at paint; a
+  disabled button adds its key guard; the scene rail's tooltip adds its
+  element state and two listeners. Shell: 57 to 59 (the tab bar's focus
+  and keys, less the vector of tab labels it no longer collects). Since
+  the Production views render with every preview frame (row b), this is
+  paid per preview frame; row (b) itself is unchanged. (At b9545af,
+  before the disabled buttons dropped their pointer guard:
+  `ProductionView` 150, whole frame 705.)
+- **Tab switch (d):** one more render of each Production view: pressing
+  the Settings tab now focuses the tab bar on the mouse down (it is a
+  Tab stop), and that frame is drawn before the click switches tabs.
+- Frame-time medians ranged from 2.745 to 3.558 ms over the runs of this
+  session with no code change between some of them; they are layout and
+  element-tree time with no text shaping, not paint, and too noisy here
+  to compare the trees.
+
+### The Production workspace with cached views (ADR-0041)
+
+The same command on the resizable workspace (`TASK.md` 11.5), on
+2026-12-13, debug build, before its commit:
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`.
+The scenes rail, the stage (through a host view) and the new layout
+buttons are embedded with GPUI's `Entity::cached`; the test now also
+fails if a preview frame renders the scenes rail, and drags the left
+splitter.
+
+```text
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              0              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        17              2              2              2             15             17
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          59.0 allocations, 24476.0 bytes per render
+  ProductionView 153.0 allocations, 42701.0 bytes per render
+allocations per frame (whole window), median of 200: 648 allocations, 121490 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 3.589 ms, p95 4.699 ms
+one preview frame (+100 ms), renders: ScenesRail 0; inside render(): Shell 59 allocations, 24476 bytes, ProductionView 153 allocations, 42701 bytes; whole window: 730 allocations, 126246 bytes
+splitter drag (120 moves over 2 s), renders per move: Shell 0.2, ProductionView 0.2, ScenesRail 0.2, PreviewStage 0.2, SettingsView 0.0, RecoveryView 0.2
+  workspace saves during the drag and 400 ms after: 1
+```
+
+Lines (e), (f) and the Appearance lines were unchanged and are left
+out.
+
+- **Preview frame (b):** the scenes rail no longer renders (1 to 0). The
+  shell and the Production view still render once each: GPUI re-renders
+  every view above a notified one, cached or not, and the stage is
+  notified by its preview frames.
+- **Per preview frame**, the shell's render allocates as before (59
+  allocations) and the Production view's 153 instead of 145 (+5.5 %):
+  the container query that lays the workspace out, the mixer's dock
+  button and the three splitters' parts. The four layout buttons, their
+  tooltips and listeners are in their own cached view: built in the
+  Production view's render, they cost 49 more allocations per render
+  (202 measured in an earlier run of this session).
+- **Whole frame** (a change of the shell, median of 200): 695 to 648
+  allocations (-6.8 %), 134921 to 121490 bytes (-10.0 %): the scenes
+  rail and the layout buttons are not rebuilt.
+- **One preview frame and the 100 ms after it**, whole window: 730
+  allocations, 126246 bytes. This line is new; there is no figure
+  before it.
+- **Splitter drag:** 0.2 renders of each Production view per pointer
+  move: the layout changes, and the window redraws, only when the size
+  reaches a new whole pixel (20 px over 120 moves). The settings view is
+  not drawn. The workspace was saved once, 400 ms after the drag.
+- The first change of the shell after the window settles still renders
+  the scenes rail once (`headless_smoke`); the next changes render it no
+  more. Why the first one does is not established yet.
+
+## Program preview on the GPU (ADR-0030)
+
+Component and whole-path measurements, not scenario results, taken on
+2026-12-13: Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), NVIDIA GeForce RTX 3090 Ti (driver 32.0.16.2140) on the
+default adapter, primary display 3440×1440 at 99 Hz. Ordinary desktop
+applications were open. The source is a 3440×1440 display fitted into
+the preview (letterboxed). Times are means, with p95 where given.
+
+### Before: the CPU renderer
+
+`CpuPreviewRenderer` alone, 30 frames each, release (`cargo test
+--release -p openrecord-compositor --lib -- --ignored --nocapture
+render_time`): 3.77 ms at 640×360, 15.66 ms at 1280×720, 38.28 ms at
+1920×1080.
+
+Through the preview service, on the instrumented baseline (`ec43e34`,
+before any renderer change), release, 10 s per size (`cargo test
+--release -p openrecord-tests --test preview_live -- --ignored
+--nocapture --test-threads=1`). The service ticks 30 times a second and
+draws when an input changed. "Synthetic" is a 3440×1440 capture that
+changes 60 times a second, stamped when it is queued, so its ages are
+exact. "Live" is the primary display through Windows.Graphics.Capture
+with the read back of ADR-0008; it delivers a frame only when the screen
+changes, so its counts depend on what the screen did.
+
+| Source | Preview | Published a second | Render | Capture → published (p95) |
+|--------|---------|--------------------|--------|---------------------------|
+| synthetic | 640×360 | 30.0 | 4.49 ms | 15.90 ms (22.19) |
+| synthetic | 1280×720 | 30.0 | 19.00 ms | 32.93 ms (38.22) |
+| synthetic | 1920×1080 | 20.0 | 45.62 ms | 75.24 ms (118.58) |
+| synthetic | 2560×1440 | 12.0 | 75.70 ms | 142.72 ms (203.32) |
+| live | 640×360 | 12.8 | 4.50 ms | 27.72 ms (46.56) |
+| live | 1280×720 | 1.3 | 16.45 ms | 46.07 ms (74.31) |
+| live | 1920×1080 | 1.4 | 40.45 ms | 73.30 ms (92.17) |
+| live | 2560×1440 | 3.5 | 69.63 ms | 105.53 ms (127.03) |
+
+The live capture's read back took 7.6 to 8.4 ms a frame in its
+callback.
+
+### After: the Direct3D 11 renderer's stages
+
+`D3d11PreviewRenderer` alone, 300 frames per row after 30 to warm up
+(`cargo test [--release] -p openrecord-compositor --test
+d3d11_preview_measure -- --ignored --nocapture --test-threads=1`).
+"GPU texture" is the display as a texture of the renderer's device, as
+a capture on that device delivers it; "CPU frame" is the display as the
+read-back capture delivers it, uploaded for every frame. Columns:
+
+- GPU: drawing the layers, then making the BGRA rows and copying them
+  into the staging ring, from timestamp queries (an upload's GPU work is
+  in neither);
+- submit: CPU time of `submit` (the upload included);
+- mapped: from `submit` returning to the rows mapped, the wait for the
+  GPU included; copy: the mapped rows copied out;
+- render: `render` as the service calls it, returning new rows each
+  frame; publish: the copy into an `Arc<[u8]>` that the service makes;
+  end to end: both.
+
+Submit, mapped and copy come from a submit and a read into a reused
+buffer; render is timed apart, on the next frame, and its extra time is
+mostly writing into a fresh buffer. All times in ms.
+
+Release, on `b36507d`:
+
+| Source | Preview | GPU: draw + rows | Submit | Mapped | Copy | Render | Publish | End to end (p95) |
+|--------|---------|------------------|--------|--------|------|--------|---------|------------------|
+| GPU texture | 640×360 | 0.095 + 0.042 | 0.080 | 0.287 | 0.055 | 0.552 | 0.170 | 0.723 (1.129) |
+| GPU texture | 1280×720 | 0.067 + 0.160 | 0.074 | 0.404 | 0.209 | 1.048 | 1.025 | 2.074 (2.735) |
+| GPU texture | 1920×1080 | 0.127 + 0.357 | 0.075 | 0.679 | 0.467 | 1.991 | 2.190 | 4.182 (5.044) |
+| GPU texture | 2560×1440 | 0.215 + 0.628 | 0.080 | 1.033 | 1.023 | 3.327 | 3.967 | 7.295 (8.280) |
+| CPU frame | 640×360 | 0.095 + 0.044 | 1.739 | 0.978 | 0.063 | 2.875 | 0.170 | 3.045 (3.797) |
+| CPU frame | 1280×720 | 0.065 + 0.161 | 1.806 | 1.074 | 0.271 | 3.457 | 1.054 | 4.511 (5.288) |
+| CPU frame | 1920×1080 | 0.125 + 0.596 | 1.916 | 1.685 | 0.676 | 4.941 | 2.518 | 7.459 (9.109) |
+| CPU frame | 2560×1440 | 0.214 + 0.973 | 2.011 | 2.536 | 1.207 | 6.780 | 4.422 | 11.203 (13.246) |
+
+Debug, on `b36507d`. The dev profile builds `openrecord-compositor` at
+`opt-level = 3` (see `Cargo.toml`) and the rest is Direct3D calls and
+copies, so debug and release are close:
+
+| Source | Preview | GPU: draw + rows | Submit | Mapped | Copy | Render | Publish | End to end (p95) |
+|--------|---------|------------------|--------|--------|------|--------|---------|------------------|
+| GPU texture | 640×360 | 0.094 + 0.042 | 0.082 | 0.274 | 0.067 | 0.546 | 0.157 | 0.704 (1.154) |
+| GPU texture | 1280×720 | 0.066 + 0.160 | 0.088 | 0.398 | 0.258 | 1.160 | 1.103 | 2.264 (3.452) |
+| GPU texture | 1920×1080 | 0.126 + 0.464 | 0.088 | 0.752 | 0.475 | 2.076 | 2.212 | 4.289 (5.049) |
+| GPU texture | 2560×1440 | 0.215 + 0.842 | 0.099 | 1.274 | 1.148 | 3.632 | 4.287 | 7.919 (9.435) |
+| CPU frame | 640×360 | 0.093 + 0.043 | 1.443 | 0.967 | 0.081 | 2.591 | 0.169 | 2.760 (3.417) |
+| CPU frame | 1280×720 | 0.066 + 0.311 | 1.582 | 1.458 | 0.286 | 3.601 | 1.060 | 4.661 (6.299) |
+| CPU frame | 1920×1080 | 0.126 + 0.530 | 1.725 | 1.830 | 0.630 | 4.800 | 2.425 | 7.225 (9.154) |
+| CPU frame | 2560×1440 | 0.386 + 0.774 | 1.794 | 2.533 | 1.153 | 6.738 | 4.424 | 11.163 (13.163) |
+
+Throughput at 1920×1080, unthrottled for 10 s, from four animated
+3440×1440 GPU textures, one copied into the display texture before each
+frame:
+
+| Build | Pipelined: submit N, read N − 1, ring of 3 | Blocking: `render` |
+|-------|--------------------------------------------|--------------------|
+| release | 12,775 frames, 1277 fps (0.783 ms a frame) | 4,325 frames, 432 fps (2.312 ms) |
+| debug | 12,921 frames, 1292 fps (0.774 ms a frame) | 4,477 frames, 448 fps (2.234 ms) |
+
+Two earlier release runs that day gave 1198 and 1329 fps pipelined, 392
+and 440 fps blocking.
+
+Against the target of well under 4 ms for a 1080p frame: from a GPU
+texture the renderer returns the frame in 2.0 ms (0.5 ms of GPU work,
+0.8 ms a frame when pipelined); the service's publish copy brings that
+to 4.2 ms. From the read-back CPU frame that the app's capture delivers
+today, the upload makes it 4.9 ms (7.5 ms with the publish copy), which
+misses the target.
+
+### After: through the preview service
+
+The same harness as the baseline, on `b36507d`, both renderers in the
+same session. The app ships this path: the preview's capture still
+reads every frame back (the service takes CPU frames only), and the GPU
+renderer uploads it.
+
+| Source | Renderer | Preview | Published a second | Render | Capture → published (p95) |
+|--------|----------|---------|--------------------|--------|---------------------------|
+| synthetic | CPU | 640×360 | 30.0 | 4.67 ms | 17.74 ms (22.34) |
+| synthetic | CPU | 1280×720 | 30.0 | 18.67 ms | 32.75 ms (38.53) |
+| synthetic | CPU | 1920×1080 | 21.1 | 43.20 ms | 69.93 ms (80.96) |
+| synthetic | CPU | 2560×1440 | 12.8 | 70.38 ms | 131.75 ms (143.08) |
+| synthetic | GPU | 640×360 | 29.9 | 4.08 ms | 18.13 ms (23.44) |
+| synthetic | GPU | 1280×720 | 30.0 | 4.42 ms | 18.31 ms (24.61) |
+| synthetic | GPU | 1920×1080 | 30.0 | 5.88 ms | 20.86 ms (27.76) |
+| synthetic | GPU | 2560×1440 | 30.0 | 7.81 ms | 25.95 ms (32.72) |
+| live | CPU | 640×360 | 25.3 | 4.73 ms | 29.56 ms (47.03) |
+| live | CPU | 1280×720 | 25.3 | 17.80 ms | 43.70 ms (60.21) |
+| live | CPU | 1920×1080 | 21.8 | 40.05 ms | 71.62 ms (92.54) |
+| live | CPU | 2560×1440 | 13.0 | 66.51 ms | 104.69 ms (127.21) |
+| live | GPU | 640×360 | 25.5 | 4.95 ms | 29.40 ms (45.39) |
+| live | GPU | 1280×720 | 23.5 | 7.45 ms | 36.08 ms (62.87) |
+| live | GPU | 1920×1080 | 25.3 | 7.14 ms | 35.96 ms (54.87) |
+| live | GPU | 2560×1440 | 25.4 | 8.29 ms | 37.62 ms (53.58) |
+
+The live capture's read back took 4.9 to 7.9 ms a frame in its
+callback.
+
+Debug, same harness and code. Other programs were using the GPU during
+these runs (`nvidia-smi` showed it 27 to 41 % busy with nothing of mine
+running), and the live rows are disturbed: during the live GPU run at
+1920×1080 the capture's read back averaged 28 ms a frame instead of 5
+to 11 ms. An earlier debug run was disturbed more (for example 96 ms of
+render a frame with the GPU renderer at 1920×1080) and is not used.
+
+| Source | Renderer | Preview | Published a second | Render (ms) | Capture → published, ms (p95) |
+|--------|----------|---------|--------------------|-------------|-------------------------------|
+| synthetic | CPU | 640×360 | 30.0 | 4.49 | 12.95 (22.29) |
+| synthetic | CPU | 1280×720 | 30.0 | 17.97 | 27.19 (37.59) |
+| synthetic | CPU | 1920×1080 | 21.6 | 42.17 | 67.63 (82.76) |
+| synthetic | CPU | 2560×1440 | 10.8 | 83.46 | 160.94 (206.35) |
+| synthetic | GPU | 640×360 | 30.0 | 4.92 | 15.57 (28.33) |
+| synthetic | GPU | 1280×720 | 28.9 | 6.25 | 24.48 (37.19) |
+| synthetic | GPU | 1920×1080 | 29.0 | 7.41 | 16.93 (33.55) |
+| synthetic | GPU | 2560×1440 | 30.0 | 8.55 | 20.91 (34.68) |
+| live | CPU | 640×360 | 23.8 | 4.91 | 24.73 (40.23) |
+| live | CPU | 1280×720 | 22.1 | 21.07 | 45.15 (71.57) |
+| live | CPU | 1920×1080 | 16.2 | 51.20 | 86.27 (145.30) |
+| live | CPU | 2560×1440 | 11.2 | 77.83 | 121.72 (214.83) |
+| live | GPU | 640×360 | 22.4 | 4.18 | 19.70 (35.18) |
+| live | GPU | 1280×720 | 21.5 | 9.04 | 35.74 (70.22) |
+| live | GPU | 1920×1080 | 18.6 | 10.16 | 68.63 (156.59) |
+| live | GPU | 2560×1440 | 24.3 | 9.14 | 34.58 (51.36) |
+ With the GPU renderer every size keeps the service's 30 frames
+a second; the time from capture to the UI is then mostly the wait for
+the next 30 fps tick (11.6 to 13.8 ms on average with the synthetic
+source) and, for a live display, the read back. A first run of the same
+harness, partly while a build was running, gave the same picture.
+
+Live ages are measured from the frame's Windows.Graphics.Capture stamp,
+its presentation time, not from its arrival. In the run below, frames
+reached the consumer 1.6 to 2.2 ms before their stamp on average
+(between 10.6 ms after and 7.4 ms before it), so live ages are about
+2 ms short of the time since the frame arrived.
+
+### Zero copy: Windows capture textures into the renderer
+
+`gpu_capture_into_the_gpu_preview` (same command) bypasses the service:
+the primary display is captured as textures of the renderer's device
+(60 frames a second requested, no cursor), and each frame is drawn as
+soon as it arrives, then copied into an `Arc<[u8]>`. Release, 10 s per
+size, `b36507d`.
+
+| Preview | Frames drawn a second | Arrival → published (p95) | Capture's GPU copy | Frames read back |
+|---------|-----------------------|---------------------------|--------------------|------------------|
+| 640×360 | 48.0 | 0.67 ms (1.01) | 0.071 ms | 0 |
+| 1280×720 | 48.3 | 2.21 ms (2.77) | 0.074 ms | 0 |
+| 1920×1080 | 49.0 | 4.60 ms (5.51) | 0.065 ms | 0 |
+| 2560×1440 | 48.8 | 8.03 ms (9.56) | 0.060 ms | 0 |
+
+The capture delivered 48 to 49 frames a second (60 requested, the screen
+changing); the renderer drew every one.
+
+### In the app
+
+My own release instance (the code of `b36507d`), with a scratch
+configuration folder whose scene fits the primary display into the
+canvas, started and closed with `WM_CLOSE` after 7 to 25 s, nothing
+clicked.
+The log said `the program preview draws on the GPU` (device and shaders
+ready 51 to 140 ms after the first frame was asked for, in 11 starts), and
+`TimedPreviewRenderer` logged a summary every 5 s. The stage's preview
+was 613×344 pixels. Means of render per 5 s summary:
+
+| Run | Renderer | Render means (ms) | Renders a second |
+|-----|----------|-------------------|------------------|
+| 1 | GPU | 18.5, 51.5, 45.4, 55.9 | 7 to 14 |
+| 2 | GPU | 12.5, 16.9, 19.8, 14.5, 13.3 | 13 to 19 |
+| A | GPU | 4.3, 5.3, 4.3, 5.4, 7.4 | 24 to 25 |
+| B | CPU | 3.8, 3.9, 4.1, 4.1, 4.1 | 24 to 25 |
+| C | GPU | 4.1, 3.7, 3.7, 4.5, 4.5 | 23 to 26 |
+| D | CPU | 6.8, 6.3, 5.8, 11.6, 12.9, 8.8 | 12 to 22 |
+
+Runs A to D alternated, on a build with a temporary switch to the CPU
+renderer and a probe of where the GPU renderer's time went (neither
+committed): the time outside the wait for the rows, mostly uploading
+the 3440×1440 frame, was 2.3 to 3.6 ms on average, and the wait 1.1 to
+3.7 ms. I did not
+find why runs 1 and 2, minutes earlier, were slower: `nvidia-smi` showed
+the GPU 6 to 41 % busy during run 2 (27 to 41 % before any instance was
+started), and a run of `d3d11_preview_measure` started during a third
+instance saw its own waits for the rows rise to 2.4 ms on average (p95
+13.8 ms) at 640×360 while that instance's renders averaged 15 to 21 ms,
+then both returned to normal. So at the size the app showed here, and
+while the capture delivers CPU frames, the GPU renderer is about as
+fast as the CPU renderer; it is faster from 1280×720 up (tables above),
+and the upload goes away once the capture delivers textures (phase 2).
+
+In 3 of 19 closes the process ended with an access violation
+(0xC0000005) after the preview had stopped: 2 of 11 with the GPU
+renderer, 1 of 8 with the CPU switch, which never creates the Direct3D
+device. Not investigated, and not checked on `main`.
+
+### What limits the frames shown
+
+The renderer is not the limit any more. In order along the path:
+
+- Windows.Graphics.Capture delivers a frame only when the screen
+  changes, at most at the display's refresh rate (99 Hz here), and at
+  most at the session's minimum update interval, which follows the
+  preview's frame rate (30 a second in the app).
+- The preview's capture reads every frame back to the CPU (5 to 8 ms a
+  3440×1440 frame in its callback) because the service takes CPU frames
+  only.
+- The preview service draws on a 30 fps tick, so a frame waits for the
+  next tick: half a tick on average.
+- The service copies each rendered frame into a new `Arc<[u8]>`: 2.2 ms
+  at 1920×1080, 4.0 ms at 2560×1440 (the "publish" column above). New
+  multi-megabyte buffers are fresh pages, which the first write faults
+  in.
+- The stage polls for a new frame and then waits 33 ms before polling
+  again, so it polls fewer than 30 times a second. It copies each
+  frame into a new GPUI image and drops the previous one.
+- The GPUI window presents at its own rate.
+
+## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
+
+Whole-pipeline measurement, not a scenario result: it records whatever
+the screen shows, so the content differs from run to run.
+
+- **Machine.** Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16
+  logical processors), 64 GiB, NVIDIA RTX 3090 Ti with driver 621.40
+  (NVENC API 13.1). Source: the primary display, 3440×1440. Release
+  build, 2026-12-12.
+- **Load.** No build running. Ordinary desktop applications open (a game
+  client, voice chat, an audio mixer, a browser). The whole-system CPU
+  column shows the load during each run.
+- **Settings.** Canvas 1920×1080 at 60 fps, BT.709 limited range,
+  keyframe every 120 frames, no B-frames, `LowLatency`, fragmented MP4
+  with a recovery journal synced at every checkpoint, 15 s per run, 3
+  runs per path.
+  - GPU path: Windows.Graphics.Capture textures, the Direct3D 11
+    compositor (NV12), NVENC with CBR 12,000 kb/s (1 s buffer), preset
+    `Balanced`. No frame is copied to the CPU.
+  - CPU path: the capture copied to the CPU (the ADR-0008 readback), the
+    CPU converter (I420), rav1e AV1 at `UltraFast` with VBR 12,000 kb/s
+    average.
+- **Columns.**
+  - "Captured" is frames Windows.Graphics.Capture delivered. It delivers
+    one only when the screen changes, and the canvas repeats the last
+    frame to keep 60 fps.
+  - "Latency" runs from handing a frame to the encoder to receiving its
+    packet.
+  - "Process CPU" is the test process's CPU time over the run, in % of
+    one core.
+  - "GPU 3D / enc" is `nvidia-smi dmon` for the whole GPU and every
+    process, so it is not Open Record's alone.
+  - Every file was decoded in full by Media Foundation, picture count
+    checked, and then deleted.
+
+| Path | Run | Captured fps | Encoded fps | Dropped at source | Latency mean / p95 (ms) | Process CPU | System CPU | GPU 3D / enc (mean %) | Achieved kb/s | Stop drain |
+|------|-----|--------------|-------------|-------------------|-------------------------|-------------|------------|-----------------------|---------------|------------|
+| NVENC H.264 | 1 | 38.3 | 60.0 | 0 | 6.07 / 8.63 | 3 % | 21.6 % | 28 / 31 | 3,443 | 22 ms |
+| NVENC H.264 | 2 | 42.1 | 59.7 | 0 | 4.62 / 6.51 | 4 % | 44.2 % | 24 / 21 | 8,373 | 12 ms |
+| NVENC H.264 | 3 | 1.9 | 59.7 | 0 | 6.06 / 9.63 | 1 % | 20.7 % | 24 / 43 | 4,167 | 19 ms |
+| NVENC HEVC | 1 | 1.5 | 59.6 | 0 | 7.89 / 9.66 | 1 % | 17.7 % | 23 / 42 | 2,684 | 56 ms |
+| NVENC HEVC | 2 | 1.8 | 59.5 | 0 | 7.23 / 9.54 | 1 % | 13.9 % | 21 / 44 | 2,712 | 16 ms |
+| NVENC HEVC | 3 | 2.3 | 59.1 | 0 | 7.42 / 9.41 | 1 % | 17.6 % | 19 / 40 | 2,760 | 13 ms |
+| rav1e AV1 | 1 | 3.5 | 3.9 | 527 | 5,950 / 8,555 | 124 % | 23.4 % | 26 / 0 | 557 | 10.2 s |
+| rav1e AV1 | 2 | 3.5 | 3.8 | 506 | 6,074 / 8,921 | 124 % | 22.6 % | 28 / 0 | 565 | 10.3 s |
+| rav1e AV1 | 3 | 3.5 | 3.8 | 536 | 6,210 / 9,104 | 124 % | 30.4 % | 30 / 0 | 550 | 10.9 s |
+
+What the runs show:
+
+- **NVENC keeps 60 fps.** Both NVENC paths encoded 59.1 to 60.0 fps with
+  no frame dropped at the source and none late. The files hold 14.92 to
+  15.00 s of the 15 s recorded: the canvas starts at the first captured
+  frame, and it skipped 0 slots in the H.264 runs and 2 to 8 in the
+  HEVC runs.
+  Encode latency stayed under 10 ms at p95, and the test process used 1
+  to 4 % of one core.
+- **Achieved bitrate is below the 12,000 kb/s target.** Open Record sets
+  no NVENC option that pads the stream, and a mostly static screen cost
+  less than the target. On noise, CBR spends the target within 3 %
+  (`cbr_spends_the_configured_bitrate_on_noise` above).
+- **Screen activity varied.** The screen changed 38 to 42 times a second
+  in H.264 runs 1 and 2, and 1.5 to 2.3 times a second in the others.
+  This is not a full-motion benchmark: continuous full-screen motion
+  (scenario S-02 with a synthetic source) is still to be measured.
+- **The CPU path cannot keep up at 1080p60.** rav1e at `UltraFast`
+  encoded under 4 fps. Its bounded queues dropped over 500 captured
+  frames per run, latency reached 6 s on average, and draining on stop
+  took 10 s. The software AV1 fallback suits lower resolutions, as the
+  640×360 recording above shows. Media Foundation still decoded every
+  picture it wrote.
+
+Reproduce (the recordings are written to the Cargo target temporary
+directory and deleted after each run):
+
+```text
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1
+```
+
+### Audio mix cost per 10 ms block (ADR-0021)
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+build, 2026-12-12. Reproduce with
+`cargo test --release -p openrecord-audio --test bench_mix -- --ignored --nocapture`.
+
+Four loopback inputs on simulated devices (two at 48 kHz stereo, two at
+44.1 kHz stereo that need sample-rate conversion), drift correction on
+as in production, so every input goes through the resampler; a Master
+bus fed by every input; N stereo tracks, each fed by every input
+(4 + 4N connections, gain 0.5, faders 0.8); meters on every node. Each
+run times `run_block` alone (pull from the input rings, resample, render
+the graph, meter) over 60,000 blocks (10 minutes of audio) after 300
+blocks of warm-up. The benchmark thread runs at normal priority, not
+with the mixer thread's MMCSS "Pro Audio" class, so the maximum column
+includes preemptions by the operating system. "Allocations" counts the
+benchmark thread's allocations inside the timed calls; "preallocated
+bytes" is the engine's own count of what it allocates up front (mixer
+buffers, parameter bank, meter bank, rings); "graph bytes" is the size
+of the compiled graph; "heap after warm-up" is the whole test process's
+live heap.
+
+Output as printed:
+
+| tracks | run | min µs | median µs | p95 µs | max µs | mean µs | % of real time | allocations | preallocated bytes | graph bytes | heap after warm-up |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 73.40 | 76.40 | 131.20 | 1153.4 | 89.95 | 0.899 % | 0 | 507904 | 46904 | 3732682 |
+| 1 | 2 | 72.60 | 75.00 | 128.30 | 1783.1 | 86.95 | 0.869 % | 0 | 507904 | 46904 | 3732682 |
+| 1 | 3 | 72.60 | 74.90 | 125.10 | 641.1 | 85.31 | 0.853 % | 0 | 507904 | 46904 | 3732682 |
+| 2 | 1 | 74.30 | 78.10 | 129.40 | 711.9 | 89.90 | 0.899 % | 0 | 507904 | 54840 | 3741354 |
+| 2 | 2 | 73.80 | 77.10 | 130.60 | 694.6 | 88.35 | 0.883 % | 0 | 507904 | 54840 | 3741354 |
+| 2 | 3 | 73.80 | 76.90 | 129.00 | 5581.7 | 88.84 | 0.888 % | 0 | 507904 | 54840 | 3741354 |
+| 6 | 1 | 79.20 | 84.40 | 139.90 | 693.9 | 96.13 | 0.961 % | 0 | 507904 | 86584 | 3777226 |
+| 6 | 2 | 79.60 | 84.80 | 137.50 | 686.3 | 95.44 | 0.954 % | 0 | 507904 | 86584 | 3777226 |
+| 6 | 3 | 80.30 | 85.60 | 138.60 | 3240.4 | 96.98 | 0.970 % | 0 | 507904 | 86584 | 3777226 |
+| 8 | 1 | 82.30 | 86.60 | 144.80 | 1156.7 | 99.90 | 0.999 % | 0 | 507904 | 102456 | 3797482 |
+| 8 | 2 | 83.10 | 87.40 | 143.40 | 3169.0 | 100.04 | 1.000 % | 0 | 507904 | 102456 | 3797482 |
+| 8 | 3 | 82.00 | 86.10 | 143.50 | 972.6 | 98.82 | 0.988 % | 0 | 507904 | 102456 | 3797482 |
+| 16 | 1 | 92.80 | 98.70 | 159.20 | 3273.2 | 111.91 | 1.119 % | 0 | 507904 | 165944 | 3872714 |
+| 16 | 2 | 93.40 | 97.60 | 161.00 | 3099.5 | 111.32 | 1.113 % | 0 | 507904 | 165944 | 3872714 |
+| 16 | 3 | 93.00 | 99.00 | 161.70 | 4133.3 | 113.18 | 1.132 % | 0 | 507904 | 165944 | 3872714 |
+
+The median is about 74 µs plus about 1.5 µs per track (four stereo
+connections and a meter each): about 76 µs with one track and about
+98 µs with sixteen, about 1 % of the 10 ms budget. How the fixed part
+splits between resampling, reading the input rings and the Master bus
+was not measured. The spread between p95 and the maximum is scheduling, not work:
+it is not reproducible from run to run. Not measured: a real device
+backend, the mixer thread at its real priority, and taps.
+
+### AAC encode cost per 10 ms block (ADR-0022)
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+build, 2026-12-12. Reproduce with
+`cargo test --release -p openrecord-audio-codecs --test bench_aac -- --ignored --nocapture`.
+
+The Media Foundation AAC-LC encoder (`MfAacEncoder`) encodes 60 s of
+synthetic audio (a tone per channel plus low noise) fed in 480-frame
+engine blocks, as a recording feeds it; each row times `feed` + `drain`
+per block. The encoder emits a packet every 1024 samples, so about one
+block in two does the coding work: the median is mostly buffering and
+the p95 is the cost of a block that codes a frame. The last row runs
+six stereo encoders one after the other on the same thread (a recording
+runs each on its own thread). Three runs; the third as printed:
+
+| setting | min µs | median µs | p95 µs | max µs | mean µs | % of real time | packets | bytes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 ch, 96 kbit/s | 1.8 | 2.6 | 58.2 | 1126.8 | 26.7 | 0.267 % | 2813 | 12004 |
+| 2 ch, 160 kbit/s | 3.1 | 4.8 | 148.1 | 1229.9 | 65.0 | 0.650 % | 2813 | 20008 |
+| 6 ch, 768 kbit/s | 8.6 | 12.0 | 367.8 | 1245.8 | 162.4 | 1.624 % | 2813 | 96025 |
+| 6 × 2 ch, 160 kbit/s | 19.2 | 35.2 | 792.9 | 7304.1 | 332.9 | 3.329 % | 16878 | 120046 |
+
+Across the three runs the share of real time was 0.263 to 0.269 % (mono),
+0.649 to 0.664 % (stereo), 1.622 to 1.633 % (5.1) and 3.33 to 3.49 % (six
+stereo tracks). The output rate matches the requested bitrate (20,008
+bytes/s for 160 kbit/s). Not measured: the first-frame start-up cost of
+an encoder (it is opened before the recording starts), other CPUs, and
+the encoder under the load of a running capture.
+
+### Audio with 1, 2, 6, 8 and 16 tracks: engine, taps, encoders, latency
+
+Latency per path against the latency planners, the threaded engine,
+effect chains, and encoding overhead and memory with one encoder thread
+per track (Media Foundation's own memory included) are measured in
+[`benchmarks/audio-tracks.md`](audio-tracks.md).
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+builds, 2026-12-22. Other builds and tests shared the machine: an
+earlier run of the same benchmarks during heavy compilation was up to
+1.8 times slower, so read these as upper figures.
+
+**Engine.** `cargo test --release -p openrecord-audio --test bench_tracks -- --ignored --nocapture`.
+Five sources on simulated devices (two 48 kHz, two 44.1 kHz microphones
+drifting by +60 and -40 ppm with ±0.5 ms of timestamp jitter, one 48 kHz
+source clicking every 1.0037 s), drift correction on; a Master bus and
+N stereo tracks, each fed by every source; meters on every node; a tap
+on the Master bus and on every track, drained after every block. 30,000
+blocks (5 minutes) per run after 300 of warm-up, three runs per row;
+ranges are over the three runs.
+
+| tracks | `run_block` median µs | with `pump_taps` median µs | mean, % of real time | allocations in `run_block` | graph bytes | live heap after warm-up |
+|---|---|---|---|---|---|---|
+| 1 | 94.2 to 95.5 | 95.5 to 96.7 | 1.04 to 1.05 % | 0 | 54,884 | 6,252,306 |
+| 2 | 96.7 to 97.5 | 98.6 to 99.6 | 1.08 to 1.10 % | 0 | 62,884 | 7,046,180 |
+| 6 | 108.2 to 110.8 | 112.8 to 115.2 | 1.23 to 1.26 % | 0 | 94,884 | 10,219,708 |
+| 8 | 111.7 to 111.9 | 117.5 to 117.7 | 1.29 to 1.30 % | 0 | 110,884 | 11,805,632 |
+| 16 | 131.6 to 133.0 | 142.8 to 144.5 | 1.53 to 1.64 % | 0 | 174,884 | 18,154,416 |
+
+About 92 µs plus 2.5 µs per track for the mix, and about 0.65 µs per
+tap for the copy into frames. The engine preallocates 805,376 bytes
+whatever the track count. Each tapped track adds about 0.79 MB of heap,
+nearly all of it the tap's ring (200 blocks of stereo `f32`, 768,000
+bytes). Latency, on 296 clicks per run that fall at every place in a
+block: from a click's true capture time to the media-clock time its
+block reached the tap of track 1, 30.08 to 40.00 ms, median 35.08 ms
+(the configured 30 ms, plus the rest of the 10 ms block). The manual
+driver does not move the clock while it renders, so compute time is
+the columns above, not part of this. Every click landed at its capture
+time to the sample. Not measured: real devices, the mixer thread at its
+real priority, and the tap thread's 5 ms wake-up in the threaded engine.
+
+**Encoders.** `cargo test --release -p openrecord-audio-codecs --test bench_tracks -- --ignored --nocapture`.
+One stereo encoder per track fed 30 s of a tone per track plus low noise
+in 480-frame blocks; each block times `feed` + `drain` of every track's
+encoder one after the other on one thread, so this is the total CPU
+work (a recording runs each track's encoder on its own thread). Mean
+time per block as a share of real time, ranges over three runs:
+
+| tracks | 16-bit PCM | 16-bit FLAC | AAC-LC 160 kbit/s (Media Foundation) |
+|---|---|---|---|
+| 1 | 0.036 to 0.061 % | 0.63 % | 0.64 to 0.74 % |
+| 2 | 0.071 to 0.082 % | 1.27 to 1.37 % | 1.33 to 1.44 % |
+| 6 | 0.21 to 0.22 % | 3.87 to 3.95 % | 4.15 to 4.27 % |
+| 8 | 0.29 % | 5.12 to 5.47 % | 5.35 to 5.50 % |
+| 16 | 0.58 to 0.64 % | 10.2 to 10.5 % | 10.8 to 11.3 % |
+
+Per track that is about 3.5 to 4 µs per block for PCM (6 µs for the
+first run of one track), 63 to 68 µs for FLAC and 64 to 74 µs for AAC. FLAC codes a 4096-sample frame at once, so its cost comes
+in bursts: with 16 tracks on one thread the 95th percentile block took
+8.2 to 8.4 ms and the slowest 11.1 to 13.0 ms, more than the 10 ms it
+stands for. Encoder latency: PCM puts out its first packet after 1,440
+input frames (30 ms), FLAC after 4,320 (90 ms) and AAC after 3,360
+(70 ms); the AAC encoder's own round-trip measure of its priming gives
+0 samples, as in `mf_aac_roundtrip`. Rust heap held per open encoder
+with no packet alive: 10,152 bytes for PCM, 131,640 for FLAC and about
+2,400 for AAC, whose codec memory is Media Foundation's and is not
+counted. Output: 192,000, about 126,000 and 20,016 bytes/s per track.
+
+## Encode hot path (ADR-0050)
+
+Component and pipeline measurements of the GPU recording path with
+synthetic sources, not scenario results.
+
+- **Machine.** Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16
+  logical processors), 64 GiB, NVIDIA RTX 3090 Ti, driver 621.40.
+  rustc 1.100.1, release builds, 2026-12-13.
+- **Bench.** `tests/tests/encode_hot_path_bench.rs` (module docs list
+  its tests). Sources are 8 BGRA textures with gradients and moving
+  16×16 blocks of noise, so every frame differs from the one before.
+  `a_direct_encode` drives the Direct3D 11 compositor and NVENC directly
+  on one thread: 600 frames paced at 60 fps, then back to back.
+  `c_e2e` runs a synthetic 60 fps GPU capture for 10 s through
+  `Recording::start` (canvas, compositor, NVENC, fragmented MP4 with a
+  journal synced at every checkpoint). `d_depth` feeds up to 1, 2, 3 or
+  5 frames before draining. "Thread CPU" comes from `GetThreadTimes`,
+  whose resolution here is one scheduler tick (15.6 ms) over the run, so
+  figures under 0.1 ms per frame are coarse.
+- **Settings.** LL: `LatencyMode::LowLatency`, `QualityPreset::Balanced`
+  (NVENC P4), CBR (12, 24 and 40 Mb/s at 1080p, 1440p and 2160p), no
+  B-frames. HQ: HEVC, `LatencyMode::HighQuality`,
+  `QualityPreset::HighQuality` (P6), constant quality 23, two B-frames.
+  Keyframe every 120 frames.
+
+### Before: `7af8869` with the bench
+
+The bench was then not yet committed; `9b7b473` committed it after
+these runs with one more printed note (approximate matching, below).
+Three runs each, in this order:
+
+```text
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench a_direct_encode -- --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench d_depth -- --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench c_e2e -- --ignored --nocapture --test-threads=1
+```
+
+At the start of each run, nvidia-smi showed one NVENC session of
+another application at 3 to 4 fps (two sessions at 16 fps before the
+third `d_depth` run); the encoder utilization it printed (up to 100 %)
+covers the second before, so it includes the end of the previous run.
+
+`a_direct_encode`, back to back (fps per run) and allocations of
+`feed` + `drain`:
+
+| Case | Run 1 | Run 2 | Run 3 | Allocations per frame | Bytes per frame | Largest |
+|------|-------|-------|-------|-----------------------|-----------------|---------|
+| 1080p H.264 LL | 324.6 | 314.3 | 295.5 | 3.00 | 43,273 | 44,434 |
+| 1080p HEVC LL | 234.4 | 228.9 | 262.3 | 3.00 | 30,993 | 32,733 |
+| 1080p HEVC HQ | 162.4 | 162.0 | 163.1 | 3.00 | 38,738 | 77,439 |
+| 1440p H.264 LL | 211.5 | 208.7 | 227.2 | 3.00 | 60,610 | 64,462 |
+| 1440p HEVC LL | 145.1 | 144.0 | 146.4 | 3.00 | 56,402 | 71,270 |
+| 1440p HEVC HQ | 97.7 | 96.4 | 95.2 | 3.00 | 47,190 | 104,908 |
+| 2160p H.264 LL | 109.9 | 108.8 | 110.4 | 3.00 | 91,546 | 109,177 |
+| 2160p HEVC LL | 59.5 | 59.4 | 60.3 | 3.00 | 92,064 | 121,854 |
+| 2160p HEVC HQ | 44.8 | 45.0 | 45.3 | 3.00 | 71,715 | 145,293 |
+
+(Bytes and largest allocation from run 1.) The `d_depth` figures are in
+ADR-0050, section 5.
+
+`c_e2e`, 1080p60 H.264 LL, 2 s fragments, runs 1 to 3: capture to
+packet written by the muxer mean 25.2 / 23.5 / 22.0 ms, p99 40.2 / 27.7 /
+26.2 ms; NVENC feed to packet mean 7.7 / 6.6 / 5.1 ms; 0 frames
+superseded, 0 repeats; about 13.2 heap allocations per captured frame
+in the whole process. With 500 ms fragments, runs 1 and 2 had 62 and 78
+frames superseded with as many repeats (the phase anomaly of ADR-0050);
+run 3 had none.
+
+### After: interleaved pairs against `c747743`
+
+**Conditions.** From 14:10, while the changes were measured, another
+application on this machine encoded with NVENC (`nvidia-smi
+encodersessions` listed an H.264 session at 1080p near 120 fps and an
+HEVC session at 1440p; before each run nvidia-smi showed 2 to 4 sessions
+averaging 43 to 67 fps and the encoder 21 to 69 % busy), and builds and
+test suites of other work kept the CPU at up to 100 %. Absolute figures
+are therefore lower than the "before" runs above and are not comparable
+with them. Before and after were compared in interleaved pairs instead:
+the bench binary of the before runs above (`7af8869` with the bench as
+it was before `9b7b473` committed it with the note on approximate
+matching, so its logs never print that note; its source was not kept
+apart) and the one built at `c747743` were copied out of the target
+folder and run one after the other, three rounds, alternating which
+went first. Between `9b7b473` and `c747743` the bench only gained
+printed fields (`git diff 9b7b473 c747743 --
+tests/tests/encode_hot_path_bench.rs`). Each round ran:
+
+```text
+OPENRECORD_BENCH_RUNS=1 bench-before.exe a_direct_encode --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-after.exe a_direct_encode --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-before.exe c_e2e --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-after.exe c_e2e --ignored --nocapture --test-threads=1
+```
+
+then, the same way, two rounds of `c_e2e` with
+`OPENRECORD_BENCH_GRID_EXACT=1`, which stamps frames on an exact 60 fps
+grid (as a display captured at its refresh rate is), so the bench's own
+wake-up jitter does not reach the timestamps, and two rounds of
+`d_depth`; and one `c_e2e` run with exact timestamps at `78e50d5`:
+
+```text
+OPENRECORD_BENCH_RUNS=1 OPENRECORD_BENCH_GRID_EXACT=1 cargo test --release -p openrecord-tests --test encode_hot_path_bench c_e2e -- --ignored --nocapture --test-threads=1
+```
+
+**Allocations.** After, `feed` + `drain` made 0.00 heap allocations per
+frame in every case and round (3.00 before). `nvenc_alloc_live`
+(`cargo test -p openrecord-tests --test nvenc_alloc_live -- --nocapture`,
+300 frames after 60 of warm-up, 1080p, CBR 12 Mb/s):
+
+| Case | Packets dropped after each frame | Last 64 packets held |
+|------|----------------------------------|----------------------|
+| H.264, no B-frames | 0 allocations | 1 (40 bytes) |
+| H.264, 2 B-frames | 1 (40 bytes) | 1 (40 bytes) |
+| HEVC, no B-frames | 0 | 0 |
+| HEVC, 2 B-frames | 1 (40 bytes) | 3 (the largest 4 MiB, the size of an arena) |
+
+In the whole process (`c_e2e`, every thread from 1 s after the start to
+just before the stop), 1080p and 1440p LL recordings made 12.3 to 13.8
+heap allocations per captured frame before and 7.6 to 8.7 after; 2160p
+HEVC LL 8.3 to 8.9 before and 5.8 to 5.9 after.
+
+**Throughput.** `a_direct_encode` back to back, fps:
+
+| Case | Round 1 before / after | Round 2 after / before | Round 3 before / after | Median before / after |
+|------|------|------|------|------|
+| 1080p H.264 LL | 271.4 / 268.8 | 271.5 / 267.9 | 288.7 / 272.3 | 271.4 / 271.5 |
+| 1080p HEVC LL | 192.9 / 190.8 | 192.7 / 192.4 | 193.7 / 194.1 | 192.9 / 192.7 |
+| 1080p HEVC HQ | 128.3 / 126.6 | 121.5 / 127.8 | 128.6 / 126.9 | 128.3 / 126.6 |
+| 1440p H.264 LL | 173.4 / 172.1 | 172.6 / 169.4 | 174.2 / 174.5 | 173.4 / 172.6 |
+| 1440p HEVC LL | 113.0 / 112.2 | 108.5 / 110.9 | 107.4 / 113.6 | 110.9 / 112.2 |
+| 1440p HEVC HQ | 74.4 / 73.7 | 74.4 / 73.7 | 74.3 / 74.0 | 74.3 / 74.0 |
+| 2160p H.264 LL | 83.7 / 83.7 | 84.4 / 84.6 | 84.5 / 83.6 | 84.5 / 83.7 |
+| 2160p HEVC LL | 45.3 / 45.2 | 45.7 / 44.4 | 45.7 / 45.8 | 45.3 / 45.7 |
+| 2160p HEVC HQ | 33.9 / 33.1 | 34.1 / 33.8 | 34.3 / 34.2 | 33.9 / 34.1 |
+
+The medians differ by 1.3 % at most, in both directions, while rounds of
+one build varied by up to 8 % (1080p H.264 LL before: 267.9 to
+288.7 fps). Only 1080p HEVC HQ was lower after in all three pairs (by
+1.3, 4.9 and 1.3 %); 1440p and 2160p HQ went either way. The thread that
+converts, feeds and drains used 0.078 to 0.495 ms of CPU per frame
+before and 0.078 to 0.417 ms after (median 0.208 ms for both over its
+27 case runs), at the resolution of `GetThreadTimes`. The throughput targets of
+this work (370 fps at 1080p H.264 LL, 59.5 fps at 2160p HEVC LL) could
+not be checked under this load: both builds reached about 270 and
+45 fps. Under the lighter load of the before runs, `7af8869` reached
+295.5 to 324.6 fps in `a_direct_encode`, 385.4 to 387.8 fps in two of
+three `d_depth` runs with one frame in flight (the same convert, feed
+and drain without the per-step timing), and 59.4 to 60.3 fps at 2160p
+HEVC LL.
+
+`d_depth` with one frame in flight (what recordings use), fps:
+
+| Case | Round 1 before / after | Round 2 after / before |
+|------|------------------------|------------------------|
+| 1080p H.264 LL | 279.6 / 280.8 | 278.9 / 282.4 |
+| 1080p HEVC HQ | 123.8 / 125.6 | 128.6 / 124.1 |
+| 1440p HEVC HQ | 70.1 / 72.2 | 74.1 / 72.9 |
+| 2160p HEVC LL | 45.5 / 40.8 | 45.1 / 44.3 |
+| 2160p HEVC HQ | 33.8 / 34.0 | 34.0 / 33.5 |
+
+Here 1080p HEVC HQ was faster after in both pairs, so its lower
+`a_direct_encode` figures are not a consistent change. The 40.8 fps of
+2160p HEVC LL is one low sample (45.4 fps with two frames in flight in
+the same run).
+
+**Latency and pacing.** `c_e2e` at 1080p60 H.264 LL; capture to packet
+written by the muxer, mean / p95 / p99 in ms:
+
+| Timestamps | Fragments | Round | Before | After |
+|------------|-----------|-------|--------|-------|
+| media clock | 2 s | 1 | 10.9 / 27.6 / 38.6 (a) | 7.8 / 16.2 / 29.8 (a) |
+| media clock | 2 s | 2 | 23.3 / 30.9 / 41.8 | 4.8 / 7.2 / 9.8 |
+| media clock | 2 s | 3 | 36.8 / 110.3 / 165.7 (a) | 10.1 / 21.3 / 27.5 |
+| media clock | 500 ms | 1 | 19.8 / 55.9 / 90.5 (a) | 14.1 / 39.4 / 334.1 (a) |
+| media clock | 500 ms | 2 | 22.9 / 27.1 / 33.5 | 5.0 / 6.0 / 6.4 |
+| media clock | 500 ms | 3 | 28.0 / 41.5 / 52.6 (a) | 7.6 / 14.0 / 18.8 |
+| exact grid | 2 s | 1 | 22.2 / 30.0 / 31.1 | 6.2 / 12.9 / 16.0 |
+| exact grid | 2 s | 2 | 22.9 / 30.4 / 30.7 | 10.1 / 22.6 / 43.3 |
+| exact grid | 500 ms | 1 | 29.6 / 40.3 / 40.9 | 6.6 / 11.9 / 12.9 |
+| exact grid | 500 ms | 2 | 24.6 / 32.0 / 34.0 | 276.9 / 2019.1 / 2369.1 (a, b) |
+| exact grid, `78e50d5` | 2 s | — | — | 9.1 / 19.9 / 20.3 |
+| exact grid, `78e50d5` | 500 ms | — | — | 5.1 / 12.6 / 14.1 |
+
+(a) The canvas did not present exactly one captured frame per slot
+(repeats, superseded or late frames, skipped slots or dropped captures),
+so matching packets to captures by slot index is approximate; for the
+before build this is read from its counters, since its logs do not print
+the note. (b) One fsync took 2.44 s, for a cause not established (other
+builds and tests were running on the machine); 70 frames were dropped
+at the capture queue behind it; the median was 5.1 ms.
+
+- The canvas no longer holds a frame until its slot ends. In the runs
+  where matching was exact, capture to muxer was 16.9 to 19.0 ms longer
+  than NVENC's own feed to packet time before, and 0.2 to 2.4 ms longer
+  after; its mean was 22.2 to 29.6 ms before and 4.8 to 10.1 ms after.
+- Targets (1080p60 LL, capture to muxer): of the 11 after runs without
+  the stall, 7 had a mean of 9 ms or less and 4 a p99 of 15 ms or less.
+  In each of the 7 runs that missed the p99 target, NVENC's own feed to
+  packet p99 was already above it (15.8 to 23.8 ms) under the other
+  application's load.
+- One frame per slot: with timestamps from the media clock, the bench's
+  producer woke up late by 0.3 to 13.2 ms on average depending on the
+  run (p95 0.5 to 37.2 ms), against the quarter slot (4.2 ms) the
+  placement tolerates. Before, 1080p and 1440p runs lost 0 to 195
+  frames in 10 s to supersession, with as many repeats, including runs
+  whose producer was late by 1.1 ms (2 frames) and 4.1 ms (60 frames)
+  on average. After, no 1080p or 1440p frame was superseded; late
+  frames whose slot had already been presented were discarded, with as
+  many repeats (lost frames all the same), only
+  in the 4 of 9 runs whose producer was late by 4.5 to 9.3 ms on
+  average (8 to 76 frames), and none in the 5 runs at 1.6 ms or less.
+  At 1080p and 1440p with exact timestamps, neither build lost a frame
+  to pacing.
+- 2160p: HEVC LL kept about 45 fps under this load (the encoder alone
+  did, above), so both builds dropped 143 to 180 frames at the capture
+  queue and capture to muxer stayed about 0.3 s; HQ with two B-frames
+  encoded 33 to 36 fps in both.
+- `EncodeLoopReport` figures (after only): the histogram counted every
+  encoded frame in all 30 after runs; frames over the one-frame budget
+  at 1080p LL were 0 to 144 per run, following NVENC's feed to packet
+  time under the other load. At 2160p HQ, 118 to 121 of about 350
+  frames, one per group of three, were over budget with both
+  definitions of the budget (one frame per drain at `c747743`, one per
+  packet the drain returned at `78e50d5`): under this load that encoder
+  took about 29 ms per picture, so each group exceeded even three
+  frame durations.
+
+## Mux and write path (ADR-0051)
+
+Measurements of the fMP4 writer, the mux loop and its syncs, with real
+NVENC packets and the synthetic capture of ADR-0050. Same machine and
+settings as "Encode hot path" above.
+
+- **Bench.** `tests/tests/encode_hot_path_bench.rs`, extended in
+  `f44d3ac`: `b_mux_throughput` encodes 1200 NVENC packets (1080p60
+  H.264 CQ 18, large packets, and 2160p60 HEVC CBR 40 Mb/s, both about
+  41 Mb/s) and writes them with `Fmp4Writer` (2 s fragments) into
+  memory, into a file, into a file synced after each fragment, then
+  through `run_mux_loop` into a recording file and journal synced at
+  every checkpoint, the packets queued up front (the mux thread's time
+  per packet is the gap between two `write_packet` starts).
+  `f_fragment_cadence` runs `c_e2e`'s 10 s recording at 1080p60 H.264 LL
+  and 2160p60 HEVC LL with 2 s, 1 s and 500 ms fragments.
+  `g_sync_while_writing` writes 128 KiB about every millisecond for 3 s
+  through one handle while another handle syncs the file every 100 ms.
+- **Allocations of the writers.** `tests/tests/fmp4_writer_allocations.rs`
+  (not ignored; runs in the gate): 1440 packets, the last 1200 counted
+  on the writing thread.
+
+### Writers: allocations and write calls
+
+`cargo test --release -p openrecord-tests --test fmp4_writer_allocations -- --nocapture`,
+before at `f80e9cc` (the writer sources of that commit put back for the
+run) and after at `e10ceba`:
+
+| Writer | Allocations before | After | `write` calls before | After | Output |
+|--------|--------------------|-------|----------------------|-------|--------|
+| `Fmp4Writer`, 1440 length-prefixed H.264 packets | 150 (0.125 per packet) | 0 | 1465 | 1451 | same bytes (FNV-1a `78bd54540b685737`) |
+| `Fmp4MultitrackWriter`, AV1 + AAC | 1520 (1.27 per video packet) | 0 | 2590 | 1462 | same bytes (FNV-1a `ee48e203bd49544d`) |
+
+### Before: `b_mux_throughput`, 3 runs
+
+`OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1 b_mux_throughput`
+with the bench of `f44d3ac` on the sources of `0a335a0` (log
+`p2-before-b-r1.log`). Ranges over the 3 runs:
+
+| Case | 1080p60 H.264 CQ 18 | 2160p60 HEVC CBR 40 Mb/s |
+|------|---------------------|--------------------------|
+| Memory | 904 to 1093 MB/s | 605 to 688 MB/s |
+| File, no sync | 789 to 968 MB/s | 451 to 554 MB/s |
+| File, sync per fragment | 573 to 664 MB/s (syncs mean 3.2 to 5.5 ms) | 140 to 150 MB/s (syncs mean 50.1 to 53.9 ms) |
+| Mux loop, synced at every checkpoint | 353 to 549 MB/s | 131 to 143 MB/s |
+| Mux thread, longest time on one packet | 12.6 to 85.1 ms | 85.7 to 102.8 ms |
+| Mux loop syncs, mean (max) | 4.1 to 11.5 ms (78.1) | 52.9 to 55.9 ms (97.3) |
+| Journal records, mean | 2.0 to 2.7 ms | 1.0 to 3.1 ms |
+| Allocations per packet | 3.13 (86,494 B) | 3.13 (85,990 B) |
+| `write` calls per packet | 1.02 | 1.02 |
+
+The longest packet on the mux thread is one sync plus one journal
+record: the mux thread waited for both.
+
+### Syncs through a second handle: `g_sync_while_writing`
+
+`cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1 g_sync_while_writing`
+(log `p2-g-sync-while-writing-r1.log`): 128 KiB written about every
+millisecond for 3 s through one handle while another handle of the same
+file syncs it every 100 ms.
+
+| Sync through | MB written | Syncs | Writes started during a sync | Other writes |
+|--------------|------------|-------|------------------------------|--------------|
+| `File::try_clone` (a duplicate handle) | 250.1 | n=29, mean 4.330, max 5.698 ms | n=28, mean 3.696, p99 5.254, max 5.254 ms | n=1880, mean 0.050, max 0.321 ms |
+| The file opened again by path | 259.8 | n=29, mean 5.331, max 16.051 ms | n=104, mean 0.056, p99 0.260, max 0.273 ms | n=1878, mean 0.049, max 0.281 ms |
+
+Through a duplicate handle, a write that starts during a sync waits for
+it; through a handle opened again, it did not in this run, with syncs
+of a few milliseconds. `create_recording_file` therefore opens the file
+a second time for its syncs (ADR-0051). With syncs of 200 ms or more,
+writes were still held (see "Slow writes" below).
+
+### After: interleaved pairs
+
+Other builds and applications loaded the CPU (50 to 99 %) and the GPU
+during these runs, so before and after were compared in interleaved
+pairs, as for ADR-0050: `bench-before.exe` (built at 15:44 from the
+bench sources that became `f44d3ac`, on the sources of `0a335a0`) and
+`bench-after.exe` (built from `916402c`), both copied out of the target
+folder and run alternately by a script with
+`OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test> --ignored
+--nocapture --test-threads=1`: two rounds of `b_mux_throughput` (which
+always does at least 3 runs), `f_fragment_cadence` and
+`g_sync_while_writing`, the order reversed in the second round, then
+one pair of `a_direct_encode` and of `c_e2e`. Ranges over the 6 runs
+of each build (two rounds of 3):
+
+| 1080p60 H.264 CQ 18, 1200 packets | Before | After |
+|-----------------------------------|--------|-------|
+| Memory | 288 to 920 MB/s | 1008 to 6070 MB/s |
+| Writer CPU into memory | 387 to 493 kcycles/packet | 58 to 106 kcycles/packet |
+| File, no sync | 231 to 840 MB/s | 1142 to 2998 MB/s |
+| File, sync per fragment (same thread) | 221 to 416 MB/s | 300 to 566 MB/s |
+| Mux loop, whole run (with the wait for the last sync) | 207 to 406 MB/s | 432 to 976 MB/s |
+| Mux loop, until `finish` is called | (the same: the mux thread synced) | 561 to 2527 MB/s |
+| Mux thread CPU | 524 to 588 kcycles/packet | 124 to 157 kcycles/packet |
+| Mux thread per packet, p99 | 0.182 to 0.291 ms | 0.002 ms |
+| Mux thread per packet, max | 23.2 to 64.5 ms | 5.3 to 150.1 ms (see "Slow writes" below) |
+| Syncs in the mux loop (of 11 checkpoints) | 11 | 2 to 8 (3 to 9 coalesced) |
+| Allocations per packet | 3.13 (86,494 B) | 0.01 (16 B) |
+| `write` calls per packet | 1.02 | 1.01 |
+
+| 2160p60 HEVC CBR 40 Mb/s, 1200 packets | Before | After |
+|----------------------------------------|--------|-------|
+| Memory | 219 to 1094 MB/s | 841 to 3452 MB/s |
+| Writer CPU into memory | 312 to 476 kcycles/packet | 58 to 104 kcycles/packet |
+| File, no sync | 202 to 819 MB/s | 599 to 2021 MB/s |
+| File, sync per fragment (same thread) | 192 to 271 MB/s | 492 to 1330 MB/s |
+| Mux loop, whole run | 115 to 277 MB/s | 193 to 1841 MB/s |
+| Mux loop, until `finish` is called | (the same) | 562 to 2210 MB/s |
+| Mux thread CPU | 448 to 584 kcycles/packet | 129 to 148 kcycles/packet |
+| Mux thread per packet, max | 35.0 to 456.6 ms | 8.8 to 73.6 ms |
+| Syncs in the mux loop (of 11 checkpoints) | 11 | 1 to 7 (4 to 10 coalesced) |
+
+The packets are queued up front, so the mux loop runs far faster than
+real time and checkpoints pile up while a sync runs: they are coalesced,
+and fewer syncs run after than before. The mux loop figures therefore
+compare the same durability guarantee (the last checkpoint synced and
+journaled) but not the same number of syncs. The writer CPU moved, in
+part, to the NVENC readout, which now converts Annex B while it copies:
+see `a_direct_encode` below.
+
+### Slow writes: `bench-after2.exe`
+
+The bench of `916402c` could not say what the longest packets after
+were made of. `5683cff` adds to it: every `write` call of 1 ms or more
+is noted with its time span and whether a sync of the same file
+overlapped it, and `readout` (below). `bench-after2.exe`, built from
+`5683cff`, ran twice with `OPENRECORD_BENCH_RUNS=1 bench-after2.exe
+b_mux_throughput --ignored --nocapture --test-threads=1`, with one more
+run of `bench-before.exe` between them (logs
+`after2-b_mux_throughput-r1.log`, `ab-b_mux_throughput-before-r3.log`,
+`after2-b_mux_throughput-r2.log`; all exited 0). The disk's syncs were
+slow during the first and quick during the second. Ranges over the six
+mux loop runs of each (three at 1080p, three at 2160p):
+
+| Mux loop | After, run 1 | Before, run 3 | After, run 2 |
+|----------|--------------|---------------|--------------|
+| Syncs, mean (longest) | 59.2 to 592.0 ms (1582.2) | 4.1 to 25.6 ms (32.8) | 5.8 to 8.4 ms (18.0) |
+| Syncs (of 11 checkpoints) | 3 to 4 | 11 | 5 to 8 |
+| Longest `write` call | 4.7 to 192.8 ms | (not counted) | 3.3 to 6.2 ms |
+| Mux thread per packet, max | 4.4 to 191.2 ms | 12.3 to 44.7 ms | 7.0 to 9.5 ms |
+| Whole run | 58 to 436 MB/s | 229 to 589 MB/s | 1501 to 1924 MB/s |
+| Until `finish` is called | 474 to 3433 MB/s | (the same) | 1929 to 2714 MB/s |
+| Mux thread CPU | 113.0 to 131.1 kcycles/packet | 398.6 to 520.2 | 110.6 to 148.2 |
+
+In run 1, five of the six runs had a `write` call of 172 to 193 ms, and
+each overlapped a sync on the durability thread. In three it fell in a
+packet, which then took the mux thread 175 to 191 ms; in two it fell in
+`finish` (the last fragment), outside the per-packet times, which is
+why their maximum per packet is 4.4 ms. In run 2, with syncs of 18 ms at
+most, every `write` call of 1 ms or more overlapped a sync and the
+longest took 3.3 to 6.2 ms. So a sync through the second handle can
+still hold a write for most of its length when it is long. Why Windows
+held those writes was not determined; writes that extend the file are
+one candidate, not tested. The maxima of up to 150 ms in the pairs above
+come from the build without this count, so their cause is not shown.
+
+Without syncs, no `write` call into a file reached 1 ms in either run;
+into memory, one call reached 1.2 ms (1080p, run 2). The longest packet
+(3.6 to 6.0 ms into a file, 1.9 to 3.5 ms into memory; before, in run
+3: 4.2 to 6.6 and 2.7 to 9.1 ms) is the one that ends a fragment and
+writes its 10 MB in about 121 calls; the bench does not add up the time
+spent inside those calls.
+
+`f_fragment_cadence`, two pairs (capture to durable is in ADR-0051,
+section 7; every after run reported `durability thread true` and 0
+checkpoints coalesced):
+
+| Capture to packet written by the muxer, max | Before | After |
+|---------------------------------------------|--------|-------|
+| 1080p60 H.264 LL, 2 s / 1 s / 500 ms fragments | 14.3 / 28.0 / 33.9 and 10.6 / 12.0 / 7.2 ms | 15.3 / 19.3 / 21.9 and 100.9 / 16.1 / 20.1 ms |
+| 2160p60 HEVC LL, 2 s / 1 s / 500 ms fragments | 88.9 / 353.7 / 105.4 and 239.4 / 257.1 / 245.2 ms | 225.8 / 287.6 / 91.8 and 243.8 / 236.6 / 288.4 ms |
+| Mean sync, 1080p | 2.5 to 11.1 ms | 4.0 to 12.1 ms |
+| Mean sync, 2160p | 3.3 to 12.6 ms | 2.6 to 7.1 ms |
+
+At 2160p the encoder fell behind in every run (125 to 271 frames over
+budget), so capture to muxer is the encoder's backlog. At 1080p the
+syncs of a real-time recording took a few milliseconds, inside the
+run-to-run spread: these runs neither show nor rule out a lower maximum
+from moving them off the mux thread.
+
+`c_e2e`, one pair:
+
+| Case | Capture to muxer mean / p99 / max, before | After | Allocations per captured frame (whole process), before | After |
+|------|---------------------------------------------|-------|--------------------------------------------------------|-------|
+| 1080p60 H.264 LL, 2 s | 4.06 / 7.45 / 11.23 ms | 3.76 / 7.75 / 9.97 ms | 8.21 | 5.15 |
+| 1080p60 H.264 LL, 500 ms | 4.03 / 6.65 / 9.30 ms | 3.70 / 5.67 / 7.37 ms | 8.63 | 5.25 |
+| 1440p60 H.264 LL, 2 s | 5.60 / 8.86 / 10.67 ms | 5.42 / 7.15 / 10.00 ms | 8.25 | 5.14 |
+| 2160p60 HEVC LL, 2 s | 175.1 / 247.0 / 247.6 ms | 124.9 / 222.7 / 226.3 ms | 7.07 | 4.05 |
+| 2160p60 HEVC HQ B2, 2 s | 383.8 / 455.2 / 460.9 ms | 297.3 / 418.6 / 432.2 ms | 4.84 | 2.80 |
+
+The whole process makes about three fewer allocations per frame: the
+muxer's 3.13 per packet. `write` calls per encoded frame went from 1.02
+to 1.07 before to 1.00 to 1.04 after. The 2160p cases are encoder-bound
+in both builds (214 to 242 frames over budget for HEVC LL).
+
+`a_direct_encode`, one pair: `feed` + `drain` made 0.00 allocations per
+frame in both builds in all 9 cases; back-to-back rates were within the
+load's spread (after against before: 279.5 against 311.9 fps for 1080p
+H.264 LL, 221.1 against 180.0 for 1080p HEVC LL, 55.0 against 55.9 for
+2160p HEVC LL). The encode thread's CPU is read at a 15.6 ms timer
+resolution, too coarse to see the readout's conversion; `readout` in
+`b_mux_throughput` measures it below.
+
+### NVENC readout: the copy with and without the conversion
+
+`readout` in `b_mux_throughput` (from `5683cff`) rebuilds the 1200
+packets as Annex B, then copies them five times as they are and five
+times through `bitstream::annex_b_to_length_prefixed` into a `BytesMut`
+reserved with `length_prefixed_bound`, as the readout does (here from
+ordinary memory, not from a locked NVENC bitstream). Mean (median) per
+packet of about 86 KB, in the two runs of `bench-after2.exe` above:
+
+| Packets | Copy as it is | Copy converting to 4-byte lengths | Added by the conversion |
+|---------|---------------|-----------------------------------|-------------------------|
+| 1080p60 H.264 CQ 18 | 25.6 (26.1) and 27.9 (31.5) kcycles | 59.1 (64.8) and 66.9 (68.1) kcycles | 33.5 and 39.0 kcycles |
+| 2160p60 HEVC CBR 40 Mb/s | 24.8 (25.8) and 25.7 (27.9) kcycles | 58.6 (66.4) and 52.5 (60.4) kcycles | 33.8 and 26.8 kcycles |
+
+The encode thread spends 27 to 39 thousand more cycles per packet,
+while the mux thread went from 481 to 588 thousand to 118 to 157 at
+1080p and from 399 to 584 to 111 to 148 at 2160p. Readout and mux
+thread together, over every run above (`bench-after.exe` and
+`bench-after2.exe` after, `bench-before.exe` before): 177 to 224
+kcycles per packet at 1080p after against 507 to 616 before, and 163 to
+207 at 2160p against 424 to 610.
+
+## Previews through memory and on the card (ADR-0355)
+
+Three previews of 960×540 of a 3440×1440 BGRA capture, 30 pictures a
+second for 10 s, on 2026-12-24. Windows 11, NVIDIA RTX 3090 Ti, release
+build, synthetic pictures, no window. One run each, a process each. Memory
+and processor were read from outside the process (`PrivateUsage`,
+`WorkingSetSize`, `GetProcessTimes`), the last reading before it ended;
+the processor figure covers its start and its last second at rest too.
+
+```text
+cargo test --release -p openrecord-compositor \
+  --test previews_on_the_card_measure through_memory -- --ignored --nocapture
+cargo test --release -p openrecord-compositor \
+  --test previews_on_the_card_measure on_the_card -- --ignored --nocapture
+```
+
+| | Through memory | On the card |
+|---|---|---|
+| A picture in the three previews, mean | 20.93 ms | 2.41 ms |
+| Slowest of 300 | 35.9 ms | 10.2 ms |
+| Moved over the bus, a picture | 81.9 MiB | 6.0 MiB |
+| Processor | 59 % of a core | 10 % of a core |
+| Private memory | 274 MiB | 191 MiB |
+| Working set | 202 MiB | 80 MiB |
+
+"Through memory" is the path before ADR-0355: a device per preview, the
+capture read back once and uploaded to each. This is not the memory of the
+app, which was not measured again.
+
+## Memory given back, and the Library's player (ADR-0357)
+
+Measured on 2026-12-24. Windows 11, NVIDIA RTX 3090 Ti, release build
+without link-time optimisation, no window. One run each.
+
+**After a recording.** 240 pictures of 3440×1440 drawn on a 1080p canvas
+and encoded by NVENC (H.264, 60 fps, two B-frames), twice in a row.
+
+```text
+cargo test --release -p openrecord-tests --test recording_memory_live \
+  -- --ignored --nocapture
+```
+
+| Private memory | |
+|---|---|
+| Device alone | 53 MiB |
+| Recording ended, before the trim | 234 to 255 MiB |
+| After the trim | 71 to 75 MiB |
+
+**Playing a 57 s 1080p60 H.264 recording**, five seconds of play. Set
+`OPENRECORD_CLIP` to the file.
+
+```text
+cargo test --release -p openrecord-tests --test clip_player_live \
+  -- --ignored --nocapture
+```
+
+| Size shown | | On the processor | On the card |
+|---|---|---|---|
+| 1200×675 | Pictures shown | 111 | 299 |
+| | Processor | 136 % of a core | 34 % |
+| | Private memory | 213 MiB | 195 MiB |
+| 2400×1350 | Pictures shown | 214 | 260 |
+| | Processor | 137 % of a core | 67 % |
+
+**Converting a 1080p NV12 picture to BGRA**, mean of 200 in a row, `rustc
+-O`: 7.15 ms before, 3.19 ms after. The test is
+`video_file::yuv::tests::a_1080p_picture_takes`.
+
+**The whole app while it records**, release build at `12b458b8` against
+the one at `07074cbc`, on the same computer the same day. Studio mode, two
+canvases in preview, a camera and a 3440×1440 display in the scene, a
+1080p60 NVENC recording with six audio tracks. Read from outside the
+process.
+
+| | `07074cbc` | `12b458b8` |
+|---|---|---|
+| Recording, working set | 458 MiB | 388 MiB |
+| Recording, private memory | 721 MiB | 640 MiB |
+| Recording, processor | not read | 37 to 40 % of a core |
+| Recording, dedicated graphics memory | not read | 318 MiB |
+| Before recording, working set | not comparable | 213 MiB |
+| Before recording, private memory | not comparable | 335 MiB |
+| After, working set | 320 MiB | 243 MiB, window covered |
+| After, private memory | 683 MiB | 364 MiB, window covered |
+
+One run each, so read them as orders of size. The scenes were not quite
+the same: the window source of the first run was closed in the second,
+which had one capture less. After the second recording another window
+covered the app, which then draws nothing. The recording of the second run
+has 4,300 pictures in 71.68 s and decodes without an error.
+
+## Instant Delay: encoders and systems (TASK.md 17.11c)
+
+The delayed path is the program pipeline's store hook, the packet store,
+one cursor feed per destination and the output timeline (ADR-0212,
+ADR-0213, ADR-0231, ADR-0258). Each encoder and system is either
+verified in a test that sends that encoder's packets through the path,
+or marked untested. "Verified in tests" (2026-12-22, Windows 11 Pro
+10.0.26300, debug test builds, a simulated media clock) means: payloads
+leave byte for byte in stored order from a stored keyframe, nothing
+before its capture time plus the delay, DTS growing on every track
+across a reconnect's splice, PTS − DTS and the A/V offset as the
+encoders made them, and audio under two AAC frames from each splice.
+It does not mean a decode at a receiver, a real platform's ingest, a
+frame time or a cost: S-09 above measures those, and has not run.
+
+| Video / audio encoder | System | Status | Evidence |
+|-----------------------|--------|--------|----------|
+| rav1e AV1 (software), no audio | Windows 11 | verified in tests | `cargo test -p openrecord-tests --test instant_delay_encoders rav1e_av1_leaves` |
+| rav1e AV1 + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders rav1e_av1_with_media_foundation_aac` |
+| Media Foundation software H.264 (two B-frames) + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders media_foundation_h264` (it found the B-frame audio splice fixed in ADR-0213) |
+| Synthetic H.264 and AAC packets over loopback RTMP | Windows 11 | verified in tests | `cargo test -p openrecord-streaming --test instant_delay_go_live --test delayed_multistream` |
+| rav1e AV1 (software), no audio | Linux, macOS | untested | the first test above is not gated to Windows, but was neither built nor run on Linux or macOS |
+| NVENC H.264, HEVC and AV1 (NVIDIA) | Windows | untested | GPU tests here use WARP only |
+| Media Foundation hardware MFTs: AMD, Intel Quick Sync, NVIDIA | Windows | untested | no hardware MFT is opened in tests |
+| Media Foundation software HEVC | Windows | untested | needs the HEVC Video Extensions |
+| Opus (libopus), for WHIP | every system | untested | its 20 ms frames go through the delayed path as made-up packets only: `cargo test -p openrecord-application --lib an_opus_track_for_whip` |
+| Any AAC encoder | Linux, macOS | untested | no AAC adapter exists there |
+| Any hardware encoder (VA-API, VideoToolbox) | Linux, macOS | untested | no adapter exists |
+
+## Instant Delay: content at another speed (ADR-0301)
+
+What the Cinematic effects cost while they play (`TASK.md` 17.7d): stored
+packets decoded, retimed, their sound stretched, and both encoded again.
+1920 by 1080 at 60 fps, 6 Mbit/s, one stereo AAC track, 3 s of content.
+2026-12-22, Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), Microsoft's **software** H.264 encoder and decoder and its AAC
+codecs, one run of a debug build with the crates measured at `opt-level`
+3, on a machine whose processor was busy with other builds:
+
+| Effect | Output | Pictures | Processor time | Cores while it plays | Wall time |
+|---|---|---|---|---|---|
+| Catch-up at 1.10x | 2.73 s | 164 | 5.44 s | 1.99 | 6.99 s |
+| Catch-up at 2.00x | 1.50 s | 90 | 3.30 s | 2.20 | 6.54 s |
+| Slow motion at 0.50x with the sign | 6.00 s | 360 | 6.88 s | 1.15 | 9.81 s |
+
+The processor time holds opening the codecs. On that busy machine none of
+the three was made as fast as it plays: a live stream would have gone back
+to the stored packets, as it does when a run is late. An idle machine, an
+NVENC session, which takes the encoding off the processor and adds an
+upload and a conversion per picture, and the effect on a game were not
+measured. To run it:
+
+```text
+cargo test --release -p openrecord-tests --test instant_delay_cinema -- --ignored --nocapture
+```

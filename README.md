@@ -311,34 +311,36 @@ and `cargo deny check` and `cargo audit` in a workflow of their own
 [developer guide](docs/dev/building-and-testing.md) explains the tests that need
 hardware and are left out of CI.
 
-## Measured so far
+## Performance
 
-Recorded in [`docs/progress.md`](docs/progress.md) and
-[`docs/benchmarks.md`](docs/benchmarks.md), on one Windows 11 machine with an
-NVIDIA RTX 3090 Ti, release builds:
+Recording 1080p60 beside OBS Studio 32.2.2, on one Windows 11 computer with
+an NVIDIA RTX 3090 Ti:
 
-- **The app's recorder:** a 5 s live test of the Record button's recorder
-  wrote 150 frames at 30.0 fps, 0 lost, with NVENC H.264 at 1920×1080.
-- **GPU pipeline test (not the app):** NVENC H.264 and HEVC encoded a 1080p60
-  screen capture at 59.1 to 60.0 fps, 0 frames dropped, encode latency under
-  10 ms at p95. The screen was nearly static in the HEVC runs, so HEVC under
-  motion is not measured.
-- **Quality of the software encoder (not the app):** against x264 as OBS
-  sets it, at equal bitrates on two synthetic clips, rav1e scores higher on
-  scrolling text, and 1 to 2 VMAF points lower on hard motion from 3 Mb/s up
-  ([table](docs/benchmarks.md#quality-at-equal-bitrates-adr-0326)).
+<!-- generated:obs-summary -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/obs-summary-dark.svg" />
+    <img src="docs/assets/benchmarks/obs-summary-light.svg" width="640" alt="Open Record against OBS Studio 32.2.2, 1080p60 recording: processor 9.2 % against 12.1 %; memory (working set) 169 MiB against 243 MiB; video memory 234 MiB against 174 MiB; launch to window shown 325 ms against 1272 ms." />
+  </picture>
+</p>
+<!-- end:obs-summary -->
 
-- **Beside OBS Studio 32.2.2**, same clip, encoder and bitrate, 1080p60
-  recording, 4 short runs each on a computer in use: Open Record shows its
-  window in 0.33 s (OBS 1.27 s) and records with 175 MiB of memory (OBS
-  242 MiB). While recording, Open Record takes about 9 % of a core and OBS
-  12 %, with ranges that overlap (3 and 5 runs, counted in cycles). OBS uses
-  less video memory. Open Record repeats 1 or 2 pictures of about 2870 and
-  OBS 2, over 3 and 2 runs
-  ([every figure and its limits](docs/benchmarks/obs-2026-12-24/README.md)).
+These are a few short runs of a pre-alpha build on a computer in use. The
+processor ranges overlap, and OBS uses less video memory. Games, streaming,
+picture quality and other hardware were not compared. All the figures, their
+limits and how to make them again: [benchmarks](docs/benchmarks.md).
 
-The runs against the pinned OBS version are still to be made
-([the owner's runs](docs/benchmarks.md#the-owners-runs-adr-0326)).
+Measured without OBS beside it:
+
+- **GPU recording pipeline:** NVENC H.264 and HEVC encoded a 1080p60 screen
+  capture at 59.1 to 60.0 fps, 0 frames dropped, encode latency under 10 ms
+  at p95, on a screen that was nearly still in the HEVC runs
+  ([runs](docs/benchmarks/components.md#1080p60-screen-recording-gpu-and-cpu-paths-adr-0017-adr-0018)).
+- **Software encoder against x264**, at equal bitrates on two synthetic
+  clips: higher scores on scrolling text, 1 to 2 VMAF points lower on hard
+  motion from 3 Mb/s up
+  ([table](docs/benchmarks/harness.md#quality-at-equal-bitrates-adr-0326)).
+
 What was tried on which system and hardware is in the
 [support matrix](docs/testing/support-matrix.md).
 

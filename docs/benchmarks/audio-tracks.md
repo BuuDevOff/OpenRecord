@@ -4,7 +4,7 @@ TASK 6.1v. Measured on 2026-12-22 by two benchmarks that print their
 tables in Markdown and write them to Cargo's temporary directory for
 test targets. Round 1's measurements of the same track counts (engine
 without effect chains, encoders one after another on one thread) are in
-[`../benchmarks.md`](../benchmarks.md#audio-with-1-2-6-8-and-16-tracks-engine-taps-encoders-latency);
+[`components.md`](components.md#audio-with-1-2-6-8-and-16-tracks-engine-taps-encoders-latency);
 they are not repeated here.
 
 No real audio device, no hardware encoder and no other application took

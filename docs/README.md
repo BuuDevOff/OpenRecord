@@ -24,8 +24,10 @@ This directory contains all non-code project documentation.
   checkbox gets an entry here before it is marked complete.
 - [`owner-checks.md`](owner-checks.md) — what only the owner can check
   or decide: runs in the app's window, installs, ADR acceptance.
-- [`benchmarks.md`](benchmarks.md) — benchmark methodology, scenarios
-  and the rules for publishing numbers.
+- [`benchmarks.md`](benchmarks.md) — results beside OBS Studio, their
+  limits, and links to the [protocol](benchmarks/protocol.md), the
+  [harness](benchmarks/harness.md) and the
+  [component measurements](benchmarks/components.md).
 - [`testing/`](testing/) — what ran on which system and backend, and what
   that blocks ([support matrix](testing/support-matrix.md)); which tests
   need which hardware ([test plan](testing/hardware-test-plan.md)).

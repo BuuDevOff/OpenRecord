@@ -2,7 +2,7 @@
 
 Raw results of `bench quality-matrix` (ADR-0326) on two clips. The tables
 and what they say are in
-[`../../benchmarks.md`](../../benchmarks.md#quality-at-equal-bitrates-adr-0326).
+[`../harness.md`](../harness.md#quality-at-equal-bitrates-adr-0326).
 
 | File | What it is |
 |---|---|

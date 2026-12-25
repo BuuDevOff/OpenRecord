@@ -5,7 +5,7 @@ wrote them. Each scenario's JSON holds the protocol, the environment,
 every resource sample of every trial (warm-up samples marked), each
 trial's media figures and the summary; `summary.md` holds the tables
 the harness printed. The tables in
-[`../../benchmarks.md`](../../benchmarks.md#results-2026-12-22-round-11-cpu-and-warp-busy-machine)
+[`../harness.md`](../harness.md#results-2026-12-22-round-11-cpu-and-warp-busy-machine)
 are taken from these files.
 
 | Folder | Scenarios | Harness build |

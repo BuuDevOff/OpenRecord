@@ -65,7 +65,7 @@ alpha, the beta or the stable of the gates in
 | Media Foundation, Microsoft's software HEVC | untested: needs the HEVC Video Extensions | no | – |
 | Media Foundation, Microsoft's software VP9, for recordings only (ADR-0343) | component: WebM and MKV recorded through the app's launcher and decoded, where the VP9 Video Extensions are installed; not from the app's window | no | – |
 | A graphics card chosen in Settings > Advanced (ADR-0345) | fakes: made-up cards, WARP and Microsoft's encoder; never a computer with two cards | no | one recording with each card of a computer that has two |
-| rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks.md`](../benchmarks.md#quality-at-equal-bitrates-adr-0326) |
+| rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks/harness.md`](../benchmarks/harness.md#quality-at-equal-bitrates-adr-0326) |
 
 ## Windows: sound
 
@@ -90,7 +90,7 @@ alpha, the beta or the stable of the gates in
 | WHIP | component: a server of the test's own on this computer (`whip_publish`); no other WebRTC software | no | the same |
 | Twitch chat | component: a server on this computer (`twitch_chat`); never Twitch itself | no | the owner's check of a real channel |
 | YouTube and Kick chat, titles and sign-in | component: servers on this computer; no platform, no real account | no | the owner's checks with an account |
-| Instant Delay, by encoder | in [`../benchmarks.md`](../benchmarks.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
+| Instant Delay, by encoder | in [`../benchmarks/components.md`](../benchmarks/components.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
 
 ## Windows: around the app
 
