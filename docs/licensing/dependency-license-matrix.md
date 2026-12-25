@@ -32,7 +32,7 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `0ccf38caeba3acc2…` (line ends as LF).
+- Made from the `Cargo.lock` whose SHA-256 is `89599a1822cb1ba6…` (line ends as LF).
 - It holds 881 packages: 25 workspace crates and 856 third-party crates, 712 of them built for at least one of the six targets.
 - **586 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 516 on linux-x64, 513 on linux-arm64, 410 on mac-x64, 407 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
@@ -816,7 +816,7 @@ tool that requires strict SPDX expressions may reject them.
 | ureq | 3.6.0 | `MIT OR Apache-2.0` | `openrecord-updates` | all six | 35 | 4 |
 | wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | `openrecord-plugins` | all six | 76 | 34 |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-virtual-camera`, `openrecord-virtual-camera-source` | Windows | 11 | 7 |
-| windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
+| windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-capture`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 89 | 2 |
 

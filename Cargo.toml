@@ -29,7 +29,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 # Minimum Rust kept in step with rust-toolchain.toml. GPUI 0.3.0 requires a
 # library feature only stabilised in 1.100 — revisit in ADR-0004 follow-ups.

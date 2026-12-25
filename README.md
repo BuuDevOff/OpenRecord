@@ -32,7 +32,7 @@ Electron, no Tauri, no web shell.
 
 **Pre-alpha. Windows only for now, and not yet stable.** Do not rely on it
 for recordings you cannot afford to lose. Settings files and interfaces can
-still change. The first version for testers is `0.1.0-alpha.1`, on the
+still change. The current version for testers is `0.1.0-alpha.2`, on the
 [releases page](https://github.com/BuuDevOff/OpenRecord/releases); it is
 not code-signed, so Windows warns before it opens the installer.
 

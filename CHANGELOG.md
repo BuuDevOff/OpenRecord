@@ -11,6 +11,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2] - 2026-12-25
+
+The second version for testers, on Windows. As before, it was run on one
+computer (Windows 11, NVIDIA RTX 3090 Ti) and much of it was only tested
+by programs: do not rely on it for a recording you cannot afford to lose.
+No live platform has received a stream from it yet, no microphone was
+tried, and listening on several headsets was tested with fake devices
+only. Nothing is code-signed. Version 0.1.0-alpha.1 cannot read the
+settings this one saves.
+
 Open Record is now open source, under the MIT License, which replaces the
 Open Record License 1.0: selling it is no longer forbidden. Everyone who
 wrote a part of it still owns that part.
@@ -23,6 +33,8 @@ wrote a part of it still owns that part.
   Tested with fake devices only.
 - A sound source can be given another device and keeps its strip, its
   routes and its effects.
+- Recording in AV1 on graphics cards that encode it (GeForce RTX 40 and
+  later), chosen in Settings > Recording. Never run on such a card.
 - A Library tab between Production and Settings, with the recordings, the
   replays and the screenshots Open Record made, and no other file. Videos
   play in the app, with their sound on the default listening device, and
@@ -38,6 +50,8 @@ wrote a part of it still owns that part.
   previews of a 3440×1440 display they take 2.4 ms a picture instead of
   20.9, 10 % of a processor core instead of 59, and 80 MiB of physical
   memory instead of 202. Record and Go Live are drawn as before.
+- Less processor time: at rest 5.8 % of a core instead of 9.5, and while
+  recording 1080p60 9.2 % instead of 15.1, over 2 and 3 short runs.
 - The performance panel shows the memory in use next to the memory
   reserved, and says which engine of the graphics card is the busy one:
   while recording it is mostly the video encoder.
@@ -52,6 +66,9 @@ wrote a part of it still owns that part.
 
 ### Fixed
 
+- A recording of a 60 Hz display no longer repeats pictures it should have
+  replaced: 1 or 2 in 48 seconds instead of 23 to 28, for about 26 MiB more
+  of video memory.
 - Closing a camera no longer leaves a thread and its pictures behind when
   the camera has stopped answering. Not tried on a real camera.
 - A camera that was busy or failed to open is tried again by itself every
