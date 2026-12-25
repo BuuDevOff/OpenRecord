@@ -19,13 +19,15 @@ use super::form::{
 use super::list::transparent;
 use super::{srt_latency, words, Flow};
 use crate::components::{
-    button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
+    button, choice, field, glass_panel, platform_badge, ButtonKind, Choice, FieldMessage, OnChange,
     TextInput,
 };
 use crate::locale::{current, say, say_with, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
+use crate::views::settings::page::{
+    column, error_note, header_with_action, note, page_header, Page,
+};
 use crate::views::settings::SettingsView;
 
 /// Widest the form grows.
@@ -154,9 +156,9 @@ fn server_label(
 }
 
 impl SettingsView {
-    pub(super) fn render_form(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    pub(super) fn render_form(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Page {
         let Flow::Form(form) = &self.destinations.flow else {
-            return div();
+            return column();
         };
         let model = form.model.clone();
         let form_saving = form.saving;
@@ -255,7 +257,7 @@ impl SettingsView {
         }
         panel = panel.child(self.form_buttons(adding, form_saving, palette, cx));
         // As wide as the form, so the header's action lines up with it.
-        column().max_w(px(FORM_WIDTH)).child(header).child(panel)
+        column().narrow(FORM_WIDTH).child(header).child(panel)
     }
 
     /// The server choice and, when needed, the address field.
@@ -548,7 +550,7 @@ impl SettingsView {
         model: &FormModel,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
+    ) -> Choice {
         let protocols = model.protocol_options();
         let labels: Vec<SharedString> = protocols
             .iter()
@@ -567,7 +569,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("destination-protocol", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        segmented(
+        choice(
             "destination-protocol",
             &labels,
             selected,

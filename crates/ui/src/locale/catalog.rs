@@ -575,6 +575,7 @@ keys! {
     RefusedPasteLimit = "service.refused.paste_limit",
     RefusedNameRules = "service.refused.name_rules",
     RefusedNoRoom = "service.refused.no_room",
+    RefusedAlreadyCaptured = "service.refused.already_captured",
     RefusedNoFactoryPreset = "service.refused.no_factory_preset",
     RefusedEffectPresetLimit = "service.refused.effect_preset_limit",
     RefusedNoEffectToSave = "service.refused.no_effect_to_save",
@@ -1989,28 +1990,14 @@ keys! {
     AudioSourcesCaption = "settings.audio.sources.caption",
     /// The button that lists what can be added.
     AudioSourcesAdd = "settings.audio.sources.add",
-    /// The button that lists it again.
-    AudioSourcesLookAgain = "settings.audio.sources.look_again",
-    /// The button that closes the list.
-    AudioSourcesClose = "settings.audio.sources.close",
     /// The devices are being listed.
     AudioSourcesReading = "settings.audio.sources.reading",
     /// They could not be listed, for `{reason}`.
     AudioSourcesNotRead = "settings.audio.sources.not_read",
-    /// The heading of the devices that can be added.
-    AudioSourcesDevices = "settings.audio.sources.devices",
-    /// The heading of the applications that can be added.
-    AudioSourcesApplications = "settings.audio.sources.applications",
     /// Every device is an input already, or there is none.
     AudioSourcesNoDevice = "settings.audio.sources.no_device",
-    /// No other application plays.
-    AudioSourcesNoApplication = "settings.audio.sources.no_application",
     /// No application can be captured here, for `{reason}`.
     AudioSourcesRefused = "settings.audio.sources.refused",
-    /// The heading of the plugins that can be added.
-    AudioSourcesPlugins = "settings.audio.sources.plugins",
-    /// No other installed plugin provides sound.
-    AudioSourcesNoPlugin = "settings.audio.sources.no_plugin",
     /// The button that adds a source.
     AudioSourceAdd = "settings.audio.source.add",
     /// The same for a screen reader, with `{source}`.
@@ -2431,6 +2418,8 @@ keys! {
     VideoRateName = "settings.video.rate_name",
     VideoColour = "settings.video.colour",
     VideoColourChoice = "settings.video.colour_choice",
+    /// The caption of a canvas's shape choice.
+    VideoShapeChoice = "settings.video.shape_choice",
     /// The accessible name of a canvas's colour choice: `{name}` is the
     /// canvas.
     VideoColourName = "settings.video.colour_name",
@@ -4953,6 +4942,23 @@ keys! {
     MonitorDeviceCaption = "settings.audio.monitor_device.caption",
     /// The choice that follows the default playback device.
     MonitorDeviceDefault = "settings.audio.monitor_device.default",
+    MonitorDeviceDefaultNow = "settings.audio.monitor_device.default_now",
+    MonitorDeviceOnly = "settings.audio.monitor_device.default_only",
+    MonitorDeviceNumber = "settings.audio.monitor_device.default_number",
+    MonitorDeviceAdd = "settings.audio.monitor_device.default_add",
+    MonitorDeviceFull = "settings.audio.monitor_device.default_full",
+    MonitorDeviceNoOther = "settings.audio.monitor_device.default_no_other",
+    AudioOutputsTitle = "settings.audio.monitor_device.default_outputs_title",
+    AudioOutputsCaption = "settings.audio.monitor_device.default_outputs_caption",
+    AudioOutputsAdd = "settings.audio.monitor_device.default_outputs_add",
+    AudioOutputsFull = "settings.audio.monitor_device.default_outputs_full",
+    AudioSourceDeviceName = "settings.audio.monitor_device.default_source_device_name",
+    AudioSourceMonitorName = "settings.audio.monitor_device.default_source_monitor_name",
+    AudioDevicesDialogTitle = "settings.audio.monitor_device.default_dialog_title",
+    AudioDevicesDialogCaption = "settings.audio.monitor_device.default_dialog_caption",
+    AudioDevicesDialogClose = "settings.audio.monitor_device.default_dialog_close",
+    MixerDevices = "settings.audio.monitor_device.default_mixer",
+    MixerDevicesName = "settings.audio.monitor_device.default_mixer_name",
     /// The chosen device `{name}`, which is not connected now.
     MonitorDeviceMissing = "settings.audio.monitor_device.missing",
     /// A chosen device whose name was not kept.
@@ -4961,8 +4967,6 @@ keys! {
     MonitorDeviceReading = "settings.audio.monitor_device.reading",
     /// The playback devices could not be read: `{error}`.
     MonitorDeviceReadFailed = "settings.audio.monitor_device.read_failed",
-    /// The monitoring device was not changed: `{error}`.
-    MonitorDeviceNotChanged = "settings.audio.monitor_device.not_changed",
 
     // Encoding on the processor (ADR-0349).
     /// The canvases need `{needed}` GB of the `{free}` GB free.

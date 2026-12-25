@@ -25,7 +25,7 @@ use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer
 use openrecord_application::services::remux::AutoRemux;
 
 use crate::components::{
-    button, field, glass_panel, section_header, segmented, ButtonKind, FieldMessage, FieldState,
+    button, choice, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState,
     OnChange, TextInput, TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
@@ -522,7 +522,7 @@ impl SettingsView {
         let focus = self.focus.get(CONTAINER_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputContainerLabel, language);
-        let choices = segmented(
+        let choices = choice(
             "recording-container",
             &labels,
             selected,
@@ -668,7 +668,7 @@ impl SettingsView {
         let focus = self.focus.get(REMUX_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::RemuxLabel, language);
-        let choices = segmented(
+        let choices = choice(
             "recording-remux",
             &labels,
             selected,
@@ -724,7 +724,7 @@ pub(super) fn chooser(
 }
 
 /// `control` under its title.
-pub(super) fn labelled(title: &'static str, control: Stateful<Div>) -> Div {
+pub(super) fn labelled(title: &'static str, control: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()

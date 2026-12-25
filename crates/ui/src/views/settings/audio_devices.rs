@@ -18,8 +18,9 @@
 //! the report and the causes the ports gave, and says them in the
 //! language it is drawn in.
 //!
-//! The panel starts with the choice of the monitoring device
-//! (`monitor_device.rs`, ADR-0254), read with the report.
+//! What the other panels choose from is read with the report: the
+//! playback devices (`monitor_device.rs`, `audio_outputs.rs`) and what
+//! can be captured (`audio_inputs.rs`).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -28,7 +29,7 @@ use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, SharedString};
 use openrecord_application::ports::audio::BufferSize;
 use openrecord_application::ports::audio_device_settings::{
     AudioDeviceReport, AudioDeviceSettings, BufferChoice, InputDevice, InputDeviceState,
-    MonitorReport,
+    MonitorReport, PlaybackDevice,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 use openrecord_application::services::audio_plan::monitoring::{
@@ -38,7 +39,7 @@ use openrecord_application::services::audio_plan::monitoring::{
 use super::audio_plugins;
 use super::page::{error_note, note};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{glass_panel, section_header, segmented, OnChange};
+use crate::components::{choice, glass_panel, section_header, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -50,8 +51,9 @@ pub(super) const DEVICE_POLL: Duration = Duration::from_secs(1);
 /// The panel's title, which Settings search finds.
 pub(super) const TITLE: Key = Key::AudioDevicesTitle;
 
-#[path = "monitor_device.rs"]
-mod monitor_device;
+/// One read of what can be captured per this many reads of the report:
+/// it asks the system for the applications playing sound too.
+const OFFERS_EVERY: u32 = 5;
 
 /// What the Devices panel holds between frames.
 #[derive(Debug, Default)]
@@ -68,8 +70,9 @@ pub(super) struct DeviceSection {
     saving: bool,
     /// The port's cause when the last buffer size was not set.
     problem: Option<String>,
-    /// The choice of the monitoring device.
-    monitor: monitor_device::MonitorDeviceSection,
+    /// The active playback devices, or the port's cause when they could
+    /// not be listed; `None` until first read.
+    pub(super) playback: Option<Result<Vec<PlaybackDevice>, String>>,
 }
 
 impl DeviceSection {
@@ -298,9 +301,13 @@ pub(super) fn monitor_words(monitor: &MonitorReport, language: Language) -> Stri
 }
 
 /// The lines under an input's name: its state, its buffer and its path
-/// to the monitor.
+/// to the monitor; its state alone while its device is gone, which has
+/// neither.
 pub(super) fn input_lines(input: &InputDevice, language: Language) -> Vec<String> {
     let (_, meaning) = state_words(input.state, language);
+    if input.state == InputDeviceState::Gone {
+        return vec![meaning.to_owned()];
+    }
     let shared = input.shared.map(|shared| {
         let runs_at = buffer_label(shared.runs_at, language);
         let other = buffer_label(shared.other, language);
@@ -354,13 +361,13 @@ impl SettingsView {
         if self.audio_devices.polling {
             return;
         }
-        let Some((devices, offers, routing, choice)) =
+        let Some((devices, offers, routing, playback)) =
             cx.try_global::<UiServices>().map(|services| {
                 (
                     std::sync::Arc::clone(&services.audio_devices),
                     std::sync::Arc::clone(&services.audio_inputs),
                     services.audio.routing.clone(),
-                    monitor_device::ChoiceReader::of(services).map(std::sync::Arc::new),
+                    std::sync::Arc::clone(&services.playback_devices),
                 )
             })
         else {
@@ -368,56 +375,65 @@ impl SettingsView {
         };
         self.audio_devices.polling = true;
         let generation = self.audio_devices.generation;
-        cx.spawn(async move |this, cx| loop {
-            let source = std::sync::Arc::clone(&devices);
-            let reader = choice.clone();
-            let (offers, routing) = (std::sync::Arc::clone(&offers), routing.clone());
-            let (report, choice_now, plugins) = cx
-                .background_executor()
-                .spawn(async move {
-                    (
-                        read_report(source.as_ref()),
-                        reader.map(|reader| reader.read()),
-                        audio_plugins::read(routing.as_deref(), offers.as_ref()),
-                    )
-                })
-                .await;
-            let shown = this
-                .update(cx, |view, cx| {
-                    if view.audio_devices.generation != generation {
-                        // A newer poll, or none, was asked for.
-                        return false;
-                    }
-                    if view.audio_devices.report.as_ref() != Some(&report) {
-                        view.audio_devices.report = Some(report);
-                        cx.notify();
-                    }
-                    if view.audio_inputs.plugins != plugins {
-                        view.audio_inputs.plugins = plugins;
-                        cx.notify();
-                    }
-                    let monitor = &mut view.audio_devices.monitor;
-                    if choice_now.is_some() && monitor.read != choice_now {
-                        monitor.read = choice_now;
-                        cx.notify();
-                    }
-                    if view.category != SettingsCategory::Audio {
-                        view.audio_devices.stop();
-                        return false;
-                    }
-                    true
-                })
-                .unwrap_or(false);
-            if !shown {
-                break;
-            }
-            cx.background_executor().timer(DEVICE_POLL).await;
-            // Stopped while waiting: no read is made.
-            let live = this
-                .update(cx, |view, _| view.audio_devices.generation == generation)
-                .unwrap_or(false);
-            if !live {
-                break;
+        cx.spawn(async move |this, cx| {
+            let mut reads = 0_u32;
+            loop {
+                let source = std::sync::Arc::clone(&devices);
+                let playback = std::sync::Arc::clone(&playback);
+                let (offers, routing) = (std::sync::Arc::clone(&offers), routing.clone());
+                let list_offers = reads.is_multiple_of(OFFERS_EVERY);
+                reads = reads.wrapping_add(1);
+                let (report, playback, offered, plugins) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        (
+                            read_report(source.as_ref()),
+                            playback.playback_devices().map_err(|e| e.to_string()),
+                            list_offers.then(|| offers.offers().map_err(|e| e.to_string())),
+                            audio_plugins::read(routing.as_deref(), offers.as_ref()),
+                        )
+                    })
+                    .await;
+                let shown = this
+                    .update(cx, |view, cx| {
+                        if view.audio_devices.generation != generation {
+                            // A newer poll, or none, was asked for.
+                            return false;
+                        }
+                        if view.audio_devices.report.as_ref() != Some(&report) {
+                            view.audio_devices.report = Some(report);
+                            cx.notify();
+                        }
+                        if view.audio_inputs.plugins != plugins {
+                            view.audio_inputs.plugins = plugins;
+                            cx.notify();
+                        }
+                        if view.audio_devices.playback.as_ref() != Some(&playback) {
+                            view.audio_devices.playback = Some(playback);
+                            cx.notify();
+                        }
+                        if offered.is_some() && view.audio_inputs.offers != offered {
+                            view.audio_inputs.offers = offered;
+                            cx.notify();
+                        }
+                        if view.category != SettingsCategory::Audio {
+                            view.audio_devices.stop();
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !shown {
+                    break;
+                }
+                cx.background_executor().timer(DEVICE_POLL).await;
+                // Stopped while waiting: no read is made.
+                let live = this
+                    .update(cx, |view, _| view.audio_devices.generation == generation)
+                    .unwrap_or(false);
+                if !live {
+                    break;
+                }
             }
         })
         .detach();
@@ -469,7 +485,6 @@ impl SettingsView {
         let language = locale::language(cx);
         let mut panel = glass_panel(palette)
             .child(section_header(text(TITLE, language), None, palette))
-            .children(self.monitor_device_rows(palette, cx))
             .child(note(text(Key::AudioDevicesCaption, language), palette));
         let report = match &self.audio_devices.report {
             None => return panel.child(note(text(Key::AudioDevicesReading, language), palette)),
@@ -575,7 +590,7 @@ impl SettingsView {
         let focus = self.focus.get("audio-buffer", source.0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         Some(
-            segmented(
+            choice(
                 SharedString::from(format!("audio-buffer-{}", source.0)),
                 &labels,
                 selected,

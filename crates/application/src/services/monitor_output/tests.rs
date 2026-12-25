@@ -893,3 +893,74 @@ fn two_outputs_do_not_hear_each_other_in_a_circle() {
     assert!(rig.muted_on(on_speakers, headset));
     assert!(rig.muted_on(on_headset, speakers));
 }
+
+#[test]
+fn the_monitor_plays_on_two_headsets_and_keeps_what_either_would_feed_back() {
+    let rig = Rig::new();
+    let laptop = rig.monitor("Laptop microphone", capture("laptop-mic"));
+    let usb = rig.monitor("Headset microphone", capture("headset-mic"));
+    let file = rig.monitor("Network", InputKind::Capture(device("absent")));
+    rig.routing
+        .set_monitoring_devices(None, &[headset()])
+        .unwrap();
+    rig.routing_changed();
+    let mut playing = rig.engine.playing();
+    playing.sort();
+    assert_eq!(playing, ["headset", "speakers"]);
+    // Both play one mix: neither microphone may be in it.
+    assert!(rig.muted_on_monitor(laptop));
+    assert!(rig.muted_on_monitor(usb));
+    assert!(!rig.muted_on_monitor(file));
+    let on = |id: &str| MonitorOutputState::Playing(AudioEndpointId::new(id));
+    assert_eq!(
+        rig.outputs.monitor_states(),
+        [on("speakers"), on("headset")]
+    );
+
+    // One headset unplugged: the speakers play on, and are still guarded.
+    rig.devices.remove("headset");
+    rig.devices_changed();
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+    assert!(rig.muted_on_monitor(laptop));
+    assert_eq!(
+        rig.outputs.monitor_states(),
+        [
+            on("speakers"),
+            MonitorOutputState::Failed(MonitorFailure::NoDevice)
+        ]
+    );
+    assert_eq!(rig.outputs.state(), on("speakers"));
+
+    // The other device taken away: nothing of it is left.
+    rig.routing.set_monitoring_devices(None, &[]).unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.outputs.monitor_states(), [on("speakers")]);
+    assert!(!rig.muted_on_monitor(usb));
+}
+
+#[test]
+fn a_device_the_monitor_plays_on_already_is_not_played_on_twice() {
+    let rig = Rig::new();
+    rig.monitor("Network", InputKind::Capture(device("absent")));
+    rig.routing
+        .set_monitoring_devices(None, &[headset()])
+        .unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing().len(), 2);
+
+    // The headset becomes the default device: once on it, not twice.
+    rig.devices.set_default("headset");
+    rig.devices_changed();
+    assert_eq!(rig.engine.playing(), ["headset"]);
+    assert_eq!(
+        rig.outputs.monitor_states()[0],
+        MonitorOutputState::Failed(MonitorFailure::AlreadyPlaying)
+    );
+
+    // And both again once the default device is another.
+    rig.devices.set_default("speakers");
+    rig.devices_changed();
+    let mut playing = rig.engine.playing();
+    playing.sort();
+    assert_eq!(playing, ["headset", "speakers"]);
+}

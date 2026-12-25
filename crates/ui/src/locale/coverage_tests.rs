@@ -108,6 +108,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a log line, never shown",
     ),
     (
+        "components/select.rs",
+        "Choice",
+        "a type's name in its Debug output, never shown",
+    ),
+    (
         "components/text_input.rs",
         "secrets are not loaded back",
         "a debug assertion's message, never shown",

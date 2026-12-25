@@ -53,7 +53,7 @@ use self::draft::{error_key, shown, DelayDraft, EntryField};
 use super::page::{column, error_note, note, page_header, page_note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
+    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
     FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
@@ -619,7 +619,7 @@ impl SettingsView {
                 category.summary_in(language),
                 palette,
             ))
-            .child(page_note(text(note_key(cx), language), palette))
+            .wide(page_note(text(note_key(cx), language), palette))
             .child(self.delay_section(palette, cx))
             .child(self.delay_plan_section(palette, cx))
             .child(self.delay_presets_section(palette, cx))
@@ -748,7 +748,7 @@ impl SettingsView {
             .gap(px(spacing::M))
             .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .child(
-                segmented(UNIT, &labels, selected, &focus, ringed, palette, &on_select)
+                choice(UNIT, &labels, selected, &focus, ringed, palette, &on_select)
                     .aria_label(title),
             )
     }

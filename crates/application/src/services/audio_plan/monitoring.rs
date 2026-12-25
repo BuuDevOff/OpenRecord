@@ -113,7 +113,8 @@ pub fn monitoring_device(document: &RoutingDocument) -> EndpointSelector {
 }
 
 /// The playback device `device` remembers.
-fn playback_selector(device: &openrecord_domain::audio_routing::DeviceRef) -> EndpointSelector {
+#[must_use]
+pub fn playback_selector(device: &openrecord_domain::audio_routing::DeviceRef) -> EndpointSelector {
     EndpointSelector::Device(DeviceRef {
         flow: AudioFlow::Render,
         id: AudioEndpointId::new(device.endpoint_id.clone()),
@@ -122,14 +123,22 @@ fn playback_selector(device: &openrecord_domain::audio_routing::DeviceRef) -> En
 }
 
 /// Every bus the routing plays on a device: the monitoring bus
-/// ([`monitor_output_request`]) first, then each device output whose
-/// device was chosen (ADR-0323). The same rules hold for all: what would
+/// ([`monitor_output_request`]) first, once for each of its devices
+/// (ADR-0361), then each device output whose device was chosen
+/// (ADR-0323). A bus on several devices has as many requests, each with
+/// another device. The same rules hold for all: what would
 /// feed back is kept off the bus before its device opens.
 #[must_use]
 pub fn output_requests(document: &RoutingDocument) -> Vec<MonitorOutputRequest> {
     let outputs = document.routes.device_outputs.iter();
+    let monitor = document.monitoring_bus().map(|bus| bus.id);
+    let also = document.routes.monitoring.also.iter();
     monitor_output_request(document)
         .into_iter()
+        .chain(monitor.into_iter().flat_map(|bus| {
+            also.clone()
+                .map(move |device| MonitorOutputRequest::new(bus, playback_selector(device)))
+        }))
         .chain(
             outputs.map(|output| {
                 MonitorOutputRequest::new(output.bus, playback_selector(&output.device))

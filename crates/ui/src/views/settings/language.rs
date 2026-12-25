@@ -16,7 +16,7 @@ use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, segmented, OnChange};
+use crate::components::{choice, glass_panel, section_header, OnChange};
 use crate::locale::{self, fill, text, Key, Language, LanguageChoice, Locale, SystemLanguage};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -129,7 +129,7 @@ impl SettingsView {
         let focus = self.focus.get("general-language", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::LanguageTitle, language);
-        let choices = segmented(
+        let choices = choice(
             "language", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(title);

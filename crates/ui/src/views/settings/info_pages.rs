@@ -358,7 +358,7 @@ impl SettingsView {
                     &said(PRIVACY_LATER, language),
                     palette,
                 )),
-            _ => div(),
+            _ => column(),
         };
         page.into_any_element()
     }

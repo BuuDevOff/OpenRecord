@@ -48,24 +48,28 @@ struct Key {
 impl Key {
     fn of(
         requests: Vec<MonitorOutputRequest>,
-        playing: &[(BusId, MonitorOutput)],
+        playing: &[Played],
         sources: &[SourcePlan],
         recording: Vec<(SourceKey, AudioEndpointId)>,
     ) -> Self {
-        let asked: Vec<BusId> = requests.iter().map(|request| request.bus).collect();
-        let left = playing.iter().filter(|(bus, _)| !asked.contains(bus));
+        let asked: Vec<(BusId, EndpointSelector)> = requests
+            .iter()
+            .map(|request| (request.bus, request.device.clone()))
+            .collect();
+        let left = playing
+            .iter()
+            .filter(|played| !asked.iter().any(|(bus, device)| played.is_of(*bus, device)));
         Self {
             outputs: requests
                 .into_iter()
-                .map(|request| (request.bus, Some(request.device)))
+                .map(|request| {
+                    let on = playing_on(playing, request.bus, &request.device);
+                    let on = on.map(|output| output.endpoint.id.clone());
+                    (request.bus, Some(request.device), on)
+                })
                 // An output whose device was taken away plays on until its
                 // owner closes it.
-                .chain(left.map(|(bus, _)| (*bus, None)))
-                .map(|(bus, device)| {
-                    let playing = playing_on(playing, bus);
-                    let playing = playing.map(|output| output.endpoint.id.clone());
-                    (bus, device, playing)
-                })
+                .chain(left.map(|played| (played.bus, None, Some(played.output.endpoint.id.clone()))))
                 .collect(),
             sources: sources
                 .iter()
@@ -76,18 +80,38 @@ impl Key {
     }
 }
 
-/// The device `bus` plays on, while its output is open.
-fn playing_on(playing: &[(BusId, MonitorOutput)], bus: BusId) -> Option<&MonitorOutput> {
+/// A device a bus plays on, while that output is open.
+#[derive(Debug)]
+struct Played {
+    bus: BusId,
+    /// The device asked for, which tells apart the outputs of a bus
+    /// played on several.
+    device: EndpointSelector,
+    output: MonitorOutput,
+}
+
+impl Played {
+    fn is_of(&self, bus: BusId, device: &EndpointSelector) -> bool {
+        self.bus == bus && self.device == *device
+    }
+}
+
+/// The endpoint `bus` plays on for `device`, while that output is open.
+fn playing_on<'a>(
+    playing: &'a [Played],
+    bus: BusId,
+    device: &EndpointSelector,
+) -> Option<&'a MonitorOutput> {
     playing
         .iter()
-        .find(|(played, _)| *played == bus)
-        .map(|(_, output)| output)
+        .find(|played| played.is_of(bus, device))
+        .map(|played| &played.output)
 }
 
 #[derive(Debug, Default)]
 struct State {
-    /// The device each bus plays on, while its output is open.
-    playing: Vec<(BusId, MonitorOutput)>,
+    /// The devices the buses play on, while their outputs are open.
+    playing: Vec<Played>,
     /// The last verdict, until the devices change.
     cached: Option<(Key, Verdict)>,
     /// Feeds muted on the last guarded plan, to log changes only.
@@ -158,17 +182,27 @@ impl MonitorGuard {
         })
     }
 
-    /// The device `bus` plays on now (`None`: its output is closed).
+    /// The endpoint `bus` plays on now for `device`, one of the devices it
+    /// is asked to play on (`None`: that output is closed).
     /// Plans are guarded for it as well as for the device the routing
     /// gives the bus, so a plan sent while the output still plays on its
     /// former device cannot feed back into that one either.
-    pub fn set_playing(&self, bus: BusId, output: Option<MonitorOutput>) {
+    pub fn set_playing(
+        &self,
+        bus: BusId,
+        device: &EndpointSelector,
+        output: Option<MonitorOutput>,
+    ) {
         let mut state = self.lock();
-        if output.is_none() && playing_on(&state.playing, bus).is_none() {
+        if output.is_none() && playing_on(&state.playing, bus, device).is_none() {
             return;
         }
-        state.playing.retain(|(played, _)| *played != bus);
-        state.playing.extend(output.map(|output| (bus, output)));
+        state.playing.retain(|played| !played.is_of(bus, device));
+        state.playing.extend(output.map(|output| Played {
+            bus,
+            device: device.clone(),
+            output,
+        }));
         state.cached = None;
     }
 
@@ -184,12 +218,29 @@ impl MonitorGuard {
         resolve(self.backend.as_ref(), selector)
     }
 
-    fn verdict(&self, key: &Key, playing: &[(BusId, MonitorOutput)], plan: &MixPlan) -> Verdict {
-        let mut found = Vec::with_capacity(key.outputs.len());
-        for (bus, device, _) in &key.outputs {
-            match self.risks(key, device.as_ref(), playing_on(playing, *bus), plan) {
-                Some(risks) => found.push((*bus, risks)),
-                None => return Verdict::Blocked,
+    fn verdict(&self, key: &Key, playing: &[Played], plan: &MixPlan) -> Verdict {
+        let mut found: Vec<(BusId, Vec<FeedbackRisk>)> = Vec::with_capacity(key.outputs.len());
+        for (bus, device, endpoint) in &key.outputs {
+            let on = playing
+                .iter()
+                .filter(|played| played.bus == *bus)
+                .map(|played| &played.output)
+                .find(|output| Some(&output.endpoint.id) == endpoint.as_ref());
+            let Some(risks) = self.risks(key, device.as_ref(), on, plan) else {
+                return Verdict::Blocked;
+            };
+            // What feeds back into one device of a bus is kept off the
+            // bus, so off its other devices too: they play one mix.
+            match found.iter_mut().find(|(known, _)| known == bus) {
+                Some((_, known)) => {
+                    known.extend(
+                        risks
+                            .into_iter()
+                            .filter(|r| !known.contains(r))
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                None => found.push((*bus, risks)),
             }
         }
         Verdict::Risks(found)
@@ -282,7 +333,9 @@ impl PlanGuard for MonitorGuard {
             &plan.sources,
             self.recording(|key| plan.sources.iter().any(|source| source.key == key)),
         );
-        let buses: Vec<BusId> = key.outputs.iter().map(|(bus, ..)| *bus).collect();
+        let mut buses: Vec<BusId> = key.outputs.iter().map(|(bus, ..)| *bus).collect();
+        buses.sort_unstable();
+        buses.dedup();
         let verdict = match &state.cached {
             Some((cached, verdict)) if *cached == key => verdict.clone(),
             _ => {

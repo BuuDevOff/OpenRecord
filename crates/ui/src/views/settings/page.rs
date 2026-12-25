@@ -6,26 +6,17 @@ use std::collections::HashMap;
 
 use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
 
+pub(super) use super::page_grid::{column, Page};
 use super::SettingsView;
 use crate::components::{focus_ring, glass_panel, icon, section_header, IconName};
 use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, icon_size, line_height, px, spacing};
 
-/// Widest a page grows, so lines stay readable on wide windows.
+/// Widest a line of prose grows, so it stays readable on wide windows.
 pub(super) const MAX_WIDTH: f32 = 720.0;
 /// Border width of the controls that take a ring.
 pub(super) const CONTROL_BORDER: f32 = 1.0;
-
-/// The column a page is laid out in.
-pub(super) fn column() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::L))
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-}
 
 thread_local! {
     /// The line the page being built says under its title about a
@@ -73,6 +64,7 @@ pub(super) fn page_header(
         .child(
             div()
                 .text_size(px(font_size::BODY))
+                .max_w(px(MAX_WIDTH))
                 .text_color(palette.text_muted)
                 .child(summary.into()),
         )

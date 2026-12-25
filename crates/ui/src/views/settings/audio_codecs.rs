@@ -23,7 +23,7 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::audio_settings::{AudioEdit, TrackRow};
 use super::SettingsView;
-use crate::components::{segmented, OnChange};
+use crate::components::{select, OnChange};
 use crate::locale::{self, fill, Key, Language};
 use crate::theme::Palette;
 
@@ -137,7 +137,7 @@ impl SettingsView {
         let key = track.get();
         let focus = self.focus.get(CODEC_FOCUS, key, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choice = segmented(
+        let choice = select(
             SharedString::from(format!("{CODEC_FOCUS}-{key}")),
             &labels,
             selected,

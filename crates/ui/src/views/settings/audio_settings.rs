@@ -43,11 +43,12 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::audio_channels::{self, ChannelEdit};
 use super::audio_codecs;
-use super::page::{column, error_note, note, page_header};
+use super::page::{column, error_note, note, page_header, page_note};
 use super::status_pages::{audio_page, facts_panel, routing_service, AudioRouting};
 use super::{service_status, SettingsCategory, SettingsView};
 use crate::components::{
-    button, glass_panel, section_header, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
+    button, choice, glass_panel, section_header, select, toggle, ButtonKind, OnChange,
+    SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -105,6 +106,11 @@ pub(super) enum AudioEdit {
     /// Change the VOD track or a channel's mix (`audio_channels.rs`).
     Channel(ChannelEdit),
 }
+
+/// Narrowest the label of a row is drawn beside its control, and the
+/// label of a track, which is short, beside its several ones.
+const LABEL_MIN: f32 = 180.0;
+const TRACK_LABEL_MIN: f32 = 110.0;
 
 /// The layouts a track can have, in the order the page offers them.
 pub(super) const LAYOUTS: [ChannelLayout; 4] = [
@@ -510,11 +516,23 @@ pub(super) fn control_row(
     control: Option<AnyElement>,
     palette: &Palette,
 ) -> Div {
+    row_from(LABEL_MIN, title, caption, control, palette)
+}
+
+/// [`control_row`] whose label is at least `label_min` wide beside its
+/// control: less for a short one with several controls.
+fn row_from(
+    label_min: f32,
+    title: impl Into<SharedString>,
+    caption: impl Into<SharedString>,
+    control: Option<AnyElement>,
+    palette: &Palette,
+) -> Div {
     let label = div()
         .flex()
         .flex_col()
         .flex_1()
-        .min_w(px(180.0))
+        .min_w(px(label_min))
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
@@ -536,7 +554,7 @@ pub(super) fn control_row(
         .gap_y(px(spacing::S))
         .py(px(spacing::XS))
         .child(label)
-        .children(control.map(|control| div().flex_none().child(control)))
+        .children(control.map(|control| div().min_w_0().max_w_full().child(control)))
 }
 
 impl SettingsView {
@@ -545,7 +563,7 @@ impl SettingsView {
     /// executor, so what the page says of its tracks (their layout, what
     /// stops a recording, the monitoring buses that feed them) follows an
     /// edit made in the matrix, the mixer or the patchbay, and an undo.
-    fn follow_audio_routing(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn follow_audio_routing(&mut self, cx: &mut Context<'_, Self>) {
         if self.audio_edits.following.is_some() {
             return;
         }
@@ -642,17 +660,19 @@ impl SettingsView {
         if let Ok(Some(document)) = &document {
             let locked = outputs_run_now(cx);
             page = page
+                .child(self.monitor_panel(document, palette, cx))
+                .child(self.inputs_panel(document, palette, cx))
+                .child(self.outputs_panel(document, palette, cx))
                 .child(self.tracks_panel(document, locked, palette, cx))
                 .child(self.stream_panel(document, locked, palette, cx))
                 .child(self.channels_panel(document, locked, palette, cx))
-                .child(self.inputs_panel(document, palette, cx))
-                .child(self.routing_panel(palette, cx))
-                .child(self.devices_panel(palette, cx));
+                .child(self.devices_panel(palette, cx))
+                .across(self.routing_panel(palette, cx));
             if locked {
-                page = page.child(note(text(OUTPUTS_RUN, language), palette));
+                page = page.wide(page_note(text(OUTPUTS_RUN, language), palette));
             }
             if let Some(problem) = &self.audio_edits.problem {
-                page = page.child(error_note(
+                page = page.wide(error_note(
                     "audio-settings-error",
                     problem.text(language),
                     palette,
@@ -688,7 +708,13 @@ impl SettingsView {
         for row in track_rows(document) {
             let caption = track_caption(&row, language);
             let controls = (!locked).then(|| self.track_controls(&row, palette, cx));
-            panel = panel.child(control_row(row.name.clone(), caption, controls, palette));
+            panel = panel.child(row_from(
+                TRACK_LABEL_MIN,
+                row.name.clone(),
+                caption,
+                controls,
+                palette,
+            ));
         }
         let choices = default_choices(document);
         let current = document.routes.default_playback;
@@ -710,7 +736,7 @@ impl SettingsView {
             });
             let focus = self.focus.get("audio-default-track", 0, cx);
             let ringed = self.visible_focus.as_ref() == Some(&focus);
-            let choice = segmented(
+            let choice = choice(
                 "audio-default-track",
                 &labels,
                 selected,
@@ -741,7 +767,7 @@ impl SettingsView {
         let key = row.id.get();
         let track = row.id;
         let view = cx.entity().downgrade();
-        let mut controls = div().flex().flex_wrap().items_center().gap(px(spacing::M));
+        let mut controls = div().flex().flex_wrap().items_center().gap(px(spacing::S));
         controls = controls
             .child(self.layout_choice(row, palette, cx))
             .children(self.codec_choice(row, palette, cx));
@@ -769,7 +795,7 @@ impl SettingsView {
             if let Some(selected) = row.bitrate_index() {
                 let ringed = self.visible_focus.as_ref() == Some(&focus);
                 controls = controls.child(
-                    segmented(
+                    select(
                         SharedString::from(format!("audio-bitrate-{key}")),
                         &labels,
                         selected,
@@ -873,7 +899,7 @@ impl SettingsView {
         let key = row.id.get();
         let focus = self.focus.get("audio-layout", key, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        segmented(
+        select(
             SharedString::from(format!("audio-layout-{key}")),
             &labels,
             selected,
@@ -951,7 +977,7 @@ impl SettingsView {
         if let Some(selected) = selected {
             return panel.child(
                 div().flex().flex_wrap().child(
-                    segmented(
+                    choice(
                         "audio-stream-mix",
                         &labels,
                         selected,

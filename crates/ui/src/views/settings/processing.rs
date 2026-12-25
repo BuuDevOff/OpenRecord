@@ -24,7 +24,7 @@ use openrecord_application::ApplicationError;
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, segmented, OnChange};
+use crate::components::{choice, glass_panel, section_header, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -284,7 +284,7 @@ impl SettingsView {
         });
         let focus = self.focus.get(id, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        segmented(id, &labels, selected, &focus, ringed, palette, &on_select)
+        choice(id, &labels, selected, &focus, ringed, palette, &on_select)
             .aria_label(text(title, locale::language(cx)))
             .into_any_element()
     }

@@ -179,7 +179,6 @@ mod tests {
     fn the_page_draws_its_panels_one_under_another_in_the_smallest_window() {
         use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity, Window};
 
-        use super::super::page::MAX_WIDTH;
         use crate::services::UiServices;
         use crate::theme::{Appearance, ThemeSettings};
         use crate::views::settings::SettingsView;
@@ -204,7 +203,6 @@ mod tests {
                 .debug_bounds(tag)
                 .unwrap_or_else(|| panic!("{tag} was not drawn"));
             assert!(panel.origin.y >= bottom, "{tag} overlaps the panel above");
-            assert!(panel.size.width <= px(MAX_WIDTH), "{tag}: {panel:?}");
             assert!(panel.right() <= px(960.0), "{tag}: {panel:?}");
             assert!(panel.size.height > px(0.0), "{tag}: {panel:?}");
             bottom = panel.bottom();

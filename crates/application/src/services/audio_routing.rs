@@ -157,9 +157,13 @@ pub enum AudioRoutingError {
     /// of range.
     #[error("the effect preset has no effect, too many, or a value out of range")]
     InvalidEffectPreset,
-    /// The routing cannot hold another input; nothing changed.
-    #[error("the routing has no room for another input")]
+    /// The routing cannot hold another input, output or monitoring
+    /// device; nothing changed.
+    #[error("the routing has no room for another input or output")]
     NoRoom(Vec<RoutingIssue>),
+    /// Another input captures this already; nothing changed.
+    #[error("{0} captures this already")]
+    AlreadyCaptured(String),
     /// No factory effect preset has this index.
     #[error("factory effect preset {0} does not exist")]
     UnknownFactoryPreset(usize),

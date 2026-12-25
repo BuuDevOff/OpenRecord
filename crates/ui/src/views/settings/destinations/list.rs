@@ -19,7 +19,7 @@ use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{
-    column, error_note, header_with_action, page_header, page_note,
+    column, error_note, header_with_action, page_header, page_note, Page,
 };
 use crate::views::settings::{SettingsCategory, SettingsView};
 
@@ -72,7 +72,7 @@ impl SettingsView {
         .on_click(cx.listener(|view, _, _, cx| view.open_picker(cx)))
     }
 
-    fn render_list(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    fn render_list(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Page {
         let category = SettingsCategory::Destinations;
         let header = page_header(
             category.label_in(current()),
@@ -109,9 +109,9 @@ impl SettingsView {
         } else {
             page.child(header_with_action(header, self.add_button(palette, cx)))
         };
-        page = page.child(page_note(current_persistence_note(cx), palette));
+        page = page.wide(page_note(current_persistence_note(cx), palette));
         if let Some(notice) = &self.destinations.notice {
-            page = page.child(error_note("destinations-notice", notice.said(), palette));
+            page = page.wide(error_note("destinations-notice", notice.said(), palette));
         }
         let panel = if destinations.is_empty() {
             glass_panel(palette)

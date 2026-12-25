@@ -4,10 +4,26 @@
 //! (ADR-0136).
 
 use openrecord_domain::audio_routing::{
-    separation_issues, BusId, DeviceRef, InputId, MonitorMode, RoutingIssue,
+    separation_issues, validate, BusId, DeviceRef, InputId, MonitorMode, RoutingCommand,
+    RoutingDocument, RoutingIssue,
 };
 
 use super::{AudioRoutingError, AudioRoutingService, EditOutcome};
+
+/// `command`, unless it makes a valid `draft` invalid: that would stay
+/// pending, with nothing to show where. A draft left invalid by the user
+/// takes it as it is.
+fn fitting(
+    draft: &RoutingDocument,
+    command: RoutingCommand,
+) -> Result<RoutingCommand, AudioRoutingError> {
+    let mut with = draft.clone();
+    command.apply(&mut with)?;
+    match validate(&with) {
+        Err(issues) if validate(draft).is_ok() => Err(AudioRoutingError::NoRoom(issues)),
+        _ => Ok(command),
+    }
+}
 
 impl AudioRoutingService {
     /// Set how `input` is monitored: off, on the monitoring bus only, or
@@ -73,6 +89,44 @@ impl AudioRoutingService {
         }
     }
 
+    /// Make the monitoring bus play on `device` (`None`: the default
+    /// playback device) and on each device of `also` at the same time, as
+    /// one undoable edit (ADR-0361). The same devices again change
+    /// nothing. The plan does not change: the owner of the outputs opens
+    /// and closes the devices.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioRoutingError::Monitor`] for a device that a monitored
+    /// input records, and [`AudioRoutingError::NoRoom`], when the routing
+    /// is valid, for a device given twice or more of them than
+    /// [`MAX_MONITOR_DEVICES`](openrecord_domain::audio_routing::limits::MAX_MONITOR_DEVICES):
+    /// nothing changes then. The other errors of an edit (storage,
+    /// engine).
+    pub fn set_monitoring_devices(
+        &self,
+        device: Option<&DeviceRef>,
+        also: &[DeviceRef],
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let mut refused = None;
+        let outcome = self.edit_in(None, |draft| {
+            let command = match draft.monitoring_devices_command(device.cloned(), also.to_vec()) {
+                Ok(command) => command?,
+                Err(error) => {
+                    refused = Some(error.into());
+                    return None;
+                }
+            };
+            fitting(draft, command)
+                .map_err(|error| refused = Some(error))
+                .ok()
+        })?;
+        match refused {
+            Some(error) => Err(error),
+            None => Ok(outcome),
+        }
+    }
+
     /// Make the device output `bus` play on `device` (`None`: nowhere),
     /// as one undoable edit (ADR-0323). The same device again changes
     /// nothing. The plan does not change: the owner of the outputs opens
@@ -80,8 +134,10 @@ impl AudioRoutingService {
     ///
     /// # Errors
     ///
-    /// [`AudioRoutingError::Command`] for a bus that is no device output;
-    /// the other errors of an edit (storage, engine).
+    /// [`AudioRoutingError::Command`] for a bus that is no device output,
+    /// and [`AudioRoutingError::NoRoom`], when the routing is valid, for
+    /// more outputs than play at once: nothing changes then. The other
+    /// errors of an edit (storage, engine).
     pub fn set_device_output(
         &self,
         bus: BusId,
@@ -89,16 +145,19 @@ impl AudioRoutingService {
     ) -> Result<EditOutcome, AudioRoutingError> {
         let mut refused = None;
         let outcome = self.edit_in(None, |draft| {
-            match draft.device_output_command(bus, device.cloned()) {
-                Ok(command) => command,
+            let command = match draft.device_output_command(bus, device.cloned()) {
+                Ok(command) => command?,
                 Err(error) => {
-                    refused = Some(error);
-                    None
+                    refused = Some(error.into());
+                    return None;
                 }
-            }
+            };
+            fitting(draft, command)
+                .map_err(|error| refused = Some(error))
+                .ok()
         })?;
         match refused {
-            Some(error) => Err(error.into()),
+            Some(error) => Err(error),
             None => Ok(outcome),
         }
     }

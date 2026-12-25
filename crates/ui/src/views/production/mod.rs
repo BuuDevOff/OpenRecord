@@ -68,8 +68,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Action, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, Subscription, Task, Window,
+    div, prelude::*, Action, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, Pixels, Point, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
@@ -107,6 +107,7 @@ use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::on_air_switch::switch_alone;
+use super::settings::AudioDevicesDialog;
 use super::shell::Shell;
 use crate::exposure::Exposed;
 use crate::locale::{Key, Locale, Reason, Sentence};
@@ -268,6 +269,8 @@ pub struct ProductionView {
     /// The field of the dialog that just closed, until the next draw: if
     /// it still holds the focus, the view takes it back.
     closed_setup_field: Option<FocusHandle>,
+    /// The audio devices over the tab, while the mixer has them open.
+    pub(in crate::views) devices: Option<Entity<AudioDevicesDialog>>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
     /// The Go Live control's stream (ADR-0072).
@@ -404,6 +407,7 @@ impl ProductionView {
             camera_setup: None,
             camera_setup_opening: false,
             closed_setup_field: None,
+            devices: None,
             record: RecordState::default(),
             live: LiveState::default(),
             capture: CaptureState::default(),
@@ -587,6 +591,13 @@ impl ProductionView {
             .and_then(CameraSetup::take_pending_focus)
         {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            return;
+        }
+        if let Some(dialog) = &self.devices {
+            let focus = dialog.focus_handle(cx);
+            if !focus.contains_focused(window, cx) {
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            }
             return;
         }
         if let Some(field) = self.closed_setup_field.take() {
@@ -1072,6 +1083,7 @@ impl Render for ProductionView {
             .children(inspector::overlay(&self.inspector, cx))
             .children(transform::overlay(&self.transform, cx))
             .children(canvas_menu)
+            .children(self.devices.clone())
             .child(Exposed::probe(&self.exposed))
     }
 }

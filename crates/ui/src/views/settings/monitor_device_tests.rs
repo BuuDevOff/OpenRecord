@@ -2,15 +2,20 @@
 //! window, then the Audio page in a headless GPUI window over a fake
 //! device list and an in-memory routing. No device is opened.
 
+use std::sync::Arc;
+
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio::AudioDeviceError;
-use openrecord_application::ports::audio_device_settings::NoAudioDeviceSettings;
+use openrecord_application::ports::audio_device_settings::{
+    NoAudioDeviceSettings, PlaybackDevices,
+};
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::MonitorMode;
 
 use super::super::SettingsCategory;
 use super::*;
-use crate::services::AudioServices;
+use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
 fn device(id: &str, name: &str, is_default: bool) -> PlaybackDevice {
@@ -39,38 +44,89 @@ fn listed() -> Vec<PlaybackDevice> {
 
 #[test]
 fn the_options_are_the_default_then_each_device_and_a_missing_choice_stays() {
-    let en = Language::English;
-    let mut choice = Choice {
-        devices: listed(),
-        current: None,
+    let (en, fr) = (Language::English, Language::French);
+    let devices = listed();
+    let shown = |current: Option<&DeviceRef>, taken: &[&DeviceRef], language| {
+        let none = Some(default_words(&devices, language));
+        let (offers, place) = options(&devices, current, none, taken, language);
+        let labels: Vec<String> = offers.into_iter().map(|(label, _)| label).collect();
+        (labels, place)
     };
-    let (labels, devices, selected) = options(&choice, en);
+    let default = "Default playback device (Speakers)";
     assert_eq!(
-        labels,
-        ["Default playback device", "Speakers", "Headphones"]
+        shown(None, &[], en),
+        (
+            vec![default.into(), "Speakers".into(), "Headphones".into()],
+            0
+        )
     );
-    assert_eq!(devices[0], None);
-    assert_eq!(devices[2], Some(reference("phones", Some("Headphones"))));
-    assert_eq!(selected, 0);
-
-    choice.current = Some(reference("phones", None));
-    assert_eq!(options(&choice, en).2, 2);
+    let phones = reference("phones", None);
+    assert_eq!(shown(Some(&phones), &[], en).1, 2);
+    // Not where another row has it, but where it is chosen.
+    assert_eq!(shown(None, &[&phones], en).0, [default, "Speakers"]);
+    assert_eq!(shown(Some(&phones), &[&phones], en).1, 2);
 
     // A chosen device that is not connected is kept, under its name.
-    choice.current = Some(reference("usb", Some("USB headset")));
-    let (labels, devices, selected) = options(&choice, en);
-    assert_eq!(labels[3], "USB headset (not connected)");
-    assert_eq!(devices[3], choice.current);
-    assert_eq!(selected, 3);
-    choice.current = Some(reference("usb", None));
+    let usb = reference("usb", Some("USB headset"));
+    let (labels, place) = shown(Some(&usb), &[], en);
     assert_eq!(
-        options(&choice, Language::French).0[3],
+        (labels[3].as_str(), place),
+        ("USB headset (not connected)", 3)
+    );
+    assert_eq!(
+        shown(Some(&reference("usb", None)), &[], fr).0[3],
         "Un périphérique sans nom (non connecté)"
     );
+    assert_eq!(default_words(&[], fr), "Périphérique de lecture par défaut");
+}
+
+#[test]
+fn headsets_are_added_replaced_and_taken_away_one_by_one() {
+    let (a, b) = (reference("a", None), reference("b", None));
+    let on = |device: Option<&DeviceRef>, also: &[&DeviceRef]| Monitoring {
+        bus: None,
+        device: device.cloned(),
+        also: also.iter().copied().cloned().collect(),
+    };
+    let after = |now: Monitoring, edit| {
+        let (device, also) = devices_after(&now, edit);
+        on(device.as_ref(), &also.iter().collect::<Vec<_>>())
+    };
+    let add = |device: &DeviceRef| MonitorEdit::Add(Some(device.clone()));
+    assert_eq!(after(on(None, &[]), add(&a)), on(None, &[&a]));
+    assert_eq!(after(on(None, &[&a]), add(&b)), on(None, &[&a, &b]));
+    // The first taken away: the next takes its place.
     assert_eq!(
-        options(&choice, Language::French).0[0],
-        "Périphérique de lecture par défaut"
+        after(on(None, &[&a, &b]), MonitorEdit::Remove(0)),
+        on(Some(&a), &[&b])
     );
+    // The last one stays.
+    assert_eq!(
+        after(on(Some(&a), &[]), MonitorEdit::Remove(0)),
+        on(Some(&a), &[])
+    );
+    // The default device is kept in the first place.
+    assert_eq!(
+        after(on(Some(&a), &[]), MonitorEdit::Add(None)),
+        on(None, &[&a])
+    );
+    assert_eq!(
+        after(on(Some(&a), &[&b]), MonitorEdit::Replace(1, None)),
+        on(None, &[&a])
+    );
+
+    // On the default device, the device it is now is not offered again.
+    let names = |now: &Monitoring| -> Vec<String> {
+        let offers = more(now, &listed(), Language::English);
+        offers.into_iter().map(|(label, _)| label).collect()
+    };
+    assert_eq!(names(&on(None, &[])), ["Headphones"]);
+    let phones = reference("phones", None);
+    assert_eq!(
+        names(&on(Some(&phones), &[])),
+        ["Default playback device (Speakers)", "Speakers"]
+    );
+    assert_eq!(names(&on(None, &[&phones])), [] as [std::string::String; 0]);
 }
 
 /// Playback devices from memory.
@@ -127,9 +183,14 @@ fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// A key pressed and released on the choice.
-fn press(view: &Entity<SettingsView>, cx: &mut VisualTestContext, key: &'static str) {
-    let focus = view.update(cx, |view, cx| view.focus.get("monitor-device", 0, cx));
+/// A key pressed and released on the control `kind` and `index`.
+fn press_on(
+    view: &Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+    (kind, index): (&'static str, u64),
+    key: &'static str,
+) {
+    let focus = view.update(cx, |view, cx| view.focus.get(kind, index, cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
     let keystroke = gpui::Keystroke::parse(key).expect("a key name");
@@ -142,36 +203,63 @@ fn press(view: &Entity<SettingsView>, cx: &mut VisualTestContext, key: &'static 
     settle(cx);
 }
 
-fn read(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<Result<Choice, String>> {
-    view.read_with(cx, |view, _| view.audio_devices.monitor.read.clone())
-}
-
-fn problem(view: &Entity<SettingsView>, cx: &VisualTestContext) -> Option<String> {
-    view.read_with(cx, |view, _| view.audio_devices.monitor.problem.clone())
+/// A key on the first monitoring device.
+fn press(view: &Entity<SettingsView>, cx: &mut VisualTestContext, key: &'static str) {
+    press_on(view, cx, ("monitor-device", 0), key);
 }
 
 #[test]
 fn the_monitoring_device_is_chosen_from_the_keyboard_and_saved_in_the_routing() {
     let (view, mut cx, routing) = audio_page(FakePlayback(Ok(listed())));
-    assert_eq!(
-        read(&view, &cx),
-        Some(Ok(Choice {
-            devices: listed(),
-            current: None
-        }))
-    );
     // Right twice from the default: the headphones.
     press(&view, &mut cx, "right");
     press(&view, &mut cx, "right");
     let chosen = Some(reference("phones", Some("Headphones")));
     assert_eq!(routing.document().routes.monitoring.device, chosen);
-    let shown = read(&view, &cx).expect("read").expect("devices");
-    assert_eq!(shown.current, chosen);
-    assert_eq!(problem(&view, &cx), None);
-
     // Home: back to the default playback device.
     press(&view, &mut cx, "home");
     assert_eq!(routing.document().routes.monitoring.device, None);
+}
+
+#[test]
+fn a_second_headset_and_an_output_are_added_and_removed_from_the_page() {
+    let (view, mut cx, routing) = audio_page(FakePlayback(Ok(listed())));
+    let phones = reference("phones", Some("Headphones"));
+    press_on(&view, &mut cx, ("monitor-device-add", 0), "enter");
+    let monitoring = || routing.document().routes.monitoring;
+    assert_eq!(monitoring().device, None);
+    assert_eq!(monitoring().also, std::slice::from_ref(&phones));
+    press_on(&view, &mut cx, ("monitor-device-remove", 0), "enter");
+    assert_eq!(monitoring().device, Some(phones));
+    assert_eq!(
+        monitoring().also,
+        [] as [openrecord_domain::audio_routing::DeviceRef; 0]
+    );
+
+    // The mix on the headphones, then on the speakers, then nowhere.
+    press_on(&view, &mut cx, ("audio-output-add", 1), "end");
+    press_on(&view, &mut cx, ("audio-output-add", 0), "enter");
+    let output = routing.document().buses.last().expect("a bus").clone();
+    assert_eq!(output.name, "Headphones");
+    let on = || {
+        let document = routing.document();
+        document
+            .device_output(output.id)
+            .map(|d| d.endpoint_id.clone())
+    };
+    assert_eq!(on().as_deref(), Some("phones"));
+    let device = ("audio-output-device", output.id.get());
+    press_on(&view, &mut cx, device, "up");
+    assert_eq!(on().as_deref(), Some("speakers"));
+    press_on(&view, &mut cx, device, "home");
+    assert_eq!(on(), None);
+    press_on(
+        &view,
+        &mut cx,
+        ("audio-output-remove", output.id.get()),
+        "enter",
+    );
+    assert!(routing.document().bus(output.id).is_none());
 }
 
 #[test]
@@ -187,7 +275,8 @@ fn a_device_that_would_feed_back_is_refused_in_words() {
         .set_input_monitoring(desktop, MonitorMode::MonitorOnly)
         .unwrap();
     // The page reads the choice again within a poll.
-    cx.executor().advance_clock(super::super::DEVICE_POLL);
+    cx.executor()
+        .advance_clock(super::super::audio_devices::DEVICE_POLL);
     settle(&mut cx);
     press(&view, &mut cx, "home");
     assert_eq!(
@@ -199,23 +288,16 @@ fn a_device_that_would_feed_back_is_refused_in_words() {
             .map(|d| d.endpoint_id),
         Some("phones".to_owned())
     );
-    let said = problem(&view, &cx).expect("the refusal is kept");
-    let words = fill(
-        Key::MonitorDeviceNotChanged,
-        Language::English,
-        &[("error", &said)],
-    );
-    assert!(
-        words.starts_with("The monitoring device was not changed: "),
-        "{words}"
-    );
+    let refused = view.read_with(&cx, |view, _| view.audio_inputs.problem_of(Part::Listening));
+    let words = refused.expect("the refusal is kept");
+    assert!(words.contains("hear itself"), "{words}");
 }
 
 #[test]
-fn without_playback_devices_the_choice_says_why() {
+fn without_playback_devices_the_panels_say_why() {
     let (view, cx, _routing) = audio_page(FakePlayback(Err(AudioDeviceError::NotFound)));
-    assert_eq!(
-        read(&view, &cx),
-        Some(Err(AudioDeviceError::NotFound.to_string()))
-    );
+    let said = view.read_with(&cx, |view, _| view.playback(Language::English));
+    let words = said.expect_err("no device");
+    let cause = AudioDeviceError::NotFound.to_string();
+    assert!(words.contains(&cause), "{words}");
 }

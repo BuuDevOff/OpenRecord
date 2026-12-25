@@ -13,7 +13,7 @@ use openrecord_application::ports::muxing::Codec;
 use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
 
 use super::output::{chooser, labelled, OutputChoice, OutputChoices};
-use crate::components::segmented;
+use crate::components::choice;
 use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -174,7 +174,7 @@ impl SettingsView {
         let focus = self.focus.get(CODEC_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputCodecLabel, language);
-        let control = segmented(
+        let control = choice(
             "recording-codec",
             &labels,
             selected,

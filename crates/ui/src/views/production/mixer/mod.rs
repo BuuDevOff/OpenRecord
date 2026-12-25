@@ -34,7 +34,7 @@ mod strip_layout_tests;
 mod tests;
 mod trim;
 
-use gpui::{prelude::*, px, Context, Div, Role, Window};
+use gpui::{div, prelude::*, px, Context, Div, Role, Stateful, Window};
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::MixerDock;
 
@@ -44,11 +44,12 @@ pub(super) use self::panel::MixerPanel;
 use super::actions::MIXER;
 use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
-use super::ProductionView;
+use super::{ProductionEvent, ProductionView};
 use crate::components::{ghost_button, glass_panel, tab_stop};
 use crate::locale::{self, text, Key};
 use crate::theme::Palette;
 use crate::tokens::radius;
+use crate::views::settings::{AudioDevicesDialog, CloseDevices};
 
 /// Render the mixer dock.
 pub(super) fn render(
@@ -87,6 +88,7 @@ pub(super) fn render(
         }));
     let header = panel_header(said(Key::MixerTitle), palette)
         .child(dock::tabs(view, palette, window, cx))
+        .child(devices_button(palette, window, cx))
         .child(tab_stop(
             dock,
             "mixer-dock",
@@ -121,6 +123,42 @@ pub(super) fn render(
     }
 }
 
+/// The button that opens the audio devices: what comes in, what is heard
+/// and where the mix goes (ADR-0361), in both routing modes.
+fn devices_button(
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let language = locale::language(cx);
+    let button = ghost_button("mixer-devices", false, false, palette)
+        .debug_selector(|| "mixer-devices".to_owned())
+        .role(Role::Button)
+        .aria_label(text(Key::MixerDevicesName, language))
+        .on_click(cx.listener(|view, _, _, cx| view.open_devices(cx)))
+        .child(text(Key::MixerDevices, language));
+    tab_stop(button, "mixer-devices", radius::SM, palette, window, cx)
+}
+
+impl ProductionView {
+    /// Show the audio devices over the tab, in the main window.
+    pub(in crate::views) fn open_devices(&mut self, cx: &mut Context<'_, Self>) {
+        if self.devices.is_some() {
+            return;
+        }
+        let dialog = cx.new(AudioDevicesDialog::new);
+        cx.subscribe(&dialog, |view, _, _: &CloseDevices, cx| {
+            // The focus goes back to the tab as it is drawn without it.
+            view.devices = None;
+            view.request_redraw(cx);
+        })
+        .detach();
+        self.devices = Some(dialog);
+        cx.emit(ProductionEvent::ShowProduction);
+        self.request_redraw(cx);
+    }
+}
+
 /// Render the mixer in a window of its own (ADR-0315): the tabs, then the
 /// strips or the patchbay, open whatever the dock's folding is.
 pub(super) fn render_alone(
@@ -132,6 +170,12 @@ pub(super) fn render_alone(
     let read = window.is_a11y_active();
     glass_panel(palette)
         .overflow_hidden()
-        .child(dock::tabs(view, palette, window, cx))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .child(div().flex_1().child(dock::tabs(view, palette, window, cx)))
+                .child(devices_button(palette, window, cx)),
+        )
         .child(dock::content(view, read, cx))
 }

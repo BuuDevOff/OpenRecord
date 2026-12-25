@@ -25,7 +25,7 @@ use openrecord_domain::stream::profile::{
 };
 use openrecord_domain::stream::Protocol;
 
-use crate::components::{field, segmented, FieldMessage, OnChange, TextInput};
+use crate::components::{choice, field, FieldMessage, OnChange, TextInput};
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
@@ -482,7 +482,7 @@ impl SettingsView {
         let focus = self.focus.get(id, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let control =
-            segmented(id, &labels, selected, &focus, ringed, palette, &on_select).aria_label(label);
+            choice(id, &labels, selected, &focus, ringed, palette, &on_select).aria_label(label);
         field(label, control, FieldMessage::None, palette)
     }
 }

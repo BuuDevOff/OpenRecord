@@ -22,7 +22,7 @@ use openrecord_application::services::adaptive_policy::AdaptiveService;
 
 use super::page::error_note;
 use super::{program_facts, SettingsView};
-use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
+use crate::components::{choice, glass_panel, section_header, toggle, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -204,7 +204,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("adaptive-floor", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
+        let choices = choice(
             "adaptive-floor",
             &labels,
             selected,

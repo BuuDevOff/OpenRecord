@@ -37,8 +37,8 @@ use super::super::SettingsView;
 use super::draft::error_key;
 use super::moved::{moved, Moved};
 use crate::components::{
-    button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
-    OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage, OnChange,
+    TextInput, TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -529,7 +529,7 @@ impl SettingsView {
             .gap(px(spacing::M))
             .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .child(
-                segmented(
+                choice(
                     MODE,
                     &labels,
                     usize::from(each),

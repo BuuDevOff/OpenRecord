@@ -2,8 +2,9 @@
 //! on its monitoring device while the user monitors an input (ADR-0254),
 //! and each device output on the device chosen for it while it hears an
 //! input (ADR-0323). It keeps feedback off them (ADR-0113, ADR-0199).
-//! What is said of the monitor below holds for each of them, one apart
-//! from the other.
+//! The monitoring bus plays on several devices at once when the user
+//! chose them, a headset each (ADR-0361). What is said of the monitor
+//! below holds for each device of each bus, one apart from the other.
 //!
 //! - **Guard.** Every plan the routing service sends goes through a
 //!   [`MonitorGuard`] first ([`AudioRoutingService::set_plan_guard`]):
@@ -35,7 +36,9 @@ use crossbeam_channel::{bounded, never, select, Receiver, Sender};
 use openrecord_domain::audio_routing::BusId;
 use tracing::{info, warn};
 
-use crate::ports::audio::{AudioDeviceBackend, AudioDeviceError, AudioEndpointId};
+use crate::ports::audio::{
+    AudioDeviceBackend, AudioDeviceError, AudioEndpointId, EndpointSelector,
+};
 use crate::ports::audio_engine::{
     AudioEngineError, AudioEnginePort, MonitorOutputHandle, MonitorOutputRequest,
 };
@@ -76,6 +79,9 @@ pub enum MonitorFailure {
     Feedback,
     /// The engine refused the guarded plan.
     Plan,
+    /// Another output of the bus plays on that device already: twice
+    /// there would be twice as loud.
+    AlreadyPlaying,
     /// The engine or the device could not open the output.
     Open,
 }
@@ -100,6 +106,7 @@ impl MonitorFailure {
             Self::NoDevice => "no-device",
             Self::Feedback => "feedback",
             Self::Plan => "plan",
+            Self::AlreadyPlaying => "already-playing",
             Self::Open => "open",
         }
     }
@@ -116,9 +123,13 @@ struct Failed {
     at: Instant,
 }
 
-/// One bus played on a device: the monitoring bus or a device output.
+/// One bus played on one device: the monitoring bus on one of its
+/// devices, or a device output.
 struct Output {
     bus: BusId,
+    /// The device asked for: a bus played on several has an output for
+    /// each.
+    device: EndpointSelector,
     /// What the routing asks for while the bus hears an input.
     wanted: Option<MonitorOutputRequest>,
     open: Option<Open>,
@@ -176,12 +187,14 @@ impl Owner {
             output.wanted = None;
         }
         for request in requests {
-            let bus = request.bus;
+            let (bus, device) = (request.bus, request.device.clone());
             let wanted = self.routing.hears_input(bus).then_some(request);
-            match state.outputs.iter_mut().find(|o| o.bus == bus) {
+            let same = |o: &&mut Output| o.bus == bus && o.device == device;
+            match state.outputs.iter_mut().find(same) {
                 Some(output) => output.wanted = wanted,
                 None => state.outputs.push(Output {
                     bus,
+                    device,
                     wanted,
                     open: None,
                     failed: None,
@@ -217,7 +230,17 @@ impl Owner {
             }
         }
         let mut resent = false;
-        for output in state.outputs.iter_mut().filter(|o| o.open.is_none()) {
+        for index in 0..state.outputs.len() {
+            if state.outputs[index].open.is_some() {
+                continue;
+            }
+            let taken: Vec<AudioEndpointId> = state
+                .outputs
+                .iter()
+                .filter(|other| other.bus == state.outputs[index].bus)
+                .filter_map(|other| Some(other.open.as_ref()?.handle.endpoint().clone()))
+                .collect();
+            let output = &mut state.outputs[index];
             let Some(request) = output.wanted.clone() else {
                 output.failed = None;
                 continue;
@@ -230,7 +253,7 @@ impl Owner {
             });
             if retry {
                 // Opening guards the plan for its device first.
-                resent |= self.open(output, request);
+                resent |= self.open(output, request, &taken);
             }
         }
         state
@@ -255,11 +278,17 @@ impl Owner {
     }
 
     /// Guard the running plan for the device `request` resolves to,
-    /// then open the output there. Whether the plan was sent again.
-    fn open(&self, output: &mut Output, request: MonitorOutputRequest) -> bool {
+    /// then open the output there, unless it is one of `taken`, which the
+    /// bus plays on already. Whether the plan was sent again.
+    fn open(
+        &self,
+        output: &mut Output,
+        request: MonitorOutputRequest,
+        taken: &[AudioEndpointId],
+    ) -> bool {
         let bus = request.bus;
         let fail = |output: &mut Output, request: MonitorOutputRequest, failure: MonitorFailure| {
-            self.guard.set_playing(bus, None);
+            self.guard.set_playing(bus, &request.device, None);
             if output.failed.as_ref().is_none_or(|f| f.failure != failure) {
                 warn!(
                     bus = bus.get(),
@@ -278,7 +307,11 @@ impl Owner {
             return false;
         };
         let endpoint = device.endpoint.id.clone();
-        self.guard.set_playing(bus, Some(device));
+        if taken.contains(&endpoint) {
+            fail(output, request, MonitorFailure::AlreadyPlaying);
+            return false;
+        }
+        self.guard.set_playing(bus, &request.device, Some(device));
         if self.routing.resend().is_err() {
             fail(output, request, MonitorFailure::Plan);
             return false;
@@ -303,7 +336,8 @@ impl Owner {
     fn close(&self, output: &mut Output) {
         if let Some(open) = output.open.take() {
             open.handle.stop();
-            self.guard.set_playing(output.bus, None);
+            self.guard
+                .set_playing(output.bus, &open.request.device, None);
             info!(
                 bus = output.bus.get(),
                 "a bus stopped playing on its device"
@@ -311,10 +345,28 @@ impl Owner {
         }
     }
 
-    /// What the output of `bus` is doing.
+    /// What the output of `bus` is doing, the first that plays when it
+    /// has several.
     fn state_of(&self, bus: BusId) -> MonitorOutputState {
         let state = self.lock();
-        let output = state.outputs.iter().find(|output| output.bus == bus);
+        let mut states = state.outputs.iter().filter(|o| o.bus == bus);
+        let first = states.next().map_or(MonitorOutputState::Off, Output::state);
+        match first {
+            MonitorOutputState::Playing(_) => first,
+            _ => states
+                .map(Output::state)
+                .find(|state| matches!(state, MonitorOutputState::Playing(_)))
+                .unwrap_or(first),
+        }
+    }
+
+    /// What the output of `bus` on `device` is doing.
+    fn state_on(&self, bus: BusId, device: &EndpointSelector) -> MonitorOutputState {
+        let state = self.lock();
+        let output = state
+            .outputs
+            .iter()
+            .find(|output| output.bus == bus && output.device == *device);
         output.map_or(MonitorOutputState::Off, Output::state)
     }
 
@@ -416,7 +468,25 @@ impl MonitorOutputs {
         self.owner.state_of(bus)
     }
 
-    /// What the monitor output is doing now.
+    /// What the output of the monitoring bus is doing now on each of its
+    /// devices, in the order of
+    /// [`Monitoring::devices`](openrecord_domain::audio_routing::Monitoring::devices).
+    #[must_use]
+    pub fn monitor_states(&self) -> Vec<MonitorOutputState> {
+        let document = self.owner.routing.document();
+        let Some(bus) = document.monitoring_bus().map(|bus| bus.id) else {
+            let devices = document.routes.monitoring.devices();
+            return devices.map(|_| MonitorOutputState::Off).collect();
+        };
+        output_requests(&document)
+            .iter()
+            .filter(|request| request.bus == bus)
+            .map(|request| self.owner.state_on(bus, &request.device))
+            .collect()
+    }
+
+    /// What the monitor output is doing now, on the first of its devices
+    /// that plays.
     #[must_use]
     pub fn state(&self) -> MonitorOutputState {
         self.owner.state()

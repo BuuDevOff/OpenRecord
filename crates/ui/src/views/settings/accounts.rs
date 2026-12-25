@@ -131,7 +131,7 @@ impl SettingsView {
                 category.summary_in(language),
                 palette,
             ))
-            .child(page_note(text(page_says, language), palette))
+            .wide(page_note(text(page_says, language), palette))
             .child(panel)
             .into_any_element()
     }

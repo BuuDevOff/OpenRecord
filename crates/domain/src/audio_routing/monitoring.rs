@@ -124,19 +124,20 @@ pub enum MonitorError {
 /// is the default playback device when the document names none. So a
 /// loopback of the default playback device ("Desktop Audio") feeds back
 /// when no monitoring device is named, and a loopback of one endpoint
-/// feeds back when the monitoring device is that endpoint. Whether a
+/// feeds back when a monitoring device is that endpoint, the first or
+/// one of [`Monitoring::also`](super::routes::Monitoring::also). Whether a
 /// default loopback is the named device, or a microphone shares the
 /// monitoring device's hardware, depends on the devices present: the
 /// application checks it against them when it applies the plan
 /// (ADR-0113).
 #[must_use]
 pub fn monitor_feedback(document: &RoutingDocument, input: &Input) -> Option<MonitorFeedback> {
-    let device = document.routes.monitoring.device.as_ref();
-    let loops = match (&input.kind, device) {
+    let mut devices = document.routes.monitoring.devices();
+    let loops = devices.any(|device| match (&input.kind, device) {
         (InputKind::DefaultLoopback, None) => true,
         (InputKind::Loopback(source), Some(monitor)) => source.endpoint_id == monitor.endpoint_id,
         _ => false,
-    };
+    });
     loops.then_some(MonitorFeedback::LoopbackOfMonitorDevice)
 }
 
@@ -264,11 +265,36 @@ impl RoutingDocument {
         &self,
         device: Option<DeviceRef>,
     ) -> Result<Option<RoutingCommand>, MonitorError> {
-        if self.routes.monitoring.device == device {
+        // A device taken as the first one is not played on twice.
+        let mut also = self.routes.monitoring.also.clone();
+        if let Some(first) = &device {
+            also.retain(|other| other.endpoint_id != first.endpoint_id);
+        }
+        self.monitoring_devices_command(device, also)
+    }
+
+    /// A command making the monitoring bus play on `device` (`None`: the
+    /// default playback device) and on every device of `also` at the same
+    /// time, as one undo step, or `None` when it already does (ADR-0361).
+    /// How many there may be, and that none is there twice, is the
+    /// validation's to say.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`monitoring_device_command`](Self::monitoring_device_command),
+    /// for any of the devices.
+    pub fn monitoring_devices_command(
+        &self,
+        device: Option<DeviceRef>,
+        also: Vec<DeviceRef>,
+    ) -> Result<Option<RoutingCommand>, MonitorError> {
+        let now = &self.routes.monitoring;
+        if now.device == device && now.also == also {
             return Ok(None);
         }
         let mut routes: Routes = self.routes.clone();
         routes.monitoring.device = device;
+        routes.monitoring.also = also;
         let mut after = self.clone();
         after.routes = routes.clone();
         for input in self.inputs.iter().filter(|i| i.monitor.is_monitored()) {
@@ -322,6 +348,58 @@ mod tests {
         document.inputs[1].strip.muted = false;
         document.inputs[0].strip.muted = true;
         assert_eq!(recorded(&document), None);
+    }
+
+    #[test]
+    fn the_monitor_plays_on_a_few_devices_each_once() {
+        use crate::audio_routing::limits::MAX_MONITOR_DEVICES;
+        use crate::audio_routing::RoutingIssue;
+
+        let mut document = default_document();
+        let two = document
+            .monitoring_devices_command(None, vec![device("a"), device("b")])
+            .unwrap()
+            .unwrap();
+        let undo = two.apply(&mut document).unwrap();
+        validate(&document).unwrap();
+        assert_eq!(document.routes.monitoring.devices().count(), 3);
+        // One taken as the first is not kept among the others.
+        let first = document
+            .monitoring_device_command(Some(device("a")))
+            .unwrap()
+            .unwrap();
+        first.apply(&mut document).unwrap();
+        assert_eq!(document.routes.monitoring.also, [device("b")]);
+        // A loopback of any of them would feed back.
+        let loopback = add_input(&mut document, InputKind::Loopback(device("b")));
+        assert!(document
+            .monitor_command(loopback, MonitorMode::MonitorOnly)
+            .is_err());
+        document.routes.monitoring.also.clear();
+        let monitor = document
+            .monitor_command(loopback, MonitorMode::MonitorOnly)
+            .unwrap()
+            .unwrap();
+        monitor.apply(&mut document).unwrap();
+        assert!(document
+            .monitoring_devices_command(None, vec![device("b")])
+            .is_err());
+
+        document.routes.monitoring.also = vec![device("a")];
+        let issues = validate(&document).unwrap_err();
+        assert!(
+            matches!(issues[0], RoutingIssue::InvalidValue { .. }),
+            "{issues:?}"
+        );
+        document.routes.monitoring.also = (0..MAX_MONITOR_DEVICES)
+            .map(|index| device(&format!("device {index}")))
+            .collect();
+        assert!(matches!(
+            validate(&document).unwrap_err()[0],
+            RoutingIssue::TooMany { .. }
+        ));
+        undo.apply(&mut document).unwrap();
+        assert_eq!(document.routes.monitoring.devices().count(), 1);
     }
 
     #[test]

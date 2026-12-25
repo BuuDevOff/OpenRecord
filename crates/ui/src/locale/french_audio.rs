@@ -364,8 +364,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          du bureau\u{a0}: coupez l’un des deux pour ne l’entendre qu’une fois.",
     ),
     (Key::AudioSourcesAdd, "Ajouter une source"),
-    (Key::AudioSourcesLookAgain, "Chercher à nouveau"),
-    (Key::AudioSourcesClose, "Fermer"),
     (
         Key::AudioSourcesReading,
         "Recherche des périphériques audio.",
@@ -374,15 +372,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AudioSourcesNotRead,
         "Les périphériques audio n’ont pas pu être listés\u{a0}: {reason}",
     ),
-    (Key::AudioSourcesDevices, "Périphériques"),
-    (Key::AudioSourcesApplications, "Applications audio"),
     (
         Key::AudioSourcesNoDevice,
         "Aucun autre périphérique à ajouter.",
-    ),
-    (
-        Key::AudioSourcesNoApplication,
-        "Aucune autre application ne joue de son. Lancez le sien, puis cherchez à nouveau.",
     ),
     (
         Key::AudioSourcesRefused,
@@ -396,30 +388,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioSourceDesktop, "Son du bureau"),
     (
         Key::AudioSourceDefaultMic,
-        "Le micro par défaut, quel qu’il soit",
+        "Micro par défaut",
     ),
     (
         Key::AudioSourceDefaultPlayback,
-        "Ce que joue le périphérique de lecture par défaut",
+        "Son de l’ordinateur (sortie par défaut)",
     ),
-    (Key::AudioSourcePlayedBy, "Ce que joue {device}"),
+    (Key::AudioSourcePlayedBy, "Son de {device}"),
     (
         Key::AudioSourceApplication,
-        "L’application {name}, tant qu’elle joue",
+        "L’application {name}",
     ),
     (
         Key::AudioSourceNetwork,
         "Le son en direct de {address}, tant qu’il est servi",
     ),
     (Key::AudioSourceNetworkName, "Réseau"),
-    (
-        Key::AudioSourcesPlugins,
-        "Extensions qui fournissent du son",
-    ),
-    (
-        Key::AudioSourcesNoPlugin,
-        "Aucune autre extension installée ne fournit de son. Installez-en une dans Paramètres > Extensions.",
-    ),
     (Key::AudioSourcePluginUnread, "Le son d’une extension"),
     (Key::AudioSourcePlugin, "Le son de l’extension {name}"),
     (
@@ -530,21 +514,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AudioOwnLeftOut, "Absente"),
     // The choice of the monitoring device on the Audio page.
-    (Key::MonitorDeviceTitle, "Périphérique de retour"),
+    (Key::MonitorDeviceTitle, "Retour casque"),
     (
         Key::MonitorDeviceCaption,
-        "Le bus de retour joue ici tant qu’une entrée est dans le retour\u{a0}; rien ne joue sinon.",
+        "Où vous entendez les sources mises dans le retour, sur plusieurs casques à la fois si vous voulez. Rien ne joue tant qu’aucune source n’y est.",
     ),
     (Key::MonitorDeviceDefault, "Périphérique de lecture par défaut"),
+    (Key::MonitorDeviceDefaultNow, "Périphérique de lecture par défaut ({name})"),
+    (Key::MonitorDeviceOnly, "Écouter sur"),
+    (Key::MonitorDeviceNumber, "Casque ou enceintes {number}"),
+    (Key::MonitorDeviceAdd, "Écouter aussi sur"),
+    (Key::MonitorDeviceFull, "Le retour joue sur {max} périphériques au plus."),
+    (Key::MonitorDeviceNoOther, "Aucun autre périphérique de lecture à ajouter."),
+    (Key::AudioOutputsTitle, "Sorties"),
+    (Key::AudioOutputsCaption, "Tout le mix, joué aussi sur un autre périphérique\u{a0}: un câble virtuel pour une autre application, une seconde carte son."),
+    (Key::AudioOutputsAdd, "Ajouter une sortie"),
+    (Key::AudioOutputsFull, "Le mix joue sur {max} sorties au plus."),
+    (Key::AudioSourceDeviceName, "Ce que capte {source}"),
+    (Key::AudioSourceMonitorName, "Retour de {source}"),
+    (Key::AudioDevicesDialogTitle, "Périphériques audio"),
+    (Key::AudioDevicesDialogCaption, "Ce qui entre, ce que vous entendez et où va le mix."),
+    (Key::AudioDevicesDialogClose, "Fermer les périphériques audio"),
+    (Key::MixerDevices, "Périphériques"),
+    (Key::MixerDevicesName, "Périphériques audio\u{a0}: sources, retour et sorties"),
     (Key::MonitorDeviceMissing, "{name} (non connecté)"),
     (Key::MonitorDeviceUnnamed, "Un périphérique sans nom"),
     (Key::MonitorDeviceReading, "Lecture des périphériques de lecture…"),
     (
         Key::MonitorDeviceReadFailed,
         "Les périphériques de lecture ne peuvent pas être lus\u{a0}: {error}.",
-    ),
-    (
-        Key::MonitorDeviceNotChanged,
-        "Le périphérique de retour n’a pas été changé\u{a0}: {error}.",
     ),
 ];

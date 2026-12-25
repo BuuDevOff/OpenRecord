@@ -3,7 +3,7 @@
 //! over a real routing service and a fixed list of devices.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
@@ -97,7 +97,7 @@ fn every_kind_of_source_is_named_in_both_languages() {
         |language| -> Vec<String> { kinds.iter().map(|k| kind_words(k, language)).collect() };
     let english = words(Language::English);
     assert_eq!(english[2], "The headset");
-    assert_eq!(english[3], "What The headset plays");
+    assert_eq!(english[3], "Sound of The headset");
     assert!(english[4].contains("game.exe"));
     assert!(!english[5].contains("someone"), "a path stays out");
     assert!(english[6].contains("http://192.0.2.7:8000/live.wav"));
@@ -177,10 +177,21 @@ fn press_on(
     kind: &'static str,
     index: u64,
 ) {
+    press_key(view, cx, kind, index, "enter");
+}
+
+/// Focus the page control named `kind` and `index`, then press `key`.
+fn press_key(
+    view: &Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+    kind: &'static str,
+    index: u64,
+    key: &'static str,
+) {
     let focus = view.update(cx, |view, cx| view.focus.get(kind, index, cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
-    let keystroke = gpui::Keystroke::parse("enter").expect("a key name");
+    let keystroke = gpui::Keystroke::parse(key).expect("a key name");
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -193,13 +204,12 @@ fn press_on(
 
 #[test]
 fn a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page() {
-    let (view, mut cx, routing, listed) = audio_page();
-    // Drawing the page lists nothing: the user asks.
-    assert_eq!(listed.asked.load(Ordering::SeqCst), 0);
-    press_on(&view, &mut cx, "audio-sources-list", 0);
-    assert_eq!(listed.asked.load(Ordering::SeqCst), 1);
-
-    // The first offer is the default microphone. It feeds Master.
+    let (view, mut cx, routing, _) = audio_page();
+    // The first offer is the default microphone: choosing adds nothing,
+    // the button does. It feeds Master.
+    press_key(&view, &mut cx, "audio-source-add", 1, "down");
+    press_key(&view, &mut cx, "audio-source-add", 1, "up");
+    assert_eq!(routing.document().inputs.len(), 1);
     press_on(&view, &mut cx, "audio-source-add", 0);
     let document = routing.document();
     assert_eq!(document.inputs.len(), 2);
@@ -213,7 +223,8 @@ fn a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page()
         .any(|c| c.from == NodeRef::Input(microphone.id) && c.to == master));
 
     // It is offered no more: the headset is first, then the game.
-    press_on(&view, &mut cx, "audio-source-add", 1);
+    press_key(&view, &mut cx, "audio-source-add", 1, "down");
+    press_on(&view, &mut cx, "audio-source-add", 0);
     let document = routing.document();
     assert_eq!(document.inputs[2].name, "A Game");
     assert_eq!(document.inputs[2].kind, game());
@@ -227,24 +238,62 @@ fn a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page()
     press_on(&view, &mut cx, "audio-delay-less", id.get());
     assert_eq!(delay(&routing), 10);
 
+    // The headset instead, heard on the monitor.
+    press_key(&view, &mut cx, "audio-source-device", id.get(), "down");
+    let kind = |routing: &AudioRoutingService| routing.document().inputs[1].kind.clone();
+    assert_eq!(kind(&routing), InputKind::Capture(device("headset")));
+    press_key(&view, &mut cx, "audio-source-monitor", id.get(), "down");
+    let monitor = routing.document().inputs[1].monitor;
+    assert_eq!(monitor, MonitorMode::MonitorOnly);
+
     // Removed, and brought back by one undo with its delay.
     press_on(&view, &mut cx, "audio-source-remove", id.get());
     assert_eq!(routing.document().inputs.len(), 2);
     routing.undo().expect("an undo");
     assert_eq!(delay(&routing), 10);
     view.read_with(&cx, |view, _| assert_eq!(view.audio_inputs.problem, None));
+}
 
-    // Leaving the page forgets what was listed.
-    view.update(&mut cx, |view, cx| {
-        view.select(SettingsCategory::General, cx);
-        view.select(SettingsCategory::Audio, cx);
-    });
-    cx.run_until_parked();
-    view.read_with(&cx, |view, _| {
-        assert!(!view.audio_inputs.open);
-        assert!(view.audio_inputs.offers.is_none());
-    });
-    assert_eq!(listed.asked.load(Ordering::SeqCst), 1);
+#[test]
+fn a_source_is_offered_what_no_other_captures_and_keeps_a_device_that_left() {
+    let en = Language::English;
+    let offer = |kind| InputOffer { name: None, kind };
+    let offers = InputOffers {
+        devices: vec![
+            offer(InputKind::DefaultCapture),
+            offer(InputKind::Capture(device("headset"))),
+            offer(InputKind::DefaultLoopback),
+            offer(InputKind::Loopback(device("speakers"))),
+        ],
+        ..InputOffers::default()
+    };
+    let mut document = default_document();
+    let desktop = document.inputs[0].clone();
+    let labels = |input: &Input, document: &RoutingDocument| {
+        let (options, place) = capture_options(input, document, &offers, en).expect("a device");
+        let labels: Vec<String> = options.into_iter().map(|(label, _)| label).collect();
+        (labels, place)
+    };
+    let (said, place) = labels(&desktop, &document);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!((said[1].as_str(), place), ("Sound of The speakers", 0));
+
+    document
+        .add_input_command("Mic", InputKind::Capture(device("headset")))
+        .apply(&mut document)
+        .expect("room");
+    document
+        .add_input_command("Other", InputKind::Capture(device("gone")))
+        .apply(&mut document)
+        .expect("room");
+    let (said, place) = labels(&document.inputs[2], &document);
+    assert_eq!(said.len(), 2, "not the headset: {said:?}");
+    assert_eq!((said[1].as_str(), place), ("The gone (not connected)", 1));
+    let file = Input {
+        kind: InputKind::of_plugin(&tone()),
+        ..desktop
+    };
+    assert_eq!(capture_options(&file, &document, &offers, en), None);
 }
 
 /// A plugin that provides sound is offered, added, and its row says where
@@ -259,9 +308,9 @@ fn a_plugin_is_added_from_the_page_which_says_how_it_goes() {
             .advance_clock(super::super::audio_devices::DEVICE_POLL);
         cx.run_until_parked();
     };
-    press_on(&view, &mut cx, "audio-sources-list", 0);
     // Two devices, the game, then the plugin.
-    press_on(&view, &mut cx, "audio-source-add", 3);
+    press_key(&view, &mut cx, "audio-source-add", 1, "end");
+    press_on(&view, &mut cx, "audio-source-add", 0);
     let input = routing.document().inputs[1].clone();
     assert_eq!(input.name, "A Tone");
     assert_eq!(input.kind, InputKind::of_plugin(&tone()));

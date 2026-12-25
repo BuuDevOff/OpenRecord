@@ -28,7 +28,7 @@ use super::page::{column, error_note, note};
 use super::status_pages::render_status_page;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
+    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
     FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
@@ -236,6 +236,9 @@ impl EncoderSection {
         }
     }
 }
+
+/// Narrowest one setting of the encoder is drawn beside another.
+const FIELD_MIN: f32 = 220.0;
 
 impl SettingsView {
     /// Read the saved settings on the background executor. Settings that
@@ -463,17 +466,25 @@ impl SettingsView {
             ),
             palette,
         ));
-        column = column
-            .child(self.rate_choice(&encoder, picked, problems, &view, language, palette, cx));
-        for shown in text_fields(&encoder, picked, &inputs, problems, language, palette) {
-            column = column.child(shown);
-        }
+        // Side by side while each has room.
+        let cell = |shown: Div| shown.flex_1().flex_basis(px(0.0)).min_w(px(FIELD_MIN));
+        let rate = self.rate_choice(&encoder, picked, problems, &view, language, palette, cx);
+        let texts = text_fields(&encoder, picked, &inputs, problems, language, palette);
+        let preset = self.preset_choice(&encoder, picked, &view, language, palette, cx);
+        column = column.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(spacing::L))
+                .child(cell(rate))
+                .child(cell(preset))
+                .children(texts.into_iter().map(cell)),
+        );
         if controls.b_frames() == 0 {
             column = column.child(note(text(Key::OutputEncoderNoBFrames, language), palette));
         }
-        column = column
-            .child(self.preset_choice(&encoder, picked, &view, language, palette, cx))
-            .child(self.latency_switch(picked.low_latency, language, palette, cx));
+        column = column.child(self.latency_switch(picked.low_latency, language, palette, cx));
         let buttons = self.encoder_buttons(&encoder, checked.as_ref(), language, palette, cx);
         let notice = self.encoder.notice.as_ref().map(|notice| {
             let said = notice.text(language);
@@ -561,7 +572,7 @@ impl SettingsView {
         let focus = self.focus.get(RATE_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputEncoderRate, language);
-        let choices = segmented(
+        let choices = choice(
             "output-encoder-rate",
             &labels,
             selected,
@@ -612,7 +623,7 @@ impl SettingsView {
         let focus = self.focus.get(PRESET_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputEncoderPreset, language);
-        let choices = segmented(
+        let choices = choice(
             "output-encoder-preset",
             &labels,
             selected,
@@ -761,7 +772,7 @@ fn picker(
 }
 
 /// `control` under its title.
-fn labelled(title: &'static str, control: Stateful<Div>) -> Div {
+fn labelled(title: &'static str, control: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()

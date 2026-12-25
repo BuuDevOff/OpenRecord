@@ -22,7 +22,7 @@ use super::super::page::{error_note, note};
 use super::super::recording::path_box;
 use super::super::SettingsView;
 use crate::components::{
-    button, glass_panel, section_header, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
+    button, choice, glass_panel, section_header, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
@@ -489,8 +489,7 @@ impl SettingsView {
             .gap(px(spacing::M))
             .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .child(
-                segmented(id, labels, selected, &focus, ringed, palette, on_select)
-                    .aria_label(title),
+                choice(id, labels, selected, &focus, ringed, palette, on_select).aria_label(title),
             )
     }
 

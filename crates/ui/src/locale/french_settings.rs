@@ -902,6 +902,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          et les plateformes\u{a0}; n’en choisissez une autre que pour un outil qui la demande.",
     ),
     (Key::VideoColourChoice, "Couleur"),
+    (Key::VideoShapeChoice, "Format"),
     (Key::VideoColourName, "Couleur de {name}"),
     (Key::VideoRec709, "Rec. 709"),
     (Key::VideoRec709Full, "Rec. 709, plage complète"),

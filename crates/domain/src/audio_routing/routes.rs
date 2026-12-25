@@ -98,6 +98,17 @@ pub struct Monitoring {
     /// Device the monitoring bus plays on; the default playback device
     /// when `None` (ADR-0199).
     pub device: Option<DeviceRef>,
+    /// The other devices it plays on at the same time, a second headset
+    /// for instance (ADR-0361). No device twice.
+    pub also: Vec<DeviceRef>,
+}
+
+impl Monitoring {
+    /// Every device the monitoring bus plays on, [`Self::device`] first;
+    /// `None` is the default playback device.
+    pub fn devices(&self) -> impl Iterator<Item = Option<&DeviceRef>> {
+        std::iter::once(self.device.as_ref()).chain(self.also.iter().map(Some))
+    }
 }
 
 /// A bus played on a playback device of its own (ADR-0323): speakers, an

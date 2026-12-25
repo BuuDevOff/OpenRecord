@@ -95,8 +95,10 @@
 //!   (`"http://..."`); the bus kind `"output"`; and
 //!   `device_outputs` to the routes, the device each such bus plays on:
 //!   `{ "bus": 12, "device": { "endpoint_id": "...", ... } }`
-//!   (ADR-0323). Earlier files have none and read as they are; writing
-//!   always produces version 12.
+//!   (ADR-0323). Earlier files have none and read as they are.
+//! - **13** adds `also` to `monitoring`: the devices the monitoring bus
+//!   plays on besides `device`, at the same time (ADR-0361). Earlier files
+//!   have none and read as they are; writing always produces version 13.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -136,7 +138,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 12;
+pub(super) const VERSION: u64 = 13;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -167,6 +169,9 @@ const NODE_COLOR_VERSION: u64 = 8;
 
 /// The first version with buses played on a device of their own.
 const DEVICE_OUTPUTS_VERSION: u64 = 12;
+
+/// The first version with several monitoring devices.
+const MONITOR_DEVICES_VERSION: u64 = 13;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -496,6 +501,9 @@ struct RecordingV1 {
 struct MonitoringV1 {
     bus: Option<u64>,
     device: Option<DeviceV1>,
+    /// Since version 13; absent before, which is none.
+    #[serde(default)]
+    also: Vec<DeviceV1>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -587,14 +595,18 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 /// every input is at unity trim, before version 5 every input's
 /// monitoring is off, before version 6 every input's sync offset is 0,
 /// before version 7 every media file loops, before version 8 no input or
-/// processor has a colour and before version 12 no bus plays on a device
-/// of its own, whatever the file holds.
+/// processor has a colour, before version 12 no bus plays on a device of
+/// its own and before version 13 the monitoring bus plays on one device,
+/// whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
     }
     if version < DEVICE_OUTPUTS_VERSION {
         document.routes.device_outputs.clear();
+    }
+    if version < MONITOR_DEVICES_VERSION {
+        document.routes.monitoring.also.clear();
     }
     if version < NODE_COLOR_VERSION {
         for input in &mut document.inputs {
@@ -1068,6 +1080,7 @@ fn routes_to(routes: &Routes) -> Result<RoutesV1, EncodeError> {
         monitoring: MonitoringV1 {
             bus: routes.monitoring.bus.map(BusId::get),
             device: routes.monitoring.device.as_ref().map(device_to),
+            also: routes.monitoring.also.iter().map(device_to).collect(),
         },
         device_outputs: routes
             .device_outputs
@@ -1360,6 +1373,12 @@ fn routes_from(routes: RoutesV1) -> Option<Routes> {
         monitoring: Monitoring {
             bus: routes.monitoring.bus.map(BusId::from_raw),
             device: routes.monitoring.device.map(device_from),
+            also: routes
+                .monitoring
+                .also
+                .into_iter()
+                .map(device_from)
+                .collect(),
         },
         device_outputs: routes
             .device_outputs
@@ -1514,6 +1533,7 @@ mod tests {
                 name_hint: None,
                 stable_id: Some("usb:1234".into()),
             }),
+            also: Vec::new(),
         };
         document.routes.streaming = Some(MixRef::Bus(master));
         document.routes.vod = Some(document.tracks[1].id);
@@ -1940,6 +1960,25 @@ mod tests {
         let older = edit(&state, |v| v["version"] = 11.into());
         let read = decode(&older).unwrap();
         assert_eq!(read.document.routes.device_outputs, []);
+    }
+
+    #[test]
+    fn the_other_monitoring_devices_are_kept_and_no_earlier_build_wrote_them() {
+        let mut state = state();
+        state.document.routes.monitoring.also = vec![DeviceRef {
+            endpoint_id: "{0.0.0.00000000}.{guest}".into(),
+            name_hint: Some("Guest headset".into()),
+            stable_id: None,
+        }];
+        let bytes = encode(&state).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), state);
+        let older = edit(&state, |v| v["version"] = 12.into());
+        let read = decode(&older).unwrap();
+        assert_eq!(read.document.routes.monitoring.also, []);
+        assert_eq!(
+            read.document.routes.monitoring.device,
+            state.document.routes.monitoring.device
+        );
     }
 
     /// A routing file in version 1, written by hand from the version 1

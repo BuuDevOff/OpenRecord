@@ -62,7 +62,7 @@ use openrecord_application::services::recording_audio::{AudioRecordingPlan, Reco
 use openrecord_audio::device_settings::EngineDeviceSettings;
 use openrecord_audio::plugin_sound::PluginSoundBackend;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
-use openrecord_domain::audio_routing::limits::MAX_DEVICE_OUTPUTS;
+use openrecord_domain::audio_routing::limits::{MAX_DEVICE_OUTPUTS, MAX_MONITOR_DEVICES};
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioCodecChoice, ValidatedRouting,
 };
@@ -282,11 +282,14 @@ const LIVE_PARTS: usize = 8;
 
 /// The taps the engine needs for `per_pipeline` on every canvas a set
 /// may run at once, each on a pipeline of its own (ADR-0276), on every
-/// stream with an encode of its own (ADR-0321), one for the monitor output
-/// and each device output (ADR-0323), and [`LIVE_PARTS`]. A closed tap
+/// stream with an encode of its own (ADR-0321), one for each device of the
+/// monitoring bus (ADR-0361) and each device output (ADR-0323), and [`LIVE_PARTS`]. A closed tap
 /// costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
-    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1 + MAX_DEVICE_OUTPUTS + LIVE_PARTS
+    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE)
+        + MAX_MONITOR_DEVICES
+        + MAX_DEVICE_OUTPUTS
+        + LIVE_PARTS
 }
 
 /// Encode every streamed mix of `audio`, in AAC or in Opus for WHIP

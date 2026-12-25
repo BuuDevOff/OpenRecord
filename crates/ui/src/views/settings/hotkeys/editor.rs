@@ -87,6 +87,10 @@ impl HotkeysPage {
     }
 }
 
+/// Narrowest what a shortcut does is written beside its keys: with less
+/// room its keys go under it.
+const ACTION_MIN: f32 = 170.0;
+
 impl SettingsView {
     /// The panel of the shortcuts of `part`, each with Change and, once
     /// changed, Reset, then the keys that part keeps.
@@ -188,6 +192,7 @@ impl SettingsView {
 
     /// One shortcut: what it does, its keys or the field recording new
     /// ones, Change and, once changed, Reset.
+    #[allow(clippy::too_many_lines)] // one row, control by control
     fn editable_row(
         &mut self,
         index: usize,
@@ -281,20 +286,31 @@ impl SettingsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(spacing::M))
+                    .gap_x(px(spacing::M))
                     .min_h(px(ROW_HEIGHT))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(ACTION_MIN))
                             .text_size(px(font_size::BODY))
                             .child(say(row.action)),
                     )
-                    .children(background)
-                    .child(div().flex_none().child(keys_view))
-                    .child(change)
-                    .children(reset),
+                    .child(
+                        div()
+                            .ml_auto()
+                            .max_w_full()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(spacing::M))
+                            .children(background)
+                            .child(div().flex_none().child(keys_view))
+                            .child(change)
+                            .children(reset),
+                    ),
             )
             .children(standing)
     }

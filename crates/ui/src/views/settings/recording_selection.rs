@@ -26,7 +26,7 @@ use openrecord_domain::audio_routing::RoutingDocument;
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::AudioTrackId;
 
-use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
+use crate::components::{choice, glass_panel, section_header, toggle, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -388,7 +388,7 @@ impl SettingsView {
         };
         let focus = self.focus.get(CANVAS_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choice = segmented(
+        let choice = choice(
             CANVAS_FOCUS,
             &labels,
             selected,

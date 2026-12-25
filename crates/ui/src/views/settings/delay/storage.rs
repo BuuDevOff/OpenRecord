@@ -28,7 +28,7 @@ use super::super::SettingsView;
 use super::draft::shown;
 use super::note_saved;
 use crate::components::{
-    field, glass_panel, section_header, segmented, FieldMessage, FieldState, OnChange, TextInput,
+    choice, field, glass_panel, section_header, FieldMessage, FieldState, OnChange, TextInput,
     TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
@@ -529,9 +529,14 @@ impl SettingsView {
             .items_center()
             .justify_between()
             .gap(px(spacing::M))
-            .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .child(
-                segmented(id, &labels, selected, &focus, ringed, palette, &on_select)
+                div()
+                    .max_w_full()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .child(
+                choice(id, &labels, selected, &focus, ringed, palette, &on_select)
                     .aria_label(title),
             )
     }

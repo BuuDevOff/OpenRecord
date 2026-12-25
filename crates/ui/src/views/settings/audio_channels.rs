@@ -25,7 +25,7 @@ use super::audio_settings::{control_row, stream_mixes, AudioEdit};
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{
-    button, glass_panel, section_header, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
+    button, choice, glass_panel, section_header, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -418,7 +418,7 @@ impl SettingsView {
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         panel.child(
             div().flex().flex_wrap().child(
-                segmented(
+                choice(
                     "audio-vod",
                     &labels,
                     selected,
@@ -427,7 +427,6 @@ impl SettingsView {
                     palette,
                     &on_select,
                 )
-                .flex_wrap()
                 .aria_label(title),
             ),
         )
@@ -468,7 +467,7 @@ impl SettingsView {
             .flex()
             .flex_wrap()
             .child(
-                segmented(
+                choice(
                     SharedString::from(format!("audio-channel-mix-{}", id.get())),
                     &labels,
                     selected,
@@ -477,7 +476,6 @@ impl SettingsView {
                     palette,
                     &on_select,
                 )
-                .flex_wrap()
                 .aria_label(SharedString::from(fill(
                     Key::AudioMixName,
                     language,

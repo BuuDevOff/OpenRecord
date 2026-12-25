@@ -15,7 +15,9 @@ use crate::components::{button, glass_panel, platform_badge, segmented, ButtonKi
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{column, header_with_action, note, page_header, MAX_WIDTH};
+use crate::views::settings::page::{
+    column, header_with_action, note, page_header, Page, MAX_WIDTH,
+};
 use crate::views::settings::SettingsView;
 
 /// Gap between tiles.
@@ -31,9 +33,9 @@ const BADGE: f32 = 40.0;
 const DISABLED_OPACITY: f32 = 0.45;
 
 impl SettingsView {
-    pub(super) fn render_picker(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    pub(super) fn render_picker(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Page {
         let Flow::Picker(picker) = &self.destinations.flow else {
-            return div();
+            return column();
         };
         let search = picker.search.clone();
         let category = picker.category;

@@ -26,13 +26,16 @@ use super::{
     SETUPS, SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
 };
 use crate::components::{
-    button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
+    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
     FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{font_size, line_height, px, radius, spacing};
+
+/// Narrowest a canvas is drawn beside another.
+const CANVAS_MIN: f32 = 380.0;
 
 impl SettingsView {
     /// Read the saved canvases on the background executor. Canvases that
@@ -278,9 +281,29 @@ impl SettingsView {
                 category.summary_in(language),
                 palette,
             ))
-            .child(self.canvas_section(palette, cx))
-            .child(facts)
+            // The canvases side by side take the page's width.
+            .across(self.canvas_section(palette, cx))
+            .across(facts)
             .into_any_element()
+    }
+
+    /// The canvases shown, side by side while they fit.
+    fn canvas_cards(
+        &mut self,
+        set: &CanvasSet,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let mut cards = div().flex().flex_wrap().items_start().gap(px(spacing::L));
+        for canvas in self.canvases.visible() {
+            cards = cards.child(
+                self.canvas_card(&canvas, set, palette, cx)
+                    .flex_1()
+                    .flex_basis(px(0.0))
+                    .min_w(px(CANVAS_MIN)),
+            );
+        }
+        cards
     }
 
     /// The Canvases section.
@@ -297,10 +320,8 @@ impl SettingsView {
         let Some(set) = self.canvases.shown.clone() else {
             return panel.child(note(text(READING, language), palette));
         };
-        let mut panel = panel.child(self.setup_choice(palette, cx));
-        for canvas in self.canvases.visible() {
-            panel = panel.child(self.canvas_card(&canvas, &set, palette, cx));
-        }
+        let panel = panel.child(self.setup_choice(palette, cx));
+        let panel = panel.child(self.canvas_cards(&set, palette, cx));
         let mut buttons = div().flex().flex_wrap().justify_end().gap(px(spacing::S));
         if self.canvases.custom_open {
             let can_add = set.canvases().len() < MAX_CANVASES;
@@ -401,7 +422,7 @@ impl SettingsView {
         });
         let focus = self.focus.get(SETUP_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choice = segmented(
+        let choice = choice(
             "video-setup",
             &labels,
             self.canvases.setup_index(),
@@ -486,7 +507,7 @@ impl SettingsView {
         });
         let focus = self.focus.get(SHAPE_FOCUS, number, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let shape = segmented(
+        let shape = choice(
             SharedString::from(format!("video-shape-{number}")),
             &shapes,
             self.canvases.shape_of(canvas),
@@ -509,11 +530,27 @@ impl SettingsView {
             .border_t_1()
             .border_color(palette.control_border)
             .child(title)
-            .child(div().flex().flex_wrap().child(shape));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap_x(px(spacing::L))
+                    .gap_y(px(spacing::S))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::XS))
+                            .child(note(text(Key::VideoShapeChoice, language), palette))
+                            .child(shape),
+                    )
+                    .child(self.color_choice(canvas, palette, cx)),
+            );
         if let Some(fields) = self.canvas_fields(canvas, palette, cx) {
             card = card.child(fields);
         }
-        card.child(self.color_choice(canvas, palette, cx))
+        card
     }
 
     /// The colour `canvas` is recorded and streamed in.
@@ -538,7 +575,7 @@ impl SettingsView {
         });
         let focus = self.focus.get(COLOR_FOCUS, id.get(), cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choice = segmented(
+        let choice = choice(
             SharedString::from(format!("video-colour-{}", id.get())),
             &labels,
             color_index(canvas.settings()),
@@ -623,7 +660,7 @@ impl SettingsView {
             div()
                 .flex()
                 .flex_wrap()
-                .items_end()
+                .items_start()
                 .gap(px(spacing::M))
                 .child(sized(field(
                     text(Key::VideoWidth, language),
@@ -643,7 +680,12 @@ impl SettingsView {
                     message(CanvasField::Rate, RATE_HELP),
                     palette,
                 )))
-                .child(div().pb(px(spacing::L)).child(apply)),
+                .child(
+                    // Level with the fields, under a label's height.
+                    div()
+                        .pt(px(line_height::CAPTION + spacing::XS))
+                        .child(apply),
+                ),
         )
     }
 

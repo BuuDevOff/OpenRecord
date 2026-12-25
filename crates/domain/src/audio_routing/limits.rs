@@ -26,6 +26,10 @@ pub const MAX_DESTINATION_MIXES: usize = 64;
 /// and a device stream (ADR-0323).
 pub const MAX_DEVICE_OUTPUTS: usize = 4;
 
+/// Most devices the monitoring bus plays on at once, the first included.
+/// Each takes an engine tap and a device stream (ADR-0361).
+pub const MAX_MONITOR_DEVICES: usize = 4;
+
 /// Most editor groups.
 pub const MAX_GROUPS: usize = 64;
 

@@ -806,6 +806,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          choose another only for a tool that asks for it.",
     ),
     (Key::VideoColourChoice, "Colour"),
+    (Key::VideoShapeChoice, "Shape"),
     (Key::VideoColourName, "{name} colour"),
     (Key::VideoRec709, "Rec. 709"),
     (Key::VideoRec709Full, "Rec. 709, full range"),

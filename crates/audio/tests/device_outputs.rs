@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio::AudioFlow;
-use openrecord_application::ports::audio_engine::{AudioEnginePort, NodeKey};
+use openrecord_application::ports::audio_engine::{AudioEnginePort, NodeKey, SourceKey};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::monitor_output::{MonitorOutputState, MonitorOutputs};
 use openrecord_audio::testing::fake_backend::{default_format, FakeRender};
 use openrecord_domain::audio_routing::{
-    BusId, BusKind, ChannelLayout, DeviceRef, NodeRef, TapPoint,
+    BusId, BusKind, ChannelLayout, DeviceRef, InputKind, MonitorMode, NodeRef, TapPoint,
 };
 use support::rig::Rig;
 
@@ -127,4 +127,106 @@ fn each_device_output_plays_its_own_mix_on_its_own_device() {
     assert!(renders[0].is_running());
     outputs.stop();
     assert!(!renders[0].is_running());
+}
+
+#[test]
+fn two_headsets_play_the_same_monitor_mix_at_once() {
+    let mut rig = Rig::new(&[("speakers", 1000.0, 0.5)]);
+    for id in ["headphones", "guest"] {
+        rig.backend
+            .add_endpoint(id, id, AudioFlow::Render, default_format(48_000, 2));
+    }
+    let routing = Arc::new(
+        AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::default()),
+            Arc::new(UnavailablePresetCodec),
+        )
+        .unwrap(),
+    );
+    let engine: Arc<dyn AudioEnginePort> = Arc::clone(&rig.engine) as _;
+    let backend = Arc::new(rig.backend.clone());
+    let outputs = MonitorOutputs::attach(Arc::clone(&routing), engine, backend).unwrap();
+    routing
+        .set_monitoring_devices(Some(&device("headphones")), &[device("guest")])
+        .unwrap();
+    let desktop = routing.document().inputs[0].id;
+    routing
+        .set_input_monitoring(desktop, MonitorMode::MonitorAndOutput)
+        .unwrap();
+    let bus = routing.document().monitoring_bus().unwrap().id;
+    let renders = ["headphones", "guest"].map(|id| render_on(&rig, id));
+    rig.warm_up();
+    for render in &renders {
+        let _ = render.pull(48_000);
+    }
+
+    let mut mixed = Vec::new();
+    let mut played = [Vec::new(), Vec::new()];
+    for _ in 0..60 {
+        rig.step();
+        mixed.extend(interleaved(&rig, bus));
+        for at in 0..2 {
+            played[at].extend(renders[at].pull(480));
+        }
+    }
+    for heard in &played {
+        let first = heard.iter().position(|s| *s != 0.0).expect("sound");
+        let from = mixed.iter().position(|s| *s != 0.0).expect("a mix");
+        let count = (heard.len() - first).min(mixed.len() - from);
+        assert!(count > 960);
+        assert!(heard[first..first + count]
+            .iter()
+            .zip(&mixed[from..from + count])
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    // One headset taken away: the other plays on.
+    routing
+        .set_monitoring_devices(Some(&device("headphones")), &[])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while renders[1].is_running() {
+        assert!(Instant::now() < deadline, "the second headset still plays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(renders[0].is_running());
+    outputs.stop();
+}
+
+#[test]
+fn an_input_given_another_device_records_it_from_then_on() {
+    let mut rig = Rig::new(&[("speakers", 1000.0, 0.5), ("cable", 500.0, 0.25)]);
+    let routing = Arc::new(
+        AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::default()),
+            Arc::new(UnavailablePresetCodec),
+        )
+        .unwrap(),
+    );
+    let engine: Arc<dyn AudioEnginePort> = Arc::clone(&rig.engine) as _;
+    let backend = Arc::new(rig.backend.clone());
+    let outputs = MonitorOutputs::attach(Arc::clone(&routing), engine, backend).unwrap();
+    rig.warm_up();
+    let running = |rig: &Rig| -> Vec<String> {
+        let streams = rig.backend.running_streams();
+        streams.iter().map(|s| s.endpoint().to_string()).collect()
+    };
+    let input = routing.document().inputs[0].id;
+    for id in ["cable", "speakers", "cable"] {
+        routing
+            .set_input_capture(input, InputKind::Loopback(device(id)))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while running(&rig) != [id] {
+            assert!(Instant::now() < deadline, "still {:?}", running(&rig));
+            rig.step();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        rig.warm_up();
+        let peak = rig.output(NodeKey::Input(SourceKey(input.get())))[0]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(peak > 0.1, "silent on {id}: {peak}");
+    }
+    outputs.stop();
 }

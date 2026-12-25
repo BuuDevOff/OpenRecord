@@ -24,6 +24,7 @@ mod audio_codecs;
 mod audio_devices;
 mod audio_inputs;
 mod audio_network;
+mod audio_outputs;
 mod audio_plugins;
 mod audio_settings;
 mod backup;
@@ -32,15 +33,20 @@ mod category;
 mod debug_start;
 mod delay;
 mod destinations;
+mod devices_dialog;
 mod encoder_why;
 mod hotkeys;
 mod info_pages;
 mod language;
 #[cfg(test)]
 mod language_tests;
+mod monitor_device;
 mod notice_permission;
 mod output_encoder;
+#[cfg(test)]
+mod overflow_tests;
 mod page;
+mod page_grid;
 mod plugins;
 mod processing;
 mod program_facts;
@@ -82,6 +88,7 @@ use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
 pub(crate) use delay::DelaySettingsSaved;
+pub(super) use devices_dialog::{AudioDevicesDialog, CloseDevices};
 pub(super) use plugins::news_text;
 
 use self::destinations::DestinationsPage;

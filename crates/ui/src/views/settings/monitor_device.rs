@@ -1,225 +1,257 @@
-//! The choice of the monitoring device on the Audio page (ADR-0254):
-//! the device the Monitor bus plays on while an input is monitored, the
-//! default playback device or one the system lists.
+//! The devices the monitor is heard on (ADR-0254, ADR-0361): one row for
+//! each, several headsets at once, with a device to add and a button to
+//! take one away.
 //!
-//! The devices come from [`PlaybackDevices`], which lists them and opens
-//! none; the choice is the routing's monitoring route, set with
-//! [`AudioRoutingService::set_monitoring_device`], which refuses a device
-//! a monitored input records. Both are read on the background executor
-//! with the Devices panel's report, so a device plugged in while the
-//! page is shown appears. A chosen device that is not connected stays
-//! listed, under its remembered name.
+//! The playback devices come from [`PlaybackDevices`], which lists them
+//! and opens none. They are read on the background executor with the
+//! Devices panel's report, so one plugged in while the page is shown
+//! appears. The choice is the routing's monitoring route, one undo step
+//! per change; the app opens and closes the devices. A chosen device that
+//! is not connected stays listed, under its remembered name, and no
+//! device is offered twice.
+//!
+//! [`PlaybackDevices`]: openrecord_application::ports::audio_device_settings::PlaybackDevices
 
-use std::rc::Rc;
-use std::sync::Arc;
+use gpui::{div, prelude::*, Context, Div};
+use openrecord_application::ports::audio_device_settings::PlaybackDevice;
+use openrecord_domain::audio_routing::limits::MAX_MONITOR_DEVICES;
+use openrecord_domain::audio_routing::{DeviceRef, Monitoring, RoutingDocument};
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
-use openrecord_application::ports::audio_device_settings::{PlaybackDevice, PlaybackDevices};
-use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::DeviceRef;
-
-use super::super::page::{error_note, note};
-use super::super::SettingsView;
-use crate::components::{segmented, OnChange};
+use super::audio_inputs::{InputEdit, Part};
+use super::page::note;
+use super::SettingsView;
+use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language};
-use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{px, spacing};
 
-/// The playback devices and the routing's choice among them.
+/// A playback device among the options of a drop-down: what it says, and
+/// the device it stands for (`None`: the default one, or none at all).
+pub(super) type Offer = (String, Option<DeviceRef>);
+
+/// One change of the devices the monitor is heard on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::views::settings) struct Choice {
-    /// The active playback devices.
-    pub(in crate::views::settings) devices: Vec<PlaybackDevice>,
-    /// The device the routing's monitoring route names; `None` for the
-    /// default playback device.
-    pub(in crate::views::settings) current: Option<DeviceRef>,
+pub(super) enum MonitorEdit {
+    /// Play on this device instead of the one at this place.
+    Replace(usize, Option<DeviceRef>),
+    /// Play on this device too.
+    Add(Option<DeviceRef>),
+    /// Stop playing on the one at this place.
+    Remove(usize),
 }
 
-/// What the choice holds between frames.
-#[derive(Debug, Default)]
-pub(in crate::views::settings) struct MonitorDeviceSection {
-    /// The last read, or the port's cause when it failed; `None` until
-    /// first read.
-    pub(in crate::views::settings) read: Option<Result<Choice, String>>,
-    /// A device is being chosen.
-    saving: bool,
-    /// The service's cause when the last choice was refused.
-    pub(in crate::views::settings) problem: Option<String>,
-}
-
-/// Reads the devices and the choice; built only when the app has a
-/// routing.
-pub(in crate::views::settings) struct ChoiceReader {
-    devices: Arc<dyn PlaybackDevices>,
-    routing: Arc<AudioRoutingService>,
-}
-
-impl ChoiceReader {
-    /// The reader of the app's services, `None` without a routing.
-    pub(in crate::views::settings) fn of(services: &UiServices) -> Option<Self> {
-        Some(Self {
-            devices: Arc::clone(&services.playback_devices),
-            routing: Arc::clone(services.audio.routing.as_ref()?),
-        })
-    }
-
-    /// The devices and the choice now. Lists devices and locks the
-    /// routing: call it off the UI thread.
-    pub(in crate::views::settings) fn read(&self) -> Result<Choice, String> {
-        let current = self.routing.document().routes.monitoring.device;
-        self.devices
-            .playback_devices()
-            .map(|devices| Choice { devices, current })
-            .map_err(|error| error.to_string())
-    }
-}
-
-/// The options of the choice in `language`, the device each one sets
-/// (`None`: the default playback device), and the one chosen now.
-pub(in crate::views::settings) fn options(
-    choice: &Choice,
-    language: Language,
-) -> (Vec<String>, Vec<Option<DeviceRef>>, usize) {
-    let mut labels = vec![text(Key::MonitorDeviceDefault, language).to_owned()];
-    let mut devices = vec![None];
-    for device in &choice.devices {
-        labels.push(device.name.clone());
-        devices.push(Some(DeviceRef {
-            endpoint_id: device.endpoint_id.clone(),
-            name_hint: Some(device.name.clone()),
-            stable_id: None,
-        }));
-    }
-    let selected = match &choice.current {
-        None => 0,
-        Some(current) => {
-            let listed = choice
-                .devices
-                .iter()
-                .position(|d| d.endpoint_id == current.endpoint_id);
-            if let Some(index) = listed {
-                index + 1
-            } else {
-                let name = current
-                    .name_hint
-                    .clone()
-                    .unwrap_or_else(|| text(Key::MonitorDeviceUnnamed, language).to_owned());
-                labels.push(fill(
-                    Key::MonitorDeviceMissing,
-                    language,
-                    &[("name", &name)],
-                ));
-                devices.push(Some(current.clone()));
-                labels.len() - 1
+/// The devices `now` plays on once `edit` is made: the first, then the
+/// others.
+pub(super) fn devices_after(
+    now: &Monitoring,
+    edit: MonitorEdit,
+) -> (Option<DeviceRef>, Vec<DeviceRef>) {
+    let mut devices: Vec<Option<DeviceRef>> = now.devices().map(Option::<&_>::cloned).collect();
+    match edit {
+        MonitorEdit::Replace(place, device) => {
+            if let Some(slot) = devices.get_mut(place) {
+                *slot = device;
             }
         }
+        MonitorEdit::Add(device) => devices.push(device),
+        MonitorEdit::Remove(place) => {
+            if devices.len() > 1 && place < devices.len() {
+                devices.remove(place);
+            }
+        }
+    }
+    // The routing names the default device by naming none, in the first
+    // place only.
+    if let Some(default) = devices.iter().position(Option::is_none) {
+        devices.swap(0, default);
+    }
+    let mut devices = devices.into_iter();
+    (devices.next().flatten(), devices.flatten().collect())
+}
+
+/// `device` as the routing names it.
+pub(super) fn reference(device: &PlaybackDevice) -> DeviceRef {
+    DeviceRef {
+        endpoint_id: device.endpoint_id.clone(),
+        name_hint: Some(device.name.clone()),
+        stable_id: None,
+    }
+}
+
+/// The options of a device chosen now as `current` among `devices`, and
+/// the place of `current` in them: `none` first when there is one, then
+/// each device but those `taken` elsewhere, then `current` when it is
+/// not connected.
+pub(super) fn options(
+    devices: &[PlaybackDevice],
+    current: Option<&DeviceRef>,
+    none: Option<String>,
+    taken: &[&DeviceRef],
+    language: Language,
+) -> (Vec<Offer>, usize) {
+    let mut offers: Vec<Offer> = none.into_iter().map(|label| (label, None)).collect();
+    let is = |id: &str, other: &DeviceRef| other.endpoint_id == id;
+    for device in devices {
+        let id = &device.endpoint_id;
+        let own = current.is_some_and(|current| is(id, current));
+        if own || !taken.iter().any(|other| is(id, other)) {
+            offers.push((device.name.clone(), Some(reference(device))));
+        }
+    }
+    let Some(current) = current else {
+        return (offers, 0);
     };
-    (labels, devices, selected)
+    let listed = offers
+        .iter()
+        .position(|(_, device)| device.as_ref().is_some_and(|d| is(&current.endpoint_id, d)));
+    let place = listed.unwrap_or_else(|| {
+        let unnamed = text(Key::MonitorDeviceUnnamed, language);
+        let name = current.name_hint.as_deref().unwrap_or(unnamed);
+        let label = fill(Key::MonitorDeviceMissing, language, &[("name", name)]);
+        offers.push((label, Some(current.clone())));
+        offers.len() - 1
+    });
+    (offers, place)
+}
+
+/// The default playback device in words, with the one it is now.
+pub(super) fn default_words(devices: &[PlaybackDevice], language: Language) -> String {
+    match devices.iter().find(|device| device.is_default) {
+        Some(device) => fill(
+            Key::MonitorDeviceDefaultNow,
+            language,
+            &[("name", &device.name)],
+        ),
+        None => text(Key::MonitorDeviceDefault, language).to_owned(),
+    }
+}
+
+/// The devices that can be added beside those of `now`: the default one
+/// when it is not among them, then each other one.
+pub(super) fn more(now: &Monitoring, devices: &[PlaybackDevice], language: Language) -> Vec<Offer> {
+    if now.devices().count() >= MAX_MONITOR_DEVICES {
+        return Vec::new();
+    }
+    let follows_default = now.device.is_none();
+    let taken: Vec<&DeviceRef> = now.devices().flatten().collect();
+    let default_taken = devices
+        .iter()
+        .filter(|device| device.is_default)
+        .any(|device| taken.iter().any(|t| t.endpoint_id == device.endpoint_id));
+    let none = (!follows_default && !default_taken).then(|| default_words(devices, language));
+    let (mut offers, _) = options(devices, None, none, &taken, language);
+    // On the default device already: that one again would be twice as
+    // loud.
+    if follows_default {
+        let default = devices.iter().find(|device| device.is_default);
+        offers.retain(|(_, offer)| {
+            offer.as_ref().map(|o| &o.endpoint_id) != default.map(|d| &d.endpoint_id)
+        });
+    }
+    offers
 }
 
 impl SettingsView {
-    /// Make `device` the monitoring device (`None`: the default playback
-    /// device), on the background executor, then read the choice again.
-    /// Refused while another choice is being made.
-    pub(in crate::views::settings) fn choose_monitor_device(
-        &mut self,
-        device: Option<DeviceRef>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let section = &mut self.audio_devices.monitor;
-        if section.saving {
-            return;
+    /// The playback devices as last read, or a line that says why there
+    /// are none.
+    pub(super) fn playback(&self, language: Language) -> Result<Vec<PlaybackDevice>, String> {
+        match &self.audio_devices.playback {
+            None => Err(text(Key::MonitorDeviceReading, language).to_owned()),
+            Some(Err(cause)) => Err(fill(
+                Key::MonitorDeviceReadFailed,
+                language,
+                &[("error", cause)],
+            )),
+            Some(Ok(devices)) => Ok(devices.clone()),
         }
-        let Some(reader) = cx.try_global::<UiServices>().and_then(ChoiceReader::of) else {
-            return;
-        };
-        section.saving = true;
-        section.problem = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let (result, read) = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = reader
-                        .routing
-                        .set_monitoring_device(device.as_ref())
-                        .map_err(|error| error.to_string());
-                    (result, reader.read())
-                })
-                .await;
-            this.update(cx, |view, cx| {
-                let section = &mut view.audio_devices.monitor;
-                section.saving = false;
-                section.problem = result.err();
-                section.read = Some(read);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
-    /// The choice of the monitoring device, for the Devices panel; none
-    /// without a routing.
-    pub(in crate::views::settings) fn monitor_device_rows(
+    /// The Monitoring panel: the devices the monitor is heard on.
+    pub(super) fn monitor_panel(
         &mut self,
+        document: &RoutingDocument,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
-    ) -> Option<Div> {
-        cx.try_global::<UiServices>()?.audio.routing.as_ref()?;
+    ) -> Div {
+        self.poll_audio_devices(cx);
         let language = locale::language(cx);
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .gap_y(px(spacing::XS))
-            .pb(px(spacing::S))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(text(Key::MonitorDeviceTitle, language)),
-            )
-            .child(note(text(Key::MonitorDeviceCaption, language), palette));
-        let choice = match &self.audio_devices.monitor.read {
-            None => {
-                return Some(rows.child(note(text(Key::MonitorDeviceReading, language), palette)))
-            }
-            Some(Err(cause)) => {
-                return Some(rows.child(note(
-                    fill(Key::MonitorDeviceReadFailed, language, &[("error", cause)]),
-                    palette,
-                )))
-            }
-            Some(Ok(choice)) => choice.clone(),
+        let said = |key| text(key, language);
+        let panel = glass_panel(palette)
+            .child(section_header(said(Key::MonitorDeviceTitle), None, palette))
+            .child(note(said(Key::MonitorDeviceCaption), palette));
+        let devices = match self.playback(language) {
+            Ok(devices) => devices,
+            Err(line) => return panel.child(note(line, palette)),
         };
-        let (labels, devices, selected) = options(&choice, language);
-        let labels: Vec<SharedString> = labels.into_iter().map(SharedString::from).collect();
-        let view = cx.entity().downgrade();
-        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
-            if let Some(device) = devices.get(index).cloned() {
-                // The view only goes away with its window.
-                let _ = view.update(cx, |view, cx| view.choose_monitor_device(device, cx));
-            }
-        });
-        let focus = self.focus.get("monitor-device", 0, cx);
-        let ringed = self.visible_focus.as_ref() == Some(&focus);
-        rows = rows.child(segmented(
-            "monitor-device",
-            &labels,
-            selected,
-            &focus,
-            ringed,
-            palette,
-            &on_select,
-        ));
-        if let Some(cause) = &self.audio_devices.monitor.problem {
-            rows = rows.child(error_note(
-                "monitor-device-error",
-                fill(Key::MonitorDeviceNotChanged, language, &[("error", cause)]),
+        let now = document.routes.monitoring.clone();
+        let count = now.devices().count();
+        let mut rows = div().flex().flex_col();
+        for (place, current) in now.devices().enumerate() {
+            let number = place as u64;
+            let elsewhere: Vec<&DeviceRef> = now
+                .devices()
+                .enumerate()
+                .filter(|(other, _)| *other != place)
+                .filter_map(|(_, device)| device)
+                .collect();
+            // The default device is offered once: where it is, or in the
+            // first place when no row has it.
+            let none = (current.is_none() || now.device.is_some())
+                .then(|| default_words(&devices, language));
+            let (offers, selected) = options(&devices, current, none, &elsewhere, language);
+            let title = if count == 1 {
+                said(Key::MonitorDeviceOnly).to_owned()
+            } else {
+                let number = (place + 1).to_string();
+                fill(Key::MonitorDeviceNumber, language, &[("number", &number)])
+            };
+            let control = self.offer_select(
+                "monitor-device",
+                number,
+                title.clone(),
+                offers,
+                selected,
                 palette,
+                move |device| InputEdit::Listen(MonitorEdit::Replace(place, device)),
+                cx,
+            );
+            let remove = (count > 1).then(|| {
+                let name = fill(Key::AudioSourceRemoveName, language, &[("source", &title)]);
+                self.take_away_button(
+                    "monitor-device-remove",
+                    number,
+                    name,
+                    palette,
+                    InputEdit::Listen(MonitorEdit::Remove(place)),
+                    cx,
+                )
+            });
+            rows = rows.child(super::audio_inputs::device_row(
+                title, None, control, remove, palette,
             ));
         }
-        Some(rows)
+        let offers = more(&now, &devices, language);
+        let add = if offers.is_empty() {
+            let line = if count >= MAX_MONITOR_DEVICES {
+                let max = MAX_MONITOR_DEVICES.to_string();
+                fill(Key::MonitorDeviceFull, language, &[("max", &max)])
+            } else {
+                said(Key::MonitorDeviceNoOther).to_owned()
+            };
+            note(line, palette)
+        } else {
+            self.add_row(
+                "monitor-device-add",
+                said(Key::MonitorDeviceAdd),
+                &offers,
+                palette,
+                |_, device| Some(InputEdit::Listen(MonitorEdit::Add(device))),
+                cx,
+            )
+        };
+        panel
+            .child(rows)
+            .child(add)
+            .children(self.edit_problem_line(Part::Listening, palette, cx))
     }
 }
 

@@ -96,6 +96,10 @@ pub fn sheen(color: Hsla, outer_radius: f32) -> Div {
         ))
 }
 
+/// Narrowest the words after a section title are drawn beside it: with
+/// less room they go under it.
+const META_MIN: f32 = 160.0;
+
 /// Title at the top of a panel, with optional right-aligned metadata.
 pub fn section_header(
     title: impl Into<SharedString>,
@@ -103,17 +107,27 @@ pub fn section_header(
     palette: &Palette,
 ) -> Div {
     let title: SharedString = title.into();
-    let row = div().flex().items_center().justify_between().child(
-        div()
-            .text_size(px(font_size::LABEL))
-            .line_height(px(line_height::LABEL))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(palette.text_muted)
-            .child(title.clone()),
-    );
+    let row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x(px(spacing::M))
+        .child(
+            div()
+                .max_w_full()
+                .text_size(px(font_size::LABEL))
+                .line_height(px(line_height::LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text_muted)
+                .child(title.clone()),
+        );
     let row = match meta {
         Some(meta) => row.child(
             div()
+                .flex_1()
+                .min_w(px(META_MIN))
+                .text_right()
                 .text_size(px(font_size::CAPTION))
                 .line_height(px(line_height::CAPTION))
                 .text_color(palette.text_faint)

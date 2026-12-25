@@ -15,8 +15,8 @@ use gpui::{
 use super::page::{column, error_note, note, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, glass_panel, rim, section_header, segmented, sheen, slider, toggle, ButtonKind,
-    OnChange, SWITCH_RADIUS,
+    button, choice, glass_panel, rim, section_header, sheen, slider, toggle, ButtonKind, OnChange,
+    SWITCH_RADIUS,
 };
 use crate::locale::{self, text, Key, Language};
 use crate::preview_quality::PreviewQuality;
@@ -244,12 +244,12 @@ impl SettingsView {
                 saving_note(preferences_persistence(cx), language),
                 palette,
             ))
-            .children(
+            .wides(
                 error.map(|error| {
                     error_note("appearance-error", SharedString::from(error), palette)
                 }),
             )
-            .children(
+            .wides(
                 display::error(cx)
                     .map(|error| error_note("display-error", SharedString::from(error), palette)),
             )
@@ -382,7 +382,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("appearance-material", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
+        let choices = choice(
             "material", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(text(MATERIAL_TITLE, language));
@@ -462,7 +462,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("appearance-scale", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
+        let choices = choice(
             "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(text(SCALE_TITLE, language));
@@ -505,7 +505,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("appearance-motion", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
+        let choices = choice(
             "motion", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(text(MOTION_TITLE, language));
@@ -544,7 +544,7 @@ impl SettingsView {
         });
         let focus = self.focus.get("appearance-preview-quality", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        let choices = segmented(
+        let choices = choice(
             "preview-quality",
             &labels,
             selected,
@@ -664,7 +664,7 @@ fn theme_card(
     let selected = current.theme == kind;
     let swatch =
         div()
-            .w(px(200.0))
+            .w_full()
             .h(px(100.0))
             .p(px(spacing::S))
             .rounded(px(radius::MD))
@@ -705,6 +705,8 @@ fn theme_card(
             );
     let card = div()
         .id(ElementId::from(("theme", kind.index())))
+        .flex_1()
+        .min_w(px(180.0))
         .flex()
         .flex_col()
         .gap(px(spacing::S))

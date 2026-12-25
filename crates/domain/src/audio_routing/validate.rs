@@ -21,7 +21,7 @@ use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
     is_valid_gain, is_valid_name, is_valid_pan, MAX_CONNECTIONS, MAX_DESTINATION_MIXES,
     MAX_DEVICE_OUTPUTS, MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA,
-    MAX_METADATA_VALUE_CHARS, MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
+    MAX_METADATA_VALUE_CHARS, MAX_MONITOR_DEVICES, MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
 };
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
@@ -324,6 +324,12 @@ fn check_limits(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
         "device outputs",
         document.routes.device_outputs.len(),
         MAX_DEVICE_OUTPUTS,
+    );
+    too_many(
+        issues,
+        "monitoring devices",
+        document.routes.monitoring.devices().count(),
+        MAX_MONITOR_DEVICES,
     );
     too_many(issues, "groups", document.editor.groups.len(), MAX_GROUPS);
 }
@@ -685,37 +691,7 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     if let Some(track) = routes.vod {
         check_mix_ref(document, "VOD", MixRef::Track(track), issues);
     }
-    if let Some(bus) = routes.monitoring.bus {
-        match document.bus(bus) {
-            None => issues.push(RoutingIssue::UnknownBus {
-                route: "monitoring",
-                bus,
-            }),
-            Some(found) if found.kind != BusKind::Monitor => {
-                issues.push(RoutingIssue::NotAMonitorBus(bus));
-            }
-            Some(_) => {}
-        }
-    }
-    let mut played = BTreeSet::new();
-    for output in &routes.device_outputs {
-        match document.bus(output.bus) {
-            None => issues.push(RoutingIssue::UnknownBus {
-                route: "device output",
-                bus: output.bus,
-            }),
-            Some(found) if found.kind != BusKind::Output => {
-                issues.push(RoutingIssue::NotADeviceOutput(output.bus));
-            }
-            Some(_) => {}
-        }
-        if !played.insert(output.bus) {
-            issues.push(RoutingIssue::InvalidValue {
-                subject: output.bus.to_string(),
-                reason: "it is played on two devices",
-            });
-        }
-    }
+    check_devices(document, issues);
     let mut destinations = BTreeSet::new();
     for (destination, mix) in &routes.destination_mixes {
         if !destinations.insert(*destination) {
@@ -749,6 +725,50 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The devices the mix plays on: those of the monitoring and the outputs.
+fn check_devices(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
+    let routes = &document.routes;
+    if let Some(bus) = routes.monitoring.bus {
+        match document.bus(bus) {
+            None => issues.push(RoutingIssue::UnknownBus {
+                route: "monitoring",
+                bus,
+            }),
+            Some(found) if found.kind != BusKind::Monitor => {
+                issues.push(RoutingIssue::NotAMonitorBus(bus));
+            }
+            Some(_) => {}
+        }
+    }
+    let mut heard = BTreeSet::new();
+    let named = routes.monitoring.devices().flatten();
+    if !named.into_iter().all(|d| heard.insert(&d.endpoint_id)) {
+        issues.push(RoutingIssue::InvalidValue {
+            subject: "monitoring".to_owned(),
+            reason: "it plays twice on the same device",
+        });
+    }
+    let mut played = BTreeSet::new();
+    for output in &routes.device_outputs {
+        match document.bus(output.bus) {
+            None => issues.push(RoutingIssue::UnknownBus {
+                route: "device output",
+                bus: output.bus,
+            }),
+            Some(found) if found.kind != BusKind::Output => {
+                issues.push(RoutingIssue::NotADeviceOutput(output.bus));
+            }
+            Some(_) => {}
+        }
+        if !played.insert(output.bus) {
+            issues.push(RoutingIssue::InvalidValue {
+                subject: output.bus.to_string(),
+                reason: "it is played on two devices",
+            });
         }
     }
 }

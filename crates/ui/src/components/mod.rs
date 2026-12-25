@@ -18,6 +18,7 @@ mod panel;
 mod platform_badge;
 mod pointer_sheen;
 mod segmented;
+mod select;
 mod slider;
 mod splitter;
 mod stat;
@@ -42,6 +43,7 @@ pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
 pub use segmented::segmented;
+pub use select::{choice, select, Choice};
 pub use slider::slider;
 pub use splitter::{
     splitter, splitter_drag_value, Grows, Splitter, SplitterAxis, SplitterInput, SplitterValue,

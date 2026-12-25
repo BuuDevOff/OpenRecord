@@ -275,7 +275,7 @@ impl SettingsView {
             palette,
         ));
         if !has_catalog {
-            page = page.child(page_note(text(Key::PluginsUnavailable, language), palette));
+            page = page.wide(page_note(text(Key::PluginsUnavailable, language), palette));
         }
         if let Some(trust) = trust {
             page = page
