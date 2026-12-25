@@ -16,7 +16,7 @@ use super::page::note;
 use super::status_pages::routing_service;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{icon_button, menu_fill, tab_stop, IconName};
-use crate::locale::{self, text, Key};
+use crate::locale::{self, text, Key, Reason};
 use crate::services::UiServices;
 use crate::theme::Appearance;
 use crate::tokens::{font_size, line_height, px, radius, spacing, ui_scale};
@@ -120,7 +120,8 @@ impl SettingsView {
         let language = locale::language(cx);
         let services = cx.try_global::<UiServices>().cloned();
         if let Err(reason) = routing_service(services.as_ref(), language) {
-            return note(reason, &palette).into_any_element();
+            let said = Reason::from(reason).said_in(language);
+            return note(said, &palette).into_any_element();
         }
         self.follow_audio_routing(cx);
         if self.audio_summary.document().is_none() {
