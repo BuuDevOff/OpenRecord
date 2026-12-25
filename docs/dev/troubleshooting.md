@@ -151,7 +151,7 @@ none of the debug variables is set: an empty value counts as unset.
   Studio C++ build tools are missing; install them with the "Desktop
   development with C++" workload, as rustup's installer says.
 - **Link errors about xkbcommon, wayland, xcb or fontconfig on Linux.**
-  Install the packages listed in the [README](../../README.md#build).
+  Install the packages listed in the [toolchain section](building-and-testing.md#the-toolchain).
 - **"Access is denied" writing `openrecord.exe`.** The app is still
   running from that build folder (Windows locks a running executable).
   Close it, then build again.

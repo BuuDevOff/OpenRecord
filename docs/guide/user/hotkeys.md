@@ -1,7 +1,6 @@
 # Hotkeys
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 Settings > Hotkeys lists every shortcut. The keys below are the defaults
 on Windows (Cmd instead of Ctrl on macOS for the Production tab).

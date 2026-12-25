@@ -1,7 +1,6 @@
 # Themes and appearance
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 Settings > Appearance changes the look of the window. Changes apply at
 once and are saved for the next start.

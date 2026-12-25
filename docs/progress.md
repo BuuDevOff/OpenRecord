@@ -54,6 +54,14 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-25 — Shorter documentation for the public launch
+
+- README, benchmark page, documentation index, user guide entry and
+  contributing page rewritten to be read quickly, with current screenshots.
+  The release process moved to `docs/dev/releasing.md`. No code changed.
+- Checked in the code while writing: Replay has no shortcut and only fills
+  while a recording or a stream runs, so the README lists both as missing.
+
 ### 2026-12-25 — Finish ends a delayed stream at the press
 
 - Found by the proof test of the Instant Delay on a slow macOS runner (run

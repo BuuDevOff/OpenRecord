@@ -1,7 +1,6 @@
 # Settings backup and accounts
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 ## Settings backup
 

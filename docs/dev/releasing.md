@@ -1,0 +1,57 @@
+# Releasing
+
+Part of the [developer guide](README.md). For maintainers.
+
+Releases are built and published by `.github/workflows/release.yml`
+(ADR-0035). The version in `Cargo.toml` decides: nothing is released while
+`[workspace.package] version` is `0.0.0` or already tagged. To release:
+
+1. In `CHANGELOG.md`, move the `[Unreleased]` entries to a new
+   `## [<version>] - <YYYY-MM-DD>` section, and leave `[Unreleased]` empty.
+2. Set `[workspace.package] version` to `<version>` and run `cargo check`
+   so `Cargo.lock` follows.
+3. Commit (`chore(release): <version>`) and push to `main`.
+
+When `ci` passes on that commit, the workflow builds the Windows, Linux and
+macOS programs, packs them with the license files and checksums, and
+publishes the Windows files as `v<version>` with the changelog section as
+its notes. A `0.x`
+version is a pre-release. Do not call a release alpha, beta or stable
+before its gate in
+[`docs/progress/release-review.md`](../progress/release-review.md#release-gates)
+passes.
+
+**Which number to raise.** Versions follow
+[Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). What a
+version promises is what a user or a plugin author has: the settings and
+recording files, the plugin protocol, and the command line. No crate is
+published, so no Rust interface is promised.
+
+| Change | `0.x` | From `1.0.0` |
+|---|---|---|
+| Something above stops working, or an older file is no longer read | `0.(x+1).0` | the major number |
+| A feature; a new file format version that still reads the older ones | `0.(x+1).0` | the minor number |
+| Fixes only | `0.x.(y+1)` | the patch number |
+| A build for testers before a version | `-alpha.1`, `-beta.1`, `-rc.1` after it | the same |
+
+The tag is `v<version>`; the workflow makes it, nobody pushes one by hand,
+and a published tag never moves.
+
+**What each release carries:** the changelog section, `SHA256SUMS.txt`, a
+bill of materials per platform (CycloneDX, ADR-0325), the third-party
+notices in every package, and an attestation that the files were built by
+this repository's workflow from the tagged commit, checked with
+`gh attestation verify <file> --repo BuuDevOff/OpenRecord`. The Windows
+files are code-signed once the repository holds a certificate (ADR-0325);
+the release notes say whether they are.
+
+To check the build and the archives without publishing, run the workflow
+by hand (Actions > release > Run workflow); the files are kept as the
+run's artifacts. Either way the Windows installer is installed, upgraded
+from an older one, rolled back and uninstalled on the runner, and each
+platform gets a bill of materials (ADR-0325).
+
+Nothing is code-signed today. To sign the Windows files, add the
+repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file in base64) and
+`WINDOWS_CERTIFICATE_PASSWORD`; the notes then say so once the signatures
+verify.

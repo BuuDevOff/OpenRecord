@@ -175,8 +175,8 @@ Virtual camera and installer:
   Recording): the toast shows. Then uninstall. Only an installed copy
   can show a toast (ADR-0247); the installer's whole life is checked in
   CI only.
-- [ ] The [eight pictures of the README](assets/screenshots/README.md),
-  about 20 minutes.
+- [x] The [pictures of the README](assets/screenshots/README.md), taken on
+  2026-12-25 with made-up scenes and channels.
 
 ## 3. With an account or a real server
 

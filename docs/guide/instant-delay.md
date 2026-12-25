@@ -1,7 +1,6 @@
 # Instant Delay — user guide
 
-Part of the [Open Record user guide](user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](user-guide.md).
 
 Instant Delay holds your stream back by a delay you choose, from 0 to
 20 minutes. It is meant for competitive games (stream sniping, leaked
@@ -14,6 +13,8 @@ positions or voice) and live productions.
 > channel. What is still missing is listed at the end. The roadmap is
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
+
+![The delay menu, beside Go Live in the Production tab](../assets/screenshots/instant-delay.png)
 
 ## Settings > Instant Delay
 

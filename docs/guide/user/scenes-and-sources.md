@@ -1,7 +1,6 @@
 # Scenes and sources
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 A **scene** is a picture made of items: each item shows a **source** (a
 display, a window, a camera, an image, a text and so on) at a place on

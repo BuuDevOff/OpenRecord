@@ -44,8 +44,15 @@ and on macOS `brew install cmake`. The Windows APIs come from the `windows`
 crate; no FFmpeg or CUDA installation is linked, and NVENC is loaded
 from the NVIDIA driver at run time. rav1e is built without its assembly
 (`asm` feature off in `crates/encoding/Cargo.toml`), so `nasm` is not
-needed. On Linux, install the
-packages CI installs, listed in the [README](../../README.md#build).
+needed.
+
+On Linux, install the packages CI uses:
+
+```sh
+sudo apt install build-essential cmake libfontconfig-dev libwayland-dev \
+  libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+  libxkbcommon-x11-dev pkg-config
+```
 
 FFmpeg's `ffprobe` and `ffmpeg` are optional on Windows: the tests that
 decode written files or receive a stream use them when they are on the

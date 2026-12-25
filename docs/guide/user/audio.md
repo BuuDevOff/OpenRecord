@@ -1,7 +1,6 @@
 # Audio routing and the mixer
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 Open Record mixes sound in its own real-time engine (WASAPI on Windows).
 The routing (inputs, buses, tracks, effects and how they connect) is
@@ -55,6 +54,8 @@ sound is reported too.
 the microphone when your camera's picture arrives late.
 
 ## The mixer
+
+![The mixer: a strip for each source, bus and track](../../assets/screenshots/mixer.png)
 
 The **Audio mixer** is docked under the preview or on the right (**Dock
 below**, **Dock right**); Ctrl+Shift+M collapses or expands it. There is

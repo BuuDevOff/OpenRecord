@@ -1,7 +1,6 @@
 # Streaming and multistream
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 **What has been tried.** Go Live has been tested against local servers
 only. No stream has been sent to a real platform for this guide.

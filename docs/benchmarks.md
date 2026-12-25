@@ -1,15 +1,17 @@
-# Performance benchmarks
+# Benchmarks
 
-What Open Record costs to run, measured beside OBS Studio, and where every
-number comes from.
+Open Record next to OBS Studio, recording 1080p60 on the same computer.
 
 ## TL;DR
 
-- Recording 1080p60 on one Windows 11 computer (RTX 3090 Ti), Open Record used
-  30 % less working-set memory than OBS Studio and opened four times sooner.
-- OBS Studio used less video memory. Processor use was too close to call.
-- Open Record is pre-alpha, and these are a few short runs on a computer in
-  use. Games, streaming and picture quality were not compared.
+- **Memory (working set):** Open Record used 169 MiB, OBS 243 MiB (30 % less).
+  Private bytes were nearly equal.
+- **Launch:** its window was up in 0.33 s, OBS's in 1.27 s.
+- **Video memory:** OBS used less, 174 MiB against 234 MiB.
+- **Processor:** too close to call.
+
+One computer, a few short runs, a pre-alpha build. Games, streaming and
+picture quality were not compared.
 
 ## Open Record vs OBS Studio
 
@@ -35,14 +37,12 @@ number comes from.
 | Stop key to file ready | 92 ms (74–110) | 150 ms (111–179) | 39 % less |
 <!-- end:obs-table -->
 
-Medians, lowest to highest in brackets. Lower is better in every row, and
-differences take OBS Studio as the baseline, before rounding. Launch comes
-from a separate test of an earlier build the same day.
+Medians, with the lowest and highest run in brackets. Lower is better in every
+row. Windows 11, RTX 3090 Ti, NVENC H.264 at 12000 kb/s, OBS Studio 32.2.2,
+2026-12-24.
 
-Not measured in both applications: frame rate lost in games, frame times,
-encoding latency (OBS does not log it), picture quality and streaming.
-
-## Test environment
+<details>
+<summary><strong>Test environment and settings</strong></summary>
 
 | | |
 |---|---|
@@ -54,9 +54,6 @@ encoding latency (OBS does not log it), picture quality and streaming.
 | Source | The same 1080p60 clip, full screen on a 60 Hz display |
 | Runs | Recording: 3 of Open Record, 5 of OBS, 40 s measured in each. Launch: 6 each |
 | Date | 2026-12-24 |
-
-<details>
-<summary><strong>Every setting and condition</strong></summary>
 
 - Both record with a 2 s keyframe interval, no B-frames, spatial AQ on and
   one silent AAC track at 160 kb/s. Both windows are 1080×900, in front.
@@ -74,19 +71,49 @@ encoding latency (OBS does not log it), picture quality and streaming.
   `tools/bench/owner-run.ps1 clip`. Its SHA-256 is in the
   [page of the runs](benchmarks/obs-2026-12-24/README.md#again).
 
+The launch figures come from a separate test of an earlier build the same day.
+Differences take OBS Studio as the baseline, before rounding.
+
 </details>
 
-## Key findings
+## What to know before quoting these numbers
 
-- **Memory:** the working set is clearly lower in Open Record. Private bytes
-  are nearly equal.
-- **Video memory:** Open Record needs more at 1080p, and the build after
-  these runs more again: 258 MiB in 2 runs, without OBS beside it. At 2160p
-  an earlier build used less than OBS.
-- **Processor:** too close to call with this few runs.
-- **Launching and stopping:** Open Record is quicker at both.
-- **Repeated pictures:** the build in the table recorded 25 to 44 of about
-  2870 pictures twice, OBS 0 to 2. The next build repeats 1 or 2.
+- They come from 3 to 6 short runs on one computer that was in use. The planned
+  comparison (three runs of 300 s, idle computer, OBS Studio 33.0.3) has not
+  been made.
+- Nothing here covers Linux, macOS, or AMD and Intel graphics.
+- The build in the table recorded 25 to 44 of about 2870 pictures twice, OBS 0
+  to 2. The next build repeats 1 or 2, and uses more video memory: 258 MiB in
+  2 runs, without OBS beside it.
+- At 2160p an earlier build used less video memory than OBS.
+- Later builds were not measured beside OBS.
+
+<details>
+<summary><strong>Not covered, and known inconsistencies</strong></summary>
+
+Not covered: streaming, real sound (its meters draw the window more often),
+several sources, filters, software encoding, long runs, screens at other
+rates, and picture quality (the recordings are not aligned with the clip).
+
+Inconsistencies found when this page was checked against the raw files:
+
+- Three builds of Open Record were measured on 2026-12-24. Private bytes
+  while recording are lower than OBS's in the first two (332 and 338 MiB
+  against 349 and 351) and higher in the last (363 MiB, without OBS beside
+  it). Video memory rose from 210 to 234, then 258 MiB.
+- The counts of repeated pictures were printed by the tool and copied by
+  hand. The raw files hold only four of them, all of Open Record (23, 28, 2
+  and 1).
+- Asked for the same 12000 kb/s, Open Record's files come out near 11.9 Mb/s
+  and OBS's near 12.5, sound included.
+- The page of the runs says the computer was 17 to 20 % busy. That holds for
+  its first file; the runs counted in cycles reached 24 %.
+- The same page gives 794 MiB as Open Record's highest private bytes at 2160p.
+  The raw file has 793.49. The other figures checked agree, rounding aside.
+- Until this revision this page said that no comparison with OBS had been
+  made, while the README and the page of the runs published one.
+
+</details>
 
 ## Detailed results
 
@@ -324,42 +351,7 @@ second says whether they are up to date. For new runs, set `RUNS` and
 
 </details>
 
-## Limitations
-
-- One computer, one graphics card, Windows only. Nothing here says how either
-  application runs on Linux, macOS, or AMD and Intel graphics.
-- 3 to 6 short runs on a computer in use. The planned comparison (three runs
-  of 300 s, idle computer, OBS Studio 33.0.3) has not been made.
-- Later builds were not measured beside OBS.
-
-<details>
-<summary><strong>Not covered, and known inconsistencies</strong></summary>
-
-Not covered: streaming, real sound (its meters draw the window more often),
-several sources, filters, software encoding, long runs, screens at other
-rates, and picture quality (the recordings are not aligned with the clip).
-
-Inconsistencies found when this page was checked against the raw files:
-
-- Three builds of Open Record were measured on 2026-12-24. Private bytes
-  while recording are lower than OBS's in the first two (332 and 338 MiB
-  against 349 and 351) and higher in the last (363 MiB, without OBS beside
-  it). Video memory rose from 210 to 234, then 258 MiB.
-- The counts of repeated pictures were printed by the tool and copied by
-  hand. The raw files hold only four of them, all of Open Record (23, 28, 2
-  and 1).
-- Asked for the same 12000 kb/s, Open Record's files come out near 11.9 Mb/s
-  and OBS's near 12.5, sound included.
-- The page of the runs says the computer was 17 to 20 % busy. That holds for
-  its first file; the runs counted in cycles reached 24 %.
-- The same page gives 794 MiB as Open Record's highest private bytes at 2160p.
-  The raw file has 793.49. The other figures checked agree, rounding aside.
-- Until this revision this page said that no comparison with OBS had been
-  made, while the README and the page of the runs published one.
-
-</details>
-
-## Historical results and protocol
+## More measurements
 
 - [Component measurements](benchmarks/components.md), 2026-12-12 to
   2026-12-24.

@@ -19,6 +19,7 @@ The [user guide](../guide/user-guide.md) says what the app does today.
 | [ADRs](adr-process.md) | When an Architecture Decision Record is needed, how to write one, and the index |
 | [Plugins](plugins.md) | The plugin crate, the host protocol, the SDK, the example plugins and how the app runs plugins |
 | [Troubleshooting](troubleshooting.md) | Logs, crash logs, safe mode, settings files, and common build and test failures |
+| [Releasing](releasing.md) | Version numbers, the release workflow and code signing |
 | [Security model](security.md) | Secrets, files, logs, network, privileges and plugins, with links to the threat model and the privacy model |
 
 ## Where else to look

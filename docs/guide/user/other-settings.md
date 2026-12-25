@@ -1,7 +1,6 @@
 # Other settings
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
 The pages not covered by the other topics: General, Video, Advanced,
 Privacy and Updates. Settings are saved as versioned JSON files in your
