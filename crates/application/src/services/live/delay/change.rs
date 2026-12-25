@@ -136,10 +136,8 @@ impl InstantDelay {
     /// says. Returns whether `destination`, or any lane, plays from the
     /// store: the caller stops at once what does not.
     pub fn stop_lanes(&self, stop: DelayedStop, destination: Option<DestinationId>) -> bool {
-        let choice = match stop {
-            DelayedStop::Finish => StopChoice::Finish,
-            DelayedStop::SaveRemaining => StopChoice::SaveRemaining,
-        };
+        // Read once: every channel ends at the same moment.
+        let asked_ns = self.clock.now().as_nanos().unwrap_or(i64::MAX);
         let mut phase = lock(&self.phase);
         let Phase::Live(stream) = &mut *phase else {
             return false;
@@ -150,7 +148,10 @@ impl InstantDelay {
         let mut any = false;
         for (id, mailbox) in &running.mailboxes {
             if destination.is_none_or(|destination| destination == *id) {
-                mailbox.post_stop(choice);
+                match stop {
+                    DelayedStop::Finish => mailbox.post_finish(asked_ns),
+                    DelayedStop::SaveRemaining => mailbox.post_stop(StopChoice::SaveRemaining),
+                }
                 any = true;
             }
         }

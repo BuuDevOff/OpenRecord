@@ -128,6 +128,25 @@ fn finishing_plays_out_what_was_captured_until_the_command_with_a_countdown() {
     );
 }
 
+#[test]
+fn finishing_ends_at_the_press_even_when_the_command_is_taken_later() {
+    let mut rig = delayed_30();
+    let pressed = rig.now;
+    rig.mailbox.post_finish(pressed);
+    // The scheduler is late: frames captured since the press are stored
+    // before it takes the command.
+    rig.now += 200 * MS;
+    rig.tick();
+    assert_eq!(rig.output(), OutputState::Stopping);
+    assert!(rig.run_until(35 * S, |rig| rig.events.contains(&DelayEvent::Finished)));
+    let last = rig.lane().delayed().last().unwrap().1;
+    assert!(
+        last.capture_ns <= pressed && last.capture_ns > pressed - 40 * MS,
+        "played until {}, pressed at {pressed}",
+        last.capture_ns
+    );
+}
+
 impl Rig {
     fn lane_protection_at_start(&self) -> i64 {
         self.lane()

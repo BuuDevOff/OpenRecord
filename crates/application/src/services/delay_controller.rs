@@ -662,7 +662,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             return None;
         }
         if let Some(stop) = commands.stop {
-            self.apply_stop(now_ns, stop);
+            self.apply_stop(now_ns, stop, commands.finish_asked_ns);
         }
         if let Some(target) = commands.target {
             self.apply_target(now_ns, target);
@@ -1923,7 +1923,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         );
     }
 
-    fn apply_stop(&mut self, now_ns: i64, choice: StopChoice) {
+    fn apply_stop(&mut self, now_ns: i64, choice: StopChoice, asked_ns: Option<i64>) {
         match choice {
             StopChoice::Now | StopChoice::Emergency => self.stop_now(now_ns, false),
             StopChoice::SaveRemaining => self.stop_now(now_ns, true),
@@ -1934,7 +1934,9 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 if !self.live || self.holding || matches!(self.mode, Mode::Idle | Mode::Suspended) {
                     self.stop_now(now_ns, false);
                 } else if self.finish_ns.is_none() {
-                    self.finish_ns = Some(now_ns);
+                    // Taken late, it still ends at the press: what was
+                    // captured since is not to be seen.
+                    self.finish_ns = Some(asked_ns.map_or(now_ns, |asked| asked.min(now_ns)));
                     self.lead_to(OutputState::Stopping);
                 }
             }

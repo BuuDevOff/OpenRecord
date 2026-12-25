@@ -152,6 +152,9 @@ pub struct Commands {
     pub target: Option<TargetCommand>,
     /// The stop posted, an emergency stop first.
     pub stop: Option<StopChoice>,
+    /// When a [`StopChoice::Finish`] was asked, in nanoseconds of the media
+    /// clock: nothing captured later is played, however late it is taken.
+    pub finish_asked_ns: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -224,9 +227,21 @@ impl DelayMailbox {
     /// Post a stop. An emergency stop is kept over any other stop; any
     /// other replaces the stop not taken yet.
     pub fn post_stop(&self, choice: StopChoice) {
+        self.post_stop_asked(choice, None);
+    }
+
+    /// Post a [`StopChoice::Finish`] asked at `asked_ns` of the media
+    /// clock: the output plays what was captured until then, even if the
+    /// controller takes the command later.
+    pub fn post_finish(&self, asked_ns: i64) {
+        self.post_stop_asked(StopChoice::Finish, Some(asked_ns));
+    }
+
+    fn post_stop_asked(&self, choice: StopChoice, finish_asked_ns: Option<i64>) {
         let mut slots = self.slots();
         if slots.commands.stop != Some(StopChoice::Emergency) {
             slots.commands.stop = Some(choice);
+            slots.commands.finish_asked_ns = finish_asked_ns;
         }
         drop(slots);
         self.shared.posted.notify_all();
