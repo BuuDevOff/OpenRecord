@@ -58,12 +58,12 @@ says, never in a public issue.
   ([Troubleshooting](troubleshooting.md#crash-logs)); the redactor says
   what it cannot catch, so panic messages must not hold titles or names
   as plain words.
-- There is no telemetry. The consent switch in Settings > Privacy is off
-  by default and sends nothing either way: no endpoint exists
-  (`TELEMETRY_ENDPOINT` is `None`,
-  [ADR-0219](../adr/0219-graceful-shutdown-crash-logs-safe-mode-and-telemetry-consent.md)).
-  Anything that would send data needs the user's consent first and a
-  line in `privacy.md`.
+- Crash and error reports are sent only once the user turns them on in
+  Settings > Privacy, and never by a development build
+  ([ADR-0367](../adr/0367-crash-and-error-reports-the-user-allows.md)).
+  They carry log lines, so the first rule above matters twice. Nothing
+  else is sent. Anything more needs the user's consent first and a line
+  in `privacy.md`.
 
 ## Network
 

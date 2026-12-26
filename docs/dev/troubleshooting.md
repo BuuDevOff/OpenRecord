@@ -46,7 +46,8 @@ log (`crates/telemetry/src/crash_log.rs`,
   `%LOCALAPPDATA%\OpenRecord\crash-logs` on Windows.
 - **Name**: `crash-<unix milliseconds>-<process id>-<n>.log`.
 - **What**: the version, the system and architecture, the thread's name,
-  where the panic happened, its message and a backtrace, cut to 64 KiB.
+  where the panic happened, its message, a backtrace and the last lines
+  of the log, cut to 64 KiB.
 - **Redacted** (`crates/telemetry/src/redact.rs`): the home folder, the
   user and computer names, the contents of every quoted string, URL
   paths and queries, absolute paths, values after `key=`, `token:`,
@@ -54,7 +55,8 @@ log (`crates/telemetry/src/crash_log.rs`,
   title or name written as plain words is not caught: keep such values
   out of panic messages.
 - **Kept**: the newest ten; older ones are removed after each write.
-  Nothing is sent anywhere.
+  They are sent only if the user allows it in Settings > Privacy
+  ([ADR-0367](../adr/0367-crash-and-error-reports-the-user-allows.md)).
 
 Settings > Privacy says crash logs are written and where. After the hook
 writes its file, the panic goes on to Rust's default hook, so a debug

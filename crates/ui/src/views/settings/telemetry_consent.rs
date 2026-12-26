@@ -1,7 +1,6 @@
 //! The Telemetry section of the Privacy page (ADR-0219, ADR-0265): the
-//! user's consent, off unless they turn it on, kept by the store the
-//! composition root wired. Open Record has no telemetry endpoint, so the
-//! answer sends nothing either way; the section says so.
+//! user's consent to crash and error reports (ADR-0367), off unless they
+//! turn it on, kept by the store the composition root wired.
 //!
 //! The switch shows the consent read when the run started, then each
 //! answer given; a change is saved on the background executor, and a save

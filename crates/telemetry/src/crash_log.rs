@@ -7,14 +7,15 @@
 //! into the [`CrashLogFolder`], then calls the previous hook (the default
 //! one prints to the standard error, which a release build on Windows has
 //! none of). The file holds the version, the operating system and
-//! architecture, the thread's name, where the panic happened, its message
-//! and a backtrace, all passed through a [`Redactor`] and cut to
+//! architecture, the thread's name, where the panic happened, its message,
+//! the last lines of the log and a backtrace, all passed through a [`Redactor`] and cut to
 //! [`MAX_REPORT_BYTES`]. The folder keeps the newest [`CrashLogFolder::keep`]
 //! files: older ones are removed after each write and when the hook is
 //! installed.
 //!
-//! Nothing here sends anything anywhere: a crash log stays on this
-//! computer until the user deletes it or a newer one pushes it out.
+//! A crash log stays on this computer until the user deletes it or a newer
+//! one pushes it out. [`CrashLogFolder::since`] reads them back for the
+//! reports the user allowed (ADR-0367); nothing here sends anything.
 
 use std::backtrace::Backtrace;
 use std::fmt::Write as _;
@@ -24,6 +25,7 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::recent_log::RecentLog;
 use crate::redact::Redactor;
 
 /// Largest crash log, in bytes: a longer report is cut, on a character
@@ -50,12 +52,15 @@ pub struct CrashReport {
     /// The backtrace as the standard library prints it; empty when none
     /// was captured.
     pub backtrace: String,
+    /// The last lines of the log, redacted as they were logged.
+    pub log: String,
 }
 
 impl CrashReport {
-    /// The report of the panic `info`, with a backtrace captured now.
+    /// The report of the panic `info`, with a backtrace captured now, after
+    /// the lines `recent` keeps.
     #[must_use]
-    pub fn from_panic(info: &PanicHookInfo<'_>) -> Self {
+    pub fn from_panic(info: &PanicHookInfo<'_>, recent: &RecentLog) -> Self {
         let payload = info.payload();
         let message = payload
             .downcast_ref::<&str>()
@@ -69,6 +74,7 @@ impl CrashReport {
                 .map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column())),
             thread: std::thread::current().name().map(str::to_owned),
             backtrace: Backtrace::force_capture().to_string(),
+            log: recent.text(),
         }
     }
 
@@ -98,6 +104,9 @@ impl CrashReport {
             .map_or_else(|| "(unknown)".to_owned(), |at| redactor.redact(at));
         let _ = writeln!(text, "location: {location}");
         let _ = writeln!(text, "message: {}", redactor.redact(&self.message));
+        if !self.log.is_empty() {
+            let _ = writeln!(text, "log:\n{}", self.log.trim_end());
+        }
         let _ = writeln!(text, "backtrace:");
         let _ = writeln!(text, "{}", redactor.redact(&self.backtrace));
         cut(text, MAX_REPORT_BYTES)
@@ -118,6 +127,43 @@ fn cut(mut text: String, max: usize) -> String {
     text.truncate(end);
     text.push_str(NOTE);
     text
+}
+
+/// What a crash log says, read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptCrash {
+    /// When it was written, in milliseconds since the Unix epoch.
+    pub unix_ms: u64,
+    /// The version of Open Record that crashed.
+    pub version: String,
+    /// `file:line:column` of the panic.
+    pub location: String,
+    /// The panic's message.
+    pub message: String,
+    /// The lines logged before it; empty in the logs of older versions.
+    pub log: String,
+    /// The backtrace.
+    pub backtrace: String,
+}
+
+impl KeptCrash {
+    /// Read what [`CrashReport::render`] wrote; `None` for another text.
+    fn read(text: &str, unix_ms: u64) -> Option<Self> {
+        let (_, text) = text.split_once("\nversion: ")?;
+        let (version, text) = text.split_once('\n')?;
+        let (_, text) = text.split_once("\nlocation: ")?;
+        let (location, text) = text.split_once("\nmessage: ")?;
+        let (said, backtrace) = text.split_once("\nbacktrace:\n")?;
+        let (message, log) = said.split_once("\nlog:\n").unwrap_or((said, ""));
+        Some(Self {
+            unix_ms,
+            version: version.to_owned(),
+            location: location.to_owned(),
+            message: message.to_owned(),
+            log: log.to_owned(),
+            backtrace: backtrace.trim_end().to_owned(),
+        })
+    }
 }
 
 /// The folder crash logs go to, keeping at most [`Self::keep`] of them.
@@ -177,6 +223,17 @@ impl CrashLogFolder {
         // The zero-padded time first in the name sorts them by age.
         logs.sort();
         Ok(logs)
+    }
+
+    /// The crash logs written after `unix_ms`, oldest first. One that
+    /// cannot be read is left out.
+    #[must_use]
+    pub fn since(&self, unix_ms: u64) -> Vec<KeptCrash> {
+        let logs = self.logs().unwrap_or_default();
+        logs.iter()
+            .filter_map(|path| Some((path, stamp_of(path).filter(|stamp| *stamp > unix_ms)?)))
+            .filter_map(|(path, stamp)| KeptCrash::read(&fs::read_to_string(path).ok()?, stamp))
+            .collect()
     }
 
     /// Write `text` as a new crash log stamped `unix_ms` and `pid`, then
@@ -248,14 +305,20 @@ fn unix_ms() -> u128 {
 }
 
 /// Put a hook in front of the current panic hook that writes a redacted
-/// crash log of each panic into `folder`, then calls the previous hook.
+/// crash log of each panic into `folder`, with the last lines of `recent`,
+/// then calls the previous hook.
 /// Logs beyond the folder's bound are removed now. A crash log that
 /// cannot be written is given up silently: the hook never panics.
-pub fn install_panic_hook(folder: CrashLogFolder, redactor: Redactor, version: &'static str) {
+pub fn install_panic_hook(
+    folder: CrashLogFolder,
+    redactor: Redactor,
+    version: &'static str,
+    recent: RecentLog,
+) {
     let _ = folder.prune();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let report = CrashReport::from_panic(info);
+        let report = CrashReport::from_panic(info, &recent);
         let stamp = unix_ms();
         let text = report.render(&redactor, version, stamp);
         let _ = folder.write(&text, stamp, std::process::id());

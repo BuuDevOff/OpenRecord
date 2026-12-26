@@ -1,10 +1,10 @@
 //! The user's answer about telemetry, off unless they say otherwise
 //! (ADR-0219).
 //!
-//! Open Record has no telemetry endpoint: no build sends usage data, crash
-//! logs or any other report. The consent exists so that a later version
-//! cannot send anything without an answer the user gave, and so that the
-//! answer is kept apart from the other preferences.
+//! With it, Open Record sends reports of its crashes and errors
+//! ([`fault_reports`](super::fault_reports), ADR-0367), and nothing about
+//! what the user does. The answer is kept apart from the other
+//! preferences, so that importing settings never changes it.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -17,21 +17,18 @@ pub enum TelemetryConsent {
     /// kept or the kept one cannot be read.
     #[default]
     Off,
-    /// The user agreed. Nothing is sent all the same while no endpoint
-    /// exists ([`TELEMETRY_ENDPOINT`]).
+    /// The user agreed to crash and error reports.
     On,
 }
 
-/// Where telemetry would be sent. There is none, so nothing is sent
-/// whatever the consent.
-pub const TELEMETRY_ENDPOINT: Option<&str> = None;
+/// Where the reports go: the project's own server.
+pub const TELEMETRY_ENDPOINT: &str = "https://api.openrecord.studio/telemetry";
 
 impl TelemetryConsent {
-    /// Whether a report may leave this computer: only with consent and an
-    /// endpoint, and no endpoint exists.
+    /// Whether a report may leave this computer: only with consent.
     #[must_use]
     pub fn may_send(self) -> bool {
-        self == Self::On && TELEMETRY_ENDPOINT.is_some()
+        self == Self::On
     }
 }
 
@@ -66,15 +63,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn telemetry_is_off_by_default_and_nothing_is_sent_even_with_consent() {
+    fn telemetry_is_off_by_default_and_goes_to_one_https_address() {
         let store = InMemoryTelemetryConsent::default();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
         assert!(!TelemetryConsent::Off.may_send());
 
         store.save_consent(TelemetryConsent::On).unwrap();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
-        // No endpoint exists, so consent alone sends nothing.
-        assert_eq!(TELEMETRY_ENDPOINT, None);
-        assert!(!TelemetryConsent::On.may_send());
+        assert!(TelemetryConsent::On.may_send());
+        assert!(TELEMETRY_ENDPOINT.starts_with("https://"));
     }
 }

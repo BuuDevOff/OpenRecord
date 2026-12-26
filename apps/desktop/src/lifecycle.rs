@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use openrecord_application::ports::fault_reports::FaultReports;
 use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::start_history::{InMemoryStartHistory, StartHistory};
@@ -37,12 +38,13 @@ use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
 use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
 use openrecord_telemetry::{
-    install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, Redactor,
+    install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, RecentLog, Redactor,
 };
 use openrecord_ui::{StartupServices, UiServices};
 use tracing::{info, warn};
 
 use crate::recording::RemuxJobs;
+use crate::reports::{self, WatchedConsent};
 use crate::sound::AppAudio;
 
 /// The whole exit, every step together. A design choice, not a measured
@@ -57,16 +59,19 @@ pub const EXIT_BUDGET: Duration = Duration::from_secs(90);
 pub struct FirstSteps {
     config_dir: Option<PathBuf>,
     crash_logs: bool,
+    recent: RecentLog,
 }
 
 /// Find the per-user config directory and [`install_crash_logs`] there.
 /// It only resolves a path and lists the crash logs to keep ten.
 pub fn crash_logs_first() -> FirstSteps {
     let config_dir = openrecord_storage::config_dir();
-    let crash_logs = install_crash_logs(config_dir.as_deref());
+    let recent = RecentLog::new(Redactor::from_environment());
+    let crash_logs = install_crash_logs(config_dir.as_deref(), &recent);
     FirstSteps {
         config_dir,
         crash_logs,
+        recent,
     }
 }
 
@@ -75,6 +80,12 @@ impl FirstSteps {
     #[must_use]
     pub fn config_dir(&self) -> Option<&Path> {
         self.config_dir.as_deref()
+    }
+
+    /// The last lines of the log, which every crash log holds.
+    #[must_use]
+    pub fn recent(&self) -> &RecentLog {
+        &self.recent
     }
 
     /// [`Run::begin`] in the config directory, with this process's
@@ -89,10 +100,10 @@ impl FirstSteps {
 }
 
 /// Write a redacted crash log of every panic into the `crash-logs` folder
-/// of `config_dir`, keeping the newest ten; the panic then goes on to the
-/// hook that was there before. Without a config directory nothing is
+/// of `config_dir`, with the lines `recent` keeps, and keep the newest ten;
+/// the panic then goes on to the hook that was there before. Without a config directory nothing is
 /// installed. Returns whether the hook was installed.
-pub fn install_crash_logs(config_dir: Option<&Path>) -> bool {
+pub fn install_crash_logs(config_dir: Option<&Path>, recent: &RecentLog) -> bool {
     let Some(dir) = config_dir else {
         return false;
     };
@@ -100,6 +111,7 @@ pub fn install_crash_logs(config_dir: Option<&Path>) -> bool {
         CrashLogFolder::new(dir.join(CRASH_LOG_DIR)),
         Redactor::from_environment(),
         env!("CARGO_PKG_VERSION"),
+        recent.clone(),
     );
     true
 }
@@ -109,6 +121,9 @@ pub fn install_crash_logs(config_dir: Option<&Path>) -> bool {
 pub struct Run {
     guard: Arc<StartGuard>,
     consent: Arc<dyn TelemetryConsentStore>,
+    /// The same consent with what the reports need; none without a
+    /// config directory.
+    reports: Option<(Arc<WatchedConsent>, CrashLogFolder)>,
     crash_logs: bool,
     held: Mutex<Vec<Held>>,
 }
@@ -132,21 +147,27 @@ impl Run {
         args: impl IntoIterator<Item = OsString>,
         crash_logs: bool,
     ) -> Self {
-        let (history, consent): (Arc<dyn StartHistory>, Arc<dyn TelemetryConsentStore>) =
-            match config_dir {
-                Some(dir) => (
-                    Arc::new(FileStartHistory::new(dir.join(START_HISTORY_FILE))),
-                    Arc::new(FileTelemetryConsent::new(dir.join(TELEMETRY_CONSENT_FILE))),
-                ),
-                None => (
-                    Arc::new(InMemoryStartHistory::default()),
-                    Arc::new(InMemoryTelemetryConsent::default()),
-                ),
-            };
+        let history: Arc<dyn StartHistory> = match config_dir {
+            Some(dir) => Arc::new(FileStartHistory::new(dir.join(START_HISTORY_FILE))),
+            None => Arc::new(InMemoryStartHistory::default()),
+        };
+        let reports = config_dir.map(|dir| {
+            let kept = FileTelemetryConsent::new(dir.join(TELEMETRY_CONSENT_FILE));
+            let consent = WatchedConsent::new(Arc::new(kept), reports::mark_in(dir));
+            (
+                Arc::new(consent),
+                CrashLogFolder::new(dir.join(CRASH_LOG_DIR)),
+            )
+        });
+        let consent: Arc<dyn TelemetryConsentStore> = match &reports {
+            Some((consent, _)) => Arc::clone(consent) as _,
+            None => Arc::new(InMemoryTelemetryConsent::default()),
+        };
         let guard = Arc::new(StartGuard::begin(history, safe_mode_asked(args)));
         Self {
             guard,
             consent,
+            reports,
             crash_logs,
             held: Mutex::new(Vec::new()),
         }
@@ -181,6 +202,21 @@ impl Run {
     pub fn window_opens(&self) -> StartupServices {
         self.settle_after(SETTLE_AFTER);
         self.startup_services()
+    }
+
+    /// Send the crashes of earlier runs and the errors of this one, logged
+    /// in `recent`, through `to`, while the user allows it (ADR-0367).
+    pub fn send_reports(&self, recent: &RecentLog, to: impl FaultReports + 'static) {
+        let Some((consent, crashes)) = &self.reports else {
+            return;
+        };
+        let sources = reports::Sources {
+            consent: Arc::clone(consent),
+            crashes: crashes.clone(),
+            recent: recent.clone(),
+            version: env!("CARGO_PKG_VERSION"),
+        };
+        reports::start(sources, to);
     }
 
     /// Settle this start once the run has been up for `delay`, on a

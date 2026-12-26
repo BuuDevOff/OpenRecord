@@ -733,6 +733,7 @@ fn the_ring_file_stays_out_of_the_recordings_and_the_crash_reports() {
         location: None,
         thread: Some("openrecord-store-writer".into()),
         backtrace: String::new(),
+        log: String::new(),
     }
     .render(&Redactor::new(), "0.0.0", 0);
     assert!(report.contains("openrecord-store-writer"), "{report}");

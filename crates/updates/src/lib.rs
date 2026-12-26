@@ -12,6 +12,8 @@
 //!   chat API is HTTPS (ADR-0305).
 //! - [`HttpsFolder`] reads the files of the plugin registry the user's
 //!   trust file names, when the user asks (ADR-0320).
+//! - [`HttpsFaultReports`] sends crash and error reports, once the user
+//!   allowed them (ADR-0367).
 //!
 //! The update check's requests send nothing that identifies the user: no
 //! token, no cookie, no version, a fixed user agent. The sign-in's
@@ -24,6 +26,7 @@
 mod chat_api;
 mod chat_pictures;
 mod checksums;
+mod fault_reports;
 mod folder;
 #[cfg(test)]
 mod fuzz_tests;
@@ -40,6 +43,7 @@ pub use chat_api::{
     KickChat, YouTubeChat, KICK_CHAT_SCOPES, YOUTUBE_CHAT_SCOPES, YOUTUBE_PICTURE_HOST,
 };
 pub use chat_pictures::HttpsPictureFetcher;
+pub use fault_reports::HttpsFaultReports;
 pub use folder::{FolderError, HttpsFolder};
 pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};

@@ -155,7 +155,7 @@ fn a_run_that_stays_up_is_settled_on_a_thread_of_its_own() {
 #[test]
 fn the_kept_consent_reaches_the_interface() {
     let scratch = Scratch::new("consent");
-    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "on\n").unwrap();
+    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "reports\n").unwrap();
     let startup = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
     assert_eq!(startup.consent, TelemetryConsent::On);
     startup
@@ -531,8 +531,9 @@ fn a_panic_on_a_worker_leaves_a_redacted_crash_log_in_the_config_folder() {
     let dir = std::env::temp_dir().join("openrecord-lifecycle-crash-logs");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    assert!(install_crash_logs(Some(&dir)));
-    assert!(!install_crash_logs(None));
+    let recent = RecentLog::default();
+    assert!(install_crash_logs(Some(&dir), &recent));
+    assert!(!install_crash_logs(None, &recent));
 
     let joined = std::thread::Builder::new()
         .name("worker crash-check".into())

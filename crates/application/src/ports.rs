@@ -20,6 +20,7 @@ pub mod destinations;
 pub mod emergency_reserve;
 pub mod encoding;
 pub mod exposure;
+pub mod fault_reports;
 pub mod global_hotkeys;
 pub mod graphics_cards;
 pub mod instant_delay;

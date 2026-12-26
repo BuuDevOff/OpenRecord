@@ -54,6 +54,20 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-26 — Crash and error reports the user allows
+
+- Task / milestone: `TASK.md` sections 11 and 13. ADR-0367, asked by the owner.
+- Implementation: a switch in Settings > Privacy, off by default. Once on,
+  crash logs written since are sent at the next start and errors as they are
+  logged, to `api.openrecord.studio`. An older yes to telemetry is read as no.
+- Tests and actual results: 8586 tests of the workspace pass, clippy gives no
+  warning, the architecture check passes. The website's server, run on the
+  same computer, took a report from the sender.
+- Platforms verified / not verified: Windows 11, by tests only. The page was
+  not looked at on screen; Linux and macOS are compiled on CI.
+- Known limitations: development builds never send, so nothing was sent by the
+  app itself yet. 0.1.0-alpha.2 does not have the setting.
+
 ### 2026-12-25 — Record and Go Live keep the clip buffer
 
 - Task / milestone: part of `TASK.md` 18.2b. ADR-0364, decision 3.

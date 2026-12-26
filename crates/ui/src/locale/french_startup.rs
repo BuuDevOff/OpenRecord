@@ -40,18 +40,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyCrashLogs,
         "Quand Open Record plante, il écrit un journal de plantage dans le dossier \
          crash-logs de votre dossier de réglages, sans clés, chemins ni noms entre \
-         guillemets. Les dix derniers sont gardés, et aucun n’est jamais envoyé.",
+         guillemets. Les dix derniers sont gardés. Ils ne sont envoyés que si vous \
+         l’autorisez ci-dessous.",
     ),
-    (Key::PrivacyTelemetry, "Télémétrie"),
-    (Key::PrivacyTelemetryConsent, "Autoriser la télémétrie"),
+    (Key::PrivacyTelemetry, "Rapports de plantage et d’erreur"),
+    (
+        Key::PrivacyTelemetryConsent,
+        "Envoyer les rapports de plantage et d’erreur",
+    ),
     (
         Key::PrivacyTelemetryHelp,
-        "Désactivée sauf si vous l’activez\u{a0}; votre réponse est gardée dans \
-         telemetry-consent.txt dans votre dossier de réglages. Cette version n’a aucun \
-         endroit où envoyer de la télémétrie, donc rien n’est envoyé dans les deux cas.",
+        "Désactivé sauf si vous l’activez. Un rapport dit ce qui a échoué, vos versions d’Open \
+         Record et de Windows, et les dernières lignes du journal, sans clés, chemins ni votre \
+         nom. Il va à api.openrecord.studio, qui le garde 90 jours sans votre adresse ni \
+         aucun identifiant. Seul ce qui arrive à partir de maintenant est envoyé.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,
-        "Votre réponse sur la télémétrie n’a pas pu être enregistrée. {reason}",
+        "Votre réponse sur les rapports n’a pas pu être enregistrée. {reason}",
     ),
 ];

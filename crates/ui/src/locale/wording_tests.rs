@@ -56,6 +56,22 @@ const CAUSE_SLOTS: &[&str] = &["error", "reason", "problem", "cause", "why"];
 /// with the reason. They hold in every language.
 const CATALOG_ALLOWED: &[(&str, &str)] = &[
     (
+        "settings.privacy.no_telemetry",
+        "says when reports of crashes and errors leave the computer; nothing failed",
+    ),
+    (
+        "settings.privacy.telemetry",
+        "the title of the setting for crash and error reports; nothing failed",
+    ),
+    (
+        "settings.privacy.telemetry_consent",
+        "the switch for crash and error reports; nothing failed",
+    ),
+    (
+        "settings.privacy.telemetry_help",
+        "says what a report holds, among it what failed; nothing failed here",
+    ),
+    (
         "production.panels.retry_all",
         "the name of an action; each channel it retries shows its cause on its row",
     ),

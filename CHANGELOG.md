@@ -17,6 +17,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   last moments of the scene with no recording and no stream. A dot on the
   Replay button shows that it is on. It needs an H.264 encoder on the graphics
   card, and is off until you turn it on.
+- **Send crash and error reports**, in Settings > Privacy. It is off until you
+  turn it on, and sends only what happens afterwards. An older yes to telemetry
+  does not count.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
 - A clip that could not be saved is told outside the window too.

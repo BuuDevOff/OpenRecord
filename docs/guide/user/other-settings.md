@@ -85,10 +85,14 @@ canvas and, while a Mobile canvas is on, the Mobile one beside it.
 Settings > Privacy says what is sent from this computer and what is kept
 on it:
 
-- Open Record collects no telemetry. **Telemetry** has an **Allow
-  telemetry** switch, off unless you turn it on; this build has nowhere
-  to send telemetry, so nothing is sent either way.
-- Crash logs stay on this computer ([Recovery](recovery.md#when-open-record-itself-crashes)).
+- Open Record never sends what you do with it.
+- **Send crash and error reports** is off unless you turn it on. A report
+  says what failed, your versions of Open Record and Windows, and the last
+  lines of the log, with keys, paths and your name removed. The project's
+  server keeps it for 90 days, without your address. Only what happens
+  after you turn it on is sent.
+- Crash logs stay on this computer unless that switch is on
+  ([Recovery](recovery.md#when-open-record-itself-crashes)).
 - Streams go only to the channels you turn on, or to your relay alone
   while it is on, once you press Go Live, and a stream key only to its
   own server.

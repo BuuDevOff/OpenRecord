@@ -776,7 +776,12 @@ fn the_log_of_the_app_holds_no_secret_whatever_is_asked_for() {
             [r"C:\Users\nadine".into()],
             ["NADINE-PC".into()],
         );
-        let log = log_to(move || writer.clone(), EnvFilter::new(filter), redactor);
+        let log = log_to(
+            move || writer.clone(),
+            EnvFilter::new(filter),
+            redactor,
+            openrecord_telemetry::RecentLog::default(),
+        );
         tracing::subscriber::with_default(log, || {
             // Taken out of a line that is written.
             warn!(url = %format!("rtmp://live.example/app/{KEY}"), "a server");

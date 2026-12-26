@@ -36,19 +36,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PrivacyCrashLogs,
         "When Open Record crashes, it writes a crash log in the crash-logs folder of your \
-         settings folder, with keys, paths and quoted names removed. The last ten are kept, \
-         and none is ever sent.",
+         settings folder, with keys, paths and quoted names removed. The last ten are kept. \
+         They are sent only if you allow it below.",
     ),
-    (Key::PrivacyTelemetry, "Telemetry"),
-    (Key::PrivacyTelemetryConsent, "Allow telemetry"),
+    (Key::PrivacyTelemetry, "Crash and error reports"),
+    (Key::PrivacyTelemetryConsent, "Send crash and error reports"),
     (
         Key::PrivacyTelemetryHelp,
-        "Off unless you turn it on; your answer is kept in telemetry-consent.txt in your \
-         settings folder. This build has nowhere to send telemetry, so nothing is sent \
-         either way.",
+        "Off unless you turn it on. A report says what failed, your versions of Open Record and \
+         Windows, and the last lines of the log, with keys, paths and your name removed. It \
+         goes to api.openrecord.studio, which keeps it for 90 days without your address or \
+         any identifier. Only what happens from now on is sent.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,
-        "Your telemetry answer could not be saved. {reason}",
+        "Your answer about the reports could not be saved. {reason}",
     ),
 ];

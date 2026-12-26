@@ -87,8 +87,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyKept, "Kept on this computer"),
     (
         Key::PrivacyNoTelemetry,
-        "Open Record collects no telemetry: it sends no usage data, crash report or log \
-         anywhere.",
+        "Open Record never sends what you do with it. Reports of its crashes and errors \
+         leave this computer only if you allow them below.",
     ),
     (
         Key::PrivacyUpdatesNever,
@@ -215,7 +215,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyLater,
-        "Opt-in crash reports and data retention.",
+        "Data retention.",
     ),
     // Settings > Advanced.
     (

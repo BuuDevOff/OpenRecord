@@ -12,14 +12,11 @@ Related: [`threat-model.md`](threat-model.md),
 
 ## Principles
 
-1. **Local first.** Open Record has no server and no account of its own.
-   Everything it keeps stays on the computer, in the places listed below.
-2. **No telemetry.** It sends no usage data, crash report or log
-   anywhere: nothing to send is built. Settings > Privacy shows a
-   telemetry consent, off unless the user turns it on, which sends
-   nothing either way while no endpoint exists (ADR-0219, ADR-0265). If
-   opt-in crash reports are added later (`TASK.md` section 13), they will
-   be off by default, ask first, and be listed here before they ship.
+1. **Local first.** Open Record has no account of its own, and works
+   without the project's server. Everything it keeps stays on the computer, in the places listed below.
+2. **No usage data.** Open Record never sends what the user does with it.
+   Reports of its crashes and errors are sent only once the user turns
+   them on in Settings > Privacy (ADR-0367).
 3. **Nothing leaves without an action of the user or a setting they can
    turn off.** Each connection is in the next section.
 4. **Secrets live in the operating system's credential store**, never in
@@ -32,6 +29,7 @@ Related: [`threat-model.md`](threat-model.md),
 |---|---|---|---|
 | Update check | GitHub's API for the Open Record repository | At start, unless turned off on the General or Updates page; or when Check now is pressed. A development build and the `0.0.0` version never check. | A fixed user agent; no account, token, cookie, version or identifier (`crates/updates/src/lib.rs`). GitHub sees the IP address and the time. |
 | Installer download | The asset URLs of the release GitHub lists | Only when Update is pressed | The same: no identifier. |
+| Crash and error reports | The project's server, `api.openrecord.studio` | Only while Send crash and error reports is on: crash logs written since it was turned on, at the next start; errors as they happen, each once a run and 20 at most. Never from a development build. | Crash or error, the versions of Open Record and Windows, the part of the app, the message, the backtrace, the last lines of the log, redacted like the crash logs; no identifier or cookie (`apps/desktop/src/reports.rs`, ADR-0367). The server sees the IP address and does not keep it; it keeps the report 90 days. What redaction misses is in it: a name written as plain words, or typed by the user for an audio input. |
 | Live streams | Each destination turned on, and the relay if one is set and on | Only after Go Live | The program's video and audio; each stream key only to its own server. |
 | Chat | The chat server of each enabled Twitch destination (`irc.chat.twitch.tv`); for a YouTube or Kick destination with an account connected, that platform's API (`www.googleapis.com`, `api.kick.com`) | Only after the chat is opened | The channel's name and, with an account connected, its token and the messages you send. Twitch is read anonymously without an account (ADR-0255, ADR-0305). The platform sees the IP address. |
 | Stream titles and categories | The API of the platform of each enabled channel with a title or category saved and an account connected (`api.twitch.tv`, `youtube.googleapis.com`, `api.kick.com`, `api.x.com`) | After Go Live, once the stream runs | The title and the category, with the account's access token, to that platform only (`apps/desktop/src/stream_titles.rs`, ADR-0190, ADR-0348). |
@@ -81,10 +79,11 @@ atomically, so a crash leaves the old or the new contents.
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>`, `<file>.v<version>` | A damaged file moved aside, the copy kept before an import or a reset, or the file of another version of Open Record, kept before the first save replaces it | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
 | `<file>.last-v<version>` | The last settings file in an older format version, which the version of Open Record before an update still reads; one per version | As the file it copies, a channel or a layout removed since included | The next file kept in the same version replaces it; otherwise never deleted by Open Record | No |
-| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
+| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace, last lines of the log (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
 | `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
 | `removed-destinations.txt` | The numbers of the destinations removed while the audio routing was closed (a safe start, or a file that could not be read) | None | Removed at the next start that opens the routing | No |
-| `telemetry-consent.txt` | The answer of Settings > Privacy's telemetry switch, `on` or `off` | None | Changed by the switch | No |
+| `telemetry-consent.txt` | The answer of Settings > Privacy's switch for the reports, `reports` or `off` (an `on` of an older version is read as `off`) | None | Changed by the switch | No |
+| `reports-sent.txt` | The time up to which crash logs were sent, or the time the reports were turned on | None | Changed by each report | No |
 | `plugin-trust.json` | The signing keys the user trusts, and the address of a plugin registry | None, beyond the publishers' names written there | Written and removed by hand; Open Record only reads it | No |
 | `data/plugins.json` | The plugins installed: version, on or off, what each may do; the number and checksum of the last registry list accepted | Which plugins the user installed | A plugin leaves it when it is uninstalled | No |
 | `data/plugins/` | The files of each installed plugin, and of the version before it | None of the user's | The plugin is uninstalled, or a later version replaces them | No |
@@ -157,7 +156,7 @@ The errors of settings files and recovery name the file, not its folder
   server and OAuth tokens to their own platform;
 - the camera, microphone, screen and application audio, except inside a
   stream the user started;
-- logs and crash logs.
+- logs and crash logs, unless the user turned the reports on.
 
 ## Removing everything
 

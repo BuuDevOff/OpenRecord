@@ -31,6 +31,7 @@ fn sample() -> CrashReport {
         backtrace: "   0: std::panicking::begin_panic\n             at \
                     /home/someone/.cargo/registry/src/x/lib.rs:12:5"
             .to_owned(),
+        log: String::new(),
     }
 }
 
@@ -65,6 +66,7 @@ fn a_report_without_location_or_thread_name_says_so() {
         location: None,
         thread: None,
         backtrace: String::new(),
+        log: String::new(),
     };
     let text = report.render(&Redactor::new(), "1.2.3", 0);
     assert!(text.contains("thread: (unnamed)\n"));
@@ -79,6 +81,7 @@ fn a_long_report_is_cut_on_a_character_boundary() {
         location: None,
         thread: None,
         backtrace: String::new(),
+        log: String::new(),
     };
     let text = report.render(&Redactor::new(), "1", 0);
     assert!(text.len() <= MAX_REPORT_BYTES);

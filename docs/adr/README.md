@@ -273,6 +273,7 @@ supersede an earlier one; we never edit history.
 | [0362](0362-the-mit-license.md) | The MIT license | Accepted |
 | [0363](0363-ask-to-update-at-startup.md) | Ask to update at startup | Accepted |
 | [0364](0364-clips-without-a-recording.md) | Clips without a recording or a stream | Proposed |
+| [0367](0367-crash-and-error-reports-the-user-allows.md) | Crash and error reports the user allows | Accepted |
 
 ## Writing a new ADR
 

@@ -5,8 +5,12 @@
 //!   `unfinished-starts <n>`. A missing file is a count of zero; a file
 //!   that does not read as that line is an error, which safe mode treats
 //!   as zero.
-//! - [`FileTelemetryConsent`]: `telemetry-consent.txt`, `on` or `off`. A
-//!   missing file, or one that says anything else, is off.
+//! - [`FileTelemetryConsent`]: `telemetry-consent.txt`, `reports` or
+//!   `off`. A missing file, or one that says anything else, is off. So is
+//!   `on`, the answer to an older question: no report existed then, and
+//!   the user is to say yes to what is sent now (ADR-0367).
+//! - [`FileReportMark`]: `reports-sent.txt`, the time of the last crash
+//!   that was sent, or of the consent.
 //!
 //! A file is replaced, never rewritten in place: the new text goes to a
 //! temporary file next to it, which is renamed over it, so a crash leaves
@@ -26,6 +30,9 @@ pub const START_HISTORY_FILE: &str = "start-history.txt";
 
 /// Name of the telemetry consent inside the per-user config directory.
 pub const TELEMETRY_CONSENT_FILE: &str = "telemetry-consent.txt";
+
+/// Name of the reports' mark inside the per-user config directory.
+pub const REPORTS_SENT_FILE: &str = "reports-sent.txt";
 
 /// Start of the start history's one line.
 const UNFINISHED: &str = "unfinished-starts ";
@@ -125,8 +132,8 @@ impl TelemetryConsentStore for FileTelemetryConsent {
         let text = read(&self.path)
             .map_err(|error| adapter_error("the telemetry consent could not be read", &error))?;
         Ok(match text.as_deref().map(str::trim) {
-            Some("on") => TelemetryConsent::On,
-            None | Some("off") => TelemetryConsent::Off,
+            Some("reports") => TelemetryConsent::On,
+            None | Some("off" | "on") => TelemetryConsent::Off,
             Some(_) => {
                 warn!("the telemetry consent is not readable; telemetry stays off");
                 TelemetryConsent::Off
@@ -136,11 +143,43 @@ impl TelemetryConsentStore for FileTelemetryConsent {
 
     fn save_consent(&self, consent: TelemetryConsent) -> Result<(), ApplicationError> {
         let text = match consent {
-            TelemetryConsent::On => "on\n",
+            TelemetryConsent::On => "reports\n",
             TelemetryConsent::Off => "off\n",
         };
         replace(&self.path, text)
             .map_err(|error| adapter_error("the telemetry consent could not be written", &error))
+    }
+}
+
+/// Up to when the crash logs were dealt with, in a file of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReportMark {
+    path: PathBuf,
+}
+
+impl FileReportMark {
+    /// The mark in `path` (usually [`REPORTS_SENT_FILE`] in the config
+    /// directory). Nothing is read or written yet.
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// The mark, in milliseconds since the Unix epoch; `None` when there
+    /// is none that reads.
+    #[must_use]
+    pub fn load(&self) -> Option<u64> {
+        read(&self.path).ok()??.trim().parse().ok()
+    }
+
+    /// Keep `unix_ms`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub fn save(&self, unix_ms: u64) -> Result<(), ApplicationError> {
+        replace(&self.path, &format!("{unix_ms}\n"))
+            .map_err(|error| adapter_error("the reports' mark could not be written", &error))
     }
 }
 
@@ -202,20 +241,35 @@ mod tests {
     }
 
     #[test]
-    fn the_consent_is_off_unless_the_file_says_on() {
+    fn the_consent_is_off_unless_the_file_says_reports() {
         let dir = TempDir::new("consent");
         let path = dir.0.join(TELEMETRY_CONSENT_FILE);
         let store = FileTelemetryConsent::new(&path);
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
 
         store.save_consent(TelemetryConsent::On).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "on\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "reports\n");
         assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
 
         store.save_consent(TelemetryConsent::Off).unwrap();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
 
-        fs::write(&path, "yes please").unwrap();
-        assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
+        // Said before there was anything to send.
+        for other in ["on\n", "yes please"] {
+            fs::write(&path, other).unwrap();
+            assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
+        }
+    }
+
+    #[test]
+    fn the_mark_of_the_reports_is_kept_and_a_bad_one_is_none() {
+        let dir = TempDir::new("mark");
+        let path = dir.0.join(REPORTS_SENT_FILE);
+        let mark = FileReportMark::new(&path);
+        assert_eq!(mark.load(), None);
+        mark.save(42).unwrap();
+        assert_eq!(FileReportMark::new(&path).load(), Some(42));
+        fs::write(&path, "yesterday").unwrap();
+        assert_eq!(mark.load(), None);
     }
 }

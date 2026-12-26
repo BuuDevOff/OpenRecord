@@ -136,6 +136,7 @@ mod preview_media;
 mod projectors;
 mod recording;
 mod recovery;
+mod reports;
 mod saves;
 mod scene_audio;
 mod scene_inputs;
@@ -227,7 +228,7 @@ fn main() {
     if let Some(code) = openrecord_virtual_camera::run_setup_step() {
         std::process::exit(code);
     }
-    start_process();
+    start_process(first.recent());
     // One Open Record per user: a second start brings the window of the
     // first forward and ends here, before any setting is read or this
     // start is counted (ADR-0314).
@@ -342,6 +343,7 @@ fn main() {
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
+    send_reports(&run, &first);
     alone.hand_to(&mut services);
     run.window_ran(openrecord_ui::run(services));
     alone.window_closed();
@@ -381,8 +383,8 @@ fn counted_saves(
 
 /// Open the log, then take the id Windows knows the program by, which
 /// must come before any window (ADR-0247).
-fn start_process() {
-    init_tracing();
+fn start_process(recent: &openrecord_telemetry::RecentLog) {
+    init_tracing(recent);
     info!(
         version = env!("CARGO_PKG_VERSION"),
         "openrecord desktop starting"
@@ -805,6 +807,22 @@ fn start_audio(
     sound::AppAudio::unavailable(sound::NoSound::NoDevices, sound::AudioEncoders::platform())
 }
 
+/// The crash and error reports, sent only while the user allows them
+/// (ADR-0367). A development build never sends any.
+fn send_reports(run: &lifecycle::Run, first: &lifecycle::FirstSteps) {
+    use openrecord_application::ports::system_capabilities::PlatformCapabilities as _;
+    use openrecord_application::ports::telemetry_consent::TELEMETRY_ENDPOINT;
+
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let os = openrecord_platform::SystemPlatformCapabilities.os_version();
+    run.send_reports(
+        first.recent(),
+        openrecord_updates::HttpsFaultReports::new(TELEMETRY_ENDPOINT, os),
+    );
+}
+
 /// The update check and installer (ADR-0036). A development build and
 /// the `0.0.0` placeholder version never look for updates. On Windows x64
 /// the release's setup program is downloaded into the temporary folder and
@@ -931,29 +949,42 @@ fn capability_service() -> CapabilityService {
     }
 }
 
-fn init_tracing() {
+fn init_tracing(recent: &openrecord_telemetry::RecentLog) {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
     let redactor = openrecord_telemetry::Redactor::from_environment();
-    log_to(std::io::stdout, filter, redactor).init();
+    log_to(std::io::stdout, filter, redactor, recent.clone()).init();
 }
 
 /// The log of the app: what `filter` lets through, written to `out`
-/// without the secrets and personal values `redactor` knows.
+/// without the secrets and personal values `redactor` knows, its last lines
+/// kept in `recent` as well.
 fn log_to<W>(
     out: W,
     filter: EnvFilter,
     redactor: openrecord_telemetry::Redactor,
+    recent: openrecord_telemetry::RecentLog,
 ) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
 {
-    tracing_subscriber::fmt()
-        .with_env_filter(without_stream_secrets(without_drawn_text(filter)))
-        // Under every line of every crate: keys, tokens, URL paths, the
-        // user's folder and name are taken out.
-        .with_writer(openrecord_telemetry::RedactedLog::new(out, redactor))
-        .finish()
+    use openrecord_telemetry::RedactedLog;
+    use tracing_subscriber::fmt::layer;
+    use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
+
+    // Under every line of every crate: keys, tokens, URL paths, the
+    // user's folder and name are taken out.
+    let kept = RedactedLog::new(recent.clone(), redactor.clone());
+    tracing_subscriber::registry()
+        .with(without_stream_secrets(without_drawn_text(filter)))
+        .with(layer().with_writer(RedactedLog::new(out, redactor)))
+        .with(
+            layer()
+                .with_ansi(false)
+                .with_writer(kept)
+                .with_filter(tracing_subscriber::filter::LevelFilter::INFO),
+        )
+        .with(recent)
 }
 
 /// `filter` without the warnings of `usvg`, which lays out the text

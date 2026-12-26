@@ -3,12 +3,15 @@
 //! of its own, since a panic hook is global to the process.
 
 use std::fs;
+use std::io::Write as _;
 use std::panic::panic_any;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use openrecord_telemetry::{install_panic_hook, CrashLogFolder, Redactor};
+use tracing_subscriber::fmt::MakeWriter as _;
+
+use openrecord_telemetry::{install_panic_hook, CrashLogFolder, RecentLog, Redactor};
 
 /// Panic on a named thread and wait for it.
 fn panic_on_thread(name: &str, panic: impl FnOnce() + Send + 'static) {
@@ -37,7 +40,9 @@ fn sample_panics_leave_redacted_crash_logs_in_a_bounded_folder() {
         [std::ffi::OsString::from(r"C:\Users\Jane Doe")],
         [std::ffi::OsString::from("Studio Mic")],
     );
-    install_panic_hook(folder.clone(), redactor, "9.9.9-test");
+    let recent = RecentLog::default();
+    let _ = recent.make_writer().write(b"INFO the line before\n");
+    install_panic_hook(folder.clone(), redactor, "9.9.9-test", recent);
 
     panic_on_thread("capture Studio Mic", || {
         panic!(
@@ -85,6 +90,14 @@ fn sample_panics_leave_redacted_crash_logs_in_a_bounded_folder() {
         capture.contains("message: could not open <path> for rtmp://live.example.com/<redacted>\n"),
         "{capture}"
     );
+
+    let kept = folder.since(0);
+    assert_eq!(kept.len(), 3);
+    assert_eq!(kept[0].version, "9.9.9-test");
+    assert_eq!(kept[0].log, "INFO the line before");
+    assert!(kept[0].message.starts_with("could not open <path> for"));
+    assert!(kept[0].backtrace.contains("crash_hook"), "{:?}", kept[0]);
+    assert_eq!(folder.since(kept[2].unix_ms), []);
 
     let window = &texts[1];
     assert!(window.contains("version: 9.9.9-test\n"), "{window}");

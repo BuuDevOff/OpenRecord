@@ -95,8 +95,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyKept, "Conservé sur cet ordinateur"),
     (
         Key::PrivacyNoTelemetry,
-        "Open Record ne collecte aucune télémétrie\u{a0}: il n’envoie nulle part de données \
-         d’utilisation, de rapport de plantage ni de journal.",
+        "Open Record n’envoie jamais ce que vous en faites. Les rapports de ses plantages et de \
+         ses erreurs ne quittent cet ordinateur que si vous l’autorisez ci-dessous.",
     ),
     (
         Key::PrivacyUpdatesNever,
@@ -241,7 +241,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyLater,
-        "Des rapports de plantage sur demande et la conservation des données.",
+        "La conservation des données.",
     ),
     // Settings > Advanced.
     (
