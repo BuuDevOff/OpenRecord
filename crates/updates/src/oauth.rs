@@ -8,6 +8,8 @@
 //!   endpoints.
 //! - [`LoopbackRedirectListener`] receives the browser's callback on
 //!   `127.0.0.1`.
+//! - [`HttpRegisteredClients`] reads the app's client identifiers from
+//!   its server (ADR-0379).
 //! - [`RingOAuthEntropy`] draws the PKCE verifier and the state from the
 //!   system's random source and hashes the verifier.
 //!
@@ -16,6 +18,7 @@
 mod entropy;
 mod listener;
 mod pages;
+mod registered;
 mod transport;
 
 #[cfg(test)]
@@ -27,5 +30,6 @@ mod tests;
 
 pub use entropy::RingOAuthEntropy;
 pub use listener::LoopbackRedirectListener;
+pub use registered::HttpRegisteredClients;
 pub(crate) use transport::https_agent;
 pub use transport::HttpOAuthTransport;

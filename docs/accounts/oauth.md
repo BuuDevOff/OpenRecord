@@ -1,19 +1,25 @@
 # Platform sign-in with OAuth: what the owner registers
 
-The app signs in with registrations that are **not in the source**: the
-release workflow gives them to the compiler (ADR-0370). Without them a
-platform reads "not set up" and takes a pasted stream key.
+The app signs in with registrations that are **not in the source**. They are
+managed in two places:
+
+- **The admin area of the site, Platforms page**: the client identifiers a new
+  sign-in uses, and the secrets of Google and Kick. A change there needs no new
+  version (ADR-0379).
+- **The release workflow**, which gives the compiler the identifiers below
+  (ADR-0370). They say which platforms the app offers, and serve Twitch when
+  the server does not answer. Without one a platform reads "not set up" and
+  takes a pasted stream key.
 
 | GitHub setting | Kind | From |
 |---|---|---|
 | `OPENRECORD_TWITCH_CLIENT_ID` | Variable | Twitch |
 | `OPENRECORD_YOUTUBE_CLIENT_ID` | Variable | Google |
-| `OPENRECORD_YOUTUBE_CLIENT_SECRET` | Secret | Google |
 | `OPENRECORD_KICK_CLIENT_ID` | Variable | Kick |
 
 They go in the app's repository, Settings > Secrets and variables >
-Actions. Kick's client secret goes on the site's server only
-([below](#kick-kick)).
+Actions. The secrets go in the admin area only. Changing an identifier there
+signs out the accounts connected with the old one, on YouTube and Kick.
 
 `oauth-providers.json`, in Open Record's per-user configuration directory
 (`%LOCALAPPDATA%\OpenRecord` on Windows), adds a platform or replaces one.
@@ -89,8 +95,8 @@ Read on 2026-12-27 (<https://dev.twitch.tv/docs/authentication/>). No review.
 3. Name: `Open Record`, or close to it: it must be unique and may not hold
    "Twitch". OAuth Redirect URL: `http://localhost:47813/oauth/callback`.
    Category: Broadcaster Suite. Client Type: **Public**.
-4. Copy the client ID into `OPENRECORD_TWITCH_CLIENT_ID`. There is no
-   secret.
+4. Copy the client ID into the admin area and into
+   `OPENRECORD_TWITCH_CLIENT_ID`. There is no secret.
 
 Scopes: `channel:read:stream_key`, `channel:manage:broadcast`, `chat:read`,
 `chat:edit`. Refresh tokens serve once and last 30 days. Twitch asks for a
@@ -107,9 +113,9 @@ Read on 2026-12-27
 2. **Google Auth Platform**: audience External; branding with the site, the
    privacy policy and the terms of openrecord.studio.
 3. Data access: add `https://www.googleapis.com/auth/youtube.force-ssl`.
-4. Clients > create > **Desktop app**. The client ID goes into
-   `OPENRECORD_YOUTUBE_CLIENT_ID`, the secret, shown once, into
-   `OPENRECORD_YOUTUBE_CLIENT_SECRET`.
+4. Clients > create > **Desktop app**. The client ID goes into the admin area
+   and into `OPENRECORD_YOUTUBE_CLIENT_ID`; the secret, shown once, goes into
+   the admin area only.
 5. Test users first (100 at most, signed out after 7 days), then publish and
    ask for verification: until it is granted, a warning is shown and 100
    users can sign in over the project's life.
@@ -125,12 +131,13 @@ Read on 2026-12-27
    app.
 2. Redirect URL: `http://localhost:47813/oauth/callback`. Scopes:
    `channel:read`, `channel:write`, `streamkey:read`, `chat:write`.
-3. The client ID goes into `OPENRECORD_KICK_CLIENT_ID`, and into the site's
-   server as `KICK_CLIENT_ID`; the secret goes there only, as
-   `KICK_CLIENT_SECRET`.
+3. The client ID goes into the admin area and into
+   `OPENRECORD_KICK_CLIENT_ID`; the secret goes into the admin area only.
 
 Kick wants the secret with every token request, so these requests go through
 `https://api.openrecord.studio/oauth/kick`, which adds it and keeps nothing.
+Google's go through `https://api.openrecord.studio/oauth/youtube` in the same
+way.
 
 ### TikTok and Instagram
 

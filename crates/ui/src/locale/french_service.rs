@@ -1714,6 +1714,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "la plateforme n’a pas pu être jointe",
     ),
     (
+        Key::ServiceSigningInToThisPlatformIs,
+        "la connexion à cette plateforme n’est pas disponible pour l’instant ; réessayez plus tard",
+    ),
+    (
         Key::ServiceNoAccountIsLinkedToThis,
         "aucun compte n’est lié à cette destination",
     ),

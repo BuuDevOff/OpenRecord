@@ -54,21 +54,38 @@ struct Transport {
     exchanges: AtomicUsize,
     refreshes: AtomicUsize,
     revoked: Mutex<Vec<TokenHint>>,
+    /// The client identifier of each request, in order.
+    clients: Mutex<Vec<String>>,
+}
+
+impl Transport {
+    fn saw(&self, provider: &OAuthProviderConfig) {
+        self.clients
+            .lock()
+            .unwrap()
+            .push(provider.client_id.clone());
+    }
 }
 
 impl OAuthTransport for Transport {
     fn exchange_code(
         &self,
-        _: &OAuthProviderConfig,
+        provider: &OAuthProviderConfig,
         _: &Secret,
         _: &Secret,
         _: &str,
     ) -> Result<TokenGrant, OAuthError> {
+        self.saw(provider);
         self.exchanges.fetch_add(1, Ordering::SeqCst);
         Ok(grant(Some("sample-refresh")))
     }
 
-    fn refresh(&self, _: &OAuthProviderConfig, _: &Secret) -> Result<TokenGrant, OAuthError> {
+    fn refresh(
+        &self,
+        provider: &OAuthProviderConfig,
+        _: &Secret,
+    ) -> Result<TokenGrant, OAuthError> {
+        self.saw(provider);
         self.refreshes.fetch_add(1, Ordering::SeqCst);
         match self.refresh_reply.lock().unwrap().clone() {
             Some(error) => Err(error),
@@ -78,10 +95,11 @@ impl OAuthTransport for Transport {
 
     fn revoke(
         &self,
-        _: &OAuthProviderConfig,
+        provider: &OAuthProviderConfig,
         _: &Secret,
         hint: TokenHint,
     ) -> Result<(), OAuthError> {
+        self.saw(provider);
         self.revoked.lock().unwrap().push(hint);
         Ok(())
     }
@@ -230,6 +248,78 @@ fn a_cancelled_sign_in_links_nothing() {
         Err(OAuthError::Cancelled)
     );
     assert_eq!(rig.is_linked(twitch.id), Ok(false));
+}
+
+/// What the app's server answers, changed by the test.
+#[derive(Default)]
+struct Registered(Mutex<Option<&'static str>>);
+
+impl RegisteredClients for Registered {
+    fn client_ids(&self) -> Result<BTreeMap<PlatformId, String>, OAuthError> {
+        let id = self.0.lock().unwrap().ok_or(OAuthError::Network)?;
+        Ok(BTreeMap::from([(PlatformId::new("twitch"), id.to_owned())]))
+    }
+}
+
+fn registered_rig(route: Route) -> (Rig, Arc<Registered>) {
+    let server = Arc::new(Registered::default());
+    let mut rig = rig();
+    let routes = BTreeMap::from([(PlatformId::new("twitch"), route)]);
+    rig.links = rig.links.with_registered(Arc::clone(&server) as _, routes);
+    (rig, server)
+}
+
+#[test]
+fn a_session_keeps_the_registration_it_was_opened_with() {
+    let (rig, server) = registered_rig(Route::Direct);
+    let twitch = destination(1, "twitch");
+    *server.0.lock().unwrap() = Some("first");
+    let pending = rig.links.begin(&twitch).unwrap();
+    assert!(pending.authorization_url().contains("client_id=first"));
+    // Changed while the browser is open, and again later.
+    *server.0.lock().unwrap() = Some("second");
+    rig.links.complete(pending, &twitch.platform, None).unwrap();
+    rig.links.refresh(&twitch).unwrap();
+    let session = rig.links.session(twitch.id, &twitch.platform).unwrap();
+    assert_eq!(session.client_id, "first");
+    // After a restart, which holds no access token, too.
+    rig.links.forget(twitch.id);
+    rig.links.refresh(&twitch).unwrap();
+    assert_eq!(rig.links.unlink(&twitch), Ok(Revocation::Revoked));
+    let used = rig.transport.clients.lock().unwrap().clone();
+    assert_eq!(used, ["first"; 5]);
+    // The next sign-in takes the new one.
+    let pending = rig.links.begin(&twitch).unwrap();
+    assert_eq!(pending.client_id(), "second");
+}
+
+#[test]
+fn without_the_server_only_a_direct_platform_signs_in() {
+    let twitch = destination(1, "twitch");
+    let (direct, _) = registered_rig(Route::Direct);
+    let pending = direct.links.begin(&twitch).unwrap();
+    assert_eq!(pending.client_id(), "sample-client");
+
+    let (relayed, server) = registered_rig(Route::Relayed);
+    let refused = relayed.links.begin(&twitch);
+    assert!(matches!(refused, Err(OAuthError::Unavailable)));
+    assert_eq!(relayed.listener.opened.load(Ordering::SeqCst), 0);
+    *server.0.lock().unwrap() = Some("first");
+    assert!(relayed.links.begin_channel(&twitch.platform).is_ok());
+}
+
+#[test]
+fn a_registration_no_longer_known_asks_for_a_new_sign_in() {
+    let rig = rig();
+    let twitch = destination(1, "twitch");
+    let pending = rig.links.begin(&twitch).unwrap();
+    rig.links.complete(pending, &twitch.platform, None).unwrap();
+    *rig.transport.refresh_reply.lock().unwrap() =
+        Some(OAuthError::Rejected(ProviderErrorCode::InvalidClient));
+    assert_eq!(rig.links.refresh(&twitch), Err(OAuthError::RelinkRequired));
+    // The registration comes back: the account still serves.
+    *rig.transport.refresh_reply.lock().unwrap() = None;
+    assert_eq!(rig.links.refresh(&twitch), Ok(()));
 }
 
 /// The chat adapters' sign-ins (ADR-0305) come from the enabled

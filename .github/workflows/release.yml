@@ -186,7 +186,6 @@ jobs:
           # Empty when not set: the build then offers no sign-in there.
           OPENRECORD_TWITCH_CLIENT_ID: ${{ vars.OPENRECORD_TWITCH_CLIENT_ID }}
           OPENRECORD_YOUTUBE_CLIENT_ID: ${{ vars.OPENRECORD_YOUTUBE_CLIENT_ID }}
-          OPENRECORD_YOUTUBE_CLIENT_SECRET: ${{ secrets.OPENRECORD_YOUTUBE_CLIENT_SECRET }}
           OPENRECORD_KICK_CLIENT_ID: ${{ vars.OPENRECORD_KICK_CLIENT_ID }}
         run: cargo build --release --locked -p openrecord-desktop
 

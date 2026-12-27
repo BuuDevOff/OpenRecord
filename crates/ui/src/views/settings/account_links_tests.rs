@@ -445,11 +445,26 @@ fn a_sign_in_waiting_for_the_browser_can_be_cancelled() {
         view.connect_account(twitch(), cx);
     });
     assert_eq!(link(&rig), (Some(false), Some(Busy::SigningIn), None));
-    assert!(rig.cx.opened_url().is_some());
+    while rig.cx.opened_url().is_none() {
+        assert!(rig.cx.executor().tick(), "the browser was asked");
+    }
     rig.view.update(&mut rig.cx, |view, cx| {
         view.cancel_sign_in(DestinationId::from_raw(DESTINATION), cx);
     });
     frame(&mut rig.cx);
+    assert_eq!(link(&rig), (Some(false), None, None));
+    assert_eq!(rig.platform.calls.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
+fn a_sign_in_cancelled_before_the_browser_opens_never_opens_it() {
+    let mut rig = open(&["twitch"]);
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.connect_account(twitch(), cx);
+        view.cancel_sign_in(DestinationId::from_raw(DESTINATION), cx);
+    });
+    frame(&mut rig.cx);
+    assert!(rig.cx.opened_url().is_none());
     assert_eq!(link(&rig), (Some(false), None, None));
     assert_eq!(rig.platform.calls.load(Ordering::SeqCst), 0);
 }

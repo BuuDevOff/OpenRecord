@@ -151,11 +151,13 @@ fn rig() -> Rig {
     let services = with_accounts_over(
         services,
         BTreeMap::from([(PlatformId::new("twitch"), provider())]),
+        &BTreeSet::new(),
         SignInPorts {
             transport: Arc::clone(&platform) as _,
             listener: Arc::clone(&listener) as _,
             entropy: Arc::new(RingOAuthEntropy::new()),
             channels: SignInPorts::system().channels,
+            registered: SignInPorts::system().registered,
         },
     );
     Rig {

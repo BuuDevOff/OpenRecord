@@ -131,10 +131,12 @@ platforms the build is registered with, and those the user named in
 launch, only a connected Twitch account is checked, with Twitch
 (`apps/desktop/src/accounts.rs`, `twitch_checks.rs`).
 
-Kick's token requests pass through the project's server, which adds the
-client secret: that server sees the tokens as they pass. That it keeps none
-is a promise, not something the app can check. Twitch and YouTube never go
-through it.
+The token requests of YouTube and Kick pass through the project's server,
+which adds the client secret: that server sees the tokens as they pass. That
+it keeps none is a promise, not something the app can check. Twitch's never
+go through it. The same server gives the client identifiers a new sign-in
+uses (ADR-0379). Whoever controls it could name another app on the platform's
+page, but not change the addresses, which are in the program.
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|

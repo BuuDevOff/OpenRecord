@@ -290,6 +290,7 @@ supersede an earlier one; we never edit history.
 | [0376](0376-updates-look-like-the-installer.md) | Updates look like the installer | Proposed |
 | [0377](0377-telemetry-only-after-a-yes.md) | Telemetry only after a yes | Proposed |
 | [0378](0378-updates-from-the-releases-page.md) | Updates from the releases page when GitHub's API asks to wait | Proposed |
+| [0379](0379-registrations-come-from-the-server.md) | The app's registrations come from its server | Proposed |
 
 ## Writing a new ADR
 

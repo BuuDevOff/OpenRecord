@@ -9,7 +9,7 @@
 //! listener opens when the user clicks Connect, and the Accounts page
 //! opens the browser itself. No token, URL or file content is logged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -17,7 +17,7 @@ use openrecord_application::ports::destinations::channels::PlatformChannels;
 use openrecord_application::ports::destinations::{CredentialStore, Secret};
 use openrecord_application::ports::oauth::{
     OAuthEntropy, OAuthError, OAuthProviderConfig, OAuthTransport, RedirectListener,
-    SystemOAuthClock, TokenGrant, TokenHint,
+    RegisteredClients, SystemOAuthClock, TokenGrant, TokenHint,
 };
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::oauth::OAuthService;
@@ -26,10 +26,12 @@ use openrecord_storage::{load_oauth_providers, OAUTH_PROVIDERS_FILE};
 use openrecord_streaming::provider_metadata::channels::HttpPlatformChannels;
 use openrecord_streaming::provider_metadata::ApiBases;
 use openrecord_ui::UiServices;
-use openrecord_updates::oauth::{HttpOAuthTransport, LoopbackRedirectListener, RingOAuthEntropy};
+use openrecord_updates::oauth::{
+    HttpOAuthTransport, HttpRegisteredClients, LoopbackRedirectListener, RingOAuthEntropy,
+};
 use tracing::{info, warn};
 
-use crate::sign_in_apps::Registrations;
+use crate::sign_in_apps::{route, Registrations, REGISTERED_CLIENTS};
 use crate::stream_titles::HttpsExchange;
 
 /// The ports a sign-in goes through.
@@ -42,6 +44,8 @@ pub(crate) struct SignInPorts {
     pub entropy: Arc<dyn OAuthEntropy>,
     /// Reads the channel and the key of a new sign-in.
     pub channels: Arc<dyn PlatformChannels>,
+    /// Gives the app's registrations of today.
+    pub registered: Arc<dyn RegisteredClients>,
 }
 
 impl SignInPorts {
@@ -55,6 +59,7 @@ impl SignInPorts {
                 Arc::new(HttpsExchange::default()),
                 ApiBases::official(),
             )),
+            registered: Arc::new(HttpRegisteredClients::new(REGISTERED_CLIENTS)),
         }
     }
 }
@@ -66,20 +71,27 @@ impl SignInPorts {
 /// out, said in the log by its rule.
 pub(crate) fn with_accounts(services: UiServices, dir: &Path) -> UiServices {
     let mut providers = Registrations::BUILT_IN.providers();
+    let mut ours: BTreeSet<PlatformId> = providers.keys().cloned().collect();
     match load_oauth_providers(&dir.join(OAUTH_PROVIDERS_FILE)) {
-        Ok(saved) => providers.extend(saved),
+        Ok(saved) => {
+            // The user's own registration is never replaced by ours.
+            ours.retain(|platform| !saved.contains_key(platform));
+            providers.extend(saved);
+        }
         Err(error) => warn!(%error, "the sign-ins of the provider file are left out"),
     }
     info!(platforms = providers.len(), "platform sign-in wired");
-    with_accounts_over(services, providers, SignInPorts::system())
+    with_accounts_over(services, providers, &ours, SignInPorts::system())
 }
 
 /// `services` with platform sign-in through `ports` for the platforms of
 /// `providers`, keeping refresh tokens in the credential store of
-/// `services`.
+/// `services`. A sign-in on one of `ours` uses the registration the app's
+/// server gives.
 pub(crate) fn with_accounts_over(
     services: UiServices,
     providers: BTreeMap<PlatformId, OAuthProviderConfig>,
+    ours: &BTreeSet<PlatformId>,
     ports: SignInPorts,
 ) -> UiServices {
     let credentials: Arc<dyn CredentialStore> = Arc::clone(&services.credentials);
@@ -90,9 +102,15 @@ pub(crate) fn with_accounts_over(
         credentials,
         Arc::new(SystemOAuthClock),
     );
+    let routes = ours
+        .iter()
+        .map(|platform| (platform.clone(), route(platform)))
+        .collect();
     UiServices {
         accounts: Some(Arc::new(
-            AccountLinks::new(Arc::new(oauth), providers).with_channels(ports.channels),
+            AccountLinks::new(Arc::new(oauth), providers)
+                .with_channels(ports.channels)
+                .with_registered(ports.registered, routes),
         )),
         ..services
     }

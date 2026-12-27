@@ -110,14 +110,18 @@ pub enum CredentialKind {
     /// The passphrase an SRT ingest encrypts the stream with (Restream,
     /// Amazon IVS). Only an SRT destination has one.
     SrtPassphrase,
+    /// The client identifier the refresh token was given to, which alone
+    /// can renew it. Public, but it lives and goes with that token.
+    OAuthClientId,
 }
 
 impl CredentialKind {
     /// Every kind, in a fixed order.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::StreamKey,
         Self::OAuthRefreshToken,
         Self::SrtPassphrase,
+        Self::OAuthClientId,
     ];
 }
 
@@ -207,7 +211,8 @@ mod tests {
             match kind {
                 CredentialKind::StreamKey
                 | CredentialKind::OAuthRefreshToken
-                | CredentialKind::SrtPassphrase => {}
+                | CredentialKind::SrtPassphrase
+                | CredentialKind::OAuthClientId => {}
             }
         }
     }

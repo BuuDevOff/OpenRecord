@@ -101,11 +101,13 @@ fn services_renewing(transport: Arc<dyn OAuthTransport>) -> UiServices {
     with_accounts_over(
         UiServices::in_memory().with_destination_service(),
         BTreeMap::from([(PlatformId::new("twitch"), provider)]),
+        &std::collections::BTreeSet::new(),
         SignInPorts {
             transport,
             listener: Arc::new(LoopbackRedirectListener),
             entropy: Arc::new(RingOAuthEntropy::new()),
             channels: SignInPorts::system().channels,
+            registered: SignInPorts::system().registered,
         },
     )
 }

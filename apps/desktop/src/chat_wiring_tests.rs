@@ -212,6 +212,7 @@ fn signed_up_for(platforms: &[&str]) -> UiServices {
     crate::accounts::with_accounts_over(
         UiServices::in_memory(),
         providers,
+        &std::collections::BTreeSet::new(),
         crate::accounts::SignInPorts::system(),
     )
 }

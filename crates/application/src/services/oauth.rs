@@ -37,11 +37,18 @@ use crate::ports::oauth::{
 /// token that lives less than twice this is refreshed at half its life.
 pub const DEFAULT_REFRESH_MARGIN: Duration = Duration::from_secs(300);
 
+/// How long a renewal that was refused is not tried again on its own: the
+/// chat and the titles ask for a token often, and a server that says no
+/// once says it again.
+const RENEWAL_PAUSE: Duration = Duration::from_secs(60);
+
 /// A sign-in waiting for the browser. Open [`Self::authorization_url`]
 /// in the user's browser, then hand it to [`OAuthService::complete`].
 pub struct PendingAuthorization {
     /// `None` for a sign-in that adds a channel not saved yet.
     destination: Option<DestinationId>,
+    /// The registration the sign-in page was opened with.
+    client_id: String,
     authorization_url: Secret,
     state: Secret,
     verifier: Secret,
@@ -60,6 +67,13 @@ impl PendingAuthorization {
     #[must_use]
     pub fn authorization_url(&self) -> &str {
         self.authorization_url.expose()
+    }
+
+    /// The client identifier the sign-in was started with: the code it
+    /// gives serves that one only.
+    #[must_use]
+    pub fn client_id(&self) -> &str {
+        &self.client_id
     }
 
     /// The redirect URI the listener answers.
@@ -107,6 +121,8 @@ pub enum Revocation {
 /// An access token kept in memory.
 struct CachedAccess {
     token: Secret,
+    /// The client identifier it was given to.
+    client_id: String,
     /// When to refresh it; `None` when the platform gave no lifetime.
     refresh_at: Option<Instant>,
     /// When it stops working; `None` when unknown.
@@ -123,6 +139,8 @@ pub struct OAuthService {
     refresh_margin: Duration,
     /// Access tokens by destination, never held while a platform is asked.
     access: Mutex<HashMap<DestinationId, CachedAccess>>,
+    /// The renewals that failed, and when.
+    failed: Mutex<HashMap<DestinationId, (Instant, OAuthError)>>,
     /// Held by destination across a refresh and an unlink, so a refresh
     /// token is never used twice at once: a platform that rotates refresh
     /// tokens would refuse the second use. A platform that does not answer
@@ -164,6 +182,7 @@ impl OAuthService {
             clock,
             refresh_margin: DEFAULT_REFRESH_MARGIN,
             access: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashMap::new()),
         }
     }
@@ -203,6 +222,7 @@ impl OAuthService {
             pkce::authorization_url(provider, redirect.redirect_uri(), &state, &pkce.challenge);
         Ok(PendingAuthorization {
             destination: None,
+            client_id: provider.client_id.clone(),
             authorization_url,
             state,
             verifier: pkce.verifier,
@@ -255,7 +275,12 @@ impl OAuthService {
         let turn = self.turn(destination);
         let _held = lock(&turn);
         let refresh_token_stored = if let Some(refresh) = &grant.refresh_token {
-            if let Err(error) = self.store(destination, refresh) {
+            let stored = self
+                .store(destination, refresh)
+                .and_then(|()| self.store_client(destination, &provider.client_id));
+            if let Err(error) = stored {
+                // A token without the client it was given to is of no use.
+                let _ = self.delete(destination);
                 // Nothing keeps a token that cannot be stored: revoke it
                 // at the platform, best effort.
                 self.discard(provider, &grant);
@@ -267,7 +292,8 @@ impl OAuthService {
             self.delete(destination)?;
             false
         };
-        self.hold(destination, self.cache(&grant));
+        lock(&self.failed).remove(&destination);
+        self.hold(destination, self.cache(&grant, provider));
         tracing::info!(destination = destination.get(), "account linked");
         Ok(LinkedAccount {
             granted_scope: grant.scope,
@@ -298,7 +324,15 @@ impl OAuthService {
             // No refresh token: the cached token serves until it expires.
             return self.held(destination, now);
         };
-        match self.renew(destination, provider, &refresh_token) {
+        let recent = lock(&self.failed)
+            .get(&destination)
+            .filter(|(at, _)| now < *at + RENEWAL_PAUSE)
+            .map(|(_, error)| error.clone());
+        let renewed = match recent {
+            Some(error) => Err(error),
+            None => self.renew(destination, provider, &refresh_token),
+        };
+        match renewed {
             Err(error) if error != OAuthError::RelinkRequired => {
                 // The refresh is early: a token that has not expired yet
                 // still serves, and the next call tries again.
@@ -306,7 +340,7 @@ impl OAuthService {
                     Some(cached) if cached.expires_at.is_some_and(|at| now < at) => {
                         Ok(cached.token.clone())
                     }
-                    _ => Err(error),
+                    _ => Err(needs_sign_in(error)),
                 }
             }
             renewed => renewed,
@@ -327,7 +361,10 @@ impl OAuthService {
         let turn = self.turn(destination);
         let _held = lock(&turn);
         match self.load(destination)? {
-            Some(refresh_token) => self.renew(destination, provider, &refresh_token).map(drop),
+            Some(refresh_token) => self
+                .renew(destination, provider, &refresh_token)
+                .map(drop)
+                .map_err(needs_sign_in),
             None => self
                 .held(destination, self.clock.now())
                 .and(Err(OAuthError::NotRenewable)),
@@ -358,10 +395,12 @@ impl OAuthService {
         provider: &OAuthProviderConfig,
         refresh_token: &Secret,
     ) -> Result<Secret, OAuthError> {
+        let provider = &self.of_session(destination, provider)?;
         provider.validate()?;
         match self.transport.refresh(provider, refresh_token) {
             Ok(grant) => {
-                let cached = self.cache(&grant);
+                lock(&self.failed).remove(&destination);
+                let cached = self.cache(&grant, provider);
                 let token = cached.token.clone();
                 self.hold(destination, cached);
                 // A rotated refresh token replaces the old one; none
@@ -383,9 +422,39 @@ impl OAuthService {
             }
             Err(error) => {
                 tracing::warn!(destination = destination.get(), %error, "token refresh failed");
+                // A network that comes back is used at once.
+                if error != OAuthError::Network {
+                    let failed = (self.clock.now(), error.clone());
+                    lock(&self.failed).insert(destination, failed);
+                }
                 Err(error)
             }
         }
+    }
+
+    /// `provider` as the sign-in of `destination` was made with it: a
+    /// token serves the client identifier it was given to only, and the
+    /// app's registration may have changed since.
+    pub fn of_session(
+        &self,
+        destination: DestinationId,
+        provider: &OAuthProviderConfig,
+    ) -> Result<OAuthProviderConfig, OAuthError> {
+        let held = lock(&self.access)
+            .get(&destination)
+            .map(|cached| cached.client_id.clone());
+        let client_id = match held {
+            Some(held) => Some(held),
+            None => self
+                .credentials
+                .load(client_key(destination))
+                .map_err(|_| OAuthError::Storage)?
+                .map(|id| id.expose().to_owned()),
+        };
+        Ok(OAuthProviderConfig {
+            client_id: client_id.unwrap_or_else(|| provider.client_id.clone()),
+            ..provider.clone()
+        })
     }
 
     /// When the access token of `destination` is next due for a refresh,
@@ -403,6 +472,7 @@ impl OAuthService {
     /// refreshes.
     pub fn forget_access_token(&self, destination: DestinationId) {
         lock(&self.access).remove(&destination);
+        lock(&self.failed).remove(&destination);
     }
 
     /// Whether a refresh token is stored for `destination`, or an access
@@ -423,7 +493,10 @@ impl OAuthService {
     ) -> Result<Revocation, OAuthError> {
         let turn = self.turn(destination);
         let _held = lock(&turn);
+        let of_session = self.of_session(destination, provider);
+        let provider = of_session.as_ref().unwrap_or(provider);
         let cached = lock(&self.access).remove(&destination);
+        lock(&self.failed).remove(&destination);
         let stored = self.load(destination);
         let revocation = if provider.revocation_endpoint.is_none() {
             Revocation::NotSupported
@@ -476,7 +549,7 @@ impl OAuthService {
         lock(&self.access).insert(destination, cached);
     }
 
-    fn cache(&self, grant: &TokenGrant) -> CachedAccess {
+    fn cache(&self, grant: &TokenGrant, provider: &OAuthProviderConfig) -> CachedAccess {
         let now = self.clock.now();
         let (refresh_at, expires_at) = match grant.expires_in {
             Some(lifetime) => {
@@ -489,6 +562,7 @@ impl OAuthService {
         };
         CachedAccess {
             token: grant.access_token.clone(),
+            client_id: provider.client_id.clone(),
             refresh_at,
             expires_at,
         }
@@ -522,10 +596,36 @@ impl OAuthService {
             .map_err(|_| OAuthError::Storage)
     }
 
+    fn store_client(&self, destination: DestinationId, id: &str) -> Result<(), OAuthError> {
+        self.credentials
+            .store(client_key(destination), &Secret::new(id))
+            .map_err(|_| OAuthError::Storage)
+    }
+
+    /// Forget the refresh token of `destination` and the client identifier
+    /// it was given to.
     fn delete(&self, destination: DestinationId) -> Result<(), OAuthError> {
         self.credentials
             .delete(key(destination))
+            .and_then(|()| self.credentials.delete(client_key(destination)))
             .map_err(|_| OAuthError::Storage)
+    }
+}
+
+/// What the user is told when a renewal fails for good: a client the
+/// platform or the relay no longer knows renews nothing, so only a new
+/// sign-in helps. The token is kept, should the registration come back.
+fn needs_sign_in(error: OAuthError) -> OAuthError {
+    match error {
+        OAuthError::Rejected(ProviderErrorCode::InvalidClient) => OAuthError::RelinkRequired,
+        other => other,
+    }
+}
+
+fn client_key(destination: DestinationId) -> CredentialKey {
+    CredentialKey {
+        destination,
+        kind: CredentialKind::OAuthClientId,
     }
 }
 
