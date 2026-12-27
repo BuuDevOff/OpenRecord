@@ -90,9 +90,10 @@ it has been checked.
 | Clipping (Replay) while recording or streaming | Available | Automated tests |
 | Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
 | Mixer, routing, effects, multitrack | Available | Simulated devices |
+| Streaming | Available | A real stream to YouTube, on one computer |
 | Multistreaming | Available | Local servers |
-| Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts connected on one computer; no real stream confirmed yet |
-| Dynamic delay | Available | Automated tests |
+| Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts connected on one computer |
+| Dynamic delay | Available | A real stream to YouTube, on one computer |
 | ORPlugin | Available for video, text and audio sources | Automated tests |
 | Virtual camera | Available | Windows Camera app, Discord |
 | Recovery of interrupted recordings | Available | Automated tests |

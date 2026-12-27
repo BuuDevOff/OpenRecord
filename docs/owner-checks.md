@@ -178,11 +178,11 @@ Virtual camera and installer:
 
 ## 3. With an account or a real server
 
-- [ ] **One Go Live to a test channel**, with a saved key, for ten
-  minutes: the picture and the sound are right on the platform, and Stop
-  ends it cleanly. No platform has ever received a stream from Open
-  Record.
-- [ ] The same with an Instant Delay of 60 seconds: say what the platform
+- [x] **One Go Live to a real channel.** Done on YouTube, reported by the
+  owner on 2026-12-28: the stream works and is stable. Its length, bitrate
+  and codec were not noted. Twitch, Kick and the others are still to try.
+- [ ] The same with an Instant Delay. Done on YouTube, reported by the owner
+  on 2026-12-28: it works. Left, with a delay of 60 seconds: say what the platform
   shows while the delay builds, and after a drop of the network.
   (ADR-0282, ADR-0300)
 - [ ] The same with your microphone kept live (Settings > Instant Delay,

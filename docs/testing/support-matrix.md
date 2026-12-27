@@ -85,12 +85,12 @@ alpha, the beta or the stable of the gates in
 | Backend | Evidence | Blocks | What clears it |
 |---|---|---|---|
 | RTMP and Enhanced RTMP | component: to servers on this computer, FFmpeg included | alpha | one Go Live to a test channel of a real platform |
-| RTMPS | component: a server on this computer with a certificate of its own | alpha | the same, on a platform that takes RTMPS |
+| RTMPS | component: a server on this computer with a certificate of its own. A real stream to YouTube, which is RTMPS when the channel was added by signing in, works and is stable, reported by the owner on 2026-12-28 | no | – |
 | SRT | component: servers on this computer, FFmpeg's libsrt included (`srt_publish`); no real server | no | one session to a real server, or a line in the release notes |
 | WHIP | component: a server of the test's own on this computer (`whip_publish`); no other WebRTC software | no | the same |
 | Twitch chat | component: a server on this computer (`twitch_chat`); never Twitch itself | no | the owner's check of a real channel |
 | YouTube and Kick chat, titles and sign-in | component: servers on this computer; no platform, no real account | no | the owner's checks with an account |
-| Instant Delay, by encoder | in [`../benchmarks/components.md`](../benchmarks/components.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
+| Instant Delay, by encoder | in [`../benchmarks/components.md`](../benchmarks/components.md#instant-delay-encoders-and-systems-taskmd-1711c). A real delayed stream to YouTube works, reported by the owner on 2026-12-28; its encoder was not noted | no | – |
 
 ## Windows: around the app
 
