@@ -75,6 +75,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::live::{GoLive, LiveError};
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, DiskSpaceLimits, PreferencesStore,
@@ -87,6 +88,7 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
+use openrecord_application::ports::volume_space::VolumeSpaceProbe;
 use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
 use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::ProgramOutputs;
@@ -227,9 +229,10 @@ pub fn launcher(
 }
 
 /// `inner`, stopped before the disk that holds `folder` is full, with
-/// the 256 MiB emergency reserve held while it records (ADR-0084). The
-/// levels are read from `preferences` at each start, the defaults of
-/// ADR-0063 when none are saved or they cannot be read. A write that
+/// the emergency reserve held while it records (ADR-0084). The levels and
+/// the size of the reserve (ADR-0344) are read from `preferences` at each
+/// start, the defaults of ADR-0063 when none are saved or they cannot be
+/// read. A write that
 /// finds the volume full through `valve`, the one the launcher passes
 /// its outputs through, gets the reserve back, is written again in its
 /// room and stops the recording, whose file is then finished.
@@ -246,6 +249,27 @@ pub fn watch_space(
     valve: SpaceValve,
     on_space_stop: Option<SpaceStopHook>,
 ) -> (Arc<dyn Recorder>, Option<Arc<dyn OutputMeters>>) {
+    watch_space_on(
+        (Arc::new(FsVolumeSpace), Arc::new(FsEmergencyReserve)),
+        inner,
+        folder,
+        preferences,
+        valve,
+        on_space_stop,
+    )
+}
+
+/// [`watch_space`] reading free space through the first of `disk` and
+/// holding the reserve through the second.
+pub fn watch_space_on(
+    disk: (Arc<dyn VolumeSpaceProbe>, Arc<dyn EmergencyReserve>),
+    inner: Arc<dyn Recorder>,
+    folder: Arc<dyn RecordingFolder>,
+    preferences: Arc<dyn PreferencesStore>,
+    valve: SpaceValve,
+    on_space_stop: Option<SpaceStopHook>,
+) -> (Arc<dyn Recorder>, Option<Arc<dyn OutputMeters>>) {
+    let reserve = crate::upkeep::reserve_size(Arc::clone(&preferences));
     let thresholds = move || match preferences.disk_space_limits() {
         Ok(limits) => limits.unwrap_or_default().thresholds(),
         Err(error) => {
@@ -253,14 +277,12 @@ pub fn watch_space(
             DiskSpaceLimits::DEFAULT.thresholds()
         }
     };
-    match DiskSpaceMonitor::new(
-        Arc::new(FsVolumeSpace),
-        Arc::new(FsEmergencyReserve),
-        DiskSpaceSettings::DEFAULT,
-    ) {
+    let (probe, reserves) = disk;
+    match DiskSpaceMonitor::new(probe, reserves, DiskSpaceSettings::DEFAULT) {
         Ok(monitor) => {
             let watched = SpaceWatchedRecorder::new(inner, folder, monitor)
                 .with_thresholds(Arc::new(thresholds))
+                .with_reserve(reserve)
                 .with_valve(valve);
             let watched = Arc::new(match on_space_stop {
                 Some(hook) => watched.with_space_stop_hook(hook),

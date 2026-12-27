@@ -106,6 +106,15 @@ impl Passes {
         }
     }
 
+    /// Nothing plays from playing time `end_ns` on: the passes read ahead
+    /// are not heard.
+    pub(super) fn end_at(&self, end_ns: u64) {
+        self.change(|state| {
+            state.passes.retain(|pass| pass.start_ns < end_ns);
+            state.expected = None;
+        });
+    }
+
     /// Nothing plays: the file could not be read.
     pub(super) fn clear(&self) {
         self.change(|state| {

@@ -124,6 +124,11 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
 /// file, text as written, reason.
 const SOURCE_ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "views/update.rs",
+        "an update check or an update failed",
+        "a log line, never shown; the cause is one of its fields",
+    ),
+    (
         "views/production/scenes/scene_list.rs",
         "adapter failure: ",
         "the prefix taken off a port's error before it is shown; never shown itself",

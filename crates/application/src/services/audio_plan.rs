@@ -432,7 +432,11 @@ fn apply_monitoring(document: &RoutingDocument, connections: &mut Vec<Connection
         {
             continue;
         }
-        connections.push(post(key, target));
+        // The user's own link, muted, reads the same point: the engine
+        // takes one per point.
+        let heard = post(key, target);
+        connections.retain(|c| (c.from, c.to, c.tap) != (heard.from, heard.to, heard.tap));
+        connections.push(heard);
     }
 }
 
@@ -1038,6 +1042,31 @@ mod tests {
             .connections
             .iter()
             .any(|c| c.from == node_key(NodeRef::Input(mic)) && c.to == node_key(monitor)));
+    }
+
+    #[test]
+    fn a_monitored_input_is_heard_over_its_own_muted_link() {
+        let (mut document, mic, monitor) = monitored_document();
+        document.inputs[1].monitor = MonitorMode::MonitorAndOutput;
+        let from = NodeRef::Input(mic);
+        for tap in [TapPoint::PostFader, TapPoint::PreEffects] {
+            let link = document.connect_command(from, monitor, tap);
+            link.apply(&mut document).unwrap();
+            document.connections.last_mut().unwrap().muted = true;
+        }
+        let plan = plan_of(&document);
+        plan.validate().expect("one link per point");
+        let graph = plan.graph.unwrap();
+        let heard: Vec<(TapPoint, bool)> = graph
+            .connections
+            .iter()
+            .filter(|c| (c.from, c.to) == (node_key(from), node_key(monitor)))
+            .map(|c| (c.tap, c.muted))
+            .collect();
+        assert_eq!(
+            heard,
+            [(TapPoint::PreEffects, true), (TapPoint::PostFader, false)]
+        );
     }
 
     #[test]

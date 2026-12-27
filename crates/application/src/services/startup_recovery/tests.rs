@@ -12,7 +12,7 @@ use crate::ports::recovery::{
     LostTail, RecoveryProblem, RecoveryScan, StopReason, TrackContent, TrackKind,
     UnrecoverableReason, ValidationMismatch,
 };
-use crate::ports::startup_recovery::OutputsInProgress;
+use crate::ports::startup_recovery::{CopiesFolderProblem, OutputsInProgress};
 
 const DIR: &str = "/home/someone/Videos/Open Record";
 /// Bytes of a cut recording after its last complete fragment.
@@ -157,6 +157,10 @@ struct Port {
     confirmed_copies: Mutex<Vec<PathBuf>>,
     /// Answers to the dismissals in turn; none left means success.
     dismiss_errors: Mutex<VecDeque<RecoveryError>>,
+    /// Why the folder chosen for copies takes none.
+    folder_error: Option<RecoveryError>,
+    /// The copies in the folder chosen for them.
+    in_folder: Vec<PathBuf>,
 }
 
 impl Port {
@@ -249,6 +253,30 @@ impl RecoveryPort for Port {
             extent,
             removed_leftovers: Vec::new(),
         })
+    }
+
+    fn repair_into(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        folder: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<RepairOutput, RecoveryError> {
+        if let Some(error) = &self.folder_error {
+            self.log(format!("refused {}", display_name(folder)));
+            return Err(error.clone());
+        }
+        self.log(format!("into {}", display_name(folder)));
+        let output = self.repair(session, extent, cancel)?;
+        Ok(RepairOutput {
+            output: folder.join(output.output.file_name().unwrap()),
+            ..output
+        })
+    }
+
+    fn copies_in(&self, _session: &SessionScan, folder: &Path) -> Vec<PathBuf> {
+        self.log(format!("look in {}", display_name(folder)));
+        self.in_folder.clone()
     }
 
     fn validate(
@@ -546,6 +574,7 @@ fn a_whole_recording_is_repaired_to_a_full_copy() {
             name: "whole.recovered.mp4".into(),
             kept: Duration::from_secs(6),
             missing: None,
+            place: CopyPlace::BesideRecording,
         })
     );
     assert_eq!(
@@ -1377,4 +1406,157 @@ fn the_startup_scan_follows_the_preferences_and_runs_when_they_cannot_be_read() 
         .unwrap();
     assert!(scans_at_start(&store));
     assert!(scans_at_start(&UnreadablePreferences));
+}
+
+/// The folder chosen for repaired copies.
+const COPIES: &str = "/mnt/copies";
+
+/// [`service`], with copies going to `folder`.
+fn service_into(port: Port, folder: Option<&str>) -> (StartupRecoveryService, Arc<Port>) {
+    let port = Arc::new(port);
+    let folder = folder.map(PathBuf::from);
+    let service = StartupRecoveryService::new(
+        Arc::clone(&port) as _,
+        Ok(PathBuf::from(DIR)),
+        Arc::new(Outputs::default()),
+    )
+    .with_copies_folder(Arc::new(move || folder.clone()));
+    (service, port)
+}
+
+fn place(service: &StartupRecoveryService, name: &str) -> CopyPlace {
+    match item(service, name).step {
+        RecoveryStep::Repaired(copy) => copy.place,
+        other => panic!("not repaired: {other:?}"),
+    }
+}
+
+#[test]
+fn a_copy_goes_to_the_folder_chosen_and_lets_the_original_go() {
+    let (service, port) = service_into(Port::answering(folder()), Some(COPIES));
+    service.scan().unwrap();
+    service.repair(item(&service, "whole.mp4").key).unwrap();
+    assert_eq!(place(&service, "whole.mp4"), CopyPlace::ChosenFolder);
+    service
+        .remove_original(&confirmed(&item(&service, "whole.mp4")))
+        .unwrap();
+    assert_eq!(
+        port.calls(),
+        [
+            "scan []",
+            "look in copies",
+            "into copies",
+            "repair whole.mp4",
+            "validate whole.recovered.mp4",
+            "discard whole.mp4",
+        ]
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_take_a_copy_leaves_it_next_to_the_recording_and_says_why() {
+    let name = || "copies".to_owned();
+    let io = |kind| RecoveryError::Io { name: name(), kind };
+    for (error, problem) in [
+        (
+            RecoveryError::DirectoryUnreadable {
+                name: name(),
+                kind: io::ErrorKind::NotFound,
+            },
+            CopiesFolderProblem::Missing,
+        ),
+        (
+            RecoveryError::InsufficientSpace {
+                needed: 2,
+                available: 1,
+            },
+            CopiesFolderProblem::Full,
+        ),
+        (io(io::ErrorKind::StorageFull), CopiesFolderProblem::Full),
+        (
+            io(io::ErrorKind::PermissionDenied),
+            CopiesFolderProblem::Unusable,
+        ),
+    ] {
+        let (service, port) = service_into(
+            Port {
+                folder_error: Some(error),
+                ..Port::answering(folder())
+            },
+            Some(COPIES),
+        );
+        service.scan().unwrap();
+        service.repair(item(&service, "whole.mp4").key).unwrap();
+        assert_eq!(
+            place(&service, "whole.mp4"),
+            CopyPlace::BesideInstead(problem)
+        );
+        assert_eq!(
+            port.calls()[2..],
+            [
+                "refused copies",
+                "repair whole.mp4",
+                "validate whole.recovered.mp4"
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_recording_that_cannot_be_copied_is_not_tried_twice() {
+    let (service, port) = service_into(
+        Port {
+            folder_error: Some(RecoveryError::ChangedSinceScan {
+                name: "whole.mp4".into(),
+            }),
+            ..Port::answering(folder())
+        },
+        Some(COPIES),
+    );
+    service.scan().unwrap();
+    service.repair(item(&service, "whole.mp4").key).unwrap();
+    assert!(matches!(
+        item(&service, "whole.mp4").step,
+        RecoveryStep::RepairFailed { .. }
+    ));
+    assert_eq!(
+        port.calls(),
+        ["scan []", "look in copies", "refused copies"]
+    );
+}
+
+#[test]
+fn a_copy_an_earlier_session_left_in_the_folder_chosen_is_used_again() {
+    let (service, port) = service_into(
+        Port {
+            in_folder: vec![Path::new(COPIES).join("whole.recovered.mp4")],
+            ..Port::answering(folder())
+        },
+        Some(COPIES),
+    );
+    service.scan().unwrap();
+    service.repair(item(&service, "whole.mp4").key).unwrap();
+    assert_eq!(place(&service, "whole.mp4"), CopyPlace::ChosenFolder);
+    assert_eq!(
+        port.calls(),
+        ["scan []", "look in copies", "validate whole.recovered.mp4"]
+    );
+}
+
+#[test]
+fn choosing_the_recordings_own_folder_or_none_copies_next_to_the_recording() {
+    for folder in [None, Some(DIR)] {
+        let (service, port) = service_into(Port::answering(self::folder()), folder);
+        service.scan().unwrap();
+        service.repair(item(&service, "whole.mp4").key).unwrap();
+        assert_eq!(place(&service, "whole.mp4"), CopyPlace::BesideRecording);
+        assert_eq!(
+            port.calls(),
+            [
+                "scan []",
+                "repair whole.mp4",
+                "validate whole.recovered.mp4"
+            ]
+        );
+    }
 }

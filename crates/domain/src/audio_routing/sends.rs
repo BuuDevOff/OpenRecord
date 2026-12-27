@@ -4,7 +4,8 @@
 //! destination is a bus of kind [`BusKind::Aux`]. Its gain is the send
 //! level, its mute silences that send only, and its tap point says
 //! whether it reads its source before the fader ([`TapPoint::PreFader`]:
-//! the source's fader, mute and pan do not reach it) or after it
+//! the source's fader, mute and pan do not reach it), before its effects
+//! too ([`TapPoint::PreEffects`], ADR-0352) or after everything
 //! ([`TapPoint::PostFader`]: it follows them). Its channel map, if any,
 //! is kept by every edit made here.
 //!
@@ -22,7 +23,7 @@ use super::commands::RoutingCommand;
 use super::ids::{BusId, ConnectionId};
 use super::limits::is_valid_gain;
 use super::model::{BusKind, Connection, NodeRef, RoutingDocument, TapPoint};
-use super::node_editor::edit::{check_connect, EditError};
+use super::node_editor::edit::{check_connect, link_tap_command, EditError};
 
 /// One send: a connection into an Aux bus, as a strip shows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,7 +45,7 @@ pub struct SendSettings {
     pub level: f32,
     /// Silences this send only.
     pub muted: bool,
-    /// Before or after the source's fader.
+    /// Before the source's effects, before its fader or after it.
     pub tap: TapPoint,
 }
 
@@ -73,7 +74,8 @@ pub enum SendError {
     InvalidLevel(ConnectionId),
     /// The send cannot be added: an unknown source, a connection that
     /// already joins the two nodes, a feedback loop, a full routing, or
-    /// an issue the routing did not have.
+    /// an issue the routing did not have. Or it cannot read the source
+    /// where it is asked to: another send to the same bus does.
     #[error(transparent)]
     Refused(#[from] EditError),
 }
@@ -153,7 +155,8 @@ impl RoutingDocument {
     /// # Errors
     ///
     /// [`SendError::NotASend`] for a connection that is not a send;
-    /// [`SendError::InvalidLevel`] for a level outside `0..=MAX_GAIN`.
+    /// [`SendError::InvalidLevel`] for a level outside `0..=MAX_GAIN`;
+    /// [`SendError::Refused`] with the reason [`link_tap_command`] gives.
     pub fn set_send_command(
         &self,
         connection: ConnectionId,
@@ -171,6 +174,9 @@ impl RoutingDocument {
             && current.tap == settings.tap
         {
             return Ok(None);
+        }
+        if current.tap != settings.tap {
+            link_tap_command(self, connection, settings.tap)?;
         }
         let Some(existing) = self.connection(connection) else {
             return Err(SendError::NotASend(connection));

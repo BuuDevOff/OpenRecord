@@ -20,6 +20,9 @@
 pub(super) mod catalog;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
+mod edited_on_air;
+#[cfg(test)]
+mod edited_on_air_tests;
 pub(super) mod form;
 mod form_view;
 #[cfg(test)]
@@ -51,6 +54,7 @@ use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol};
 
 use self::catalog::{find_in, is_selectable, visible, UNKNOWN_PLATFORM};
+use self::edited_on_air::{connects_elsewhere, follow, Edited};
 use self::form::{key_label, FormMode, FormModel, Valid, URL_MAX_LEN};
 use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
@@ -815,6 +819,7 @@ impl SettingsView {
         let service = services.destination_service;
         let preferences = services.preferences;
         let live = services.live;
+        let stream = services.stream_status;
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -826,6 +831,8 @@ impl SettingsView {
                     // Checked before anything is written, so a refused
                     // profile adds or changes nothing.
                     service.check_new_profile(&platform, &profile, &canvases)?;
+                    let secrets = key.is_some() || passphrase.is_some() || passphrase_removed;
+                    let before = service.list()?;
                     let id = match mode {
                         FormMode::Add => {
                             service.add_with_srt_passphrase(&draft, key, passphrase)?
@@ -859,9 +866,19 @@ impl SettingsView {
                     }
                     // The stream that runs was not started for a channel
                     // added now (ADR-0234).
-                    let waits = matches!(mode, FormMode::Add)
-                        && matches!(live.status(), LiveStatus::Live { .. });
-                    Ok(waits.then_some(Key::DestJoinsNextStream))
+                    if matches!(mode, FormMode::Add) {
+                        let waits = matches!(live.status(), LiveStatus::Live { .. });
+                        return Ok(waits.then_some(Key::DestJoinsNextStream));
+                    }
+                    let after = service.list()?;
+                    let of = |list: &'_ [Destination]| list.iter().find(|d| d.id == id).cloned();
+                    let edited = Edited {
+                        connection: secrets
+                            || profile != saved_profile
+                            || connects_elsewhere(of(&before).as_ref(), of(&after).as_ref()),
+                        title: metadata != saved_metadata,
+                    };
+                    Ok(follow(live.as_ref(), &stream.statuses(), id, edited))
                 })
                 .await;
             view.update(cx, |view, cx| {

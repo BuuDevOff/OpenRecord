@@ -6,9 +6,10 @@
 //! (ADR-0247). Advanced holds the capability report, the settings backup
 //! the graphics card and the threads (`processing.rs`, ADR-0345) and the
 //! adaptive resource policy (`adaptive.rs`, ADR-0266); no port saves a log
-//! level or a retention period. Privacy holds the
-//! three telemetry consents (`telemetry_consent.rs`, ADR-0265) and what
-//! the statistics measure (`statistics_choices.rs`, ADR-0369). Each says what is true
+//! level. Privacy holds the three telemetry consents
+//! (`telemetry_consent.rs`, ADR-0265), what the statistics measure
+//! (`statistics_choices.rs`, ADR-0369), the crash logs and how long files
+//! are kept (`upkeep/own_files.rs`, ADR-0344). Each says what is true
 //! of this build, following the adapters the composition root wired
 //! ([`Wiring`]); every statement was checked against the code, so keep
 //! them true when the features land. The statements are catalog keys
@@ -307,7 +308,8 @@ impl SettingsView {
                 ))
                 .child(self.telemetry_section(Question::Reports, palette, cx))
                 .child(self.telemetry_section(Question::Statistics, palette, cx))
-                .child(self.telemetry_section(Question::Usage, palette, cx)),
+                .child(self.telemetry_section(Question::Usage, palette, cx))
+                .children(self.own_files_sections(palette, cx)),
             _ => column(),
         };
         page.into_any_element()

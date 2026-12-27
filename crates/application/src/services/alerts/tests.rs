@@ -375,3 +375,34 @@ fn an_edit_in_the_preview_stays_off_the_program() {
     assert!(program.shown(secs(2)).is_some());
     assert_eq!(preview.shown(secs(2)), None);
 }
+
+/// Two collections may each have an alert widget of the same number: the
+/// view that follows a switch first watches the new one while another
+/// still draws the former.
+#[test]
+fn the_alerts_of_a_widget_stay_in_its_collection() {
+    let service = Arc::new(AlertService::new());
+    let former = service.watch((0, LEFT), &widget());
+    service.set_widgets([((0, LEFT), widget())]);
+    assert_eq!(service.receive(&follow("ada")), 1);
+    assert_eq!(service.receive(&follow("grace")), 1);
+    assert!(former.shown(secs(0)).is_some());
+
+    let opened = service.watch((1, LEFT), &widget());
+    service.set_widgets([((1, LEFT), widget())]);
+    assert_eq!(opened.shown(secs(1)), None);
+    assert_eq!(service.backlog((1, LEFT)), Some((0, 0)));
+    assert!(
+        former.shown(secs(1)).is_some(),
+        "still drawn from the former"
+    );
+    service.clear((1, LEFT));
+    assert!(former.shown(secs(1)).is_some(), "cleared in the other one");
+    drop(former);
+    assert_eq!(
+        service.backlog((0, LEFT)),
+        None,
+        "gone with its last drawer"
+    );
+    assert_eq!(opened.shown(secs(600)), None);
+}

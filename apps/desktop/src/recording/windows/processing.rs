@@ -206,6 +206,12 @@ impl WindowsProgram {
         self.follow_card_in(&self.prepared);
     }
 
+    /// Whether the next start is prepared again for the card chosen since,
+    /// nothing running on the one kept.
+    pub(super) fn leaves_its_card(&self) -> bool {
+        self.prepared.is_left_for(self.processing().graphics_card)
+    }
+
     fn follow_card_in(&self, slot: &PreparedSlot) {
         let chosen = self.processing().graphics_card;
         slot.leave_other_card(chosen, || matches!(now(chosen), CardChoice::Card(_)));

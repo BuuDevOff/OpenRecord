@@ -606,6 +606,47 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateDownloadHelp, "Open Record then closes and opens again by itself."),
     (Key::UpdatePercent, "{percent}%"),
     (Key::UpdateFailedTitle, "The update did not start"),
+    // Why a check or an update failed, and what to do.
+    (
+        Key::UpdateProblemUnreachable,
+        "GitHub could not be reached. Check your internet connection, then try again.",
+    ),
+    (
+        Key::UpdateProblemBusy,
+        "GitHub asks to wait. Try again in an hour.",
+    ),
+    (
+        Key::UpdateProblemUnavailable,
+        "GitHub did not give what was asked. Try again later.",
+    ),
+    (
+        Key::UpdateProblemCut,
+        "the download was cut short. Check your internet connection, then try again.",
+    ),
+    (
+        Key::UpdateProblemMismatch,
+        "the installer is not the one that was published, so it was deleted. Try again, or download it from What's new.",
+    ),
+    (
+        Key::UpdateProblemNoChecksum,
+        "this version was published without what is needed to check its installer, so nothing was downloaded. Wait for the next version.",
+    ),
+    (
+        Key::UpdateProblemDiskFull,
+        "the disk is full. Free some space, then try again.",
+    ),
+    (
+        Key::UpdateProblemNotSaved,
+        "the installer could not be saved in the temporary folder. An antivirus may hold it: wait a moment, then try again.",
+    ),
+    (
+        Key::UpdateProblemNotStarted,
+        "the installer did not start. An antivirus may have stopped it: try again, or download it from What's new.",
+    ),
+    (
+        Key::UpdateProblemOther,
+        "something unexpected happened. Try again later.",
+    ),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,

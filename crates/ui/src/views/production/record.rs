@@ -216,6 +216,9 @@ impl ProductionView {
                 .await;
             this.update(cx, |view, cx| {
                 view.record.finish(status, error.as_ref());
+                if matches!(action, RecordAction::Start | RecordAction::Stop) {
+                    view.recordings_changed(cx);
+                }
                 view.request_redraw(cx);
             })
             .ok();

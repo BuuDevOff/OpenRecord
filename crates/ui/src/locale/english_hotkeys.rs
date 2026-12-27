@@ -145,6 +145,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysFixedPreview, "Escape cannot be changed; the other keys below are changed in the list of scenes and sources."),
     (Key::HotkeysMovesInLists, "{keys} moves through the lists. Hold Ctrl or Alt with it."),
     (Key::HotkeysMovesInListsMac, "{keys} moves through the lists. Hold Cmd, Control or Option with it."),
+    (Key::HotkeysMixerKeys, "The mixer, the patchbay and the routing matrix keep their own keys."),
+    (Key::HotkeysHeldByMixer, "{keys} stays with the mixer, the patchbay and the routing matrix. Choose other keys."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,

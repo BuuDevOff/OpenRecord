@@ -793,3 +793,68 @@ fn nothing_printed_carries_a_token() {
         }
     }
 }
+
+/// A token endpoint that says when it is asked about `slow`, and answers
+/// once the test lets it.
+struct OneHangs {
+    asked: crossbeam_channel::Sender<()>,
+    answers: crossbeam_channel::Receiver<()>,
+}
+
+impl OAuthTransport for OneHangs {
+    fn exchange_code(
+        &self,
+        _: &OAuthProviderConfig,
+        _: &Secret,
+        _: &Secret,
+        _: &str,
+    ) -> Result<TokenGrant, OAuthError> {
+        Err(OAuthError::Network)
+    }
+
+    fn refresh(&self, _: &OAuthProviderConfig, token: &Secret) -> Result<TokenGrant, OAuthError> {
+        if token.expose() == "slow" {
+            self.asked.send(()).map_err(|_| OAuthError::Network)?;
+            self.answers
+                .recv_timeout(Duration::from_secs(60))
+                .map_err(|_| OAuthError::TimedOut)?;
+        }
+        Ok(grant(ACCESS, None, Some(3600)))
+    }
+
+    fn revoke(&self, _: &OAuthProviderConfig, _: &Secret, _: TokenHint) -> Result<(), OAuthError> {
+        Ok(())
+    }
+}
+
+/// Five channels, one platform that does not answer: the accounts of the
+/// others serve, and the page reads every link, meanwhile.
+#[test]
+fn a_platform_that_does_not_answer_holds_up_no_other_account() {
+    let rig = rig();
+    let (asked_tx, asked) = crossbeam_channel::bounded(1);
+    let (answer, answers) = crossbeam_channel::bounded(1);
+    let service = OAuthService::new(
+        Arc::new(OneHangs {
+            asked: asked_tx,
+            answers,
+        }),
+        Arc::new(FakeListener::default()),
+        Arc::new(FakeEntropy::default()),
+        Arc::clone(&rig.store) as Arc<dyn CredentialStore>,
+        Arc::clone(&rig.clock) as Arc<dyn OAuthClock>,
+    );
+    let (slow, other) = (DestinationId::from_raw(1), DestinationId::from_raw(2));
+    for (id, token) in [(slow, "slow"), (other, "quick")] {
+        rig.store.store(key(id), &Secret::new(token)).unwrap();
+    }
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| service.access_token(slow, &provider()));
+        asked.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(service.access_token(other, &provider()).is_ok());
+        assert_eq!(service.is_linked(slow), Ok(true));
+        // Still not answered: nothing above waited for it.
+        answer.send(()).unwrap();
+        assert!(waiting.join().unwrap().is_ok());
+    });
+}

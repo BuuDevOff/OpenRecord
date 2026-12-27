@@ -16,7 +16,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryNoFolderYet,
-        "No recordings folder was listed yet.",
+        "There is no recordings folder to open yet.",
     ),
     (
         Key::LibraryEmpty,
@@ -88,7 +88,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDeleteName, "Delete {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Move {name} to the Recycle Bin? You can restore it from there.",
+        "Move {name} to the Recycle Bin? You can restore it from there. Its converted copies and \
+         exported stems stay.",
     ),
     (Key::LibraryKeep, "Keep"),
     (Key::LibraryRecordings, "Recordings"),
@@ -205,4 +206,40 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryFilterRepaired, "Repaired copies"),
     (Key::LibraryFilterAttention, "Needs a look"),
     (Key::LibraryFilterInProgress, "Being recorded"),
+    // The folder and what it does not list.
+    (
+        Key::LibraryFolderMissing,
+        "The recordings folder is not there. The next recording makes it; if it is on another \
+         drive, plug that drive in.",
+    ),
+    (
+        Key::LibraryUnreadFolder,
+        "{count} subfolder could not be opened: check its permissions. Its recordings are not \
+         listed.",
+    ),
+    (
+        Key::LibraryUnreadFolders,
+        "{count} subfolders could not be opened: check their permissions. Their recordings are \
+         not listed.",
+    ),
+    (Key::LibraryConverting, "Converting to MP4…"),
+    (
+        Key::LibraryStemsExportedBody,
+        "The folder of the stems is next to the recording, which stays as it was.",
+    ),
+    (
+        Key::ServiceLibraryFolderMissing,
+        "The recordings folder is no longer there: it was moved, renamed or deleted. Choose it \
+         again in Settings, Recording; otherwise the next recording makes it again, empty.",
+    ),
+    (
+        Key::ServiceLibraryFolderUnreachable,
+        "The recordings folder cannot be reached. Plug in its drive or connect to its network, \
+         then press Refresh.",
+    ),
+    (
+        Key::ServiceLibraryFolderDenied,
+        "You do not have permission to read the recordings folder. Change its permissions, or \
+         choose another one in Settings, Recording.",
+    ),
 ];

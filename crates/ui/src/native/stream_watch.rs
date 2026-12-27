@@ -4,7 +4,9 @@
 //! when a channel that was live starts reconnecting, or when a channel
 //! gives up. A channel that stays in the same state is said once, at its
 //! change; channels that dropped the same way at the same read are said
-//! in one notification.
+//! in one notification. It names them, as several are live together; the
+//! system is told in the fixed words of
+//! [`BackgroundEvent::ChannelDropped`], which can show on the lock screen.
 //!
 //! The port never waits on a destination; it is still read on the
 //! background executor, as the views read it. [`dropped`] and
@@ -18,10 +20,13 @@ use openrecord_application::ports::streaming::{
     DestinationStatus, LinkStatus, StreamFailure, StreamStatusPort,
 };
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform;
+use openrecord_domain::stream::Destination;
 
 use super::notifications::{Notification, NotificationTone, Notifications};
 use super::system_notices::BackgroundEvent;
 use crate::locale::{self, fill, stream_advice, text, Key, Language};
+use crate::services::UiServices;
 
 /// How often the statuses are read.
 pub(crate) const WATCH_PERIOD: Duration = Duration::from_secs(1);
@@ -90,14 +95,36 @@ fn failure_message(failure: StreamFailure, language: Language) -> &'static str {
     text(key, language)
 }
 
-/// What the notification centre says, in `language`, of `count` channels
-/// dropping as `drop` says. The details copied are the reason in English,
-/// as a report to the project wants it.
-pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) -> Notification {
+/// `channel` as the user named it with its platform, or its platform
+/// alone. `None` for one that is not in `known`: the relay, or a channel
+/// removed meanwhile.
+fn channel_name(channel: DestinationId, known: &[Destination]) -> Option<String> {
+    let destination = known.iter().find(|known| known.id == channel)?;
+    let platform = platform::find(&destination.platform)
+        .map_or_else(|| destination.platform.as_str(), |platform| platform.name);
+    let name = destination.channel.trim();
+    Some(if name.is_empty() {
+        platform.to_owned()
+    } else {
+        format!("{name} ({platform})")
+    })
+}
+
+/// What the notification centre says, in `language`, of `channels`
+/// dropping as `drop` says, named as `known` names them. The details
+/// copied are the reason in English, as a report to the project wants it,
+/// and name no channel.
+pub(crate) fn drop_notification(
+    drop: Drop,
+    channels: &[DestinationId],
+    known: &[Destination],
+    language: Language,
+) -> Notification {
     // One that connects again on its own asks nothing of the user.
-    let (one, many, body, reason, tone) = match drop {
+    let (one, named, many, body, reason, tone) = match drop {
         Drop::Reconnecting(reason) => (
             Key::NotifyDroppedOne,
+            Key::NotifyDroppedNamed,
             Key::NotifyDroppedMany,
             text(Key::NotifyDroppedBody, language),
             reason,
@@ -105,21 +132,31 @@ pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) ->
         ),
         Drop::Failed(reason) => (
             Key::NotifyStoppedOne,
+            Key::NotifyStoppedNamed,
             Key::NotifyStoppedMany,
             stream_advice(reason, language),
             reason,
             NotificationTone::Failure,
         ),
     };
-    let count_text = count.to_string();
-    let title = fill(
-        if count == 1 { one } else { many },
-        language,
-        &[
-            ("count", &count_text),
-            ("reason", failure_message(reason, language)),
-        ],
-    );
+    let known_names: Vec<String> = channels
+        .iter()
+        .filter_map(|channel| channel_name(*channel, known))
+        .collect();
+    let count = channels.len().to_string();
+    let why = failure_message(reason, language);
+    let title = match (channels.len(), known_names.as_slice()) {
+        (1, [name]) => fill(named, language, &[("channel", name), ("reason", why)]),
+        (1, _) => fill(one, language, &[("reason", why)]),
+        _ => fill(many, language, &[("count", &count), ("reason", why)]),
+    };
+    // Several are listed under the title; some left unnamed would make the
+    // list wrong.
+    let body = if known_names.len() > 1 && known_names.len() == channels.len() {
+        format!("{}. {body}", known_names.join(", "))
+    } else {
+        body.to_owned()
+    };
     Notification::new(tone, title)
         .with_body(body)
         .with_details(reason.message())
@@ -127,22 +164,24 @@ pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) ->
 }
 
 /// The notifications, in `language`, for the drops between `before` and
-/// `after`: one per way of dropping, in the order first seen.
+/// `after`: one per way of dropping, in the order first seen, with the
+/// channels named as `known` names them.
 pub(crate) fn notifications_between(
     before: &[DestinationStatus],
     after: &[DestinationStatus],
+    known: &[Destination],
     language: Language,
 ) -> Vec<Notification> {
-    let mut kinds: Vec<(Drop, usize)> = Vec::new();
-    for (_, drop) in dropped(before, after) {
+    let mut kinds: Vec<(Drop, Vec<DestinationId>)> = Vec::new();
+    for (channel, drop) in dropped(before, after) {
         match kinds.iter_mut().find(|(kind, _)| *kind == drop) {
-            Some((_, count)) => *count += 1,
-            None => kinds.push((drop, 1)),
+            Some((_, channels)) => channels.push(channel),
+            None => kinds.push((drop, vec![channel])),
         }
     }
     kinds
         .into_iter()
-        .map(|(drop, count)| drop_notification(drop, count, language))
+        .map(|(drop, channels)| drop_notification(drop, &channels, known, language))
         .collect()
 }
 
@@ -152,6 +191,9 @@ pub(crate) fn watch(
     stream: Arc<dyn StreamStatusPort>,
     cx: &mut Context<'_, Notifications>,
 ) -> Task<()> {
+    let destinations = cx
+        .try_global::<UiServices>()
+        .map(|services| Arc::clone(&services.destination_service));
     cx.spawn(async move |this, cx| {
         let mut last: Vec<DestinationStatus> = Vec::new();
         loop {
@@ -165,8 +207,20 @@ pub(crate) fn watch(
             if dropped(&before, &last).is_empty() {
                 continue;
             }
+            // Read at the drop alone: names change rarely, drops are rare.
+            // What cannot be read leaves the channels unnamed.
+            let service = destinations.clone();
+            let known = cx
+                .background_executor()
+                .spawn(async move {
+                    service
+                        .and_then(|service| service.list().ok())
+                        .unwrap_or_default()
+                })
+                .await;
             let alive = this.update(cx, |notifications, cx| {
-                for notification in notifications_between(&before, &last, locale::language(cx)) {
+                let language = locale::language(cx);
+                for notification in notifications_between(&before, &last, &known, language) {
                     notifications.add(notification, cx);
                 }
             });
@@ -186,6 +240,9 @@ mod tests {
         Styled as _, TestAppContext, VisualTestContext, Window,
     };
     use openrecord_application::ports::streaming::OutputCounters;
+    use openrecord_application::services::destinations::DestinationDraft;
+    use openrecord_domain::platform::PlatformId;
+    use openrecord_domain::stream::Protocol;
 
     use super::*;
 
@@ -266,6 +323,7 @@ mod tests {
                     },
                 ),
             ],
+            &[],
             Language::English,
         );
         assert_eq!(said.len(), 2);
@@ -290,7 +348,8 @@ mod tests {
     #[test]
     fn the_notification_speaks_french_with_the_reason_in_english_in_details() {
         let lost = StreamFailure::ConnectionLost;
-        let note = drop_notification(Drop::Reconnecting(lost), 2, Language::French);
+        let two = [DestinationId::from_raw(1), DestinationId::from_raw(2)];
+        let note = drop_notification(Drop::Reconnecting(lost), &two, &[], Language::French);
         assert_eq!(
             note.title.as_ref(),
             "2 chaînes ont décroché\u{a0}: la connexion a été perdue."
@@ -299,19 +358,90 @@ mod tests {
         assert_eq!(note.outside, Some(BackgroundEvent::ChannelDropped));
     }
 
+    fn channel(id: u64, platform: &str, name: &str) -> Destination {
+        Destination {
+            id: DestinationId::from_raw(id),
+            platform: PlatformId::new(platform),
+            channel: name.into(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled: true,
+        }
+    }
+
+    /// Five channels are live: the window says which dropped, two accounts
+    /// of one platform told apart. The system is told no name.
+    #[test]
+    fn the_window_names_the_channels_that_dropped() {
+        let known = [
+            channel(1, "twitch", "nova_plays"),
+            channel(2, "twitch", "nova_music"),
+            channel(3, "youtube", " "),
+        ];
+        let id = DestinationId::from_raw;
+        let lost = Drop::Reconnecting(StreamFailure::ConnectionLost);
+        let refused = Drop::Failed(StreamFailure::Rejected);
+        for (language, dropped, stopped) in [
+            (
+                Language::English,
+                "nova_music (Twitch) dropped: the connection was lost.",
+                "YouTube stopped streaming: the server rejected the stream; check the stream key.",
+            ),
+            (
+                Language::French,
+                "nova_music (Twitch) a décroché\u{a0}: la connexion a été perdue.",
+                "YouTube ne diffuse plus\u{a0}: ",
+            ),
+        ] {
+            let said = drop_notification(lost, &[id(2)], &known, language);
+            assert_eq!(said.title.as_ref(), dropped);
+            let said = drop_notification(refused, &[id(3)], &known, language);
+            assert!(said.title.starts_with(stopped), "{}", said.title);
+            let outside = BackgroundEvent::ChannelDropped.notice(language);
+            assert_eq!(said.outside, Some(BackgroundEvent::ChannelDropped));
+            assert!(!outside.title.contains("nova") && !outside.body.contains("nova"));
+        }
+        // Together, they are listed; the relay has no name to list.
+        let said = drop_notification(lost, &[id(1), id(2)], &known, Language::English);
+        assert!(
+            said.title.starts_with("2 channels dropped"),
+            "{}",
+            said.title
+        );
+        let body = said.body.expect("the names");
+        assert!(
+            body.starts_with("nova_plays (Twitch), nova_music (Twitch). "),
+            "{body}"
+        );
+        let said = drop_notification(lost, &[id(9)], &known, Language::English);
+        assert!(
+            said.title.starts_with("A channel dropped"),
+            "{}",
+            said.title
+        );
+    }
+
     #[test]
     fn the_notifications_of_the_services_take_their_inbox_and_their_stream() {
         let stream = Arc::new(FakeStream::default());
         *stream.0.lock().unwrap() = vec![live(1)];
         let inbox = Arc::new(super::super::NotificationInbox::default());
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(crate::services::UiServices {
-                notifications: Some(Arc::clone(&inbox)),
-                stream_status: Arc::clone(&stream) as _,
-                ..crate::services::UiServices::in_memory()
-            });
-        });
+        let services = UiServices {
+            notifications: Some(Arc::clone(&inbox)),
+            stream_status: Arc::clone(&stream) as _,
+            ..UiServices::in_memory()
+        };
+        let draft = DestinationDraft {
+            platform: PlatformId::new("twitch"),
+            channel: "nova_plays".into(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled: true,
+        };
+        let first = services.destination_service.add(&draft, None).unwrap();
+        assert_eq!(first.get(), 1, "the channel the stream holds");
+        app.update(|cx| cx.set_global(services));
         let window = app.open_window(size(px(800.0), px(600.0)), |_, cx| {
             Host(cx.new(Notifications::from_services))
         });
@@ -342,7 +472,7 @@ mod tests {
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said
             .iter()
-            .any(|title| title.starts_with("A channel dropped: ")));
+            .any(|title| title.starts_with("nova_plays (Twitch) dropped: ")));
         assert!(said.contains(&"The recording was converted to MP4.".to_owned()));
     }
 

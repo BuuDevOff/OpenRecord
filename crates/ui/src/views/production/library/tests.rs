@@ -4,6 +4,7 @@
 //! whole of it from the keyboard.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Entity, Modifiers, VisualTestContext};
@@ -12,10 +13,11 @@ use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::recording_library::LibraryState;
 
 use super::model::{
-    Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, STEMS_UNAVAILABLE, UNAVAILABLE,
+    Allowed, Listing, ReadAnswer, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, STEMS_UNAVAILABLE,
+    UNAVAILABLE,
 };
 use super::LibraryView;
-use crate::locale::{text, Language};
+use crate::locale::{text, Language, Reason};
 use crate::media::MediaServices;
 use crate::native::notifications::{NotificationTone, Notifications};
 use crate::views::production::actions::LIBRARY;
@@ -25,7 +27,11 @@ use crate::views::production::media_fakes::{
 };
 use crate::views::production::surfaces::Drawer;
 use crate::views::production::ProductionView;
+use openrecord_application::ports::recording_library::{Library, LibraryError};
+use openrecord_application::ports::recordings_folder::FolderSource;
+use openrecord_application::ports::remux::stems::StemError;
 use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
 
 /// Two recordings: a finished fragmented MP4, then a Matroska a minute
@@ -158,9 +164,10 @@ fn the_shortcut_opens_the_list_and_escape_closes_it() {
     );
     assert!(cx.debug_bounds("library-row-0").is_some());
     assert!(cx.debug_bounds("library-row-1").is_some());
-    // Convert is offered for the fragmented MP4 only.
+    // Convert is offered for the fragmented MP4 and for the Matroska, whose
+    // H.264 and Opus an MP4 holds.
     assert!(cx.debug_bounds("library-convert-0").is_some());
-    assert!(cx.debug_bounds("library-convert-1").is_none());
+    assert!(cx.debug_bounds("library-convert-1").is_some());
 
     cx.simulate_keystrokes("escape");
     frames(&mut cx, 2);
@@ -501,7 +508,7 @@ fn tab_walks_every_control_of_the_library_in_order() {
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
     focus(&library, &mut cx, |library| &library.stops.refresh);
-    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 11] = [
+    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 12] = [
         |library| &library.stops.open_folder,
         |library| &library.stops.copy_folder,
         |library| &library.stops.order,
@@ -511,6 +518,7 @@ fn tab_walks_every_control_of_the_library_in_order() {
         |library| &library.stops.rows[0].stems,
         |library| &library.stops.rows[0].delete,
         |library| &library.stops.rows[1].show,
+        |library| &library.stops.rows[1].convert,
         |library| &library.stops.rows[1].stems,
         |library| &library.stops.rows[1].delete,
     ];
@@ -616,6 +624,7 @@ fn cancel_is_offered_while_a_conversion_runs() {
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("library-cancel-0").is_some());
     assert!(cx.debug_bounds("library-convert-0").is_none());
+    assert!(cx.debug_bounds("library-progress-0").is_some(), "said so");
 }
 
 #[test]
@@ -695,7 +704,7 @@ fn the_progress_and_cancel_show_while_stems_are_exported() {
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("library-stems-cancel-0").is_some());
     assert!(cx.debug_bounds("library-stems-0").is_none());
-    assert!(cx.debug_bounds("library-stems-progress-0").is_some());
+    assert!(cx.debug_bounds("library-progress-0").is_some());
     // Nothing else starts meanwhile.
     assert!(library.read_with(&cx, |library, _| {
         library.model.convert() != Allowed::Yes && library.model.stems() != Allowed::Yes
@@ -722,5 +731,158 @@ fn the_progress_and_cancel_show_while_stems_are_exported() {
         library.read_with(&cx, |library, _| library.model.progress),
         None
     );
-    assert!(cx.debug_bounds("library-stems-progress-0").is_none());
+    assert!(cx.debug_bounds("library-progress-0").is_none());
+}
+
+#[test]
+fn only_a_matroska_recording_a_classic_mp4_can_hold_is_converted_from_its_row() {
+    let matroska = entry("Clip.mkv", LibraryState::Complete, Container::Mkv);
+    let mut vp9 = entry("Vp9.webm", LibraryState::Complete, Container::WebM);
+    vp9.codecs = vec!["vp09".to_owned(), "Opus".to_owned()];
+    vp9.modified = None;
+    let (media, ports) = all(FakeLister::with(vec![matroska, vp9]));
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    assert!(cx.debug_bounds("library-row-1").is_some());
+    assert!(cx.debug_bounds("library-convert-1").is_none(), "VP9");
+    click(&mut cx, "library-convert-0");
+    assert_eq!(
+        ports.remux.calls(),
+        vec![(file("Clip.mkv"), Container::Mp4)]
+    );
+}
+
+#[test]
+fn the_end_of_a_stem_export_is_kept_in_the_notification_centre() {
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    let centre = cx.update(|_, cx| cx.new(|cx| Notifications::new(None, cx)));
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-stems-1");
+    let told: Vec<_> = centre.read_with(&cx, |centre, _| {
+        centre
+            .centre()
+            .all()
+            .map(|posted| {
+                let told = &posted.notification;
+                (told.tone, told.title.to_string())
+            })
+            .collect()
+    });
+    assert_eq!(
+        told,
+        [(
+            NotificationTone::Warning,
+            "Exported 2 stems to Older stems. Skipped Old: Open Record cannot decode FLAC \
+             tracks yet."
+                .to_owned()
+        )]
+    );
+    // A failure is told with its reason, a cancelled export is not.
+    let failed = super::stems_said(
+        &file("Clip.mp4"),
+        &Err(StemFailure::Stems(StemError::Full)),
+        Language::French,
+    );
+    let failed = failed.1.expect("a notification");
+    assert_eq!(failed.tone, NotificationTone::Failure);
+    assert_eq!(
+        failed.details.as_deref(),
+        Some(StemError::Full.to_string().as_str())
+    );
+    let cancelled = super::stems_said(
+        &file("Clip.mp4"),
+        &Err(StemFailure::Stems(StemError::Cancelled)),
+        Language::English,
+    );
+    assert_eq!(cancelled.1, None);
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_said_unless_no_recording_made_it_yet() {
+    let read = |source, failed: &LibraryError| super::not_listed(folder(), source, failed);
+    // Before the first recording: an empty library, not a failure.
+    assert_eq!(
+        read(FolderSource::Default, &LibraryError::Missing),
+        ReadAnswer::Listed(Library {
+            folder: folder(),
+            ..Library::default()
+        })
+    );
+    // A folder the user chose was there: it is said, in both languages.
+    let ReadAnswer::Problem(said) = read(FolderSource::Chosen, &LibraryError::Missing) else {
+        panic!("a problem");
+    };
+    let french = Reason::from(said.clone()).said_in(Language::French);
+    assert!(
+        french.starts_with("Le dossier des enregistrements n’est plus là"),
+        "{french}"
+    );
+    for failed in [LibraryError::Unreachable, LibraryError::Denied] {
+        let ReadAnswer::Problem(said) = read(FolderSource::Default, &failed) else {
+            panic!("a problem");
+        };
+        assert_ne!(Reason::from(said.clone()).said_in(Language::French), said);
+    }
+}
+
+#[test]
+fn open_folder_says_when_the_folder_is_not_there() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    ports
+        .opener
+        .gone
+        .lock()
+        .expect("the files gone")
+        .push(folder());
+    click(&mut cx, "library-open-folder");
+    assert_eq!(ports.opener.folders(), Vec::<PathBuf>::new());
+    let library = library(&view, &mut cx);
+    let said = message(&library, &mut cx).expect("a sentence");
+    assert!(
+        said.starts_with("The recordings folder is not there."),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_subfolders_left_out_are_counted_above_the_list() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    assert!(cx.debug_bounds("library-unread").is_none());
+    ports.lister.unreadable.store(2, Ordering::SeqCst);
+    click(&mut cx, "library-refresh");
+    assert!(cx.debug_bounds("library-unread").is_some());
+    let library = library(&view, &mut cx);
+    let said = library.read_with(&cx, |library, _| library.model.unread(Language::French));
+    assert!(said.is_some_and(|said| said.starts_with("2 sous-dossiers")));
+}
+
+#[test]
+fn the_focus_stays_on_its_file_when_a_newer_one_comes_above() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    focus(&library, &mut cx, |library| &library.stops.rows[1].delete);
+    let mut newer = entry("Newest.mp4", LibraryState::Complete, Container::FMp4);
+    newer.modified = Some(std::time::SystemTime::now());
+    ports
+        .lister
+        .entries
+        .lock()
+        .expect("the entries")
+        .insert(0, newer);
+    library.update(&mut cx, LibraryView::reload);
+    frames(&mut cx, 2);
+    assert!(
+        focused(&library, &mut cx, |library| &library.stops.rows[2].delete),
+        "still on Older.mkv"
+    );
+    press(&mut cx, "enter");
+    let asked = library.read_with(&cx, |library, _| library.model.rows[2].name.to_string());
+    assert_eq!(asked, "Older.mkv");
 }

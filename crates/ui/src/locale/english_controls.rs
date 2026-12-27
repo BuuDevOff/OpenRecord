@@ -185,6 +185,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The destination is removed. {error}",
     ),
     (
+        Key::DestEditedOnAir,
+        "The destination is saved. The stream still reaches it with its former key and server: turn it off, then on again, to use the new ones. Its canvas and its quality change at the next Go Live.",
+    ),
+    (
         Key::DestJoinsNextStream,
         "The destination is saved. It joins at the next Go Live: the stream running now started without it.",
     ),

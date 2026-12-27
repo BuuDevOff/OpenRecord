@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use super::geometry::is_finite;
 use super::layout::auto_layout;
+use super::taps::twin_at;
 use crate::audio_routing::commands::RoutingCommand;
 use crate::audio_routing::effects::Effect;
 use crate::audio_routing::ids::{ConnectionId, GroupId, ProcessorId};
@@ -40,8 +41,15 @@ pub enum EditError {
     #[error("an input does not receive signal")]
     IntoInput,
     /// A connection already joins the two nodes.
-    #[error("{0} already joins these nodes")]
+    #[error("{0} already joins these nodes; duplicate it to read the source at another point")]
     Duplicate(ConnectionId),
+    /// Another link between the same nodes reads the source at that point
+    /// (ADR-0352).
+    #[error("{0} already reads the source at that point")]
+    SameTap(ConnectionId),
+    /// The links between the two nodes read every point of the source.
+    #[error("the links between these nodes already read the source at every point")]
+    EveryTapRead,
     /// The link would close a feedback loop.
     #[error("this link would make a feedback loop")]
     Feedback,
@@ -288,15 +296,7 @@ pub fn sidechain_command(
         kind: ProcessorKind::Sidechain { target },
         ..processor.clone()
     }));
-    let mut trial = document.clone();
-    if command.apply(&mut trial).is_ok() {
-        if let Err(issues) = validate(&trial) {
-            let before = validate(document).err().unwrap_or_default();
-            if let Some(issue) = issues.into_iter().find(|i| !before.contains(i)) {
-                return Err(EditError::Invalid(Box::new(issue)));
-            }
-        }
-    }
+    brings_no_issue(document, &command)?;
     Ok(command)
 }
 
@@ -321,13 +321,35 @@ pub fn link_mute_command(
     update_connection(document, id, |c| c.muted = muted)
 }
 
-/// Make a link read its source before or after the fader.
+/// Make a link read its source before its effects, before its fader or
+/// after it. Refused when another link between the same nodes reads that
+/// point, or when the link's channel map does not fit the channels there.
 pub fn link_tap_command(
     document: &RoutingDocument,
     id: ConnectionId,
     tap: TapPoint,
 ) -> Result<RoutingCommand, EditError> {
-    update_connection(document, id, |c| c.tap = tap)
+    if let Some(twin) = twin_at(document, id, tap) {
+        return Err(EditError::SameTap(twin));
+    }
+    let command = update_connection(document, id, |c| c.tap = tap)?;
+    brings_no_issue(document, &command)?;
+    Ok(command)
+}
+
+/// Refuse `command` when it brings a [`validate`] issue `document` does
+/// not have.
+fn brings_no_issue(document: &RoutingDocument, command: &RoutingCommand) -> Result<(), EditError> {
+    let mut trial = document.clone();
+    if command.apply(&mut trial).is_ok() {
+        if let Err(issues) = validate(&trial) {
+            let before = validate(document).err().unwrap_or_default();
+            if let Some(issue) = issues.into_iter().find(|i| !before.contains(i)) {
+                return Err(EditError::Invalid(Box::new(issue)));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Give a node another colour: any input, bus, track or processor

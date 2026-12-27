@@ -207,7 +207,7 @@ Sections 3 and 8 to 13 have no open box.
 | Box | What is left | Waits for |
 |---|---|---|
 | 6.1t Compatibility checked with DaVinci Resolve, Adobe Premiere Pro, VLC and … | the checks in DaVinci Resolve, Premiere Pro and VLC | the owner's machine |
-| 6.1x Real-time routing graph engine | two things of section 4 of its specification: a link that reads a strip before its effects, and a link duplicated alone ([node by node](audio-status.md#61x-node-by-node)) | code, or a decision to leave them out |
+| 6.1x Real-time routing graph engine | the code is complete since ADR-0352, proposed ([node by node](audio-status.md#61x-node-by-node)); nothing was heard on a real device | the owner's machine |
 | 6.2b Microphone capture | a recording with a microphone | the owner's machine |
 | 6.10b Buffer size configuration, monitoring latency and feedback prevention | buffer sizes are kept and applied (`50f6cf6d`, `e9e3f971`); the live tests on real devices, and a hotplug | the owner's machine |
 | 6.11b Long sessions on real devices | an hour or more on real devices | the owner's machine |

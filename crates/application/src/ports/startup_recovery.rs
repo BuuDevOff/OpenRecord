@@ -178,6 +178,31 @@ pub struct RepairedCopy {
     /// What the recording holds that the copy does not; `None` when the
     /// copy holds all of it.
     pub missing: Option<MissingEnd>,
+    /// Where the copy was written.
+    pub place: CopyPlace,
+}
+
+/// Where a repaired copy was written (ADR-0344).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CopyPlace {
+    /// Next to its recording: no folder is chosen for copies.
+    #[default]
+    BesideRecording,
+    /// In the folder chosen in Settings > Recovery.
+    ChosenFolder,
+    /// Next to its recording, because the folder chosen could not take it.
+    BesideInstead(CopiesFolderProblem),
+}
+
+/// Why the folder chosen for repaired copies could not take one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesFolderProblem {
+    /// It is not there: moved, or on a disk that is not connected.
+    Missing,
+    /// It has no room for the copy and the safety margin.
+    Full,
+    /// It could not be read or written.
+    Unusable,
 }
 
 impl RepairedCopy {

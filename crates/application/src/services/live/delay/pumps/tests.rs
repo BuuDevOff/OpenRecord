@@ -396,6 +396,55 @@ fn each_lane_plays_its_own_delay_from_one_store() {
     }
 }
 
+/// What the user reads against what a viewer gets: the age of the pictures
+/// that leave, channel by channel, before and after a change.
+#[test]
+fn the_delay_shown_is_the_age_of_what_each_channel_gets() {
+    let lanes = [lane(), lane()];
+    let program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let mut plan = planned(lanes.to_vec());
+    plan[0].delay = seconds(2);
+    plan[1].delay = seconds(5);
+    let mut rig = Rig::over(program, plan);
+    rig.seconds(&lanes, 8);
+    // A frame, whose length is rounded to the nanosecond.
+    let frame = Duration::from_nanos(Format::DEFAULT.video_ns(1).unsigned_abs() + 1);
+    for changed in [false, true] {
+        if changed {
+            rig.target(TargetCommand::to(seconds(3)));
+            rig.seconds(&lanes, 8);
+        }
+        let mut each = Vec::new();
+        let mut checked = 0;
+        for _ in 0..(2 * Format::DEFAULT.gop) {
+            let readout = rig.run(&lanes, 1);
+            rig.pumps
+                .destinations(Timestamp::from_nanos(rig.now), &mut each);
+            for (lane, shown) in lanes.iter().zip(&each) {
+                assert_eq!(shown.output, OutputState::Delayed);
+                let received = lane.received();
+                let newest = received.iter().rev().find(|packet| packet.content.0 == 0);
+                let newest = newest.expect("a picture");
+                let age = newest.at_ns - capture_of(&rig.program, newest);
+                let age = Duration::from_nanos(age.unsigned_abs());
+                // Never more than there is.
+                assert!(
+                    shown.current <= age && age <= shown.current + frame,
+                    "{age:?} old, {:?} shown",
+                    shown.current
+                );
+                checked += 1;
+            }
+            // The stream reads the shortest delay any channel plays.
+            assert_eq!(
+                Some(readout.current),
+                each.iter().map(|shown| shown.current).min()
+            );
+        }
+        assert_eq!(checked, 4 * Format::DEFAULT.gop);
+    }
+}
+
 #[test]
 fn every_one_of_many_channels_is_fed_at_the_same_delay() {
     let lanes: Vec<_> = (0..40).map(|_| lane()).collect();

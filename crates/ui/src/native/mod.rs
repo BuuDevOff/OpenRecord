@@ -17,5 +17,5 @@ pub(crate) mod title_notice;
 
 pub use notifications::{Notification, NotificationInbox, NotificationTone};
 pub use sound_notice::InputNews;
-pub use system_notices::{BackgroundEvent, SavedFile, TitleProblem};
+pub use system_notices::{BackgroundEvent, SavedFile, SettingsNews, TitleProblem};
 pub use title_notice::TitleNotSet;

@@ -107,6 +107,9 @@
 //!   start is a safe one, which opens no saved scene, layout, audio
 //!   routing or plugin, and end the run in four phases within one budget
 //!   ([`lifecycle`], ADR-0219, ADR-0265).
+//! - Wire the folder of repaired copies, the size of the emergency
+//!   reserve and how long crash logs and update installers are kept
+//!   (ADR-0344, [`upkeep`]).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! See `docs/adr/0002-hexagonal-architecture.md`.
@@ -151,6 +154,7 @@ mod stats;
 mod stream_titles;
 mod studio_wiring;
 mod twitch_checks;
+mod upkeep;
 mod widgets;
 
 use std::path::Path;
@@ -204,10 +208,10 @@ use openrecord_storage::paths::{
 use openrecord_storage::scenes::JsonSceneLibrary;
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
-    FileRemovedDestinations, JsonAudioPresetCodec, JsonAudioRoutingRepository,
-    JsonDestinationRepository, JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles,
-    JsonUploadSettingsStore, OsCredentialStore, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE,
-    UPLOAD_SETTINGS_FILE,
+    AudioRoutingFileError, DestinationFileError, FileRemovedDestinations, JsonAudioPresetCodec,
+    JsonAudioRoutingRepository, JsonDestinationRepository, JsonEffectPresetFiles,
+    JsonPreferencesStore, JsonSceneFiles, JsonUploadSettingsStore, OsCredentialStore,
+    PreferencesFileError, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE, UPLOAD_SETTINGS_FILE,
 };
 use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
@@ -334,6 +338,7 @@ fn main() {
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
+    run.end_at_exit("own files", upkeep::compose(&mut services, &first));
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
@@ -704,6 +709,8 @@ fn open_audio_routing(path: &Path, services: &mut UiServices) -> Option<Arc<Audi
         Ok(opened) => opened,
         Err(error) => {
             warn!(%error, "the audio routing is not loaded for this session");
+            let newer = matches!(error, AudioRoutingFileError::NewerSchema { .. });
+            notices::tell_not_kept(services, newer);
             return None;
         }
     };
@@ -932,7 +939,7 @@ fn update_installer() -> (UpdatePlatform, Option<Arc<dyn UpdateInstaller>>) {
     let Ok(program) = std::env::current_exe() else {
         return by_hand;
     };
-    let downloads = std::env::temp_dir().join("OpenRecord-update");
+    let downloads = upkeep::update_folder();
     if installed_by_setup(&program) {
         let setup = DownloadingInstaller::windows_setup(downloads);
         (UpdatePlatform::WindowsX64, Some(Arc::new(setup)))
@@ -1152,8 +1159,13 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
 fn destinations_in(
     services: &mut UiServices,
     dir: &Path,
-) -> Result<JsonDestinationRepository, impl std::fmt::Display> {
-    JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)).map(|opened| {
+) -> Result<JsonDestinationRepository, DestinationFileError> {
+    let opened =
+        JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)).inspect_err(|error| {
+            let newer = matches!(error, DestinationFileError::NewerSchema { .. });
+            notices::tell_not_kept(services, newer);
+        });
+    opened.map(|opened| {
         if let Some(aside) = &opened.set_aside {
             warn!(
                 moved_to = %file_name(aside),
@@ -1233,6 +1245,8 @@ fn with_preferences_in(mut services: UiServices, dir: &Path) -> UiServices {
         }
         Err(error) => {
             warn!(%error, "preferences are kept in memory for this session");
+            let newer = matches!(error, PreferencesFileError::NewerSchema { .. });
+            notices::tell_not_kept(&mut services, newer);
             services
         }
     }
@@ -1338,11 +1352,15 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             "the scene collection of scenes.json was copied into the library; scenes.json is left as it was"
         ),
         Ok(None) => {}
-        Err(error) => warn!(
-            %error,
-            "scenes.json could not be read and was left as it was; it is not in the library"
-        ),
+        Err(error) => {
+            warn!(
+                %error,
+                "scenes.json could not be read and was left as it was; it is not in the library"
+            );
+            notices::tell_scenes_unread(&mut services);
+        }
     }
+    let open_last = library.read_current().ok().flatten();
     let opened = match SceneCollections::open(Arc::new(library)) {
         Ok(opened) => opened,
         Err(error) => {
@@ -1355,6 +1373,9 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             key = key.as_str(),
             "a scene collection cannot be read; it is listed and left untouched"
         );
+    }
+    if open_last.is_some_and(|key| opened.unreadable.contains(&key)) {
+        notices::tell_scenes_unread(&mut services);
     }
     if opened.created {
         info!("no scene collection could be opened: an empty one was made");

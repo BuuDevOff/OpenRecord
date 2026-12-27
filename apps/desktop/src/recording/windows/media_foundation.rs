@@ -31,6 +31,7 @@ use openrecord_gpu::d3d11::{enumerate_adapters, AdapterInfo, AdapterPreference, 
 use tracing::info;
 
 use super::super::plan::VideoPath;
+use super::encoder_retry::Asked;
 use super::prepared::{device_or_warp, SceneDevice};
 use super::{encoder_textures, processing, Prepared};
 
@@ -136,20 +137,33 @@ pub(super) fn first_card<D>(
 /// Foundation encoder fails its trial: the next encoder that passes one,
 /// or rav1e; `None` when `prepared` stands.
 pub(super) fn proven(prepared: &Prepared) -> Option<Prepared> {
-    working(prepared, true)
+    working(prepared, true, |_, _| None)
+}
+
+/// As [`proven`], each encoder tried with what `asked` says a start asks
+/// of it, a recording's settings when that is nothing.
+pub(super) fn proven_for(
+    prepared: &Prepared,
+    asked: impl Fn(VideoPath, &EncoderControls) -> Option<Asked>,
+) -> Option<Prepared> {
+    working(prepared, true, asked)
 }
 
 /// What later starts record with once the encoder of `prepared` did not
 /// open: the next one that passes its trial, or rav1e; `None` when nothing
 /// comes after it.
 pub(super) fn after_refusal(prepared: &Prepared) -> Option<Prepared> {
-    working(prepared, false)
+    working(prepared, false, |_, _| None)
 }
 
 /// The first encoder that passes its trial, from the one of `prepared` on
 /// when `with_itself`, after it otherwise; `None` when that is the one of
 /// `prepared`, or when no other comes after it.
-fn working(prepared: &Prepared, with_itself: bool) -> Option<Prepared> {
+fn working(
+    prepared: &Prepared,
+    with_itself: bool,
+    asked: impl Fn(VideoPath, &EncoderControls) -> Option<Asked>,
+) -> Option<Prepared> {
     let refusal = prepared.in_use().refusal()?;
     let device = prepared.device.as_ref()?;
     // Never back to an encoder that was not chosen.
@@ -161,8 +175,19 @@ fn working(prepared: &Prepared, with_itself: bool) -> Option<Prepared> {
         })
         .collect();
     let microsoft_listed = left.iter().any(|(path, _)| *path == SOFTWARE);
+    let asks: Vec<_> = left
+        .iter()
+        .map(|(path, controls)| (*path, asked(*path, controls)))
+        .collect();
     let found = first_working(left, |id, config, then| {
-        backend(device, id.as_str() == MF_HARDWARE_BACKEND_ID).trial(id, config, then)
+        let hardware = id.as_str() == MF_HARDWARE_BACKEND_ID;
+        let path = VideoPath::MediaFoundationH264 { hardware };
+        let asked = asks.iter().find(|(of, _)| *of == path);
+        let (config, then) = match asked {
+            Some((_, Some(asked))) => (asked.config.clone(), asked.then),
+            _ => (config, then),
+        };
+        backend(device, hardware).trial(id, config, then)
     });
     if matches!(&found, Some((path, _)) if *path == prepared.path) {
         return None;

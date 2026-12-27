@@ -75,6 +75,7 @@ mod test_catalog;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
+mod upkeep;
 mod video;
 #[cfg(test)]
 mod video_tests;
@@ -166,6 +167,9 @@ pub struct SettingsView {
     /// The Recovery page: the startup scan switch and Scan now
     /// (ADR-0249).
     recovery: recovery_settings::RecoveryPage,
+    /// The Recovery page's folder and reserve, and the Privacy page's
+    /// crash logs and days (ADR-0344).
+    upkeep: upkeep::UpkeepSections,
     /// The General page: the save of the language choice (ADR-0249).
     language_save: language::LanguageSave,
     /// The General page: the saves of the system notifications' switch.
@@ -230,6 +234,7 @@ impl SettingsView {
             delay: delay::DelayPage::default(),
             plugins: plugins::PluginsPage::default(),
             recovery: recovery_settings::RecoveryPage::default(),
+            upkeep: upkeep::UpkeepSections::default(),
             language_save: language::LanguageSave::default(),
             notice_saves: SaveOrder::default(),
             consent_saves: SaveOrder::default(),
@@ -316,6 +321,8 @@ impl SettingsView {
             self.camera.leave();
         }
         self.from_above = category.index() < self.category.index();
+        // The disk is read again each time these pages open.
+        self.upkeep.forget();
         self.category = category;
         // A page opens at its top.
         self.search.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -331,6 +338,7 @@ impl SettingsView {
         self.hotkeys.leave();
         self.delay.leave();
         self.recovery.leave();
+        self.upkeep.forget();
         self.accounts.leave();
         self.sync_hotkey_capture(None, cx);
         self.search.forget();

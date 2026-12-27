@@ -367,7 +367,8 @@ pub struct LiveSummary {
 /// keeps the longest time live for the time on air
 /// ([`LiveSummary::longest_live`]); otherwise what the others are doing, in this
 /// order: reconnecting (the highest attempt), connecting, stopping,
-/// failed. The dot is red while one failed, amber while one is not live
+/// failed. The dot is red while one failed, amber while one the user did
+/// not turn off is not live
 /// or one of the `congested` ones (see [`CongestionWatch`]) is, lit
 /// otherwise; the accessible name counts the congested channels.
 pub fn summary(
@@ -375,7 +376,11 @@ pub fn summary(
     congested: &[DestinationId],
     language: Language,
 ) -> Option<LiveSummary> {
-    let total = statuses.len();
+    // A channel the user turned off is no trouble of the stream.
+    let total = statuses
+        .iter()
+        .filter(|status| status.status != LinkStatus::Stopped)
+        .count();
     let mut live = 0_usize;
     let mut slow = 0_usize;
     let mut longest = Duration::ZERO;
@@ -722,6 +727,15 @@ mod tests {
         assert_eq!(all_live.longest_live, Some(Duration::from_secs(65)));
         assert_eq!(all_live.tone, StatusTone::Accent);
         assert_eq!(all_live.failed, Vec::<DestinationId>::new());
+
+        // One turned off alone is not waited for: nothing is wrong.
+        let one_off = summary(&[
+            status(1, live(6_000), Some(65)),
+            status(2, LinkStatus::Stopped, None),
+        ])
+        .unwrap();
+        assert_eq!(one_off.label, "Live · 6.0 Mbps, on 1 of 1 channel");
+        assert_eq!(one_off.tone, StatusTone::Accent);
 
         let partly = summary(&[
             status(1, live(6_000), Some(65)),

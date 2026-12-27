@@ -8,15 +8,20 @@
 //! the titles not sent yet alone. A title sent for a stream that just
 //! ended may still be on its way as the next one starts: the next
 //! stream's titles wait for its answer, so that the older one never lands
-//! last.
+//! last. So does a title changed while the stream runs
+//! ([`LiveService::title_again`]): it is read once its turn comes, so the
+//! one sent last is the one saved last.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use openrecord_domain::ids::DestinationId;
 use tracing::warn;
 
-use super::{lock, State};
+use super::{lock, LiveService, State, NOT_IN_STREAM};
+use crate::ports::live::LiveError;
+use crate::ports::streaming::{DestinationStatus, StreamStatusPort};
 use crate::services::destinations::{MetadataOutcome, MetadataPublisher, ResolvedTarget};
 
 /// The thread that sends the titles of a stream.
@@ -79,9 +84,9 @@ impl Titles {
         outcomes.clear();
     }
 
-    /// The start that began last succeeded: send its titles while `state`
-    /// reads live. Returns at once.
-    pub(super) fn send(&self, state: &Arc<Mutex<State>>) {
+    /// The start that began last succeeded: send its titles, or the one of
+    /// the channel `only`, while `state` reads live. Returns at once.
+    pub(super) fn send(&self, state: &Arc<Mutex<State>>, only: Option<DestinationId>) {
         let Some(publisher) = self.publisher.clone() else {
             return;
         };
@@ -97,14 +102,17 @@ impl Titles {
                     .unwrap_or_else(PoisonError::into_inner);
                 let on_air =
                     || shared.is_last(start) && matches!(*lock(&state), State::Live { .. });
-                let sent = publisher.publish_enabled(&on_air, |outcome| {
+                let sent = publisher.publish_those(only, &on_air, |outcome| {
                     let mut outcomes = shared
                         .outcomes
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
                     // Under the lock `begin` clears them in.
                     if shared.is_last(start) {
-                        outcomes.push(outcome);
+                        match outcomes.iter_mut().find(|(of, _)| *of == outcome.0) {
+                            Some(earlier) => *earlier = outcome,
+                            None => outcomes.push(outcome),
+                        }
                     }
                 });
                 if let Err(error) = sent {
@@ -114,5 +122,25 @@ impl Titles {
         if let Err(error) = spawned {
             warn!(%error, "no thread to set the stream titles");
         }
+    }
+}
+
+impl LiveService {
+    /// Set the title of `destination` again, as it is saved now, when the
+    /// running stream reaches it: itself, or through the relay.
+    pub(super) fn title_again(&self, destination: DestinationId) -> Result<(), LiveError> {
+        let State::Live { relayed, .. } = *self.lock() else {
+            return Err(LiveError::NotLive);
+        };
+        let mut channels = self.streaming.statuses();
+        if let Some(canvases) = &self.canvases {
+            channels.extend(canvases.statuses());
+        }
+        let holds = |channel: &DestinationStatus| channel.destination == destination;
+        if !relayed && !channels.iter().any(holds) {
+            return Err(LiveError::Failed(NOT_IN_STREAM.to_owned()));
+        }
+        self.titles.send(&self.state, Some(destination));
+        Ok(())
     }
 }

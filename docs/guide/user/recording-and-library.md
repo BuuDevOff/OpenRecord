@@ -92,6 +92,7 @@ covered by tests.
   record one file.
 - **Disk space.** **Say space is low under** and **Stop under**, in GB.
   While recording, the app also holds an emergency reserve on the drive
+  (its size is in [Settings > Recovery](recovery.md#settings--recovery))
   and stops the recording, with its file finished, before the disk is
   full; the notice says so.
 - **Canvases and tracks.** **Canvas** (**PC**, **Mobile** or **Both**)

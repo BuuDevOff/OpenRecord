@@ -691,6 +691,47 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateDownloadHelp, "Open Record se ferme ensuite, puis se rouvre tout seul."),
     (Key::UpdatePercent, "{percent}\u{a0}%"),
     (Key::UpdateFailedTitle, "La mise à jour n’a pas démarré"),
+    // Why a check or an update failed, and what to do.
+    (
+        Key::UpdateProblemUnreachable,
+        "GitHub ne répond pas. Vérifiez votre connexion internet, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemBusy,
+        "GitHub demande de patienter. Réessayez dans une heure.",
+    ),
+    (
+        Key::UpdateProblemUnavailable,
+        "GitHub n’a pas donné ce qui était demandé. Réessayez plus tard.",
+    ),
+    (
+        Key::UpdateProblemCut,
+        "le téléchargement s’est interrompu. Vérifiez votre connexion internet, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemMismatch,
+        "le programme d’installation n’est pas celui qui a été publié, il a donc été supprimé. Réessayez, ou téléchargez-le depuis Nouveautés.",
+    ),
+    (
+        Key::UpdateProblemNoChecksum,
+        "cette version a été publiée sans de quoi vérifier son programme d’installation, rien n’a donc été téléchargé. Attendez la version suivante.",
+    ),
+    (
+        Key::UpdateProblemDiskFull,
+        "le disque est plein. Libérez de la place, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemNotSaved,
+        "le programme d’installation n’a pas pu être enregistré dans le dossier temporaire. Un antivirus le retient peut-être\u{a0}: attendez un moment, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemNotStarted,
+        "le programme d’installation n’a pas démarré. Un antivirus l’a peut-être arrêté\u{a0}: réessayez, ou téléchargez-le depuis Nouveautés.",
+    ),
+    (
+        Key::UpdateProblemOther,
+        "quelque chose d’inattendu s’est produit. Réessayez plus tard.",
+    ),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,

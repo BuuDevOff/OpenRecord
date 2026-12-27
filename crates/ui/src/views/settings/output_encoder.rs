@@ -14,6 +14,7 @@
 use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, Role, SharedString, Stateful,
@@ -176,6 +177,11 @@ struct EncoderFields {
     _events: Vec<Subscription>,
 }
 
+/// How often the page asks for an encoder that is not known yet, and how
+/// many times: a minute in all.
+const ENCODER_POLL: Duration = Duration::from_millis(250);
+const ENCODER_POLLS: u32 = 240;
+
 /// The section's state.
 #[derive(Debug, Default)]
 pub(super) struct EncoderSection {
@@ -189,6 +195,9 @@ pub(super) struct EncoderSection {
     reading: bool,
     /// A save is in flight.
     saving: bool,
+    /// The encoder was not known when the page was drawn, and it is asked
+    /// for again.
+    awaited: bool,
     /// The fields, made once the settings are read.
     fields: Option<EncoderFields>,
     /// The line under the section.
@@ -409,6 +418,31 @@ impl SettingsView {
         .detach();
     }
 
+    /// Draw the page again once its encoder is known: a graphics card
+    /// chosen just before takes seconds to prepare (ADR-0345), and nothing
+    /// else redraws the page then. A build that names none stops asking.
+    fn await_encoder(&mut self, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.encoder.awaited, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for _ in 0..ENCODER_POLLS {
+                cx.background_executor().timer(ENCODER_POLL).await;
+                let asked_again = this.update(cx, |view, cx| {
+                    let waits = view.encoder.awaited && output_encoder(cx).is_none();
+                    if !waits {
+                        cx.notify();
+                    }
+                    waits
+                });
+                if !asked_again.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// The Output page: what the ports report, then the video encoder
     /// section.
     pub(super) fn render_output(
@@ -434,8 +468,10 @@ impl SettingsView {
             palette,
         ));
         let Some(encoder) = output_encoder(cx) else {
+            self.await_encoder(cx);
             return panel.child(note(text(Key::OutputEncoderUnknown, language), palette));
         };
+        self.encoder.awaited = false;
         if self.encoder.needs_read() {
             self.read_encoder_settings(&encoder, cx);
         }
@@ -1013,5 +1049,51 @@ mod tests {
             let named = output_encoder(cx).expect("named once known");
             assert_eq!(named.controls.descriptor.display_name, "Test encoder");
         });
+    }
+
+    /// A card chosen on the Advanced page is prepared for some seconds: an
+    /// Output page opened meanwhile shows the encoder without a click.
+    #[test]
+    fn a_page_opened_before_the_encoder_is_known_shows_it_by_itself() {
+        use std::sync::Mutex;
+
+        use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity};
+        use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+
+        use crate::theme::{Appearance, ThemeSettings};
+
+        struct Later(Mutex<Option<OutputEncoder>>);
+
+        impl OutputEncoderSource for Later {
+            fn output_encoder(&self) -> Option<OutputEncoder> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+
+        let later = Arc::new(Later(Mutex::new(None)));
+        let mut services = UiServices::in_memory();
+        services.output_encoder = Arc::clone(&later) as _;
+        let mut app = TestAppContext::single();
+        app.set_global(services);
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        let window = app.open_window(size(px(1200.0), px(900.0)), |_, cx| {
+            SettingsView::new(WeakEntity::new_invalid(), cx)
+        });
+        let view = window.root(&mut app).expect("the view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        view.update(&mut cx, |view, cx| {
+            view.select(SettingsCategory::Output, cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(ENCODER_POLL * 3);
+        cx.run_until_parked();
+        view.read_with(&cx, |view, _| assert!(view.encoder.fields.is_none()));
+
+        *later.0.lock().unwrap() = Some(test_encoder(false));
+        cx.executor().advance_clock(ENCODER_POLL);
+        cx.run_until_parked();
+        view.read_with(&cx, |view, _| assert!(view.encoder.fields.is_some()));
     }
 }

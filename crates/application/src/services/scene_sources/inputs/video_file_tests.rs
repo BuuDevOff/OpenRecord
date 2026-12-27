@@ -568,6 +568,47 @@ fn switches_are_followed_without_opening_the_file_again() {
     rig.shows(9);
 }
 
+/// The helper reads three pictures ahead: near the end of a pass, those
+/// of the next one.
+#[test]
+fn a_loop_switched_off_in_the_last_pictures_ends_with_them() {
+    let mut rig = Rig::new(clip(), Some(FakeReader::new(10)));
+    rig.at_ms(750);
+    rig.shows(7);
+    rig.poll_until("the next pass read ahead", |rig| {
+        rig.calls().contains(&Call::Seek(0))
+    });
+    rig.edit(|video| video.looping = false);
+    rig.keeps(7);
+    rig.at_ms(850);
+    rig.shows(8);
+    rig.at_ms(1_250);
+    rig.poll_until("a later picture", |rig| {
+        rig.frame().map(|frame| shade_of(&frame)) != Some(8)
+    });
+    rig.keeps(9);
+    rig.at_ms(9_000);
+    rig.keeps(9);
+    // Switched on again, it starts over.
+    rig.edit(|video| video.looping = true);
+    rig.shows(0);
+}
+
+#[test]
+fn a_loop_switched_off_and_on_again_before_the_end_goes_on() {
+    let mut rig = Rig::new(clip(), Some(FakeReader::new(10)));
+    rig.at_ms(750);
+    rig.shows(7);
+    rig.poll_until("the next pass read ahead", |rig| {
+        rig.calls().contains(&Call::Seek(0))
+    });
+    rig.edit(|video| video.looping = false);
+    rig.edit(|video| video.looping = true);
+    rig.shows(7);
+    rig.at_ms(1_250);
+    rig.shows(2);
+}
+
 #[test]
 fn a_video_that_ended_starts_again_once_it_loops() {
     let video = VideoFile {

@@ -29,7 +29,7 @@ use super::production;
 use crate::locale::{Key, Sentence};
 use crate::native::notifications;
 use crate::views::production::actions;
-use crate::views::production::scenes::keys::shortcut_label;
+use crate::views::production::scenes::keys::{shortcut_label, REDO_KEYS, UNDO_KEYS};
 use crate::views::production::transform::EditTransform;
 
 /// A shortcut of the Production tab, its scenes rail or its preview the
@@ -209,6 +209,9 @@ pub enum Refusal {
     TextEditing,
     /// Another shortcut, named here, has these keys.
     Taken(Key),
+    /// The mixer, the patchbay or the routing matrix hear these keys
+    /// themselves, and a shortcut of the whole tab would win over them.
+    Mixer,
     /// They open the notifications anywhere in the window, and cannot be
     /// changed (ADR-0314).
     Notifications,
@@ -230,6 +233,7 @@ impl Refusal {
             Self::SystemKey => Key::HotkeysSystemKey,
             Self::TextEditing => Key::HotkeysTextEditing,
             Self::Taken(_) => Key::HotkeysTaken,
+            Self::Mixer => Key::HotkeysHeldByMixer,
             Self::Notifications => Key::HotkeyOpensNotifications,
             Self::TakenByPreset(_) => Key::HotkeysTakenByPreset,
         };
@@ -334,11 +338,37 @@ fn rule(keystroke: &Keystroke) -> Option<Refusal> {
     None
 }
 
+/// Whether the mixer, its patchbay or the routing matrix hear `keys`
+/// themselves: undo and redo, F2 to rename, the patchbay's menu and its
+/// find field. The rail has the same ones by default, which the user may
+/// change, while those of the mixer stay.
+fn heard_by_the_mixer(keys: &str) -> bool {
+    let find = if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    };
+    UNDO_KEYS
+        .iter()
+        .chain(REDO_KEYS)
+        .chain(&["f2", "shift-f10", find])
+        .any(|held| *held == keys)
+}
+
 /// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
-/// heard `near_fields` or not, and is not the notifications' keys.
-fn meets_the_rules(keystroke: &Keystroke, keys: &str, near_fields: bool) -> Result<(), Refusal> {
+/// of `part` heard `near_fields` or not, and is not the notifications'
+/// keys. Those of the whole tab are heard in the mixer too.
+fn meets_the_rules(
+    keystroke: &Keystroke,
+    keys: &str,
+    part: Part,
+    near_fields: bool,
+) -> Result<(), Refusal> {
     if parse(notifications::SHORTCUT).is_some_and(|held| canonical(&held) == keys) {
         return Err(Refusal::Notifications);
+    }
+    if part == Part::Tab && heard_by_the_mixer(keys) {
+        return Err(Refusal::Mixer);
     }
     if !near_fields {
         if let Some(said) = rule_away_from_fields(keystroke) {
@@ -361,55 +391,58 @@ pub struct PresetShortcut {
     pub keys: String,
 }
 
-/// An action, by the function that names it, and its spare keys.
-type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
+/// An action, by the function that names it, and its spare keys: those of
+/// macOS, then those of the other systems, as [`canonical`] writes them.
+type MovedDefault = (fn() -> &'static str, [[&'static str; 4]; 2]);
 
 /// The actions whose default keys changed, or are new, after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action, or a delay preset, on its new default.
-const MOVED_DEFAULTS: [MovedDefault; 6] = [
+pub(super) const MOVED_DEFAULTS: [MovedDefault; 6] = [
     (
         actions::DelayDecrease::name_for_type,
-        if cfg!(target_os = "macos") {
-            ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f7"]
-        } else {
-            ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f7"]
-        },
+        [
+            ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f7"],
+            ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f7"],
+        ],
     ),
     // Its keys were not checked against the others before ADR-0345.
     (
         EditTransform::name_for_type,
-        if cfg!(target_os = "macos") {
-            ["cmd-alt-e", "cmd-alt-t", "f6", "f4"]
-        } else {
-            ["ctrl-alt-e", "ctrl-alt-t", "f6", "f4"]
-        },
+        [
+            ["alt-cmd-e", "alt-cmd-t", "f6", "f4"],
+            ["ctrl-alt-e", "ctrl-alt-t", "f6", "f4"],
+        ],
     ),
     // New in ADR-0364: a user may have given F8 to something already.
     (
         actions::SaveClip::name_for_type,
-        if cfg!(target_os = "macos") {
-            ["f10", "f7", "cmd-shift-h", "cmd-shift-y"]
-        } else {
-            ["f10", "f7", "ctrl-shift-h", "ctrl-shift-y"]
-        },
+        [
+            ["f10", "f7", "cmd-shift-h", "cmd-shift-y"],
+            ["f10", "f7", "ctrl-shift-h", "ctrl-shift-y"],
+        ],
     ),
     // New with the lengths of clips.
     (
         actions::SaveClip1::name_for_type,
-        ["shift-f7", "shift-f9", "shift-f6", "shift-f5"],
+        [
+            ["shift-f7", "shift-f9", "shift-f6", "shift-f5"],
+            ["shift-f7", "shift-f9", "shift-f6", "shift-f5"],
+        ],
     ),
     (
         actions::SaveClip2::name_for_type,
-        if cfg!(target_os = "macos") {
-            ["cmd-f7", "cmd-f9", "cmd-f6", "cmd-f5"]
-        } else {
-            ["ctrl-f7", "ctrl-f9", "ctrl-f6", "ctrl-f5"]
-        },
+        [
+            ["cmd-f7", "cmd-f9", "cmd-f6", "cmd-f5"],
+            ["ctrl-f7", "ctrl-f9", "ctrl-f6", "ctrl-f5"],
+        ],
     ),
     (
         actions::SaveClip3::name_for_type,
-        ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
+        [
+            ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
+            ["alt-f7", "alt-f9", "alt-f6", "alt-f5"],
+        ],
     ),
 ];
 
@@ -539,7 +572,7 @@ impl ShortcutTable {
             return Err(Refusal::Taken(row.action));
         }
         self.free_of_presets(&keys, Some(index))?;
-        meets_the_rules(&keystroke, &keys, true)?;
+        meets_the_rules(&keystroke, &keys, Part::Tab, true)?;
         Ok(keys)
     }
 
@@ -559,8 +592,13 @@ impl ShortcutTable {
     /// `presets`, so an update never takes a choice of theirs away. The spare keys count as a change of the user's: they are kept
     /// at the next save, and Reset gives the default back once it is free.
     fn make_room(&mut self, presets: &[String]) {
-        for (id, spares) in MOVED_DEFAULTS {
+        for (id, [mac, others]) in MOVED_DEFAULTS {
             let id = id();
+            let spares = if cfg!(target_os = "macos") {
+                mac
+            } else {
+                others
+            };
             let Some(row) = self.row(id) else { continue };
             let by_an_action = self.overrides.get(id).is_none()
                 && self.rows.iter().any(|other| {
@@ -663,7 +701,7 @@ impl ShortcutTable {
             // The defaults were chosen to live with one another.
             return Ok(());
         }
-        meets_the_rules(&keystroke, &keys, row.near_fields)
+        meets_the_rules(&keystroke, &keys, row.part, row.near_fields)
     }
 
     /// The changes once `id` is bound to `keys` alone: keys equal to its

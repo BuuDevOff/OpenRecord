@@ -17,8 +17,10 @@
 //!
 //! [`AudioRoutingService::heard_on_monitor`]: openrecord_application::services::audio_routing::AudioRoutingService::heard_on_monitor
 
+use std::collections::BTreeSet;
+
 use gpui::{div, prelude::*, Div, Role, SharedString, Stateful};
-use openrecord_domain::audio_routing::{BusKind, MonitorMode, NodeRef, RoutingDocument};
+use openrecord_domain::audio_routing::{MonitorMode, NodeRef, RoutingDocument};
 
 use super::rows::StripRow;
 use crate::locale::{fill, text, Key, Language};
@@ -61,15 +63,14 @@ impl RouteBadge {
         let sends = if dropped {
             0
         } else {
+            // Two links may join the node to one bus (ADR-0352).
             document
                 .connections
                 .iter()
-                .filter(|c| c.from == node && !c.muted)
-                .filter(|c| match c.to {
-                    NodeRef::Bus(id) => document.bus(id).is_some_and(|b| b.kind == BusKind::Aux),
-                    _ => false,
-                })
-                .count()
+                .filter(|c| c.from == node && !c.muted && document.is_aux(c.to))
+                .map(|c| c.to)
+                .collect::<BTreeSet<_>>()
+                .len()
         };
         let count = sends.to_string();
         let sent = match sends {
@@ -159,7 +160,9 @@ pub(super) fn line(index: usize, badge: &RouteBadge, palette: &Palette) -> State
 
 #[cfg(test)]
 mod tests {
-    use openrecord_domain::audio_routing::{default_document, ChannelLayout, InputKind, TapPoint};
+    use openrecord_domain::audio_routing::{
+        default_document, BusKind, ChannelLayout, InputKind, TapPoint,
+    };
 
     use crate::locale::Language::{English, French};
 

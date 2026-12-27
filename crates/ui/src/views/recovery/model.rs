@@ -15,8 +15,9 @@ use openrecord_application::ports::recovery::{
     plain_bytes, plain_duration, SessionStatus, UnrecoverableReason,
 };
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedDismissal, ConfirmedRemoval, MissingEnd, RecordingChoices, RecordingKey,
-    RecoveryActionError, RecoveryItem, RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy,
+    ConfirmedDismissal, ConfirmedRemoval, CopiesFolderProblem, CopyPlace, MissingEnd,
+    RecordingChoices, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
+    RecoveryStatus, RecoveryStep, RepairedCopy,
 };
 
 use crate::components::StatusTone;
@@ -685,7 +686,7 @@ fn sentence(clause: &str) -> String {
 /// What a checked copy holds, for its row, in `language`.
 fn repaired(copy: &RepairedCopy, language: Language) -> String {
     let kept = plain_duration(copy.kept);
-    match &copy.missing {
+    let said = match &copy.missing {
         None => fill(
             Key::RecoveryRepairedWhole,
             language,
@@ -700,6 +701,24 @@ fn repaired(copy: &RepairedCopy, language: Language) -> String {
                 ("missing", &missing_end(missing, language)),
             ],
         ),
+    };
+    match place(copy.place) {
+        Some(place) => format!("{said} {}", text(place, language)),
+        None => said,
+    }
+}
+
+/// Where a copy is, unless it is next to its recording because no folder
+/// is chosen for copies (ADR-0344).
+fn place(place: CopyPlace) -> Option<Key> {
+    match place {
+        CopyPlace::BesideRecording => None,
+        CopyPlace::ChosenFolder => Some(Key::RecoveryCopyChosen),
+        CopyPlace::BesideInstead(problem) => Some(match problem {
+            CopiesFolderProblem::Missing => Key::RecoveryCopyMissing,
+            CopiesFolderProblem::Full => Key::RecoveryCopyFull,
+            CopiesFolderProblem::Unusable => Key::RecoveryCopyUnusable,
+        }),
     }
 }
 
@@ -807,6 +826,7 @@ mod tests {
                 at_least: Some(Duration::from_millis(300)),
                 bytes: 85_000,
             }),
+            place: CopyPlace::BesideRecording,
         }
     }
 
@@ -814,6 +834,36 @@ mod tests {
         RepairedCopy {
             missing: None,
             ..partial()
+        }
+    }
+
+    #[test]
+    fn a_copy_says_where_it_went_when_a_folder_is_chosen_for_copies() {
+        let said = |place, language| repaired(&RepairedCopy { place, ..full() }, language);
+        let beside = said(CopyPlace::BesideRecording, Language::English);
+        assert!(beside.ends_with("holds all of it: 4.0 s."), "{beside}");
+        for (place, words) in [
+            (
+                CopyPlace::ChosenFolder,
+                "It is in the folder for repaired copies.",
+            ),
+            (
+                CopyPlace::BesideInstead(CopiesFolderProblem::Missing),
+                "was not found, so it is next to the recording.",
+            ),
+            (
+                CopyPlace::BesideInstead(CopiesFolderProblem::Full),
+                "has too little room, so it is next to the recording.",
+            ),
+            (
+                CopyPlace::BesideInstead(CopiesFolderProblem::Unusable),
+                "could not be written to, so it is next to the recording.",
+            ),
+        ] {
+            let english = said(place, Language::English);
+            assert!(english.starts_with(&beside), "{english}");
+            assert!(english.ends_with(words), "{english}");
+            assert!(said(place, Language::French).contains("dossier des copies réparées"));
         }
     }
 

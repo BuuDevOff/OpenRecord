@@ -148,7 +148,8 @@ fn plans(count: usize) -> (MixPlan, Vec<MixPlan>) {
             _ => {
                 let tap = match send.settings.tap {
                     TapPoint::PreFader => TapPoint::PostFader,
-                    TapPoint::PostFader => TapPoint::PreFader,
+                    TapPoint::PostFader => TapPoint::PreEffects,
+                    TapPoint::PreEffects => TapPoint::PreFader,
                 };
                 document
                     .set_send_command(

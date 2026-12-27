@@ -1,20 +1,16 @@
-//! The patchbay's tap and arrange controls in a headless window, over
+//! The patchbay's arrange controls in a headless window, over
 //! the rig of the patchbay's tests: an in-memory routing, nothing on
 //! screen. Each change is checked in the routing's draft and undone in
 //! one step.
 
 use gpui::{Modifiers, MouseButton, MouseUpEvent};
-use openrecord_domain::audio_routing::node_editor::{Item, Scene, Selection};
-use openrecord_domain::audio_routing::{
-    ChannelLayout, ConnectionId, NodeRef, Point, ProcessorKind, TapPoint,
-};
+use openrecord_domain::audio_routing::node_editor::Item;
+use openrecord_domain::audio_routing::{NodeRef, Point};
 
-use super::arrange::{tap_command, tappable};
-use super::menu::{lines, Keys, Line, MenuTarget};
-use super::playback::Playback;
+use super::menu::{Keys, Line};
 use super::tests::{document, frames, open, Rig};
 
-fn right_click_on(rig: &mut Rig, at: Point) {
+pub(super) fn right_click_on(rig: &mut Rig, at: Point) {
     let at = rig.screen(at);
     rig.press(MouseButton::Right, at, Modifiers::none());
     rig.cx.simulate_event(MouseUpEvent {
@@ -28,7 +24,7 @@ fn right_click_on(rig: &mut Rig, at: Point) {
 
 /// The entries of the open menu: label, keys, and why it is
 /// unavailable.
-fn entries(rig: &Rig) -> Vec<(String, Option<String>, Option<String>)> {
+pub(super) fn entries(rig: &Rig) -> Vec<(String, Option<String>, Option<String>)> {
     rig.view.read_with(&rig.cx, |v, _| {
         v.menu_lines()
             .into_iter()
@@ -40,7 +36,7 @@ fn entries(rig: &Rig) -> Vec<(String, Option<String>, Option<String>)> {
     })
 }
 
-fn choose(rig: &mut Rig, label: &str) {
+pub(super) fn choose(rig: &mut Rig, label: &str) {
     let index = entries(rig)
         .iter()
         .position(|(l, _, _)| l == label)
@@ -77,10 +73,6 @@ fn positions(rig: &Rig, nodes: &[NodeRef]) -> Vec<Point> {
         .iter()
         .map(|node| rig.position(*node).expect("the node is placed"))
         .collect()
-}
-
-fn tap(rig: &Rig, link: ConnectionId) -> TapPoint {
-    rig.routing.draft().connection(link).expect("the link").tap
 }
 
 /// Desktop Audio, Master and the Aux bus of the rig's document.
@@ -152,88 +144,5 @@ fn the_node_menu_aligns_and_spreads_the_selected_boxes_in_one_undo_step_each() {
         rig.view
             .read_with(&rig.cx, |v, _| v.notice().map(str::to_owned)),
         None
-    );
-}
-
-#[gpui::test]
-fn the_link_menu_and_p_move_a_link_before_and_after_the_fader() {
-    let mut rig = open(document());
-    let draft = rig.routing.draft();
-    let master = NodeRef::Bus(draft.master().expect("a master").id);
-    let link = draft
-        .connections
-        .iter()
-        .find(|c| c.from == master)
-        .expect("Master feeds Track 1")
-        .id;
-    assert_eq!(tap(&rig, link), TapPoint::PostFader);
-    // Between Master (ends at x 496) and Track 1 (starts at x 640).
-    let on_link = Point { x: 568.0, y: 40.0 };
-
-    right_click_on(&mut rig, on_link);
-    assert!(entries(&rig).contains(&("Make pre-fader".to_owned(), Some("P".to_owned()), None)));
-    choose(&mut rig, "Make pre-fader");
-    assert_eq!(tap(&rig, link), TapPoint::PreFader);
-    right_click_on(&mut rig, on_link);
-    assert!(entries(&rig)
-        .iter()
-        .any(|(l, _, off)| l == "Make post-fader" && off.is_none()));
-    rig.key("escape");
-
-    // P with the link selected: back after the fader, one undo step.
-    rig.key("p");
-    assert_eq!(tap(&rig, link), TapPoint::PostFader);
-    rig.key("secondary-z");
-    assert_eq!(tap(&rig, link), TapPoint::PreFader);
-    rig.key("secondary-z");
-    assert_eq!(tap(&rig, link), TapPoint::PostFader);
-}
-
-#[test]
-fn a_link_out_of_a_processor_keeps_its_tap() {
-    let mut document = document();
-    document
-        .add_processor_command(
-            "Gain",
-            ChannelLayout::Stereo,
-            ProcessorKind::Gain { gain: 1.0 },
-        )
-        .apply(&mut document)
-        .expect("a processor");
-    let processor = NodeRef::Processor(document.processors[0].id);
-    let track = NodeRef::Track(document.tracks[1].id);
-    document
-        .connect_command(processor, track, TapPoint::PostFader)
-        .apply(&mut document)
-        .expect("a link");
-    let link = document.connections.last().expect("the link").id;
-
-    assert_eq!(tappable(&document, &[link]), Vec::<ConnectionId>::new());
-    assert_eq!(
-        tap_command(&document, &[link], TapPoint::PreFader),
-        Ok(None)
-    );
-    let scene = Scene::build(&document, &[]);
-    let mut selection = Selection::default();
-    selection.set([], [link]);
-    let menu = lines(
-        &document,
-        &scene,
-        &selection,
-        MenuTarget::Link(link),
-        false,
-        &Playback::default(),
-        crate::locale::Language::English,
-    );
-    let tap_entry = menu
-        .iter()
-        .find_map(|line| match line {
-            Line::Entry(e) if e.label.starts_with("Make") => Some(e),
-            _ => None,
-        })
-        .expect("the tap entry");
-    assert_eq!(
-        tap_entry.disabled.as_deref(),
-        Some("A processor has no fader")
     );
 }

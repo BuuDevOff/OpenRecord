@@ -1,6 +1,6 @@
 # Pictures of the windows people see first, in English and in French: every
-# stage of the installer (ADR-0371) and every page of the first steps
-# (ADR-0373). They come from apps/setup/examples/pictures.rs, which installs
+# stage of the installer (ADR-0371), every page of the first steps
+# (ADR-0373), and some pages of the app. They come from apps/setup/examples/pictures.rs, which installs
 # nothing.
 #
 # Usage: photograph-windows.ps1 -Program <pictures.exe> -Pictures <folder>
@@ -25,6 +25,11 @@ foreach ($language in 'en', 'fr') {
     }
     $env:OPENRECORD_UI_START = 'welcome/0'
     Save-Window $Program "welcome-0-light-$language" $Pictures -arguments 'app', $language, 'light'
+    foreach ($page in 'general', 'recording', 'recovery', 'privacy', 'updates') {
+        $env:OPENRECORD_UI_START = "settings/$page"
+        Save-Window $Program "settings-$page-$language" $Pictures -arguments 'app', $language, 'dark'
+    }
     $env:OPENRECORD_UI_START = $null
 }
+Save-Window $Program 'library-en' $Pictures -arguments 'app', 'en', 'dark' -keys '^+l'
 Save-Window $Program 'app-en' $Pictures -arguments 'app', 'en', 'dark'

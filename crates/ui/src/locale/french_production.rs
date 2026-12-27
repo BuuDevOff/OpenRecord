@@ -192,6 +192,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Une chaîne a décroché\u{a0}: {reason}.",
     ),
     (
+        Key::NotifyDroppedNamed,
+        "{channel} a décroché\u{a0}: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedNamed,
+        "{channel} ne diffuse plus\u{a0}: {reason}.",
+    ),
+    (
         Key::NotifyDroppedMany,
         "{count} chaînes ont décroché\u{a0}: {reason}.",
     ),
@@ -228,7 +236,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::GoLiveUploadWarning,
         "La diffusion demande environ {need} kb/s d’envoi, plus que les {usable} kb/s à ne pas \
          dépasser sur {capacity} kb/s ({margin} % laissés libres pour les pointes et le reste du \
-         trafic). Appuyez de nouveau sur Lancer le direct pour démarrer quand même.",
+         trafic). Désactivez une chaîne ou baissez le débit, ou appuyez de nouveau sur Lancer \
+         le direct pour démarrer quand même.",
     ),
     (
         Key::GoLiveTermsTitle,

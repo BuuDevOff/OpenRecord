@@ -68,6 +68,8 @@ pub(crate) struct RepairSettings<'a> {
     pub space: &'a dyn SpaceProbe,
     /// Progress reports per repair, at most (and the last).
     pub progress_steps: u32,
+    /// The folder the copy goes to; next to the recording without one.
+    pub into: Option<&'a Path>,
 }
 
 impl RepairSettings<'_> {
@@ -180,7 +182,8 @@ fn remove_if(path: &Path, len: Option<u64>) {
     }
 }
 
-/// Repair `session` to a new file next to it.
+/// Repair `session` to a new file next to it, or in the folder of
+/// `settings`.
 pub(crate) fn repair(
     settings: &RepairSettings<'_>,
     session: &SessionScan,
@@ -210,7 +213,11 @@ pub(crate) fn repair(
             .filter(|content| content.fragments > 0)
             .ok_or_else(|| RecoveryError::NothingConfirmed { name: name.clone() })?,
     };
-    let (directory, media_name) = split_media(&session.media)?;
+    let (beside, media_name) = split_media(&session.media)?;
+    let directory = match settings.into {
+        Some(folder) => existing(folder)?.to_path_buf(),
+        None => beside.clone(),
+    };
     cancelled(cancel)?;
     // The recording is walked as the scan walked it: against the same
     // journal's checksums.
@@ -243,7 +250,10 @@ pub(crate) fn repair(
     };
 
     // 2. Unfinished files of an earlier repair.
-    let removed_leftovers = remove_leftovers(&directory, &media_name)?;
+    let mut removed_leftovers = remove_leftovers(&beside, &media_name)?;
+    if settings.into.is_some() {
+        removed_leftovers.extend(remove_leftovers(&directory, &media_name)?);
+    }
 
     // 3. Free space.
     let room = |left: u64| settings.room(&directory, left);
@@ -294,6 +304,34 @@ pub(crate) fn repair(
         extent,
         removed_leftovers,
     })
+}
+
+/// `folder` when it is a folder that is there: a copy never makes it, so a
+/// disk that is not connected is not written to under another one.
+fn existing(folder: &Path) -> Result<&Path, RecoveryError> {
+    let refused = |kind| RecoveryError::DirectoryUnreadable {
+        name: display_name(folder),
+        kind,
+    };
+    match fs::metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => Ok(folder),
+        Ok(_) => Err(refused(io::ErrorKind::NotADirectory)),
+        Err(error) => Err(refused(error.kind())),
+    }
+}
+
+/// The files of `folder` named as copies of `session` that hold something.
+pub(crate) fn copies_in(session: &SessionScan, folder: &Path) -> Vec<PathBuf> {
+    let Ok((_, media_name)) = split_media(&session.media) else {
+        return Vec::new();
+    };
+    (1..=MAX_OUTPUTS)
+        .map(|index| folder.join(output_name(&media_name, index)))
+        .filter(|copy| {
+            fs::symlink_metadata(copy)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+        })
+        .collect()
 }
 
 /// How to copy `target` from the file: `None` unless it still has a

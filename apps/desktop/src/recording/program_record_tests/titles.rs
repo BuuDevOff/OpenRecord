@@ -13,6 +13,7 @@ use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::services::destinations::DestinationDraft;
 use openrecord_application::services::live::LiveService;
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::Protocol;
@@ -47,7 +48,7 @@ impl HttpExchange for SlowTwitch {
 
 /// A linked Twitch channel named "nova", with a title, streaming to a
 /// port of this computer nobody listens to.
-fn add_channel(services: &UiServices) {
+fn add_channel(services: &UiServices) -> DestinationId {
     let unused = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = unused.local_addr().unwrap().port();
     drop(unused);
@@ -74,6 +75,7 @@ fn add_channel(services: &UiServices) {
     };
     let token = Secret::new("sample-refresh");
     services.credentials.store(key, &token).unwrap();
+    id
 }
 
 /// Go Live over `program`, with the titles as `main` sets them.
@@ -115,7 +117,7 @@ fn the_app_is_live_before_twitch_answers_and_names_the_channel_it_refused() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let mut services = accounts::services();
     let inbox = hand_inbox(&mut services);
-    add_channel(&services);
+    let id = add_channel(&services);
     let (asked_tx, asked) = bounded(8);
     let (answer, answers) = bounded(8);
     let twitch = Arc::new(SlowTwitch {
@@ -144,5 +146,17 @@ fn the_app_is_live_before_twitch_answers_and_names_the_channel_it_refused() {
         assert!(Instant::now() < deadline, "the refusal is not told");
         std::thread::sleep(Duration::from_millis(5));
     }
+
+    // The title is changed hours later: Twitch is asked again.
+    let later = StreamMetadata::new("Later", "").unwrap();
+    services
+        .destination_service
+        .set_metadata(id, &later)
+        .unwrap();
+    assert_eq!(live.set_title(id), Ok(()));
+    asked
+        .recv_timeout(Duration::from_secs(120))
+        .expect("Twitch is asked while the stream runs");
+    answer.send(()).unwrap();
     live.stop().unwrap();
 }

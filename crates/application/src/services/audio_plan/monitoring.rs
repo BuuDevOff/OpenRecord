@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::time::Duration;
 
-use openrecord_domain::audio_routing::{BusId, RoutingDocument};
+use openrecord_domain::audio_routing::{BusId, RoutingDocument, TapPoint};
 use thiserror::Error;
 
 use crate::ports::audio::endpoint_details::frames_to_duration;
@@ -534,6 +534,13 @@ pub fn guard_monitor_bus(
             continue;
         }
         connection.muted = true;
+        // A second connection of the same node, reading another point.
+        if muted
+            .iter()
+            .any(|m: &MutedMonitorFeed| m.from == connection.from)
+        {
+            continue;
+        }
         let also_silenced = upstream
             .into_iter()
             .filter(|source| !causes.iter().any(|risk| risk.source == *source))
@@ -648,10 +655,12 @@ pub fn monitor_path_latencies(
         .enumerate()
         .map(|(i, n)| (n.key, i))
         .collect();
-    let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); graph.nodes.len()];
+    // Where each node leads, and whether through its own effects: a
+    // connection that reads it before them leaves their latency out.
+    let mut outgoing: Vec<Vec<(usize, bool)>> = vec![Vec::new(); graph.nodes.len()];
     for connection in graph.connections.iter().filter(|c| !c.muted) {
         if let (Some(&from), Some(&to)) = (index.get(&connection.from), index.get(&connection.to)) {
-            outgoing[from].push(to);
+            outgoing[from].push((to, connection.tap != TapPoint::PreEffects));
         }
     }
     let chains: Vec<u64> = graph
@@ -665,20 +674,21 @@ pub fn monitor_path_latencies(
         let (NodeKey::Input(source), NodeKind::Input) = (node.key, &node.kind) else {
             continue;
         };
-        // Longest route, in effect latency, from the input to every node
-        // it reaches.
+        // Longest route, in effect latency, from the input to where every
+        // node it reaches starts its own effects.
         let mut longest: Vec<Option<u64>> = vec![None; graph.nodes.len()];
-        longest[start] = Some(chains[start]);
+        longest[start] = Some(0);
         for &from in &order {
             let Some(reached) = longest[from] else {
                 continue;
             };
-            for &to in &outgoing[from] {
-                let through = reached.saturating_add(chains[to]);
+            for &(to, processed) in &outgoing[from] {
+                let own = if processed { chains[from] } else { 0 };
+                let through = reached.saturating_add(own);
                 longest[to] = Some(longest[to].map_or(through, |known| known.max(through)));
             }
         }
-        let Some(effect_frames) = longest[target] else {
+        let Some(effect_frames) = longest[target].map(|l| l.saturating_add(chains[target])) else {
             continue;
         };
         let effects = engine_frames(effect_frames);

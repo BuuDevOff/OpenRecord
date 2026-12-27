@@ -206,6 +206,22 @@ fn a_looping_video_tells_its_loops_where_its_pictures_are() {
     assert_eq!(cues, [clip(0), clip(800), clip(1_600)]);
 }
 
+/// The sound of the pass read ahead goes with its pictures.
+#[test]
+fn a_loop_switched_off_near_the_end_is_not_heard_again() {
+    let mut rig = Rig::new(SourceKind::VideoFile(video(true)));
+    rig.advance(500);
+    rig.wait("the next loop", |cues| cues.len() == 3);
+    rig.edit(SourceKind::VideoFile(video(false)));
+    assert_eq!(rig.cues(), [heard("clip 8.mov", 0, 0)]);
+    rig.advance(1_000);
+    for _ in 0..10 {
+        rig.inputs.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(rig.cues(), [heard("clip 8.mov", 0, 0)]);
+}
+
 #[test]
 fn a_video_that_does_not_loop_is_heard_once() {
     let mut rig = Rig::new(SourceKind::VideoFile(video(false)));

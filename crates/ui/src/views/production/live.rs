@@ -213,6 +213,17 @@ impl LiveState {
         std::mem::take(&mut self.upload_warned)
     }
 
+    /// The channels, or their settings, may have changed since the last
+    /// press was warned about the upload: the warning goes, and the next
+    /// press checks the upload again.
+    pub fn forget_upload_warning(&mut self) {
+        if std::mem::take(&mut self.upload_warned) {
+            self.actions += 1;
+            self.status = Some(LiveStatus::Ready { problem: None });
+            self.reshow();
+        }
+    }
+
     /// Apply `status`, read when the count was `actions`. Returns whether
     /// what is shown changed. While an upload warning is shown, a read
     /// that finds the stream ready does not clear it, even with the
@@ -714,8 +725,8 @@ mod tests {
         assert_eq!(
             english,
             "The stream needs about 12814 kb/s of upload, more than the 7500 kb/s it should use \
-             of 10000 kb/s (25 % kept free for peaks and other traffic). Press Go Live again to \
-             start anyway."
+             of 10000 kb/s (25 % kept free for peaks and other traffic). Turn a channel off or \
+             lower the bitrate, or press Go Live again to start anyway."
         );
         let french = upload_warning_text(&warning(), Language::French);
         assert!(
@@ -782,6 +793,24 @@ mod tests {
             live.take_upload_confirmation(),
             "the second press goes live"
         );
+    }
+
+    /// A channel turned on after the warning needs still more: the press
+    /// that follows is warned again instead of starting unchecked.
+    #[test]
+    fn a_change_of_the_channels_takes_the_upload_warning_back() {
+        let mut live = LiveState::default();
+        assert!(live.apply_refresh(0, ready()));
+        live.forget_upload_warning();
+        assert!(live.is_current(0), "nothing was warned");
+        assert!(live.begin(LiveAction::Start));
+        live.warn_upload(upload_warning_text(&warning(), Language::English));
+        let read = live.actions;
+        live.forget_upload_warning();
+        assert_eq!(live.status, Some(ready()));
+        assert!(!live.is_current(read), "an older read is stale");
+        assert!(live.begin(LiveAction::Start));
+        assert!(!live.take_upload_confirmation(), "checked again");
     }
 
     #[test]

@@ -98,6 +98,16 @@ fn nothing_is_left_in_english() {
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "views/settings/destinations/edited_on_air.rs",
+        "go live: a channel's title",
+        "a line of the log, read by developers",
+    ),
+    (
+        "views/update.rs",
+        "an update check or an update failed",
+        "a line of the log, read by developers",
+    ),
+    (
         "native/notifications.rs",
         "background event told outside",
         "a log line, never shown",
@@ -455,6 +465,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "views/production/mixer/patchbay/menu.rs",
         "Delete",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/library/model.rs",
+        "Opus",
+        "the name of a codec, compared with what a file holds",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "D",
         "the name of a key in a shortcut, as every shortcut of the app shows it",
     ),
     (

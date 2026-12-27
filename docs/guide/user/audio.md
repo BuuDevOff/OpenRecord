@@ -65,8 +65,9 @@ one strip per input, bus and track, each with:
 - a gain trim from -24 to +24 dB on input strips, applied before the
   effects;
 - a stereo meter with peak hold and a clip indicator (press it to clear);
-- the strip's Aux sends, each **Pre** or **Post** fader, with its own
-  level and mute;
+- the strip's Aux sends, each reading the strip after its fader
+  (**Post**), before it (**Pre**) or before the effects (**Pre-FX**), with
+  its own level and mute;
 - a name and a colour, changed from the strip's name (**Name and
   colour**, **Rename…**);
 - a monitoring button: **Mon** (**Monitor off**), **Only** (**Monitor
@@ -108,8 +109,21 @@ same routing:
 In Advanced mode the mixer also has a **Patchbay** tab beside
 **Strips**: a node graph with links lit by the meters. You can add nodes
 (**Add a node…**), find one (**Find a node**), group, arrange and align
-them, make links pre- or post-fader, mute or remove links, reset a
-link's gain to 0 dB, and **Fit to view**.
+them, mute or remove links, reset a link's gain to 0 dB, and **Fit to
+view**.
+
+A link reads the strip it leaves at one of three points, chosen in its
+context menu or with P: after the fader, before it (**Make pre-fader**,
+marked "Pre"), or before the effects (**Make pre-effects**, marked
+"Pre-FX"). A link before the effects carries the sound untouched, even
+while the strip is muted: record your voice as it is on one track while
+the stream hears it processed.
+
+**Duplicate** in the menu, or Ctrl+D with a link selected, adds a second
+link between the same two boxes that reads another point, with its own
+gain and mute, for example some of the untouched voice under the processed
+one. The two add up, so lower one if the result is too loud. Two boxes can
+be joined by three links, one per point.
 
 Three kinds of node do more than pass sound:
 

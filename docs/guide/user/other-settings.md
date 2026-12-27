@@ -120,6 +120,13 @@ on it:
   use the network, one in the sandbox cannot.
 - The update check asks GitHub for the list of releases, with no
   account, token or identifier.
+- **Crash logs**: where they are and how many, with **Open folder** and
+  **Delete…**.
+- **How long files are kept**: off unless you turn it on. **Turn on…**
+  first says how many old crash logs and update installers would go, then
+  asks. From then on those older than the days you chose are removed each
+  time Open Record closes. Recordings, copies and settings are never
+  removed.
 - Where each kind of data is kept: destinations, sign-ins, the relay,
   preferences, scenes, the layout, the audio routing, recordings and the
   file of a running Instant Delay.
@@ -139,4 +146,10 @@ on it:
   the download page instead. Releases are not
   signed yet: the checksum shows the file is the one the release lists,
   not who published it.
+- **Going back to an older version**: install it from the release page.
+  Settings saved by the newer version are left as they are; the older one
+  says so and starts without them. The first save after an update keeps
+  the file of the version before beside the new one, with its format in
+  its name (`preferences.json.last-v30`): close Open Record and give it its
+  first name back to use it again.
 - A development build never looks for updates, and the page says so.

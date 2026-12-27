@@ -18,11 +18,11 @@ use openrecord_application::ports::updates::{
     CheckedInstaller, Downloaded, PublishedRelease, ReleaseAsset, ReleaseFeed, UpdateInstaller,
     UpdatePackage,
 };
-use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
+use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform, UpdateProblem};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::version::Version;
 
-use super::{UpdateState, UpdateView};
+use super::{problem_key, reason, UpdateState, UpdateView};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -264,11 +264,15 @@ fn check_now_reports_up_to_date_an_update_or_why_it_failed() {
     let failed = state(&view, &cx);
     assert_eq!(
         failed,
-        UpdateState::CheckFailed("cannot list the releases on GitHub: offline.".to_owned())
+        UpdateState::CheckFailed(
+            "GitHub could not be reached. Check your internet connection, then try again."
+                .to_owned()
+        )
     );
     assert_eq!(
         failed.summary(crate::locale::Language::English),
-        "The check failed: cannot list the releases on GitHub: offline."
+        "The check failed: GitHub could not be reached. Check your internet connection, then \
+         try again."
     );
     assert!(!drawn(&mut cx), "a failed check shows no notice");
 
@@ -491,4 +495,26 @@ fn the_dialog_follows_the_download_and_can_be_put_aside() {
     cx.run_until_parked();
     assert_eq!(installer.prepared.load(Ordering::SeqCst), 2);
     assert!(drawn(&mut cx), "and says why it failed");
+}
+
+/// Every problem says what to do next, in the language of the interface,
+/// and never in the words of the network or of the system.
+#[test]
+fn a_failed_update_says_what_to_do_in_each_language() {
+    use crate::locale::{text, Language};
+    let mut said = std::collections::HashSet::new();
+    for problem in UpdateProblem::ALL {
+        for language in Language::ALL {
+            let sentence = text(problem_key(problem), language);
+            assert!(sentence.ends_with('.'), "{sentence}");
+            // What happened, then what to do.
+            assert!(sentence.matches(". ").count() >= 1, "{sentence}");
+            assert!(said.insert(sentence), "{problem:?} in {language:?}");
+        }
+    }
+    let error = ApplicationError::Adapter("the download was cut: io: unexpected end".to_owned());
+    assert_eq!(
+        reason(&error, Language::French),
+        "le téléchargement s’est interrompu. Vérifiez votre connexion internet, puis réessayez."
+    );
 }

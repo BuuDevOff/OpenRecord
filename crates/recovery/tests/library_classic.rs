@@ -19,7 +19,7 @@ use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::ports::library_index::{IndexedRecording, LibraryIndex};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{
-    LibraryEntry, LibraryState, RecordingLibrary,
+    LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
 };
 use openrecord_application::ports::remux::Remuxer;
 use openrecord_muxing::{finish_in_place, ClassicFlavor, FileRemuxer};
@@ -191,4 +191,38 @@ fn an_index_without_the_length_is_read_again() {
         assert_whole(&listed(&library, &dir)[0], Container::Mp4);
     }
     assert_eq!(index.0.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_folder_moved_away_is_told_from_one_that_cannot_be_reached() {
+    let dir = fresh_dir("library-classic-folder");
+    let folder = dir.join("Open Record");
+    let refused = |folder: &Path| library().list(folder, &[]).unwrap_err();
+    // Not made yet, moved, renamed or deleted: what it goes in is there.
+    assert_eq!(refused(&folder), LibraryError::Missing);
+    fs::create_dir(&folder).unwrap();
+    assert_eq!(library().list(&folder, &[]).unwrap().entries, []);
+    fs::rename(&folder, dir.join("Elsewhere")).unwrap();
+    assert_eq!(refused(&folder), LibraryError::Missing);
+    // No path in what the user reads.
+    assert!(!refused(&folder).to_string().contains("Elsewhere"));
+}
+
+/// A drive letter nothing has, as an unplugged drive leaves it.
+#[cfg(windows)]
+#[test]
+fn a_folder_of_an_unplugged_drive_cannot_be_reached() {
+    let Some(away) = ('E'..='Z')
+        .rev()
+        .map(|letter| format!("{letter}:\\"))
+        .find(|drive| !Path::new(drive).exists())
+    else {
+        println!("SKIPPED: every drive letter is taken");
+        return;
+    };
+    let folder = Path::new(&away).join("Videos").join("Open Record");
+    assert_eq!(
+        library().list(&folder, &[]).unwrap_err(),
+        LibraryError::Unreachable
+    );
 }

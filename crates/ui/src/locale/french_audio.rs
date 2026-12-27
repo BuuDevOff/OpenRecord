@@ -248,7 +248,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SendTapName,
         "Envoyer {from} vers {aux} avant son fader",
     ),
+    (
+        Key::SendTapEffectsName,
+        "Envoyer {from} vers {aux} avant ses effets",
+    ),
     (Key::SendMuteName, "Couper l’envoi de {from} vers {aux}"),
+    (Key::SendPreEffects, "Pré-FX"),
     (Key::SendPre, "Pré"),
     (Key::SendPost, "Post"),
     (Key::SendGone, "{connection} n’est plus un envoi"),
@@ -313,6 +318,37 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PatchMakePreMany,
         "Passer {count}\u{a0}liens avant le fader",
     ),
+    (Key::PatchMakePreEffects, "Passer avant les effets"),
+    (
+        Key::PatchMakePreEffectsMany,
+        "Passer {count}\u{a0}liens avant les effets",
+    ),
+    (
+        Key::PatchTapTaken,
+        "Un autre lien entre ces nœuds lit déjà à cet endroit",
+    ),
+    (Key::PatchDuplicate, "Dupliquer"),
+    (Key::PatchDuplicateLinks, "Dupliquer {count}\u{a0}liens"),
+    (
+        Key::PatchEveryTapRead,
+        "Les liens entre ces nœuds lisent déjà la source partout où c’est possible",
+    ),
+    (
+        Key::PatchCopyPreEffects,
+        "La copie lit sa source avant les effets. Les deux liens s’additionnent.",
+    ),
+    (
+        Key::PatchCopyPre,
+        "La copie lit sa source avant le fader. Les deux liens s’additionnent.",
+    ),
+    (
+        Key::PatchCopyPost,
+        "La copie lit sa source après le fader. Les deux liens s’additionnent.",
+    ),
+    (
+        Key::PatchCopies,
+        "Chaque copie lit sa source à un autre endroit. Elle s’additionne à son lien.",
+    ),
     (Key::PatchMakePost, "Passer après le fader"),
     (
         Key::PatchMakePostMany,
@@ -340,6 +376,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchOneMatch, "{count}\u{a0}résultat"),
     (Key::PatchMatches, "{count}\u{a0}résultats"),
     (Key::PatchNothingToAdd, "Rien à ajouter sous ce nom"),
+    (Key::PatchPreEffectsGain, "Pré-FX {gain}"),
     (Key::PatchPreGain, "Pré {gain}"),
     (Key::PatchKeySection, "Son son fait baisser"),
     (Key::PatchKeyNothing, "Rien"),

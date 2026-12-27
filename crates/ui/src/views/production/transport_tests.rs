@@ -955,7 +955,7 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
             LinkStatus::Stopped,
             None,
             "Stopped · Custom server · RTMP",
-            "Live · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 1 channel",
         ),
     ];
     for (status, live_for, row, summary) in cases {

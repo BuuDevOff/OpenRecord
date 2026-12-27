@@ -9,11 +9,11 @@ use openrecord_application::ports::preferences::HotkeyOverrides;
 
 #[cfg(not(target_os = "macos"))]
 use super::custom::Refusal;
-use super::custom::{canonical, parse, ShortcutTable};
+use super::custom::{canonical, parse, ShortcutTable, MOVED_DEFAULTS};
 use super::parts::{all, listed, Part, DUPLICATE};
 use crate::locale::shortcut_label;
 #[cfg(not(target_os = "macos"))]
-use crate::locale::Key;
+use crate::locale::{Key, Language};
 use crate::views::production::scenes::keys as rail;
 use crate::views::production::stage::keys as stage;
 
@@ -109,10 +109,10 @@ fn a_conflict_names_the_action_whatever_its_part() {
         "nor may a delay preset have them"
     );
 
-    // Once Rename has moved, its old key is free, for any part.
+    // Once Rename has moved, its old key is free in the rail.
     let table = ShortcutTable::new(&overrides(&[(RENAME, "f9")]));
     assert_eq!(table.keys(RENAME), Some("f9"));
-    assert_eq!(table.check(RECORD, "f2"), Ok(()));
+    assert_eq!(table.check(REMOVE, "f2"), Ok(()));
     assert_eq!(
         table.check(RECORD, "f9"),
         Err(Refusal::Taken(Key::HotkeysRename))
@@ -144,6 +144,55 @@ fn keys_that_move_or_delete_may_be_given_away_from_text_fields_only() {
         }
         assert_eq!(table.check(id, "r"), Err(Refusal::NeedsModifier), "{id}");
         assert_eq!(table.check(id, "ctrl-c"), Err(Refusal::TextEditing), "{id}");
+    }
+}
+
+/// The mixer, the patchbay and the routing matrix rename with F2 and undo
+/// with Ctrl+Z whatever the rail does. A shortcut of the whole tab would
+/// win over them.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_key_the_rail_gave_up_stays_with_the_mixer() {
+    let moved = [
+        (RENAME, "f9"),
+        (UNDO, "ctrl-alt-z"),
+        (REDO, "ctrl-alt-y"),
+        ("scene_rail::OpenMenu", "f7"),
+        ("scene_rail::FitToCanvas", "f8"),
+    ];
+    let table = ShortcutTable::new(&overrides(&moved));
+    for (id, keys) in moved {
+        assert_eq!(table.keys(id), Some(keys), "{id}");
+    }
+    for keys in [
+        "f2",
+        "ctrl-z",
+        "ctrl-y",
+        "ctrl-shift-z",
+        "shift-f10",
+        "ctrl-f",
+    ] {
+        assert_eq!(table.check(RECORD, keys), Err(Refusal::Mixer), "{keys}");
+        assert_eq!(table.check_preset(0, keys), Err(Refusal::Mixer), "{keys}");
+        // One that is heard in the rail alone may have it.
+        assert_eq!(table.check(REMOVE, keys), Ok(()), "{keys}");
+    }
+    let said = Refusal::Mixer.sentence("ctrl-z");
+    assert_eq!(
+        said.said_in(Language::English),
+        "Ctrl+Z stays with the mixer, the patchbay and the routing matrix. Choose other keys."
+    );
+    assert!(said.said_in(Language::French).starts_with("Ctrl+Z reste"));
+}
+
+/// The editor's key is compared as text with the one pressed.
+#[test]
+fn the_spare_keys_are_written_as_a_key_press_is() {
+    for (id, systems) in MOVED_DEFAULTS {
+        for keys in systems.into_iter().flatten() {
+            let pressed = parse(keys).expect("a keystroke");
+            assert_eq!(canonical(&pressed), keys, "{}", id());
+        }
     }
 }
 

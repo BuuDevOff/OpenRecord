@@ -84,11 +84,11 @@ pub fn compensate(
         };
     let plan = plan_latency_compensation(graph, own).map_err(refuse)?;
     let alignment = plan.align(&aligned_outputs(graph)).map_err(refuse)?;
-    let connections: HashMap<(NodeKey, NodeKey), usize> = plan
+    let connections: HashMap<_, usize> = plan
         .connections
         .iter()
         .filter(|c| c.frames > 0)
-        .map(|c| ((c.from, c.to), c.frames))
+        .map(|c| ((c.from, c.to, c.tap), c.frames))
         .collect();
     let outputs: HashMap<NodeKey, usize> = alignment
         .padding

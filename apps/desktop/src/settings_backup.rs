@@ -8,7 +8,7 @@
 //! Nothing here opens the credential store unless a reset of the
 //! destinations is waiting: the store is asked for only to delete the
 //! stream keys of the destinations being reset. Log lines name the kind
-//! of outcome, never a path.
+//! of outcome, never a path; the window says it too, with what to do.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,8 +20,10 @@ use openrecord_storage::settings_archive::{PendingSettingsError, SecretsOf};
 use openrecord_storage::{
     FileRemovedDestinations, FsSettingsArchive, OsCredentialStore, REMOVED_DESTINATIONS_FILE,
 };
-use openrecord_ui::UiServices;
+use openrecord_ui::{SettingsNews, UiServices};
 use tracing::{info, warn};
+
+use crate::notices;
 
 /// `services` with the change waiting in the per-user settings folder
 /// applied and the settings archive over that folder. Without a folder,
@@ -42,7 +44,7 @@ pub(crate) fn applied(services: UiServices) -> UiServices {
 /// of reset destinations deleted from the store `secrets` gives, and the
 /// archive over `dir`; with no folder, the unavailable archive.
 pub(crate) fn applied_in(
-    services: UiServices,
+    mut services: UiServices,
     dir: Option<&Path>,
     secrets: SecretsOf<'_>,
 ) -> UiServices {
@@ -52,7 +54,9 @@ pub(crate) fn applied_in(
             ..services
         };
     };
-    apply_pending(dir, secrets);
+    if let Some(news) = apply_pending(dir, secrets) {
+        notices::tell_settings_change(&mut services, news);
+    }
     let archive = FsSettingsArchive::new(dir);
     let removed = archive.clear_stale_checks();
     if removed > 0 {
@@ -67,29 +71,42 @@ pub(crate) fn applied_in(
     }
 }
 
-/// Apply the change waiting in `dir`, if any. Startup goes on whatever
-/// happens; the storage logs what was applied.
-fn apply_pending(dir: &Path, secrets: SecretsOf<'_>) {
+/// Apply the change waiting in `dir`, if any, and return what the user is
+/// told of it. Startup goes on whatever happens; the storage logs what was
+/// applied.
+fn apply_pending(dir: &Path, secrets: SecretsOf<'_>) -> Option<SettingsNews> {
     match openrecord_storage::apply_pending(dir, secrets) {
-        // The mixes to drop were in the routing just replaced.
-        Ok(Some(applied)) if applied.files.contains(&SettingsFile::AudioRouting) => {
-            let noted = FileRemovedDestinations::new(dir.join(REMOVED_DESTINATIONS_FILE));
-            if let Err(error) = noted.save(&[]) {
-                warn!(%error, "the destinations removed before the settings change stay noted");
+        Ok(Some(applied)) => {
+            // The mixes to drop were in the routing just replaced.
+            if applied.files.contains(&SettingsFile::AudioRouting) {
+                let noted = FileRemovedDestinations::new(dir.join(REMOVED_DESTINATIONS_FILE));
+                if let Err(error) = noted.save(&[]) {
+                    warn!(%error, "the destinations removed before the settings change stay noted");
+                }
             }
+            Some(if applied.import {
+                SettingsNews::Imported
+            } else if applied.secrets_left > 0 {
+                SettingsNews::ResetKeysLeft
+            } else {
+                SettingsNews::Reset
+            })
         }
-        Ok(_) => {}
+        Ok(None) => None,
         Err(PendingSettingsError::Corrupt { .. }) => {
             warn!("the settings change waiting for this start was damaged and was set aside; nothing was applied");
+            Some(SettingsNews::ChangeUnreadable)
         }
         Err(PendingSettingsError::Newer { found }) => {
             warn!(
                 found,
                 "the settings change waiting for this start was made by a newer Open Record; nothing was applied"
             );
+            Some(SettingsNews::ChangeNewer)
         }
         Err(PendingSettingsError::Io(_)) => {
             warn!("the settings change waiting for this start could not be applied; it is tried again at the next start");
+            Some(SettingsNews::ChangeWaits)
         }
     }
 }

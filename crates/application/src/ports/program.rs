@@ -288,4 +288,9 @@ pub trait PreviewRenderer: Send + Sync {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError>;
+
+    /// Nothing is drawn until further notice, as when the preview is
+    /// hidden: let go of what is held on the graphics card. The next draw
+    /// makes it again.
+    fn rest(&self) {}
 }

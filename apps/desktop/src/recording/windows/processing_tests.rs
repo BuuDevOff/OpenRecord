@@ -9,16 +9,19 @@ use std::time::Duration;
 
 use futures::executor::block_on;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
-use openrecord_application::ports::encoding::{EncodedPacket, EncodingPort};
+use openrecord_application::ports::encoding::{EncodedPacket, EncodingPort, VideoCodec};
 use openrecord_application::ports::graphics_cards::{CardChoice, GraphicsCardId};
 use openrecord_application::ports::preferences::{PreferencesStore, ProcessingPreferences};
 use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
 use openrecord_application::services::encoder_settings::encoder_choice::{
     PassedOver, CARD_MISSING,
 };
+use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+use openrecord_application::services::multi_canvas::StreamEncode;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramRate,
 };
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_encoding::ThreadedRav1e;
 use openrecord_gpu::d3d11::{AdapterInfo, AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{PixelFormat, VideoFrame};
@@ -31,7 +34,10 @@ use super::super::{offer_graphics_cards, Program};
 use super::media_foundation_tests::{program, wait_for, Never, Scratch, SOFTWARE};
 use super::prepared::SceneDevice;
 use super::processing::{may_encode, nvenc_adapter, said_of_the_card, scene_adapter, Probe};
-use super::{prepare, DisplayBackend, EncoderChoice, Prepared, WindowsProgram};
+use super::{
+    prepare, stream_launchers, DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, WgcVideo,
+    WindowsProgram,
+};
 
 const FIRST: GraphicsCardId = GraphicsCardId {
     vendor_id: 0x8086,
@@ -211,6 +217,108 @@ fn a_card_chosen_serves_the_next_start_and_one_that_is_gone_is_said() {
     assert_eq!(program.fallback_note(), None);
 }
 
+/// The Output page names the encoder of the next start: a card chosen
+/// while an output ran is prepared once that output stopped and the page
+/// asks, not at the next Record.
+#[test]
+fn a_card_chosen_during_a_recording_is_prepared_for_the_page_once_it_stopped() {
+    let Some((program, asked)) = on_fake_cards("card_for_the_page") else {
+        return;
+    };
+    let page = ProgramEncoder::new(Arc::clone(&program));
+    let running = program.prepared.in_use();
+    let store = program.preferences().expect("a store");
+    store.save_processing(on_card(FIRST)).unwrap();
+    assert!(page.output_encoder().is_some(), "the one that runs");
+    assert!(asked.lock().unwrap().is_empty());
+
+    drop(running);
+    wait_for("the page to know the encoder of the card", || {
+        page.output_encoder().is_some()
+    });
+    assert_eq!(*asked.lock().unwrap(), [Some(FIRST)]);
+    assert!(page.output_encoder().is_some());
+    assert_eq!(asked.lock().unwrap().len(), 1, "prepared once");
+}
+
+fn on_card(card: GraphicsCardId) -> ProcessingPreferences {
+    ProcessingPreferences {
+        graphics_card: Some(card),
+        ..ProcessingPreferences::default()
+    }
+}
+
+/// An AV1 stream has an encoder of its own, and composes on the device of
+/// the program it joins, whatever card was chosen since; the program does
+/// not leave the card of that stream either.
+#[test]
+fn a_stream_with_its_own_encoder_joins_on_the_card_that_runs() {
+    let Some((program, asked)) = on_fake_cards("av1_joins") else {
+        return;
+    };
+    let kept = program.prepared.get().unwrap();
+    let running = program.prepared.in_use();
+    let store = program.preferences().expect("a store");
+    store.save_processing(on_card(FIRST)).unwrap();
+
+    let canvases = CanvasSet::standard();
+    let encode = StreamEncode {
+        codec: Some(VideoCodec::Av1),
+        ..StreamEncode::default()
+    };
+    let make = stream_launchers(Arc::clone(&program));
+    let stream = make(&canvases.canvases()[0], &encode).expect("a stream");
+    let joined = stream.for_start();
+    assert_eq!(joined.path, VideoPath::SoftwareAv1);
+    let device = |prepared: &Prepared| prepared.composer().expect("a device").id();
+    assert_eq!(device(&joined), device(&kept));
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "nothing is prepared again"
+    );
+
+    // The program stops, the stream goes on.
+    let streams = stream.prepared.in_use();
+    drop(running);
+    assert!(Arc::ptr_eq(&program.for_start(), &kept));
+    drop(streams);
+    program.for_start();
+    assert_eq!(*asked.lock().unwrap(), [Some(FIRST)]);
+}
+
+/// With rav1e, Record runs on a pipeline of its own beside the program: it
+/// holds the program's card too.
+#[test]
+fn a_recording_on_its_own_pipeline_keeps_the_card_of_the_program() {
+    let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let mut program = WindowsProgram::new(EncoderChoice::Software, None, clock)
+        .with_scene(super::software_scene_tests::white_corner())
+        .with_canvases(Arc::clone(&store) as Arc<dyn PreferencesStore>);
+    program.probe = Probe(Arc::new(|_, _| on_rav1e()));
+    program.prepared.keep(on_rav1e());
+    let program = Arc::new(program);
+    let recorder = WgcVideo::new(EncoderChoice::Software).recording_scene_of(Arc::clone(&program));
+    let parts = recorder.scene_parts(1).expect("a scene").expect("parts");
+    let kept = program.prepared.get().unwrap();
+    store.save_processing(on_card(FIRST)).unwrap();
+    assert!(Arc::ptr_eq(&program.for_start(), &kept), "a recording runs");
+    drop(parts);
+    assert!(!Arc::ptr_eq(&program.for_start(), &kept));
+}
+
+/// rav1e, its scenes composed by WARP.
+fn on_rav1e() -> Prepared {
+    Prepared {
+        path: VideoPath::SoftwareAv1,
+        device: None,
+        display: DisplayBackend::Duplication,
+        encoder: None,
+        passed: Vec::new(),
+        scene_device: SceneDevice::on(AdapterPreference::Warp),
+    }
+}
+
 /// What `port` encodes a few pictures to.
 fn encoded(port: &dyn EncodingPort) -> Vec<EncodedPacket> {
     let (id, mut config) = VideoPath::SoftwareAv1.encoder(ProgramRate::Recording);
@@ -247,14 +355,7 @@ fn the_threads_chosen_reach_the_encoder_of_the_next_start() {
     let program = WindowsProgram::new(EncoderChoice::Software, None, clock)
         .with_scene(super::software_scene_tests::white_corner())
         .with_canvases(Arc::clone(&store) as Arc<dyn PreferencesStore>);
-    program.prepared.keep(Prepared {
-        path: VideoPath::SoftwareAv1,
-        device: None,
-        display: DisplayBackend::Duplication,
-        encoder: None,
-        passed: Vec::new(),
-        scene_device: SceneDevice::on(AdapterPreference::Warp),
-    });
+    program.prepared.keep(on_rav1e());
     let start = || {
         let prepared = program.for_start();
         let (parts, ..) = program.compose(&prepared).expect("the scene is composed");

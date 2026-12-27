@@ -17,7 +17,7 @@ use openrecord_application::services::program_output::{ProgramPlan, ProgramRate}
 use openrecord_domain::canvas::ConfiguredCanvas;
 
 use super::super::plan::VideoPath;
-use super::prepared::{PreparedSlot, SceneDevice};
+use super::prepared::SceneDevice;
 use super::{EncoderChoice, Prepared, SceneShape, WindowsProgram};
 
 /// The codecs a stream can have on `prepared`'s computer, the program's
@@ -56,9 +56,7 @@ impl WindowsProgram {
         {
             // rav1e, the canvas composed where the program's captures are.
             stream.choice = EncoderChoice::Software;
-            stream.prepared = PreparedSlot::default();
-            stream.prepared.serves(self.prepared.card());
-            stream.prepared.keep(Prepared {
+            stream.prepared = self.prepared.beside(Prepared {
                 path: VideoPath::SoftwareAv1,
                 device: None,
                 display: prepared.display,

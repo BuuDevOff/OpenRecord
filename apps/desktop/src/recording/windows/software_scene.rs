@@ -30,6 +30,7 @@ use tracing::warn;
 
 use super::super::launch::VideoParts;
 use super::super::plan::{plan, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS};
+use super::processing::Running;
 use super::readback::{ReadBack, Shrink};
 use super::{
     filterer, scene_canvas, with_scene_inputs, Assembly, DisplayBackend, SceneShape, SceneSource,
@@ -138,7 +139,7 @@ impl WgcVideo {
             plan,
             capture: parts.capture,
             encoding: parts.encoding,
-            converter: parts.converter,
+            converter: Box::new(Running::on(&program.prepared, parts.converter)),
             canvas: Some(canvas),
         }))
     }

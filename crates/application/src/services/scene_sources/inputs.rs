@@ -435,6 +435,7 @@ impl Inputs {
             if input.recovery_due(now) {
                 let opening = Opening {
                     source: *id,
+                    opened: self.reconciled,
                     region: input.region,
                     text: None,
                     chat: None,
@@ -480,6 +481,7 @@ impl Inputs {
                 State::Live(_) | State::Waiting(_) => {
                     let opening = Opening {
                         source: *id,
+                        opened: self.reconciled,
                         region: input.region,
                         text: None,
                         chat: None,
@@ -591,6 +593,7 @@ impl Inputs {
             };
             let opening = Opening {
                 source: *id,
+                opened: self.opened,
                 region: source.region,
                 text: self.text.as_ref(),
                 chat: self.chat.as_ref(),
@@ -715,6 +718,8 @@ impl Drop for Inputs {
 /// What an input opens with, besides its settings and the ports.
 struct Opening<'a> {
     source: SourceId,
+    /// The collection it is of, by the scene service's `opened()`.
+    opened: u64,
     /// The part of the display a display source keeps.
     region: Option<SourceRegion>,
     text: Option<&'a Arc<dyn TextRasterizer>>,
@@ -813,7 +818,8 @@ impl Input {
             },
             SourceKind::AlertWidget(widget) => match opening.alerts {
                 Some(alerts) => {
-                    State::Alert(Box::new(AlertFeed::open(opening.source, widget, alerts)))
+                    let key = (opening.opened, opening.source).into();
+                    State::Alert(Box::new(AlertFeed::open(key, widget, alerts)))
                 }
                 None => State::Problem("The alert widget is not drawn on the canvas yet.".into()),
             },

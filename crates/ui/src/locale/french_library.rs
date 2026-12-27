@@ -20,7 +20,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryNoFolderYet,
-        "Aucun dossier d’enregistrement n’a encore été lu.",
+        "Il n’y a pas encore de dossier d’enregistrement à ouvrir.",
     ),
     (
         Key::LibraryEmpty,
@@ -103,7 +103,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDeleteName, "Supprimer {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Mettre {name} dans la Corbeille\u{a0}? Vous pourrez l’en restaurer.",
+        "Mettre {name} dans la Corbeille\u{a0}? Vous pourrez l’en restaurer. Ses copies converties \
+         et ses pistes exportées restent.",
     ),
     (Key::LibraryKeep, "Conserver"),
     (Key::LibraryRecordings, "Enregistrements"),
@@ -226,6 +227,43 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryFilterRepaired, "Copies réparées"),
     (Key::LibraryFilterAttention, "À vérifier"),
     (Key::LibraryFilterInProgress, "En cours d’enregistrement"),
+    // The folder and what it does not list.
+    (
+        Key::LibraryFolderMissing,
+        "Le dossier des enregistrements n’est pas là. Le prochain enregistrement le crée\u{a0}; \
+         s’il est sur un autre disque, branchez ce disque.",
+    ),
+    (
+        Key::LibraryUnreadFolder,
+        "{count} sous-dossier n’a pas pu être ouvert\u{a0}: vérifiez ses autorisations. Ses \
+         enregistrements ne sont pas listés.",
+    ),
+    (
+        Key::LibraryUnreadFolders,
+        "{count} sous-dossiers n’ont pas pu être ouverts\u{a0}: vérifiez leurs autorisations. Leurs \
+         enregistrements ne sont pas listés.",
+    ),
+    (Key::LibraryConverting, "Conversion en MP4…"),
+    (
+        Key::LibraryStemsExportedBody,
+        "Le dossier des pistes est à côté de l’enregistrement, qui reste tel quel.",
+    ),
+    (
+        Key::ServiceLibraryFolderMissing,
+        "Le dossier des enregistrements n’est plus là\u{a0}: il a été déplacé, renommé ou supprimé. \
+         Choisissez-le de nouveau dans Paramètres, Enregistrement\u{a0}; sinon, le prochain \
+         enregistrement le recrée, vide.",
+    ),
+    (
+        Key::ServiceLibraryFolderUnreachable,
+        "Le dossier des enregistrements est inaccessible. Branchez son disque ou connectez-vous \
+         à son réseau, puis appuyez sur Actualiser.",
+    ),
+    (
+        Key::ServiceLibraryFolderDenied,
+        "Vous n’avez pas l’autorisation de lire le dossier des enregistrements. Modifiez ses \
+         autorisations, ou choisissez-en un autre dans Paramètres, Enregistrement.",
+    ),
 ];
 
 /// Words French spells as English does.

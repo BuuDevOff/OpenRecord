@@ -57,6 +57,14 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// What waits for the window.
+fn told(services: &UiServices) -> String {
+    services
+        .notifications
+        .as_ref()
+        .map_or_else(String::new, |inbox| format!("{inbox:?}"))
+}
+
 /// A credential store source that counts the stores it gives.
 struct Stores {
     store: Arc<InMemoryCredentialStore>,
@@ -166,6 +174,7 @@ fn a_reset_scheduled_in_settings_applies_before_the_stores_open() {
         stores.of(profile)
     });
 
+    assert!(told(&services).contains("Event(Settings(Reset))"));
     assert_eq!(stores.asked(), [profile]);
     assert_eq!(stores.store.load(stream_key(4)).unwrap(), None);
     assert!(!folder.path().join(PENDING_SETTINGS_FILE).exists());
@@ -212,13 +221,45 @@ fn an_import_scheduled_in_settings_applies_at_the_next_start() {
     // Nothing changes before the next start.
     assert!(!target.path().join(PREFERENCES_FILE).exists());
 
-    let _ = applied_in(UiServices::in_memory(), Some(target.path()), &never);
+    let services = applied_in(UiServices::in_memory(), Some(target.path()), &never);
+    assert!(told(&services).contains("Event(Settings(Imported))"));
 
     let preferences = JsonPreferencesStore::open(target.path().join(PREFERENCES_FILE)).unwrap();
     assert!(!preferences.store.checks_for_updates().unwrap());
     assert!(!target.path().join(PENDING_SETTINGS_FILE).exists());
     // The audio routing stayed as it was, and so what waits for it.
     assert_eq!(noted.list().unwrap(), [DestinationId::from_raw(2)]);
+}
+
+/// A change that cannot be applied leaves the settings as they were, and
+/// the user is told why and what to do.
+#[test]
+fn a_change_that_is_damaged_or_newer_is_told_and_changes_nothing() {
+    let never = |_: &str| -> Arc<dyn CredentialStore> { unreachable!("nothing is applied") };
+    for (waiting, news) in [
+        ("{ damaged", "ChangeUnreadable"),
+        (
+            r#"{"format":"openrecord.pending-settings","version":999}"#,
+            "ChangeNewer",
+        ),
+    ] {
+        let folder = Folder::new(news);
+        save_preferences(folder.path());
+        let before = fs::read(folder.path().join(PREFERENCES_FILE)).unwrap();
+        fs::write(folder.path().join(PENDING_SETTINGS_FILE), waiting).unwrap();
+        let services = applied_in(UiServices::in_memory(), Some(folder.path()), &never);
+        assert!(
+            told(&services).contains(&format!("Event(Settings({news}))")),
+            "{news}: {}",
+            told(&services)
+        );
+        let after = fs::read(folder.path().join(PREFERENCES_FILE)).unwrap();
+        assert!(before == after, "{news}");
+        // Nothing waits: nothing is told.
+        fs::remove_file(folder.path().join(PENDING_SETTINGS_FILE)).ok();
+        let services = applied_in(UiServices::in_memory(), Some(folder.path()), &never);
+        assert_eq!(told(&services), "");
+    }
 }
 
 #[test]

@@ -191,8 +191,8 @@ fn space_limits(preferences: &dyn PreferencesStore) -> DiskSpaceLimits {
 
 /// The free-space watch of the replay save, the remux and the stem
 /// export (ADR-0261): the real disk and reserve files, with the levels
-/// `preferences` keep read before each output. Building it reads
-/// nothing.
+/// and the size of the reserve `preferences` keep read before each
+/// output. Building it reads nothing.
 #[must_use]
 pub fn output_space_watch(preferences: Arc<dyn PreferencesStore>) -> Arc<OutputSpaceWatch> {
     output_space_watch_on(
@@ -209,8 +209,13 @@ fn output_space_watch_on(
     reserves: Arc<dyn EmergencyReserve>,
     preferences: Arc<dyn PreferencesStore>,
 ) -> Arc<OutputSpaceWatch> {
+    let reserve = crate::upkeep::reserve_size(Arc::clone(&preferences));
     let thresholds = move || space_limits(preferences.as_ref()).thresholds();
-    Arc::new(OutputSpaceWatch::new(probe, reserves).with_thresholds(Arc::new(thresholds)))
+    Arc::new(
+        OutputSpaceWatch::new(probe, reserves)
+            .with_thresholds(Arc::new(thresholds))
+            .with_reserve(reserve),
+    )
 }
 
 /// The PC canvas's picture on air, as the Production tab draws it: the

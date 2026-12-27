@@ -8,9 +8,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use openrecord_application::in_memory::InMemorySceneLibrary;
 use openrecord_application::ports::program::{PreviewStatus, ProgramPreview, StillImageLoader};
+use openrecord_application::ports::scenes::SceneCollectionLibrary;
 use openrecord_application::services::program_preview::PreviewPorts;
-use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::{CpuPreviewRenderer, SystemFontText};
@@ -197,6 +199,72 @@ fn both_previews_draw_the_chat_and_the_test_alerts_of_the_views() {
             // The next view starts with no alert left over.
             services.alerts.clear(source);
         }
+    }
+}
+
+/// The stage and the Program view follow a collection switch one after the
+/// other: an alert under way in one collection is not drawn in the widget
+/// that has its number in the other (ADR-0350).
+#[test]
+fn an_alert_does_not_follow_the_previews_into_another_collection() {
+    if !has_fonts() {
+        return;
+    }
+    let (mut services, source) = showing(Shown::Alert, Size::new(1920, 1080), 120);
+    let scenes = &services.scenes.service;
+    let SourceKind::AlertWidget(widget) = scenes.snapshot().source(source).unwrap().kind.clone()
+    else {
+        panic!("an alert widget");
+    };
+    let widget = AlertWidget {
+        // The most a widget takes.
+        shown_secs: 60,
+        ..widget
+    };
+    scenes
+        .set_source_kind(source, SourceKind::AlertWidget(widget), None)
+        .unwrap();
+    let mut document = scenes.document();
+    let library = Arc::new(InMemorySceneLibrary::default());
+    let first = library.create(&document).unwrap();
+    document.collection.rename("Other").unwrap();
+    let other = library.create(&document).unwrap();
+    library.set_current(&first).unwrap();
+    let collections = SceneCollections::open(library).unwrap().collections;
+    services.scenes.service = Arc::clone(collections.service());
+    let media = media(Some(Widgets::of(&services)));
+    let views = previews(services.clone(), &media);
+    for (name, view) in &views {
+        view.preview.start(480, 270);
+        wait_for(&format!("{name} draws the empty widget"), || {
+            view.preview.source_sizes().contains_key(&source)
+        });
+    }
+    // Three minutes of alerts: more than anything below waits for.
+    for tag in [
+        AlertKindTag::Raid,
+        AlertKindTag::Cheer,
+        AlertKindTag::Follow,
+    ] {
+        let platform = PlatformId::new(PLATFORM);
+        services.alerts.test(source, tag, platform, now()).unwrap();
+    }
+    for (name, view) in &views {
+        wait_for(&format!("{name} draws the alert"), || lit(&*view.preview));
+    }
+    collections.switch(&other).unwrap();
+    for (name, view) in &views {
+        wait_for(&format!("{name} draws the other widget"), || {
+            !lit(&*view.preview) && view.preview.source_sizes().contains_key(&source)
+        });
+    }
+    let shown = |opened| {
+        let now = services.alerts.clock();
+        services.alerts.shown((opened, source), now)
+    };
+    assert_eq!((shown(0), shown(1)), (None, None));
+    for (_, view) in &views {
+        view.preview.stop();
     }
 }
 

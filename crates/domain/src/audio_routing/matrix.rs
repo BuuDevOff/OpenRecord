@@ -2,8 +2,9 @@
 //! (TASK.md 6.1a, 6.1c).
 //!
 //! A cell is "on" when a direct connection joins the input to the track;
-//! [`RoutingDocument::matrix_cell_command`] adds or removes that
-//! connection. The cell also lists the buses through which the input
+//! [`RoutingDocument::matrix_cell_command`] adds that connection, or
+//! removes every one there is (two nodes may be joined by one per tap
+//! point, ADR-0352, which the patchbay shows). The cell also lists the buses through which the input
 //! already reaches the track (Desktop Audio reaches Track 1 through the
 //! Master bus in the default document), so a view can show the indirect
 //! path without the matrix editing it. Both modes edit the same document.
@@ -18,7 +19,8 @@ use crate::ids::AudioTrackId;
 /// One cell of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MatrixCell {
-    /// The direct connection from the input to the track, if any.
+    /// The direct connection from the input to the track, if any; the
+    /// first when several read the input at different points.
     pub direct: Option<ConnectionId>,
     /// Buses on a path from the input to the track, in document order.
     pub via: Vec<BusId>,
@@ -121,15 +123,17 @@ impl RoutingDocument {
     ) -> Option<RoutingCommand> {
         let from = NodeRef::Input(input);
         let to = NodeRef::Track(track);
-        let existing = self
+        let mut existing: Vec<RoutingCommand> = self
             .connections
             .iter()
-            .find(|c| c.from == from && c.to == to)
-            .map(|c| c.id);
-        match (existing, on) {
-            (None, true) => Some(self.connect_command(from, to, TapPoint::PostFader)),
-            (Some(connection), false) => Some(RoutingCommand::Disconnect { connection }),
-            _ => None,
+            .filter(|c| c.from == from && c.to == to)
+            .map(|c| RoutingCommand::Disconnect { connection: c.id })
+            .collect();
+        match (existing.len(), on) {
+            (0, true) => Some(self.connect_command(from, to, TapPoint::PostFader)),
+            (0, false) | (_, true) => None,
+            (1, false) => existing.pop(),
+            (_, false) => Some(RoutingCommand::Batch(existing)),
         }
     }
 }
@@ -155,6 +159,30 @@ mod tests {
         for track in &matrix.tracks[1..] {
             assert!(!matrix.cell(desktop, *track).unwrap().reaches());
         }
+    }
+
+    #[test]
+    fn a_cell_turned_off_leaves_no_link_that_reads_another_point() {
+        let mut document = default_document();
+        let (desktop, track) = (document.inputs[0].id, document.tracks[1].id);
+        let on = document.matrix_cell_command(desktop, track, true).unwrap();
+        on.apply(&mut document).unwrap();
+        let link = document.connections.last().unwrap().id;
+        crate::audio_routing::node_editor::duplicate_links_command(&mut document, &[link])
+            .unwrap()
+            .unwrap()
+            .apply(&mut document)
+            .unwrap();
+        assert_eq!(
+            document.matrix().cell(desktop, track).unwrap().direct,
+            Some(link)
+        );
+        let before = document.clone();
+        let off = document.matrix_cell_command(desktop, track, false).unwrap();
+        let undo = off.apply(&mut document).unwrap();
+        assert!(!document.matrix().cell(desktop, track).unwrap().reaches());
+        undo.apply(&mut document).unwrap();
+        assert_eq!(document, before);
     }
 
     #[test]

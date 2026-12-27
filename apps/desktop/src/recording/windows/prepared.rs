@@ -18,6 +18,7 @@ use openrecord_application::services::encoder_settings::encoder_choice::PassedOv
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use tracing::{info, warn};
 
+use super::encoder_retry::{Asked, Refusals};
 use super::Prepared;
 
 /// The device the software path composes a scene on (ADR-0321): made at
@@ -99,7 +100,16 @@ struct Slot {
     proven: AtomicBool,
     /// The card chosen when what is kept was prepared (ADR-0345).
     card: Mutex<Option<GraphicsCardId>>,
-    /// Held by each pipeline that runs on what is kept.
+    /// The encoder that did not open, and what runs instead (ADR-0350).
+    refusals: Mutex<Option<Refusals>>,
+    users: Arc<Users>,
+}
+
+/// The pipelines that run on what a program prepared, those of the slots
+/// made [beside](PreparedSlot::beside) its own included.
+#[derive(Debug, Default)]
+struct Users {
+    /// Held by each of them.
     running: Arc<()>,
 }
 
@@ -121,7 +131,7 @@ pub(super) struct InUse {
 impl Drop for InUse {
     fn drop(&mut self) {
         self.running = None;
-        if Arc::strong_count(&self.slot.0.running) > 1 {
+        if self.slot.is_in_use() {
             return;
         }
         let slot = self.slot.clone();
@@ -146,6 +156,18 @@ impl PreparedSlot {
         lock(&self.0.kept).clone()
     }
 
+    /// A slot of its own that keeps `prepared`, made on the device this one
+    /// keeps: a pipeline that runs on either holds the card of both, so
+    /// that an output never leaves the card of the one it joins.
+    pub(super) fn beside(&self, prepared: Prepared) -> Self {
+        Self(Arc::new(Slot {
+            kept: Mutex::new(Some(Arc::new(prepared))),
+            card: Mutex::new(self.card()),
+            users: Arc::clone(&self.0.users),
+            ..Slot::default()
+        }))
+    }
+
     /// Keep `prepared` from now on.
     pub(super) fn keep(&self, prepared: Prepared) -> Arc<Prepared> {
         let prepared = Arc::new(prepared);
@@ -167,15 +189,26 @@ impl PreparedSlot {
     pub(super) fn in_use(&self) -> InUse {
         InUse {
             slot: self.clone(),
-            running: Some(Arc::clone(&self.0.running)),
+            running: Some(Arc::clone(&self.0.users.running)),
         }
+    }
+
+    /// Whether a pipeline runs on what is kept.
+    pub(super) fn is_in_use(&self) -> bool {
+        Arc::strong_count(&self.0.users.running) > 1
+    }
+
+    /// Whether the next start leaves what is kept for the card `chosen`;
+    /// never waits for a probe.
+    pub(super) fn is_left_for(&self, chosen: Option<GraphicsCardId>) -> bool {
+        self.card() != chosen && self.get().is_some() && !self.is_in_use()
     }
 
     /// Give back the memory the driver keeps for a pipeline, unless one
     /// runs again. Whether anything was asked to.
     fn rest(&self) -> bool {
         let _probing = lock(&self.0.probing);
-        if Arc::strong_count(&self.0.running) > 1 {
+        if self.is_in_use() {
             return false;
         }
         let Some(kept) = self.get() else {
@@ -202,7 +235,7 @@ impl PreparedSlot {
         let Some(kept) = self.get() else {
             return;
         };
-        if Arc::strong_count(&self.0.running) > 1 {
+        if self.is_in_use() {
             return;
         }
         let missed = kept.passed.contains(&PassedOver::ChosenCardMissing);
@@ -211,6 +244,7 @@ impl PreparedSlot {
         }
         info!("another graphics card is used from this start on");
         self.0.proven.store(false, Ordering::Release);
+        *lock(&self.0.refusals) = None;
         *lock(&self.0.kept) = None;
     }
 
@@ -230,15 +264,59 @@ impl PreparedSlot {
         prepare: impl FnOnce() -> Prepared,
         prove: impl FnOnce(&Prepared) -> Option<Prepared>,
     ) -> Arc<Prepared> {
+        self.for_ask(prepare, prove, |_| None, |_, _| None)
+    }
+
+    /// As [`for_start`](Self::for_start), but an encoder that did not open
+    /// is tried again by `retry` when `ask` says that it is asked something
+    /// it was not asked yet, unless a pipeline runs on what is kept
+    /// (ADR-0350).
+    pub(super) fn for_ask(
+        &self,
+        prepare: impl FnOnce() -> Prepared,
+        prove: impl FnOnce(&Prepared) -> Option<Prepared>,
+        ask: impl FnOnce(&Prepared) -> Option<Asked>,
+        retry: impl FnOnce(&Prepared, &Asked) -> Option<Prepared>,
+    ) -> Arc<Prepared> {
         let prepared = self.usable(prepare, is_lost);
         let _probing = lock(&self.0.probing);
-        if self.0.proven.swap(true, Ordering::AcqRel) {
-            return self.get().unwrap_or(prepared);
+        if !self.0.proven.swap(true, Ordering::AcqRel) {
+            return match prove(&prepared) {
+                Some(other) => self.give_way(&prepared, ask, other),
+                None => prepared,
+            };
         }
-        match prove(&prepared) {
-            Some(other) => self.keep(other),
-            None => prepared,
+        let kept = self.get().unwrap_or(prepared);
+        if self.is_in_use() {
+            return kept;
         }
+        let mut refusals = lock(&self.0.refusals);
+        let Some(refusals) = refusals.as_mut() else {
+            return kept;
+        };
+        let Some(asked) = ask(refusals.first()) else {
+            return kept;
+        };
+        let runs = refusals.answer(asked, retry);
+        *lock(&self.0.kept) = Some(Arc::clone(&runs));
+        runs
+    }
+
+    /// Keep `other` instead of `refused`, whose encoder did not open for
+    /// what `ask` says.
+    fn give_way(
+        &self,
+        refused: &Arc<Prepared>,
+        ask: impl FnOnce(&Prepared) -> Option<Asked>,
+        other: Prepared,
+    ) -> Arc<Prepared> {
+        let other = self.keep(other);
+        let mut refusals = lock(&self.0.refusals);
+        let refusals = refusals.get_or_insert_with(|| Refusals::of(Arc::clone(refused)));
+        if let Some(asked) = ask(refusals.first()) {
+            refusals.note(asked, Arc::clone(&other));
+        }
+        other
     }
 
     fn usable(
@@ -266,21 +344,23 @@ impl PreparedSlot {
             return kept;
         }
         self.0.proven.store(false, Ordering::Release);
+        *lock(&self.0.refusals) = None;
         self.keep(fresh)
     }
 
     /// Replace `refused`, whose encoder did not open, by what `next` gives
-    /// instead, for this start and every later one. A canvas that replaced
-    /// it meanwhile is followed.
+    /// instead, for this start and every later one that asks the same,
+    /// which `ask` says. A canvas that replaced it meanwhile is followed.
     pub(super) fn replace(
         &self,
         refused: &Arc<Prepared>,
+        ask: impl FnOnce(&Prepared) -> Option<Asked>,
         next: impl FnOnce(&Prepared) -> Option<Prepared>,
     ) -> Option<Arc<Prepared>> {
         let _probing = lock(&self.0.probing);
         match self.get() {
             Some(kept) if !Arc::ptr_eq(&kept, refused) => Some(kept),
-            _ => next(refused).map(|other| self.keep(other)),
+            _ => next(refused).map(|other| self.give_way(refused, ask, other)),
         }
     }
 }

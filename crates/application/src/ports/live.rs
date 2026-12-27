@@ -183,6 +183,19 @@ pub trait GoLive: Send + Sync {
         Err(LiveError::Failed(ONE_CHANNEL_UNSUPPORTED.to_owned()))
     }
 
+    /// Set the saved title and category of `destination` on its platform
+    /// again, after they changed while the stream runs. Returns at once;
+    /// what the platform answers is told as at Go Live. A destination
+    /// without a title, or switched off, sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveError::NotLive`] while no stream runs, and by default.
+    fn set_title(&self, destination: DestinationId) -> Result<(), LiveError> {
+        let _ = destination;
+        Err(LiveError::NotLive)
+    }
+
     /// How the program side of the running stream fares; `None` while
     /// no stream runs, or when the implementation cannot tell. Never
     /// waits on a start or a stop, so it can be polled with

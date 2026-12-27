@@ -12,8 +12,7 @@ counts, stays in Git: `git show 4fd3d107:docs/progress/audio-status.md`.
 
 The engine, its routing, its mixes and its screens are in the app. No
 microphone was ever opened and nothing was heard on a real device: what is
-open waits for the owner's ears and machine, apart from 6.1x, which lacks
-two ways to link.
+open waits for the owner's ears and machine.
 
 ## 6.1 Tracks and routing
 
@@ -25,7 +24,7 @@ two ways to link.
 | 6.1n Sound against picture | every track starts and ends with the picture; the first and the last sounds were lost before | ADR-0340, `c2b34ece`, `d581e6e8` | an offset measured on hardware |
 | 6.1q, 6.1r Solo, meters, recovery of every track | in the app; two soloed buses no longer hear each other | ADR-0074, `507f5b40` | nothing on Windows |
 | 6.1t Editing software | files read by ffprobe and decoded by ffmpeg | `docs/architecture/multitrack-compatibility.md` | DaVinci Resolve, Premiere Pro, VLC |
-| 6.1x Routing graph | every input, routing and output node of the specification is executed, the sound of a plugin last; of the processing nodes VST3 and CLAP are not ([node by node](#61x-node-by-node)) | ADR-0200, ADR-0323, ADR-0342, `0c275a23`, `4fab04e9`, `d2dc8ca0`, `48dc99a9`, `777a49eb`, `68c0bccd` | the two links named under the table below; a listening check |
+| 6.1x Routing graph | every input, routing and output node of the specification is executed, the sound of a plugin last; of the processing nodes VST3 and CLAP are not ([node by node](#61x-node-by-node)) | ADR-0200, ADR-0323, ADR-0342, `0c275a23`, `4fab04e9`, `d2dc8ca0`, `48dc99a9`, `777a49eb`, `68c0bccd`; links before the effects and links duplicated alone, ADR-0352 | a listening check |
 | 6.1y, 6.1z Patchbay, Simple and Advanced | in the app | ADR-0153, ADR-0169 | a look on screen |
 
 ## 6.2 to 6.11 Devices, mixer and effects
@@ -70,21 +69,26 @@ are of `crates/audio/tests` unless a path is given.
 | Replay buffer tracks | yes, the recording's own tracks | the replay | `crates/application` `replay_tests::a_replay_holds_the_recorded_audio_tracks_beside_the_video` |
 
 Of section 4, the engine side: several links per port, gain and mute per
-link, mono, stereo and 5.1, left and right apart, and pre- and post-fader
-taps are executed (`graph_swap`, `sends`, `routing_scenarios`). A loop, a layout
+link, mono, stereo and 5.1, left and right apart, and links that read a
+strip before its effects, before its fader or after it are executed
+(`graph_swap`, `sends`, `routing_scenarios`, `pre_effects`). A loop, a layout
 that does not fit and a missing node are refused before the mixer sees
 them, and the running graph plays on (`graph_validation`,
 `graph_swap::an_invalid_plan_is_refused_before_it_reaches_the_mixer`). The
 mixing thread allocates nothing (`no_alloc`, `node_kinds_no_alloc`); a
 plugin's sound comes over the ring the other sources use.
 
-Two things of section 4 are not there as written:
+The last two points of section 4 came with ADR-0352 (proposed):
 
-- **Pre- and post-effects routing.** A link reads before or after the
-  fader, both after the effects of the strip. To hear an input without its
-  effects, the effects have to go on a gain node after it.
-- **Duplicating a connection** works with the nodes at its ends. A second
-  link between the same two nodes is refused.
+- **Pre- and post-effects routing.** A link reads before the effects, from
+  the link menu, P or a strip's send button. The sound is the device's bit
+  for bit, and it waits for the processed one where the two meet
+  (`pre_effects`; `apps/desktop` `recording/sound_tests/pre_effects`, in a
+  recorded file).
+- **Duplicating a connection** alone, from the link menu or Ctrl+D. The
+  copy reads another point of the source, since two equal links would only
+  add 6 dB: up to three links join two nodes, one per point, each with its
+  own gain and mute. Drawing a second link is still refused, and says so.
 
 ## Never run
 

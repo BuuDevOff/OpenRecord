@@ -18,7 +18,7 @@ use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 use super::*;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
-use crate::views::production::scenes::menus::{MenuKind, MenuLine};
+use crate::views::production::scenes::menus::{MenuAnchor, MenuKind, MenuLine};
 use crate::views::production::scenes::{demo, ScenesRail};
 use crate::views::production::ProductionView;
 
@@ -120,6 +120,7 @@ fn the_chosen_device_offers_automatic_and_its_sizes_and_rates() {
             "1280×720, 30 fps",
             "1280×720, 10 fps",
             "(Runs in 1920×1080, 30 fps, MJPEG.)",
+            "Read the formats again",
         ]
     );
     let lines = device_lines(
@@ -132,7 +133,7 @@ fn the_chosen_device_offers_automatic_and_its_sizes_and_rates() {
     let lines = labels(&lines);
     assert!(lines.contains(&"Automatic".to_owned()));
     assert!(lines.contains(&"1280×720, 30 fps [In use]".to_owned()));
-    assert_eq!(lines.last().unwrap(), "(Runs in 1280×720, 30 fps, MJPEG.)");
+    assert!(lines.contains(&"(Runs in 1280×720, 30 fps, MJPEG.)".to_owned()));
 }
 
 #[test]
@@ -168,7 +169,7 @@ fn a_choice_the_device_lost_says_the_closest_is_used() {
     assert!(
         lines.contains(&"(The chosen format is not offered: the closest one is used.)".to_owned())
     );
-    assert_eq!(lines.last().unwrap(), "(Runs in 1920×1080, 30 fps, MJPEG.)");
+    assert!(lines.contains(&"(Runs in 1920×1080, 30 fps, MJPEG.)".to_owned()));
 }
 
 #[test]
@@ -256,9 +257,24 @@ fn errors_never_carry_backend_details() {
 struct FakeCatalog {
     devices: Mutex<Vec<VideoDeviceInfo>>,
     reads: Mutex<Vec<VideoDeviceId>>,
+    /// The modes every device has.
+    modes: Mutex<Vec<VideoDeviceMode>>,
+    /// Whether a view has the devices open, and so knows their modes.
+    held: Mutex<bool>,
 }
 
 impl FakeCatalog {
+    fn new(ids: &[&str]) -> Arc<Self> {
+        let catalog = Self {
+            devices: Mutex::default(),
+            reads: Mutex::default(),
+            modes: Mutex::new(webcam()),
+            held: Mutex::new(false),
+        };
+        catalog.plug(ids);
+        Arc::new(catalog)
+    }
+
     fn plug(&self, ids: &[&str]) {
         *self.devices.lock().unwrap() = ids
             .iter()
@@ -285,7 +301,12 @@ impl VideoDeviceCatalog for FakeCatalog {
 
     fn modes(&self, id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError> {
         self.reads.lock().unwrap().push(id.clone());
-        Ok(webcam())
+        Ok(self.modes.lock().unwrap().clone())
+    }
+
+    fn known_modes(&self, _id: &VideoDeviceId) -> Option<Vec<VideoDeviceMode>> {
+        let held = *self.held.lock().unwrap();
+        held.then(|| self.modes.lock().unwrap().clone())
     }
 }
 
@@ -338,11 +359,7 @@ impl Opened {
 
 #[test]
 fn the_rail_lists_devices_and_reads_only_the_chosen_ones_modes() {
-    let catalog = Arc::new(FakeCatalog {
-        devices: Mutex::new(Vec::new()),
-        reads: Mutex::new(Vec::new()),
-    });
-    catalog.plug(&["usb-a", "usb-b"]);
+    let catalog = FakeCatalog::new(&["usb-a", "usb-b"]);
     let mut opened = open(&catalog);
 
     // No device chosen: the devices are listed, no mode is read.
@@ -396,9 +413,69 @@ fn the_rail_lists_devices_and_reads_only_the_chosen_ones_modes() {
     assert!(lines.contains(&"(The chosen device is not connected.)".to_owned()));
     assert!(!lines.contains(&"# Format".to_owned()));
 
-    // Plugged back: the formats come back without another read.
+    // Plugged back, on a slower port: its formats are read again.
+    *catalog.modes.lock().unwrap() = slower();
     catalog.plug(&["usb-a", "usb-b"]);
     opened.refresh();
-    assert!(opened.lines().contains(&"# Format".to_owned()));
+    assert!(opened
+        .lines()
+        .contains(&"(Runs in 640×480, 30 fps, YUY2.)".to_owned()));
+    assert_eq!(catalog.reads().len(), 2);
+}
+
+/// The formats the camera has on a slower port.
+fn slower() -> Vec<VideoDeviceMode> {
+    vec![mode(640, 480, 30, DevicePixelFormat::Yuy2)]
+}
+
+/// The Camera item's source uses the device `usb-a`, whose formats were
+/// read.
+fn chosen(catalog: &Arc<FakeCatalog>) -> Opened {
+    let mut opened = open(catalog);
+    let kind = SourceKind::VideoDevice {
+        device: Some(target("usb-a", "Camera usb-a")),
+        mode: None,
+    };
+    opened.service.set_source_kind(SOURCE, kind, None).unwrap();
+    opened.cx.run_until_parked();
+    opened.refresh();
+    assert!(opened
+        .lines()
+        .contains(&"(Runs in 1920×1080, 30 fps, MJPEG.)".to_owned()));
+    opened
+}
+
+/// Replugged on another port between two openings of the menu, while a
+/// scene shows it: whoever has it open read its new formats.
+#[test]
+fn the_formats_of_a_camera_on_screen_are_its_own_at_each_opening() {
+    let catalog = FakeCatalog::new(&["usb-a"]);
+    let mut opened = chosen(&catalog);
+    *catalog.modes.lock().unwrap() = slower();
+    *catalog.held.lock().unwrap() = true;
+    opened.refresh();
+    let lines = opened.lines();
+    assert!(lines.contains(&"640×480, 30 fps".to_owned()), "{lines:?}");
+    assert!(!lines.contains(&"1920×1080, 30 fps".to_owned()));
+    assert_eq!(catalog.reads().len(), 1, "no device was opened for it");
+}
+
+#[test]
+fn the_formats_are_read_again_when_the_user_asks_and_the_menu_stays() {
+    let catalog = FakeCatalog::new(&["usb-a"]);
+    let mut opened = chosen(&catalog);
+    *catalog.modes.lock().unwrap() = slower();
+    // Nothing tells that it moved: opening the menu opens no camera.
+    opened.refresh();
     assert_eq!(catalog.reads().len(), 1);
+    opened.rail.update_in(&mut opened.cx, |rail, window, cx| {
+        let from = rail.focus.sources.clone();
+        let menu = MenuKind::Item(CAMERA);
+        rail.open_menu(menu, MenuAnchor::Element, from, cx);
+        rail.run_command(Command::ReadFormats(SOURCE), window, cx);
+        assert!(rail.menu.is_some(), "it shows them");
+    });
+    opened.cx.run_until_parked();
+    assert_eq!(catalog.reads().len(), 2);
+    assert!(opened.lines().contains(&"640×480, 30 fps".to_owned()));
 }

@@ -203,6 +203,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysFixedPreview, "Échap ne se change pas\u{a0}; les autres touches ci-dessous se changent dans la liste des scènes et des sources."),
     (Key::HotkeysMovesInLists, "{keys} parcourt les listes. Ajoutez Ctrl ou Alt."),
     (Key::HotkeysMovesInListsMac, "{keys} parcourt les listes. Ajoutez Cmd, Contrôle ou Option."),
+    (Key::HotkeysMixerKeys, "La table de mixage, la baie de brassage et la matrice de routage gardent leurs propres touches."),
+    (Key::HotkeysHeldByMixer, "{keys} reste à la table de mixage, à la baie de brassage et à la matrice de routage. Choisissez d’autres touches."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,

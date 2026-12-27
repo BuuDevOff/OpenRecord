@@ -31,7 +31,8 @@ use openrecord_application::services::program_output::RecordingEnd;
 use openrecord_application::services::recorder::EndedHook;
 use openrecord_application::services::recorder_space::SpaceStopHook;
 use openrecord_ui::{
-    BackgroundEvent, NotificationInbox, SavedFile, TitleNotSet, TitleProblem, UiServices,
+    BackgroundEvent, NotificationInbox, SavedFile, SettingsNews, TitleNotSet, TitleProblem,
+    UiServices,
 };
 use tracing::{info, warn};
 
@@ -68,6 +69,30 @@ pub fn hand_inbox(services: &mut UiServices) -> Arc<NotificationInbox> {
 /// aside: until the user sets again what it held, the defaults apply.
 pub fn tell_set_aside(services: &mut UiServices, file: SavedFile) {
     hand_inbox(services).post_event(BackgroundEvent::SetAside(file));
+}
+
+/// Say once the window opens that the settings, the channels or the audio
+/// routing are not kept in this run, because `newer` or because the file
+/// could not be opened: once, however many of them say so.
+pub fn tell_not_kept(services: &mut UiServices, newer: bool) {
+    let news = if newer {
+        SettingsNews::Newer
+    } else {
+        SettingsNews::NotOpened
+    };
+    hand_inbox(services).post_event_once(BackgroundEvent::Settings(news));
+}
+
+/// Say once the window opens that the scenes open last could not be opened
+/// again: others are, or an empty collection.
+pub fn tell_scenes_unread(services: &mut UiServices) {
+    hand_inbox(services).post_event_once(BackgroundEvent::Settings(SettingsNews::ScenesUnread));
+}
+
+/// Say once the window opens what became of the import or the reset that
+/// waited for this start.
+pub fn tell_settings_change(services: &mut UiServices, news: SettingsNews) {
+    hand_inbox(services).post_event(BackgroundEvent::Settings(news));
 }
 
 /// Post the end of an automatic remux that wrote its copy to `inbox`

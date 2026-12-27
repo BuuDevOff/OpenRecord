@@ -15,6 +15,7 @@ pub mod clip_notice;
 pub mod clip_player;
 pub mod clips;
 pub mod compositor;
+pub mod copies_folder;
 pub mod decoding;
 pub mod delay_folder;
 pub mod destinations;

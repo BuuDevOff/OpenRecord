@@ -261,6 +261,7 @@ fn the_recovery_notice_above_production_works_from_the_keyboard() {
             name: "cut.recovered.mp4".into(),
             kept: std::time::Duration::from_secs(4),
             missing: None,
+            place: openrecord_application::ports::startup_recovery::CopyPlace::BesideRecording,
         }),
     );
     let (mut cx, shell) = open_with(UiServices {

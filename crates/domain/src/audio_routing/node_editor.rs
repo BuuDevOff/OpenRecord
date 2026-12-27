@@ -18,6 +18,7 @@
 //! - [`layout`]: automatic layered layout;
 //! - [`edit`]: the routing commands the editor sends (move, connect,
 //!   delete, link gain, mute and tap, groups), each one undo step;
+//! - [`taps`]: where a link reads its source, and a copy of a link alone;
 //! - [`clipboard`]: copy, cut, paste and duplicate;
 //! - [`catalog`]: the searchable node creation menu and node search;
 //! - [`minimap`]: the overview's transform;
@@ -40,6 +41,7 @@ pub mod minimap;
 pub mod scene;
 pub mod selection;
 pub mod snap;
+pub mod taps;
 
 pub use activity::{link_activity, Activity, ACTIVITY_FLOOR_DBFS};
 pub use camera::{Camera, Size, ZOOM_STEP};
@@ -52,3 +54,4 @@ pub use minimap::Minimap;
 pub use scene::{GroupFrame, Hit, Item, NodeCategory, PortSide, Scene, SceneLink, SceneNode};
 pub use selection::Selection;
 pub use snap::{align, distribute, snap_point, Alignment, Axis, NodeDrag, GRID};
+pub use taps::{copy_tap, duplicate_links_command, links_tap_command, next_tap, taps_of, twin_at};

@@ -14,7 +14,7 @@ use gpui::{
 };
 use openrecord_application::ports::recovery::{SessionStatus, UnrecoverableReason};
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, RecordingChoices, RecordingKey,
+    ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, CopyPlace, RecordingChoices, RecordingKey,
     RecoveryActionError, RecoveryItem, RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy,
     StartupRecovery,
 };
@@ -103,6 +103,7 @@ impl StartupRecovery for FakeRecovery {
                 name: "cut.recovered.mp4".into(),
                 kept: Duration::from_secs(4),
                 missing: None,
+                place: CopyPlace::BesideRecording,
             }),
         );
         Ok(())
@@ -154,6 +155,7 @@ impl StartupRecovery for FakeRecovery {
                 name: "cut.recovered.mp4".into(),
                 kept: Duration::from_secs(2),
                 missing: None,
+                place: CopyPlace::BesideRecording,
             }),
         );
         Ok(())

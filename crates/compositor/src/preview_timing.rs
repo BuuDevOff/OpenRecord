@@ -149,6 +149,10 @@ impl TimedPreviewRenderer {
 }
 
 impl PreviewRenderer for TimedPreviewRenderer {
+    fn rest(&self) {
+        self.inner.rest();
+    }
+
     fn render(
         &self,
         scene: &Scene,

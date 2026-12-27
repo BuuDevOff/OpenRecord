@@ -231,12 +231,14 @@ own latency:
   clock, ADR-0020);
 - a node's arrival latency is the largest output latency among the
   nodes that feed it, and its output latency is that plus its own;
-- each connection gets a delay of its target's arrival minus its
-  source's output, so every path into a node arrives together, and the
-  slowest path into a node gets none.
+- each connection gets a delay of its target's arrival minus the latency
+  of what it reads, so every path into a node arrives together, and the
+  slowest path into a node gets none;
 - muted connections count (a mute is changed in place; unmuting must
   not move the delays of what plays), and pre- and post-fader sends
-  carry the same latency (a chain runs before both);
+  carry the same latency (a chain runs before both); a connection that
+  reads a node before its effects carries the node's arrival latency
+  instead (ADR-0352);
 - no delay may exceed one second (`MAX_COMPENSATION_FRAMES`), so delay
   lines can be sized before the graph reaches the mixer; a plan that
   needs more is refused with the connection named. A node's own latency
@@ -257,12 +259,13 @@ inputs and on a summing bus, a node fed by nothing, muted and pre-fader
 connections, tracks padded, the one-second limit, a loop) and of 200
 random acyclic graphs against an enumeration of every path.
 
-**Not done yet:** the engine does not compile these delays into delay
-lines. When it does, each connection with a delay gets a preallocated
-line in the arena, and a graph whose delays change is swapped with the
-existing crossfade. A plugin that changes its latency while running
-(CLAP's restart request, VST3's `kLatencyChanged`) is re-planned off
-the real-time thread. During a recording or a stream the aligned output
+The engine compiles these delays into preallocated delay lines since
+ADR-0200, and a graph whose delays change is swapped with the existing
+crossfade.
+
+**Not done yet:** a plugin that changes its latency while running
+(CLAP's restart request, VST3's `kLatencyChanged`) is to be re-planned
+off the real-time thread. During a recording or a stream the aligned output
 latency only grows: a smaller latency is padded back to the old one, and
 a larger one shifts the outputs once, which is logged.
 

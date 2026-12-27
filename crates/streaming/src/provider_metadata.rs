@@ -11,9 +11,10 @@
 //! [`HttpExchange`], which sends it with the access token. A sign-in that
 //! does not name what the request changes is asked first: Twitch for the
 //! signed-in user, YouTube and X for the broadcast waiting to start or
-//! live. Before a stream starts, [`HttpProviderMetadata`] also opens the
-//! YouTube broadcast it will be shown in, and [`channels`] reads the key of
-//! a new sign-in (ADR-0370).
+//! live. A platform that no longer accepts the access token (401) has it
+//! renewed once, and is asked again. Before a stream starts,
+//! [`HttpProviderMetadata`] also opens the YouTube broadcast it will be
+//! shown in, and [`channels`] reads the key of a new sign-in (ADR-0370).
 //!
 //! The endpoints, fields, headers and status codes here are those of the
 //! API references listed in
@@ -154,10 +155,26 @@ impl fmt::Debug for ProviderSession {
 
 /// The sign-ins of the destinations.
 pub trait ProviderSessions: Send + Sync {
-    /// The sign-in of `destination` to `platform`, or `None` when it has
-    /// none.
-    fn session(&self, destination: DestinationId, platform: &PlatformId)
-        -> Option<ProviderSession>;
+    /// The sign-in of `destination` to `platform`.
+    ///
+    /// # Errors
+    ///
+    /// [`MetadataError::NotSignedIn`] when it has none,
+    /// [`MetadataError::SignInExpired`] when the platform no longer renews
+    /// it, and [`MetadataError::Unreachable`] when it could not be renewed
+    /// for now.
+    fn session(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+    ) -> Result<ProviderSession, MetadataError>;
+
+    /// The platform answered 401 to a request signed with the session of
+    /// `destination`: the next [`Self::session`] gives a renewed one, or
+    /// says why there is none.
+    fn refused(&self, destination: DestinationId, platform: &PlatformId) {
+        let _ = (destination, platform);
+    }
 }
 
 /// Where each API is, without a trailing slash.
@@ -322,65 +339,16 @@ impl HttpProviderMetadata {
         }
         Ok(session)
     }
-}
 
-/// What a status code means for the request.
-///
-/// # Errors
-///
-/// The [`MetadataError`] of a status other than 2xx.
-pub fn status_result(status: u16) -> Result<(), MetadataError> {
-    match status {
-        200..=299 => Ok(()),
-        401 => Err(MetadataError::SignInExpired),
-        403 => Err(MetadataError::NotAllowed),
-        400 | 404 | 409 | 422 => Err(MetadataError::Refused),
-        429 => Err(MetadataError::RateLimited),
-        _ => Err(MetadataError::Unreachable),
-    }
-}
-
-impl ProviderMetadata for HttpProviderMetadata {
-    fn prepare(
+    /// Set `metadata` on `platform`, one of [`PLATFORMS`], signed with
+    /// `session`.
+    fn set(
         &self,
         destination: DestinationId,
         platform: &PlatformId,
-        stream_key: &Secret,
+        session: ProviderSession,
         metadata: &StreamMetadata,
     ) -> Result<(), MetadataError> {
-        if platform.as_str() != youtube::PLATFORM {
-            return Ok(());
-        }
-        self.prepared().remove(&destination);
-        let Some(session) = self.sessions.session(destination, platform) else {
-            return Ok(());
-        };
-        // Why it failed is the same thing to do for the user: open one.
-        let found = self
-            .youtube_broadcast(&session, stream_key, metadata)
-            .map_err(|_| MetadataError::BroadcastNotOpened)?;
-        if let Some(broadcast) = found {
-            self.prepared().insert(destination, broadcast);
-        }
-        Ok(())
-    }
-
-    fn apply(
-        &self,
-        destination: DestinationId,
-        platform: &PlatformId,
-        metadata: &StreamMetadata,
-    ) -> Result<(), MetadataError> {
-        if !PLATFORMS.contains(&platform.as_str()) {
-            return Err(MetadataError::NoApi);
-        }
-        if metadata.is_empty() {
-            return Ok(());
-        }
-        let session = self
-            .sessions
-            .session(destination, platform)
-            .ok_or(MetadataError::NotSignedIn)?;
         match platform.as_str() {
             twitch::PLATFORM => {
                 let session = self.on_twitch(session)?;
@@ -411,6 +379,78 @@ impl ProviderMetadata for HttpProviderMetadata {
                 let request = youtube::update(&self.bases.youtube, &session, metadata, &kept)?;
                 self.send(&request, &session).map(drop)
             }
+        }
+    }
+}
+
+/// What a status code means for the request.
+///
+/// # Errors
+///
+/// The [`MetadataError`] of a status other than 2xx.
+pub fn status_result(status: u16) -> Result<(), MetadataError> {
+    match status {
+        200..=299 => Ok(()),
+        401 => Err(MetadataError::SignInExpired),
+        403 => Err(MetadataError::NotAllowed),
+        400 | 404 | 409 | 422 => Err(MetadataError::Refused),
+        429 => Err(MetadataError::RateLimited),
+        _ => Err(MetadataError::Unreachable),
+    }
+}
+
+impl ProviderMetadata for HttpProviderMetadata {
+    fn prepare(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+        stream_key: &Secret,
+        metadata: &StreamMetadata,
+    ) -> Result<(), MetadataError> {
+        if platform.as_str() != youtube::PLATFORM {
+            return Ok(());
+        }
+        self.prepared().remove(&destination);
+        let Ok(session) = self.sessions.session(destination, platform) else {
+            return Ok(());
+        };
+        // Why it failed is the same thing to do for the user: open one.
+        let found = self
+            .youtube_broadcast(&session, stream_key, metadata)
+            .map_err(|_| MetadataError::BroadcastNotOpened)?;
+        if let Some(broadcast) = found {
+            self.prepared().insert(destination, broadcast);
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+        metadata: &StreamMetadata,
+    ) -> Result<(), MetadataError> {
+        if !PLATFORMS.contains(&platform.as_str()) {
+            return Err(MetadataError::NoApi);
+        }
+        if metadata.is_empty() {
+            return Ok(());
+        }
+        let session = self.sessions.session(destination, platform)?;
+        let refused = session.access_token.clone();
+        match self.set(destination, platform, session, metadata) {
+            Err(MetadataError::SignInExpired) => {}
+            answered => return answered,
+        }
+        // A platform may end a token before its time: a changed password,
+        // a sign-in on another computer. Renewed once, and asked again.
+        self.sessions.refused(destination, platform);
+        match self.sessions.session(destination, platform) {
+            Ok(renewed) if renewed.access_token.expose() != refused.expose() => {
+                self.set(destination, platform, renewed, metadata)
+            }
+            Err(MetadataError::Unreachable) => Err(MetadataError::Unreachable),
+            _ => Err(MetadataError::SignInExpired),
         }
     }
 }

@@ -56,6 +56,9 @@ pub(super) struct CollectionMenu {
     /// Grows each time another collection opens. Drags carry it, so one
     /// that started before a switch is dropped.
     pub(super) epoch: u64,
+    /// The scene service's `opened()` of the collection shown: the sources
+    /// of the rail are of that one.
+    pub(super) opened: u64,
     /// A collection intent runs on the background executor.
     pub(super) busy: bool,
     /// The collection button.
@@ -78,6 +81,7 @@ impl CollectionMenu {
             listed: Vec::new(),
             open: None,
             epoch: 0,
+            opened: 0,
             busy: false,
             focus: cx.focus_handle().tab_stop(true),
             rename_next: false,
@@ -280,6 +284,7 @@ impl ScenesRail {
         if !first {
             self.collection.epoch += 1;
             self.menu = None;
+            self.picker = None;
             self.dismissed = None;
             self.rename = None;
             self.removal = None;
@@ -288,6 +293,13 @@ impl ScenesRail {
             self.collapsed.clear();
         }
         self.refresh_collections(cx);
+    }
+
+    /// Whether the collection opened as `opened` is still the one edited: a
+    /// file chosen in a dialog goes to the source it was asked for, never
+    /// to the one that has its number in another collection (ADR-0350).
+    pub(super) fn still_edits(&self, opened: u64) -> bool {
+        self.service().opened() == opened
     }
 
     /// List the collections again on the background executor.

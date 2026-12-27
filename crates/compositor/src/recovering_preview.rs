@@ -207,6 +207,10 @@ where
             None => self.fallback.render(scene, sources, width, height),
         }
     }
+
+    fn rest(&self) {
+        self.supervisor().release();
+    }
 }
 
 impl<F> PreviewTransitionRenderer for RecoveringPreviewRenderer<F>
@@ -227,6 +231,10 @@ where
                 .fallback
                 .render_transition(frame, sources, width, height),
         }
+    }
+
+    fn rest(&self) {
+        self.supervisor().release();
     }
 }
 
@@ -451,6 +459,18 @@ mod tests {
         assert_eq!(stats.device.restored, 1);
         assert_eq!(stats.device.created, 2);
         assert_eq!((stats.gpu_frames, stats.fallback_frames), (6, 10));
+    }
+
+    #[test]
+    fn a_preview_at_rest_holds_no_device_and_draws_on_a_new_one_at_once() {
+        let rig = rig();
+        assert_eq!(rig.frame(), 1);
+        rig.renderer.rest();
+        assert!(!rig.renderer.on_gpu());
+        // The next frame is the card's: the CPU draws none in between.
+        assert_eq!(rig.frame(), 2);
+        let stats = rig.renderer.stats();
+        assert_eq!((stats.device.losses, stats.fallback_frames), (0, 0));
     }
 
     #[test]

@@ -157,15 +157,15 @@ impl ProviderSessions for Sessions {
         &self,
         destination: DestinationId,
         platform: &PlatformId,
-    ) -> Option<ProviderSession> {
+    ) -> Result<ProviderSession, MetadataError> {
         // Destination 3 is signed in as the app does it: the platform is
         // asked what to change.
         let known = match destination.get() {
             1 => true,
             3 => false,
-            _ => return None,
+            _ => return Err(MetadataError::NotSignedIn),
         };
-        Some(ProviderSession {
+        Ok(ProviderSession {
             access_token: Secret::new("loopback-token"),
             client_id: Some("loopbackclient".into()),
             target: known.then(|| {

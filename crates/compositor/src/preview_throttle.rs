@@ -406,6 +406,10 @@ impl PreviewRenderer for ThrottledPreviewRenderer {
         self.state().throttle.set_interval(interval);
     }
 
+    fn rest(&self) {
+        self.inner.rest();
+    }
+
     fn admits(&self, changed: bool) -> bool {
         let now = since_epoch(self.clock.as_ref());
         let mut state = self.state();

@@ -364,8 +364,8 @@ impl HttpExchange for ScriptedExchange {
 struct FixedSessions(Option<ProviderSession>);
 
 impl ProviderSessions for FixedSessions {
-    fn session(&self, _: DestinationId, _: &PlatformId) -> Option<ProviderSession> {
-        self.0.clone()
+    fn session(&self, _: DestinationId, _: &PlatformId) -> Result<ProviderSession, MetadataError> {
+        self.0.clone().ok_or(MetadataError::NotSignedIn)
     }
 }
 
@@ -566,5 +566,38 @@ fn the_adapter_updates_youtube_after_reading_and_stops_when_the_read_fails() {
         let port = adapter(Some(session(None, Some("vid_1"))), &exchange);
         assert_eq!(port.apply(ID, &youtube, &metadata("New", "20")), Err(error));
         assert_eq!(exchange.sent().len(), 1, "{body}");
+    }
+}
+
+/// Sessions whose token changes once the platform refused it.
+#[derive(Default)]
+struct Renewed(Mutex<u32>);
+
+impl ProviderSessions for Renewed {
+    fn session(&self, _: DestinationId, _: &PlatformId) -> Result<ProviderSession, MetadataError> {
+        Ok(ProviderSession {
+            access_token: Secret::new(format!("token-{}", self.0.lock().unwrap())),
+            ..session(Some("client"), Some("1"))
+        })
+    }
+
+    fn refused(&self, _: DestinationId, _: &PlatformId) {
+        *self.0.lock().unwrap() += 1;
+    }
+}
+
+#[test]
+fn a_refused_token_is_renewed_once_and_the_platform_asked_again() {
+    let twitch = PlatformId::new("twitch");
+    for (second, comes_to) in [(204, Ok(())), (401, Err(MetadataError::SignInExpired))] {
+        let exchange = ScriptedExchange::answering(vec![Ok(reply(401, "")), Ok(reply(second, ""))]);
+        let port = HttpProviderMetadata::new(
+            Arc::new(Renewed::default()),
+            Arc::clone(&exchange) as Arc<dyn HttpExchange>,
+            ApiBases::all_at(BASE),
+        );
+        assert_eq!(port.apply(ID, &twitch, &metadata("One", "")), comes_to);
+        let tokens: Vec<String> = exchange.sent().into_iter().map(|(_, t)| t).collect();
+        assert_eq!(tokens, ["token-0", "token-1"], "never a third time");
     }
 }

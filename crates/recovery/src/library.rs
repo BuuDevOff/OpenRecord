@@ -38,6 +38,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -48,7 +49,7 @@ use openrecord_application::ports::recording_library::{
     Library, LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
 };
 use openrecord_application::ports::recovery::{
-    display_name, Content, FileFingerprint, SessionScan, SessionStatus, TrackKind,
+    display_name, Content, FileFingerprint, RecoveryError, SessionScan, SessionStatus, TrackKind,
     UnrecoverableReason,
 };
 use tracing::{info, warn};
@@ -96,6 +97,26 @@ impl FileRecordingLibrary {
         self.index = Some(index);
         self
     }
+}
+
+/// Why `folder`, which the scan refused with `error`, is not listed.
+fn not_listed(folder: &Path, error: &RecoveryError) -> LibraryError {
+    let RecoveryError::DirectoryUnreadable { kind, .. } = error else {
+        return LibraryError::Scan(error.to_string());
+    };
+    let gone = matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory);
+    match kind {
+        io::ErrorKind::PermissionDenied => LibraryError::Denied,
+        // A drive or a share that is away has no folder above either.
+        _ if folder.ancestors().skip(1).any(is_folder) && gone => LibraryError::Missing,
+        _ if gone || !is_folder(folder) => LibraryError::Unreachable,
+        _ => LibraryError::Scan(error.to_string()),
+    }
+}
+
+/// Whether `folder` names a folder that is there.
+fn is_folder(folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && folder.is_dir()
 }
 
 /// What the index keeps, by path.
@@ -169,8 +190,9 @@ impl RecordingLibrary for FileRecordingLibrary {
             .recovery
             .scan_unknown(folder, in_progress, now, &known)
             .map_err(|error| {
+                let error = not_listed(folder, &error);
                 warn!("the recordings folder could not be listed");
-                LibraryError::Scan(error.to_string())
+                error
             })?;
         let mut listing = Listing::default();
         for recording in &unchanged {

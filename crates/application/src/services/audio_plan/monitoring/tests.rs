@@ -637,6 +637,60 @@ fn each_path_adds_input_wait_block_effects_and_output() {
 }
 
 #[test]
+fn a_route_that_reads_a_strip_before_its_effects_leaves_them_out() {
+    let mut graph = latency_graph();
+    let effects = |graph: &GraphPlan| {
+        monitor_path_latencies(graph, MONITOR, &|_| None, &chains, 30 * MS, None)
+            .iter()
+            .map(|path| path.effects)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(effects(&graph)[0], 17 * MS);
+    // The desktop audio's own 240 samples are off both its routes.
+    for connection in &mut graph.connections {
+        if connection.from == NodeKey::Input(DESKTOP) {
+            connection.tap = TapPoint::PreEffects;
+        }
+    }
+    assert_eq!(effects(&graph)[0], 12 * MS, "Master 480 + Monitor 96");
+    // Master's 480 off the way too: the Monitor bus's 96 are left.
+    for connection in &mut graph.connections {
+        if connection.from == NodeKey::Bus(MASTER) {
+            connection.tap = TapPoint::PreEffects;
+        }
+    }
+    assert_eq!(effects(&graph)[0], 2 * MS);
+}
+
+#[test]
+fn two_links_of_a_feed_that_would_feed_back_are_both_muted_and_said_once() {
+    let devices = devices();
+    let headset =
+        resolve_monitor_output(&devices, &device(AudioFlow::Render, "headset"), None).unwrap();
+    let mut plan = plan();
+    let graph = plan.graph.as_mut().unwrap();
+    let monitor = NodeKey::Bus(MONITOR);
+    let mut twin = graph
+        .connections
+        .iter()
+        .find(|c| c.to == monitor)
+        .unwrap()
+        .clone();
+    twin.tap = TapPoint::PreEffects;
+    graph.connections.push(twin);
+    let muted = guard_monitoring(&devices, &mut plan, MONITOR, &headset).unwrap();
+    assert_eq!(muted.len(), 1);
+    let graph = plan.graph.unwrap();
+    let feeds: Vec<_> = graph
+        .connections
+        .iter()
+        .filter(|c| c.to == monitor)
+        .collect();
+    assert_eq!(feeds.len(), 2);
+    assert!(feeds.iter().all(|c| c.muted));
+}
+
+#[test]
 fn the_engine_wait_covers_the_input_and_a_slow_input_is_flagged() {
     let graph = latency_graph();
     let no_chains = |_| 0;

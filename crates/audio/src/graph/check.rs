@@ -60,7 +60,7 @@ pub fn check(layout: &Layout<'_>) -> Result<(), String> {
     for node in layout.nodes {
         check_node(layout, node, end_of_previous)
             .map_err(|fault| format!("{}: {fault}", node.key))?;
-        end_of_previous = node.post as usize + usize::from(node.out_channels) * B;
+        end_of_previous = node.end();
     }
     let line = |delay: u32, channels: u8| {
         if delay == 0 {
@@ -95,10 +95,11 @@ fn check_node(layout: &Layout<'_>, node: &NodeRt, previous_end: usize) -> Result
     }
     let pre = node.pre as usize;
     let post = node.post as usize;
-    let end = post + usize::from(node.out_channels) * B;
+    let after = post + usize::from(node.out_channels) * B;
     if pre < previous_end
         || post != pre + usize::from(node.in_channels) * B
-        || end > layout.arena_len
+        || node.dry.is_some_and(|dry| dry as usize != after)
+        || node.end() > layout.arena_len
     {
         return Err("its signals are not where the arena has room for them".into());
     }
@@ -215,6 +216,7 @@ mod tests {
             out_channels: 2,
             pre: 0,
             post: u32::try_from(2 * B).unwrap(),
+            dry: None,
             fader: 0,
             pan: Some(1),
             meter: Some(0),
@@ -233,6 +235,7 @@ mod tests {
             out_channels: 2,
             pre: u32::try_from(4 * B).unwrap(),
             post: u32::try_from(6 * B).unwrap(),
+            dry: None,
             fader: 2,
             pan: None,
             meter: Some(1),

@@ -59,7 +59,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::BackupSecrets,
         "Stream keys, sign-in tokens and SRT passphrases are never included: they stay in this \
-         computer's credential store. The addresses of browser sources, network streams and \
+         computer's credential store. Plugins and the sign-in registrations you added are not \
+         included either. The addresses of browser sources, network streams and \
          network sounds are included as they were typed, with any private token in them: share \
          the file with care.",
     ),

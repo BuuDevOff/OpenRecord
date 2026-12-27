@@ -173,6 +173,8 @@ impl FolderOpener for FakeOpener {
 pub struct FakeLister {
     pub entries: Mutex<Vec<LibraryEntry>>,
     pub lists: Mutex<Vec<(PathBuf, Vec<PathBuf>)>>,
+    /// How many subfolders it says could not be read.
+    pub unreadable: AtomicUsize,
 }
 
 impl FakeLister {
@@ -180,6 +182,7 @@ impl FakeLister {
         Arc::new(Self {
             entries: Mutex::new(entries),
             lists: Mutex::default(),
+            unreadable: AtomicUsize::new(0),
         })
     }
 
@@ -204,7 +207,7 @@ impl RecordingLibrary for FakeLister {
         Ok(Library {
             folder: folder.to_path_buf(),
             entries: self.entries.lock().expect("the entries").clone(),
-            unreadable_folders: 0,
+            unreadable_folders: self.unreadable.load(Ordering::SeqCst),
         })
     }
 }

@@ -83,6 +83,10 @@ impl SceneFilterer for SharedDeviceFilterer {
         }
         .filter_scene(scene, filters, sources)
     }
+
+    fn rest(&self) {
+        *self.gpu.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 /// The CPU renderer, for scenes whose captures are textures of the shared

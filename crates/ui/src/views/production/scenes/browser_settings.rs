@@ -314,9 +314,11 @@ impl ScenesRail {
             OpenRequest::file(text(Key::SlideshowChoosePrompt, current())),
             cx,
         );
+        let opened = self.collection.opened;
         cx.spawn(async move |this, cx| {
             let picked = picked.await;
             this.update(cx, |rail, cx| match picked {
+                Picked::Chosen(_) if !rail.still_edits(opened) => {}
                 Picked::Chosen(path) => rail.set_page_file(source, path, cx),
                 Picked::Cancelled => {}
                 Picked::Failed => {

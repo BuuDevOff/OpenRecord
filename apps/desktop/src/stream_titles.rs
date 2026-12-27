@@ -10,7 +10,9 @@
 
 use std::sync::{Arc, OnceLock};
 
+use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_application::ports::destinations::Secret;
+use openrecord_application::ports::oauth::{OAuthError, ProviderErrorCode};
 use openrecord_application::services::destinations::MetadataPublisher;
 use openrecord_application::services::live::LiveService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
@@ -77,9 +79,9 @@ impl ProviderSessions for LinkedSessions {
         &self,
         destination: DestinationId,
         platform: &PlatformId,
-    ) -> Option<ProviderSession> {
+    ) -> Result<ProviderSession, MetadataError> {
         match self.0.session(destination, platform) {
-            Ok(session) => Some(ProviderSession {
+            Ok(session) => Ok(ProviderSession {
                 access_token: session.access_token,
                 client_id: Some(session.client_id),
                 target: None,
@@ -90,9 +92,29 @@ impl ProviderSessions for LinkedSessions {
                     %error,
                     "this channel's account signs no request"
                 );
-                None
+                Err(unsigned(&error))
             }
         }
+    }
+
+    fn refused(&self, destination: DestinationId, _: &PlatformId) {
+        self.0.forget(destination);
+    }
+}
+
+/// What a title comes to when its channel's account signs no request for
+/// `error`: signing in again helps only where the sign-in is the trouble.
+const fn unsigned(error: &OAuthError) -> MetadataError {
+    match error {
+        OAuthError::RelinkRequired => MetadataError::SignInExpired,
+        OAuthError::Network
+        | OAuthError::TimedOut
+        | OAuthError::Server(_)
+        | OAuthError::MalformedResponse
+        | OAuthError::Rejected(
+            ProviderErrorCode::ServerError | ProviderErrorCode::TemporarilyUnavailable,
+        ) => MetadataError::Unreachable,
+        _ => MetadataError::NotSignedIn,
     }
 }
 

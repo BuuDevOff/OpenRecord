@@ -55,6 +55,9 @@ fn read_with(path: &Path, decode: Decoder) -> Result<SceneDocument, SceneFileErr
         Err(DecodeError::TooLarge) => Err(SceneFileError::TooLarge {
             limit: MAX_FILE_BYTES,
         }),
+        Err(DecodeError::NotSceneFile) if is_obs_collection(&bytes) => {
+            Err(SceneFileError::ObsCollection)
+        }
         Err(DecodeError::NotSceneFile) => Err(SceneFileError::NotSceneFile),
         Err(DecodeError::Newer(found)) => Err(SceneFileError::NewerSchema {
             found,
@@ -62,6 +65,20 @@ fn read_with(path: &Path, decode: Decoder) -> Result<SceneDocument, SceneFileErr
         }),
         Err(DecodeError::Invalid(problem)) => Err(SceneFileError::Invalid(problem)),
     }
+}
+
+/// Whether `bytes` are what OBS Studio writes for a scene collection, the
+/// first file someone coming from it tries: one object with its sources in
+/// a list and its scenes in order.
+fn is_obs_collection(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Obs {
+        #[serde(rename = "sources")]
+        _sources: Vec<serde::de::IgnoredAny>,
+        #[serde(rename = "scene_order")]
+        _scene_order: Vec<serde::de::IgnoredAny>,
+    }
+    serde_json::from_slice::<Obs>(bytes).is_ok()
 }
 
 impl SceneCollectionFiles for JsonSceneFiles {
@@ -144,6 +161,11 @@ mod tests {
                 "a destination list",
                 br#"{"format":"openrecord.destinations","version":1,"destinations":[]}"#.to_vec(),
                 "adapter failure: the file is not an Open Record scene file",
+            ),
+            (
+                "a scene collection of OBS Studio",
+                br#"{"current_scene":"Scene","name":"Untitled","scene_order":[{"name":"Scene"}],"sources":[{"id":"scene","name":"Scene","settings":{"items":[]}}],"transitions":[]}"#.to_vec(),
+                "adapter failure: the file is a scene collection of OBS Studio, which Open Record cannot import; add your scenes and their sources here instead",
             ),
             (
                 "newer",

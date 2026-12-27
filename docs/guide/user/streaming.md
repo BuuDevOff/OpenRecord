@@ -41,7 +41,7 @@ Destinations:
    which channel and why. YouTube and X
    set the title of one broadcast, the one that is live or else the only
    one waiting: open it on the platform first. With several waiting, no
-   title is set.
+   title is set. A title saved while the channel is live is sent at once.
 
 **Your destinations** lists them; each can be edited, switched on or
 off, and removed. Its form says whether the platform allows streaming
@@ -78,6 +78,10 @@ how long the stream has been on air.
 A destination whose profile asks for a codec no encoder of this computer
 makes fails alone. Settings > Output sets the encoder
 ([Recording and the library](recording-and-library.md#settings--output-the-video-encoder)).
+
+A key or a server changed while its channel is live is used once you turn
+the channel off, then on again; its canvas and its quality change at the
+next Go Live.
 
 To hold the stream back by a delay, see [Instant Delay](../instant-delay.md).
 

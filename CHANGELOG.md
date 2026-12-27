@@ -52,6 +52,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A clip that could not be saved is told outside the window too.
 - Record and Go Live no longer empty the seconds kept for clips, unless the
   canvas, encoder or audio track settings changed since.
+- In the patchbay, a link can read a strip before its effects, to record your
+  voice untouched while the stream hears it processed. Two boxes can be joined
+  by one link per point.
+- Settings > Recovery: a folder for repaired copies and the size of the space
+  held on the drive while recording.
+- Settings > Privacy: the crash logs kept on this computer, and removing old
+  logs and update installers by age. Off until you turn it on.
+- **Read the formats again** in the menu of a camera.
 
 ### Changed
 
@@ -74,6 +82,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 - In a small window, the buttons of the Production bar no longer move away from
   the pointer after a clip was saved, and the bar no longer runs out of the window.
+- An encoder that refused a setting is tried again once the setting changes,
+  instead of after a restart.
+- The sound of Matroska videos with AAC is no longer 21 to 23 ms late.
+- A video whose loop is switched off near its end no longer plays once more.
+- An alert no longer goes on in the widget of another scene collection.
+- When the recordings folder is missing, or its drive is away, the Library
+  says so.
+- Settings from a newer version, or that could not be opened, are told in a
+  notice.
 - Previews no longer drop to about 6 pictures a second with a graphics
   driver that does not say when a picture is finished.
 - With an Instant Delay, a replay shown while the delay grew could contain

@@ -163,6 +163,23 @@ pub enum LibraryError {
     /// The folder could not be read.
     #[error("The recordings could not be listed: {0}.")]
     Scan(String),
+    /// Nothing is where the folder should be, though the place it goes in
+    /// is there: it was not made yet (the default folder before the first
+    /// recording), or it was moved, renamed or deleted.
+    #[error(
+        "The recordings folder is no longer there: it was moved, renamed or deleted. Choose it again in Settings, Recording; otherwise the next recording makes it again, empty."
+    )]
+    Missing,
+    /// The folder's drive or network share cannot be reached.
+    #[error(
+        "The recordings folder cannot be reached. Plug in its drive or connect to its network, then press Refresh."
+    )]
+    Unreachable,
+    /// The system does not let this user read the folder.
+    #[error(
+        "You do not have permission to read the recordings folder. Change its permissions, or choose another one in Settings, Recording."
+    )]
+    Denied,
 }
 
 /// Lists the recordings of a folder.

@@ -887,6 +887,14 @@ impl Inner {
             }
         }
         inputs.close_all();
+        // Hidden, minimised or gone: nothing stays on the card for it.
+        self.renderer.rest();
+        if let Some(filters) = &self.filters {
+            filters.rest();
+        }
+        if let Some(transitions) = &self.transitions {
+            transitions.rest();
+        }
     }
 
     /// What to show now, with the collection its scenes are of: the

@@ -16,6 +16,7 @@ pub mod capabilities;
 pub mod chat;
 pub mod clip_keeper;
 pub mod clip_player;
+pub mod copies_folder;
 pub mod delay_cinema;
 pub mod delay_controller;
 pub mod delay_fillers;

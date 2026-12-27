@@ -61,7 +61,7 @@ pub(super) struct PartShortcut {
 }
 
 /// Every shortcut of the rail and of the preview, in the order the page
-/// lists them, then those that show a scene.
+/// lists them, then those that save a replay or show a scene.
 pub(super) fn all() -> Vec<PartShortcut> {
     let scenes = |id, action, keys| PartShortcut {
         id,
@@ -144,13 +144,14 @@ pub(super) fn all() -> Vec<PartShortcut> {
     ]
     .into_iter()
     .chain(nudges())
-    .chain(shown_scenes())
+    .chain(without_keys())
     .collect()
 }
 
-/// The shortcuts that show a scene. They work in the whole tab, whose list
-/// has them; they are here because they have no keys of their own.
-fn shown_scenes() -> impl Iterator<Item = PartShortcut> {
+/// The shortcuts that show a scene. They work in the whole
+/// tab, whose list has them; they are here because they have no keys of
+/// their own.
+fn without_keys() -> impl Iterator<Item = PartShortcut> {
     scene_shortcuts::all()
         .into_iter()
         .map(|(id, action)| PartShortcut {

@@ -9,10 +9,9 @@
 //! window reads the status again ([`crate::views::recovery::scanned_elsewhere`]).
 //! The switch is read by the composition root as Open Record starts
 //! ([`scans_at_start`](openrecord_application::services::startup_recovery::scans_at_start)),
-//! so a change applies at the next start. Repaired copies are written
-//! next to their recording and nothing expires on its own: the recovery
-//! port offers no other place and no retention, so the page says so
-//! instead of offering a control.
+//! so a change applies at the next start. The folder for repaired copies
+//! and the size of the emergency reserve are set below (`upkeep/`,
+//! ADR-0344); recordings, copies and dismissals never expire.
 
 use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::sync::Arc;
@@ -183,6 +182,8 @@ impl SettingsView {
         column()
             .child(category_header(category, language, palette))
             .child(scan)
+            .children(self.copies_section(palette, cx))
+            .child(self.reserve_section(palette, cx))
             .into_any_element()
     }
 

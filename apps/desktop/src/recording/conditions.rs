@@ -345,6 +345,10 @@ impl GoLive for ArmedLive {
         self.woken(self.inner.start_destination(destination))
     }
 
+    fn set_title(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.inner.set_title(destination)
+    }
+
     fn health(&self) -> Option<LiveHealth> {
         self.inner.health()
     }

@@ -334,7 +334,7 @@ fn conn_id_in(plan: &GraphPlan, c: &ConnectionPlan) -> ConnId {
     let from = plan.node(c.from).expect("source node");
     let to = plan.node(c.to).expect("destination node");
     let from_channels = match c.tap {
-        TapPoint::PreFader => from.layout,
+        TapPoint::PreEffects | TapPoint::PreFader => from.layout,
         TapPoint::PostFader => from.output_layout(),
     };
     ConnId {
@@ -356,7 +356,8 @@ impl Frame<'_> {
     fn signal(&mut self, key: NodeKey, tap: TapPoint) -> Block {
         self.post_of(key);
         match tap {
-            TapPoint::PreFader => self.pre[&key].clone(),
+            // No effects here: what is before them is what is after.
+            TapPoint::PreEffects | TapPoint::PreFader => self.pre[&key].clone(),
             TapPoint::PostFader => self.post[&key].clone(),
         }
     }
@@ -384,7 +385,7 @@ impl Frame<'_> {
                 continue;
             };
             let channels = match cid.tap {
-                TapPoint::PreFader => from.layout,
+                TapPoint::PreEffects | TapPoint::PreFader => from.layout,
                 TapPoint::PostFader => from.output_layout(),
             };
             if usize::from(channels.channel_count()) != cid.from_channels {

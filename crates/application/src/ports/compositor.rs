@@ -340,6 +340,11 @@ pub trait SceneFilterer: Send + Sync {
         filters: &[Vec<LayerFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError>;
+
+    /// Nothing is drawn until further notice, as when the preview is
+    /// hidden: let go of what is held on the graphics card. The next draw
+    /// makes it again.
+    fn rest(&self) {}
 }
 
 /// What one canvas frame of a stinger transition shows (ADR-0141).
@@ -410,6 +415,11 @@ pub trait PreviewTransitionRenderer: Send + Sync {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError>;
+
+    /// Nothing is drawn until further notice, as when the preview is
+    /// hidden: let go of what is held on the graphics card. The next draw
+    /// makes it again.
+    fn rest(&self) {}
 }
 
 /// One canvas frame of a fade or a wipe between two scenes, for the

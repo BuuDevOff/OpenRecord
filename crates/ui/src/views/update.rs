@@ -24,8 +24,9 @@ use gpui::{
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::updates::{AvailableUpdate, Downloaded};
 use openrecord_application::services::updates::{
-    install_update, recording_in_flight, stream_in_flight, InstallError, UpdateCheck,
+    install_update, recording_in_flight, stream_in_flight, InstallError, UpdateCheck, UpdateProblem,
 };
+use tracing::warn;
 
 use crate::components::{ghost_button, progress, rim, status_dot, StatusTone};
 use crate::locale::{self, fill, text, Key, Language};
@@ -104,7 +105,7 @@ impl UpdateState {
     }
 
     /// What the notice says in `language`, or `None` when it shows
-    /// nothing. A reason is the adapter's own words.
+    /// nothing.
     pub(crate) fn notice(&self, language: Language) -> Option<(StatusTone, String)> {
         match self {
             Self::Available(update) => Some((
@@ -162,29 +163,34 @@ pub(crate) fn share(thousandths: u64) -> f32 {
     f32::from(u16::try_from(thousandths).unwrap_or(1_000)) / 1_000.0
 }
 
-/// `text` as a sentence: ends with a full stop.
-fn sentence(text: impl std::fmt::Display) -> String {
-    let text = text.to_string();
-    if text.ends_with('.') {
-        text
-    } else {
-        format!("{text}.")
-    }
+/// What the user is told in `language` about a failed check or update,
+/// with what to do next. The adapter's own words go to the log.
+fn reason(error: &ApplicationError, language: Language) -> String {
+    let problem = UpdateProblem::of(error);
+    warn!(%error, ?problem, "an update check or an update failed");
+    text(problem_key(problem), language).to_owned()
 }
 
-/// What the user is told about a failed check or update: the adapter's
-/// own words, without the error type's prefix.
-fn reason(error: &ApplicationError) -> String {
-    match error {
-        ApplicationError::Adapter(reason) => sentence(reason),
-        other => sentence(other),
+/// The key of `problem`.
+const fn problem_key(problem: UpdateProblem) -> Key {
+    match problem {
+        UpdateProblem::Unreachable => Key::UpdateProblemUnreachable,
+        UpdateProblem::Busy => Key::UpdateProblemBusy,
+        UpdateProblem::Unavailable => Key::UpdateProblemUnavailable,
+        UpdateProblem::Cut => Key::UpdateProblemCut,
+        UpdateProblem::Mismatch => Key::UpdateProblemMismatch,
+        UpdateProblem::NoChecksum => Key::UpdateProblemNoChecksum,
+        UpdateProblem::DiskFull => Key::UpdateProblemDiskFull,
+        UpdateProblem::NotSaved => Key::UpdateProblemNotSaved,
+        UpdateProblem::NotStarted => Key::UpdateProblemNotStarted,
+        UpdateProblem::Other => Key::UpdateProblemOther,
     }
 }
 
 /// What the user is told in `language` when an update did not start.
 fn install_reason(error: &InstallError, language: Language) -> String {
     match error {
-        InstallError::Failed(error) => reason(error),
+        InstallError::Failed(error) => reason(error, language),
         InstallError::Recording => text(Key::UpdateWhileRecording, language).to_owned(),
         InstallError::Live => text(Key::UpdateWhileLive, language).to_owned(),
     }
@@ -369,7 +375,7 @@ impl UpdateView {
                     },
                     Ok(Some((update, false, _))) => UpdateState::Available(update),
                     Ok(None) => UpdateState::UpToDate,
-                    Err(error) => UpdateState::CheckFailed(reason(&error)),
+                    Err(error) => UpdateState::CheckFailed(reason(&error, language)),
                 };
                 cx.notify();
             });
@@ -642,7 +648,12 @@ mod tests {
             UpdateState::Checking,
             UpdateState::UpToDate,
             UpdateState::Available(update(false)),
-            UpdateState::CheckFailed(sentence("cannot list the releases on GitHub: offline")),
+            UpdateState::CheckFailed(reason(
+                &ApplicationError::Adapter(
+                    "cannot list the releases on GitHub: offline".to_owned(),
+                ),
+                Language::English,
+            )),
             UpdateState::Installing(update(true)),
         ] {
             let summary = state.summary(Language::English);
@@ -680,8 +691,8 @@ mod tests {
         let failed =
             ApplicationError::Adapter("cannot list the releases on GitHub: offline".to_owned());
         assert_eq!(
-            reason(&failed),
-            "cannot list the releases on GitHub: offline."
+            reason(&failed, Language::English),
+            "GitHub could not be reached. Check your internet connection, then try again."
         );
         assert_eq!(
             install_reason(&InstallError::Recording, Language::English),
@@ -692,8 +703,8 @@ mod tests {
             "un direct est en cours. Terminez-le, puis mettez à jour."
         );
         assert_eq!(
-            install_reason(&InstallError::Failed(failed), Language::English),
-            "cannot list the releases on GitHub: offline."
+            install_reason(&InstallError::Failed(failed), Language::French),
+            "GitHub ne répond pas. Vérifiez votre connexion internet, puis réessayez."
         );
     }
 }

@@ -415,6 +415,7 @@ impl ScenesRail {
     pub(super) fn add_playlist_videos(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
         let picked = pick_paths(OpenRequest::files(text(Key::MediaAddPrompt, current())), cx);
+        let opened = self.collection.opened;
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
                 Picked::Chosen(paths) => paths,
@@ -432,6 +433,9 @@ impl ScenesRail {
                 }
             };
             this.update(cx, |rail, cx| {
+                if !rail.still_edits(opened) {
+                    return;
+                }
                 let Some(now) = rail.snapshot.source(source).map(|found| found.kind.clone()) else {
                     return;
                 };
@@ -476,6 +480,7 @@ impl ScenesRail {
             OpenRequest::file(text(Key::SlideshowChoosePrompt, current())),
             cx,
         );
+        let opened = self.collection.opened;
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
@@ -493,6 +498,9 @@ impl ScenesRail {
                 }
             };
             this.update(cx, |rail, cx| {
+                if !rail.still_edits(opened) {
+                    return;
+                }
                 let Some(now) = rail.snapshot.source(source).map(|found| found.kind.clone()) else {
                     return;
                 };

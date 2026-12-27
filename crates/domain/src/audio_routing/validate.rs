@@ -91,7 +91,8 @@ pub enum RoutingIssue {
         /// The missing node.
         node: NodeRef,
     },
-    /// Two connections join the same two nodes.
+    /// Two connections join the same two nodes and read the first at the
+    /// same point (ADR-0352).
     #[error("{connection} joins the same nodes as {other}")]
     DuplicateConnection {
         /// The later connection.
@@ -509,7 +510,7 @@ fn check_routes_in(
 }
 
 fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
-    let mut pairs: BTreeMap<(NodeRef, NodeRef), ConnectionId> = BTreeMap::new();
+    let mut joined: BTreeMap<(NodeRef, NodeRef, TapPoint), ConnectionId> = BTreeMap::new();
     for connection in &document.connections {
         let id = connection.id;
         let mut known = true;
@@ -545,7 +546,7 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
                 subject: id.to_string(),
             });
         }
-        if let Some(other) = pairs.insert((connection.from, connection.to), id) {
+        if let Some(other) = joined.insert((connection.from, connection.to, connection.tap), id) {
             issues.push(RoutingIssue::DuplicateConnection {
                 connection: id,
                 other,
@@ -554,11 +555,9 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
         if let (true, Some(map)) = (known, &connection.map) {
             // The engine reads the source node's input layout before its
             // fader and its output layout after.
-            let from = match connection.tap {
-                TapPoint::PreFader => document.input_layout(connection.from),
-                TapPoint::PostFader => document.output_layout(connection.from),
-            }
-            .map_or(0, ChannelLayout::channel_count);
+            let from = document
+                .tap_layout(connection.from, connection.tap)
+                .map_or(0, ChannelLayout::channel_count);
             let to = document
                 .input_layout(connection.to)
                 .map_or(0, ChannelLayout::channel_count);

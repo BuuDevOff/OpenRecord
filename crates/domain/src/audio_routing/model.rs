@@ -430,10 +430,19 @@ impl fmt::Display for NodeRef {
 /// Which signal of its source node a connection reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TapPoint {
-    /// Before the fader and mute.
+    /// Before the effects, the fader and mute (ADR-0352): the node's
+    /// sources summed, or an input's signal after its trim and its sync
+    /// offset.
+    PreEffects,
+    /// After the effects, before the fader and mute.
     PreFader,
-    /// After the fader and mute.
+    /// After the effects, the fader and mute.
     PostFader,
+}
+
+impl TapPoint {
+    /// Every point, in the order of the signal.
+    pub const ALL: [Self; 3] = [Self::PreEffects, Self::PreFader, Self::PostFader];
 }
 
 /// A connection from the output of one node into another.
@@ -664,6 +673,17 @@ impl RoutingDocument {
         match node {
             NodeRef::Processor(id) => self.processor(id).map(Processor::output_layout),
             other => self.input_layout(other),
+        }
+    }
+
+    /// Layout of what a connection reading `node` at `tap` receives, if
+    /// the node exists: what it was sent up to its fader, what it sends
+    /// after.
+    #[must_use]
+    pub fn tap_layout(&self, node: NodeRef, tap: TapPoint) -> Option<ChannelLayout> {
+        match tap {
+            TapPoint::PreEffects | TapPoint::PreFader => self.input_layout(node),
+            TapPoint::PostFader => self.output_layout(node),
         }
     }
 

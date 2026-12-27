@@ -1586,7 +1586,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAlreadyJoinsTheseNodes,
-        "{link} relie déjà ces nœuds",
+        "{link} relie déjà ces nœuds\u{a0}; dupliquez-le pour lire la source à un autre endroit",
+    ),
+    (
+        Key::ServiceAlreadyReadsThatPoint,
+        "{link} lit déjà la source à cet endroit",
+    ),
+    (
+        Key::ServiceEveryPointIsRead,
+        "les liens entre ces nœuds lisent déjà la source à tous les endroits",
     ),
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
@@ -1725,6 +1733,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceTheSystemRandomSourceFailed,
         "la source de hasard du système n’a pas répondu",
+    ),
+    // Files of scenes.
+    (
+        Key::ServiceTheFileIsAnObsCollection,
+        "le fichier est une collection de scènes d’OBS Studio, qu’Open Record ne sait pas importer\u{a0}; ajoutez plutôt vos scènes et leurs sources ici",
     ),
     // Updates and plugins.
     (

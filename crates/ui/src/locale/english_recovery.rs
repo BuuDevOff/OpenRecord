@@ -50,7 +50,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RecoveryToReview, "{count} to review"),
     (
         Key::RecoveryExplain,
-        "A repair writes a new copy next to the recording and checks it. The original stays \
+        "A repair writes a new copy, next to the recording or in the folder \
+         chosen in Settings, and checks it. The original stays \
          until you remove it. A complete recording can also be kept as it is, and one nothing \
          can be recovered from can be dismissed: it stays on disk, unlisted.",
     ),

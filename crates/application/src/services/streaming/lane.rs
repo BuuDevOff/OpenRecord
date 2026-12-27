@@ -39,15 +39,26 @@ pub(crate) struct LinkInfo {
     pub reconnects: u64,
     /// When the status last became [`LinkStatus::Live`].
     pub live_since: Option<Instant>,
+    /// When the bitrate of the live status was measured.
+    pub measured_at: Option<Instant>,
 }
+
+/// How old a measured bitrate may be and still be shown. The worker
+/// measures between two sends, so a network that takes nothing more also
+/// holds the measure back: past this, nothing leaves, and the bitrate
+/// reads 0 instead of the last one until the connection is given up.
+const BITRATE_HOLDS: Duration = Duration::from_secs(3);
 
 impl LinkInfo {
     /// Show `status`, keeping when the destination went live.
     pub(crate) fn set_status(&mut self, status: LinkStatus) {
         if matches!(status, LinkStatus::Live { .. }) {
-            self.live_since.get_or_insert_with(Instant::now);
+            let now = Instant::now();
+            self.live_since.get_or_insert(now);
+            self.measured_at = Some(now);
         } else {
             self.live_since = None;
+            self.measured_at = None;
         }
         self.status = status;
     }
@@ -106,6 +117,7 @@ impl Lane {
                 audio_packets_sent: 0,
                 reconnects: 0,
                 live_since: None,
+                measured_at: None,
             }),
             fed: AtomicBool::new(false),
             seek: AtomicBool::new(false),
@@ -311,6 +323,10 @@ impl Lane {
 
     /// The current status, with the queue's counters read now.
     pub(crate) fn status(&self) -> DestinationStatus {
+        self.status_at(Instant::now())
+    }
+
+    fn status_at(&self, now: Instant) -> DestinationStatus {
         let info = *lock(&self.link);
         let (queued, congested) = {
             let queue = lock(&self.queue);
@@ -327,7 +343,10 @@ impl Lane {
         let (status, live_for) = match info.status {
             LinkStatus::Live { bitrate_kbps, .. } => (
                 LinkStatus::Live {
-                    bitrate_kbps,
+                    bitrate_kbps: match info.measured_at {
+                        Some(at) if now.saturating_duration_since(at) > BITRATE_HOLDS => 0,
+                        _ => bitrate_kbps,
+                    },
                     dropped_frames: counters.dropped_frames(),
                     congested,
                 },
@@ -526,6 +545,30 @@ mod tests {
         assert_eq!(status.counters.reconnects, 1);
         assert_eq!(status.counters.queued_bytes, 50);
         assert!(status.live_for.is_some());
+    }
+
+    /// The network takes nothing: the worker is held in a send, and the
+    /// bitrate it measured before is not what leaves now.
+    #[test]
+    fn a_bitrate_no_longer_measured_reads_zero() {
+        let lane = lane();
+        let kbps = |seconds| match lane
+            .status_at(Instant::now() + Duration::from_secs(seconds))
+            .status
+        {
+            LinkStatus::Live { bitrate_kbps, .. } => bitrate_kbps,
+            other => panic!("{other:?}"),
+        };
+        let measured = LinkStatus::Live {
+            bitrate_kbps: 6_000,
+            dropped_frames: 0,
+            congested: false,
+        };
+        lane.update(|info| info.set_status(measured));
+        assert_eq!(kbps(0), 6_000);
+        assert_eq!(kbps(5), 0);
+        lane.update(|info| info.set_status(measured));
+        assert_eq!(kbps(0), 6_000, "measured again");
     }
 
     #[test]

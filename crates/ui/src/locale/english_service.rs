@@ -8,6 +8,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceThisCannotBeDoneHere,
     Key::ServiceNotImplementedOnThisPlatform,
     Key::ServiceStorageFailed,
+    Key::ServiceTheFileIsAnObsCollection,
     Key::ServiceOperationCancelled,
     Key::ServiceSoftware,
     Key::ServiceARecordingIsAlreadyStartingRunning,
@@ -99,6 +100,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceThereIsNothingToPaste,
     Key::ServiceANodeCannotFeedItself,
     Key::ServiceAnInputDoesNotReceiveSignal,
+    Key::ServiceEveryPointIsRead,
     Key::ServiceThisLinkWouldMakeAFeedback,
     Key::ServiceTheGainMustBeFromSilence,
     Key::ServiceNothingIsSelected,
@@ -1665,7 +1667,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAlreadyJoinsTheseNodes,
-        "{link} already joins these nodes",
+        "{link} already joins these nodes; duplicate it to read the source at another point",
+    ),
+    (
+        Key::ServiceAlreadyReadsThatPoint,
+        "{link} already reads the source at that point",
+    ),
+    (
+        Key::ServiceEveryPointIsRead,
+        "the links between these nodes already read the source at every point",
     ),
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
@@ -1787,6 +1797,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceTheSystemRandomSourceFailed,
         "the system's random source failed",
+    ),
+    // Files of scenes.
+    (
+        Key::ServiceTheFileIsAnObsCollection,
+        "the file is a scene collection of OBS Studio, which Open Record cannot import; add your scenes and their sources here instead",
     ),
     // Updates and plugins.
     (

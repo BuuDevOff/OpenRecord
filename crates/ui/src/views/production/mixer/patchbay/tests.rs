@@ -1017,13 +1017,16 @@ fn duplicating_no_box_leaves_the_clipboard_alone() {
     let buses = rig.routing.draft().buses.len();
     rig.click(point(400.0, 30.0));
     rig.key("secondary-c");
-    // A link alone is selected, between Master and Track 1.
-    rig.click(point(568.0, 40.0));
-    rig.key("secondary-d");
+    // Nothing is selected.
     rig.focus();
     rig.key("secondary-d");
-    assert_eq!(rig.routing.draft().buses.len(), buses);
     assert!(!rig.routing.can_undo());
+    // A link alone is, between Master and Track 1: it alone is duplicated.
+    let links = rig.routing.draft().connections.len();
+    rig.click(point(568.0, 40.0));
+    rig.key("secondary-d");
+    assert_eq!(rig.routing.draft().buses.len(), buses);
+    assert_eq!(rig.routing.draft().connections.len(), links + 1);
     // What was copied is still there to paste.
     rig.key("secondary-v");
     assert_eq!(rig.routing.draft().buses.len(), buses + 1);

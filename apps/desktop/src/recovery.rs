@@ -98,7 +98,9 @@ fn start_over(
 
 /// The recovery report's use case over `port`, told whether `folder` is
 /// the one `preferences` keep: when that one is missing the user is told,
-/// a default folder never made is not. Nothing is read yet.
+/// a default folder never made is not. Its copies go to the folder
+/// `preferences` keep for them as each repair starts (ADR-0344). Nothing
+/// is read yet.
 fn wire(
     port: Arc<dyn RecoveryPort>,
     folder: Option<PathBuf>,
@@ -110,7 +112,11 @@ fn wire(
     if folder.is_err() {
         info!("no recordings folder: nothing to recover");
     }
-    Arc::new(StartupRecoveryService::new(port, folder, outputs).with_chosen_folder(chosen))
+    Arc::new(
+        StartupRecoveryService::new(port, folder, outputs)
+            .with_chosen_folder(chosen)
+            .with_copies_folder(crate::upkeep::copies_folder(Arc::clone(preferences))),
+    )
 }
 
 /// Scan on a thread of its own. Returns the thread, or `None` when it

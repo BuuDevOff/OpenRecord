@@ -383,6 +383,10 @@ impl VideoDeviceCatalog for VideoDeviceFeeds {
             None => self.catalog.modes(id),
         }
     }
+
+    fn known_modes(&self, id: &VideoDeviceId) -> Option<Vec<VideoDeviceMode>> {
+        self.holders.modes(id).map(|modes| modes.to_vec())
+    }
 }
 
 /// A catalog that remembers the modes last read through it: a device may

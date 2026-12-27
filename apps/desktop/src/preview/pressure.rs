@@ -166,6 +166,10 @@ impl PreviewRenderer for UnderLoad {
         self.read_load();
         self.inner.render(scene, sources, width, height)
     }
+
+    fn rest(&self) {
+        self.inner.rest();
+    }
 }
 
 #[cfg(test)]

@@ -771,6 +771,7 @@ impl ScenesRail {
     pub(super) fn choose_image(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
         let picked = pick_path(OpenRequest::file(say(Key::SlideshowChoosePrompt)), cx);
+        let opened = self.collection.opened;
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
@@ -785,6 +786,9 @@ impl ScenesRail {
                 }
             };
             this.update(cx, |rail, cx| {
+                if !rail.still_edits(opened) {
+                    return;
+                }
                 let Some(file) = path.to_str() else {
                     rail.notice = Some((Pane::Sources, say(Key::SlideshowBadPath).into()));
                     cx.notify();

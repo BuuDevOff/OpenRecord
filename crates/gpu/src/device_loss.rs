@@ -315,6 +315,14 @@ impl<F: DeviceFactory> DeviceSupervisor<F> {
         };
     }
 
+    /// Let go of the device in use: the next [`device`](Self::device) call
+    /// makes one at once. A pending delay and a give-up are kept.
+    pub fn release(&mut self) {
+        if self.is_ready() {
+            self.state = State::Idle;
+        }
+    }
+
     /// Forget a give-up or a pending delay: the next
     /// [`device`](Self::device) call tries at once. For a caller that
     /// starts again after a pause (a preview shown again, ADR-0060).
@@ -458,6 +466,20 @@ mod tests {
         assert_eq!(supervisor.factory().calls, 1);
         assert_eq!(supervisor.take_events(), vec![DeviceEvent::Created]);
         assert_eq!(supervisor.take_events(), Vec::new());
+    }
+
+    #[test]
+    fn a_released_device_is_made_again_at_once_and_a_delay_stays() {
+        let mut supervisor = DeviceSupervisor::new(FakeFactory::default(), POLICY);
+        assert!(supervisor.device(ms(0)).is_some());
+        supervisor.release();
+        assert!(!supervisor.is_ready());
+        assert_eq!(supervisor.device(ms(1)).map(|d| d.id), Some(2));
+        supervisor.factory.last.set(Some(DXGI_ERROR_DEVICE_REMOVED));
+        assert!(supervisor.check(ms(2)));
+        supervisor.release();
+        assert!(supervisor.device(ms(3)).is_none(), "the delay stays");
+        assert!(supervisor.device(ms(102)).is_some());
     }
 
     #[test]

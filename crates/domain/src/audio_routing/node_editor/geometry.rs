@@ -174,6 +174,17 @@ impl LinkCurve {
         }
     }
 
+    /// The curve between the same ports, bent down by `offset` units (up
+    /// when negative), so that links joining the same two boxes part.
+    #[must_use]
+    pub fn bent(self, offset: f32) -> Self {
+        Self {
+            c1: point(self.c1.x, self.c1.y + offset),
+            c2: point(self.c2.x, self.c2.y + offset),
+            ..self
+        }
+    }
+
     /// The point at `t` in `0..=1`.
     #[must_use]
     pub fn at(&self, t: f32) -> Point {

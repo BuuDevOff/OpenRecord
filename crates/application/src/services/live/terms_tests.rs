@@ -332,3 +332,68 @@ fn a_start_forgets_the_last_outcomes() {
     assert_eq!(provider.calls.lock().unwrap().len(), 1, "no second call");
     live.stop().unwrap();
 }
+
+/// Eight hours on air: a title changed in the middle is set again on that
+/// channel alone, and only while the stream reaches it.
+#[test]
+fn a_title_changed_while_live_is_set_again_on_its_channel_alone() {
+    let rig = rig();
+    let first = add(&rig, "twitch", None);
+    let second = add(&rig, "twitch", None);
+    title(&rig, first, "Evening");
+    title(&rig, second, "Evening");
+    let provider = provider(&rig, Ok(()), None);
+    let (publisher, _) = publisher(&rig, &provider);
+    let destinations = Arc::clone(&rig.destinations);
+    let live = rig.live.with_metadata(publisher);
+    let asked = || -> Vec<DestinationId> {
+        let calls = provider.calls.lock().unwrap();
+        calls.iter().map(|(channel, _)| *channel).collect()
+    };
+    let save = |channel, title: &str| {
+        destinations
+            .set_metadata(channel, &StreamMetadata::new(title, "").unwrap())
+            .unwrap();
+    };
+    assert_eq!(live.set_title(second), Err(LiveError::NotLive));
+    assert_eq!(live.start(), Ok(2));
+    wait_until("both titles", || live.metadata_outcomes().len() == 2);
+
+    save(second, "Night");
+    assert_eq!(live.set_title(second), Ok(()));
+    wait_until("the new title", || asked().len() == 3);
+    assert_eq!(asked(), [first, second, second]);
+    // One line per channel, however often its title changes.
+    wait_until("its answer", || live.metadata_outcomes().len() == 2);
+
+    // Off, it is not on the air: its title waits until it is back.
+    destinations.set_enabled(second, false).unwrap();
+    live.stop_destination(second).unwrap();
+    save(second, "Late");
+    destinations.set_enabled(second, true).unwrap();
+    live.start_destination(second).unwrap();
+    wait_until("the title of the channel started again", || {
+        asked().len() == 4
+    });
+
+    // A channel added since is not part of this stream.
+    let late = destinations
+        .add(
+            &DestinationDraft {
+                platform: PlatformId::new("twitch"),
+                channel: "late".into(),
+                protocol: Protocol::Rtmp,
+                ingest_url: None,
+                enabled: true,
+            },
+            Some(Secret::new("key")),
+        )
+        .unwrap();
+    save(late, "Too early");
+    assert_eq!(
+        live.set_title(late),
+        Err(LiveError::Failed(NOT_IN_STREAM.to_owned()))
+    );
+    live.stop().unwrap();
+    assert_eq!(asked(), [first, second, second, second]);
+}

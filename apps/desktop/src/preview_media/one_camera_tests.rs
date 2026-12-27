@@ -263,6 +263,7 @@ fn a_preview_in_another_format_shows_the_programs_camera_and_never_takes_it() {
     let reads = camera.mode_reads.load(Ordering::SeqCst);
     let modes = feeds.modes(&VideoDeviceId::new(CAMERA)).unwrap();
     assert_eq!(modes, [mode(640, 480), mode(1920, 1080)]);
+    assert_eq!(feeds.known_modes(&VideoDeviceId::new(CAMERA)), Some(modes));
     assert_eq!(camera.mode_reads.load(Ordering::SeqCst), reads);
 
     // The recording ends: the preview gets the format it asked for.

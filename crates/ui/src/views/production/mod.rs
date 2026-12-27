@@ -59,6 +59,8 @@ mod transform;
 mod transport;
 #[cfg(test)]
 mod transport_tests;
+#[cfg(test)]
+mod upload_warning_tests;
 mod workspace;
 
 pub(crate) use self::scenes::alert_phrases;
@@ -506,6 +508,7 @@ impl ProductionView {
         });
         self.subscriptions.push(lost);
         self.wire_panels(window, cx);
+        self.follow_recordings(cx);
     }
 
     /// The view became active: start sampling and refresh what the ports
@@ -513,9 +516,13 @@ impl ProductionView {
     fn activate(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         self.sampler = Some(Self::spawn_sampler(window, cx));
         self.reload_channels(cx);
+        // Settings may have changed the channels or their bitrate.
+        self.live.forget_upload_warning();
         self.refresh_camera(cx);
         self.mixer.update(cx, MixerPanel::reload);
         self.delay.update(cx, QuickDelay::load_settings);
+        // So may the recordings folder have changed.
+        self.recordings_changed(cx);
     }
 
     /// The shell shows another tab: stop sampling now, so that coming back
@@ -675,7 +682,7 @@ impl ProductionView {
                     .await;
                 let applied = this.update(cx, |view, cx| {
                     view.apply_snapshot(&snapshot.0, priming, cx);
-                    let record = view.record.apply_refresh(actions, record);
+                    let record = view.apply_record(actions, record, cx);
                     // Read before a start, stop or retry returned: the
                     // read made after it is newer.
                     let current = view.live.is_current(live_actions);
@@ -789,6 +796,7 @@ impl ProductionView {
         let Some(updated) = self.channels.begin_toggle(id) else {
             return;
         };
+        self.live.forget_upload_warning();
         self.request_redraw(cx);
         let service = Arc::clone(&cx.global::<UiServices>().destination_service);
         // While live, the channel also stops or starts alone once its

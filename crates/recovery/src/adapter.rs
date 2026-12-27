@@ -1,7 +1,8 @@
 //! The file system implementation of [`RecoveryPort`] (ADR-0025).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::CancellationToken;
@@ -11,7 +12,7 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::dismissal;
-use crate::repair::{repair, RepairSettings};
+use crate::repair::{copies_in, repair, RepairSettings};
 use crate::scanner::{scan, scan_unknown, Known, KnownRecording, Limits};
 use crate::space::{SpaceProbe, SystemSpace};
 use crate::validate::{discard, validate, Registry};
@@ -105,6 +106,9 @@ pub struct FileRecovery {
     config: RecoveryConfig,
     space: Arc<dyn SpaceProbe>,
     validated: Arc<Registry>,
+    /// The copies written to or found in the folder chosen for them, each
+    /// with its recording (ADR-0344).
+    elsewhere: Arc<Mutex<BTreeMap<PathBuf, PathBuf>>>,
 }
 
 impl Default for FileRecovery {
@@ -121,6 +125,23 @@ impl FileRecovery {
             config,
             space: Arc::new(SystemSpace),
             validated: Arc::new(Registry::default()),
+            elsewhere: Arc::default(),
+        }
+    }
+
+    fn elsewhere(&self) -> MutexGuard<'_, BTreeMap<PathBuf, PathBuf>> {
+        self.elsewhere
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn settings<'a>(&'a self, into: Option<&'a Path>) -> RepairSettings<'a> {
+        RepairSettings {
+            limits: self.config.limits(),
+            margin: self.config.free_space_margin.max(self.space.keep_free()),
+            space: &*self.space,
+            progress_steps: self.config.progress_steps,
+            into,
         }
     }
 
@@ -189,13 +210,31 @@ impl RecoveryPort for FileRecovery {
         cancel: &CancellationToken,
         progress: ProgressReport<'_>,
     ) -> Result<RepairOutput, RecoveryError> {
-        let settings = RepairSettings {
-            limits: self.config.limits(),
-            margin: self.config.free_space_margin.max(self.space.keep_free()),
-            space: &*self.space,
-            progress_steps: self.config.progress_steps,
-        };
-        repair(&settings, session, extent, cancel, progress)
+        repair(&self.settings(None), session, extent, cancel, progress)
+    }
+
+    fn repair_into(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        folder: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let settings = self.settings(Some(folder));
+        let output = repair(&settings, session, extent, cancel, &no_progress)?;
+        self.elsewhere()
+            .insert(output.output.clone(), session.media.clone());
+        Ok(output)
+    }
+
+    fn copies_in(&self, session: &SessionScan, folder: &Path) -> Vec<PathBuf> {
+        let copies = copies_in(session, folder);
+        self.elsewhere().extend(
+            copies
+                .iter()
+                .map(|copy| (copy.clone(), session.media.clone())),
+        );
+        copies
     }
 
     fn validate_reporting(
@@ -205,11 +244,12 @@ impl RecoveryPort for FileRecovery {
         cancel: &CancellationToken,
         progress: ProgressReport<'_>,
     ) -> Result<Validation, RecoveryError> {
+        let elsewhere = self.elsewhere().get(output) == Some(&session.media);
         validate(
             &self.config.limits(),
             &self.validated,
             session,
-            output,
+            (output, elsewhere),
             (cancel, progress),
         )
     }

@@ -11,7 +11,7 @@ use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_compositor::{
     CpuPreviewRenderer, D3d11PreviewFactory, Layer, RecoveringPreviewRenderer, Rect, Scene,
 };
-use openrecord_gpu::d3d11::AdapterPreference;
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_gpu::RecoveryPolicy;
 use openrecord_media_core::{
     ColorSpace, ManualMediaClock, MediaClock, PixelFormat, Timestamp, VideoFrame,
@@ -52,4 +52,10 @@ fn draws_on_warp_what_the_cpu_renderer_draws() {
     assert_eq!((stats.gpu_frames, stats.fallback_frames), (3, 0));
     assert_eq!(stats.device.created, 1);
     assert_eq!(stats.device.losses, 0);
+
+    // At rest, nothing in the process holds the shared device.
+    assert!(D3d11Device::shared_now(AdapterPreference::Warp).is_some());
+    renderer.rest();
+    assert!(D3d11Device::shared_now(AdapterPreference::Warp).is_none());
+    assert_eq!(renderer.render(&scene, &sources, 5, 4).unwrap(), expected);
 }

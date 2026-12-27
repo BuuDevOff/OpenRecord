@@ -13,6 +13,8 @@
 //! a question: a marker next to it keeps later scans from listing it
 //! (ADR-0126). An interrupted recording whose journal confirms less than
 //! all of its complete fragments can be copied up to that point only.
+//! Copies go next to their recording, or to the folder chosen in Settings
+//! (ADR-0344, the `copies` module).
 //!
 //! The outputs being recorded ([`ActiveOutputs`]) are passed to every scan
 //! as in progress, read just before it. If one starts or ends while the
@@ -25,8 +27,11 @@
 //! file name or a folder: both hold user content, and the folder holds the
 //! account name.
 
+mod copies;
 #[cfg(test)]
 mod tests;
+
+pub use copies::CopiesFolderSource;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,7 +46,7 @@ use crate::ports::recovery::{
     SessionStatus, Validation,
 };
 use crate::ports::startup_recovery::{
-    ActiveOutputs, ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, MissingEnd,
+    ActiveOutputs, ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, CopyPlace, MissingEnd,
     RecordingChoices, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
     RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
 };
@@ -79,6 +84,8 @@ pub struct StartupRecoveryService {
     /// The user chose the folder, so it was there once.
     chosen: bool,
     outputs: Arc<dyn ActiveOutputs>,
+    /// The folder chosen for repaired copies.
+    copies: Option<CopiesFolderSource>,
     state: Mutex<State>,
 }
 
@@ -173,6 +180,7 @@ impl StartupRecoveryService {
             folder,
             chosen: false,
             outputs,
+            copies: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -501,18 +509,18 @@ impl StartupRecoveryService {
             state.busy = true;
             session
         };
+        let folder = self.folder_for_copy(&session);
         // An earlier copy holds every complete fragment: it is no copy of
         // the confirmed part only, which is always written anew.
         let earlier = match extent {
-            RepairExtent::AllComplete => self.earlier_copy(&session),
+            RepairExtent::AllComplete => self.earlier_copy(&session, folder.as_deref()),
             RepairExtent::ConfirmedOnly => None,
         };
         let (step, validation) = if let Some((copy, validation)) = earlier {
             (RecoveryStep::Repaired(copy), Some(validation))
         } else {
-            let (_canceller, cancel) = cancellation_pair();
-            let result = self.recovery.repair(&[&session], extent, &cancel).pop();
-            repaired(&session, result)
+            let (result, place) = self.copy_to(&session, extent, folder.as_deref());
+            repaired(&session, result, place)
         };
         let mut state = self.lock();
         state.busy = false;
@@ -524,24 +532,29 @@ impl StartupRecoveryService {
     }
 
     /// The first copy an earlier session made of `session`, in the scan's
-    /// order, that passes its check and holds all of the complete part,
-    /// with that validation. Any such copy holds the same fragments.
-    fn earlier_copy(&self, session: &SessionScan) -> Option<(RepairedCopy, Validation)> {
+    /// order then in `folder`, that passes its check and holds all of the
+    /// complete part, with that validation. Any such copy holds the same
+    /// fragments.
+    fn earlier_copy(
+        &self,
+        session: &SessionScan,
+        folder: Option<&Path>,
+    ) -> Option<(RepairedCopy, Validation)> {
         let (_canceller, cancel) = cancellation_pair();
-        for output in &session.outputs {
-            match self.recovery.validate(session, output, &cancel) {
+        for (output, place) in self.earlier_copies(session, folder) {
+            match self.recovery.validate(session, &output, &cancel) {
                 Ok(validation) if validation.passed && validation.complete => {
                     let Some(held) = validation.found.clone() else {
                         continue;
                     };
                     let earlier = RepairOutput {
                         media: session.media.clone(),
-                        output: output.clone(),
+                        output,
                         content: held,
                         extent: RepairExtent::AllComplete,
                         removed_leftovers: Vec::new(),
                     };
-                    let copy = copy_of(session, &earlier, &validation);
+                    let copy = copy_of(session, &earlier, &validation, place);
                     info!(
                         partial = copy.is_partial(),
                         "an earlier copy passed its check; no new copy was written"
@@ -694,6 +707,7 @@ fn is_listed(media: &Path, files: &[PathBuf]) -> bool {
 fn repaired(
     session: &SessionScan,
     result: Option<RepairResult>,
+    place: CopyPlace,
 ) -> (RecoveryStep, Option<Validation>) {
     let failed = |reason: String| (RecoveryStep::RepairFailed { reason }, None);
     let Some(result) = result else {
@@ -713,7 +727,7 @@ fn repaired(
     let copy = display_name(&output.output);
     match result.validation {
         Some(Ok(validation)) if validation.passed => {
-            let repaired = copy_of(session, output, &validation);
+            let repaired = copy_of(session, output, &validation, place);
             info!(
                 partial = repaired.is_partial(),
                 complete = validation.complete,
@@ -746,7 +760,12 @@ fn repaired(
 /// fragments are never copied, and when it holds only part of the
 /// complete fragments. Damaged fragments left out in the middle are not
 /// counted as kept (ADR-0073).
-fn copy_of(session: &SessionScan, output: &RepairOutput, validation: &Validation) -> RepairedCopy {
+fn copy_of(
+    session: &SessionScan,
+    output: &RepairOutput,
+    validation: &Validation,
+    place: CopyPlace,
+) -> RepairedCopy {
     let held = validation.found.as_ref().unwrap_or(&output.content);
     let left_out = validation
         .expected
@@ -781,6 +800,7 @@ fn copy_of(session: &SessionScan, output: &RepairOutput, validation: &Validation
         name: display_name(&output.output),
         kept,
         missing,
+        place,
     }
 }
 

@@ -17,7 +17,9 @@ Related: [`threat-model.md`](threat-model.md),
 2. **No usage data without a yes.** Open Record never sends what the user
    records, streams or types. Reports of its crashes and errors (ADR-0367),
    performance statistics (ADR-0368) and usage statistics (ADR-0369), are sent only once the user turns
-   each of them on in Settings > Privacy.
+   each of them on in Settings > Privacy. The
+   same page shows the crash logs kept here, opens their folder and
+   deletes them (ADR-0344).
 3. **Nothing leaves without an action of the user or a setting they can
    turn off.** Each connection is in the next section.
 4. **Secrets live in the operating system's credential store**, never in
@@ -69,7 +71,7 @@ atomically, so a crash leaves the old or the new contents.
 
 | File | Holds | Personal data in it | Kept until | In a settings archive |
 |---|---|---|---|---|
-| `preferences.json` | Appearance, update check on or off, recordings folder, file name pattern, file splitting, canvases, shortcuts, disk space thresholds, virtual camera name, main window placement | The recordings folder's path | Changed or reset | Yes |
+| `preferences.json` | Appearance, update check on or off, recordings folder, file name pattern, file splitting, canvases, shortcuts, disk space thresholds, virtual camera name, main window placement, folder of repaired copies, size of the emergency reserve, days files are kept | The paths of the recordings folder and of the folder of repaired copies | Changed or reset | Yes |
 | `workspace.json` | Layout of the Production tab, and where its panels' own windows were | The identifiers the system gives the displays those windows were on | Changed or reset | Yes |
 | `scene-collections/` (one file per collection, and `current`) | Scenes, sources, their filters and transitions | Source labels, which for a window source is the window's title; executable names and window classes; paths of image, video, slideshow and stinger files; the text of text sources | Deleted in the app, or reset | Yes |
 | `scenes.json` | The single scene file of older versions | As above | Left as it was after it is copied into `scene-collections/` once; Open Record does not delete it | Yes, while it exists |
@@ -83,7 +85,7 @@ atomically, so a crash leaves the old or the new contents.
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>`, `<file>.v<version>` | A damaged file moved aside, the copy kept before an import or a reset, or the file of another version of Open Record, kept before the first save replaces it | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
 | `<file>.last-v<version>` | The last settings file in an older format version, which the version of Open Record before an update still reads; one per version | As the file it copies, a channel or a layout removed since included | The next file kept in the same version replaces it; otherwise never deleted by Open Record | No |
-| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace, last lines of the log (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
+| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace, last lines of the log (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed. Deleted on the Privacy page, or by age once the user turned that on there (ADR-0344) | No |
 | `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
 | `removed-destinations.txt` | The numbers of the destinations removed while the audio routing was closed (a safe start, or a file that could not be read) | None | Removed at the next start that opens the routing | No |
 | `telemetry-consent.txt` | The answer of Settings > Privacy's switch for the reports, `reports` or `off` (an `on` of an older version is read as `off`) | None | Changed by the switch | No |
@@ -133,7 +135,7 @@ user's Videos folder.
 | Recordings (`.mp4`, `.mkv`, `.mov`, `.webm`, split parts) | What was recorded | The user deletes them |
 | `<recording>.orjournal` | The recovery journal: the recording's file name, a session number, byte and sample counts, checksums of the written fragments. No title, path or content. | Stays beside the recording after a clean stop; removed when the user discards the recording or it is repaired in place |
 | `<recording>.ordismissed` | That the user dismissed an unrecoverable recording: its file name, sizes, times and a checksum | The user deletes it |
-| Repaired copies (`.recovered.mp4`) and remuxed copies (`.remuxed.mp4`) | Media | The user deletes them |
+| Repaired copies (`.recovered.mp4`, here or in the folder chosen in Settings > Recovery) and remuxed copies (`.remuxed.mp4`) | Media | The user deletes them |
 | Screenshots (PNG), stems (WAV), saved replays | Media | The user deletes them |
 | `.openrecord-reserve-<pid>-<n>.tmp` | Free space held for a recording (no content) | Removed when released; a crash's leftover is removed at the next check |
 
@@ -141,7 +143,7 @@ user's Videos folder.
 
 | What | Where | Kept until |
 |---|---|---|
-| A downloaded installer | `%TEMP%\OpenRecord-update` | Deleted once it has run. One that was downloaded and not started stays until the next update, Windows' temporary file clean-up or the user removes it. `started.txt` there names the last installer started; no path or account |
+| A downloaded installer | `%TEMP%\OpenRecord-update` | Deleted once it has run. One that was downloaded and not started stays until the next update, Windows' temporary file clean-up, the user, or its age once the user turned that on in Settings > Privacy (ADR-0344) removes it. `started.txt` there names the last installer started; no path or account |
 | A browser source's profile (cookies, cache) | `%TEMP%\OpenRecord-browser-source`, one folder per page | The page or Open Record is closed; a crash's leftover is removed when the next page opens |
 | Copies of the settings files being checked, while an archive is exported, checked or imported: channel names and any key pasted into a server URL, window titles, paths and device names, as in the files they copy | `%TEMP%\openrecord-settings-check-<pid>-<n>` (the system's temporary folder), with a `.lock` file beside it | The check ends; a crash's leftover is removed at the next start |
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |

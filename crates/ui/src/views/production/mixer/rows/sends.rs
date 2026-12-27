@@ -1,12 +1,12 @@
 //! The sends of a strip (TASK.md 6.6, ADR-0184): one line per send of
 //! the strip's node to an Aux bus, under its pan.
 //!
-//! A line has a button that puts the send before or after the fader
-//! ("Pre" or "Post"), a level bar on the fader's scale filled in the Aux
-//! bus's colour with the bus's name over it, and a mute button. Each is a
-//! Tab stop. Two lines show at once and more scroll, so that sends never
-//! take the fader's room. A send is a connection of the
-//! routing, so its edits go to the routing service by connection, one at
+//! A line has a button that puts the send after the fader, before it or
+//! before the effects ("Post", "Pre" or "Pre-FX", ADR-0352), a level bar
+//! on the fader's scale filled in the Aux bus's colour with the bus's name
+//! over it, and a mute button. Each is a Tab stop. Two lines show at once
+//! and more scroll, so that sends never take the fader's room. A send is a
+//! connection of the routing, so its edits go to the routing service by connection, one at
 //! a time per send and the latest value winning, as the strip's own
 //! edits do; a slider drag or a held key is one undo step.
 //!
@@ -23,6 +23,7 @@ use gpui::{
     Stateful, Toggled, Window,
 };
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
+use openrecord_domain::audio_routing::node_editor::{taps_of, EditError};
 use openrecord_domain::audio_routing::{
     BusId, ConnectionId, NodeRef, Rgb, RoutingDocument, SendSettings, TapPoint,
 };
@@ -31,7 +32,7 @@ use super::super::draw::{keep_focus, reachable, small_button, NoPreview};
 use super::super::fader;
 use super::super::panel::MixerPanel;
 use super::{EditQueue, StripRow};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, service_words, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius};
 
@@ -41,9 +42,9 @@ const ROW_HEIGHT: f32 = 16.0;
 const GAP: f32 = 2.0;
 /// Sends shown at once; more scroll.
 const SHOWN: usize = 2;
-/// Width of the button that puts a send before or after the fader,
-/// enough for "Post".
-const TAP_WIDTH: f32 = 28.0;
+/// Width of the button that says where a send reads its source, enough
+/// for "Pre-FX".
+const TAP_WIDTH: f32 = 38.0;
 /// Element ids of a strip's sends are its index times this, plus the
 /// send's: no routing has that many Aux buses on screen.
 const PER_STRIP: usize = 1024;
@@ -51,7 +52,7 @@ const PER_STRIP: usize = 1024;
 /// The Tab stops of one send, in Tab order.
 #[derive(Debug, Clone)]
 pub(in crate::views::production::mixer) struct SendFocus {
-    /// The button that puts it before or after the fader.
+    /// The button that says where it reads its source.
     pub(in crate::views::production::mixer) tap: FocusHandle,
     /// Its level.
     pub(in crate::views::production::mixer) level: FocusHandle,
@@ -79,10 +80,12 @@ pub(in crate::views::production::mixer) struct SendTexts {
     pub(in crate::views::production::mixer) level: SharedString,
     /// What a screen reader says of the level slider.
     pub(in crate::views::production::mixer) level_name: SharedString,
-    /// "Pre" or "Post".
+    /// "Pre-FX", "Pre" or "Post".
     pub(in crate::views::production::mixer) tap: SharedString,
     /// What a screen reader says of the tap button.
     pub(in crate::views::production::mixer) tap_name: SharedString,
+    /// The same of a send that reads its source before the effects.
+    pub(in crate::views::production::mixer) effects_name: SharedString,
     /// What a screen reader says of the mute button.
     pub(in crate::views::production::mixer) mute_name: SharedString,
     /// The language they were said in.
@@ -99,6 +102,7 @@ impl SendTexts {
             level_name: named(Key::SendLevelName),
             tap: tap_label(settings.tap, language),
             tap_name: named(Key::SendTapName),
+            effects_name: named(Key::SendTapEffectsName),
             mute_name: named(Key::SendMuteName),
             language,
         }
@@ -108,6 +112,7 @@ impl SendTexts {
 fn tap_label(tap: TapPoint, language: Language) -> SharedString {
     SharedString::new_static(text(
         match tap {
+            TapPoint::PreEffects => Key::SendPreEffects,
             TapPoint::PreFader => Key::SendPre,
             TapPoint::PostFader => Key::SendPost,
         },
@@ -205,18 +210,16 @@ pub(in crate::views::production::mixer) fn rebuild(
         .collect()
 }
 
-/// Give the send `connection`, from `from` to `to`, its `settings`
-/// through `routing`. Blocking: call it on the background executor.
+/// Give the send `connection` its `settings` through `routing`. Blocking:
+/// call it on the background executor.
 ///
 /// A change of the level alone goes through
-/// [`AudioRoutingService::set_connection_gain`], whose `gesture` makes the
+/// [`AudioRoutingService::set_link_gain`], whose `gesture` makes the
 /// edits of one drag or one held key a single undo step; a change of the
 /// mute or the tap is one step of its own, with the level it carries.
 fn apply(
     routing: &AudioRoutingService,
     connection: ConnectionId,
-    from: NodeRef,
-    to: NodeRef,
     settings: SendSettings,
     gesture: Option<EditGesture>,
     language: Language,
@@ -231,7 +234,7 @@ fn apply(
         .settings;
     if current.muted == settings.muted && current.tap == settings.tap {
         return routing
-            .set_connection_gain(from, to, settings.level, gesture)
+            .set_link_gain(connection, settings.level, gesture)
             .map(|_| ())
             .map_err(|error| error.to_string());
     }
@@ -311,9 +314,7 @@ impl MixerPanel {
         let Some((index, at)) = self.send_at(connection) else {
             return;
         };
-        let from = self.strips[index].node;
         let row = &mut self.strips[index].sends[at];
-        let to = NodeRef::Bus(row.aux);
         let Some((settings, gesture)) = row.edits.pending.take() else {
             row.edits.in_flight = false;
             return;
@@ -321,12 +322,10 @@ impl MixerPanel {
         row.edits.in_flight = true;
         let language = locale::language(cx);
         cx.spawn(async move |this, cx| {
-            let result =
-                cx.background_executor()
-                    .spawn(async move {
-                        apply(&routing, connection, from, to, settings, gesture, language)
-                    })
-                    .await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { apply(&routing, connection, settings, gesture, language) })
+                .await;
             this.update(cx, |panel, cx| panel.send_edit_done(connection, result, cx))
                 .ok();
         })
@@ -448,20 +447,39 @@ impl MixerPanel {
         self.change_send(connection, settings, None, cx);
     }
 
-    /// Put the send `connection` before its source's fader, or after it.
-    pub(in crate::views::production::mixer) fn toggle_send_tap(
+    /// Make the send `connection` read its source at the next point: after
+    /// the fader, before it, before the effects. A point another send of
+    /// the strip to the same bus reads is passed over.
+    pub(in crate::views::production::mixer) fn cycle_send_tap(
         &mut self,
         connection: ConnectionId,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(row) = self.send_row(connection) else {
+        let Some((index, at)) = self.send_at(connection) else {
             return;
         };
-        row.gesture = None;
-        let tap = match row.settings.tap {
-            TapPoint::PreFader => TapPoint::PostFader,
-            TapPoint::PostFader => TapPoint::PreFader,
+        let sends = &self.strips[index].sends;
+        let own = &sends[at];
+        let taps = taps_of(self.strips[index].node);
+        let start = taps.iter().position(|t| *t == own.settings.tap);
+        let Some(tap) = taps
+            .iter()
+            .cycle()
+            .skip(start.map_or(0, |start| start + 1))
+            .take(taps.len())
+            .copied()
+            .find(|tap| {
+                !sends
+                    .iter()
+                    .any(|send| send.aux == own.aux && send.settings.tap == *tap)
+            })
+        else {
+            self.error = Some(service_words(&EditError::EveryTapRead.to_string()).into());
+            cx.notify();
+            return;
         };
+        let row = &mut self.strips[index].sends[at];
+        row.gesture = None;
         let settings = SendSettings {
             tap,
             ..row.settings
@@ -634,16 +652,20 @@ fn line(
 ) -> Div {
     let connection = send.connection;
     let id = index * PER_STRIP + at;
-    let pre = send.settings.tap == TapPoint::PreFader;
+    let pre = send.settings.tap != TapPoint::PostFader;
+    let name = match send.settings.tap {
+        TapPoint::PreEffects => &send.texts.effects_name,
+        TapPoint::PreFader | TapPoint::PostFader => &send.texts.tap_name,
+    };
     let tap = small_button(("mixer-send-tap", id), pre, palette)
         .w(px(TAP_WIDTH))
         .h(px(ROW_HEIGHT))
         .debug_selector(move || format!("mixer-send-tap-{index}-{at}"))
         .role(Role::Button)
-        .aria_label(send.texts.tap_name.clone())
+        .aria_label(name.clone())
         .aria_toggled(toggled(pre))
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-            panel.toggle_send_tap(connection, cx);
+            panel.cycle_send_tap(connection, cx);
         }))
         .child(send.texts.tap.clone());
     let muted = send.settings.muted;

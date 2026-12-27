@@ -154,6 +154,8 @@ pub enum Outcome {
     },
     /// The stem export was cancelled.
     StemsCancelled,
+    /// Open folder found the recordings folder gone.
+    FolderMissing,
     /// Show in folder found the file `name` gone.
     Missing {
         /// The file's name.
@@ -210,6 +212,7 @@ impl Outcome {
                 said
             }
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
+            Self::FolderMissing => text(Key::LibraryFolderMissing, language).to_owned(),
             Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
             Self::StemsNotExported { name, failure } => fill(
                 Key::LibraryStemsNotExported,
@@ -250,7 +253,9 @@ pub struct Row {
     pub badge: Option<SharedString>,
     /// Where it stands, when that is not simply finished.
     pub state: Option<Key>,
-    /// Whether Convert to MP4 is offered: a finished fragmented MP4.
+    /// Whether Convert to MP4 is offered: a finished fragmented MP4, or a
+    /// finished Matroska or WebM file whose codecs a classic MP4 holds
+    /// (ADR-0177).
     pub convertible: bool,
     /// Whether Export stems is offered: a finished MP4, QuickTime or
     /// Matroska file with an audio track, or whose tracks the scan does
@@ -339,6 +344,9 @@ pub struct LibraryModel {
     pub period: Period,
     /// The folder listed, for Open folder.
     pub folder: Option<PathBuf>,
+    /// Its subfolders the last read could not look into: what they hold is
+    /// not listed.
+    pub unread_folders: usize,
     /// What the ports can do.
     pub abilities: Abilities,
     /// The step that runs, if any: one at a time.
@@ -371,6 +379,7 @@ impl Default for LibraryModel {
             query: String::new(),
             period: Period::default(),
             folder: None,
+            unread_folders: 0,
             abilities: Abilities::default(),
             busy: None,
             question: None,
@@ -385,7 +394,7 @@ impl Default for LibraryModel {
 }
 
 /// What a read answered.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ReadAnswer {
     /// The library of the folder.
     Listed(Library),
@@ -427,11 +436,11 @@ impl LibraryModel {
                 self.read_at = now;
                 self.say_rows();
                 self.folder = Some(library.folder);
+                self.unread_folders = library.unreadable_folders;
                 self.listing = Listing::Read;
             }
             ReadAnswer::NoFolder => {
                 self.clear_rows();
-                self.folder = None;
                 self.listing = Listing::Problem(Problem::Said(NO_FOLDER));
             }
             ReadAnswer::Problem(reason) => {
@@ -548,8 +557,11 @@ impl LibraryModel {
             .collect();
     }
 
-    /// Forget the rows and the entries they were made from.
+    /// Forget the rows, the entries they were made from and the folder
+    /// they were in.
     fn clear_rows(&mut self) {
+        self.folder = None;
+        self.unread_folders = 0;
         self.rows.clear();
         self.entries.clear();
     }
@@ -574,6 +586,18 @@ impl LibraryModel {
         self.message
             .as_ref()
             .map(|outcome| outcome.say(language).into())
+    }
+
+    /// That the list lacks what some subfolders hold, if it does, as a
+    /// sentence in `language`.
+    pub fn unread(&self, language: Language) -> Option<SharedString> {
+        let key = match self.unread_folders {
+            0 => return None,
+            1 => Key::LibraryUnreadFolder,
+            _ => Key::LibraryUnreadFolders,
+        };
+        let count = self.unread_folders.to_string();
+        Some(fill(key, language, &[("count", &count)]).into())
     }
 
     /// Whether Refresh can be pressed.
@@ -716,6 +740,10 @@ impl LibraryModel {
     }
 }
 
+/// The codecs, as the library labels them, that a conversion copies from a
+/// Matroska or WebM recording into a classic MP4 (ADR-0177).
+const CLASSIC_CODECS: [&str; 5] = ["av01", "avc1", "hvc1", "mp4a", "Opus"];
+
 /// The row of `entry`, read at `now`, said in `language`.
 pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
     let mut details = vec![entry.modified.map_or_else(
@@ -748,8 +776,18 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         summary: summary.join(" · ").into(),
         badge: badge.map(Into::into),
         state: state_label(entry.state),
-        convertible: entry.container == Some(Container::FMp4)
-            && entry.state == LibraryState::Complete,
+        convertible: entry.state == LibraryState::Complete
+            && match entry.container {
+                Some(Container::FMp4) => true,
+                Some(Container::Mkv | Container::WebM) => {
+                    entry.video_tracks > 0
+                        && entry
+                            .codecs
+                            .iter()
+                            .all(|codec| CLASSIC_CODECS.contains(&codec.as_str()))
+                }
+                _ => false,
+            },
         exportable: entry.state == LibraryState::Complete
             && match entry.container {
                 Some(Container::Mp4 | Container::Mov) => entry.audio_tracks > 0 || tracks_unread,
@@ -1110,11 +1148,12 @@ mod tests {
     }
 
     #[test]
-    fn only_finished_fragmented_mp4_is_offered_for_conversion() {
+    fn only_what_a_classic_mp4_holds_is_offered_for_conversion() {
         for (state, container, offered) in [
             (LibraryState::Complete, Container::FMp4, true),
             (LibraryState::Complete, Container::Mp4, false),
-            (LibraryState::Complete, Container::Mkv, false),
+            (LibraryState::Complete, Container::Mkv, true),
+            (LibraryState::Complete, Container::WebM, true),
             (LibraryState::Interrupted, Container::FMp4, false),
             (LibraryState::Recording, Container::FMp4, false),
         ] {
@@ -1124,6 +1163,17 @@ mod tests {
                 "{state:?} {container:?}"
             );
         }
+        // A Matroska recording converts with the codecs a classic MP4
+        // takes, and with no other.
+        let matroska = |codecs: &[&str], state| {
+            let mut entry = entry("Clip.mkv", state, Container::Mkv);
+            entry.codecs = codecs.iter().map(|&codec| codec.to_owned()).collect();
+            row(&entry, now(), Language::English).convertible
+        };
+        assert!(matroska(&["avc1", "mp4a", "mp4a"], LibraryState::Complete));
+        assert!(matroska(&["av01"], LibraryState::Complete));
+        assert!(!matroska(&["vp09", "mp4a"], LibraryState::Complete));
+        assert!(!matroska(&["avc1", "mp4a"], LibraryState::Interrupted));
     }
 
     #[test]
@@ -1224,6 +1274,7 @@ mod tests {
             "a port's sentence is shown as it came"
         );
         model.unavailable();
+        assert_eq!(model.folder, None, "nothing to open");
         assert_eq!(
             model.placeholder(Language::English),
             Some(said(UNAVAILABLE))

@@ -91,6 +91,8 @@ const SLEPT_NS: i64 = 60_000_000_000;
 mod finish;
 /// Tracks recorded in Opus (ADR-0310).
 mod opus;
+/// Tracks and the streamed mix that read a strip before its effects.
+mod pre_effects;
 /// Recordings in VP9 (ADR-0343).
 mod vp9;
 

@@ -210,6 +210,28 @@ mod tests {
         );
     }
 
+    /// Who comes from OBS tries its scene collection first.
+    #[test]
+    fn a_scene_collection_of_obs_is_refused_with_what_to_do() {
+        let error = "adapter failure: the file is a scene collection of OBS Studio, which Open \
+                     Record cannot import; add your scenes and their sources here instead";
+        let said = |language| {
+            let reason = plain_error(error, language);
+            fill(Key::ScenesImportFailed, language, &[("reason", reason)])
+        };
+        assert_eq!(
+            said(Language::English),
+            "Could not import scenes: the file is a scene collection of OBS Studio, which Open \
+             Record cannot import; add your scenes and their sources here instead."
+        );
+        assert_eq!(
+            said(Language::French),
+            "Impossible d’importer les scènes\u{a0}: le fichier est une collection de scènes \
+             d’OBS Studio, qu’Open Record ne sait pas importer\u{a0}; ajoutez plutôt vos scènes \
+             et leurs sources ici."
+        );
+    }
+
     #[test]
     fn a_dialog_that_did_not_open_is_said_plainly() {
         assert_eq!(

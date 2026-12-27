@@ -8,10 +8,12 @@
 use gpui::{Modifiers, VisualTestContext};
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
-use super::super::hotkeys::{part_keys, part_keys_of, set_shortcuts, NamedKeys, DUPLICATE};
+use super::super::hotkeys::{
+    part_keys, part_keys_of, set_shortcuts, NamedKeys, DUPLICATE, INSPECT,
+};
 use super::super::scenes::keys::{FIT_KEYS, UNDO_KEYS};
 use super::super::transform::EDIT_KEYS;
-use super::arrange_tests::{frames, open, tap, FIRST, SECOND};
+use super::arrange_tests::{frames, open, open_with, tap, FIRST, SECOND};
 
 const LEFT: &str = "preview_stage::NudgeLeft";
 const FIT: &str = "scene_rail::FitToCanvas";
@@ -68,6 +70,52 @@ fn the_preview_moves_and_undoes_with_the_keys_the_user_chose() {
     tap(&mut opened.cx, "left");
     assert_eq!(opened.position(FIRST), (98.0, 100.0));
     assert_eq!(opened.service.undo_depth(), 2);
+}
+
+/// The keys of the last session work from the start of the next one: the
+/// keymap is made from the saved ones, and so is what the tab hears itself.
+#[test]
+fn the_keys_chosen_before_a_restart_work_after_it() {
+    let mut saved = HotkeyOverrides::new();
+    for (action, keys) in [
+        (LEFT, "ctrl-left"),
+        (UNDO, "f8"),
+        (EDIT, "f7"),
+        (INSPECT, "f6"),
+    ] {
+        assert!(saved.set(action, keys));
+    }
+    let mut opened = open_with(&saved);
+    opened.select(&[FIRST]);
+    opened.focus_stage();
+
+    tap(&mut opened.cx, "left");
+    assert_eq!(opened.position(FIRST), (100.0, 100.0), "the old key");
+    tap(&mut opened.cx, "ctrl-left");
+    assert_eq!(opened.position(FIRST), (99.0, 100.0));
+    tap(&mut opened.cx, UNDO_KEYS[0]);
+    assert_eq!(opened.service.undo_depth(), 1, "the old key");
+    tap(&mut opened.cx, "f8");
+    assert_eq!(opened.service.undo_depth(), 0);
+
+    let view = opened.view.clone();
+    let editing =
+        |cx: &VisualTestContext| view.read_with(cx, |view, cx| view.transform.read(cx).is_open());
+    tap(&mut opened.cx, EDIT_KEYS[0]);
+    assert!(!editing(&opened.cx), "the old key");
+    tap(&mut opened.cx, "f7");
+    assert!(editing(&opened.cx));
+    tap(&mut opened.cx, "f7");
+    assert!(!editing(&opened.cx));
+
+    let inspecting = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, cx| view.inspector.read(cx).target().is_some())
+    };
+    opened.focus_stage();
+    tap(&mut opened.cx, "alt-enter");
+    assert!(!inspecting(&opened.cx), "the old key");
+    tap(&mut opened.cx, "f6");
+    assert!(inspecting(&opened.cx));
 }
 
 #[test]
