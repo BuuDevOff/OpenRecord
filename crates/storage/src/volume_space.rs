@@ -16,7 +16,7 @@ use std::path::Path;
 use openrecord_application::ports::volume_space::{
     VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
 };
-use tracing::warn;
+use tracing::{debug, warn};
 
 /// Reads free space through the operating system.
 #[derive(Debug, Default, Clone, Copy)]
@@ -35,8 +35,17 @@ impl VolumeSpaceProbe for FsVolumeSpace {
                 }
             })
             .map_err(|error| {
-                warn!(kind = ?error.kind(), "free space could not be read");
-                space_error(folder, &error)
+                let means = space_error(folder, &error);
+                // A folder not made yet is asked about on purpose: the
+                // Instant Delay's is made when the delay first starts, and
+                // its page then reads the folder above. A warning is sent
+                // as an error report; whoever needs the folder says so.
+                if means == VolumeSpaceError::Unavailable {
+                    debug!(kind = ?error.kind(), "no such folder to read free space of");
+                } else {
+                    warn!(kind = ?error.kind(), "free space could not be read");
+                }
+                means
             })?;
         Ok(VolumeSpace {
             available: read.available_space(),

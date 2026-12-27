@@ -11,6 +11,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening the Instant Delay settings before its first use no longer counts as
+  an error, nor sends a report.
+
 ## [0.8.3-alpha.3] - 2026-12-28
 
 The third alpha again, with a new number so that every earlier version can
