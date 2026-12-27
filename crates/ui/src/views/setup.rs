@@ -40,6 +40,8 @@ use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 /// The window's size, in logical pixels.
 const WIDTH: f32 = 500.0;
 const HEIGHT: f32 = 440.0;
+/// Its height when it uninstalls: a sentence and two buttons.
+const UNINSTALL_HEIGHT: f32 = 270.0;
 /// Its height when it only shows the progress of an update.
 const UPDATE_HEIGHT: f32 = 170.0;
 
@@ -106,10 +108,10 @@ pub fn run_setup(
         cx.set_reduce_motion(reduced);
         let found = setup.find();
         let title = text(title(task, &found), locale.language());
-        let height = if task == SetupTask::Update {
-            UPDATE_HEIGHT
-        } else {
-            HEIGHT
+        let height = match task {
+            SetupTask::Install => HEIGHT,
+            SetupTask::Uninstall => UNINSTALL_HEIGHT,
+            SetupTask::Update => UPDATE_HEIGHT,
         };
         let bounds = Bounds::centered(None, size(px(WIDTH), px(height)), cx);
         let options = WindowOptions {
