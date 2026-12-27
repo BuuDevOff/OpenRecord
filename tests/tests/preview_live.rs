@@ -362,6 +362,8 @@ fn run_size(
         },
         PreviewConfig {
             max_size: Size::new(2560, 1440),
+            // The rate its earlier results were measured at.
+            frame_rate: FrameRate::FPS_30,
             ..PreviewConfig::DEFAULT
         },
     );

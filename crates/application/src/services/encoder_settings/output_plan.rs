@@ -27,6 +27,8 @@ use super::output::{
 };
 use super::program_facts::ProgramFacts;
 use super::{video_setting_refusals, SettingRefusal};
+use openrecord_media_core::FrameRate;
+
 use crate::ports::encoding::{RateControlMode, RateControlModeKind, VideoEncoderConfig};
 use crate::services::program_output::ProgramRate;
 use crate::services::software_encoding::SoftwareEncoding;
@@ -60,6 +62,14 @@ pub trait OutputEncoderSource: Send + Sync {
     /// known. Never waits.
     fn software_encoding(&self) -> Option<SoftwareEncoding> {
         None
+    }
+
+    /// The frame rate a canvas of `canvas` is encoded at by the encoder in
+    /// use: its own while none is known, and with every encoder that keeps
+    /// up with it. Never waits, never probes: the previews ask while they
+    /// draw (ADR-0372).
+    fn encoded_rate(&self, canvas: FrameRate) -> FrameRate {
+        canvas
     }
 
     /// Whether this computer has an encoder for recordings in VP9

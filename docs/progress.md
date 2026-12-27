@@ -54,6 +54,27 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Previews as fast as their canvas and their display
+
+- Task / milestone: the owner's rule that no fixed number limits a
+  preview, ADR-0372 (proposed).
+- What it does: the stage, the Program and Mobile views and the
+  projectors draw at the rate their canvas is encoded at, limited by the
+  display their own window is on, instead of 30 a second. Both are read
+  while the preview runs. A preview no longer waits 50 ms for a "finished"
+  event the graphics driver does not send.
+- Tests: the suites of the application, compositor, gpu, platform, ui and
+  desktop crates, 5371 passed, 0 failed, 28 ignored; clippy on the whole
+  workspace; the architecture and secrets checks. Windows only, one machine.
+- Measured on an RTX 3090 Ti, three previews in a row: 30.1, 60.1, 120.0
+  and 144.0 pictures a second reached for as many asked, 201.1 for 240.
+  Before the fix of the event, 6.4 at 30, 60, 120 and 144.
+- Limitations: Windows only for the display's rate; elsewhere the
+  canvas's counts alone. Not looked at on screen, nor with a window moved
+  between two real displays, a changed mode or an unplugged display. The
+  processor's share was not measured. A hidden preview closes its captures
+  and draws nothing, but its renderer keeps its graphics memory.
+
 ### 2026-12-27 — Adding a channel by signing in
 
 - Task / milestone: platform sign-in, ADR-0370 (proposed).

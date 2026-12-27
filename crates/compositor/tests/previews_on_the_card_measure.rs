@@ -4,7 +4,8 @@
 //!
 //! `cargo test --release -p openrecord-compositor --test
 //! previews_on_the_card_measure through_memory -- --ignored --nocapture`,
-//! then `on_the_card`.
+//! then `on_the_card`. `on_the_card_at_each_rate` draws them as often as
+//! canvases of 30 to 240 pictures a second do (ADR-0372).
 
 #![cfg(windows)]
 // Counts and durations far below 2^52.
@@ -23,9 +24,10 @@ use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
 const SIZE: (u32, u32) = (3440, 1440);
 const PREVIEWS: usize = 3;
-const PICTURES: u32 = 300;
+const SECONDS: u32 = 10;
 
-fn measure(through_memory: bool) {
+fn measure(through_memory: bool, rate: u32) {
+    let pictures = SECONDS * rate;
     let capture = D3d11Device::create(AdapterPreference::Default).expect("a hardware adapter");
     let previews: Vec<_> = (0..PREVIEWS)
         .map(|_| {
@@ -55,8 +57,8 @@ fn measure(through_memory: bool) {
     let (mut busy, mut slowest) = (Duration::ZERO, Duration::ZERO);
     let begun = Instant::now();
     let mut last = None;
-    for picture in 0..PICTURES {
-        let due = begun + Duration::from_micros(33_333) * picture;
+    for picture in 0..pictures {
+        let due = begun + Duration::from_secs(1) * picture / rate;
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
         let started = Instant::now();
         let texture = pool.acquire(SIZE.0, SIZE.1).unwrap();
@@ -100,11 +102,12 @@ fn measure(through_memory: bool) {
         .map(|device| device.transfers().upload_bytes + device.transfers().readback_bytes)
         .sum();
     println!(
-        "through memory {through_memory}: {:.2} ms a picture (slowest {:.1}), {:.1} MiB a picture \
-         over the bus",
-        busy.as_secs_f64() * 1e3 / f64::from(PICTURES),
+        "through memory {through_memory}, {rate} a second: {:.1} reached, {:.2} ms a picture \
+         (slowest {:.1}), {:.1} MiB a picture over the bus",
+        f64::from(pictures) / begun.elapsed().as_secs_f64(),
+        busy.as_secs_f64() * 1e3 / f64::from(pictures),
         slowest.as_secs_f64() * 1e3,
-        moved as f64 / f64::from(PICTURES) / 1_048_576.0,
+        moved as f64 / f64::from(pictures) / 1_048_576.0,
     );
     // Its memory is read from outside meanwhile.
     std::thread::sleep(Duration::from_secs(1));
@@ -114,11 +117,19 @@ fn measure(through_memory: bool) {
 #[test]
 #[ignore = "measurement on the hardware adapter"]
 fn through_memory() {
-    measure(true);
+    measure(true, 30);
 }
 
 #[test]
 #[ignore = "measurement on the hardware adapter"]
 fn on_the_card() {
-    measure(false);
+    measure(false, 30);
+}
+
+#[test]
+#[ignore = "measurement on the hardware adapter"]
+fn on_the_card_at_each_rate() {
+    for rate in [30, 60, 120, 144, 240] {
+        measure(false, rate);
+    }
 }

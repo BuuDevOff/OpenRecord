@@ -46,9 +46,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 - Open Record is now an alpha, no longer a pre-alpha.
 - The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
+- Previews and projectors are no longer held to 30 pictures a second: each
+  runs at the frame rate its canvas is recorded at, up to what the display
+  its window is on can show, and follows a change of either at once.
 
 ### Fixed
 
+- Previews no longer drop to about 6 pictures a second with a graphics
+  driver that does not say when a picture is finished.
 - With an Instant Delay, a replay shown while the delay grew could contain
   images captured before Go Live, when the replay buffer already held some.
 

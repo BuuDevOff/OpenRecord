@@ -173,6 +173,7 @@ use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
 use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::ProgramOutputs;
+use openrecord_application::services::program_preview::rate::{PreviewedCanvas, RateSource};
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
@@ -604,6 +605,8 @@ fn go_live(
     make: impl Fn() -> StreamingService,
 ) -> Arc<LiveService> {
     services.output_encoder = recording::output_encoder(program);
+    // The previews draw as often as it is given a picture (ADR-0372).
+    preview::rate::program_encoding().follow(&services.output_encoder);
     #[cfg(windows)]
     recording::offer_graphics_cards(services, program);
     let outputs = Arc::clone(&program.outputs);
@@ -1394,6 +1397,7 @@ fn previews_on(mut services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServi
             ports(preview::renderer(Arc::clone(&clock))),
             &media,
         )
+        .with_rates(preview_rates(&services, StudioCanvas::Pc))
         .with_sound_clock(Arc::clone(&clock))
         .with_render_metrics(Arc::clone(stats::media_metrics()) as _, Arc::clone(&clock)),
     );
@@ -1432,6 +1436,7 @@ fn with_studio(
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
     let program = Arc::new(
         program_preview(scenes, ports, media)
+            .with_rates(preview_rates(&services, StudioCanvas::Pc))
             .with_program(Arc::clone(&studio), StudioCanvas::Pc, Arc::clone(&clock))
             .with_sound_clock(Arc::clone(&clock))
             .with_transitions(preview::transitions(clock)),
@@ -1518,6 +1523,16 @@ fn with_video_devices(services: UiServices) -> UiServices {
 #[cfg(not(windows))]
 fn with_video_devices(services: UiServices) -> UiServices {
     services
+}
+
+/// How often a preview of `canvas` draws: as often as the canvas of
+/// Settings > Video it shows is recorded (ADR-0372).
+fn preview_rates(services: &UiServices, canvas: StudioCanvas) -> RateSource {
+    preview::rate::rates_of(
+        Arc::clone(&services.preferences),
+        PreviewedCanvas::Studio(canvas),
+        Arc::clone(preview::rate::program_encoding()),
+    )
 }
 
 /// The preview of the active scene of `scenes`, drawn through `ports`,

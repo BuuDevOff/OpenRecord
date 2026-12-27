@@ -147,6 +147,10 @@ impl UnderLoad {
 }
 
 impl PreviewRenderer for UnderLoad {
+    fn paced_at(&self, interval: Duration) {
+        self.inner.paced_at(interval);
+    }
+
     fn admits(&self, changed: bool) -> bool {
         self.read_load();
         self.inner.admits(changed)

@@ -24,6 +24,14 @@
 //!   notifications and `WTSRegisterSessionNotification`, received by a
 //!   hidden window of the same thread.
 //!
+//! - **Refresh rate.** The display that holds most of the watched window
+//!   (`MonitorFromWindow` of that window, never of the pointer or of the
+//!   foreground window) is looked up at each check while the region is
+//!   drawn, so a window moved to another display is followed from the same
+//!   events. The rate of a display is kept for 2 s of events, and read again after
+//!   `WM_DISPLAYCHANGE` (a mode changed, a display plugged or unplugged),
+//!   which the hidden window receives (ADR-0372).
+//!
 //! When unsure, the answer is "visible". Linux and macOS answer
 //! [`Exposure::Unknown`], and callers rely on GPUI's own visibility there.
 //!

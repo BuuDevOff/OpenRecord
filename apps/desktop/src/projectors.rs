@@ -7,6 +7,9 @@
 //! - The Preview is the active scene, as the stage draws it.
 //! - A scene is drawn whichever one is active.
 //!
+//! Each is drawn at the frame rate of the canvas it is shown at
+//! ([`rates_of`], ADR-0372).
+//!
 //! Every projector captures through the port the stage and the Program
 //! view share, so a source they show is captured once (ADR-0194). Each
 //! has a renderer of its own, which makes its GPU device with its first
@@ -18,8 +21,10 @@
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use openrecord_application::ports::compositor::StingerOverlay;
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{PreviewRenderer, ProgramPreview};
 use openrecord_application::ports::projector::{ProjectorFeeds, ProjectorWindow};
+use openrecord_application::services::program_preview::rate::PreviewedCanvas;
 use openrecord_application::services::program_preview::{PreviewPorts, ProgramPreviewService};
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
@@ -28,6 +33,7 @@ use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::MediaClock;
 use openrecord_ui::UiServices;
 
+use crate::preview::rate::{program_encoding, rates_of};
 use crate::preview_media::PreviewMedia;
 
 /// The ports of a preview that draws with the renderer given.
@@ -78,6 +84,7 @@ fn drawn_with(
             renderer,
             media,
             stingers,
+            preferences: Arc::clone(&services.preferences),
         })),
         ..services
     }
@@ -133,6 +140,8 @@ struct AppProjectors {
     renderer: RendererOf,
     media: PreviewMedia,
     stingers: Arc<Stingers>,
+    /// Where the canvases, and so their frame rates, are kept.
+    preferences: Arc<dyn PreferencesStore>,
 }
 
 impl ProjectorFeeds for AppProjectors {
@@ -142,7 +151,12 @@ impl ProjectorFeeds for AppProjectors {
             (self.ports)((self.renderer)()),
             &self.media,
         )
-        .with_canvas(window.canvas);
+        .with_canvas(window.canvas)
+        .with_rates(rates_of(
+            Arc::clone(&self.preferences),
+            PreviewedCanvas::Canvas(window.source.canvas()),
+            Arc::clone(program_encoding()),
+        ));
         match window.source {
             ProjectorSource::Canvas(_) => {
                 let canvas = StudioCanvas::of_mode(window.mode);

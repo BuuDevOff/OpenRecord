@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
@@ -27,7 +27,7 @@ use openrecord_application::ports::recorder::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
-use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
+use openrecord_domain::canvas::{CanvasSet, CanvasSetup, FrameRate};
 use openrecord_domain::ids::{DestinationId, SceneId};
 use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
@@ -53,6 +53,8 @@ pub(super) struct CountingPreview {
     opens: AtomicUsize,
     stops: AtomicUsize,
     reads: AtomicUsize,
+    /// The refresh rate it was last told.
+    refresh: Mutex<Option<FrameRate>>,
 }
 
 impl CountingPreview {
@@ -73,6 +75,10 @@ impl CountingPreview {
 }
 
 impl ProgramPreview for CountingPreview {
+    fn shown_at(&self, refresh: Option<FrameRate>) {
+        *self.refresh.lock().unwrap() = refresh;
+    }
+
     fn status(&self) -> PreviewStatus {
         if self.running() {
             PreviewStatus::Running {
@@ -501,4 +507,22 @@ fn the_mobile_canvas_of_the_stage_draws_while_it_is_in_use_and_switched_on() {
     o.tracker.set(Exposure::Covered);
     frames(&mut o.cx, 60);
     assert!(!o.prepared.running());
+}
+
+#[test]
+fn the_program_and_the_mobile_views_are_told_their_display_s_refresh_rate() {
+    let mut o = open(SIZES[1].0, SIZES[1].1, |scenes| {
+        Some(Arc::new(StudioService::new(Arc::clone(scenes))))
+    });
+    press(&mut o.cx, STUDIO_MODE.keys);
+    let rate = Some(FrameRate { num: 144, den: 1 });
+    o.tracker
+        .set_refresh_rate(NativeWindow::from_raw(0x5a), rate);
+    frames(&mut o.cx, 6);
+    for (name, preview) in [("program", &o.program), ("mobile", &o.prepared)] {
+        if preview.running() {
+            assert_eq!(*preview.refresh.lock().unwrap(), rate, "{name}");
+        }
+    }
+    assert!(o.program.running());
 }

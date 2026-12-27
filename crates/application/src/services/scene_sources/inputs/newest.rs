@@ -27,15 +27,20 @@ use crate::ports::capture::{CapturedVideoFrame, VideoFrameReceiver};
 /// The last frames that came, none of them taken yet.
 #[derive(Default)]
 struct Waiting {
+    /// How far apart two frames are to be drawn one after the other: a
+    /// little over half a tick, so those of a source twice as fast as the
+    /// ticks are not.
+    apart: Duration,
     newest: Option<CapturedVideoFrame>,
     /// The one before `newest`, when it has a tick of its own.
     before: Option<CapturedVideoFrame>,
 }
 
 impl Waiting {
-    /// `frame` came. The one before it is kept when they are at least
-    /// `apart` from each other.
-    fn push(&mut self, frame: CapturedVideoFrame, apart: Duration) {
+    /// `frame` came. The one before it is kept when they are far enough
+    /// apart.
+    fn push(&mut self, frame: CapturedVideoFrame) {
+        let apart = self.apart;
         self.before = self
             .newest
             .take()
@@ -54,12 +59,13 @@ fn since(before: &CapturedVideoFrame, frame: &CapturedVideoFrame) -> Option<Dura
     u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
+/// How far apart two frames read every `tick` have a tick each.
+fn apart(tick: Duration) -> Duration {
+    tick * 11 / 20
+}
+
 struct Kept {
     frames: VideoFrameReceiver,
-    /// How far apart two frames are to be drawn one after the other: a
-    /// little over half a tick, so those of a source twice as fast as the
-    /// ticks are not.
-    apart: Duration,
     /// Frames are taken off the queue under this lock only, so an older
     /// one never replaces a newer one.
     waiting: Mutex<Waiting>,
@@ -72,7 +78,7 @@ impl Kept {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match self.frames.try_recv() {
-                Ok(frame) => waiting.push(frame, self.apart),
+                Ok(frame) => waiting.push(frame),
                 Err(TryRecvError::Empty) => return (waiting, true),
                 Err(TryRecvError::Disconnected) => return (waiting, false),
             }
@@ -93,8 +99,10 @@ impl Newest {
     pub(super) fn follow(frames: VideoFrameReceiver, tick: Duration) -> Self {
         let kept = Arc::new(Kept {
             frames,
-            apart: tick * 11 / 20,
-            waiting: Mutex::default(),
+            waiting: Mutex::new(Waiting {
+                apart: apart(tick),
+                ..Waiting::default()
+            }),
         });
         let (stop, stopped) = crossbeam_channel::bounded(0);
         let followed = Arc::clone(&kept);
@@ -106,6 +114,11 @@ impl Newest {
             warn!(%error, "could not start a capture's follower thread");
         }
         Self { kept, _stop: stop }
+    }
+
+    /// It is read once every `tick` from now on.
+    pub(super) fn read_every(&self, tick: Duration) {
+        self.kept.drain().0.apart = apart(tick);
     }
 
     /// The frame to draw at this tick, if one came: the newest, or the one

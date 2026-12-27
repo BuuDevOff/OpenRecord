@@ -16,15 +16,25 @@
 //! Where the platform cannot tell at all, it answers [`Exposure::Unknown`],
 //! and callers rely on the UI toolkit's own window visibility.
 //!
+//! A watch also tells the refresh rate of the display its window is on, so
+//! that a preview draws no more often than that display shows
+//! (ADR-0372). It is the display that holds most of that very window:
+//! where the pointer is, which window has the focus and which display is
+//! the primary one play no part. `None` where it cannot be known.
+//!
 //! Changes are delivered as in `services::scene::notify`: the watch keeps
 //! the newest value, and each subscriber has a `futures` channel with one
 //! slot, so bursts coalesce into one wake and nothing ever blocks.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use futures::channel::mpsc;
 use futures::StreamExt;
+
+/// For the trackers, which need no other type of the media crate.
+pub use openrecord_media_core::FrameRate;
 
 /// A native top-level window, opaque to the application layer: the `HWND`
 /// on Windows.
@@ -135,6 +145,8 @@ pub struct WatchedRegion {
 struct WatchState {
     region: ClientRect,
     exposure: Exposure,
+    /// Of the display the window is on, when known.
+    refresh_rate: Option<FrameRate>,
     /// One per subscriber; emptied when the watch is dropped, which ends
     /// every subscription.
     senders: Vec<mpsc::Sender<()>>,
@@ -178,13 +190,36 @@ impl WatchedRegion {
             return false;
         }
         state.exposure = exposure;
-        state
-            .senders
-            .retain_mut(|sender| match sender.try_send(()) {
-                Ok(()) => true,
-                Err(error) => !error.is_disconnected(),
-            });
+        state.wake();
         true
+    }
+
+    /// The refresh rate of the display the window is on, when known.
+    #[must_use]
+    pub fn refresh_rate(&self) -> Option<FrameRate> {
+        self.state().refresh_rate
+    }
+
+    /// Record the refresh rate of the display the window is on now, waking
+    /// every subscriber when it differs from the previous one. Returns
+    /// whether it did. Ignored once closed.
+    pub fn publish_refresh_rate(&self, rate: Option<FrameRate>) -> bool {
+        let mut state = self.state();
+        if state.closed || state.refresh_rate == rate {
+            return false;
+        }
+        state.refresh_rate = rate;
+        state.wake();
+        true
+    }
+}
+
+impl WatchState {
+    fn wake(&mut self) {
+        self.senders.retain_mut(|sender| match sender.try_send(()) {
+            Ok(()) => true,
+            Err(error) => !error.is_disconnected(),
+        });
     }
 }
 
@@ -219,6 +254,7 @@ impl ExposureWatch {
             state: Mutex::new(WatchState {
                 region,
                 exposure: initial,
+                refresh_rate: None,
                 senders: Vec::new(),
                 closed: false,
             }),
@@ -248,6 +284,12 @@ impl ExposureWatch {
         self.shared.exposure()
     }
 
+    /// The refresh rate of the display the window is on, when known.
+    #[must_use]
+    pub fn refresh_rate(&self) -> Option<FrameRate> {
+        self.shared.refresh_rate()
+    }
+
     /// Watch `region` from now on. Does nothing when it is the region
     /// already watched, so it can be called at every layout.
     pub fn set_region(&self, region: ClientRect) {
@@ -261,7 +303,7 @@ impl ExposureWatch {
         (self.wake)();
     }
 
-    /// A stream of changes to the answer.
+    /// A stream of changes to the answer or to the refresh rate.
     #[must_use]
     pub fn changes(&self) -> ExposureChanges {
         // A buffer of zero gives each sender one guaranteed slot, and there
@@ -297,7 +339,8 @@ pub struct ExposureChanges {
 }
 
 impl ExposureChanges {
-    /// Wait for the answer to change, and return the newest one. Several
+    /// Wait for the answer or the refresh rate to change, and return the
+    /// newest answer. Several
     /// changes since the last call wake once. `None` once the watch was
     /// dropped.
     pub async fn changed(&mut self) -> Option<Exposure> {
@@ -325,6 +368,8 @@ pub struct ManualExposureTracker {
 #[derive(Debug, Default)]
 struct Manual {
     exposure: Exposure,
+    /// The refresh rate of the display each window is on.
+    refresh_rates: HashMap<NativeWindow, Option<FrameRate>>,
     watches: Vec<Weak<WatchedRegion>>,
     wakes: usize,
 }
@@ -361,6 +406,17 @@ impl ManualExposureTracker {
         });
     }
 
+    /// Put `window` on a display of `rate`, or of one nobody knows.
+    pub fn set_refresh_rate(&self, window: NativeWindow, rate: Option<FrameRate>) {
+        let mut inner = self.inner();
+        inner.refresh_rates.insert(window, rate);
+        for watch in inner.watches.iter().filter_map(Weak::upgrade) {
+            if watch.window() == window {
+                watch.publish_refresh_rate(rate);
+            }
+        }
+    }
+
     /// The window and region of every watch not dropped yet.
     #[must_use]
     pub fn watched(&self) -> Vec<(NativeWindow, ClientRect)> {
@@ -390,6 +446,7 @@ impl ExposureTracker for ManualExposureTracker {
                 lock(&tracker).wakes += 1;
             }
         });
+        shared.publish_refresh_rate(inner.refresh_rates.get(&window).copied().flatten());
         inner.watches.push(Arc::downgrade(&shared));
         watch
     }
@@ -526,6 +583,25 @@ mod tests {
         assert_eq!(watch.exposure(), Exposure::Cloaked);
         assert_eq!(shared.window(), WINDOW);
         assert_eq!(shared.region(), REGION);
+    }
+
+    #[test]
+    fn the_refresh_rate_is_that_of_the_window_s_own_display() {
+        let other = NativeWindow::from_raw(0x5678);
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        tracker.set_refresh_rate(WINDOW, Some(FrameRate::FPS_60));
+        let (first, second) = (tracker.watch(WINDOW, REGION), tracker.watch(other, REGION));
+        assert_eq!(first.refresh_rate(), Some(FrameRate::FPS_60));
+        assert_eq!(second.refresh_rate(), None, "not known");
+        let (mut moved, mut stayed) = (first.changes(), second.changes());
+        let fast = FrameRate { num: 144, den: 1 };
+        tracker.set_refresh_rate(WINDOW, Some(fast));
+        assert_eq!(block_on(moved.changed()), Some(Exposure::Visible));
+        assert_eq!(first.refresh_rate(), Some(fast));
+        assert_eq!(stayed.changed().now_or_never(), None);
+        // The same rate again wakes nobody.
+        tracker.set_refresh_rate(WINDOW, Some(fast));
+        assert_eq!(moved.changed().now_or_never(), None);
     }
 
     #[test]

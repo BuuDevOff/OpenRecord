@@ -130,7 +130,11 @@ impl PreviewRun {
                 images: Arc::new(NoImages),
                 renderer: Arc::new(observed),
             },
-            PreviewConfig::DEFAULT,
+            // The rate its earlier results were measured at.
+            PreviewConfig {
+                frame_rate: FrameRate::FPS_30,
+                ..PreviewConfig::DEFAULT
+            },
         );
         preview.start(PREVIEW.0, PREVIEW.1);
         Ok(Self {

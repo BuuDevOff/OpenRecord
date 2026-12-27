@@ -50,10 +50,12 @@ pub(crate) fn with_mobile_preview(
     media: &PreviewMedia,
 ) -> UiServices {
     let scenes = Arc::clone(&services.scenes.service);
+    let rates = crate::preview_rates(&services, StudioCanvas::Mobile);
     if let Some(studio) = services.studio.shared(&scenes).cloned() {
         services.studio.mobile_preview = Some(Arc::new(
             crate::program_preview(scenes, ports, media)
                 .with_canvas(Size::new(1080, 1920))
+                .with_rates(rates)
                 .with_prepared(studio, StudioCanvas::Mobile),
         ));
     }
@@ -77,10 +79,12 @@ pub(crate) fn with_mobile_program(
     let Some(studio) = services.studio.shared(&scenes).cloned() else {
         return services;
     };
+    let rates = crate::preview_rates(&services, StudioCanvas::Mobile);
     let program = Arc::new(
         // The standard Mobile canvas, as the PC view has the standard PC one.
         crate::program_preview(scenes, ports, media)
             .with_canvas(Size::new(1080, 1920))
+            .with_rates(rates)
             .with_program(studio, StudioCanvas::Mobile, Arc::clone(&clock))
             .with_transitions(crate::preview::transitions(clock)),
     );

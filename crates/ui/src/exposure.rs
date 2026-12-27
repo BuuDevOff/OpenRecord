@@ -15,6 +15,9 @@
 //! tracker is unsure it answers visible: a hidden preview the user is
 //! looking at is worse than one drawn for nobody.
 //!
+//! It also tells the refresh rate of the display the window is on, which
+//! limits how often a preview draws ([`Exposed::refresh_rate`]).
+//!
 //! Two views use it: the Production tab, whose resource sampling runs only
 //! while some of the tab can be seen, and the preview stage, which pulls
 //! and draws preview frames only while some of the PC canvas can be seen.
@@ -43,6 +46,7 @@ use gpui::{canvas, prelude::*, Bounds, Context, Entity, Pixels, Task, Window};
 use openrecord_application::ports::exposure::{
     ClientRect, Exposure, ExposureChanges, ExposureTracker, ExposureWatch, NativeWindow,
 };
+use openrecord_domain::canvas::FrameRate;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::services::UiServices;
@@ -77,6 +81,12 @@ impl Exposed {
     /// The newest answer.
     pub fn exposure(&self) -> Exposure {
         self.tracking.exposure
+    }
+
+    /// The refresh rate of the display the element's own window is on, when
+    /// known: more pictures a second than that cannot be seen (ADR-0372).
+    pub fn refresh_rate(&self) -> Option<FrameRate> {
+        self.tracking.refresh_rate
     }
 
     /// Whether to draw the element in `window` now: GPUI says the window is
@@ -154,6 +164,8 @@ struct Tracking {
     watch: Option<ExposureWatch>,
     /// The newest answer; [`Exposure::Unknown`] until a watch starts.
     exposure: Exposure,
+    /// The refresh rate of the display the window is on, when known.
+    refresh_rate: Option<FrameRate>,
 }
 
 /// What a layout of the probe asks of the entity.
@@ -186,6 +198,7 @@ impl Tracking {
         let watch = tracker.watch(window, region);
         let changes = watch.changes();
         let initial = watch.exposure();
+        self.refresh_rate = watch.refresh_rate();
         self.watch = Some(watch);
         // Laid out during a frame: redraw only if drawing must change.
         let redraw = initial.should_render() != self.exposure.should_render();
@@ -193,13 +206,15 @@ impl Tracking {
         Placed::Started { changes, redraw }
     }
 
-    /// Take the tracker's newest answer. Returns whether it changed, so
-    /// that the views using it redraw.
+    /// Take the tracker's newest answer, and the display's refresh rate.
+    /// Returns whether either changed, so that the views using it redraw.
     fn set(&mut self, exposure: Exposure) -> bool {
-        if self.exposure == exposure {
+        let refresh_rate = self.watch.as_ref().and_then(ExposureWatch::refresh_rate);
+        if self.exposure == exposure && self.refresh_rate == refresh_rate {
             return false;
         }
         self.exposure = exposure;
+        self.refresh_rate = refresh_rate;
         true
     }
 }

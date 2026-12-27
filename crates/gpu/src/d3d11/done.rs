@@ -43,9 +43,84 @@ impl Done {
     }
 }
 
+/// Longest sleep of a reader before it looks at the device again: a device
+/// that is lost may never say that a frame is finished.
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
+/// Sleep between two looks when the event cannot be relied on, or came
+/// before the frame can be mapped. `sleep` is precise on Windows, where a
+/// wait with a limit may end 15.6 ms late.
+const SHORTLY: Duration = Duration::from_micros(200);
+
+/// How a reader sleeps until the GPU has finished: on the event, or, once
+/// that has failed it, between short looks. With one driver the event often
+/// comes late or not at all, and a picture ready in under a millisecond
+/// then took the whole of [`LOOK_AGAIN`] (ADR-0372).
+#[derive(Debug, Default)]
+pub(super) struct Patience {
+    /// The last wait ended without its event.
+    timed_out: bool,
+    /// A frame was ready and its event had not said so: events are not
+    /// waited for any more.
+    failed: bool,
+}
+
+impl Patience {
+    /// Sleep before the next look at the device.
+    pub(super) fn sleep(&mut self, done: &Done) {
+        if self.failed {
+            std::thread::sleep(SHORTLY);
+            return;
+        }
+        self.timed_out = !done.wait(LOOK_AGAIN);
+        if !self.timed_out {
+            std::thread::sleep(SHORTLY);
+        }
+    }
+
+    /// The frame was still being drawn at the last look: a wait that ended
+    /// without its event was right to.
+    pub(super) fn still_drawing(&mut self) {
+        self.timed_out = false;
+    }
+
+    /// The frame could be mapped.
+    pub(super) fn mapped(&mut self) {
+        self.failed |= std::mem::take(&mut self.timed_out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+
+    #[test]
+    fn an_event_that_does_not_come_costs_one_long_wait_only() {
+        let (done, mut patience) = (Done::new().unwrap(), Patience::default());
+        patience.sleep(&done);
+        patience.mapped();
+        assert!(patience.failed);
+        let started = Instant::now();
+        for _ in 0..5 {
+            patience.sleep(&done);
+            patience.mapped();
+        }
+        // Five long waits are 250 ms.
+        assert!(started.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn a_gpu_that_is_only_slow_keeps_the_event() {
+        let (done, mut patience) = (Done::new().unwrap(), Patience::default());
+        patience.sleep(&done);
+        patience.still_drawing();
+        done.set();
+        patience.sleep(&done);
+        patience.mapped();
+        assert!(!patience.failed);
+    }
 
     #[test]
     fn one_signal_ends_one_wait() {

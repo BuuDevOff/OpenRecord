@@ -278,6 +278,7 @@ supersede an earlier one; we never edit history.
 | [0369](0369-telemetry-version-2.md) | Statistics, second version | Proposed |
 | [0370](0370-adding-a-channel-by-signing-in.md) | Adding a channel by signing in | Proposed |
 | [0371](0371-an-installer-of-our-own.md) | An installer of our own | Proposed |
+| [0372](0372-previews-as-fast-as-their-canvas.md) | Previews as fast as their canvas and their display | Proposed |
 
 ## Writing a new ADR
 

@@ -106,6 +106,8 @@ fn rig() -> Rig {
     let pipeline = Arc::new(Pipeline::default());
     let load = Arc::new(ProgramLoad::new());
     let preview = around(Arc::clone(&drawing) as _, Arc::clone(&clock) as _, &load);
+    // Said by the preview as it starts.
+    preview.paced_at(Duration::from_millis(33));
     Rig {
         clock,
         drawing,
@@ -363,6 +365,10 @@ struct Asked {
 }
 
 impl PreviewRenderer for Asked {
+    fn paced_at(&self, interval: Duration) {
+        self.inner.paced_at(interval);
+    }
+
     fn admits(&self, changed: bool) -> bool {
         let admitted = self.inner.admits(changed);
         self.asks.fetch_add(1, Ordering::SeqCst);
