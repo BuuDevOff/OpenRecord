@@ -2,6 +2,7 @@
 //! filtered by category. Platforms that only offer sign-in are shown
 //! dimmed and cannot be picked; the custom server always comes last.
 
+use crate::views::settings::page::settings_panel;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, Context, Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful};
@@ -11,7 +12,7 @@ use super::catalog::{
     auth_label, category_counts, category_label, is_custom, is_selectable, platform_count, visible,
 };
 use super::Flow;
-use crate::components::{button, glass_panel, platform_badge, segmented, ButtonKind, OnChange};
+use crate::components::{button, platform_badge, segmented, ButtonKind, OnChange};
 use crate::locale::{say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -60,7 +61,7 @@ impl SettingsView {
             )
             .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
 
-        let mut panel = glass_panel(palette)
+        let mut panel = settings_panel(palette)
             .id("platform-picker")
             .gap(px(spacing::M))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {

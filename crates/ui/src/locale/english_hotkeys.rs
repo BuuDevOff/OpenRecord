@@ -54,6 +54,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Choose the canvases a Transition acts on: both, PC or Mobile",
     ),
     (Key::HotkeysSaveClip, "Save a clip of the last moments"),
+    (Key::HotkeysSaveClip1, "Save a clip of the first shorter length"),
+    (Key::HotkeysSaveClip2, "Save a clip of the second shorter length"),
+    (Key::HotkeysSaveClip3, "Save a clip of the third shorter length"),
     (Key::HotkeysLibrary, "Open or close the recordings library"),
     (Key::HotkeysDelayOn, "Turn the last Instant Delay used on"),
     (Key::HotkeysDelayOff, "Turn Instant Delay off"),
@@ -142,7 +145,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysFixedPreview, "Escape cannot be changed; the other keys below are changed in the list of scenes and sources."),
     (Key::HotkeysMovesInLists, "{keys} moves through the lists. Hold Ctrl or Alt with it."),
     (Key::HotkeysMovesInListsMac, "{keys} moves through the lists. Hold Cmd, Control or Option with it."),
-    (Key::HotkeysMixerKeys, "The mixer, the patchbay and the routing matrix keep their own keys."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,
@@ -225,35 +227,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Could not save the switch: {error}. Nothing changed.",
     ),
     // The page.
-    (Key::HotkeysControls, "Text fields, sliders and Settings"),
-    (
-        Key::HotkeysStreamKeys,
-        "Stream keys are never copied or cut.",
-    ),
-    (
-        Key::HotkeysTextKeys,
-        "Text fields: Ctrl+arrows move by word; Ctrl+A, C, X and V select, copy, cut and \
-         paste; Enter confirms, Escape cancels.",
-    ),
-    (
-        Key::HotkeysTextKeysMac,
-        "Text fields: Option+arrows move by word; Command+A, C, X and V select, copy, cut and \
-         paste; Return confirms, Escape cancels.",
-    ),
-    (
-        Key::HotkeysSliderKeys,
-        "Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and End to the ends.",
-    ),
-    (
-        Key::HotkeysSettingsKeys,
-        "Settings: Ctrl+F searches the settings, Up and Down pick a result and Enter opens it; \
-         Up and Down change page in the list; Tab and Shift+Tab move between controls.",
-    ),
-    (
-        Key::HotkeysSettingsKeysMac,
-        "Settings: Command+F searches the settings, Up and Down pick a result and Return opens \
-         it; Up and Down change page in the list; Tab and Shift+Tab move between controls.",
-    ),
     (Key::HotkeysOr, "or"),
     (Key::HotkeysSpoken, "{keys}: {action}"),
     (Key::HotkeysInBackground, "In background"),

@@ -23,8 +23,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UploadSpeed, "Débit d’envoi (kb/s)"),
     (
         Key::UploadSpeedHelp,
-        "Lancer le direct prévient avant de démarrer quand le direct demande davantage. \
-         Laissez le champ vide si vous ne le connaissez pas.",
+        "Lancer le direct prévient quand le direct demande davantage. Laissez vide si vous ne le connaissez pas.",
     ),
     (
         Key::UploadSpeedNotANumber,
@@ -38,8 +37,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UploadRelay, "Relais"),
     (
         Key::UploadRelayHelp,
-        "Un relais est un serveur à vous qui reçoit le direct une fois et le transmet à vos \
-         chaînes. Tant qu’il est activé, Lancer le direct n’envoie le direct qu’au relais.",
+        "Votre serveur reçoit le direct une fois et le transmet à vos chaînes.",
     ),
     (Key::UploadRelayUrl, "Adresse du serveur relais"),
     (

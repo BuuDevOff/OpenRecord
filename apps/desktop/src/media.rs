@@ -40,7 +40,7 @@ use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::clip_player::{ClipPlayer, ClipSounds};
 use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
+use openrecord_application::ports::preferences::{ClipLength, DiskSpaceLimits, PreferencesStore};
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::recycle_bin::RecycleBin;
@@ -50,6 +50,7 @@ use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::ports::volume_space::VolumeSpaceProbe;
 use openrecord_application::services::clip_player::ClipPlayerService;
 use openrecord_application::services::library_pictures::LibraryPictures;
+use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
@@ -60,7 +61,7 @@ use openrecord_application::services::studio::StudioService;
 use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_capture::ImageFileLoader;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
-use openrecord_platform::SystemRecycleBin;
+use openrecord_platform::{SystemClipSignals, SystemRecycleBin};
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
 use openrecord_storage::paths::data_dir;
 use openrecord_storage::{
@@ -71,6 +72,7 @@ use openrecord_ui::media::{RecordingRemuxer, RecordingStemExporter, ReplaySaver}
 use openrecord_ui::{MediaServices, Persistence, UiServices};
 use tracing::warn;
 
+use crate::clip_feedback::ClipTold;
 use crate::recording::RemuxJobs;
 
 /// The extension of the marker a dismissal writes next to a recording
@@ -110,16 +112,22 @@ pub fn services(
             .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
             .with_space_watch(Arc::clone(&watch))
             .with_outputs_in_use(Arc::clone(outputs))
+            .with_clip_choices(Arc::clone(&services.preferences))
             .with_canvases(canvases.map(crate::recording::canvases::Canvases::outputs)),
     );
     let replay = Arc::clone(&saver);
     let media = MediaServices {
-        replay: Some(Arc::new(ReplayControl::new(move || {
+        replay: Some(Arc::new(ReplayControl::new(move |length| {
             replay
-                .save()
+                .save_length(length)
                 .map(|saved| saved.path)
                 .map_err(|error| error.to_string())
         })) as _),
+        feedback: Some(Arc::new(ClipTold::new(
+            SystemClipSignals::new(),
+            Arc::clone(&services.preferences),
+            on_air(program, canvases),
+        )) as _),
         screenshot: Some(screenshots(
             Arc::new(OnAirPicture::of(services)),
             Arc::clone(folder) as _,
@@ -128,6 +136,7 @@ pub fn services(
         library: Some(library_at_run(services.preferences_persistence, data_dir()) as _),
         screenshots: Some(Arc::new(FsScreenshotLibrary) as _),
         player: player(),
+        glance: glance(),
         pictures: Some(Arc::new(pictures()) as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(Arc::new(LibraryJob {
@@ -142,6 +151,22 @@ pub fn services(
         ..MediaServices::none()
     };
     (media, saver)
+}
+
+/// Whether `program` or one of the `canvases` beside it records or streams.
+fn on_air(
+    program: &crate::recording::Program,
+    canvases: Option<&crate::recording::canvases::Canvases>,
+) -> impl Fn() -> bool + Send + Sync + 'static {
+    let outputs = Arc::clone(&program.outputs);
+    let canvases = canvases.map(crate::recording::canvases::Canvases::outputs);
+    let runs = |outputs: &ProgramOutputs| outputs.is_recording() || outputs.is_streaming();
+    move || {
+        runs(&outputs)
+            || canvases
+                .as_ref()
+                .is_some_and(|canvases| canvases.beside().iter().any(|beside| runs(beside)))
+    }
 }
 
 /// The critical level of the disk space settings in `preferences`, the
@@ -266,6 +291,13 @@ pub fn player() -> Option<Arc<dyn ClipPlayer>> {
     Some(Arc::new(ClipPlayerService::new(videos, clip_sounds())))
 }
 
+/// A second player, for the video under the pointer: it has no sound to
+/// open.
+fn glance() -> Option<Arc<dyn ClipPlayer>> {
+    let videos = crate::scene_inputs::video_files()?;
+    Some(Arc::new(ClipPlayerService::new(videos, None)))
+}
+
 /// The sound of the videos played, on the default listening device, apart
 /// from the audio engine: it enters no mix and no track.
 #[cfg(windows)]
@@ -379,7 +411,7 @@ pub struct ReplayControl<F>(F);
 
 impl<F> ReplayControl<F>
 where
-    F: Fn() -> Result<PathBuf, String> + Send + Sync,
+    F: Fn(ClipLength) -> Result<PathBuf, String> + Send + Sync,
 {
     /// The save `save` makes.
     #[must_use]
@@ -390,10 +422,10 @@ where
 
 impl<F> ReplaySaver for ReplayControl<F>
 where
-    F: Fn() -> Result<PathBuf, String> + Send + Sync,
+    F: Fn(ClipLength) -> Result<PathBuf, String> + Send + Sync,
 {
-    fn save(&self) -> Result<PathBuf, String> {
-        (self.0)()
+    fn save(&self, length: ClipLength) -> Result<PathBuf, String> {
+        (self.0)(length)
     }
 }
 

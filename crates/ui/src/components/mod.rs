@@ -10,7 +10,7 @@ mod find_mark;
 mod focus_ring;
 mod ghost_button;
 #[cfg(test)]
-mod headless;
+pub(crate) mod headless;
 mod icon;
 mod menu;
 mod mini_studio;
@@ -59,6 +59,7 @@ pub use steps::steps;
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
 pub use toggle::{toggle, SWITCH_RADIUS};
+pub(crate) use tooltip::pointer_left;
 pub use tooltip::{pointer_tooltip, tooltip};
 
 use std::rc::Rc;

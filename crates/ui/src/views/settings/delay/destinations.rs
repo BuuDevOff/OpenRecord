@@ -16,6 +16,7 @@
 //! given a removed one's number never inherits its choices. The next Go
 //! Live uses the plan; a stream already running keeps its delays.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{
@@ -37,8 +38,8 @@ use super::super::SettingsView;
 use super::draft::error_key;
 use super::moved::{moved, Moved};
 use crate::components::{
-    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage, OnChange,
-    TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, choice, field, toggle, ButtonKind, FieldMessage, OnChange, TextInput, TextInputEvent,
+    SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -336,8 +337,8 @@ impl SettingsView {
         }
         let language = locale::language(cx);
         self.rename_plan_fields(language, cx);
-        let panel = glass_panel(palette)
-            .child(section_header(
+        let panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::DelayPlanSection, language),
                 None,
                 palette,
@@ -521,14 +522,10 @@ impl SettingsView {
         let focus = self.focus.get(MODE, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::DelayPlanModeTitle, language);
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::M))
-            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-            .child(
+        row(
+            title,
+            "",
+            Some(
                 choice(
                     MODE,
                     &labels,
@@ -538,8 +535,11 @@ impl SettingsView {
                     palette,
                     &on_select,
                 )
-                .aria_label(title),
-            )
+                .aria_label(title)
+                .into_any_element(),
+            ),
+            palette,
+        )
     }
 
     /// The field of `which`, with its help or why its text is refused.

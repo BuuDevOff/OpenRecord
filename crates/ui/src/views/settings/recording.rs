@@ -17,9 +17,19 @@
 //! catalog, and what happened is kept rather than a sentence, so a change
 //! of language shows at the next frame.
 
+use crate::views::settings::page::{category_header, section_title, settings_panel};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::appearance::preferences_persistence;
+use super::page::{column, error_note, note, page_note};
+use super::{program_facts, SettingsCategory, SettingsView};
+use crate::components::{button, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
+use crate::services::{Persistence, UiServices};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful,
 };
@@ -28,18 +38,10 @@ use openrecord_application::ports::recordings_folder::{
     FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
     RecordingsFolderState,
 };
-use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
 
-use super::appearance::preferences_persistence;
-use super::page::{column, error_note, fact_list, note, page_header};
-use super::{program_facts, SettingsView};
-use crate::components::{button, glass_panel, section_header, ButtonKind};
-use crate::locale::{self, fill, text, Key, Language};
-use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
-use crate::services::{Persistence, UiServices};
-use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
-
+mod clips;
+#[cfg(test)]
+mod clips_tests;
 mod codec;
 #[cfg(test)]
 mod codec_tests;
@@ -59,17 +61,6 @@ mod selection_tests;
 mod split;
 #[cfg(test)]
 mod split_tests;
-
-/// What the page says about the recordings on the video path of `facts`
-/// (ADR-0292).
-fn in_this_build(facts: Option<ProgramFacts>) -> [Key; 4] {
-    [
-        program_facts::recorded_picture(facts),
-        Key::RecordingFactNames,
-        Key::RecordingFactCanvas,
-        Key::RecordingFactUnreachable,
-    ]
-}
 
 /// A button of the page: what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +156,8 @@ pub(super) struct RecordingPage {
     split: split::SplitSection,
     /// The Canvases and tracks section.
     selection: selection::SelectionSection,
+    /// The Saved clips section.
+    clips: clips::ClipsSection,
 }
 
 impl RecordingPage {
@@ -172,6 +165,7 @@ impl RecordingPage {
     /// comes back.
     pub(super) fn leave(&mut self) {
         self.selection.leave();
+        self.clips.leave();
     }
 
     /// The format the next recording is written in, as the Output section
@@ -385,13 +379,15 @@ fn origin(state: &RecordingsFolderState, language: Language) -> &'static str {
     text(key, language)
 }
 
-/// What happens to a choice, said under the page title.
-pub(super) fn saving_note(persistence: Persistence, language: Language) -> &'static str {
-    let key = match persistence {
-        Persistence::Saved => Key::RecordingNoteSaved,
-        Persistence::Memory => Key::RecordingNoteMemory,
-    };
-    text(key, language)
+/// Said under a page's title when its choices last until the app closes
+/// only.
+pub(super) fn memory_note(cx: &App, palette: &Palette) -> Option<Div> {
+    (preferences_persistence(cx) == Persistence::Memory).then(|| {
+        page_note(
+            text(Key::RecordingNoteMemory, locale::language(cx)),
+            palette,
+        )
+    })
 }
 
 impl SettingsView {
@@ -406,22 +402,24 @@ impl SettingsView {
         }
         let language = locale::language(cx);
         column()
-            .child(page_header(
-                text(Key::RecordingTitle, language),
-                saving_note(preferences_persistence(cx), language),
+            .child(category_header(
+                SettingsCategory::Recording,
+                language,
                 palette,
             ))
+            .wides(memory_note(cx, palette))
+            .wides(
+                Some(program_facts::recorded_picture(program_facts::current(cx)))
+                    .filter(|fact| *fact == Key::RecordingFactDisplay)
+                    .map(|fact| page_note(text(fact, language), palette)),
+            )
             .child(self.folder_section(palette, cx))
             .child(self.names_section(palette, cx))
             .child(self.space_section(palette, cx))
             .child(self.output_section(palette, cx))
+            .children(self.clips_section(palette, cx))
             .child(self.split_section(palette, cx))
             .child(self.selection_section(palette, cx))
-            .child(fact_list(
-                text(Key::PageInThisBuild, language),
-                &in_this_build(program_facts::current(cx)).map(|key| text(key, language)),
-                palette,
-            ))
             .into_any_element()
     }
 
@@ -448,8 +446,8 @@ impl SettingsView {
                 }
             }
         });
-        glass_panel(palette)
-            .child(section_header(
+        settings_panel(palette)
+            .child(section_title(
                 text(Key::FolderSection, language),
                 None,
                 palette,
@@ -841,19 +839,14 @@ mod tests {
     #[test]
     fn the_page_says_true_short_sentences() {
         for language in Language::ALL {
-            let facts = in_this_build(None);
-            let lines = facts
-                .iter()
-                .chain(&[
-                    Key::FolderDefaultNotMade,
-                    Key::FolderChosenMissing,
-                    Key::FolderDialogFailed,
-                ])
-                .map(|key| text(*key, language))
-                .chain([
-                    saving_note(Persistence::Saved, language),
-                    saving_note(Persistence::Memory, language),
-                ]);
+            let lines = [
+                Key::FolderDefaultNotMade,
+                Key::FolderChosenMissing,
+                Key::FolderDialogFailed,
+                Key::RecordingFactDisplay,
+                Key::RecordingNoteMemory,
+            ]
+            .map(|key| text(key, language));
             for line in lines {
                 assert!(line.ends_with('.'), "{line}");
                 assert!(line.starts_with(char::is_uppercase), "{line}");
@@ -862,7 +855,7 @@ mod tests {
                 assert!(action.description(language).ends_with('.'));
             }
         }
-        assert!(saving_note(Persistence::Memory, EN).contains("resets"));
+        assert!(text(Key::RecordingNoteMemory, EN).contains("resets"));
     }
 
     #[test]
@@ -932,10 +925,6 @@ mod tests {
         assert_eq!(
             message.text(FR),
             "Ce dossier sera créé à votre premier enregistrement."
-        );
-        assert_eq!(
-            saving_note(Persistence::Saved, FR),
-            "Où vont les enregistrements. Votre choix est conservé."
         );
     }
 }

@@ -296,9 +296,9 @@ fn the_platform_picker_and_the_destination_form_have_named_stops() {
     press(&mut cx, "right");
     press(&mut cx, "right");
     press(&mut cx, "enter");
-    // Destinations, the fourth category.
+    // Destinations, the fifth category.
     tab_to(&mut cx, RAIL);
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(&mut cx, "down");
     }
     // Add destination opens the picker.

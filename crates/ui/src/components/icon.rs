@@ -75,12 +75,38 @@ pub enum IconName {
     Detach,
     /// Bring a panel back: an arrow entering a frame.
     Attach,
+    /// Search: a magnifying glass.
+    Search,
+    /// Colours and themes: a painter's palette.
+    Palette,
+    /// Keyboard shortcuts: a keyboard.
+    Keyboard,
+    /// An account: a person.
+    User,
+    /// The encoder: a chip.
+    Chip,
+    /// A delay: a clock.
+    Clock,
+    /// Video: a screen on its foot.
+    Monitor,
+    /// The virtual camera: a video camera.
+    Camera,
+    /// Plugins: a puzzle piece.
+    Puzzle,
+    /// Recovery: a lifebuoy.
+    Lifebuoy,
+    /// Advanced settings: a console.
+    Terminal,
+    /// Privacy: a shield with a check mark.
+    Shield,
+    /// Updates: an arrow going down to a line.
+    Download,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 45] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -113,6 +139,19 @@ impl IconName {
         Self::Layout,
         Self::Detach,
         Self::Attach,
+        Self::Search,
+        Self::Palette,
+        Self::Keyboard,
+        Self::User,
+        Self::Chip,
+        Self::Clock,
+        Self::Monitor,
+        Self::Camera,
+        Self::Puzzle,
+        Self::Lifebuoy,
+        Self::Terminal,
+        Self::Shield,
+        Self::Download,
     ];
 
     /// File name of the drawing, without the folder.
@@ -150,6 +189,19 @@ impl IconName {
             Self::Layout => "layout.svg",
             Self::Detach => "detach.svg",
             Self::Attach => "attach.svg",
+            Self::Search => "search.svg",
+            Self::Palette => "palette.svg",
+            Self::Keyboard => "keyboard.svg",
+            Self::User => "user.svg",
+            Self::Chip => "chip.svg",
+            Self::Clock => "clock.svg",
+            Self::Monitor => "monitor.svg",
+            Self::Camera => "camera.svg",
+            Self::Puzzle => "puzzle.svg",
+            Self::Lifebuoy => "lifebuoy.svg",
+            Self::Terminal => "terminal.svg",
+            Self::Shield => "shield.svg",
+            Self::Download => "download.svg",
         }
     }
 }

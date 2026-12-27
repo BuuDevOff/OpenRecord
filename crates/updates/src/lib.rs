@@ -4,6 +4,8 @@
 //!   repository with the GitHub REST API.
 //! - [`DownloadingInstaller`] downloads a release's installer, checks its
 //!   SHA-256 against the release's `SHA256SUMS.txt` and starts it.
+//! - [`portable`] replaces a portable copy with the one of a release's
+//!   archive (ADR-0365).
 //! - [`oauth`] holds the platform sign-in's adapters (ADR-0189), here
 //!   because this crate already has the HTTPS client and *ring*.
 //! - [`HttpsPictureFetcher`] reads chat emote pictures and avatars from
@@ -39,6 +41,7 @@ mod kept_installers;
 pub mod oauth;
 mod performance_reports;
 pub mod platform_api;
+pub mod portable;
 #[cfg(test)]
 mod test_server;
 

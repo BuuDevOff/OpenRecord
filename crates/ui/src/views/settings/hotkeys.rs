@@ -12,7 +12,7 @@ mod editor_tests;
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Stateful};
 
 pub(super) use self::editor::{HotkeysPage, FIRST_BACKGROUND_ROW, IN_BACKGROUND};
-use super::page::{column, fact_list, page_header};
+use super::page::{category_header, column};
 use super::{SettingsCategory, SettingsView};
 use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
@@ -29,29 +29,6 @@ const PANELS: [(Part, &str); 3] = [
 /// Height of a shortcut row.
 const ROW_HEIGHT: f32 = 30.0;
 
-/// The keys the controls handle themselves, on this system: those of text
-/// fields as `components/text_input/keys.rs` maps them, of sliders as
-/// `components/slider.rs` does, and of the Settings tab as `mod.rs`,
-/// `rail.rs` and `search_bar.rs` do.
-fn control_keys() -> [Key; 5] {
-    let mac = cfg!(target_os = "macos");
-    [
-        if mac {
-            Key::HotkeysTextKeysMac
-        } else {
-            Key::HotkeysTextKeys
-        },
-        Key::HotkeysStreamKeys,
-        Key::HotkeysSliderKeys,
-        if mac {
-            Key::HotkeysSettingsKeysMac
-        } else {
-            Key::HotkeysSettingsKeys
-        },
-        Key::HotkeysMixerKeys,
-    ]
-}
-
 impl SettingsView {
     /// The Hotkeys page: the shortcuts, which may be changed, then the keys
     /// the controls keep.
@@ -61,21 +38,12 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::Hotkeys;
-        let mut page = column().child(page_header(
-            category.label_in(current()),
-            category.summary_in(current()),
-            palette,
-        ));
+        let mut page = column().child(category_header(category, current(), palette));
         for (part, tag) in PANELS {
             let panel = self.part_panel(part, palette, cx);
             page = page.child(panel.debug_selector(|| tag.to_owned()));
         }
-        page.child(fact_list(
-            say(Key::HotkeysControls),
-            &control_keys().map(say),
-            palette,
-        ))
-        .into_any_element()
+        page.into_any_element()
     }
 }
 
@@ -168,14 +136,6 @@ mod tests {
     use crate::views::production::hotkeys::ShortcutTable;
 
     #[test]
-    fn the_control_keys_read_as_sentences() {
-        for line in control_keys().map(say) {
-            assert!(line.starts_with(char::is_uppercase), "{line}");
-            assert!(line.ends_with('.'), "{line}");
-        }
-    }
-
-    #[test]
     fn the_page_draws_its_panels_one_under_another_in_the_smallest_window() {
         use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity, Window};
 
@@ -237,6 +197,6 @@ mod tests {
         assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
         assert!(actions.contains(&"Open or close the recordings library"));
         assert!(actions.contains(&"Return to live from Instant Delay"));
-        assert_eq!(actions.len(), 19);
+        assert_eq!(actions.len(), 22);
     }
 }

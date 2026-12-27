@@ -49,7 +49,7 @@ use crate::locale::Key;
 use super::actions::{
     Shortcut, CANVAS, CHAT, CLOSE, DELAY_DECREASE, DELAY_EMERGENCY, DELAY_INCREASE, DELAY_OFF,
     DELAY_ON, DELAY_PRESET, DELAY_RETURN, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD,
-    SAVE_CLIP, STUDIO_MODE, SWAP, TRANSITION,
+    SAVE_CLIP, SAVE_CLIP_1, SAVE_CLIP_2, SAVE_CLIP_3, STUDIO_MODE, SWAP, TRANSITION,
 };
 
 /// A shortcut and what it does.
@@ -112,6 +112,9 @@ pub(crate) fn production() -> Vec<Hotkey> {
         written(PREVIEW_ONLY, Key::HotkeysPreviewOnly),
         written(RECORD, Key::HotkeysRecord),
         written(SAVE_CLIP, Key::HotkeysSaveClip),
+        written(SAVE_CLIP_1, Key::HotkeysSaveClip1),
+        written(SAVE_CLIP_2, Key::HotkeysSaveClip2),
+        written(SAVE_CLIP_3, Key::HotkeysSaveClip3),
         written(STUDIO_MODE, Key::HotkeysStudioMode),
         written(TRANSITION, Key::HotkeysTransition),
         written(SWAP, Key::HotkeysSwap),

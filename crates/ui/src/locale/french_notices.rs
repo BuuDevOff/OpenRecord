@@ -170,10 +170,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::GeneralSystemNoticesHelp,
-        "Quand Open Record n’est pas au premier plan, le système vous dit qu’un replay a été \
-         enregistré, qu’un enregistrement a été converti, qu’une chaîne en direct a décroché, \
-         qu’un périphérique audio manque ou \
-         qu’un enregistrement s’est arrêté tout seul.",
+        "Un replay enregistré, une chaîne qui décroche, un périphérique manquant ou un enregistrement arrêté, quand Open Record est en arrière-plan.",
     ),
     (
         Key::GeneralSystemNoticesUnavailable,

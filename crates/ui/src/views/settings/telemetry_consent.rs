@@ -9,21 +9,21 @@
 //! answer given; a change is saved on the background executor, and a save
 //! that fails is said in a notification and the switch goes back.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, FontWeight, Global, Role, Toggled};
+use gpui::{div, prelude::*, App, Context, Div, Global, Role, Toggled};
 use openrecord_application::ports::telemetry_consent::{
     TelemetryConsent, TelemetryConsentStore, TelemetryRule,
 };
 
 use super::statistics_choices::Summary;
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, toggle, SWITCH_RADIUS};
+use crate::components::{toggle, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
 
 /// What the user is asked to allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,25 +62,12 @@ impl Question {
         }
     }
 
-    /// The identifiers of its switch, of the switch's focus and of its
-    /// explanation.
-    fn ids(self) -> [&'static str; 3] {
+    /// The identifiers of its switch and of the switch's focus.
+    fn ids(self) -> [&'static str; 2] {
         match self {
-            Self::Reports => [
-                "telemetry-consent",
-                "telemetry-consent-switch",
-                "telemetry-consent-help",
-            ],
-            Self::Statistics => [
-                "statistics-consent",
-                "statistics-consent-switch",
-                "statistics-consent-help",
-            ],
-            Self::Usage => [
-                "usage-consent",
-                "usage-consent-switch",
-                "usage-consent-help",
-            ],
+            Self::Reports => ["telemetry-consent", "telemetry-consent-switch"],
+            Self::Statistics => ["statistics-consent", "statistics-consent-switch"],
+            Self::Usage => ["usage-consent", "usage-consent-switch"],
         }
     }
 
@@ -208,7 +195,7 @@ impl SettingsView {
     ) -> Div {
         let language = locale::language(cx);
         let [title, consent, help, _] = question.keys();
-        let [switch_id, focus_id, help_id] = question.ids();
+        let [switch_id, focus_id] = question.ids();
         let on = shown(question, cx) == TelemetryConsent::On;
         let focus = self.focus.get(focus_id, 0, cx);
         let switch = self
@@ -246,41 +233,14 @@ impl SettingsView {
         };
         let more =
             (question == Question::Statistics && on).then(|| self.statistics_choices(palette, cx));
-        glass_panel(palette)
-            .child(section_header(text(title, language), None, palette))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::L))
-                    .py(px(spacing::XS))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(text(consent, language)),
-                            )
-                            .child(
-                                div()
-                                    .id(help_id)
-                                    .text_size(px(font_size::CAPTION))
-                                    .text_color(palette.text_faint)
-                                    .child(format!(
-                                        "{} {}",
-                                        text(said, language),
-                                        text(help, language)
-                                    )),
-                            ),
-                    )
-                    .child(switch),
-            )
+        settings_panel(palette)
+            .child(section_title(text(title, language), None, palette))
+            .child(row(
+                text(consent, language),
+                format!("{} {}", text(said, language), text(help, language)),
+                Some(switch),
+                palette,
+            ))
             .children(more)
     }
 }

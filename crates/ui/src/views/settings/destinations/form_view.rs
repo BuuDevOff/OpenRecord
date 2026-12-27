@@ -1,5 +1,6 @@
 //! Step 2 of adding a destination, and editing one: the form.
 
+use crate::views::settings::page::settings_panel;
 use std::rc::Rc;
 
 use gpui::{
@@ -19,8 +20,7 @@ use super::form::{
 use super::list::transparent;
 use super::{srt_latency, words, Flow};
 use crate::components::{
-    button, choice, field, glass_panel, platform_badge, ButtonKind, Choice, FieldMessage, OnChange,
-    TextInput,
+    button, choice, field, platform_badge, ButtonKind, Choice, FieldMessage, OnChange, TextInput,
 };
 use crate::locale::{current, say, say_with, text, Key, Language};
 use crate::theme::Palette;
@@ -205,7 +205,7 @@ impl SettingsView {
         };
 
         let errors = model.errors.clone();
-        let mut panel = glass_panel(palette)
+        let mut panel = settings_panel(palette)
             .id("destination-form")
             .role(Role::Form)
             .aria_label(if adding {

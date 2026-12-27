@@ -63,10 +63,12 @@ use bytes::Bytes;
 use openrecord_media_core::Timestamp;
 use thiserror::Error;
 
+use crate::ports::audio_engine::TapId;
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig, TrackIndex,
 };
+use crate::ports::recorder::RecordedTracks;
 use crate::services::audio_lead::AudioLead;
 use crate::services::packet_store::hook::{HookError, StoreHook};
 use crate::services::packet_store::{StoreError, StoredPacket, HEADER_LEN};
@@ -224,6 +226,9 @@ type Gathered = Vec<(i64, TrackIndex, EncodedPacket)>;
 struct Feed {
     settings: ReplaySettings,
     tracks: Option<Vec<TrackConfig>>,
+    /// The routing track each audio track comes from, in the order of
+    /// `tracks` without the video; empty when nobody said.
+    taps: Vec<TapId>,
     /// One video frame in nanoseconds.
     frame: i64,
     session: Option<Session>,
@@ -244,6 +249,7 @@ impl Feed {
         Self {
             settings,
             tracks: None,
+            taps: Vec::new(),
             frame: 0,
             session: None,
             shared: None,
@@ -511,6 +517,7 @@ impl ReplayBuffer {
         feed.frame = frame;
         feed.last_video = None;
         feed.last_audio = vec![None; tracks.len() - 1];
+        feed.taps.clear();
         feed.lead.clear();
         feed.tracks = Some(tracks);
         Ok(())
@@ -545,8 +552,17 @@ impl ReplayBuffer {
         feed.frame = frame;
         feed.last_audio.clear();
         feed.lead.clear();
+        feed.taps.clear();
         feed.tracks = Some(tracks);
         Ok(())
+    }
+
+    /// Say which routing track each audio track given to [`Self::begin`]
+    /// or [`Self::begin_shared`] comes from, in their order. It stays with
+    /// what the buffer holds, so a save can still choose tracks once the
+    /// pipeline is gone.
+    pub fn name_tracks(&self, taps: Vec<TapId>) {
+        lock(&self.feed).taps = taps;
     }
 
     /// The pipeline feeds the buffer no more; it keeps what it holds.
@@ -562,6 +578,7 @@ impl ReplayBuffer {
         feed.session = None;
         feed.shared = None;
         feed.tracks = None;
+        feed.taps.clear();
         feed.last_video = None;
         feed.last_audio.clear();
         feed.lead.clear();
@@ -630,10 +647,10 @@ impl ReplayBuffer {
     /// [`ReplayError::Empty`] while nothing is held;
     /// [`ReplayError::Store`] when the window could not be read.
     pub fn snapshot(&self) -> Result<ReplayClip, ReplayError> {
-        let (tracks, view, ahead) = {
+        let (tracks, taps, view, ahead) = {
             let feed = lock(&self.feed);
             match (feed.tracks.clone(), feed.view()) {
-                (Some(tracks), Some(view)) => (tracks, view, feed.ahead()),
+                (Some(tracks), Some(view)) => (tracks, feed.taps.clone(), view, feed.ahead()),
                 _ => return Err(ReplayError::Empty),
             }
         };
@@ -661,6 +678,7 @@ impl ReplayBuffer {
             .collect();
         Ok(ReplayClip {
             tracks,
+            taps,
             packets,
             duration: window.span,
         })
@@ -728,6 +746,9 @@ fn rebased(mut packet: EncodedPacket, origin: Timestamp) -> EncodedPacket {
 #[derive(Clone)]
 pub struct ReplayClip {
     tracks: Vec<TrackConfig>,
+    /// The routing track of each audio track; see
+    /// [`ReplayBuffer::name_tracks`].
+    taps: Vec<TapId>,
     packets: Vec<(TrackIndex, EncodedPacket)>,
     duration: Duration,
 }
@@ -738,7 +759,7 @@ impl fmt::Debug for ReplayClip {
             .field("tracks", &self.tracks.len())
             .field("packets", &self.packets.len())
             .field("duration", &self.duration)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -756,6 +777,91 @@ impl ReplayClip {
     /// Video time from the first keyframe to the end of the last frame.
     pub fn duration(&self) -> Duration {
         self.duration
+    }
+
+    /// The clip with the audio tracks of `chosen` alone, its picture
+    /// untouched. A track nobody named goes with every track or with none
+    /// of a choice, so a choice never lets a sound through by mistake. The
+    /// first track kept is the default one when the usual default is left
+    /// out.
+    #[must_use]
+    pub fn keeping(mut self, chosen: &RecordedTracks) -> Self {
+        if chosen.is_all() {
+            return self;
+        }
+        let kept = chosen.kept_positions(&self.taps);
+        let mut places = vec![None; self.tracks.len()];
+        places[0] = Some(0);
+        for (at, old) in kept.iter().enumerate() {
+            if let Some(place) = places.get_mut(old + 1) {
+                *place = Some(at + 1);
+            }
+        }
+        let mut old = 0;
+        self.tracks.retain(|_| {
+            old += 1;
+            places[old - 1].is_some()
+        });
+        self.taps = kept.iter().map(|at| self.taps[*at]).collect();
+        self.packets.retain_mut(|(track, _)| {
+            let place = places.get(*track).copied().flatten();
+            if let Some(place) = place {
+                *track = place;
+            }
+            place.is_some()
+        });
+        let has_default = self
+            .tracks
+            .iter()
+            .any(|track| matches!(track, TrackConfig::Audio(audio) if audio.default));
+        if !has_default {
+            if let Some(TrackConfig::Audio(first)) = self.tracks.get_mut(1) {
+                first.default = true;
+            }
+        }
+        self
+    }
+
+    /// The last `length` of the clip, from the keyframe at or before that
+    /// moment, as a file starts on one; the whole clip when it is no
+    /// longer than that.
+    #[must_use]
+    pub fn last(mut self, length: Duration) -> Self {
+        let Some(from) = self
+            .duration
+            .checked_sub(length)
+            .filter(|from| !from.is_zero())
+        else {
+            return self;
+        };
+        let from = i64::try_from(from.as_nanos()).unwrap_or(i64::MAX);
+        let start = self.packets.iter().rposition(|(track, packet)| {
+            *track == 0 && packet.is_keyframe && packet.dts.as_nanos().is_ok_and(|at| at <= from)
+        });
+        let Some(key) = start.map(|at| self.packets[at].1.dts) else {
+            return self;
+        };
+        let Ok(cut) = key.as_nanos() else {
+            return self;
+        };
+        if cut <= 0 {
+            return self;
+        }
+        self.packets = std::mem::take(&mut self.packets)
+            .into_iter()
+            .filter(|(track, packet)| {
+                if *track == 0 {
+                    packet.dts.as_nanos().is_ok_and(|at| at >= cut)
+                } else {
+                    plays_from(packet, key)
+                }
+            })
+            .map(|(track, packet)| (track, rebased(packet, key)))
+            .collect();
+        self.duration = self
+            .duration
+            .saturating_sub(Duration::from_nanos(cut.unsigned_abs()));
+        self
     }
 
     /// Write the clip into `sink` as `container` through `muxing`.

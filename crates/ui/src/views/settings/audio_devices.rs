@@ -22,6 +22,7 @@
 //! playback devices (`monitor_device.rs`, `audio_outputs.rs`) and what
 //! can be captured (`audio_inputs.rs`).
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -39,7 +40,7 @@ use openrecord_application::services::audio_plan::monitoring::{
 use super::audio_plugins;
 use super::page::{error_note, note};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{choice, glass_panel, section_header, OnChange};
+use crate::components::{choice, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -483,8 +484,8 @@ impl SettingsView {
     pub(super) fn devices_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         self.poll_audio_devices(cx);
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(text(TITLE, language), None, palette))
+        let mut panel = settings_panel(palette)
+            .child(section_title(text(TITLE, language), None, palette))
             .child(note(text(Key::AudioDevicesCaption, language), palette));
         let report = match &self.audio_devices.report {
             None => return panel.child(note(text(Key::AudioDevicesReading, language), palette)),

@@ -12,6 +12,7 @@
 //! not one worked out here; without one there is no estimate. The next Go
 //! Live uses the policy; a stream already running keeps its storage.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, SharedString, Subscription};
@@ -28,8 +29,7 @@ use super::super::SettingsView;
 use super::draft::shown;
 use super::note_saved;
 use crate::components::{
-    choice, field, glass_panel, section_header, FieldMessage, FieldState, OnChange, TextInput,
-    TextInputEvent,
+    choice, field, FieldMessage, FieldState, OnChange, TextInput, TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -280,7 +280,7 @@ impl SettingsView {
         }
         let language = locale::language(cx);
         self.rename_limit_fields(language, cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelayStorageSection, language),
             None,
             palette,
@@ -400,8 +400,8 @@ impl SettingsView {
             DelayFailure::Stop => Key::DelayFailureStopHelp,
         };
         Some(
-            glass_panel(palette)
-                .child(section_header(
+            settings_panel(palette)
+                .child(section_title(
                     text(Key::DelayFailureSection, language),
                     None,
                     palette,

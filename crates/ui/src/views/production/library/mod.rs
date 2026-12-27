@@ -35,7 +35,9 @@
 //! The Library tab ([`crate::views::library`]) lists with the same view,
 //! one kind of file at a time ([`tab_list`]).
 
-mod model;
+pub(in crate::views) mod glance;
+mod grid;
+pub(in crate::views) mod model;
 pub(in crate::views) mod tab_list;
 #[cfg(test)]
 mod tests;
@@ -498,7 +500,11 @@ impl LibraryView {
     }
 
     /// The question was answered Delete: remove the file.
-    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(in crate::views) fn confirm_delete(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(files) = cx.global::<UiServices>().media.files.clone() else {
             return;
         };
@@ -614,7 +620,7 @@ impl LibraryView {
     }
 
     /// Refresh and Open folder.
-    fn toolbar(
+    pub(in crate::views) fn toolbar(
         &self,
         language: Language,
         palette: &Palette,
@@ -1114,8 +1120,13 @@ impl Render for LibraryView {
         let language = crate::locale::language(cx);
         self.model.speak(language);
         let palette = cx.global::<Appearance>().settings.palette();
-        let toolbar = self.toolbar(language, &palette, window, cx);
-        let arrangement = self.arrangement(language, &palette, window, cx);
+        // The tab draws them above the grid and the file chosen.
+        let controls = self.tab.is_none().then(|| {
+            [
+                self.toolbar(language, &palette, window, cx),
+                self.arrangement(language, &palette, window, cx),
+            ]
+        });
         let list = if self.tab.is_some() {
             self.tab_rows(language, &palette, window, cx)
         } else {
@@ -1138,8 +1149,7 @@ impl Render for LibraryView {
             .flex_col()
             .gap(px(spacing::S))
             .on_action(cx.listener(Self::on_close))
-            .child(toolbar)
-            .child(arrangement)
+            .children(controls.into_iter().flatten())
             .children(message)
             .child(list)
     }

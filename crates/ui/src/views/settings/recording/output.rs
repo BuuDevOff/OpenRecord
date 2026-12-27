@@ -12,27 +12,28 @@
 //! keeps its own. The section speaks the interface's language
 //! (ADR-0118).
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful,
 };
-use gpui::{Action, Subscription, WeakEntity};
+use gpui::{Subscription, WeakEntity};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{PreferencesStore, ReplayPreferences};
 use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer};
 use openrecord_application::services::remux::AutoRemux;
 
 use crate::components::{
-    button, choice, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState,
-    OnChange, TextInput, TextInputEvent,
+    button, choice, field, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
+    TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
-use crate::views::production::actions::{SaveClip, SAVE_CLIP};
+use crate::views::production::actions::SAVE_CLIP;
 use crate::views::production::hotkeys::{shown_shortcut, BackgroundShortcuts};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
@@ -442,7 +443,7 @@ impl SettingsView {
                 if saved && choice == OutputChoice::Clips(true) {
                     // The key is pressed with a game in front.
                     BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| {
-                        shortcuts.set(SaveClip::name_for_type(), true, cx);
+                        shortcuts.set_clips(cx);
                     });
                 }
                 if let (true, OutputChoice::Replay(replay)) = (saved, choice) {
@@ -477,7 +478,7 @@ impl SettingsView {
             self.read_output_choices(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::OutputSection, language),
             None,
             palette,

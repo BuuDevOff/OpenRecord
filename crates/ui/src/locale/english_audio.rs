@@ -94,14 +94,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RoutingModeAdvanced, "Advanced"),
     (
         Key::RoutingModeSimpleCaption,
-        "Each source with its volume, its mute and the tracks it reaches. A greyed box is a \
-         track the source reaches through a bus; Advanced mode changes it. Changes apply at \
-         once.",
+        "A greyed box is a track reached through a bus: change it in Advanced mode.",
     ),
     (
         Key::RoutingModeAdvancedCaption,
-        "Which sources feed which tracks directly, and at what gain. A ring marks a source \
-         that reaches a track through a bus. Changes apply at once.",
+        "A ring marks a source that reaches a track through a bus.",
     ),
     (
         Key::RoutingModeNotSaved,
@@ -312,9 +309,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioSourcesTitle, "Sources"),
     (
         Key::AudioSourcesCaption,
-        "What the mixer hears, and how much later each source is mixed, to line its sound up \
-         with a picture that arrives late. An application is part of the desktop audio too: \
-         mute one of the two to hear it once.",
+        "Delay a source to line its sound up with a late picture. An application is also part of the desktop audio: mute one of the two.",
     ),
     (Key::AudioSourcesAdd, "Add a source"),
     (Key::AudioSourcesReading, "Looking for the audio devices."),
@@ -377,9 +372,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioNetworkClose, "Close the network sound"),
     (
         Key::AudioNetworkCaption,
-        "Another computer, or a program on this one, can serve its live sound as WAV over HTTP, \
-         as VLC and ffmpeg do. Open Record connects to it while the source is in the mixer. The \
-         sound crosses the network in the clear. If it breaks up, mix the source later.",
+        "Live WAV sound over HTTP, as VLC and ffmpeg can serve it. It crosses the network in the clear.",
     ),
     (Key::AudioNetworkAddress, "Address of the sound"),
     (
@@ -412,13 +405,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioChannelsTitle, "Channels and VOD"),
     (
         Key::AudioChannelsCaption,
-        "What each channel sends, and the track kept for the replay. The next stream uses them.",
+        "What each channel sends, and the track kept for the replay.",
     ),
     (Key::AudioVodTrack, "VOD track"),
     (
         Key::AudioVodCaption,
-        "Sent beside the live sound to Twitch, which keeps it for the video on demand. The \
-         other platforms get the live sound only.",
+        "A separate sound for Twitch's video on demand.",
     ),
     (Key::AudioVodNone, "None"),
     (
@@ -455,7 +447,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorDeviceTitle, "Listening"),
     (
         Key::MonitorDeviceCaption,
-        "Where you hear the sources you monitor, on several headsets at once if you like. Nothing plays while no source is monitored.",
+        "Where you hear the sources you monitor.",
     ),
     (Key::MonitorDeviceDefault, "Default playback device"),
     (Key::MonitorDeviceDefaultNow, "Default playback device ({name})"),
@@ -465,7 +457,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorDeviceFull, "The monitor plays on {max} devices at most."),
     (Key::MonitorDeviceNoOther, "No other playback device to add."),
     (Key::AudioOutputsTitle, "Outputs"),
-    (Key::AudioOutputsCaption, "The whole mix, played on another device too: a virtual cable for another app, a second sound card."),
+    (Key::AudioOutputsCaption, "Plays the whole mix on another device too, such as a virtual cable."),
     (Key::AudioOutputsAdd, "Add an output"),
     (Key::AudioOutputsFull, "The mix plays on {max} outputs at most."),
     (Key::AudioSourceDeviceName, "What {source} captures"),

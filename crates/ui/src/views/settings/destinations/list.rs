@@ -2,6 +2,7 @@
 //! platform, protocol and server, an on/off switch, Edit, and Remove with
 //! an inline confirmation.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{
     div, prelude::*, AnyElement, Context, Div, FontWeight, Hsla, KeyDownEvent, Role, SharedString,
     Stateful, Toggled,
@@ -12,9 +13,7 @@ use openrecord_domain::stream::Destination;
 use super::catalog::{find_in, name_of, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
 use super::{current_persistence_note, services, Flow, NO_STORAGE};
-use crate::components::{
-    button, glass_panel, platform_badge, section_header, toggle, ButtonKind, SWITCH_RADIUS,
-};
+use crate::components::{button, platform_badge, toggle, ButtonKind, SWITCH_RADIUS};
 use crate::locale::{current, say, say_with, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -114,8 +113,8 @@ impl SettingsView {
             page = page.wide(error_note("destinations-notice", notice.said(), palette));
         }
         let panel = if destinations.is_empty() {
-            glass_panel(palette)
-                .child(section_header(say(Key::DestYours), None, palette))
+            settings_panel(palette)
+                .child(section_title(say(Key::DestYours), None, palette))
                 .child(
                     div()
                         .text_color(palette.text_muted)
@@ -141,8 +140,8 @@ impl SettingsView {
             for destination in &destinations {
                 rows = rows.child(self.destination_row(destination, palette, cx));
             }
-            glass_panel(palette)
-                .child(section_header(
+            settings_panel(palette)
+                .child(section_title(
                     say(Key::DestYours),
                     Some(meta.into()),
                     palette,

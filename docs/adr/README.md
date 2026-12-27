@@ -283,6 +283,8 @@ supersede an earlier one; we never edit history.
 | [0374](0374-rounded-window-corners.md) | Rounded window corners | Proposed |
 | [0375](0375-telemetry-on-by-default.md) | Telemetry always on before stable, on by default after | Proposed |
 | [0376](0376-updates-look-like-the-installer.md) | Updates look like the installer | Proposed |
+| [0365](0365-portable-copies-update-themselves.md) | Portable copies update themselves | Proposed |
+| [0366](0366-settings-one-row-and-fewer-words.md) | Settings: one row, fewer words | Proposed |
 
 ## Writing a new ADR
 

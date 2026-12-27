@@ -1,22 +1,25 @@
 //! The Updates page (ADR-0036): the running version, the switch that turns
-//! the check at startup on or off, Check now, and how updates come.
+//! the check at startup on or off, and Check now or Update.
 
+use crate::views::settings::page::{category_header, row, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Subscription, Toggled};
 
-use super::page::{column, error_note, fact_list, page_header, said};
+use super::page::{column, error_note, MAX_WIDTH};
 use super::SettingsView;
-use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
+use crate::components::{button, icon, motion, toggle, ButtonKind, IconName};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 use crate::views::save_order::SaveOrder;
 use crate::views::update::{UpdateHandle, UpdateState, UpdateView};
 
 /// Corner radius of the switch, for its focus ring.
 const SWITCH_RADIUS: f32 = 11.0;
+/// The round mark beside the version.
+const BADGE: f32 = 40.0;
 
 /// What the page holds between frames.
 #[derive(Default)]
@@ -50,22 +53,6 @@ impl UpdatesPage {
     }
 }
 
-/// How updates come, on a platform that installs them from the app.
-const HOW_INSTALLED: &[Key] = &[
-    Key::UpdatesAsksGithub,
-    Key::UpdatesInstaller,
-    Key::UpdatesNotSigned,
-    Key::UpdatesTestBuilds,
-    Key::UpdatesNotWhileRecording,
-];
-
-/// How updates come, elsewhere.
-const HOW_DOWNLOADED: &[Key] = &[
-    Key::UpdatesAsksGithub,
-    Key::UpdatesDownloadPage,
-    Key::UpdatesTestBuilds,
-];
-
 /// What a build that never checks says, here and on the General page.
 pub(super) const NEVER_CHECKS: Key = Key::UpdatesNeverChecks;
 
@@ -92,23 +79,19 @@ impl SettingsView {
         let installs = services.updates.installer.is_some();
         let language = locale::language(cx);
 
-        let mut build = glass_panel(palette)
-            .child(section_header(
-                text(Key::PageThisBuild, language),
-                None,
-                palette,
-            ))
-            .child(div().font_weight(FontWeight::MEDIUM).child(fill(
-                Key::PageVersion,
-                language,
-                &[("version", &services.updates.version)],
-            )));
+        let mut build = settings_panel(palette).child(self.release_row(
+            &services.updates.version,
+            &state,
+            handle.as_ref(),
+            checks,
+            installs,
+            palette,
+            cx,
+        ));
         // A build that never checks says so under the page title
         // (`service_notice.rs`).
         if checks {
-            build = build
-                .child(self.startup_switch(&services, palette, cx))
-                .child(self.check_row(&state, handle.as_ref(), installs, palette, cx));
+            build = build.child(self.startup_switch(&services, palette, cx));
         }
         if let Some(error) = self.updates.error_text(language) {
             build = build.child(error_note("updates-error", error, palette));
@@ -116,24 +99,9 @@ impl SettingsView {
         let category = super::SettingsCategory::Updates;
 
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .child(build)
-            .child(fact_list(
-                text(Key::UpdatesHow, language),
-                &said(
-                    if installs {
-                        HOW_INSTALLED
-                    } else {
-                        HOW_DOWNLOADED
-                    },
-                    language,
-                ),
-                palette,
-            ))
+            .narrow(MAX_WIDTH)
             .into_any_element()
     }
 
@@ -160,32 +128,12 @@ impl SettingsView {
                 palette,
             )
             .on_click(cx.listener(move |view, _, _, cx| view.set_checks_for_updates(!on, cx)));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .py(px(spacing::XS))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(text(Key::UpdatesAtStartup, language)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font_size::CAPTION))
-                            .text_color(palette.text_faint)
-                            .child(text(Key::UpdatesAtStartupHelp, language)),
-                    ),
-            )
-            .child(switch)
+        row(
+            text(Key::UpdatesAtStartup, language),
+            text(Key::UpdatesAtStartupHelp, language),
+            Some(switch.into_any_element()),
+            palette,
+        )
     }
 
     /// Show the switch at `next` at once, and save it on the background
@@ -216,120 +164,161 @@ impl SettingsView {
         .detach();
     }
 
-    /// Check now, what the last check found, and Update when it found one.
-    fn check_row(
+    /// The version that runs, where the last check stands, and the one
+    /// button that moves it on: Check now, or Update once a check found a
+    /// newer version.
+    #[allow(clippy::too_many_arguments)]
+    fn release_row(
         &mut self,
+        version: &str,
         state: &UpdateState,
         handle: Option<&UpdateHandle>,
+        checks: bool,
         installs: bool,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = locale::language(cx);
-        let busy = matches!(state, UpdateState::Checking | UpdateState::Installing(_));
-        let check_focus = self.focus.get("updates-check", 0, cx);
-        let entity = handle.map(|handle| handle.0.clone());
-        let check_entity = entity.clone();
-        let check = self
-            .focusable(
-                button(
-                    "updates-check-now",
-                    text(Key::UpdatesCheckNow, language),
-                    ButtonKind::Secondary,
-                    busy,
-                    palette,
-                )
-                .role(Role::Button)
-                .aria_label(text(Key::UpdatesCheckNowName, language)),
-                &check_focus,
-                radius::MD,
-                palette,
+        let (mark, colour) = match state {
+            UpdateState::Available(_) | UpdateState::Installing(_) => {
+                (IconName::Download, palette.text)
+            }
+            UpdateState::UpToDate => (IconName::Check, palette.shared.meter_ok),
+            UpdateState::CheckFailed(_) | UpdateState::InstallFailed { .. } => {
+                (IconName::Warning, palette.error_text)
+            }
+            UpdateState::Unchecked | UpdateState::Checking => (IconName::Info, palette.text_muted),
+        };
+        // The mark arrives again each time the check moves on.
+        let badge = div()
+            .flex_none()
+            .size(px(BADGE))
+            .rounded_full()
+            .bg(colour.opacity(0.14))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(motion::arrive(
+                icon(mark, icon_size::LG, colour),
+                ("updates-mark", mark as usize),
+            ));
+        let status = div()
+            .id("updates-status")
+            .role(Role::Status)
+            .text_size(px(font_size::BODY))
+            .text_color(palette.text_muted)
+            .child(state.summary(language));
+        let said = div()
+            .flex_1()
+            .min_w(px(200.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_size(px(font_size::TITLE))
+                    .line_height(px(line_height::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(fill(Key::PageVersion, language, &[("version", version)])),
             )
-            .when(!busy, |check| {
-                check.on_click(move |_, _, cx| {
-                    if let Some(entity) = &check_entity {
-                        entity.update(cx, UpdateView::check_now);
-                    }
-                })
-            });
-        let mut row = div()
+            .children(checks.then_some(status));
+        let action = if checks {
+            handle.map(|handle| {
+                if state.update().is_some() {
+                    self.update_button(state, handle, installs, palette, cx)
+                } else {
+                    self.check_button(state, handle, palette, cx)
+                }
+            })
+        } else {
+            None
+        };
+        div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(spacing::M))
             .py(px(spacing::XS))
-            .child(check);
-        if let (Some(update), Some(entity)) = (state.update(), entity) {
-            let installing = matches!(state, UpdateState::Installing(_));
-            let (label, name) = if installs && update.package.is_some() {
-                (Key::UpdatesUpdate, Key::UpdatesUpdateName)
-            } else {
-                (Key::UpdatesDownload, Key::UpdatesDownloadName)
-            };
-            let name = fill(name, language, &[("version", &update.version.to_string())]);
-            let label = text(label, language);
-            let update_focus = self.focus.get("updates-update", 0, cx);
-            row = row.child(
-                self.focusable(
-                    button(
-                        "updates-update",
-                        label,
-                        ButtonKind::Primary,
-                        installing,
-                        palette,
-                    )
-                    .role(Role::Button)
-                    .aria_label(name),
-                    &update_focus,
-                    radius::MD,
-                    palette,
-                )
-                .when(!installing, |update| {
-                    update.on_click(move |_, _, cx| {
-                        entity.update(cx, UpdateView::update_now);
-                    })
-                }),
-            );
-        }
-        row.child(
-            div()
-                .id("updates-status")
-                .role(Role::Status)
-                .flex_1()
-                .min_w(px(200.0))
-                .text_size(px(font_size::BODY))
-                .text_color(palette.text_muted)
-                .child(state.summary(language)),
+            .child(badge)
+            .child(said)
+            .children(action)
+    }
+
+    fn check_button(
+        &mut self,
+        state: &UpdateState,
+        handle: &UpdateHandle,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let language = locale::language(cx);
+        let busy = matches!(state, UpdateState::Checking);
+        let focus = self.focus.get("updates-check", 0, cx);
+        let entity = handle.0.clone();
+        self.focusable(
+            button(
+                "updates-check-now",
+                text(Key::UpdatesCheckNow, language),
+                ButtonKind::Secondary,
+                busy,
+                palette,
+            )
+            .role(Role::Button)
+            .aria_label(text(Key::UpdatesCheckNowName, language)),
+            &focus,
+            radius::MD,
+            palette,
         )
+        .when(!busy, |check| {
+            check.on_click(move |_, _, cx| entity.update(cx, UpdateView::check_now))
+        })
+        .into_any_element()
+    }
+
+    fn update_button(
+        &mut self,
+        state: &UpdateState,
+        handle: &UpdateHandle,
+        installs: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let language = locale::language(cx);
+        let installing = matches!(state, UpdateState::Installing(_));
+        let update = state.update();
+        let (label, name) = if installs && update.is_some_and(|update| update.package.is_some()) {
+            (Key::UpdatesUpdate, Key::UpdatesUpdateName)
+        } else {
+            (Key::UpdatesDownload, Key::UpdatesDownloadName)
+        };
+        let version = update.map_or_else(String::new, |update| update.version.to_string());
+        let name = fill(name, language, &[("version", &version)]);
+        let focus = self.focus.get("updates-update", 0, cx);
+        let entity = handle.0.clone();
+        self.focusable(
+            button(
+                "updates-update",
+                text(label, language),
+                ButtonKind::Primary,
+                installing,
+                palette,
+            )
+            .role(Role::Button)
+            .aria_label(name),
+            &focus,
+            radius::MD,
+            palette,
+        )
+        .when(!installing, |update| {
+            update.on_click(move |_, _, cx| entity.update(cx, UpdateView::update_now))
+        })
+        .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_fact_is_a_sentence() {
-        for language in Language::ALL {
-            for fact in said(HOW_INSTALLED, language)
-                .into_iter()
-                .chain(said(HOW_DOWNLOADED, language))
-                .chain([text(NEVER_CHECKS, language)])
-            {
-                assert!(fact.ends_with('.'), "{fact}");
-                assert!(fact.starts_with(char::is_uppercase), "{fact}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_pages_say_what_the_checksum_does_not_prove() {
-        let installed = said(HOW_INSTALLED, Language::English);
-        let downloaded = said(HOW_DOWNLOADED, Language::English);
-        assert!(installed.iter().any(|fact| fact.contains("not signed")));
-        assert!(installed.iter().any(|fact| fact.contains("recording")));
-        assert!(!downloaded.iter().any(|fact| fact.contains("installer")));
-    }
 
     #[test]
     fn a_save_error_is_said_in_the_language_of_the_frame() {

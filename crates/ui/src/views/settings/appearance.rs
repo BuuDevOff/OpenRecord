@@ -5,6 +5,7 @@
 //! display settings (`shell::display_settings`, ADR-0161), kept in the
 //! preferences; its layouts arrange Production through the shell.
 
+use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::rc::Rc;
 
 use gpui::{
@@ -12,11 +13,11 @@ use gpui::{
     ElementId, FontWeight, Role, SharedString, Stateful, Toggled,
 };
 
-use super::page::{column, error_note, note, page_header};
+use super::page::{column, error_note, note};
+use super::recording::memory_note;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, choice, glass_panel, rim, section_header, sheen, slider, toggle, ButtonKind, OnChange,
-    SWITCH_RADIUS,
+    button, choice, rim, sheen, slider, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
 };
 use crate::locale::{self, text, Key, Language};
 use crate::preview_quality::PreviewQuality;
@@ -24,19 +25,23 @@ use crate::services::{Persistence, UiServices};
 use crate::theme::{
     Appearance, BlurMaterial, Contrast, Palette, Percent, ThemeKind, ThemeSettings, Transparency,
 };
-use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
+use crate::tokens::{self, px, radius, spacing, with_alpha};
 use crate::views::shell::display_settings as display;
 use crate::views::Shell;
 use openrecord_application::ports::preferences::{MotionChoice, UI_SCALE_STEPS};
 use openrecord_application::ports::workspace::{Motion, LAYOUT_PRESETS};
 
-/// Narrowest the label column of a row gets before the control wraps
-/// under it.
-const LABEL_MIN: f32 = 180.0;
-/// Narrowest a slider or a segmented control gets.
-const CONTROL_MIN: f32 = 240.0;
-/// Widest a slider or a segmented control gets.
-const CONTROL_MAX: f32 = 420.0;
+/// Width of a slider or a segmented control, on a page with the room.
+const CONTROL_WIDTH: f32 = 300.0;
+
+/// `control` as wide as the others of the page, so they line up.
+fn wide(control: impl IntoElement) -> AnyElement {
+    div()
+        .w(px(CONTROL_WIDTH))
+        .max_w_full()
+        .child(control)
+        .into_any_element()
+}
 
 /// Where the composition root keeps the appearance settings.
 pub(super) fn preferences_persistence(cx: &App) -> Persistence {
@@ -44,15 +49,6 @@ pub(super) fn preferences_persistence(cx: &App) -> Persistence {
         .map_or(Persistence::Memory, |services| {
             services.preferences_persistence
         })
-}
-
-/// What happens to a change, said under the page title, in `language`.
-pub(super) fn saving_note(persistence: Persistence, language: Language) -> &'static str {
-    let key = match persistence {
-        Persistence::Saved => Key::AppearanceNoteSaved,
-        Persistence::Memory => Key::AppearanceNoteMemory,
-    };
-    text(key, language)
 }
 
 /// A slider of the page: its focus name, label, caption and the setting
@@ -239,11 +235,8 @@ impl SettingsView {
             .upgrade()
             .and_then(|shell| shell.read(cx).preferences_error(language));
         column()
-            .child(page_header(
-                category.label_in(language),
-                saving_note(preferences_persistence(cx), language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
+            .wides(memory_note(cx, palette))
             .wides(
                 error.map(|error| {
                     error_note("appearance-error", SharedString::from(error), palette)
@@ -297,8 +290,8 @@ impl SettingsView {
                 .on_click(move |_, window, cx| pick((), window, cx));
             cards = cards.child(card);
         }
-        glass_panel(palette)
-            .child(section_header(text(THEME_TITLE, language), None, palette))
+        settings_panel(palette)
+            .child(section_title(text(THEME_TITLE, language), None, palette))
             .child(cards)
     }
 
@@ -312,7 +305,7 @@ impl SettingsView {
         let language = locale::language(cx);
         let say = |key| text(key, language);
         let mut section =
-            glass_panel(palette).child(section_header(say(GLASS_TITLE), None, palette));
+            settings_panel(palette).child(section_title(say(GLASS_TITLE), None, palette));
         if settings.contrast == Contrast::High {
             section = section.child(
                 note(say(HIGH_CONTRAST_NOTE), palette)
@@ -325,36 +318,36 @@ impl SettingsView {
                     .debug_selector(|| "appearance-no-transparency".to_owned()),
             );
         }
-        for (index, row) in SLIDERS.iter().enumerate() {
+        for (index, line) in SLIDERS.iter().enumerate() {
             let focus = self.focus.get(
                 "appearance-slider",
                 u64::try_from(index).unwrap_or(u64::MAX),
                 cx,
             );
-            let on_change = self.edit(row.set);
+            let on_change = self.edit(line.set);
             let ringed = self.visible_focus.as_ref() == Some(&focus);
             let control = slider(
-                row.id,
-                (row.get)(&settings),
+                line.id,
+                (line.get)(&settings),
                 &focus,
                 ringed,
                 palette,
                 &on_change,
                 cx,
             )
-            .aria_label(say(row.title));
-            section = section.child(setting_row(
-                say(row.title),
-                say(row.caption),
-                control.into_any_element(),
+            .aria_label(say(line.title));
+            section = section.child(row(
+                say(line.title),
+                say(line.caption),
+                Some(wide(control)),
                 palette,
             ));
-            if row.id == "blur" {
+            if line.id == "blur" {
                 section = section.child(self.material_row(settings, palette, cx));
             }
         }
-        for (index, row) in SWITCHES.iter().enumerate() {
-            section = section.child(self.switch_row(row, index, settings, palette, cx));
+        for (index, line) in SWITCHES.iter().enumerate() {
+            section = section.child(self.switch_row(line, index, settings, palette, cx));
         }
         section
     }
@@ -386,10 +379,10 @@ impl SettingsView {
             "material", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(text(MATERIAL_TITLE, language));
-        setting_row(
+        row(
             text(MATERIAL_TITLE, language),
             text(Key::AppearanceMaterialCaption, language),
-            choices.into_any_element(),
+            Some(choices.into_any_element()),
             palette,
         )
     }
@@ -429,15 +422,15 @@ impl SettingsView {
                 }),
             );
         }
-        glass_panel(palette)
-            .child(section_header(text(DISPLAY_TITLE, language), None, palette))
+        settings_panel(palette)
+            .child(section_title(text(DISPLAY_TITLE, language), None, palette))
             .child(self.scale_row(palette, cx))
             .child(self.motion_row(palette, cx))
             .child(self.preview_quality_row(palette, cx))
-            .child(setting_row(
+            .child(row(
                 text(LAYOUT_TITLE, language),
                 text(LAYOUT_CAPTION, language),
-                presets.into_any_element(),
+                Some(wide(presets)),
                 palette,
             ))
     }
@@ -466,10 +459,10 @@ impl SettingsView {
             "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(text(SCALE_TITLE, language));
-        setting_row(
+        row(
             text(SCALE_TITLE, language),
             text(SCALE_CAPTION, language),
-            choices.into_any_element(),
+            Some(choices.into_any_element()),
             palette,
         )
     }
@@ -514,10 +507,10 @@ impl SettingsView {
         } else {
             MOTION_CAPTION_UNREAD
         };
-        setting_row(
+        row(
             text(MOTION_TITLE, language),
             text(caption, language),
-            choices.into_any_element(),
+            Some(choices.into_any_element()),
             palette,
         )
     }
@@ -554,10 +547,10 @@ impl SettingsView {
             &on_select,
         )
         .aria_label(text(PREVIEW_QUALITY_TITLE, language));
-        setting_row(
+        row(
             text(PREVIEW_QUALITY_TITLE, language),
             text(PREVIEW_QUALITY_CAPTION, language),
-            choices.into_any_element(),
+            Some(choices.into_any_element()),
             palette,
         )
     }
@@ -565,25 +558,25 @@ impl SettingsView {
     /// One switch row.
     fn switch_row(
         &mut self,
-        row: &SwitchRow,
+        line: &SwitchRow,
         index: usize,
         settings: ThemeSettings,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let on = (row.get)(&settings);
+        let on = (line.get)(&settings);
         let language = locale::language(cx);
-        let (title, caption) = (text(row.title, language), text(row.caption, language));
+        let (title, caption) = (text(line.title, language), text(line.caption, language));
         let focus = self.focus.get(
             "appearance-switch",
             u64::try_from(index).unwrap_or(u64::MAX),
             cx,
         );
-        let flip = row.flip;
+        let flip = line.flip;
         let on_flip = self.edit(move |settings, ()| flip(settings));
         let switch = self
             .focusable(
-                toggle(row.id, on, palette)
+                toggle(line.id, on, palette)
                     .role(Role::Switch)
                     .aria_label(title)
                     .aria_toggled(if on { Toggled::True } else { Toggled::False }),
@@ -592,61 +585,8 @@ impl SettingsView {
                 palette,
             )
             .on_click(move |_, window, cx| on_flip((), window, cx));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .py(px(spacing::XS))
-            .child(label(title, caption, palette).flex_1().min_w_0())
-            .child(switch)
+        row(title, caption, Some(switch.into_any_element()), palette)
     }
-}
-
-/// A row with a label on the left and `control` on its right, which moves
-/// under the label when the page is too narrow for both.
-fn setting_row(
-    title: &'static str,
-    caption: &'static str,
-    control: AnyElement,
-    palette: &Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(spacing::L))
-        .gap_y(px(spacing::S))
-        .py(px(spacing::XS))
-        .child(label(title, caption, palette).flex_1().min_w(px(LABEL_MIN)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(CONTROL_MIN))
-                .max_w(px(CONTROL_MAX))
-                .child(control),
-        )
-}
-
-/// The title of a setting and its one-line caption. Both are static, so
-/// drawing them allocates no text. Settings search marks the title it
-/// found.
-fn label(title: &'static str, caption: &'static str, palette: &Palette) -> Div {
-    let name = div()
-        .font_weight(FontWeight::MEDIUM)
-        .line_height(px(line_height::BODY))
-        .child(SharedString::new_static(title));
-    div()
-        .flex()
-        .flex_col()
-        .child(crate::components::mark(title, name))
-        .child(
-            div()
-                .text_size(px(font_size::CAPTION))
-                .line_height(px(line_height::CAPTION))
-                .text_color(palette.text_faint)
-                .child(SharedString::new_static(caption)),
-        )
 }
 
 /// A clickable preview of `kind` drawn with the current glass settings.

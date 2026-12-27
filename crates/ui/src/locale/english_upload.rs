@@ -23,8 +23,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UploadSpeed, "Upload speed (kb/s)"),
     (
         Key::UploadSpeedHelp,
-        "Go Live warns before it starts when the stream needs more than this. Leave it empty \
-         if you do not know it.",
+        "Go Live warns you when the stream needs more. Leave it empty if you do not know it.",
     ),
     (
         Key::UploadSpeedNotANumber,
@@ -35,8 +34,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UploadRelay, "Relay"),
     (
         Key::UploadRelayHelp,
-        "A relay is a server of yours that receives the stream once and forwards it to your \
-         channels. While it is on, Go Live sends the stream to the relay only.",
+        "Your own server receives the stream once and forwards it to your channels.",
     ),
     (Key::UploadRelayUrl, "Relay server URL"),
     (

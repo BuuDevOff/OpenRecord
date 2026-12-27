@@ -18,6 +18,7 @@ use gpui::{
 use crate::components::{focus_ring, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{control, px, radius};
+use crate::views::production::library::model::clock;
 
 /// Height of the band the pointer takes.
 const BAND: f32 = control::SM;
@@ -42,17 +43,6 @@ pub(super) fn position_for_key(at: Duration, length: Duration, key: &str) -> Opt
         _ => return None,
     };
     Some(to.min(length))
-}
-
-/// `at` as a clock reads it: `1:05`, `1:02:09`.
-pub(super) fn clock(at: Duration) -> String {
-    let seconds = at.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
 }
 
 /// How far `at` is in `length`, from 0 to 1.

@@ -23,9 +23,12 @@ pub enum UpdatePlatform {
     /// Windows on x64, installed by the release's setup program, which
     /// replaces the installed program and starts it again.
     WindowsX64,
-    /// A platform that does not install updates from the app, or a
-    /// portable copy, which no setup replaces: the user downloads them
-    /// from the release page.
+    /// A portable copy on Windows on x64, which replaces itself with the
+    /// release's archive (ADR-0365).
+    WindowsPortable,
+    /// A platform that does not install updates from the app, or a copy
+    /// in a folder it cannot write to: the user downloads them from the
+    /// release page.
     DownloadPage,
 }
 
@@ -36,6 +39,7 @@ impl UpdatePlatform {
     pub fn installer_name(self, version: &Version) -> Option<String> {
         match self {
             Self::WindowsX64 => Some(format!("OpenRecord-{version}-windows-x64-setup.exe")),
+            Self::WindowsPortable => Some(format!("OpenRecord-{version}-windows-x64.zip")),
             Self::DownloadPage => None,
         }
     }
@@ -325,6 +329,18 @@ mod tests {
             installer: asset("OpenRecord-0.2.0-windows-x64-setup.exe"),
             checksums: asset(CHECKSUMS_FILE),
         }
+    }
+
+    #[test]
+    fn a_portable_copy_takes_the_archive_and_not_the_setup() {
+        let version = Version::new(0, 2, 0);
+        assert_eq!(
+            UpdatePlatform::WindowsPortable
+                .installer_name(&version)
+                .as_deref(),
+            Some("OpenRecord-0.2.0-windows-x64.zip")
+        );
+        assert_eq!(UpdatePlatform::DownloadPage.installer_name(&version), None);
     }
 
     #[test]

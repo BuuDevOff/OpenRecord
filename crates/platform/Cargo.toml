@@ -39,7 +39,8 @@ tracing.workspace = true
 # creation with a handle list and the job's completion port for the plugin
 # processes' limits (ADR-0269). The composition visual a browser source's
 # page is drawn into, its Windows.Graphics.Capture pictures and the
-# Direct3D 11 device that reads them back (ADR-0313).
+# Direct3D 11 device that reads them back (ADR-0313). The sound of a saved
+# clip (ADR-0364).
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "Foundation",
@@ -59,6 +60,7 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

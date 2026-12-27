@@ -14,7 +14,7 @@ use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::performance_reports::{
     Features, Figure, Machine, SceneCounts, StreamedTo,
 };
-use openrecord_application::ports::preferences::{AppearanceTheme, PreferencesStore};
+use openrecord_application::ports::preferences::{AppearanceTheme, ClipLength, PreferencesStore};
 use openrecord_application::ports::resources::{MediaMeters, ResourceMonitor};
 use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
@@ -82,8 +82,8 @@ struct CountedClips {
 }
 
 impl ReplaySaver for CountedClips {
-    fn save(&self) -> Result<PathBuf, String> {
-        let saved = self.inner.save();
+    fn save(&self, length: ClipLength) -> Result<PathBuf, String> {
+        let saved = self.inner.save(length);
         self.saved
             .fetch_add(u64::from(saved.is_ok()), Ordering::Relaxed);
         saved

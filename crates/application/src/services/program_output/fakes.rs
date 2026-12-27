@@ -53,6 +53,7 @@ use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_protection::clip::ClipVideoParts;
 use crate::services::destinations::PublishTarget;
+use crate::services::game_picture::{GamePicture, GAME_FRAME};
 use crate::services::recording_audio::AudioTrackPlan;
 use crate::services::streaming::{FixedJitter, StreamingConfig, StreamingService};
 
@@ -100,6 +101,8 @@ pub(crate) struct ManualCapture {
     next: AtomicI64,
     /// Captures opened.
     pub(crate) opens: AtomicUsize,
+    /// Times of the frames sent that show the game, in nanoseconds.
+    pub(crate) of_the_game: Mutex<Vec<i64>>,
 }
 
 impl ManualCapture {
@@ -112,6 +115,11 @@ impl ManualCapture {
     /// pipeline is full. Returns how many were sent before the capture
     /// closed.
     pub(crate) fn feed(&self, count: i64) -> i64 {
+        self.feed_as("test:manual", count)
+    }
+
+    /// [`Self::feed`], the frames marked as `source`'s.
+    pub(crate) fn feed_as(&self, source: &str, count: i64) -> i64 {
         let pixels: Arc<[u8]> = Arc::from(vec![0_u8; 4].into_boxed_slice());
         for sent in 0..count {
             let Some(sender) = self.sender.lock().unwrap().clone() else {
@@ -128,9 +136,13 @@ impl ManualCapture {
                 color_space: ColorSpace::SRGB,
                 pts,
             };
+            if source == GAME_FRAME {
+                let at = pts.as_nanos().expect("a time");
+                self.of_the_game.lock().unwrap().push(at);
+            }
             let captured = CapturedVideoFrame {
                 frame,
-                source: CaptureSourceId::new("test:manual"),
+                source: CaptureSourceId::new(source),
                 capture_pts: pts,
                 dropped_since_last: 0,
             };
@@ -674,6 +686,7 @@ pub(crate) type AudioWritten = Arc<Mutex<Vec<AudioSeen>>>;
 #[derive(Debug)]
 struct KeepingWriter {
     written: Written,
+    contents: Arc<Mutex<Vec<i64>>>,
     audio: AudioWritten,
 }
 
@@ -684,6 +697,7 @@ impl ContainerWriter for KeepingWriter {
                 .lock()
                 .unwrap()
                 .push((packet.dts.ticks, packet.is_keyframe));
+            self.contents.lock().unwrap().push(captured_ns(packet));
         } else {
             self.audio
                 .lock()
@@ -716,6 +730,9 @@ pub(crate) struct KeepingMuxing {
     files: Mutex<Vec<Written>>,
     audio: Mutex<Vec<AudioWritten>>,
     tracks: Mutex<Vec<Vec<TrackConfig>>>,
+    /// When the content of every picture written was captured, in
+    /// nanoseconds, whatever the file.
+    pub(crate) contents: Arc<Mutex<Vec<i64>>>,
 }
 
 impl KeepingMuxing {
@@ -765,7 +782,11 @@ impl MuxingPort for KeepingMuxing {
         self.files.lock().unwrap().push(Arc::clone(&written));
         self.audio.lock().unwrap().push(Arc::clone(&audio));
         self.tracks.lock().unwrap().push(tracks);
-        Ok(Box::new(KeepingWriter { written, audio }))
+        Ok(Box::new(KeepingWriter {
+            written,
+            contents: Arc::clone(&self.contents),
+            audio,
+        }))
     }
 }
 
@@ -800,6 +821,8 @@ pub(crate) struct FakeLauncher {
     /// Whether the picture and the sound of a pipeline launched now would
     /// differ from the last one's; `None`: not known.
     pub(crate) changed: Mutex<Option<(bool, bool)>>,
+    /// What tells its pipelines to show the game.
+    pub(crate) game: Option<Arc<GamePicture>>,
 }
 
 /// The rate control of the fake launcher's encoder for `rate`.
@@ -830,6 +853,7 @@ impl FakeLauncher {
             kept: Vec::new(),
             hub: OnceLock::new(),
             changed: Mutex::default(),
+            game: None,
         }
     }
 
@@ -887,6 +911,10 @@ impl ProgramLauncher for FakeLauncher {
 
     fn picture_changed(&self) -> Option<bool> {
         self.changed.lock().unwrap().map(|(picture, _)| picture)
+    }
+
+    fn game_picture(&self) -> Option<Arc<GamePicture>> {
+        self.game.clone()
     }
 
     fn sound_changed(&self) -> Option<bool> {

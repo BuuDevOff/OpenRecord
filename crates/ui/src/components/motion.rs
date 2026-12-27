@@ -19,6 +19,8 @@ pub const ENTER: Duration = tokens::motion::ENTER;
 pub const ARRIVE: Duration = tokens::motion::ARRIVE;
 /// How far entering content rises into place, in logical pixels.
 const RISE: f32 = 6.0;
+/// How far the page picked in a list glides, in logical pixels.
+const GLIDE: f32 = 14.0;
 /// How far an arriving row slides in from the left.
 const SLIDE: f32 = 10.0;
 
@@ -35,6 +37,20 @@ pub fn enter<E: IntoElement + Styled + 'static>(
 ) -> impl IntoElement {
     element.with_animation(key, entrance(ENTER), |element, at| {
         element.relative().opacity(at).top(px((1.0 - at) * RISE))
+    })
+}
+
+/// `element` fading in as it glides into place from below, or
+/// `from_above`, as [`enter`] does over a longer way: the page picked in a
+/// list comes from the side it is on.
+pub fn enter_from<E: IntoElement + Styled + 'static>(
+    element: E,
+    key: impl Into<ElementId>,
+    from_above: bool,
+) -> impl IntoElement {
+    let way = if from_above { -GLIDE } else { GLIDE };
+    element.with_animation(key, entrance(ENTER), move |element, at| {
+        element.relative().opacity(at).top(px((1.0 - at) * way))
     })
 }
 

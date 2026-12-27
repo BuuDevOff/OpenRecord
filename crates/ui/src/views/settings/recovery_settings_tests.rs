@@ -16,9 +16,7 @@ use openrecord_application::ports::startup_recovery::{
     StartupRecovery,
 };
 
-use super::recovery_settings::{
-    can_scan, found_line, safety_facts, scan_line, RecoveryPage, ScanNow,
-};
+use super::recovery_settings::{can_scan, found_line, scan_line, RecoveryPage, ScanNow};
 use super::{SettingsCategory, SettingsView};
 use crate::locale::{Language, LanguageChoice, Locale};
 use crate::services::UiServices;
@@ -134,28 +132,6 @@ fn scan_now_waits_for_a_look_and_is_off_where_nothing_can_be_checked() {
             reason: "not here".into()
         }
     ));
-}
-
-#[test]
-fn the_page_says_where_copies_go_and_that_nothing_expires() {
-    for language in Language::ALL {
-        let facts = safety_facts(language);
-        assert_eq!(facts.len(), 5);
-        for fact in &facts {
-            sentence(fact);
-        }
-    }
-    let facts = safety_facts(EN);
-    assert!(facts
-        .iter()
-        .any(|fact| fact.contains("next to its recording")));
-    assert!(facts.iter().any(|fact| fact.contains("clip.recovered.mp4")));
-    assert!(facts.iter().any(|fact| fact.contains("Nothing is removed")));
-    assert!(facts.iter().any(|fact| fact.contains("listed again")));
-    assert!(facts.last().is_some_and(|fact| fact.contains("256 MiB")));
-    assert!(safety_facts(FR)
-        .last()
-        .is_some_and(|fact| fact.contains("256 Mio")));
 }
 
 /// A recovery port that answers from memory: nothing found before its

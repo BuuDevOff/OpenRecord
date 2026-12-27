@@ -86,6 +86,7 @@ use crate::services::encode_loop::{
     spawn_encode_loop_metered, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeMeter,
     EncodeProgress, EncodeSession, LatencyHistogram,
 };
+use crate::services::game_picture::{GamePicture, GAME_FRAME};
 use crate::services::live::delay::SlateSource;
 use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
 use crate::services::mux_loop::timestamp_guard::{
@@ -397,7 +398,12 @@ struct OnRequest {
     wanted: Arc<AtomicBool>,
     requests: Arc<AtomicU64>,
     switches: Receiver<RateSwitch>,
+    /// Told which frames show the full-screen game, once it is set.
+    game: SharedGame,
 }
+
+/// The [`GamePicture`] of a pipeline, set once it runs (ADR-0364).
+type SharedGame = Arc<OnceLock<Arc<GamePicture>>>;
 
 impl EncodeSession for OnRequest {
     type Input = CapturedVideoFrame;
@@ -412,7 +418,13 @@ impl EncodeSession for OnRequest {
             // Nobody may be waiting; the switch stands either way.
             let _ = switch.done.send(switched);
         }
-        if self.wanted.swap(false, Ordering::AcqRel) {
+        // The first picture of the scene after the game is a keyframe: an
+        // output that starts there needs nothing from before.
+        let scene_again = self.game.get().is_some_and(|game| {
+            let shows_game = input.source.as_str() == GAME_FRAME;
+            game.encode(shows_game, input.frame.pts(), input.capture_pts)
+        });
+        if self.wanted.swap(false, Ordering::AcqRel) | scene_again {
             self.encoder.request_keyframe();
             self.requests.fetch_add(1, Ordering::Relaxed);
         }
@@ -636,12 +648,14 @@ fn cut_recording(branches: &Mutex<Branches>, counters: &Arc<BranchCounters>) {
 /// Offer every packet to the stream, then send it to the recording: the
 /// video from the encoder, and each audio track's packets (ADR-0075).
 /// Ends when the video and every audio track have closed.
+#[allow(clippy::too_many_lines)] // One loop, one arm a source.
 fn run_fanout(
     input: &Receiver<EncodedPacket>,
     audio: Vec<Receiver<EncodedPacket>>,
     routes: &AudioRoutes,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
+    game: &OnceLock<Arc<GamePicture>>,
     cancel: &CancellationToken,
 ) -> FanOutReport {
     let mut report = FanOutReport::default();
@@ -679,7 +693,14 @@ fn run_fanout(
                 let received = operation.recv(input);
                 video_open = received.is_ok();
                 if let Ok(packet) = received {
-                    fan_video(&packet, branches, keyframe, &mut report, &mut deliveries);
+                    fan_video(
+                        &packet,
+                        branches,
+                        keyframe,
+                        game,
+                        &mut report,
+                        &mut deliveries,
+                    );
                 }
             }
             Source::Audio(track) => {
@@ -751,12 +772,15 @@ fn fan_video(
     packet: &EncodedPacket,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
+    game: &OnceLock<Arc<GamePicture>>,
     report: &mut FanOutReport,
     deliveries: &mut Vec<Delivery>,
 ) {
     report.packets += 1;
     let mut branches = lock(branches);
-    if let Some(stream) = &mut branches.stream {
+    // A picture of the full-screen game is for the clips alone (ADR-0364).
+    let clips_only = game.get().is_some_and(|game| game.shows_game(packet.pts));
+    if let Some(stream) = branches.stream.as_mut().filter(|_| !clips_only) {
         // Never waits: each destination queues or drops it alone.
         if stream.offer_video(packet) {
             report.streamed += 1;
@@ -779,7 +803,7 @@ fn fan_video(
     let Branches {
         recording, ahead, ..
     } = &mut *branches;
-    if let Some(branch) = recording {
+    if let Some(branch) = recording.as_mut().filter(|_| !clips_only) {
         branch.offer_video(packet, ahead, others_live, deliveries);
     }
     branches.pass_ahead(packet.dts);
@@ -896,6 +920,7 @@ impl PipelineReport {
 /// documentation.
 pub struct ProgramPipeline {
     clock: Arc<dyn MediaClock>,
+    game: SharedGame,
     capture: Box<dyn VideoCaptureSession>,
     events: Receiver<CaptureEvent>,
     canvas: JoinHandle<CanvasLoopReport>,
@@ -1069,6 +1094,7 @@ impl ProgramPipeline {
         let keyframe = Arc::new(AtomicBool::new(false));
         let keyframe_requests = Arc::new(AtomicU64::new(0));
         let (switches, switch_rx) = bounded(1);
+        let game = SharedGame::default();
         // The probe tells the audio gate where the video starts and ends;
         // without audio nobody listens.
         let (timeline_tx, timeline_rx) = timeline();
@@ -1083,6 +1109,7 @@ impl ProgramPipeline {
                     wanted: Arc::clone(&keyframe),
                     requests: Arc::clone(&keyframe_requests),
                     switches: switch_rx,
+                    game: Arc::clone(&game),
                 },
                 plan.encoder.frame_rate,
                 timeline_tx,
@@ -1138,6 +1165,7 @@ impl ProgramPipeline {
         let fanout = {
             let branches = Arc::clone(&branches);
             let keyframe = Arc::clone(&keyframe);
+            let game = Arc::clone(&game);
             let token = token.clone();
             std::thread::Builder::new()
                 .name(FANOUT_THREAD.into())
@@ -1148,6 +1176,7 @@ impl ProgramPipeline {
                         &routes,
                         &branches,
                         &keyframe,
+                        &game,
                         &token,
                     )
                 })
@@ -1193,6 +1222,7 @@ impl ProgramPipeline {
             keyframe,
             keyframe_requests,
             switches,
+            game,
             pause,
             canceller,
             video,
@@ -1336,6 +1366,7 @@ impl ProgramPipeline {
         } else {
             return false;
         }
+        replay.name_tracks(self.recorded_taps.clone());
         self.keyframe.store(true, Ordering::Release);
         true
     }
@@ -1659,6 +1690,13 @@ pub trait ProgramLauncher: Send + Sync {
     /// than the one launched last, as
     /// [`picture_changed`](Self::picture_changed).
     fn sound_changed(&self) -> Option<bool> {
+        None
+    }
+
+    /// What tells the pipelines launched when to show the full-screen game
+    /// for the clips (ADR-0364); `None` when they never can, which is the
+    /// default.
+    fn game_picture(&self) -> Option<Arc<GamePicture>> {
         None
     }
 
@@ -1993,6 +2031,8 @@ struct Outputs {
     /// The pipeline runs for the replay buffer even with no recording and
     /// no stream (ADR-0364).
     clipping: bool,
+    /// The clips show the full-screen game instead of the scene.
+    clip_game: bool,
     /// Set while the stream is sent below its configured bitrate
     /// (ADR-0220).
     lowered: Option<LoweredStream>,
@@ -2330,7 +2370,14 @@ impl ProgramOutputs {
             if let Some(note) = self.before_launch.get() {
                 note();
             }
+            let game = self.launcher.game_picture();
+            if let Some(game) = &game {
+                game.renew();
+            }
             let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
+            if let Some(game) = game {
+                let _ = pipeline.game.set(game);
+            }
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
             // The store first: the replay reads it when there is one.
             if let Some(hook) = &outputs.store {

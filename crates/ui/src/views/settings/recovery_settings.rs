@@ -14,19 +14,18 @@
 //! port offers no other place and no retention, so the page says so
 //! instead of offering a control.
 
+use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Toggled};
-use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
+use gpui::{div, prelude::*, AnyElement, Context, Div, Role, Toggled};
 use openrecord_application::ports::preferences::RecoveryPreferences;
 use openrecord_application::ports::startup_recovery::{
     RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
 
-use super::page::{column, error_note, page_header};
-use super::status_pages::facts_panel;
+use super::page::{column, error_note};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
+use crate::components::{button, toggle, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -150,25 +149,6 @@ pub(super) fn can_scan(scan: &ScanNow, status: &RecoveryStatus) -> bool {
         )
 }
 
-/// How recordings are kept safe, one sentence each.
-pub(super) fn safety_facts(language: Language) -> Vec<String> {
-    let mut facts: Vec<String> = [
-        Key::StatusRepairCopy,
-        Key::RecoverySettingsCopyPlace,
-        Key::RecoverySettingsNothingRemoved,
-        Key::RecoverySettingsDismissed,
-    ]
-    .into_iter()
-    .map(|key| text(key, language).to_owned())
-    .collect();
-    facts.push(fill(
-        Key::StatusReserve,
-        language,
-        &[("mib", &(DEFAULT_RESERVE_BYTES / (1024 * 1024)).to_string())],
-    ));
-    facts
-}
-
 impl SettingsView {
     /// The Recovery page.
     pub(super) fn render_recovery(
@@ -181,16 +161,12 @@ impl SettingsView {
         let category = SettingsCategory::Recovery;
         let Some(services) = cx.try_global::<UiServices>().cloned() else {
             return column()
-                .child(page_header(
-                    category.label_in(language),
-                    category.summary_in(language),
-                    palette,
-                ))
+                .child(category_header(category, language, palette))
                 .into_any_element();
         };
         let status = services.recovery.status();
-        let mut scan = glass_panel(palette)
-            .child(section_header(
+        let mut scan = settings_panel(palette)
+            .child(section_title(
                 text(Key::RecoverySettingsScanSection, language),
                 None,
                 palette,
@@ -204,31 +180,9 @@ impl SettingsView {
         if let Some(error) = self.recovery.error_text(language) {
             scan = scan.child(error_note("recovery-error", error, palette));
         }
-        let facts: Vec<SharedString> = safety_facts(language)
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        let later = [SharedString::new_static(text(
-            Key::StatusRecoveryLater,
-            language,
-        ))];
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .child(scan)
-            .child(facts_panel(
-                text(Key::RecoverySettingsKeptSafe, language),
-                &facts,
-                palette,
-            ))
-            .child(facts_panel(
-                text(Key::PageComingLater, language),
-                &later,
-                palette,
-            ))
             .into_any_element()
     }
 
@@ -377,31 +331,11 @@ impl SettingsView {
                 palette,
             )
             .on_click(cx.listener(move |view, _, _, cx| view.set_scan_at_start(!on, cx)));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .py(px(spacing::XS))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(text(Key::RecoverySettingsAtStartup, language)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font_size::CAPTION))
-                            .text_color(palette.text_faint)
-                            .child(text(Key::RecoverySettingsAtStartupHelp, language)),
-                    ),
-            )
-            .child(switch)
+        row(
+            text(Key::RecoverySettingsAtStartup, language),
+            text(Key::RecoverySettingsAtStartupHelp, language),
+            Some(switch.into_any_element()),
+            palette,
+        )
     }
 }

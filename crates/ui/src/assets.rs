@@ -114,6 +114,19 @@ const ICONS: &[IconAsset] = &[
     icon!(IconName::Layout, "layout.svg"),
     icon!(IconName::Detach, "detach.svg"),
     icon!(IconName::Attach, "attach.svg"),
+    icon!(IconName::Search, "search.svg"),
+    icon!(IconName::Palette, "palette.svg"),
+    icon!(IconName::Keyboard, "keyboard.svg"),
+    icon!(IconName::User, "user.svg"),
+    icon!(IconName::Chip, "chip.svg"),
+    icon!(IconName::Clock, "clock.svg"),
+    icon!(IconName::Monitor, "monitor.svg"),
+    icon!(IconName::Camera, "camera.svg"),
+    icon!(IconName::Puzzle, "puzzle.svg"),
+    icon!(IconName::Lifebuoy, "lifebuoy.svg"),
+    icon!(IconName::Terminal, "terminal.svg"),
+    icon!(IconName::Shield, "shield.svg"),
+    icon!(IconName::Download, "download.svg"),
 ];
 
 /// Asset path of the icon `name`, which the `svg()` element loads.

@@ -8,6 +8,8 @@
 //! changed since, it stops that pipeline and opens a new one. When the last
 //! recording or stream stops, the pipeline goes on for Clips.
 
+use std::time::Duration;
+
 use tracing::info;
 
 use super::{lock, OutputError, Outputs, ProgramOutputs, ProgramPipeline, ProgramRate};
@@ -15,6 +17,10 @@ use super::{lock, OutputError, Outputs, ProgramOutputs, ProgramPipeline, Program
 /// Why Clips cannot be turned on without an encoder that switches its rate.
 pub const CLIPS_NEED_H264: &str =
     "Clips without a recording need an H.264 encoder on the graphics card.";
+
+/// How long a start waits for the scene to be back in place of the game;
+/// past it, it opens a pipeline of its own.
+const SCENE_WAIT: Duration = Duration::from_secs(1);
 
 impl Outputs {
     /// Whether Clips is the only thing the pipeline would run for.
@@ -45,6 +51,7 @@ impl ProgramOutputs {
                 outputs.clipping = false;
                 return Err(error);
             }
+            self.show_clips(&outputs);
         }
         info!("clips on");
         Ok(())
@@ -56,6 +63,7 @@ impl ProgramOutputs {
     pub fn stop_clipping(&self) {
         let mut outputs = lock(&self.outputs);
         if std::mem::take(&mut outputs.clipping) {
+            self.show_clips(&outputs);
             let _ = self.stop_idle_pipeline(&mut outputs);
             info!("clips off");
         }
@@ -80,8 +88,24 @@ impl ProgramOutputs {
         if renew || self.launcher.sound_changed() == Some(true) {
             self.stop_clips_pipeline(&mut outputs);
         }
-        self.pipeline(&mut outputs, ProgramRate::Recording)
-            .map(|_| true)
+        self.pipeline(&mut outputs, ProgramRate::Recording)?;
+        self.show_clips(&outputs);
+        Ok(true)
+    }
+
+    /// Whether the clips show the full-screen game in front instead of the
+    /// scene. Applied by the next [`Self::keep_clipping`], and only while
+    /// Clips alone holds the pipeline: a recording and a stream always get
+    /// the scene.
+    pub fn set_clip_game(&self, game: bool) {
+        lock(&self.outputs).clip_game = game;
+    }
+
+    /// Ask the running pipeline for the game or for the scene.
+    fn show_clips(&self, outputs: &Outputs) {
+        if let Some(game) = self.launcher.game_picture() {
+            game.want(outputs.clip_game && outputs.clips_alone());
+        }
     }
 
     /// Before a recording or a stream starts: when Clips alone holds the
@@ -94,7 +118,14 @@ impl ProgramOutputs {
         }
         let same = self.launcher.picture_changed() == Some(false)
             && self.launcher.sound_changed() == Some(false);
-        if !same {
+        // The scene is back before anything of the start: what the packet
+        // store holds from now on is the stream's too.
+        let scene = || {
+            self.launcher
+                .game_picture()
+                .is_none_or(|game| game.back_to_scene(SCENE_WAIT))
+        };
+        if !same || !scene() {
             self.stop_clips_pipeline(outputs);
         }
     }

@@ -40,6 +40,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   field.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
+- Clips show the full-screen game in front instead of the scene. Recordings and
+  streams always show the scene. A switch in Settings turns this off.
+- The audio tracks a clip holds can be chosen in Settings > Recording.
+- Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. The
+  lengths can be changed.
+- A small notice over the game and a short sound say whether a clip was saved.
+  Each has a switch, and both stay silent while you record or stream. The
+  notice slides in with the logo and leaves after 2.5 seconds.
+- A **Clips** switch in the Production bar, in windows at least 1440 px wide.
 - A clip that could not be saved is told outside the window too.
 - Record and Go Live no longer empty the seconds kept for clips, unless the
   canvas, encoder or audio track settings changed since.
@@ -47,13 +56,24 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - Open Record is now an alpha, no longer a pre-alpha.
-- The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
 - Previews and projectors are no longer held to 30 pictures a second: each
   runs at the frame rate its canvas is recorded at, up to what the display
   its window is on can show, and follows a change of either at once.
+- Settings are redrawn: an icon for each page, pages in four groups, one kind
+  of row for every setting and shorter texts. The selection and the pages glide
+  into place, unless motion is reduced.
+- A portable copy now installs an update by itself after you say Yes, instead
+  of opening the download page.
+- The Library tab shows its files as a grid, with a search by name and
+  drop-downs for the order, the state and the date. The player opens beside the
+  grid when a file is chosen, and closes with Escape. A video plays without
+  sound on its card while the pointer rests there.
+- The settings file is in version 34: version 0.1.0-alpha.2 cannot read it.
 
 ### Fixed
 
+- In a small window, the buttons of the Production bar no longer move away from
+  the pointer after a clip was saved, and the bar no longer runs out of the window.
 - Previews no longer drop to about 6 pictures a second with a graphics
   driver that does not say when a picture is finished.
 - With an Instant Delay, a replay shown while the delay grew could contain

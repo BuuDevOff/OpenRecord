@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use openrecord_domain::ids::AudioTrackId;
 use openrecord_media_core::{ManualMediaClock, MediaClock};
 
 use super::tests::{audio_track, video_track};
@@ -246,4 +247,87 @@ fn tracks_without_a_stored_track_each_are_refused() {
         assert!(matches!(refused, Err(ReplayError::Tracks)));
     }
     assert!(!rig.hook.status().active);
+}
+
+/// The packets of each track of `clip`.
+fn counts(clip: &ReplayClip) -> Vec<usize> {
+    (0..clip.tracks().len())
+        .map(|wanted| {
+            clip.packets()
+                .iter()
+                .filter(|(track, _)| *track == wanted)
+                .count()
+        })
+        .collect()
+}
+
+fn defaults(clip: &ReplayClip) -> Vec<bool> {
+    clip.tracks()[1..]
+        .iter()
+        .map(|track| matches!(track, TrackConfig::Audio(audio) if audio.default))
+        .collect()
+}
+
+#[test]
+fn a_clip_keeps_the_tracks_chosen_by_name_even_once_the_pipeline_is_gone() {
+    let voice = AudioTrackId::from_raw(7);
+    let game = AudioTrackId::from_raw(3);
+    let mut rig = Rig::new();
+    let replay = replay(&rig, 3);
+    replay.name_tracks(vec![TapId::Track(voice), TapId::Track(game)]);
+    rig.run(5 * GOP);
+    // As once clips are turned off: nothing says what the tracks are but
+    // the buffer.
+    replay.detach();
+    let clip = replay.snapshot().expect("held");
+    let all = counts(&clip);
+    assert_eq!(all.len(), 3);
+
+    let kept = clip.clone().keeping(&RecordedTracks::All);
+    assert_eq!(counts(&kept), all, "every track");
+    let kept = clip.clone().keeping(&RecordedTracks::only([game]));
+    assert_eq!(counts(&kept), [all[0], all[2]]);
+    assert_eq!(defaults(&kept), [true], "the one left plays by default");
+    assert_eq!(kept.duration(), clip.duration());
+    // A choice that names nothing the buffer holds has no sound.
+    let silent = clip
+        .clone()
+        .keeping(&RecordedTracks::only([AudioTrackId::from_raw(99)]));
+    assert_eq!(counts(&silent), [all[0]]);
+
+    // Tracks nobody named never go in a choice.
+    replay.name_tracks(Vec::new());
+    let unnamed = replay
+        .snapshot()
+        .expect("held")
+        .keeping(&RecordedTracks::only([game, voice]));
+    assert_eq!(counts(&unnamed), [all[0]]);
+}
+
+#[test]
+fn a_shorter_clip_is_the_end_of_the_buffer_from_a_keyframe() {
+    let mut rig = Rig::new();
+    let replay = replay(&rig, 6);
+    rig.run(9 * GOP + 10);
+    let whole = replay.snapshot().expect("held");
+    assert!(whole.duration() >= Duration::from_secs(6));
+
+    let short = whole.clone().last(Duration::from_secs(2));
+    // Two seconds, and the third of a second since the last keyframe
+    // before them.
+    assert!(short.duration() >= Duration::from_secs(2));
+    assert!(short.duration() <= Duration::from_secs(3));
+    let (track, first) = &short.packets()[0];
+    assert_eq!((*track, first.is_keyframe, first.dts.ticks), (0, true, 0));
+    let (long, cut) = (counts(&whole), counts(&short));
+    assert_eq!(cut[0], 2 * 30 + 10);
+    assert_eq!(cut[1], cut[2], "both audio tracks");
+    assert!(cut[1] < long[1]);
+    assert!(short
+        .packets()
+        .iter()
+        .all(|(_, packet)| packet.pts.ticks >= 0));
+
+    let longer = whole.clone().last(Duration::from_secs(60));
+    assert_eq!(counts(&longer), long, "never more than is held");
 }

@@ -34,6 +34,7 @@ use crate::services::recording::SplitLimits;
 use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
 
+mod clips;
 mod delay;
 mod delay_effects;
 mod delay_live;
@@ -43,6 +44,7 @@ mod processing;
 mod startup;
 mod upkeep;
 
+pub use clips::{ClipLength, ClipPreferences, CLIP_LENGTHS};
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
 
 pub use upkeep::{
@@ -1229,6 +1231,23 @@ pub trait PreferencesStore: Send + Sync {
         ))
     }
 
+    /// How clips are saved and what tells the user about them; the
+    /// defaults for a store that does not keep it. Never invalid: an
+    /// adapter refuses to store or return such a value.
+    fn clip_preferences(&self) -> Result<ClipPreferences, ApplicationError> {
+        Ok(ClipPreferences::default())
+    }
+
+    /// Keep `clips`. Fails without changing anything when it is not
+    /// [valid](ClipPreferences::is_valid), or when the store does not keep
+    /// it.
+    fn save_clip_preferences(&self, clips: &ClipPreferences) -> Result<(), ApplicationError> {
+        let _ = clips;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the choices about clips",
+        ))
+    }
+
     /// The shortcuts that work while Open Record is in the background
     /// (ADR-0248), empty until the user switches one on. Never an invalid
     /// set: an adapter refuses to store or return one. A store that does
@@ -1944,6 +1963,9 @@ mod tests {
         assert!(Bare.system_notifications().unwrap(), "on by default");
         assert!(!Bare.clipping().unwrap(), "captures nothing by itself");
         assert!(Bare.save_clipping(true).is_err());
+        let clips = ClipPreferences::default();
+        assert_eq!(Bare.clip_preferences().unwrap(), clips);
+        assert!(Bare.save_clip_preferences(&clips).is_err());
         assert!(matches!(
             Bare.save_system_notifications(false),
             Err(ApplicationError::NotImplemented(_))

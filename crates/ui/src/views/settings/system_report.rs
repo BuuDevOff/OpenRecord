@@ -11,6 +11,7 @@
 //! transparency in particular is a reported fact, and the window keeps
 //! the glass settings of the Appearance page.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{div, prelude::*, AnyElement, Context, Role};
 use openrecord_application::ports::system_capabilities::{
     Availability, Direct3d11Facts, GpuAdapter, NvencPresence,
@@ -22,7 +23,7 @@ use openrecord_application::services::capabilities::{
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -317,8 +318,8 @@ impl SettingsView {
         }
         let language = locale::language(cx);
         let say = |key| text(key, language);
-        let mut panel = glass_panel(palette)
-            .child(section_header(say(Key::SystemTitle), None, palette))
+        let mut panel = settings_panel(palette)
+            .child(section_title(say(Key::SystemTitle), None, palette))
             .child(div().child(say(Key::SystemIntro)));
         match (&self.system, wired) {
             (_, false) => {

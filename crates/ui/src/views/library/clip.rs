@@ -21,15 +21,16 @@ use gpui::{
 use openrecord_application::ports::clip_player::{
     ClipPhase, ClipPlayer, ClipSoundState, ClipState,
 };
-use openrecord_application::ports::program::PreviewFrame;
 
-use super::scrub::{clock, position_for_key, scrub};
+use super::scrub::{position_for_key, scrub};
 use crate::components::{icon_button, slider, tooltip, IconName, OnChange};
 use crate::exposure::Exposed;
 use crate::locale::{self, service_words, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette, Percent};
 use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::production::library::glance::{forget_image, look, Looked};
+use crate::views::production::library::model::clock;
 
 /// How often a newer picture is looked for while the file plays.
 const PLAYING: Duration = Duration::from_micros(16_667);
@@ -76,29 +77,6 @@ impl std::fmt::Debug for ClipView {
             .field("playing", &self.state.playing)
             .finish_non_exhaustive()
     }
-}
-
-/// What one look at the player found.
-struct Looked {
-    state: ClipState,
-    picture: Option<(u64, Arc<RenderImage>)>,
-}
-
-fn look(player: &dyn ClipPlayer, shown: Option<u64>) -> Looked {
-    let picture = player
-        .picture()
-        .filter(|picture| Some(picture.sequence) != shown)
-        .and_then(|picture| Some((picture.sequence, drawn(&picture)?)));
-    Looked {
-        state: player.state(),
-        picture,
-    }
-}
-
-/// `picture` as GPUI draws it: it takes the bytes as BGRA.
-fn drawn(picture: &PreviewFrame) -> Option<Arc<RenderImage>> {
-    let buffer = image::RgbaImage::from_raw(picture.width, picture.height, picture.bgra.to_vec())?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
 impl ClipView {
@@ -200,7 +178,7 @@ impl ClipView {
 
     fn forget_picture(&mut self, cx: &mut Context<'_, Self>) {
         if let Some((_, picture)) = self.picture.take() {
-            cx.drop_image(picture, None);
+            forget_image(picture, cx);
         }
     }
 

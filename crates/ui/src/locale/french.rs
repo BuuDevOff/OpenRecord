@@ -108,8 +108,6 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
 const TABLE: &[(Key, &str)] = &[
     (Key::CommonSave, "Enregistrer"),
     (Key::CommonUseDefault, "Par défaut"),
-    (Key::PageInThisBuild, "Dans cette version"),
-    (Key::PageComingLater, "À venir"),
     // Paramètres > Général > Langue.
     (Key::LanguageSection, "Langue"),
     (Key::LanguageTitle, "Langue de l’interface"),
@@ -129,24 +127,11 @@ const TABLE: &[(Key, &str)] = &[
          utilise donc l’anglais.",
     ),
     (
-        Key::LanguageScope,
-        "Tout ce qui est à l’écran est traduit. Les noms que vous donnez, le journal et ce \
-         que le système ajoute à un message restent tels qu’ils ont été écrits.",
-    ),
-    (
-        Key::LanguageSaved,
-        "Votre choix est enregistré et repris au prochain démarrage.",
-    ),
-    (
         Key::LanguageNotSaved,
         "Impossible d’enregistrer la langue\u{a0}: {reason}.",
     ),
     // Paramètres > Enregistrement.
     (Key::RecordingTitle, "Enregistrement"),
-    (
-        Key::RecordingNoteSaved,
-        "Où vont les enregistrements. Votre choix est conservé.",
-    ),
     (
         Key::RecordingNoteMemory,
         "Où vont les enregistrements. Votre choix est oublié à la fermeture d’Open Record.",
@@ -165,21 +150,6 @@ const TABLE: &[(Key, &str)] = &[
         Key::RecordingFactDisplay,
         "Sur cet ordinateur, l’enregistrement utilise l’encodeur logiciel\u{a0}: il \
          capture l’écran principal, quel que soit le contenu de la scène.",
-    ),
-    (
-        Key::RecordingFactNames,
-        "Les enregistrements sont nommés selon le modèle de Noms de fichiers, par défaut \
-         d’après la date et l’heure de leur début.",
-    ),
-    (
-        Key::RecordingFactCanvas,
-        "Dans un nom de fichier, {canvas} est le canevas enregistré et {scene} la scène à \
-         l’antenne au début de l’enregistrement.",
-    ),
-    (
-        Key::RecordingFactUnreachable,
-        "Si le dossier choisi est inaccessible, l’enregistrement ne démarre pas\u{a0}; rien \
-         n’est écrit ailleurs.",
     ),
     (Key::FolderSection, "Dossier"),
     (Key::FolderLabel, "Dossier des enregistrements"),
@@ -358,15 +328,11 @@ const TABLE: &[(Key, &str)] = &[
     (Key::OutputContainerLabel, "Format d’enregistrement"),
     (
         Key::OutputContainerHelp,
-        "Le prochain enregistrement est écrit dans ce format. Chaque format garde ce qui \
-         était écrit avant un plantage\u{a0}; MP4 classique et MOV sont finalisés à \
-         l’arrêt de l’enregistrement.",
+        "MP4 classique et MOV sont finalisés à l’arrêt de l’enregistrement. Les autres formats résistent à un plantage tels quels.",
     ),
     (
         Key::OutputWebmHelp,
-        "WebM prend une image AV1 ou VP9 et un son Opus. Un enregistrement avec une image \
-         H.264 ou un son AAC est refusé avant de démarrer\u{a0}: choisissez AV1 ou VP9 s’il est \
-         proposé, et Opus pour ses pistes dans Paramètres, Audio.",
+        "WebM demande une image AV1 ou VP9 et un son Opus.",
     ),
     (Key::OutputSaved, "Enregistré."),
     (
@@ -391,6 +357,66 @@ const TABLE: &[(Key, &str)] = &[
          enregistrement seul ne le remplit pas.",
     ),
     (
+        Key::ClipsSection,
+        "Clips enregistrés",
+    ),
+    (
+        Key::ClipLengths,
+        "Clips plus courts",
+    ),
+    (
+        Key::ClipLengthsHelp,
+        "Une durée par raccourci. Changez les touches dans Raccourcis.",
+    ),
+    (
+        Key::ClipLengthLabel,
+        "{shortcut} enregistre les dernières (secondes)",
+    ),
+    (
+        Key::ClipLengthHelp,
+        "De 1 à 1200 secondes. Un clip commence sur une image clé\u{a0}: il peut durer jusqu’à deux secondes de plus.",
+    ),
+    (
+        Key::ClipTracks,
+        "Pistes audio des clips",
+    ),
+    (
+        Key::ClipEveryTrack,
+        "Toutes les pistes enregistrées",
+    ),
+    (
+        Key::ClipTracksHelp,
+        "Le son gardé dans chaque clip. Choisissez les sources d’une piste dans le mixeur.",
+    ),
+    (
+        Key::ClipNoTrack,
+        "Les clips n’ont pas de son\u{a0}: aucune piste n’est choisie.",
+    ),
+    (
+        Key::ClipGame,
+        "Montrer le jeu en plein écran",
+    ),
+    (
+        Key::ClipGameHelp,
+        "Les clips montrent le jeu ou l’application en plein écran. Pendant un enregistrement ou un live, ils montrent votre scène.",
+    ),
+    (
+        Key::ClipNotice,
+        "Afficher un message par-dessus le jeu",
+    ),
+    (
+        Key::ClipNoticeHelp,
+        "Masqué pendant un enregistrement ou un live. Un jeu en plein écran exclusif peut le couvrir.",
+    ),
+    (
+        Key::ClipSound,
+        "Jouer un son",
+    ),
+    (
+        Key::ClipSoundHelp,
+        "Muet pendant un enregistrement ou un live. Un clip enregistré juste après peut le contenir.",
+    ),
+    (
         Key::ClipsLabel,
         "Garder des clips prêts",
     ),
@@ -404,7 +430,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipsHelp,
-        "Toujours capture la scène et son audio en mémoire, sans enregistrer ni diffuser, et {shortcut} enregistre les derniers instants, même avec un jeu au premier plan. Un point sur le bouton Replay indique que c’est actif.",
+        "Garde les derniers instants en mémoire sans enregistrer. {shortcut} les enregistre.",
     ),
     (Key::ReplayNotANumber, "Saisissez un nombre entier."),
     (
@@ -423,9 +449,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::SplitSection, "Découpage en fichiers"),
     (
         Key::SplitHelp,
-        "Quand un fichier atteint une limite, l’enregistrement continue dans un nouveau \
-         fichier dès l’image clé suivante, nommé d’après le premier avec un numéro de \
-         partie. Laissez les deux champs vides pour enregistrer un seul fichier.",
+        "Commence un nouveau fichier à l’une des limites. Laissez les deux vides pour un seul fichier.",
     ),
     (Key::SplitMinutesLabel, "Nouveau fichier après, en minutes"),
     (

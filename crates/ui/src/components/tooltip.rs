@@ -147,14 +147,14 @@ fn with_tooltip(
 /// the close button in the corner, or minimize once the window is gone.
 /// The other systems tell the elements.
 #[cfg(not(test))]
-fn pointer_left(window: &Window, _cx: &App) -> bool {
+pub(crate) fn pointer_left(window: &Window, _cx: &App) -> bool {
     cfg!(windows) && !window.is_window_hovered()
 }
 
 /// The test platform never says that the pointer is over a window: a test
 /// says when it left.
 #[cfg(test)]
-fn pointer_left(_window: &Window, cx: &App) -> bool {
+pub(crate) fn pointer_left(_window: &Window, cx: &App) -> bool {
     cx.has_global::<PointerLeft>()
 }
 

@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, Toggled};
+use gpui::{prelude::*, AnyElement, App, Context, Div, Role, Toggled};
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 use openrecord_application::services::startup_recovery::scans_at_start;
@@ -25,16 +25,15 @@ use openrecord_domain::platform::PLATFORMS;
 use super::super::shell::Shell;
 use super::account_links::offers;
 use super::accounts::sign_in_platforms;
-use super::page::{column, fact_list, page_header, said};
+use super::page::{category_header, column, fact_list, row, said, section_title, settings_panel};
 use super::telemetry_consent::Question;
 use super::{SettingsCategory, SettingsView};
-use crate::components::{button, glass_panel, mark, section_header, toggle, ButtonKind};
+use crate::components::{button, toggle, ButtonKind};
 use crate::locale::{self, fill, text, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::{Persistence, ScenePersistence, UiServices};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
-
+use crate::tokens::radius;
 /// Corner radius of a switch, for its focus ring.
 const SWITCH_RADIUS: f32 = 11.0;
 
@@ -192,21 +191,6 @@ impl Wiring {
     }
 }
 
-/// What the General page says about startup, after its switch.
-pub(super) fn startup_facts(wiring: Wiring) -> Vec<Key> {
-    let mut facts = Vec::new();
-    match wiring.recovery {
-        RecoveryLook::Never => {}
-        RecoveryLook::OnRequest => facts.push(Key::GeneralRecoveryOff),
-        RecoveryLook::AtStartup => facts.push(Key::GeneralRecovery),
-    }
-    facts.push(match wiring.preferences {
-        Persistence::Saved => Key::GeneralPrefsSaved,
-        Persistence::Memory => Key::GeneralPrefsMemory,
-    });
-    facts
-}
-
 /// What Open Record sends from this computer, and when.
 pub(super) fn network_facts(wiring: Wiring) -> Vec<Key> {
     let mut facts = vec![Key::PrivacyNoTelemetry];
@@ -288,26 +272,6 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
     facts
 }
 
-/// Where the settings folder is on this system.
-pub(super) const SETTINGS_FOLDER: Key = if cfg!(windows) {
-    Key::AdvancedFolderWindows
-} else if cfg!(target_os = "macos") {
-    Key::AdvancedFolderMacos
-} else {
-    Key::AdvancedFolderXdg
-};
-
-/// What the Advanced page says.
-pub(super) const ADVANCED_FACTS: &[Key] = &[
-    Key::AdvancedLogs,
-    Key::AdvancedNoConsole,
-    SETTINGS_FOLDER,
-    Key::AdvancedChosen,
-];
-
-/// What the Privacy page will hold.
-pub(super) const PRIVACY_LATER: &[Key] = &[Key::PrivacyLater];
-
 impl SettingsView {
     /// The General, Advanced or Privacy page; empty for the others.
     pub(super) fn render_info_page(
@@ -320,24 +284,11 @@ impl SettingsView {
         let language = locale::language(cx);
         // Made where it is drawn: the first header of a page build takes
         // the line about a missing service (`page::with_notice`).
-        let header = || {
-            page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            )
-        };
-        let in_this_build = text(Key::PageInThisBuild, language);
-        let coming_later = text(Key::PageComingLater, language);
+        let header = || category_header(category, language, palette);
         let page = match category {
             SettingsCategory::General => return self.render_general(wiring, palette, cx),
             SettingsCategory::Advanced => column()
                 .child(header())
-                .child(fact_list(
-                    in_this_build,
-                    &said(ADVANCED_FACTS, language),
-                    palette,
-                ))
                 .child(self.system_panel(palette, cx))
                 .child(self.backup_panel(palette, cx))
                 .child(self.processing_panel(palette, cx))
@@ -356,19 +307,14 @@ impl SettingsView {
                 ))
                 .child(self.telemetry_section(Question::Reports, palette, cx))
                 .child(self.telemetry_section(Question::Statistics, palette, cx))
-                .child(self.telemetry_section(Question::Usage, palette, cx))
-                .child(fact_list(
-                    coming_later,
-                    &said(PRIVACY_LATER, language),
-                    palette,
-                )),
+                .child(self.telemetry_section(Question::Usage, palette, cx)),
             _ => column(),
         };
         page.into_any_element()
     }
 
-    /// The General page: the update check at startup, what else happens
-    /// at startup, and the running version.
+    /// The General page: the language, the update check at startup and the
+    /// notifications.
     fn render_general(
         &mut self,
         wiring: Wiring,
@@ -378,7 +324,7 @@ impl SettingsView {
         let category = SettingsCategory::General;
         let language = locale::language(cx);
         let services = cx.try_global::<UiServices>().cloned();
-        let mut startup = glass_panel(palette).child(section_header(
+        let mut startup = settings_panel(palette).child(section_title(
             text(Key::GeneralAtStartup, language),
             None,
             palette,
@@ -399,39 +345,14 @@ impl SettingsView {
                 palette,
             ));
         }
-        for fact in startup_facts(wiring) {
-            startup = startup.child(div().child(text(fact, language)));
-        }
-        let version = services.as_ref().map(|services| {
-            fill(
-                Key::PageVersion,
-                language,
-                &[("version", &services.updates.version)],
-            )
-        });
         let mut page = column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .child(self.language_section(palette, cx))
             .child(startup);
         if let Some(services) = &services {
             page = page.child(self.notifications_section(services, palette, cx));
         }
         page = page.child(self.welcome_section(palette, cx));
-        if let Some(version) = version {
-            page = page.child(
-                glass_panel(palette)
-                    .child(section_header(
-                        text(Key::PageThisBuild, language),
-                        None,
-                        palette,
-                    ))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(version)),
-            );
-        }
         page.into_any_element()
     }
 
@@ -460,14 +381,18 @@ impl SettingsView {
             .on_click(cx.listener(|view, _, _, cx| {
                 let _ = view.shell.update(cx, Shell::show_welcome);
             }));
-        glass_panel(palette)
-            .child(section_header(
+        settings_panel(palette)
+            .child(section_title(
                 text(Key::WelcomeName, language),
                 None,
                 palette,
             ))
-            .child(div().child(text(Key::WelcomeAgainHelp, language)))
-            .child(div().flex().child(again))
+            .child(row(
+                text(Key::WelcomeAgainHelp, language),
+                "",
+                Some(again.into_any_element()),
+                palette,
+            ))
     }
 
     /// Turn the system notifications on or off at once, and save the
@@ -544,41 +469,18 @@ impl SettingsView {
             Key::GeneralSystemNoticesUnavailable
         };
         let refused = self.notice_permission_line(palette, cx);
-        glass_panel(palette)
-            .child(section_header(
+        settings_panel(palette)
+            .child(section_title(
                 text(Key::GeneralNotifications, language),
                 None,
                 palette,
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::L))
-                    .py(px(spacing::XS))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child({
-                                let label = text(Key::GeneralSystemNotices, language);
-                                // Settings search marks it (ADR-0208).
-                                mark(label, div().font_weight(FontWeight::MEDIUM).child(label))
-                            })
-                            .child(
-                                div()
-                                    .id("system-notices-help")
-                                    .text_size(px(font_size::CAPTION))
-                                    .text_color(palette.text_faint)
-                                    .child(text(help, language)),
-                            ),
-                    )
-                    .child(switch),
-            )
+            .child(row(
+                text(Key::GeneralSystemNotices, language),
+                text(help, language),
+                Some(switch.into_any_element()),
+                palette,
+            ))
             .children(refused)
     }
 }

@@ -8,6 +8,7 @@
 //! started with. The section speaks the interface's language
 //! (ADR-0118).
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, Stateful, Subscription};
@@ -16,8 +17,7 @@ use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesSto
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{
-    button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
-    TextInputEvent,
+    button, field, ButtonKind, FieldMessage, FieldState, TextInput, TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -341,7 +341,7 @@ impl SettingsView {
             self.read_space_levels(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::SpaceSection, language),
             None,
             palette,

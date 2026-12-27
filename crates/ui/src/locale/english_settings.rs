@@ -60,28 +60,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Looking for a newer version of Open Record.",
     ),
     // Settings > General.
-    (Key::PageThisBuild, "This build"),
+    (Key::PageThisComputer, "This computer"),
     (Key::PageVersion, "Open Record {version}"),
     (Key::GeneralAtStartup, "At startup"),
-    (
-        Key::GeneralRecovery,
-        "Open Record looks for recordings cut short and offers to repair them; the \
-         Recovery page says what it found.",
-    ),
-    (
-        Key::GeneralRecoveryOff,
-        "Open Record does not look for recordings cut short: that is turned off on the \
-         Recovery page, where Scan now looks for them.",
-    ),
-    (
-        Key::GeneralPrefsSaved,
-        "The appearance and the other preferences are read from your settings folder.",
-    ),
-    (
-        Key::GeneralPrefsMemory,
-        "Preferences are not saved in this session, so Open Record starts with the \
-         defaults.",
-    ),
     // Settings > Privacy.
     (Key::PrivacySent, "Sent from this computer"),
     (Key::PrivacyKept, "Kept on this computer"),
@@ -213,69 +194,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyNoLogFile,
         "Logs go to standard output only: Open Record writes no log file.",
     ),
-    (
-        Key::PrivacyLater,
-        "Data retention.",
-    ),
     // Settings > Advanced.
-    (
-        Key::AdvancedFolderWindows,
-        "Your settings folder is %LOCALAPPDATA%\\OpenRecord; the OPENRECORD_CONFIG_DIR \
-         variable replaces it.",
-    ),
-    (
-        Key::AdvancedFolderMacos,
-        "Your settings folder is ~/Library/Application Support/OpenRecord; the \
-         OPENRECORD_CONFIG_DIR variable replaces it.",
-    ),
-    (
-        Key::AdvancedFolderXdg,
-        "Your settings folder is $XDG_CONFIG_HOME/openrecord, or ~/.config/openrecord; the \
-         OPENRECORD_CONFIG_DIR variable replaces it.",
-    ),
-    (
-        Key::AdvancedLogs,
-        "Logs go to standard output. RUST_LOG sets their level: info, and debug for Open \
-         Record, when it is not set.",
-    ),
-    (
-        Key::AdvancedNoConsole,
-        "A Windows release build has no console, so its logs are not shown.",
-    ),
-    (
-        Key::AdvancedChosen,
-        "The capture and the encoder are chosen for this computer; the Output page says \
-         which and holds the encoder's settings.",
-    ),
     // Settings > Updates.
-    (Key::UpdatesHow, "How updates come"),
-    (
-        Key::UpdatesAsksGithub,
-        "Open Record asks GitHub for the list of its releases. The request carries no \
-         account, token or identifier.",
-    ),
-    (
-        Key::UpdatesInstaller,
-        "Update downloads the installer, checks its SHA-256 against SHA256SUMS.txt of the \
-         same release and starts it. Open Record closes, and the installer opens it again.",
-    ),
-    (
-        Key::UpdatesNotSigned,
-        "Releases are not signed yet: the checksum shows the file is the one the release \
-         lists, not who published it.",
-    ),
-    (
-        Key::UpdatesTestBuilds,
-        "A test build, such as 1.0.0-rc.1, is offered only to someone who runs one.",
-    ),
-    (
-        Key::UpdatesNotWhileRecording,
-        "Nothing is installed while a recording runs.",
-    ),
-    (
-        Key::UpdatesDownloadPage,
-        "Download opens the release page; get the new version from there.",
-    ),
     (
         Key::UpdatesNeverChecks,
         "This build does not look for updates: it is a development build, or its version is \
@@ -295,7 +215,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesAtStartupHelp,
-        "Once per start, off the screen; a check that gets no answer shows nothing.",
+        "Open Record asks before it installs anything.",
     ),
     (Key::UpdatesCheckNow, "Check now"),
     (Key::UpdatesCheckNowName, "Look for a newer version now"),
@@ -321,7 +241,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsKind, "{category} · {auth}"),
     (
         Key::AccountsBrowserNote,
-        "Connect opens the platform's sign-in page in your browser. The browser comes back to Open Record on this computer only, and the sign-in is kept in the system's credential store.",
+        "You sign in in your browser. The sign-in is kept in the system's credential store.",
     ),
     (
         Key::AccountsNotSetUp,
@@ -474,20 +394,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusSeparate,
         "Go Live and Record each have a capture and a video encoder of their own.",
     ),
-    (Key::StatusNoInput, "No audio input yet."),
-    (Key::StatusInputs, "Inputs: {names}."),
     (
         Key::StatusSilent,
         "Silent until their kind of capture is built: {names}.",
-    ),
-    (Key::StatusOneMix, "One channel has a mix of its own."),
-    (
-        Key::StatusMixes,
-        "{count} channels have a mix of their own.",
-    ),
-    (
-        Key::StatusMixer,
-        "Faders, mute, solo, pan and effects are in the mixer of the Production tab.",
     ),
     (Key::StatusReadingRouting, "Reading the audio routing."),
     (
@@ -514,20 +423,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Recordings that need attention: {count}; the notice at the top of the window opens \
          the report, unless you hid it.",
     ),
-    (
-        Key::StatusRepairCopy,
-        "A repair writes a copy; the original is removed only when you confirm.",
-    ),
-    (
-        Key::StatusReserve,
-        "While recording, {mib} MiB of the drive is held in reserve and given back before a \
-         low-space stop; the levels are on the Recording page.",
-    ),
-    (
-        Key::StatusRecoveryLater,
-        "A folder of their own for repaired copies, how long dismissed recordings stay out \
-         of the list, and a choice of the disk reserve.",
-    ),
     (Key::RecoverySettingsScanSection, "Unfinished recordings"),
     (Key::RecoverySettingsScanNow, "Scan now"),
     (
@@ -545,31 +440,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecoverySettingsAtStartupHelp,
-        "When off, Open Record looks only when you choose Scan now. A change applies at the \
-         next start.",
+        "Applies at the next start.",
     ),
     (
         Key::RecoverySettingsNotSaved,
         "Could not save the recovery setting: {reason}.",
-    ),
-    (
-        Key::RecoverySettingsKeptSafe,
-        "How recordings are kept safe",
-    ),
-    (
-        Key::RecoverySettingsCopyPlace,
-        "A repaired copy is written next to its recording, with recovered added to its \
-         name, as in clip.recovered.mp4.",
-    ),
-    (
-        Key::RecoverySettingsNothingRemoved,
-        "Nothing is removed on its own: originals, copies and dismissed recordings stay \
-         until you remove them.",
-    ),
-    (
-        Key::RecoverySettingsDismissed,
-        "A dismissed recording stays on disk and is listed again if it or its journal \
-         changes.",
     ),
     // Settings > Audio.
     (
@@ -579,9 +454,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioTracksCaption,
-        "The tracks written to each recording, in file order, with the codec and the bitrate \
-         of each. MP4 and MOV take AAC, MP4 and WebM take Opus, and MKV takes all four. The \
-         next recording uses them.",
+        "MP4 and MOV take AAC, MP4 and WebM take Opus, MKV takes all four codecs.",
     ),
     (
         Key::AudioStreamCaption,
@@ -634,9 +507,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioCodecName, "Codec of {track}"),
     (
         Key::RecordingOpusNote,
-        "Recorded in Opus: {tracks}. Opus sounds close to the source at a lower bitrate than \
-         AAC. MP4, MKV and WebM take it, MOV does not, and some video editors and players do \
-         not read it in MP4.",
+        "Recorded in Opus: {tracks}. MOV does not take it, and some editors and players do not read it in MP4.",
     ),
     (Key::AudioLayoutName, "Channels of {track}"),
     (Key::AudioStreamMix, "Stream mix"),
@@ -806,19 +677,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoReading, "Reading the canvases…"),
     (
         Key::VideoCanvasesDrawnSmall,
-        "Record and Go Live draw these canvases once the scene on air holds a source; a \
-         change applies at their next start. The software encoder of this computer takes \
-         them made smaller: 640×360 for a 1920×1080 canvas, at most 30 frames per second.",
+        "Used by the next recording or stream. This computer's software encoder makes them smaller: 640×360 for a 1920×1080 canvas, 30 frames per second at most.",
     ),
     (
         Key::VideoCanvasesDrawn,
-        "Record and Go Live draw these canvases once the scene on air holds a source; a \
-         change applies at their next start.",
+        "Used by the next recording or stream.",
     ),
     (
         Key::VideoCanvasesNotDrawn,
-        "On this computer Record and Go Live use the software encoder: they capture the \
-         primary display and do not draw these canvases.",
+        "This computer uses the software encoder: it captures the primary display and does not draw these canvases.",
     ),
     (
         Key::VideoUsedAtStart,
@@ -845,11 +712,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoWidthName, "{name} width in pixels"),
     (Key::VideoHeightName, "{name} height in pixels"),
     (Key::VideoRateName, "{name} frame rate"),
-    (
-        Key::VideoColour,
-        "Every canvas is drawn in SDR. Rec. 709 is the colour players and platforms expect; \
-         choose another only for a tool that asks for it.",
-    ),
     (Key::VideoColourChoice, "Colour"),
     (Key::VideoShapeChoice, "Shape"),
     (Key::VideoColourName, "{name} colour"),

@@ -26,10 +26,11 @@
 //! and Go Live can share one program pipeline (ADR-0090) that keeps the
 //! tracks and the mix it started with.
 
+use crate::views::settings::page::{category_header, row, row_from, section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Task};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, Role, SharedString, Task};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::{
@@ -43,17 +44,14 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::audio_channels::{self, ChannelEdit};
 use super::audio_codecs;
-use super::page::{column, error_note, note, page_header, page_note};
-use super::status_pages::{audio_page, facts_panel, routing_service, AudioRouting};
+use super::page::{column, error_note, note, page_note};
+use super::status_pages::{routing_service, silent_inputs};
 use super::{service_status, SettingsCategory, SettingsView};
-use crate::components::{
-    button, choice, glass_panel, section_header, select, toggle, ButtonKind, OnChange,
-    SWITCH_RADIUS,
-};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::components::{button, choice, select, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, line_height, px, radius, spacing};
+use crate::tokens::{px, radius, spacing};
 use crate::views::RoutingModesView;
 
 /// Said instead of the controls while a recording or a stream runs.
@@ -107,9 +105,8 @@ pub(super) enum AudioEdit {
     Channel(ChannelEdit),
 }
 
-/// Narrowest the label of a row is drawn beside its control, and the
-/// label of a track, which is short, beside its several ones.
-const LABEL_MIN: f32 = 180.0;
+/// Narrowest the label of a track, which is short, is drawn beside its
+/// several controls.
 const TRACK_LABEL_MIN: f32 = 110.0;
 
 /// The layouts a track can have, in the order the page offers them.
@@ -508,55 +505,6 @@ impl AudioEdits {
     }
 }
 
-/// A row with a title and its caption on the left and `control` on the
-/// right, which moves under the title when the page is too narrow.
-pub(super) fn control_row(
-    title: impl Into<SharedString>,
-    caption: impl Into<SharedString>,
-    control: Option<AnyElement>,
-    palette: &Palette,
-) -> Div {
-    row_from(LABEL_MIN, title, caption, control, palette)
-}
-
-/// [`control_row`] whose label is at least `label_min` wide beside its
-/// control: less for a short one with several controls.
-fn row_from(
-    label_min: f32,
-    title: impl Into<SharedString>,
-    caption: impl Into<SharedString>,
-    control: Option<AnyElement>,
-    palette: &Palette,
-) -> Div {
-    let label = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(label_min))
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .line_height(px(line_height::BODY))
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_size(px(font_size::CAPTION))
-                .line_height(px(line_height::CAPTION))
-                .text_color(palette.text_faint)
-                .child(caption.into()),
-        );
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(spacing::L))
-        .gap_y(px(spacing::S))
-        .py(px(spacing::XS))
-        .child(label)
-        .children(control.map(|control| div().min_w_0().max_w_full().child(control)))
-}
-
 impl SettingsView {
     /// Follow the audio routing's changes for as long as the view lives:
     /// after each one, read the applied routing again on the background
@@ -638,11 +586,7 @@ impl SettingsView {
         let category = SettingsCategory::Audio;
         let language = locale::language(cx);
         let services = cx.try_global::<UiServices>().cloned();
-        let header = page_header(
-            category.label_in(language),
-            category.summary_in(language),
-            palette,
-        );
+        let header = category_header(category, language, palette);
         let document = routing_service(services.as_ref(), language).map(|_| {
             self.follow_audio_routing(cx);
             if self.audio_summary.document().is_none() {
@@ -650,13 +594,24 @@ impl SettingsView {
             }
             self.audio_summary.document().cloned()
         });
-        let routing = match &document {
-            Err(reason) => AudioRouting::Unavailable(reason.clone()),
-            Ok(None) => AudioRouting::Reading,
-            Ok(Some(document)) => AudioRouting::Read(document),
-        };
-        let facts = audio_page(&routing, language);
         let mut page = column().child(header);
+        match &document {
+            Err(reason) => {
+                let reason = Reason::from(reason.clone()).said_in(language);
+                page = page.wide(page_note(reason, palette));
+            }
+            Ok(None) => {
+                page = page.wide(page_note(
+                    text(Key::StatusReadingRouting, language),
+                    palette,
+                ));
+            }
+            Ok(Some(document)) => {
+                if let Some(silent) = silent_inputs(document, language) {
+                    page = page.wide(page_note(silent, palette));
+                }
+            }
+        }
         if let Ok(Some(document)) = &document {
             let locked = outputs_run_now(cx);
             page = page
@@ -679,13 +634,7 @@ impl SettingsView {
                 ));
             }
         }
-        let now: Vec<SharedString> = facts.now.into_iter().map(SharedString::from).collect();
-        page.child(facts_panel(
-            text(Key::PageInThisBuild, language),
-            &now,
-            palette,
-        ))
-        .into_any_element()
+        page.into_any_element()
     }
 
     /// The Recorded tracks panel: a Record switch per track and the
@@ -698,8 +647,8 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(
+        let mut panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::AudioRecordedTracks, language),
                 None,
                 palette,
@@ -746,7 +695,7 @@ impl SettingsView {
                 &on_select,
             )
             .aria_label(text(Key::AudioDefaultTrack, language));
-            panel = panel.child(control_row(
+            panel = panel.child(row(
                 text(Key::AudioDefaultTrack, language),
                 text(DEFAULT_CAPTION, language),
                 Some(choice.into_any_element()),
@@ -928,8 +877,8 @@ impl SettingsView {
         let current = document.routes.streaming;
         let selected = mixes.iter().position(|(mix, _)| Some(*mix) == current);
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(
+        let mut panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::AudioStreamMix, language),
                 None,
                 palette,
@@ -1032,8 +981,8 @@ impl SettingsView {
             .routing_modes
             .get_or_insert_with(|| cx.new(RoutingModesView::new))
             .clone();
-        glass_panel(palette)
-            .child(section_header(
+        settings_panel(palette)
+            .child(section_title(
                 text(Key::AudioRoutingTitle, locale::language(cx)),
                 None,
                 palette,

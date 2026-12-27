@@ -236,7 +236,7 @@ fn assert_saved(
     assert!(stored.expose() == KEY, "{case}: the stored key differs");
 }
 
-/// From General with the rail focused: Down three times to
+/// From General with the rail focused: Down four times to
 /// Destinations, Tab to Add a destination, Enter. The picker opens with
 /// its search focused.
 fn open_the_picker_from_the_rail(
@@ -247,7 +247,7 @@ fn open_the_picker_from_the_rail(
     let rail = view.read_with(cx, |view, _| view.rail_focus.clone());
     cx.update(|window, cx| window.focus(&rail, cx));
     frame(cx);
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(cx, "down");
     }
     assert_eq!(

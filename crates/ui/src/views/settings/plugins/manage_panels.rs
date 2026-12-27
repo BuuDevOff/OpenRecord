@@ -9,6 +9,7 @@
 //! says so, and waits for the box to be ticked. Cancel, or Escape, closes
 //! a question and changes nothing.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{
     div, prelude::*, AnyElement, Context, Div, FontWeight, KeyDownEvent, Role, SharedString,
     Toggled,
@@ -19,7 +20,7 @@ use openrecord_domain::plugin::{PluginId, PluginVersion};
 
 use super::manage::{may_confirm, prompt_of, Question, Row, Task};
 use super::permission_text;
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, ButtonKind};
 use crate::locale::{fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -168,8 +169,8 @@ impl SettingsView {
         language: Language,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let mut panel = glass_panel(palette)
-            .child(section_header(
+        let mut panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::PluginsInstallTitle, language),
                 None,
                 palette,

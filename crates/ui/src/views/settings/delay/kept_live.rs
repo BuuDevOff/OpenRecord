@@ -19,6 +19,7 @@
 //! The section shows, and edits, the routing it read last, and reads it
 //! again when a draw finds that its revision moved (ADR-0186).
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, FontWeight, Role, SharedString, Toggled};
@@ -30,7 +31,7 @@ use openrecord_domain::ids::DestinationId;
 
 use super::super::page::{error_note, note};
 use super::super::SettingsView;
-use crate::components::{button, glass_panel, section_header, toggle, ButtonKind, SWITCH_RADIUS};
+use crate::components::{button, toggle, ButtonKind, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -159,7 +160,7 @@ impl SettingsView {
             self.read_delay_live(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelayLiveSection, language),
             None,
             palette,

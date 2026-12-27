@@ -562,6 +562,59 @@ fn escape_closes_the_menu_and_gives_the_keys_back_to_the_button() {
     assert_eq!(delay.sent(), []);
 }
 
+/// The buttons the pointer rests on stay where they are: one that moved
+/// away from under it would come back, and move again, for ever.
+#[test]
+fn nothing_moves_under_the_pointer_after_a_clip_was_saved() {
+    use super::super::controls::Capture;
+    use super::super::controls::Hint;
+
+    for width in [960.0, 1_000.0, 1_100.0, 1_199.0, 1_200.0, 1_280.0, 1_440.0] {
+        let delay = FakeDelay::new(
+            readout(OutputState::Delayed, ProtectionState::Active),
+            false,
+        );
+        let mut opened = open(Some(&delay), width);
+        opened.view.update(&mut opened.cx, |view, cx| {
+            view.capture
+                .finish(Capture::Replay, Ok("Clip 2026-12-27 10-00-00.mp4".into()));
+            cx.notify();
+        });
+        frames(&mut opened.cx, 2);
+        assert!(opened.cx.debug_bounds("show-saved").is_some(), "{width}");
+        let mut places = |hint| {
+            opened.view.update(&mut opened.cx, |view, cx| {
+                view.hint = hint;
+                cx.notify();
+            });
+            frames(&mut opened.cx, 2);
+            [
+                "go-live",
+                "record",
+                "replay",
+                "screenshot",
+                "layout-menu-button",
+                "delay-control",
+            ]
+            .map(|control| opened.cx.debug_bounds(control))
+        };
+        let still = places(None);
+        let menu = still[4].expect("the layout menu button is drawn");
+        assert!(f32::from(menu.right()) <= width, "{width}: {menu:?}");
+        for hint in [
+            Hint::GoLive,
+            Hint::Record,
+            Hint::VirtualCamera,
+            Hint::Replay,
+            Hint::Screenshot,
+            Hint::Readout,
+            Hint::Chat,
+        ] {
+            assert_eq!(places(Some(hint)), still, "{width}: {hint:?}");
+        }
+    }
+}
+
 #[test]
 fn the_bar_fits_the_control_from_960_px_and_leaves_it_out_below() {
     // The widest words: the longest delays, current and target.

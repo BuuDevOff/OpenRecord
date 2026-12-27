@@ -5,6 +5,7 @@ use super::Key;
 /// The keys whose French text is the English one.
 #[cfg(test)]
 pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::PanelClips,
     Key::PanelReplay,
     Key::PanelChat,
     Key::PanelPcCanvas,
@@ -58,6 +59,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PanelReplayHint,
         "Enregistrer un clip des derniers instants ({shortcut}).",
+    ),
+    (
+        Key::PanelClips,
+        "Clips",
+    ),
+    (
+        Key::PanelClipsName,
+        "Garder les clips prêts",
+    ),
+    (
+        Key::PanelClipsTurnOn,
+        "Garder les derniers instants prêts pour un clip, sans enregistrer.",
+    ),
+    (
+        Key::PanelClipsTurnOff,
+        "Clips activés. Désactivez-les pour arrêter la capture.",
+    ),
+    (
+        Key::PanelClipsNotSaved,
+        "L’interrupteur des clips n’a pas pu être enregistré.",
+    ),
+    (
+        Key::PanelClipSaved,
+        "Clip enregistré",
+    ),
+    (
+        Key::PanelClipNotSaved,
+        "Clip non enregistré",
     ),
     (
         Key::PanelClipsOnHint,

@@ -7,6 +7,7 @@
 //! shown and installed as a package picked from the disk (`manage.rs`).
 //! Without a registry in `plugin-trust.json` there is no panel.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Role, SharedString};
@@ -17,7 +18,7 @@ use openrecord_domain::plugin::PluginVersion;
 use super::manage::{Row, Task};
 use super::manage_panels::{line, Spec};
 use super::Listing;
-use crate::components::{glass_panel, section_header, ButtonKind};
+use crate::components::ButtonKind;
 use crate::locale::{fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -82,7 +83,7 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         registry(cx)?;
-        let mut panel = glass_panel(palette).child(section_header(
+        let mut panel = settings_panel(palette).child(section_title(
             text(Key::PluginsNewsTitle, language),
             None,
             palette,

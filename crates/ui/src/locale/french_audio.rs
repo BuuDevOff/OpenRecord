@@ -106,15 +106,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RoutingModeAdvanced, "Avancé"),
     (
         Key::RoutingModeSimpleCaption,
-        "Chaque source avec son volume, sa coupure et les pistes qu’elle atteint. Une case \
-         grisée est une piste que la source atteint par un bus\u{a0}; le mode Avancé la \
-         modifie. Les modifications s’appliquent aussitôt.",
+        "Une case grisée est une piste atteinte par un bus\u{a0}: modifiez-la en mode Avancé.",
     ),
     (
         Key::RoutingModeAdvancedCaption,
-        "Quelles sources alimentent quelles pistes directement, et avec quel gain. Un anneau \
-         marque une source qui atteint une piste par un bus. Les modifications s’appliquent \
-         aussitôt.",
+        "Un anneau marque une source qui atteint une piste par un bus.",
     ),
     (
         Key::RoutingModeNotSaved,
@@ -359,9 +355,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioSourcesTitle, "Sources sonores"),
     (
         Key::AudioSourcesCaption,
-        "Ce qu’entend la console, et de combien chaque source est mixée plus tard, pour caler \
-         son son sur une image qui arrive en retard. Une application fait aussi partie du son \
-         du bureau\u{a0}: coupez l’un des deux pour ne l’entendre qu’une fois.",
+        "Retardez une source pour caler son son sur une image en retard. Une application fait aussi partie du son du bureau\u{a0}: coupez l’un des deux.",
     ),
     (Key::AudioSourcesAdd, "Ajouter une source"),
     (
@@ -430,9 +424,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioNetworkClose, "Fermer le son du réseau"),
     (
         Key::AudioNetworkCaption,
-        "Un autre ordinateur, ou un programme de celui-ci, peut servir son son en direct en WAV \
-         sur HTTP, comme VLC et ffmpeg. Open Record s’y connecte tant que la source est dans la \
-         console. Le son traverse le réseau en clair. S’il se coupe, mixez la source plus tard.",
+        "Un son WAV en direct sur HTTP, comme VLC et ffmpeg savent le servir. Il traverse le réseau en clair.",
     ),
     (Key::AudioNetworkAddress, "Adresse du son"),
     (
@@ -472,14 +464,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioChannelsTitle, "Chaînes et VOD"),
     (
         Key::AudioChannelsCaption,
-        "Ce qu’envoie chaque chaîne, et la piste gardée pour la rediffusion. La prochaine \
-         diffusion les utilise.",
+        "Ce qu’envoie chaque chaîne, et la piste gardée pour la rediffusion.",
     ),
     (Key::AudioVodTrack, "Piste VOD"),
     (
         Key::AudioVodCaption,
-        "Envoyée à côté du son du direct à Twitch, qui la garde pour la vidéo à la demande. \
-         Les autres plateformes ne reçoivent que le son du direct.",
+        "Un son à part pour la vidéo à la demande de Twitch.",
     ),
     (Key::AudioVodNone, "Aucune"),
     (
@@ -517,7 +507,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorDeviceTitle, "Retour casque"),
     (
         Key::MonitorDeviceCaption,
-        "Où vous entendez les sources mises dans le retour, sur plusieurs casques à la fois si vous voulez. Rien ne joue tant qu’aucune source n’y est.",
+        "Où vous entendez les sources mises dans le retour.",
     ),
     (Key::MonitorDeviceDefault, "Périphérique de lecture par défaut"),
     (Key::MonitorDeviceDefaultNow, "Périphérique de lecture par défaut ({name})"),
@@ -527,7 +517,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MonitorDeviceFull, "Le retour joue sur {max} périphériques au plus."),
     (Key::MonitorDeviceNoOther, "Aucun autre périphérique de lecture à ajouter."),
     (Key::AudioOutputsTitle, "Sorties"),
-    (Key::AudioOutputsCaption, "Tout le mix, joué aussi sur un autre périphérique\u{a0}: un câble virtuel pour une autre application, une seconde carte son."),
+    (Key::AudioOutputsCaption, "Joue aussi tout le mix sur un autre périphérique, comme un câble virtuel."),
     (Key::AudioOutputsAdd, "Ajouter une sortie"),
     (Key::AudioOutputsFull, "Le mix joue sur {max} sorties au plus."),
     (Key::AudioSourceDeviceName, "Ce que capte {source}"),

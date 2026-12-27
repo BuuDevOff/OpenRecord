@@ -5,6 +5,7 @@
 //! An output added here plays every source of the Master mix, and goes on
 //! doing so when a source is added; the patchbay sends it less.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{div, prelude::*, Context, Div};
 use openrecord_domain::audio_routing::limits::MAX_DEVICE_OUTPUTS;
 use openrecord_domain::audio_routing::{BusKind, DeviceRef, RoutingDocument};
@@ -13,7 +14,6 @@ use super::audio_inputs::{device_row, InputEdit, Part};
 use super::monitor_device::options;
 use super::page::note;
 use super::SettingsView;
-use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key};
 use crate::theme::Palette;
 
@@ -27,8 +27,8 @@ impl SettingsView {
     ) -> Div {
         let language = locale::language(cx);
         let said = |key| text(key, language);
-        let panel = glass_panel(palette)
-            .child(section_header(said(Key::AudioOutputsTitle), None, palette))
+        let panel = settings_panel(palette)
+            .child(section_title(said(Key::AudioOutputsTitle), None, palette))
             .child(note(said(Key::AudioOutputsCaption), palette));
         let devices = match self.playback(language) {
             Ok(devices) => devices,

@@ -14,9 +14,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputCodecUsual, "Habituel"),
     (
         Key::OutputCodecAv1Help,
-        "AV1 est encodé par la carte graphique, à part de ce que diffuse le direct, à la \
-         taille et à la fréquence du canevas. Le débit est celui choisi dans Paramètres, \
-         Sortie\u{a0}; les images B ne sont pas utilisées. Le direct garde son codec habituel.",
+        "Encodé par la carte graphique, à part du direct, sans images B.",
     ),
     (
         Key::OutputCodecNoAv1,
@@ -25,9 +23,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::OutputCodecVp9Help,
-        "VP9 est encodé par le processeur, à part de ce que diffuse le direct\u{a0}: \
-         l’enregistrement fait donc au plus 1280×720 à 30\u{a0}images par seconde. Le débit \
-         est celui choisi dans Paramètres, Sortie. Le direct garde son codec habituel.",
+        "Encodé par le processeur, à part du direct\u{a0}: 1280×720 à 30\u{a0}images par seconde au plus.",
     ),
     (
         Key::OutputCodecNoVp9,
@@ -88,7 +84,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputEncoderPresetBest, "Le meilleur"),
     (Key::OutputEncoderPresetHelp, "Sur cet encodeur\u{a0}: {parameters}."),
     (Key::OutputEncoderLowLatency, "Faible latence"),
-    (Key::OutputEncoderLowLatencyHelp, "L’encodeur regarde le moins loin possible en avant, chaque image part donc plus tôt."),
+    (Key::OutputEncoderLowLatencyHelp, "Chaque image part plus tôt."),
     (Key::OutputEncoderEmpty, "Saisissez une valeur."),
     (Key::OutputEncoderNotANumber, "Saisissez un nombre entier."),
     (Key::OutputEncoderRange, "Saisissez un nombre de {min} à {max}."),

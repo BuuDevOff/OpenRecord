@@ -34,6 +34,9 @@ pub const NO_REPLAYS: Key = Key::LibraryNoReplays;
 pub const NO_SCREENSHOTS: Key = Key::LibraryNoScreenshots;
 /// The folder holds recordings, none of them shown by the filter.
 pub const NO_MATCH: Key = Key::LibraryNoMatch;
+/// The Library tab lists files, none of them found by the search or shown
+/// by the filters.
+pub const NO_RESULT: Key = Key::LibraryNoResult;
 /// Why Convert to MP4 is disabled without a remuxer.
 pub const CONVERT_UNAVAILABLE: Key = Key::LibraryConvertUnavailable;
 /// Why Delete is disabled without a way to delete files.
@@ -54,6 +57,51 @@ pub const STEMS_HINT: Key = Key::LibraryStemsHint;
 pub const DELETE_LABEL: Key = Key::LibraryDelete;
 /// The question's answer that keeps it.
 pub const KEEP_LABEL: Key = Key::LibraryKeep;
+
+/// How long ago the files shown were made, at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Period {
+    /// Whenever they were made.
+    #[default]
+    Any,
+    /// In the last 24 hours.
+    Day,
+    /// In the last 7 days.
+    Week,
+    /// In the last 30 days.
+    Month,
+}
+
+impl Period {
+    /// Every period, in the order the control lists them.
+    pub const ALL: [Self; 4] = [Self::Any, Self::Day, Self::Week, Self::Month];
+
+    /// Whether a file made at `at` is shown at `now`. A file of an unknown
+    /// date is only shown with [`Self::Any`].
+    fn admits(self, at: Option<SystemTime>, now: SystemTime) -> bool {
+        let days = match self {
+            Self::Any => return true,
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+        };
+        // A file dated after now was just made, by another clock.
+        at.is_some_and(|at| {
+            now.duration_since(at).unwrap_or(Duration::ZERO)
+                <= Duration::from_secs(days * 24 * 60 * 60)
+        })
+    }
+}
+
+/// Whether `name` holds every word of `query`, in any order and whatever
+/// the case.
+fn found(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| name.contains(word))
+}
 
 /// Why there is no list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +243,11 @@ pub struct Row {
     pub name: SharedString,
     /// When, how long, how large, which container.
     pub details: SharedString,
+    /// When and how large: what a card of the tab says under the name.
+    pub summary: SharedString,
+    /// How long it plays, or the size of the picture: what a card says on
+    /// its picture.
+    pub badge: Option<SharedString>,
     /// Where it stands, when that is not simply finished.
     pub state: Option<Key>,
     /// Whether Convert to MP4 is offered: a finished fragmented MP4.
@@ -280,6 +333,10 @@ pub struct LibraryModel {
     pub order: LibraryOrder,
     /// Which recordings the rows show.
     pub filter: LibraryFilter,
+    /// The words the names shown hold.
+    query: String,
+    /// How long ago the files shown were made, at most.
+    pub period: Period,
     /// The folder listed, for Open folder.
     pub folder: Option<PathBuf>,
     /// What the ports can do.
@@ -311,6 +368,8 @@ impl Default for LibraryModel {
             rows: Vec::new(),
             order: LibraryOrder::default(),
             filter: LibraryFilter::default(),
+            query: String::new(),
+            period: Period::default(),
             folder: None,
             abilities: Abilities::default(),
             busy: None,
@@ -406,6 +465,41 @@ impl LibraryModel {
         self.drop_stale_question();
     }
 
+    /// Show the rows in `order`.
+    pub fn show_order(&mut self, order: LibraryOrder) {
+        self.order = order;
+        self.say_rows();
+    }
+
+    /// Show the files `filter` admits.
+    pub fn show_filter(&mut self, filter: LibraryFilter) {
+        self.filter = filter;
+        self.say_rows();
+        self.drop_stale_question();
+    }
+
+    /// Show the files made in `period`.
+    pub fn show_period(&mut self, period: Period) {
+        self.period = period;
+        self.say_rows();
+        self.drop_stale_question();
+    }
+
+    /// Show the files whose name holds the words of `query`.
+    pub fn search(&mut self, query: &str) {
+        if self.query != query {
+            query.clone_into(&mut self.query);
+            self.say_rows();
+            self.drop_stale_question();
+        }
+    }
+
+    /// How many files there are, those the search and the filters hide
+    /// included.
+    pub fn total(&self) -> usize {
+        self.entries.len()
+    }
+
     /// List the files of `kind` alone from the next read on; those listed
     /// go until then.
     pub fn show_kind(&mut self, kind: LibraryKind) {
@@ -447,6 +541,9 @@ impl LibraryModel {
     fn say_rows(&mut self) {
         self.rows = arrange(&self.entries, self.order, self.filter)
             .into_iter()
+            .filter(|entry| {
+                self.period.admits(entry.modified, self.read_at) && found(&entry.name, &self.query)
+            })
             .map(|entry| row(entry, self.read_at, self.language))
             .collect();
     }
@@ -466,6 +563,7 @@ impl LibraryModel {
             Listing::Problem(Problem::Said(key)) => said(*key),
             Listing::Problem(Problem::Port(reason)) => Some(service_words(reason).into()),
             Listing::Read if self.entries.is_empty() => said(self.empty()),
+            Listing::Read if self.rows.is_empty() && self.kind.is_some() => said(NO_RESULT),
             Listing::Read if self.rows.is_empty() => said(NO_MATCH),
             Listing::Reading | Listing::Read => None,
         }
@@ -636,11 +734,19 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
     if let Some(container) = entry.container {
         details.push(container_label(container, language).to_owned());
     }
+    let mut summary = details[..1].to_vec();
+    summary.extend(entry.bytes.map(plain_bytes));
+    let badge = match entry.pixels {
+        Some((width, height)) => Some(format!("{width} × {height}")),
+        None => entry.duration.map(clock),
+    };
     let tracks_unread = entry.video_tracks == 0 && entry.audio_tracks == 0;
     Row {
         path: entry.path.clone(),
         name: entry.name.clone().into(),
         details: details.join(" · ").into(),
+        summary: summary.join(" · ").into(),
+        badge: badge.map(Into::into),
         state: state_label(entry.state),
         convertible: entry.container == Some(Container::FMp4)
             && entry.state == LibraryState::Complete,
@@ -653,6 +759,17 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         recording: entry.state == LibraryState::Recording,
         pixels: entry.pixels,
         duration: entry.duration,
+    }
+}
+
+/// `at` as a clock reads it: `1:05`, `1:02:09`.
+pub(in crate::views) fn clock(at: Duration) -> String {
+    let seconds = at.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }
 
@@ -811,6 +928,74 @@ mod tests {
         delete: Deletion::ToTrash,
         stems: true,
     };
+
+    #[test]
+    fn a_card_says_when_how_large_and_how_long_it_plays() {
+        let mut video = entry("Clip.mp4", LibraryState::Complete, Container::FMp4);
+        let card = row(&video, now(), Language::English);
+        assert_eq!(card.summary.as_ref(), "2 h ago · 412 MB");
+        assert_eq!(card.badge.as_deref(), Some("2:05"));
+        video.pixels = Some((1920, 1080));
+        video.bytes = None;
+        let card = row(&video, now(), Language::English);
+        assert_eq!(card.summary.as_ref(), "2 h ago");
+        assert_eq!(card.badge.as_deref(), Some("1920 × 1080"));
+    }
+
+    #[test]
+    fn the_search_and_the_period_narrow_the_rows() {
+        let day = Duration::from_hours(24);
+        let aged = |name: &str, days: u32| {
+            let mut entry = entry(name, LibraryState::Complete, Container::Mp4);
+            entry.modified = Some(now() - day * days);
+            entry
+        };
+        let mut undated = aged("Undated Élan.mp4", 0);
+        undated.modified = None;
+        let mut model = LibraryModel::default();
+        model.show_kind(LibraryKind::Recording);
+        read(
+            &mut model,
+            vec![
+                aged("Race one.mp4", 0),
+                aged("Race two.mp4", 5),
+                aged("Talk.mp4", 20),
+                aged("Old race.mp4", 90),
+                undated,
+            ],
+            ALL,
+        );
+        let names = |model: &LibraryModel| -> Vec<String> {
+            model.rows.iter().map(|row| row.name.to_string()).collect()
+        };
+        for (period, count) in [
+            (Period::Any, 5),
+            (Period::Day, 1),
+            (Period::Week, 2),
+            (Period::Month, 3),
+        ] {
+            model.show_period(period);
+            assert_eq!(model.rows.len(), count, "{period:?}");
+        }
+        model.show_period(Period::Any);
+        model.search("RACE o");
+        assert_eq!(
+            names(&model),
+            ["Race one.mp4", "Race two.mp4", "Old race.mp4"]
+        );
+        model.search("two race");
+        assert_eq!(names(&model), ["Race two.mp4"]);
+        model.search("élan");
+        assert_eq!(names(&model), ["Undated Élan.mp4"]);
+        model.search("nothing");
+        assert_eq!(model.total(), 5);
+        assert_eq!(
+            model.placeholder(Language::English).as_deref(),
+            Some(text(NO_RESULT, Language::English))
+        );
+        model.search("  ");
+        assert_eq!(model.rows.len(), 5);
+    }
 
     #[test]
     fn a_row_says_when_how_long_how_large_and_which_container() {

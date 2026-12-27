@@ -1,7 +1,7 @@
 //! What a recording gets of the packets the fan-out receives, packet by
 //! packet.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver};
@@ -79,7 +79,15 @@ impl FanOut {
         let mut deliveries = Vec::new();
         let mut report = FanOutReport::default();
         let keyframe = AtomicBool::new(false);
-        fan_video(packet, &self.0, &keyframe, &mut report, &mut deliveries);
+        let game = OnceLock::new();
+        fan_video(
+            packet,
+            &self.0,
+            &keyframe,
+            &game,
+            &mut report,
+            &mut deliveries,
+        );
         given(&deliveries)
     }
 

@@ -89,6 +89,19 @@ fn clip_hint(outputs: &OutputControls<'_>, shortcut: &str) -> SharedString {
     .into()
 }
 
+/// What the switch of the clips says under the pointer.
+fn clips_switch_hint(clips: &ClipState) -> SharedString {
+    match clips {
+        ClipState::Off => say(Key::PanelClipsTurnOn).into(),
+        ClipState::On => say(Key::PanelClipsTurnOff).into(),
+        ClipState::Waiting(reason) => say_with(
+            Key::PanelClipsWaiting,
+            &[("reason", &service_words(reason))],
+        )
+        .into(),
+    }
+}
+
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
 pub const REPLAY_UNWIRED: Key = Key::PanelReplayUnwired;
@@ -803,6 +816,8 @@ pub enum Hint {
     VirtualCamera,
     /// Replay.
     Replay,
+    /// The switch of the clips.
+    Clips,
     /// Screenshot.
     Screenshot,
     /// The compact resource readout.
@@ -867,6 +882,7 @@ impl StatusLine<'_> {
                 .map_or_else(|| self.record.hint(&self.keys.record), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => clip_hint(self.outputs, &self.keys.clip),
+            Hint::Clips => clips_switch_hint(&self.outputs.clips),
             Hint::Screenshot => self.outputs.hint(Capture::Screenshot),
             Hint::Readout => readout_hint(&self.keys.performance),
             Hint::Library => library_hint(&self.keys.library),
@@ -886,21 +902,18 @@ impl StatusLine<'_> {
         self.outputs.note.as_ref()
     }
 
-    /// The follow-up the status area shows: it goes with the recorder's
-    /// sentence, so it is hidden while the line explains a hovered control
-    /// or shows a camera error, and those keep the whole line.
+    /// The follow-up the status area shows, beside the sentence: the last
+    /// save's, else the recorder's; none over a camera error. It never
+    /// depends on the pointer: what comes and goes under it would move the
+    /// controls away from it.
     pub fn shown_follow_up(&self) -> Option<&RecordFollowUp> {
-        if self.note_kept().is_some() {
-            return self.outputs.follow_up;
+        if self.camera_error.is_some() {
+            None
+        } else if self.outputs.note.is_some() {
+            self.outputs.follow_up
+        } else {
+            self.follow_up
         }
-        if self.hovered.is_some() || self.camera_error.is_some() {
-            return None;
-        }
-        // The last save's note takes the line, with its own follow-up.
-        if self.outputs.note.is_some() {
-            return self.outputs.follow_up;
-        }
-        self.follow_up
     }
 }
 
@@ -1631,10 +1644,16 @@ mod tests {
             assert_eq!(line(hovered, &outputs).shown_follow_up(), Some(&saved));
         }
         // Another control explains itself.
-        assert_eq!(line(Some(Hint::Record), &outputs).shown_follow_up(), None);
+        assert_eq!(
+            line(Some(Hint::Record), &outputs).shown_follow_up(),
+            Some(&saved)
+        );
         // While a save runs, the line says so.
         assert_eq!(line(Some(Hint::Replay), &saving).text(), say(REPLAY_SAVING));
-        assert_eq!(line(Some(Hint::Replay), &saving).shown_follow_up(), None);
+        assert_eq!(
+            line(Some(Hint::Replay), &saving).shown_follow_up(),
+            Some(&saved)
+        );
     }
 
     #[test]
@@ -1670,8 +1689,11 @@ mod tests {
             line(None, None, Some(&missing)).shown_follow_up(),
             Some(&show)
         );
-        // A hovered control or a camera error takes the whole line.
-        assert_eq!(line(Some(Hint::Chat), None, None).shown_follow_up(), None);
+        // A camera error takes the whole line, a hovered control does not.
+        assert_eq!(
+            line(Some(Hint::Chat), None, None).shown_follow_up(),
+            Some(&show)
+        );
         assert_eq!(line(None, Some(&error), None).shown_follow_up(), None);
         assert_eq!(line(None, Some(&error), Some(&missing)).text(), error);
     }

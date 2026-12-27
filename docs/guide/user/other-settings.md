@@ -14,12 +14,10 @@ the system's credential store.
 - **Language**: **Interface language** offers **System**, English and
   Français. System follows the display language of Windows, and uses
   English when that language is not offered. Your choice applies at once
-  and is saved for the next start. The page lists what is still in
-  English; the rest is translated.
+  and is saved for the next start.
 - **At startup**: the switch that looks for a newer version when Open
-  Record starts (not shown in a build that never looks), and a reminder
-  that Open Record looks for recordings cut short, or that this is
-  turned off ([Recovery](recovery.md)).
+  Record starts (not shown in a build that never looks). Whether it also
+  looks for recordings cut short is on the [Recovery](recovery.md) page.
 - **Notifications**: **Show system notifications** lets Windows tell you,
   while Open Record is not in front, that a replay was saved, a
   recording was converted, a live channel dropped, a sound device went
@@ -76,9 +74,10 @@ canvas and, while a Mobile canvas is on, the Mobile one beside it.
   two graphics cards.
 - **Adaptive resources**: see
   [Streaming](streaming.md#adaptive-resources).
-- Where your settings folder is, and where the logs go: to standard
-  output only (a Windows release build has no console, so they are not
-  shown). `RUST_LOG` sets their level.
+
+Not on the page: the logs go to standard output only, and a Windows release
+build has no console, so they are not shown. `RUST_LOG` sets their level.
+`OPENRECORD_CONFIG_DIR` replaces the settings folder.
 
 ## Privacy
 
@@ -135,8 +134,9 @@ on it:
   again. **Yes**, like **Update** on this page, downloads the installer,
   checks its SHA-256 against the release's checksum list and starts it;
   Open Record closes and the installer opens the new version. Nothing is
-  installed while a recording or a stream runs. A portable copy, which no
-  installer put there, opens the download page instead. Releases are not
+  installed while a recording or a stream runs. A portable copy replaces
+  its own files and starts again; in a folder it cannot write to, it opens
+  the download page instead. Releases are not
   signed yet: the checksum shows the file is the one the release lists,
   not who published it.
 - A development build never looks for updates, and the page says so.

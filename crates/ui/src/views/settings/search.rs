@@ -349,8 +349,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Privacy.
     section(C::Privacy, Text::Key(Key::PrivacySent), None),
     section(C::Privacy, Text::Key(Key::PrivacyKept), None),
-    // Updates.
-    section(C::Updates, Text::Key(Key::UpdatesHow), None),
 ];
 
 /// `text` in lower case, with the accents of Latin letters taken off and

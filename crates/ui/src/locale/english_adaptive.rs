@@ -11,22 +11,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AdaptiveSwitch, "Adapt to the load"),
     (
         Key::AdaptiveSwitchHelp,
-        "Off by default. While the computer stays loaded, Open Record lowers the preview's \
-         size, then the stream's bitrate, one step at a time, and tells you each step. It \
-         raises them again once the load eases.",
+        "While the computer is overloaded, lowers the preview's size, then the stream's bitrate, and tells you.",
     ),
     (
         Key::AdaptiveSwitchHelpPreview,
-        "Off by default. While the computer stays loaded, Open Record lowers the preview's \
-         size, one step at a time, and tells you each step. It raises it again once the \
-         load eases. The software encoder of this computer cannot change the stream's \
-         bitrate while it runs.",
+        "While the computer is overloaded, lowers the preview's size and tells you. This computer's software encoder cannot change the stream's bitrate while it runs.",
     ),
     (Key::AdaptiveRecording, "May lower the recording"),
     (
         Key::AdaptiveRecordingHelp,
-        "A recording and a stream share one encoder, so a lower stream bitrate lowers the \
-         recording too. Off: the stream is never lowered while a recording runs.",
+        "They share one encoder, so a lower stream bitrate lowers the recording too.",
     ),
     (Key::AdaptiveFloor, "Lowest stream bitrate"),
     (

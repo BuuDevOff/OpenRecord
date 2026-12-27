@@ -150,8 +150,8 @@ fn each_path_has_its_own_sentences() {
         }
     }
     let said = |facts| text(canvases_used(facts), Language::English);
-    assert!(said(Some(path(true))).contains("draw these canvases"));
-    assert!(said(Some(path(false))).contains("do not draw these canvases"));
+    assert!(said(Some(path(true))).contains("next recording"));
+    assert!(said(Some(path(false))).contains("does not draw these canvases"));
     // The software encoder draws them too, smaller.
     let small = ProgramFacts {
         encodes_small: true,

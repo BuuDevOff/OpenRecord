@@ -26,6 +26,7 @@ use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
     HotkeyState, Modifiers,
 };
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::preferences::{BackgroundHotkeys, PreferencesStore};
 
 use super::custom::parse;
@@ -36,10 +37,9 @@ use crate::locale::{say, say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive, SaveClip, StudioCanvas, StudioSwap, StudioTransition, ToggleRecord,
-    ToggleStudioMode,
+    DelayReturnToLive, SaveClip, SaveClip1, SaveClip2, SaveClip3, StudioCanvas, StudioSwap,
+    StudioTransition, ToggleRecord, ToggleStudioMode,
 };
-use crate::views::production::controls::Capture;
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
 use crate::views::production::{scene_shortcuts, ProductionView};
@@ -55,6 +55,9 @@ pub fn offered(id: &str) -> bool {
     [
         ToggleRecord::name_for_type(),
         SaveClip::name_for_type(),
+        SaveClip1::name_for_type(),
+        SaveClip2::name_for_type(),
+        SaveClip3::name_for_type(),
         ToggleStudioMode::name_for_type(),
         StudioTransition::name_for_type(),
         StudioSwap::name_for_type(),
@@ -92,12 +95,24 @@ pub fn attach(cx: &mut Context<'_, ProductionView>) {
         .detach();
 }
 
+/// Which clip the action `id` saves, if it saves one.
+fn clip_length(id: &str) -> Option<ClipLength> {
+    [
+        (SaveClip::name_for_type(), ClipLength::Whole),
+        (SaveClip1::name_for_type(), ClipLength::Short(0)),
+        (SaveClip2::name_for_type(), ClipLength::Short(1)),
+        (SaveClip3::name_for_type(), ClipLength::Short(2)),
+    ]
+    .into_iter()
+    .find_map(|(name, length)| (name == id).then_some(length))
+}
+
 /// Run the action `id`, pressed in the background.
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
     if id == ToggleRecord::name_for_type() {
         toggle_record(view, cx);
-    } else if id == SaveClip::name_for_type() {
-        view.run_capture(Capture::Replay, cx);
+    } else if let Some(length) = clip_length(id) {
+        view.run_clip(length, cx);
     } else if id == ToggleStudioMode::name_for_type() {
         view.studio.update(cx, StudioBar::toggle_mode);
     } else if id == StudioTransition::name_for_type() {
@@ -366,14 +381,36 @@ impl BackgroundShortcuts {
     /// Switch `id` on or off: saved first, off the UI thread, then
     /// registered. A failed save changes nothing and says why.
     pub fn set(&mut self, id: &'static str, on: bool, cx: &mut Context<'_, Self>) {
-        if !offered(id) || self.saving || self.on.contains(id) == on {
-            return;
-        }
+        self.set_all(&[id], on, cx);
+    }
+
+    /// The shortcuts of clips in the background: turned on with the clips,
+    /// as their keys are pressed with a game in front.
+    pub fn set_clips(&mut self, cx: &mut Context<'_, Self>) {
+        self.set_all(
+            &[
+                SaveClip::name_for_type(),
+                SaveClip1::name_for_type(),
+                SaveClip2::name_for_type(),
+                SaveClip3::name_for_type(),
+            ],
+            true,
+            cx,
+        );
+    }
+
+    /// [`Self::set`] for each of `ids`, saved once.
+    fn set_all(&mut self, ids: &[&'static str], on: bool, cx: &mut Context<'_, Self>) {
         let mut next = self.on.clone();
-        if on {
-            next.insert(id);
-        } else {
-            next.remove(id);
+        for id in ids.iter().copied().filter(|id| offered(id)) {
+            if on {
+                next.insert(id);
+            } else {
+                next.remove(id);
+            }
+        }
+        if self.saving || next == self.on {
+            return;
         }
         let mut saved = BackgroundHotkeys::new();
         for id in &next {

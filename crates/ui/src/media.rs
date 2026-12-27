@@ -20,9 +20,11 @@ use std::sync::Arc;
 
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_notice::ClipFeedback;
 use openrecord_application::ports::clip_player::ClipPlayer;
 use openrecord_application::ports::clips::ClipStatus;
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
@@ -39,7 +41,8 @@ use openrecord_application::services::screenshot::{
 /// Saves what the replay buffer holds (ADR-0121) as a file in the
 /// recordings folder.
 pub trait ReplaySaver: Send + Sync {
-    /// Write the replay and return the file, once it is complete on disk.
+    /// Write the replay, or the last seconds `length` asks for, and return
+    /// the file, once it is complete on disk.
     /// Blocks until then: call it from a background executor.
     ///
     /// # Errors
@@ -47,7 +50,7 @@ pub trait ReplaySaver: Send + Sync {
     /// Why nothing was saved, as one sentence for the user's screen
     /// without a path (the buffer holds nothing yet, the folder refused,
     /// the disk is full…).
-    fn save(&self) -> Result<PathBuf, String>;
+    fn save(&self, length: ClipLength) -> Result<PathBuf, String>;
 }
 
 /// Saves the program's latest frame as an image (ADR-0122).
@@ -232,6 +235,8 @@ pub struct MediaServices {
     /// Whether the last moments are kept with no recording and no stream
     /// (ADR-0364). Without it Settings does not offer to.
     pub clips: Option<Arc<dyn ClipStatus>>,
+    /// What tells the player a clip was saved, over the game.
+    pub feedback: Option<Arc<dyn ClipFeedback>>,
     /// The Screenshot control's save.
     pub screenshot: Option<Arc<dyn ScreenshotTaker>>,
     /// The recordings library's list.
@@ -240,6 +245,9 @@ pub struct MediaServices {
     pub screenshots: Option<Arc<dyn RecordingLibrary>>,
     /// The Library tab's player.
     pub player: Option<Arc<dyn ClipPlayer>>,
+    /// What plays a video on its card in the Library tab while the pointer
+    /// rests there: a player without sound, apart from the other.
+    pub glance: Option<Arc<dyn ClipPlayer>>,
     /// The Library tab's photo viewer and thumbnails.
     pub pictures: Option<Arc<dyn PictureReader>>,
     /// The files being written, which the library lists without reading.
@@ -262,10 +270,12 @@ impl MediaServices {
         Self {
             replay: None,
             clips: None,
+            feedback: None,
             screenshot: None,
             library: None,
             screenshots: None,
             player: None,
+            glance: None,
             pictures: None,
             in_progress: None,
             remux: None,
@@ -291,6 +301,7 @@ impl std::fmt::Debug for MediaServices {
             .field("library", &self.library.is_some())
             .field("screenshots", &self.screenshots.is_some())
             .field("player", &self.player.is_some())
+            .field("glance", &self.glance.is_some())
             .field("pictures", &self.pictures.is_some())
             .field("in_progress", &self.in_progress.is_some())
             .field("remux", &self.remux.is_some())

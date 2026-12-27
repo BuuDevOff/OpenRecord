@@ -31,9 +31,10 @@ use crate::ports::preferences::ProcessingPreferences;
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_keep_days, is_valid_language_tag, is_valid_recordings_folder,
     is_valid_reserve_mib, AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode,
-    BackgroundHotkeys, DelayEffectsPreferences, DelayLivePreferences, DelayPlanPreferences,
-    DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
-    HotkeyOverrides, PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    BackgroundHotkeys, ClipPreferences, DelayEffectsPreferences, DelayLivePreferences,
+    DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits,
+    DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore, RecoveryPreferences,
+    ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -241,6 +242,7 @@ pub struct InMemoryPreferencesStore {
     /// `None` until the user changes it: on.
     system_notifications: Mutex<Option<bool>>,
     clipping: Mutex<bool>,
+    clips: Mutex<ClipPreferences>,
     output_video: Mutex<Option<OutputVideoSettings>>,
     processing: Mutex<ProcessingPreferences>,
 }
@@ -659,6 +661,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
 
     fn save_clipping(&self, on: bool) -> Result<(), ApplicationError> {
         *self.clipping.lock().map_err(|_| poisoned())? = on;
+        Ok(())
+    }
+
+    fn clip_preferences(&self) -> Result<ClipPreferences, ApplicationError> {
+        Ok(self.clips.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_clip_preferences(&self, clips: &ClipPreferences) -> Result<(), ApplicationError> {
+        if !clips.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the choices about clips are out of bounds".into(),
+            ));
+        }
+        *self.clips.lock().map_err(|_| poisoned())? = clips.clone();
         Ok(())
     }
 

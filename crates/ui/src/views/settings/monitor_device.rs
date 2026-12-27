@@ -12,6 +12,7 @@
 //!
 //! [`PlaybackDevices`]: openrecord_application::ports::audio_device_settings::PlaybackDevices
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{div, prelude::*, Context, Div};
 use openrecord_application::ports::audio_device_settings::PlaybackDevice;
 use openrecord_domain::audio_routing::limits::MAX_MONITOR_DEVICES;
@@ -20,7 +21,6 @@ use openrecord_domain::audio_routing::{DeviceRef, Monitoring, RoutingDocument};
 use super::audio_inputs::{InputEdit, Part};
 use super::page::note;
 use super::SettingsView;
-use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 
@@ -175,8 +175,8 @@ impl SettingsView {
         self.poll_audio_devices(cx);
         let language = locale::language(cx);
         let said = |key| text(key, language);
-        let panel = glass_panel(palette)
-            .child(section_header(said(Key::MonitorDeviceTitle), None, palette))
+        let panel = settings_panel(palette)
+            .child(section_title(said(Key::MonitorDeviceTitle), None, palette))
             .child(note(said(Key::MonitorDeviceCaption), palette));
         let devices = match self.playback(language) {
             Ok(devices) => devices,

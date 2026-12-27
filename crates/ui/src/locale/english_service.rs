@@ -713,6 +713,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          and save again.",
     ),
     (
+        Key::ServiceTheClipSettingsCouldNotBeRead,
+        "The clip settings could not be read.",
+    ),
+    (
         Key::ServiceTheReplayCouldNotBeWritten,
         "The replay could not be written.",
     ),

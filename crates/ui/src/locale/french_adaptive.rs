@@ -11,23 +11,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AdaptiveSwitch, "S’adapter à la charge"),
     (
         Key::AdaptiveSwitchHelp,
-        "Désactivé par défaut. Tant que l’ordinateur reste chargé, Open Record réduit la \
-         taille de l’aperçu, puis le débit du direct, un palier à la fois, et vous prévient \
-         à chaque palier. Il les remonte quand la charge baisse.",
+        "Quand l’ordinateur est surchargé, réduit la taille de l’aperçu, puis le débit du direct, et vous prévient.",
     ),
     (
         Key::AdaptiveSwitchHelpPreview,
-        "Désactivé par défaut. Tant que l’ordinateur reste chargé, Open Record réduit la \
-         taille de l’aperçu, un palier à la fois, et vous prévient à chaque palier. Il la \
-         remonte quand la charge baisse. L’encodeur logiciel de cet ordinateur ne peut pas \
-         changer le débit du direct en cours de route.",
+        "Quand l’ordinateur est surchargé, réduit la taille de l’aperçu et vous prévient. L’encodeur logiciel de cet ordinateur ne peut pas changer le débit du direct en cours de route.",
     ),
     (Key::AdaptiveRecording, "Peut réduire l’enregistrement"),
     (
         Key::AdaptiveRecordingHelp,
-        "Un enregistrement et un direct partagent un encodeur\u{a0}: réduire le débit du \
-         direct réduit aussi celui de l’enregistrement. Désactivé\u{a0}: le direct n’est \
-         jamais réduit pendant un enregistrement.",
+        "Ils partagent un encodeur\u{a0}: réduire le débit du direct réduit aussi celui de l’enregistrement.",
     ),
     (Key::AdaptiveFloor, "Débit minimal du direct"),
     (

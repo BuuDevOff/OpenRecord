@@ -10,9 +10,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputCodecUsual, "Usual"),
     (
         Key::OutputCodecAv1Help,
-        "AV1 is encoded on the graphics card, apart from what Go Live streams, at the size \
-         and frame rate of the canvas. The bitrate is the one chosen in Settings, Output; \
-         B-frames are not used. Go Live keeps its usual codec.",
+        "Encoded on the graphics card, apart from the stream, without B-frames.",
     ),
     (
         Key::OutputCodecNoAv1,
@@ -21,9 +19,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::OutputCodecVp9Help,
-        "VP9 is encoded on the processor, apart from what Go Live streams, so the recording \
-         is 1280×720 at 30 frames per second at most. The bitrate is the one chosen in \
-         Settings, Output. Go Live keeps its usual codec.",
+        "Encoded on the processor, apart from the stream: 1280×720 at 30 frames per second at most.",
     ),
     (
         Key::OutputCodecNoVp9,
@@ -156,7 +152,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::OutputEncoderLowLatency, "Low latency"),
     (
         Key::OutputEncoderLowLatencyHelp,
-        "The encoder looks ahead as little as it can, so each picture leaves sooner.",
+        "Each picture leaves sooner.",
     ),
     (Key::OutputEncoderEmpty, "Type a value."),
     (Key::OutputEncoderNotANumber, "Type a whole number."),

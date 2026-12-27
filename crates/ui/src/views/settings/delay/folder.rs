@@ -8,6 +8,7 @@
 //! one of `native::file_dialog`. The next delay uses the folder; a delay
 //! already running keeps its file.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, Role, Stateful};
@@ -19,7 +20,7 @@ use openrecord_application::ports::volume_space::VolumeSpace;
 use super::super::page::{error_note, note};
 use super::super::recording::{path_box, problem_key};
 use super::super::SettingsView;
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
@@ -199,8 +200,8 @@ impl SettingsView {
             self.read_delay_folder(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette)
-            .child(section_header(
+        let panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::DelayFolderSection, language),
                 None,
                 palette,

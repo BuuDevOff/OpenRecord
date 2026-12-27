@@ -232,9 +232,7 @@ fn the_reason_and_the_limits_are_said_in_both_languages() {
         assert!(none.starts_with("VP9 "), "{none}");
         let help = text(Key::OutputCodecVp9Help, language);
         assert!(help.contains("1280×720") && help.contains("30"), "{help}");
-        for key in [Key::OutputCodecAv1Help, Key::OutputCodecNoAv1] {
-            assert!(text(key, language).contains("AV1"));
-        }
+        assert!(text(Key::OutputCodecNoAv1, language).contains("AV1"));
     }
     assert_ne!(
         text(Key::OutputCodecNoVp9, Language::English),

@@ -12,20 +12,27 @@
 //! own) come back. Nothing here logs a path.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
+use openrecord_application::ports::clip_notice::ClipNews;
 use openrecord_application::ports::clips::ClipState;
+use openrecord_application::ports::preferences::ClipLength;
 
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
+use super::hotkeys::BackgroundShortcuts;
 use super::ProductionView;
-use crate::locale::{say, Key, Sentence};
+use crate::locale::{say, service_words, Key, Sentence};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::native::BackgroundEvent;
 use crate::services::UiServices;
 
 /// How long the status line keeps what a save said.
 pub(super) const NOTE_FOR: Duration = Duration::from_secs(10);
+
+/// How long the keeper may take to follow the switch of the clips.
+const SWITCH_SETTLES: Duration = Duration::from_secs(3);
 
 /// Replay and Screenshot as the view knows them.
 #[derive(Debug, Default)]
@@ -43,6 +50,9 @@ pub(super) struct CaptureState {
     notes: u64,
     /// Where the clips kept without a recording stand (ADR-0364).
     clips: ClipState,
+    /// The switch of the clips was just turned to this: what the keeper
+    /// said before it read the choice is not shown.
+    switched: Option<(bool, Instant)>,
 }
 
 impl CaptureState {
@@ -108,9 +118,21 @@ impl CaptureState {
 
     /// Take where the clips stand. Returns whether it changed.
     pub(super) fn apply_clips(&mut self, clips: ClipState) -> bool {
+        if let Some((on, at)) = self.switched {
+            if (clips != ClipState::Off) != on && at.elapsed() < SWITCH_SETTLES {
+                return false;
+            }
+            self.switched = None;
+        }
         let changed = self.clips != clips;
         self.clips = clips;
         changed
+    }
+
+    /// The switch was turned `on` or off: shown at once.
+    fn clips_switched(&mut self, on: bool) {
+        self.clips = if on { ClipState::On } else { ClipState::Off };
+        self.switched = Some((on, Instant::now()));
     }
 
     /// The controls for `wired` (whether a service stands behind Replay,
@@ -131,25 +153,52 @@ impl CaptureState {
     }
 }
 
-/// What the notification centre keeps of a save (ADR-0206): a replay
+/// What the notification centre keeps of a save (ADR-0206), also told
+/// outside the window unless a notice over the game was `shown`: a replay
 /// saved, by its file's name, or why it was not, with the reason to copy.
 /// A screenshot says it on the status line only: it is taken while the
 /// user looks.
 pub(super) fn notification_of(
     capture: Capture,
     result: &Result<PathBuf, String>,
+    shown: bool,
 ) -> Option<Notification> {
     if capture != Capture::Replay {
         return None;
     }
-    Some(match result {
-        Ok(path) => Notification::new(NotificationTone::Done, capture.saved(path).said())
-            .with_body(say(Key::PanelReplayBody))
-            .told_outside(BackgroundEvent::ReplaySaved),
-        Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason).said())
-            .with_details(reason.clone())
-            .told_outside(BackgroundEvent::ReplayFailed),
+    let (notification, event) = match result {
+        Ok(path) => (
+            Notification::new(NotificationTone::Done, capture.saved(path).said())
+                .with_body(say(Key::PanelReplayBody)),
+            BackgroundEvent::ReplaySaved,
+        ),
+        Err(reason) => (
+            Notification::new(NotificationTone::Failure, capture.failed(reason).said())
+                .with_details(reason.clone()),
+            BackgroundEvent::ReplayFailed,
+        ),
+    };
+    Some(if shown {
+        notification
+    } else {
+        notification.told_outside(event)
     })
+}
+
+/// What the notice over the game says of a save: never the file's name.
+fn news_of(result: &Result<PathBuf, String>) -> ClipNews {
+    match result {
+        Ok(_) => ClipNews {
+            saved: true,
+            title: say(Key::PanelClipSaved).to_owned(),
+            detail: String::new(),
+        },
+        Err(reason) => ClipNews {
+            saved: false,
+            title: say(Key::PanelClipNotSaved).to_owned(),
+            detail: service_words(reason),
+        },
+    }
 }
 
 /// Whether Replay, then Screenshot, has a service behind it.
@@ -166,13 +215,22 @@ impl ProductionView {
     /// Save a replay or a screenshot on the background executor. Does
     /// nothing without its service or while its last save runs.
     pub(super) fn run_capture(&mut self, capture: Capture, cx: &mut Context<'_, Self>) {
+        self.save_capture(capture, ClipLength::Whole, cx);
+    }
+
+    /// [`Self::run_capture`] for a clip of `length`.
+    pub(super) fn run_clip(&mut self, length: ClipLength, cx: &mut Context<'_, Self>) {
+        self.save_capture(Capture::Replay, length, cx);
+    }
+
+    fn save_capture(&mut self, capture: Capture, length: ClipLength, cx: &mut Context<'_, Self>) {
         let media = &cx.global::<UiServices>().media;
         let save: Box<dyn FnOnce() -> Result<PathBuf, String> + Send> = match capture {
             Capture::Replay => {
                 let Some(saver) = media.replay.clone() else {
                     return;
                 };
-                Box::new(move || saver.save())
+                Box::new(move || saver.save(length))
             }
             Capture::Screenshot => {
                 let Some(taker) = media.screenshot.clone() else {
@@ -186,19 +244,58 @@ impl ProductionView {
                 })
             }
         };
+        let feedback = (capture == Capture::Replay)
+            .then(|| media.feedback.clone())
+            .flatten();
         if !self.capture.begin(capture) {
             return;
         }
         self.request_redraw(cx);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { save() }).await;
+            let (result, shown) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = save();
+                    let shown = feedback.is_some_and(|feedback| feedback.tell(&news_of(&result)));
+                    (result, shown)
+                })
+                .await;
             this.update(cx, |view, cx| {
-                if let Some(notification) = notification_of(capture, &result) {
+                if let Some(notification) = notification_of(capture, &result, shown) {
                     notifications::post(notification, cx);
                 }
                 let note = view.capture.finish(capture, result);
                 view.request_redraw(cx);
                 Self::expire_note(note, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    #[allow(clippy::unused_self)] // A listener of the view, as its other switches.
+    /// Turn the clips on or off as Settings > Recording does. Their state
+    /// follows once the keeper read the choice.
+    pub(super) fn switch_clips(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { preferences.save_clipping(on) })
+                .await;
+            this.update(cx, |view, cx| match result {
+                Ok(()) => {
+                    if on {
+                        BackgroundShortcuts::get(cx).update(cx, BackgroundShortcuts::set_clips);
+                    }
+                    view.capture.clips_switched(on);
+                    view.request_redraw(cx);
+                }
+                Err(error) => notifications::post(
+                    Notification::new(NotificationTone::Failure, say(Key::PanelClipsNotSaved))
+                        .with_details(error.to_string()),
+                    cx,
+                ),
             })
             .ok();
         })
@@ -349,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_replay_save_is_kept_in_the_notification_centre_and_a_screenshot_is_not() {
-        let saved = notification_of(Capture::Replay, &Ok(clip("Replay 1.mkv"))).unwrap();
+        let saved = notification_of(Capture::Replay, &Ok(clip("Replay 1.mkv")), false).unwrap();
         assert_eq!(saved.tone, NotificationTone::Done);
         assert_eq!(saved.title.as_ref(), "Replay saved as Replay 1.mkv.");
         assert!(
@@ -362,7 +459,7 @@ mod tests {
         assert_eq!(saved.outside, Some(BackgroundEvent::ReplaySaved));
 
         let reason = "The replay buffer holds nothing to save yet.".to_owned();
-        let failed = notification_of(Capture::Replay, &Err(reason.clone())).unwrap();
+        let failed = notification_of(Capture::Replay, &Err(reason.clone()), false).unwrap();
         assert_eq!(failed.tone, NotificationTone::Failure);
         assert_eq!(
             failed.title.as_ref(),
@@ -372,7 +469,7 @@ mod tests {
         assert_eq!(failed.outside, Some(BackgroundEvent::ReplayFailed));
 
         assert_eq!(
-            notification_of(Capture::Screenshot, &Ok(clip("Shot.png"))),
+            notification_of(Capture::Screenshot, &Ok(clip("Shot.png")), false),
             None
         );
     }
