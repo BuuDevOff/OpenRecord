@@ -174,7 +174,7 @@ Virtual camera and installer:
   can show a toast (ADR-0247); the installer's whole life is checked in
   CI only.
 - [x] The [pictures of the README](assets/screenshots/README.md), taken on
-  2026-12-25 with made-up scenes and channels.
+  2026-12-25 and 2026-12-27 with made-up scenes and channels.
 
 ## 3. With an account or a real server
 

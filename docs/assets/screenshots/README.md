@@ -1,9 +1,14 @@
 # Screenshots
 
-Taken on Windows 11 on 2026-12-25, in English and Dark Glass, at 125 % display
-scale. The build is the last one before `0.1.0-alpha.2`. The scene, the
+Taken in English and Dark Glass, at 125 % display scale. The scene, the
 channels and the audio sources are made up for the pictures: nothing was live,
 and the picture in the preview is a computed fractal.
+
+`production.png`, `instant-delay.png` and `audio-routing.png` show the code of
+`0.1.0-alpha.3` (commit f25de6f7), taken on 2026-12-27 on a Windows machine
+without a graphics card. The CPU, GPU and memory figures in them come from
+software rendering: they are not measurements. `mixer.png` was taken on
+Windows 11 on 2026-12-25, just before `0.1.0-alpha.2`.
 
 | File | What it shows |
 |---|---|
