@@ -125,6 +125,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceThePlatformAnsweredWithHttpStatus,
     Key::ServiceThePlatformAnswerCouldNotBe,
     Key::ServiceThePlatformCouldNotBeReached,
+    Key::ServiceSigningInToThisPlatformIs,
     Key::ServiceNoAccountIsLinkedToThis,
     Key::ServiceTheSignInHasExpiredOr,
     Key::ServiceThePlatformGaveNoWayTo,
@@ -1777,6 +1778,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceThePlatformCouldNotBeReached,
         "the platform could not be reached",
+    ),
+    (
+        Key::ServiceSigningInToThisPlatformIs,
+        "signing in to this platform is not available right now; try again later",
     ),
     (
         Key::ServiceNoAccountIsLinkedToThis,

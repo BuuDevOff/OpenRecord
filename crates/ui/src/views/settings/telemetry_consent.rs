@@ -11,11 +11,13 @@
 
 use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{prelude::*, App, Context, Div, Global, Role, Toggled};
+use gpui::{div, prelude::*, App, Context, Div, Global, Role, Toggled};
 use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
+use openrecord_application::services::updates::{recording_in_flight, stream_in_flight};
 
-use super::statistics_choices::Summary;
+use super::statistics_choices::{Summary, PRIVACY_PAGE};
 use super::SettingsView;
 use crate::components::{toggle, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
@@ -25,7 +27,7 @@ use crate::theme::Palette;
 
 /// What the user is asked to allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Question {
+pub(in crate::views) enum Question {
     /// Crash and error reports.
     Reports,
     /// Performance statistics.
@@ -45,19 +47,19 @@ impl Question {
             Self::Reports => [
                 Key::PrivacyTelemetry,
                 Key::PrivacyTelemetryConsent,
-                Key::PrivacyTelemetryHelp,
+                Key::WelcomeAskReports,
                 Key::PrivacyTelemetryNotSaved,
             ],
             Self::Statistics => [
                 Key::PrivacyStatistics,
                 Key::PrivacyStatisticsConsent,
-                Key::PrivacyStatisticsHelp,
+                Key::WelcomeAskStatistics,
                 Key::PrivacyStatisticsNotSaved,
             ],
             Self::Usage => [
                 Key::PrivacyUsage,
                 Key::PrivacyUsageConsent,
-                Key::PrivacyUsageHelp,
+                Key::WelcomeAskUsage,
                 Key::PrivacyStatisticsNotSaved,
             ],
         }
@@ -120,6 +122,70 @@ fn shown(question: Question, cx: &App) -> TelemetryConsent {
     })
 }
 
+/// Outputs still run although the user stopped the sending: the app stays
+/// open until they end.
+#[derive(Debug, Clone, Copy, Default)]
+struct Finishing(bool);
+
+impl Global for Finishing {}
+
+/// How often the outputs are looked at while they finish.
+const FINISH_POLL: Duration = Duration::from_secs(1);
+
+/// Whether this version stays closed because one of the three is not
+/// allowed (ADR-0380). Read from the answers each time, so that nothing
+/// that opens a page can go past it.
+pub(in crate::views) fn access_closed(cx: &App) -> bool {
+    needs_telemetry(cx)
+        && Question::ALL
+            .into_iter()
+            .any(|question| !shown(question, cx).may_send())
+        && !cx.try_global::<Finishing>().is_some_and(|open| open.0)
+}
+
+/// Whether this version opens only while the three are allowed.
+pub(in crate::views) fn needs_telemetry(cx: &App) -> bool {
+    cx.try_global::<UiServices>()
+        .is_some_and(|services| services.startup.needs_telemetry)
+}
+
+/// Keep the app open while a recording or a stream runs, so that it can be
+/// stopped, then let [`access_closed`] say.
+fn finish_outputs(cx: &mut App) {
+    if cx
+        .try_global::<Finishing>()
+        .is_some_and(|finishing| finishing.0)
+    {
+        return;
+    }
+    let Some(services) = cx.try_global::<UiServices>() else {
+        return;
+    };
+    let recorder = Arc::clone(&services.recorder);
+    let live = Arc::clone(&services.live);
+    cx.set_global(Finishing(true));
+    cx.spawn(async move |cx| {
+        loop {
+            let (recorder, live) = (Arc::clone(&recorder), Arc::clone(&live));
+            let runs = cx
+                .background_executor()
+                .spawn(async move {
+                    recording_in_flight(&recorder.status()) || stream_in_flight(&live.status())
+                })
+                .await;
+            if !runs {
+                break;
+            }
+            cx.background_executor().timer(FINISH_POLL).await;
+        }
+        cx.update(|cx| {
+            cx.set_global(Finishing(false));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 impl SettingsView {
     /// The one answer the first steps ask, kept for each question.
     pub(in crate::views) fn answer_all_telemetry(
@@ -135,13 +201,17 @@ impl SettingsView {
     /// Show the answer `next` to `question` at once, and save it on the background
     /// executor. When it is not saved the switch goes back to the consent
     /// the store keeps.
-    pub(super) fn answer_telemetry(
+    pub(in crate::views) fn answer_telemetry(
         &mut self,
         question: Question,
         next: TelemetryConsent,
         cx: &mut Context<'_, Self>,
     ) {
+        if needs_telemetry(cx) && !next.may_send() && !access_closed(cx) {
+            finish_outputs(cx);
+        }
         answer(question, next, cx);
+        cx.refresh_windows();
         if question == Question::Statistics {
             // A no deletes it.
             self.summary = Summary::Hidden;
@@ -176,6 +246,7 @@ impl SettingsView {
                 }
                 if let Some(Err((error, kept))) = saved {
                     answer(question, kept, cx);
+                    cx.refresh_windows();
                     let [.., not_saved] = question.keys();
                     let reason = error.to_string();
                     let said = fill(not_saved, locale::language(cx), &[("reason", &reason)]);
@@ -190,15 +261,45 @@ impl SettingsView {
         .detach();
     }
 
-    /// The section of `question`: its switch and what it does.
-    pub(super) fn telemetry_section(
+    /// The three switches, and the page of the site that says the rest.
+    pub(super) fn telemetry_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
+        let mut panel = settings_panel(palette).child(section_title(
+            text(Key::PrivacySending, language),
+            None,
+            palette,
+        ));
+        for question in Question::ALL {
+            panel = panel.children(self.telemetry_rows(question, palette, cx));
+        }
+        let needed = needs_telemetry(cx).then(|| {
+            let needed = text(Key::WelcomeAskNeededChange, language);
+            div()
+                .id("privacy-needed")
+                .role(Role::Label)
+                .aria_label(needed)
+                .text_color(palette.text_muted)
+                .child(needed)
+        });
+        let more = self.quiet_button(
+            "privacy-more",
+            Key::PrivacyMore,
+            |_, cx| cx.open_url(PRIVACY_PAGE),
+            palette,
+            cx,
+        );
+        panel.children(needed).child(div().flex().child(more))
+    }
+
+    /// The switch of `question` and what it sends, with the choices under it.
+    fn telemetry_rows(
         &mut self,
         question: Question,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
+    ) -> Vec<Div> {
         let language = locale::language(cx);
-        let [title, consent, help, _] = question.keys();
+        let [title, consent, sends, _] = question.keys();
         let [switch_id, focus_id] = question.ids();
         let on = shown(question, cx) == TelemetryConsent::On;
         let focus = self.focus.get(focus_id, 0, cx);
@@ -220,17 +321,16 @@ impl SettingsView {
                 };
                 view.answer_telemetry(question, next, cx);
             }));
-        let more =
-            (question == Question::Statistics && on).then(|| self.statistics_choices(palette, cx));
-        settings_panel(palette)
-            .child(section_title(text(title, language), None, palette))
-            .child(row(
-                text(consent, language),
-                text(help, language),
-                Some(switch.into_any_element()),
-                palette,
-            ))
-            .children(more)
+        let mut rows = vec![row(
+            text(title, language),
+            text(sends, language),
+            Some(switch.into_any_element()),
+            palette,
+        )];
+        if question == Question::Statistics && on {
+            rows.push(self.statistics_choices(palette, cx));
+        }
+        rows
     }
 }
 

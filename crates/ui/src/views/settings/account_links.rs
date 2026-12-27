@@ -23,6 +23,7 @@ use openrecord_domain::platform::{PlatformId, PlatformInfo};
 use openrecord_domain::stream::Destination;
 
 use super::account_channels::{adds_channel, Adding};
+use super::accounts::BADGE;
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, ButtonKind};
@@ -253,9 +254,9 @@ impl SettingsView {
         .detach();
     }
 
-    /// Connect an account to `destination`: open the listener and the
-    /// sign-in page in the browser, then wait for the browser on the
-    /// background executor.
+    /// Connect an account to `destination`: start the sign-in and wait for
+    /// the browser on the background executor; the page is opened between
+    /// the two, unless the user has cancelled.
     pub(super) fn connect_account(&mut self, destination: Destination, cx: &mut Context<'_, Self>) {
         let Some(links) = links_of(cx) else {
             return;
@@ -265,15 +266,6 @@ impl SettingsView {
             return;
         }
         link.outcome = None;
-        let pending = match links.begin(&destination) {
-            Ok(pending) => pending,
-            Err(error) => {
-                link.outcome = Some(Outcome::SignInFailed(error));
-                cx.notify();
-                return;
-            }
-        };
-        cx.open_url(pending.authorization_url());
         let (canceller, token) = cancellation_pair();
         link.waiting = Some(canceller);
         link.busy = Some(Busy::SigningIn);
@@ -281,10 +273,21 @@ impl SettingsView {
         cx.notify();
         let id = destination.id;
         cx.spawn(async move |this, cx| {
-            let done = cx
-                .background_executor()
-                .spawn(async move { links.complete(pending, &destination.platform, Some(&token)) })
-                .await;
+            let background = cx.background_executor().clone();
+            let (starting, to) = (Arc::clone(&links), destination.clone());
+            let started = background.spawn(async move { starting.begin(&to) }).await;
+            let done = match started {
+                Ok(_) if token.is_cancelled() => Err(OAuthError::Cancelled),
+                Ok(pending) => {
+                    cx.update(|cx| cx.open_url(pending.authorization_url()));
+                    background
+                        .spawn(async move {
+                            links.complete(pending, &destination.platform, Some(&token))
+                        })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
             this.update(cx, |view, cx| {
                 let link = view.accounts.links.entry(id).or_default();
                 link.waiting = None;
@@ -414,7 +417,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .pl(px(spacing::XL + spacing::M));
+            // Under the platform's name, its buttons under the platform's.
+            .pl(px(spacing::M + BADGE + spacing::M))
+            .pr(px(spacing::M));
         match &self.accounts.listing {
             Listing::Unread | Listing::Reading => {
                 return lines
@@ -523,7 +528,12 @@ impl SettingsView {
                 on_click: Self::connect_account,
             }],
         };
-        let mut actions = div().flex().items_center().gap(px(spacing::S));
+        let id = destination.id.get();
+        let mut actions = div()
+            .debug_selector(|| format!("account-actions-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(spacing::S));
         for spec in specs {
             actions = actions.child(self.account_button(spec, destination, palette, cx));
         }
@@ -579,6 +589,7 @@ fn destination_words(
 ) -> gpui::Div {
     let id = destination.id.get();
     let words = div()
+        .debug_selector(|| format!("account-words-{id}"))
         .flex_1()
         .min_w_0()
         .flex()

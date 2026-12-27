@@ -20,6 +20,8 @@ use crate::tokens::{font_size, px, radius, spacing};
 /// What describes every field of a summary.
 pub(crate) const FIELDS_PAGE: &str =
     "https://github.com/BuuDevOff/OpenRecord/blob/main/docs/telemetry.md";
+/// The site's page on what is sent and kept.
+pub(in crate::views) const PRIVACY_PAGE: &str = "https://openrecord.studio/privacy/";
 /// The height of the summary shown; it scrolls past it.
 const SUMMARY_HEIGHT: f32 = 260.0;
 const LEVEL: &str = "statistics-level";
@@ -206,23 +208,13 @@ impl SettingsView {
             .position(|known| *known == level)
             .unwrap_or(0);
         let shown = !matches!(self.summary, Summary::Hidden);
-        let mut buttons = div().flex().flex_wrap().gap(px(spacing::S));
-        for (id, label, action) in [
-            (
-                "statistics-summary",
-                if shown {
-                    Key::PrivacySummaryHide
-                } else {
-                    Key::PrivacySummaryShow
-                },
-                Self::turn_summary as fn(&mut Self, &mut Context<'_, Self>),
-            ),
-            ("statistics-fields", Key::PrivacySummaryFields, |_, cx| {
-                cx.open_url(FIELDS_PAGE);
-            }),
-        ] {
-            buttons = buttons.child(self.quiet_button(id, label, action, palette, cx));
-        }
+        let label = if shown {
+            Key::PrivacySummaryHide
+        } else {
+            Key::PrivacySummaryShow
+        };
+        let summary =
+            self.quiet_button("statistics-summary", label, Self::turn_summary, palette, cx);
         let mut panel = div()
             .flex()
             .flex_col()
@@ -245,7 +237,7 @@ impl SettingsView {
                         StatisticsLevel::Diagnostic => Key::PrivacyLevelDiagnosticHelp,
                     })),
             )
-            .child(buttons);
+            .child(div().flex().child(summary));
         match self.summary.clone() {
             Summary::Hidden => {}
             Summary::Missing => {
@@ -285,7 +277,7 @@ impl SettingsView {
         panel
     }
 
-    fn quiet_button(
+    pub(super) fn quiet_button(
         &mut self,
         id: &'static str,
         label: Key,

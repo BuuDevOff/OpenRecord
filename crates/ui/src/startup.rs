@@ -44,6 +44,9 @@ pub struct StartupServices {
     /// Whether one of the three consents was never answered: the first
     /// steps ask (ADR-0377).
     pub ask_telemetry: bool,
+    /// Whether this version opens only while the three are allowed, as an
+    /// alpha or a beta does (ADR-0380).
+    pub needs_telemetry: bool,
     /// Whether the welcome was shown (ADR-0373). `None`: it never shows
     /// by itself.
     pub welcome: Option<Arc<dyn WelcomeStore>>,
@@ -69,6 +72,7 @@ impl StartupServices {
             statistics_level: StatisticsLevel::default(),
             statistics_choices: Arc::new(InMemoryStatisticsChoices::default()),
             ask_telemetry: false,
+            needs_telemetry: false,
             welcome: None,
             second_starts: None,
         }

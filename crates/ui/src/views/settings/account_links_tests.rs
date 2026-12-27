@@ -379,6 +379,22 @@ fn connect_opens_the_sign_in_page_and_links_the_account() {
 }
 
 #[gpui::test]
+fn an_account_lines_up_with_its_platform() {
+    let mut rig = open(&["twitch"]);
+    tab_to(&mut rig, CONNECT_FOCUS);
+    press(&mut rig.cx, "enter");
+    let mut at = |name| rig.cx.debug_bounds(name).expect(name);
+    assert_eq!(
+        at("account-actions-3").right(),
+        at("platform-actions-twitch").right()
+    );
+    assert_eq!(
+        at("account-words-3").left(),
+        at("platform-words-twitch").left()
+    );
+}
+
+#[gpui::test]
 fn a_refused_refresh_asks_to_connect_again() {
     let mut rig = open(&["twitch"]);
     tab_to(&mut rig, CONNECT_FOCUS);
@@ -445,11 +461,26 @@ fn a_sign_in_waiting_for_the_browser_can_be_cancelled() {
         view.connect_account(twitch(), cx);
     });
     assert_eq!(link(&rig), (Some(false), Some(Busy::SigningIn), None));
-    assert!(rig.cx.opened_url().is_some());
+    while rig.cx.opened_url().is_none() {
+        assert!(rig.cx.executor().tick(), "the browser was asked");
+    }
     rig.view.update(&mut rig.cx, |view, cx| {
         view.cancel_sign_in(DestinationId::from_raw(DESTINATION), cx);
     });
     frame(&mut rig.cx);
+    assert_eq!(link(&rig), (Some(false), None, None));
+    assert_eq!(rig.platform.calls.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
+fn a_sign_in_cancelled_before_the_browser_opens_never_opens_it() {
+    let mut rig = open(&["twitch"]);
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.connect_account(twitch(), cx);
+        view.cancel_sign_in(DestinationId::from_raw(DESTINATION), cx);
+    });
+    frame(&mut rig.cx);
+    assert!(rig.cx.opened_url().is_none());
     assert_eq!(link(&rig), (Some(false), None, None));
     assert_eq!(rig.platform.calls.load(Ordering::SeqCst), 0);
 }

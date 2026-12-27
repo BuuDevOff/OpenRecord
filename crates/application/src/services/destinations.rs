@@ -684,7 +684,7 @@ fn credential(destination: DestinationId, kind: CredentialKind) -> CredentialKey
 }
 
 /// Every kind of secret a destination can own.
-const SECRET_KINDS: [CredentialKind; 3] = CredentialKind::ALL;
+const SECRET_KINDS: [CredentialKind; 4] = CredentialKind::ALL;
 
 /// Adds, edits, removes and resolves the user's streaming destinations.
 pub struct DestinationService {

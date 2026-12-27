@@ -54,6 +54,18 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — A test version needs its reports, and keys from the server
+
+- Task / milestone: the owner's choices, ADR-0379 and ADR-0380 (proposed).
+- What it does: an alpha or a beta opens only while the reports and statistics
+  are allowed; nothing is sent before a yes. Settings > Privacy is three
+  switches and a link to the site. The app reads the platforms' client
+  identifiers from the project's server, and YouTube signs in through it.
+- Tests: ui, desktop and setup suites, the clips' tests, clippy, on one Windows
+  machine; pictures of the pages from a CI runner.
+- Limitations: no account was signed in through the server's new addresses. No
+  lawyer has looked at a consent that access depends on.
+
 ### 2026-12-27 — Telemetry only after a yes
 
 - Task / milestone: the owner's choice, ADR-0377 (proposed). It replaces the

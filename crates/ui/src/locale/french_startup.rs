@@ -36,24 +36,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Pour le démarrer en mode sans échec, fermez-le d’abord, puis relancez-le avec \
          --safe-mode.",
     ),
-    (
-        Key::PrivacyCrashLogs,
-        "Quand Open Record plante, il écrit un journal de plantage dans le dossier \
-         crash-logs de votre dossier de réglages, sans clés, chemins ni noms entre \
-         guillemets. Les dix derniers sont gardés. Ce qui en est envoyé est \
-         indiqué ci-dessous.",
-    ),
     (Key::PrivacyTelemetry, "Rapports de plantage et d’erreur"),
     (
         Key::PrivacyTelemetryConsent,
         "Envoyer les rapports de plantage et d’erreur",
-    ),
-    (
-        Key::PrivacyTelemetryHelp,
-        "Un rapport dit ce qui a échoué, vos versions d’Open \
-         Record et de Windows, et les dernières lignes du journal, sans clés, chemins ni votre \
-         nom. Il va à api.openrecord.studio, qui le garde 90 jours sans votre adresse ni \
-         aucun identifiant.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,
@@ -63,17 +49,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PrivacyStatisticsConsent,
         "Envoyer les statistiques de performances",
-    ),
-    (
-        Key::PrivacyStatisticsHelp,
-        "Après chaque enregistrement ou live de plus de \
-         30 secondes, un résumé dit comment il s’est passé : processeur, carte graphique, \
-         pilote, mémoire, versions d’Open Record et de Windows, encodeur, taille, images \
-         par seconde, débit, nombre de destinations, durée, part de l’ordinateur et de la \
-         connexion utilisée, temps pris par chaque image, images et son perdus. Rien ne dit \
-         ce que vous avez enregistré, où vous avez diffusé ni qui vous êtes. Vous pouvez \
-         lire ici le dernier résumé. Il va à api.openrecord.studio, qui n’en garde que le jour, sans votre adresse, pendant 25 \
-         mois, pour comparer les ordinateurs et les encodeurs.",
     ),
     (
         Key::PrivacyStatisticsNotSaved,
@@ -89,9 +64,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacySummaryShow, "Voir le dernier résumé"),
     (Key::PrivacySummaryHide, "Masquer le résumé"),
     (Key::PrivacySummaryCopy, "Copier le résumé"),
-    (Key::PrivacySummaryFields, "Que veut dire chaque champ"),
     (Key::PrivacySummaryNone, "Pas encore de résumé. Il s’en écrit un après un enregistrement ou un live de plus de 30 secondes."),
     (Key::PrivacyUsage, "Statistiques d’utilisation"),
     (Key::PrivacyUsageConsent, "Envoyer les statistiques d’utilisation"),
-    (Key::PrivacyUsageHelp, "Open Record compte sur cet ordinateur combien de fois il démarre, enregistre, diffuse et garde un clip, pendant combien de temps, et s’il s’est bien fermé. Les totaux partent une fois par semaine, avec votre langue et votre thème, vos versions d’Open Record et de Windows, et rien qui dise qui vous êtes."),
 ];

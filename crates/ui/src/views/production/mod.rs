@@ -111,6 +111,7 @@ use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::on_air_switch::switch_alone;
+use super::settings::telemetry_consent::access_closed;
 use super::settings::AudioDevicesDialog;
 use super::shell::Shell;
 use crate::exposure::Exposed;
@@ -962,6 +963,9 @@ impl ProductionView {
     /// the scenes. A command that switches something acts once however
     /// long its keys are held.
     pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
+        if access_closed(cx) {
+            return root;
+        }
         root.capture_key_up(cx.listener(|view, _, _, _| view.held.release()))
             .on_modifiers_changed(cx.listener(|view, _, _, _| view.held.release()))
             .on_action(once(cx, |view, _: &ToggleChat, cx| {

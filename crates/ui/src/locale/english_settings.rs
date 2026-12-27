@@ -53,7 +53,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryAdvanced, "Advanced"),
     (Key::CategoryAdvancedSummary, "This computer, settings backup and adaptive resources."),
     (Key::CategoryPrivacy, "Privacy"),
-    (Key::CategoryPrivacySummary, "What is sent, what is kept, and telemetry."),
+    (Key::CategoryPrivacySummary, "Reports, statistics and crash logs."),
     (Key::CategoryUpdates, "Updates"),
     (
         Key::CategoryUpdatesSummary,
@@ -64,133 +64,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PageVersion, "Open Record {version}"),
     (Key::GeneralAtStartup, "At startup"),
     // Settings > Privacy.
-    (Key::PrivacySent, "Sent from this computer"),
-    (Key::PrivacyKept, "Kept on this computer"),
-    (
-        Key::PrivacyNoTelemetry,
-        "Open Record never sends what you record, stream or type. Reports of its crashes and \
-         errors, and statistics, leave this computer only if you allow them \
-         below: each has its own switch.",
-    ),
-    (
-        Key::PrivacyUpdatesNever,
-        "This build never looks for updates.",
-    ),
-    (
-        Key::PrivacyUpdatesAtStartup,
-        "When it starts, Open Record asks GitHub for its list of releases, with no account, \
-         token or identifier. The General and Updates pages turn this off.",
-    ),
-    (
-        Key::PrivacyUpdatesOnRequest,
-        "Open Record does not look for updates when it starts; Check now on the Updates \
-         page asks GitHub once, with no account, token or identifier.",
-    ),
-    (
-        Key::PrivacyInstaller,
-        "An installer is downloaded only when you press Update.",
-    ),
-    (
-        Key::PrivacyStreams,
-        "Streams go only to the channels you turn on, or only to your relay while it is \
-         on, and only once you press Go Live; a stream key is sent only to its own \
-         server.",
-    ),
-    (
-        Key::PrivacySources,
-        "Browser sources, network streams and network sounds connect by themselves to the \
-         address they were given, when Open Record starts too: a picture while something \
-         shows it, a sound while it is in the audio routing. Scenes you import can hold some.",
-    ),
-    (
-        Key::PrivacyChat,
-        "Opening the chat connects to the chat servers of the channels you turned on, \
-         without your account; emote pictures are read from the platform only once you turn \
-         them on.",
-    ),
-    (
-        Key::PrivacyChatSignedIn,
-        "Opening the chat connects to the chat servers of the channels you turned on, \
-         signed in with the account you connected to a channel, if any; emote pictures \
-         are read from the platform only once you turn them on.",
-    ),
-    (
-        Key::PrivacyStreamTitles,
-        "Once a stream you started runs, the title and category you saved for a channel \
-         are sent to its platform, with the account connected to that channel.",
-    ),
-    (
-        Key::PrivacySignIn,
-        "Connect on the Accounts page opens the platform's sign-in in your browser; \
-         Open Record then asks that platform for its access, and renews it when the chat \
-         or a title sent at Go Live needs it.",
-    ),
-    (
-        Key::PrivacyPlugins,
-        "A plugin you turn on that runs as a program has your rights: it can use the \
-         network, and Open Record does not control what it sends. One that runs in the \
-         sandbox cannot use the network.",
-    ),
-    (
-        Key::PrivacyDestinationsSaved,
-        "Destinations are saved in destinations.json in your settings folder, stream \
-         keys in the system credential store.",
-    ),
-    (Key::PrivacySignInsSaved, "Account sign-ins are kept in the system credential store."),
-    (
-        Key::PrivacyUploadSaved,
-        "The upload speed and the relay are saved in upload.json in your settings \
-         folder, the relay's key in the system credential store.",
-    ),
-    (
-        Key::PrivacyDelayFile,
-        "While Instant Delay runs, the delayed stream waits in a file in the folder of \
-         the Instant Delay page; the file is deleted when the delay stops.",
-    ),
-    (
-        Key::PrivacyDestinationsMemory,
-        "Destinations and stream keys are lost when Open Record closes.",
-    ),
-    (
-        Key::PrivacyPrefsSaved,
-        "Preferences, such as the appearance and the recordings folder, are saved in \
-         preferences.json in your settings folder.",
-    ),
-    (
-        Key::PrivacyPrefsMemory,
-        "Preferences reset when Open Record closes.",
-    ),
-    (
-        Key::PrivacyScenesSaved,
-        "Scenes are saved in the scene-collections folder, in your settings folder.",
-    ),
-    (
-        Key::PrivacyScenesMemory,
-        "Scenes are lost when Open Record closes.",
-    ),
-    (
-        Key::PrivacyLayoutSaved,
-        "The layout of the Production tab is saved in workspace.json in your settings \
-         folder, unless that file could not be opened.",
-    ),
-    (
-        Key::PrivacyRoutingSaved,
-        "The audio routing is saved in audio-routing.json in your settings folder.",
-    ),
-    (
-        Key::PrivacyRecordings,
-        "Recordings go to the folder shown on the Recording page; a recovery journal is \
-         written beside each one so that a recording cut short can be repaired.",
-    ),
-    (
-        Key::PrivacyLibraryIndex,
-        "The recordings library keeps the names, sizes and lengths of the recordings it listed \
-         in library.json, in Open Record's data folder, so that it opens faster.",
-    ),
-    (
-        Key::PrivacyKeysHidden,
-        "Stream keys stay hidden until you press Show and are never copied.",
-    ),
     (
         Key::PrivacyNoLogFile,
         "Logs go to standard output only: Open Record writes no log file.",

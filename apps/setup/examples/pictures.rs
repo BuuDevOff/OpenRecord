@@ -4,7 +4,8 @@
 //!
 //! `pictures <setup|working|installed|uninstall|update> <en|fr>`, or
 //! `pictures app <en|fr> <dark|light>` for the app itself, whose page is
-//! `OPENRECORD_UI_START` (debug builds).
+//! `OPENRECORD_UI_START` (debug builds). `alpha` in place of `app` is a
+//! version that needs its reports (ADR-0380), closed while none is allowed.
 
 // Without it a console opens, over the window.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -72,9 +73,10 @@ mod windows_only {
             _ => panic!("pictures <window> <language> [theme]"),
         };
         let languages = Arc::new(FixedLanguages::new([language]));
-        if what == "app" {
+        if what == "app" || what == "alpha" {
             let mut services = UiServices::in_memory();
             services.system_languages = languages;
+            services.startup.needs_telemetry = what == "alpha";
             services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
             let theme = if theme == "light" {
                 AppearanceTheme::Light

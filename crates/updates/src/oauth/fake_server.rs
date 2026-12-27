@@ -159,6 +159,12 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let (status, extra, reply) = match (method.as_str(), path) {
         ("GET", "/authorize") => authorize(&parameters(query), state),
+        ("GET", "/apps") => (
+            200,
+            String::new(),
+            format!("{{\"youtube\":\"{CLIENT_ID}\"}}"),
+        ),
+        ("GET", "/apps-moved") => (302, "Location: /apps\r\n".to_owned(), String::new()),
         ("POST", "/token") => token(&parameters(&body), state),
         ("POST", "/revoke") => revoke(&parameters(&body), state),
         ("POST", "/moved") => (302, "Location: /token\r\n".to_owned(), String::new()),

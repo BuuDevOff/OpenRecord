@@ -221,4 +221,5 @@ still in the history.
 
 `cargo deny check` runs in CI (`.github/workflows/deny.yml`, `deny.toml`)
 and checks RustSec advisories, licences, bans and sources. `cargo audit`
-runs beside it over the whole `Cargo.lock` (ADR-0325).
+runs beside it over the whole `Cargo.lock` (ADR-0325). A vulnerability
+accepted for a time has its reason in `deny.toml`.

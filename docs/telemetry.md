@@ -12,6 +12,11 @@ nothing, and it asks again at the next start.
 A yes allows the three below, from then on. Settings > Privacy has a switch
 for each, at any time. A no deletes what waited to be sent.
 
+**An alpha or a beta opens only while the three are allowed**
+([ADR-0380](adr/0380-an-alpha-needs-its-reports.md)). After a no nothing is
+sent, and a page asks again in place of the app. Stable versions leave the
+choice.
+
 - [Crash and error reports](#crash-and-error-reports)
 
 - [Performance statistics](#performance-statistics): one summary for each

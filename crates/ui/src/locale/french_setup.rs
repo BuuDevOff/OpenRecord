@@ -42,6 +42,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupTermsUse, "Vous répondez de ce que vous enregistrez et diffusez\u{a0}: accord des personnes, droits d’auteur et règles des plateformes."),
     (Key::SetupTermsSentTitle, "Rapports et statistiques"),
     (Key::SetupTermsSent, "À sa première ouverture, Open Record vous demande s’il peut envoyer des rapports de plantage et des statistiques. Rien n’est envoyé sans votre accord."),
+    (Key::SetupTermsSentTest, "Cette version de test a besoin de vos rapports de plantage et de vos statistiques. Elle vous le demande à sa première ouverture\u{a0}: sans votre accord, rien n’est envoyé et elle reste fermée."),
     (Key::SetupTermsDataTitle, "Vos données"),
     (Key::SetupTermsData, "Jamais votre nom, vos clés, vos fichiers ni ce que vous enregistrez. Votre adresse IP n’est pas gardée. Les rapports sont effacés après 90 jours, les statistiques après 25 mois."),
     (Key::SetupTermsMore, "Voir tout ce qui est envoyé"),

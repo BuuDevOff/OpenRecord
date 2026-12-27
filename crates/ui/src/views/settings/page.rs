@@ -11,7 +11,7 @@ use gpui::{
 pub(super) use super::page_grid::{column, Page};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{focus_ring, glass_panel, icon, mark, section_header, IconName};
-use crate::locale::{text, Key, Language};
+use crate::locale::Language;
 use crate::theme::Palette;
 use crate::tokens::{font_size, icon_size, line_height, px, spacing};
 
@@ -241,28 +241,6 @@ pub(super) fn error_note(
         .text_size(px(font_size::BODY))
         .text_color(palette.error_text)
         .child(text.into())
-}
-
-/// A panel titled `title` listing `facts`, one per line.
-pub(super) fn fact_list(title: &'static str, facts: &[&'static str], palette: &Palette) -> Div {
-    let mut list = div().flex().flex_col().gap(px(spacing::S));
-    for fact in facts {
-        list = list.child(
-            div()
-                .flex()
-                .gap(px(spacing::S))
-                .child(div().flex_none().text_color(palette.text_faint).child("•"))
-                .child(div().flex_1().min_w_0().child(*fact)),
-        );
-    }
-    glass_panel(palette)
-        .child(section_header(title, None, palette))
-        .child(list)
-}
-
-/// `facts`, catalog keys, in `language`: what [`fact_list`] lists.
-pub(super) fn said(facts: &[Key], language: Language) -> Vec<&'static str> {
-    facts.iter().map(|fact| text(*fact, language)).collect()
 }
 
 /// Focus handles of the controls of the Settings pages, kept between

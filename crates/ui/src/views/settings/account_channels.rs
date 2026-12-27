@@ -113,22 +113,12 @@ impl SettingsView {
         ) else {
             return;
         };
-        let language = crate::locale::language(cx);
         let index = self.platform_index(platform);
         let adding = self.accounts.adding.entry(platform.id).or_default();
         if adding.busy {
             return;
         }
         let id = PlatformId::new(platform.id);
-        let pending = match links.begin_channel(&id) {
-            Ok(pending) => pending,
-            Err(error) => {
-                adding.said = ending(Err(error.into()), platform, language);
-                cx.notify();
-                return;
-            }
-        };
-        cx.open_url(pending.authorization_url());
         let (canceller, token) = cancellation_pair();
         *adding = Adding {
             busy: true,
@@ -138,10 +128,23 @@ impl SettingsView {
         self.pending_focus = Some(self.focus.get(CANCEL_ADD_FOCUS, index, cx));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let done = cx
-                .background_executor()
-                .spawn(async move { links.add_channel(pending, &id, &destinations, Some(&token)) })
+            let background = cx.background_executor().clone();
+            let (starting, on) = (Arc::clone(&links), id.clone());
+            let started = background
+                .spawn(async move { starting.begin_channel(&on) })
                 .await;
+            let done = match started {
+                Ok(_) if token.is_cancelled() => Err(OAuthError::Cancelled.into()),
+                Ok(pending) => {
+                    cx.update(|cx| cx.open_url(pending.authorization_url()));
+                    background
+                        .spawn(async move {
+                            links.add_channel(pending, &id, &destinations, Some(&token))
+                        })
+                        .await
+                }
+                Err(error) => Err(error.into()),
+            };
             this.update(cx, |view, cx| {
                 if let Ok(added) = &done {
                     view.accounts.links.remove(&added.destination);

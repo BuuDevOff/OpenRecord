@@ -175,12 +175,18 @@ fn terms_of(version: &str) -> Vec<(Key, Key)> {
     } else {
         None
     };
+    // What the app itself asks for (ADR-0380): any version before a stable one.
+    let sent = if stage.is_empty() {
+        Key::SetupTermsSent
+    } else {
+        Key::SetupTermsSentTest
+    };
     test.map(|said| (Key::SetupTermsTestTitle, said))
         .into_iter()
         .chain([
             (Key::SetupTermsAsIsTitle, Key::SetupTermsAsIs),
             (Key::SetupTermsUseTitle, Key::SetupTermsUse),
-            (Key::SetupTermsSentTitle, Key::SetupTermsSent),
+            (Key::SetupTermsSentTitle, sent),
             (Key::SetupTermsDataTitle, Key::SetupTermsData),
         ])
         .collect()

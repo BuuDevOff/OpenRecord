@@ -216,6 +216,7 @@ fn the_steps_a_service_refuses_are_said_in_french() {
         OAuthError::Server(503).to_string(),
         OAuthError::MalformedResponse.to_string(),
         OAuthError::Network.to_string(),
+        OAuthError::Unavailable.to_string(),
         OAuthError::NotLinked.to_string(),
         OAuthError::RelinkRequired.to_string(),
         OAuthError::NotRenewable.to_string(),

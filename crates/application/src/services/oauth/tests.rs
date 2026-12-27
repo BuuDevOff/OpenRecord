@@ -507,14 +507,14 @@ fn a_refused_refresh_token_is_forgotten_and_asks_for_a_new_sign_in() {
 #[test]
 fn a_failed_refresh_keeps_the_token_for_the_next_try() {
     let rig = rig();
-    link(&rig, Some(60), Some(REFRESH));
+    link(&rig, Some(3600), Some(REFRESH));
     let errors = [
         OAuthError::Network,
         OAuthError::Server(503),
         OAuthError::Rejected(ProviderErrorCode::InvalidClient),
     ];
     // Due but not expired: the cached token still serves.
-    rig.clock.advance(Duration::from_secs(31));
+    rig.clock.advance(Duration::from_secs(3301));
     for error in &errors {
         rig.transport
             .refreshes
@@ -528,9 +528,10 @@ fn a_failed_refresh_keeps_the_token_for_the_next_try() {
                 .expose(),
             ACCESS
         );
+        rig.clock.advance(RENEWAL_PAUSE);
     }
     // Expired: the error is reported, and the stored token kept.
-    rig.clock.advance(Duration::from_secs(30));
+    rig.clock.advance(Duration::from_secs(300));
     for error in errors {
         rig.transport
             .refreshes
@@ -541,9 +542,10 @@ fn a_failed_refresh_keeps_the_token_for_the_next_try() {
             rig.service
                 .access_token(destination(), &provider())
                 .unwrap_err(),
-            error
+            needs_sign_in(error)
         );
         assert_eq!(stored(&rig).as_deref(), Some(REFRESH));
+        rig.clock.advance(RENEWAL_PAUSE);
     }
     assert_eq!(rig.transport.refresh_calls.load(Ordering::SeqCst), 6);
     rig.transport.refreshes.lock().unwrap().push_back(Ok(grant(
@@ -558,6 +560,37 @@ fn a_failed_refresh_keeps_the_token_for_the_next_try() {
             .expose(),
         "sentinel-access-2"
     );
+}
+
+#[test]
+fn a_refused_renewal_waits_before_the_next_and_a_lost_network_does_not() {
+    let rig = rig();
+    link(&rig, Some(600), Some(REFRESH));
+    rig.clock.advance(Duration::from_secs(600));
+    let ask = |answer: OAuthError| {
+        rig.transport
+            .refreshes
+            .lock()
+            .unwrap()
+            .push_back(Err(answer));
+        rig.service
+            .access_token(destination(), &provider())
+            .unwrap_err()
+    };
+    let calls = || rig.transport.refresh_calls.load(Ordering::SeqCst);
+    assert_eq!(ask(OAuthError::Network), OAuthError::Network);
+    assert_eq!(ask(OAuthError::Server(503)), OAuthError::Server(503));
+    assert_eq!(calls(), 2);
+    for _ in 0..20 {
+        let again = rig.service.access_token(destination(), &provider());
+        assert_eq!(again, Err(OAuthError::Server(503)));
+    }
+    assert_eq!(calls(), 2);
+    // The user's own Refresh does not wait.
+    let fresh = grant("sentinel-access-2", None, Some(60));
+    rig.transport.refreshes.lock().unwrap().push_back(Ok(fresh));
+    assert_eq!(rig.service.refresh(destination(), &provider()), Ok(()));
+    assert_eq!(calls(), 3);
 }
 
 #[test]

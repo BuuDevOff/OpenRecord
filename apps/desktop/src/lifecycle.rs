@@ -36,6 +36,7 @@ use openrecord_application::services::safe_mode::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
+use openrecord_domain::version::Version;
 use openrecord_storage::welcome::{FileWelcome, WELCOME_FILE};
 use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
@@ -137,6 +138,16 @@ pub fn install_crash_logs(config_dir: Option<&Path>, recent: &RecentLog) -> bool
     true
 }
 
+/// Whether `version` opens only while it may send its reports and
+/// statistics (ADR-0380): an alpha or a beta does. A `debug` build sends
+/// nothing, so it asks for nothing.
+fn needs_telemetry(version: &str, debug: bool) -> bool {
+    !debug
+        && version
+            .parse::<Version>()
+            .is_ok_and(|version| version.is_prerelease())
+}
+
 /// This run's start: its mode, its entry in the start history and the
 /// telemetry consent kept for it.
 pub struct Run {
@@ -218,6 +229,23 @@ impl Run {
         self.guard.mode()
     }
 
+    /// Says whether this version may be used now (ADR-0380): nothing is
+    /// captured for clips while it stays closed.
+    pub fn open(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let needed = needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions));
+        let consents: [Arc<dyn TelemetryConsentStore>; 3] = [
+            Arc::clone(&self.consent),
+            Arc::new(self.statistics.consent_to(Told::Performance)),
+            Arc::new(self.statistics.consent_to(Told::Usage)),
+        ];
+        move || {
+            !needed
+                || consents
+                    .iter()
+                    .all(|store| store.consent().unwrap_or_default().may_send())
+        }
+    }
+
     /// What the interface is told of this start: the mode, whether crash
     /// logs are written, and the telemetry consent as it is kept now.
     #[must_use]
@@ -244,6 +272,7 @@ impl Run {
             statistics_level: self.statistics.level(),
             statistics_choices: Arc::new(self.statistics.clone()),
             ask_telemetry,
+            needs_telemetry: needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions)),
             welcome: self.welcome.clone(),
             second_starts: None,
         }

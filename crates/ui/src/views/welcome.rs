@@ -7,6 +7,10 @@
 //! Enter nor Escape answers. It comes back until it is answered, alone where
 //! the steps were seen, and never again after.
 //!
+//! An alpha or a beta opens only while the three are allowed (ADR-0380).
+//! After a no, and whenever one is turned off, a page in place of the tabs
+//! says so, with the same yes and a button that quits.
+//!
 //! Every page after it can be passed, and all of them at once. It keeps
 //! nothing of its own: the theme is the shell's, the answer that of the
 //! Privacy page, and the channels are those of the Accounts page, whose view
@@ -19,6 +23,8 @@ use gpui::{
 
 use openrecord_application::ports::telemetry_consent::TelemetryConsent;
 
+use super::settings::statistics_choices::PRIVACY_PAGE;
+use super::settings::telemetry_consent::{access_closed, needs_telemetry};
 use super::settings::SettingsView;
 use super::shell::Shell;
 use crate::components::{
@@ -142,13 +148,14 @@ impl Welcome {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
-        self.at.is_some()
+    /// Whether it is in place of the tabs.
+    pub(super) fn is_open(&self, cx: &App) -> bool {
+        self.at.is_some() || access_closed(cx)
     }
 
     /// Whether it is open and holds the focus.
     pub(super) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
-        self.is_open() && self.focus.contains_focused(window, cx)
+        self.is_open(cx) && self.focus.contains_focused(window, cx)
     }
 
     /// Show the steps from the first one.
@@ -178,8 +185,15 @@ impl Welcome {
         cx.notify();
     }
 
-    fn asks(&self) -> bool {
-        self.at.is_some_and(|at| PAGES[at] == Page::Question)
+    /// Whether it shows the question, or the page that says that the app
+    /// stays closed without a yes.
+    fn asks(&self, cx: &App) -> bool {
+        self.at.is_some_and(|at| PAGES[at] == Page::Question) || self.closed(cx)
+    }
+
+    /// Whether the app stays closed, past the question.
+    fn closed(&self, cx: &App) -> bool {
+        self.at.is_none_or(|at| PAGES[at] != Page::Question) && access_closed(cx)
     }
 
     /// Keep the answer to the question, then go on.
@@ -189,14 +203,19 @@ impl Welcome {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let asked = self.at.is_some_and(|at| PAGES[at] == Page::Question);
         self.settings.update(cx, |settings, cx| {
             settings.answer_all_telemetry(consent, cx);
         });
-        if self.alone {
-            self.close(cx);
-        } else {
+        if asked && !self.alone {
             self.go(THEME, window, cx);
+        } else if asked {
+            self.close(cx);
+        } else if self.at.is_none() {
+            // What it hid is shown again as it was.
+            cx.emit(WelcomeClosed);
         }
+        cx.notify();
     }
 
     fn go(&mut self, to: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -224,9 +243,9 @@ impl Welcome {
         match event.keystroke.key.as_str() {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
-            "escape" if !self.asks() => self.close(cx),
+            "escape" if !self.asks(cx) => self.close(cx),
             // On a control, Enter is that control's.
-            "enter" if self.focus.is_focused(window) && !event.is_held && !self.asks() => {
+            "enter" if self.focus.is_focused(window) && !event.is_held && !self.asks(cx) => {
                 self.next(window, cx);
             }
             _ => return,
@@ -331,7 +350,9 @@ impl Welcome {
     ) -> AnyElement {
         let language = locale::language(cx);
         match PAGES[at] {
-            Page::Question => question(palette, language).into_any_element(),
+            Page::Question => {
+                question(false, needs_telemetry(cx), palette, language).into_any_element()
+            }
             Page::Theme => {
                 let settings = cx.global::<Appearance>().settings;
                 div()
@@ -425,6 +446,56 @@ impl Welcome {
         .into()
     }
 
+    /// The two answers, and what is sent in full on the site. Once `closed`,
+    /// the first one quits.
+    fn answers(
+        closed: bool,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let language = locale::language(cx);
+        let mut choice = |id: &'static str, label: Key, kind, cx: &mut Context<'_, Self>| {
+            let made = button(id, text(label, language), kind, false, palette)
+                .debug_selector(move || id.to_owned());
+            tab_stop(made, id, radius::MD, palette, window, cx)
+        };
+        // The same glass and the same size: neither is the one to press.
+        let first = if closed {
+            choice("welcome-quit", Key::ClosedQuit, ButtonKind::Secondary, cx)
+                .w(px(ANSWER))
+                .on_click(|_, _, cx| cx.quit())
+        } else {
+            choice("welcome-no", Key::WelcomeAskNo, ButtonKind::Secondary, cx)
+                .w(px(ANSWER))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.answer(TelemetryConsent::Off, window, cx);
+                }))
+        };
+        let yes = choice("welcome-yes", Key::WelcomeAskYes, ButtonKind::Secondary, cx)
+            .w(px(ANSWER))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.answer(TelemetryConsent::On, window, cx);
+            }));
+        let more = choice("welcome-more", Key::PrivacyMore, ButtonKind::Quiet, cx)
+            .on_click(|_, _, cx| cx.open_url(PRIVACY_PAGE));
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::S))
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .gap(px(spacing::L))
+                    .child(first)
+                    .child(yes),
+            )
+            .child(more)
+    }
+
     /// Back on the left; pass the tour and go on, on the right.
     fn buttons(
         at: usize,
@@ -440,29 +511,7 @@ impl Welcome {
             tab_stop(made, id, radius::MD, palette, window, cx)
         };
         if PAGES[at] == Page::Question {
-            // The same glass and the same size: neither is the one to press.
-            let mut answer = |id, label, consent| {
-                choice(id, label, ButtonKind::Secondary, cx)
-                    .w(px(ANSWER))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.answer(consent, window, cx);
-                    }))
-            };
-            return div()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .gap(px(spacing::L))
-                .child(answer(
-                    "welcome-no",
-                    Key::WelcomeAskNo,
-                    TelemetryConsent::Off,
-                ))
-                .child(answer(
-                    "welcome-yes",
-                    Key::WelcomeAskYes,
-                    TelemetryConsent::On,
-                ));
+            return Self::answers(false, palette, window, cx);
         }
         let back = (at > THEME).then(|| {
             // Its label, which has no edge, lines up with the page.
@@ -509,8 +558,9 @@ fn asked_page() -> Option<usize> {
     (page < PAGES.len()).then_some(page)
 }
 
-/// The question, with what each of the three holds.
-fn question(palette: &Palette, language: Language) -> impl IntoElement {
+/// The question, with what each of the three holds. `closed`: the app stays
+/// closed without a yes, which it `needs`.
+fn question(closed: bool, needs: bool, palette: &Palette, language: Language) -> impl IntoElement {
     let held = [
         (Key::PrivacyTelemetry, Key::WelcomeAskReports),
         (Key::PrivacyStatistics, Key::WelcomeAskStatistics),
@@ -541,14 +591,25 @@ fn question(palette: &Palette, language: Language) -> impl IntoElement {
                     .child(holds),
             )
     });
-    let change = text(Key::WelcomeAskChange, language);
+    let (title, under, change) = if closed {
+        (Key::ClosedTitle, Key::ClosedHelp, Key::ClosedStable)
+    } else if needs {
+        (
+            Key::WelcomeAsk,
+            Key::WelcomeAskNeeded,
+            Key::WelcomeAskNeededChange,
+        )
+    } else {
+        (Key::WelcomeAsk, Key::WelcomeAskHelp, Key::WelcomeAskChange)
+    };
+    let change = text(change, language);
     div()
         .flex()
         .flex_col()
         .gap(px(spacing::XL))
         .child(heading(
-            text(Key::WelcomeAsk, language),
-            text(Key::WelcomeAskHelp, language),
+            text(title, language),
+            text(under, language),
             palette,
         ))
         .child(
@@ -595,7 +656,8 @@ fn heading(title: &'static str, help: &'static str, palette: &Palette) -> impl I
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let Some(at) = self.at else {
+        let closed = self.closed(cx);
+        let Some(at) = self.at.or_else(|| closed.then_some(0)) else {
             return div().into_any_element();
         };
         if !self.focus.contains_focused(window, cx) {
@@ -617,8 +679,17 @@ impl Render for Welcome {
         .on_click(cx.listener(|view, _, _, cx| view.close(cx)));
         let skip =
             tab_stop(skip, "welcome-skip", radius::MD, &palette, window, cx).mr(px(-spacing::L));
-        let page = self.page(at, &palette, window, cx);
-        let buttons = Self::buttons(at, &palette, window, cx);
+        let (page, buttons) = if closed {
+            let page = question(true, true, &palette, language).into_any_element();
+            (page, Self::answers(true, &palette, window, cx))
+        } else {
+            (
+                self.page(at, &palette, window, cx),
+                Self::buttons(at, &palette, window, cx),
+            )
+        };
+        // Its own place among the pages, for the way it comes in.
+        let shown = if closed { PAGES.len() } else { at };
         div()
             .id("welcome")
             .debug_selector(|| "welcome".to_owned())
@@ -640,7 +711,7 @@ impl Render for Welcome {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XL))
-                    .children((!self.asks()).then(|| {
+                    .children((!self.asks(cx)).then(|| {
                         div()
                             .flex_none()
                             .flex()
@@ -656,7 +727,7 @@ impl Render for Welcome {
                     }))
                     .child(div().flex_1().min_h_0().child(motion::enter(
                         div().size_full().child(page),
-                        ("welcome-page", at),
+                        ("welcome-page", shown),
                     )))
                     .child(buttons),
             )

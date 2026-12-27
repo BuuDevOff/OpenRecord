@@ -86,6 +86,7 @@ fn kind_slug(kind: CredentialKind) -> &'static str {
         CredentialKind::StreamKey => "stream-key",
         CredentialKind::OAuthRefreshToken => "oauth-refresh-token",
         CredentialKind::SrtPassphrase => "srt-passphrase",
+        CredentialKind::OAuthClientId => "oauth-client-id",
     }
 }
 
@@ -94,6 +95,7 @@ fn kind_label(kind: CredentialKind) -> &'static str {
         CredentialKind::StreamKey => "stream key",
         CredentialKind::OAuthRefreshToken => "OAuth refresh token",
         CredentialKind::SrtPassphrase => "SRT passphrase",
+        CredentialKind::OAuthClientId => "OAuth client identifier",
     }
 }
 

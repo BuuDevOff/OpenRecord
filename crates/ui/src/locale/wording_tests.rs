@@ -68,10 +68,6 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
         "the switch for crash and error reports; nothing failed",
     ),
     (
-        "settings.privacy.telemetry_help",
-        "says what a report holds, among it what failed; nothing failed here",
-    ),
-    (
         "production.panels.retry_all",
         "the name of an action; each channel it retries shows its cause on its row",
     ),

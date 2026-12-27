@@ -4,11 +4,16 @@
 //! The list is used rather than `/releases/latest`, which leaves out
 //! pre-releases: every `0.x` release is published as one (ADR-0035). Which
 //! release is offered is the domain's rule (`offered_update`, ADR-0036).
+//!
+//! The API answers 60 requests an hour for a whole internet connection.
+//! Past that, the versions are read from the feed of the releases page, and
+//! the files of each from its checksums (ADR-0378).
 
 use std::time::Duration;
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::updates::{PublishedRelease, ReleaseAsset, ReleaseFeed};
+use openrecord_application::services::updates::CHECKSUMS_FILE;
 use openrecord_domain::version::Version;
 use serde::Deserialize;
 use tracing::{debug, warn};
@@ -21,6 +26,12 @@ use crate::http::agent;
 const OPEN_RECORD_RELEASES: &str =
     "https://api.github.com/repos/BuuDevOff/OpenRecord/releases?per_page=100";
 
+/// The releases page, whose feed is `<page>.atom`.
+const OPEN_RECORD_PAGE: &str = "https://github.com/BuuDevOff/OpenRecord/releases";
+
+/// How many releases of the feed have their files looked up, newest first.
+const LOOKED_UP: usize = 3;
+
 /// The largest list read: a page of 100 releases with their files is far
 /// below it.
 const LIST_LIMIT: u64 = 8 * 1024 * 1024;
@@ -29,6 +40,7 @@ const LIST_LIMIT: u64 = 8 * 1024 * 1024;
 pub struct GithubReleases {
     agent: Agent,
     url: String,
+    page: String,
 }
 
 impl std::fmt::Debug for GithubReleases {
@@ -49,14 +61,53 @@ impl GithubReleases {
     /// The releases of the Open Record repository, over HTTPS only.
     #[must_use]
     pub fn new() -> Self {
-        Self::at(OPEN_RECORD_RELEASES, true)
+        Self::at(OPEN_RECORD_RELEASES, OPEN_RECORD_PAGE, true)
     }
 
-    fn at(url: &str, https_only: bool) -> Self {
+    fn at(url: &str, page: &str, https_only: bool) -> Self {
         Self {
             agent: agent(Duration::from_secs(30), https_only),
             url: url.to_owned(),
+            page: page.to_owned(),
         }
+    }
+
+    /// The body at `url`.
+    fn read(&self, url: &str) -> Result<Vec<u8>, ureq::Error> {
+        let mut response = self
+            .agent
+            .get(url)
+            .header("Accept", "application/vnd.github+json, */*;q=0.5")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .call()?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(LIST_LIMIT)
+            .read_to_vec()
+    }
+
+    /// The releases without the API.
+    fn read_page(&self) -> Result<Vec<PublishedRelease>, ureq::Error> {
+        let feed = self.read(&format!("{}.atom", self.page))?;
+        let mut releases = versions_of(&String::from_utf8_lossy(&feed));
+        releases.sort_by(|a, b| b.cmp(a));
+        Ok(releases
+            .into_iter()
+            .enumerate()
+            .map(|(place, version)| {
+                let files = format!("{}/download/v{version}", self.page);
+                let sums = (place < LOOKED_UP)
+                    .then(|| self.read(&format!("{files}/{CHECKSUMS_FILE}")).ok())
+                    .flatten()
+                    .unwrap_or_default();
+                PublishedRelease {
+                    page: format!("{}/tag/v{version}", self.page),
+                    assets: assets_of(&String::from_utf8_lossy(&sums), &files),
+                    version,
+                }
+            })
+            .collect())
     }
 }
 
@@ -66,19 +117,17 @@ impl ReleaseFeed for GithubReleases {
             warn!(%reason, "the update check failed");
             ApplicationError::Adapter(format!("cannot list the releases on GitHub: {reason}"))
         };
-        let mut response = self
-            .agent
-            .get(&self.url)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .call()
-            .map_err(|error| failed(error.to_string()))?;
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(LIST_LIMIT)
-            .read_to_vec()
-            .map_err(|error| failed(error.to_string()))?;
+        let body = match self.read(&self.url) {
+            Ok(body) => body,
+            Err(ureq::Error::StatusCode(status @ (403 | 429))) => {
+                debug!(
+                    status,
+                    "the GitHub API asks to wait; reading the releases page"
+                );
+                return self.read_page().map_err(|error| failed(error.to_string()));
+            }
+            Err(error) => return Err(failed(error.to_string())),
+        };
         parse(&body).map_err(failed)
     }
 }
@@ -131,6 +180,43 @@ pub(crate) fn parse(body: &[u8]) -> Result<Vec<PublishedRelease>, String> {
         .collect())
 }
 
+/// The versions of a releases feed. Only its own `<id>` elements are read:
+/// the notes are escaped, so none of their text looks like one.
+fn versions_of(feed: &str) -> Vec<Version> {
+    feed.split("<entry>")
+        .skip(1)
+        .filter_map(|entry| {
+            let id = entry.split_once("<id>")?.1.split_once("</id>")?.0;
+            id.rsplit_once("/v")?.1.parse().ok()
+        })
+        .collect()
+}
+
+/// The files that `sums`, the checksums of a release, names, and the
+/// checksums themselves; none when there are no checksums.
+fn assets_of(sums: &str, files: &str) -> Vec<ReleaseAsset> {
+    let mut names: Vec<&str> = sums
+        .lines()
+        .filter_map(|line| Some(line.split_once(' ')?.1.trim_start_matches([' ', '*'])))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+        })
+        .collect();
+    if !names.is_empty() {
+        names.push(CHECKSUMS_FILE);
+    }
+    names
+        .into_iter()
+        .map(|name| ReleaseAsset {
+            name: name.to_owned(),
+            url: format!("{files}/{name}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,7 +261,7 @@ mod tests {
     #[test]
     fn the_list_is_fetched_with_the_api_headers() {
         let server = TestServer::start(vec![Reply::ok("/releases", LIST.as_bytes())]);
-        let feed = GithubReleases::at(&server.url("/releases"), false);
+        let feed = GithubReleases::at(&server.url("/releases"), &server.url("/page"), false);
         let releases = feed.published().unwrap();
         assert_eq!(releases.len(), 2);
         let request = server.requests().remove(0).to_ascii_lowercase();
@@ -192,13 +278,70 @@ mod tests {
         assert!(!request.contains("cookie"), "{request}");
     }
 
+    /// The feed of the releases page, cut down, with notes that hold what
+    /// looks like a release.
+    const FEED: &str = r#"<?xml version="1.0"?><feed><id>tag:github.com,2008:page</id>
+      <entry><id>tag:github.com,2008:Repository/1/v0.1.0-alpha.2</id>
+        <content type="html">&lt;id&gt;x/v9.9.9&lt;/id&gt; "/v8.0.0"</content></entry>
+      <entry><id>tag:github.com,2008:Repository/1/v0.1.0-alpha.3</id></entry>
+      <entry><id>tag:github.com,2008:Repository/1/nightly</id></entry></feed>"#;
+
+    #[test]
+    fn when_the_api_asks_to_wait_the_releases_page_gives_the_versions() {
+        let sums = b"00  OpenRecord-0.1.0-alpha.3-windows-x64-setup.exe\n00 *../evil.exe\n";
+        for status in [403, 429] {
+            let server = TestServer::start(vec![
+                Reply::status("/releases", status),
+                Reply::ok("/page.atom", FEED.as_bytes()),
+                Reply::ok("/page/download/v0.1.0-alpha.3/SHA256SUMS.txt", sums),
+            ]);
+            let feed = GithubReleases::at(&server.url("/releases"), &server.url("/page"), false);
+            let releases = feed.published().unwrap();
+            let versions: Vec<String> = releases.iter().map(|r| r.version.to_string()).collect();
+            assert_eq!(versions, ["0.1.0-alpha.3", "0.1.0-alpha.2"]);
+            assert_eq!(releases[0].page, server.url("/page/tag/v0.1.0-alpha.3"));
+            let files: Vec<&str> = releases[0].assets.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(
+                files,
+                [
+                    "OpenRecord-0.1.0-alpha.3-windows-x64-setup.exe",
+                    CHECKSUMS_FILE
+                ]
+            );
+            assert_eq!(
+                releases[0].assets[0].url,
+                server.url(
+                    "/page/download/v0.1.0-alpha.3/OpenRecord-0.1.0-alpha.3-windows-x64-setup.exe"
+                )
+            );
+            // Without its checksums, a release is offered by its page only.
+            assert_eq!(releases[1].assets, Vec::new());
+        }
+    }
+
     #[test]
     fn an_error_status_is_an_error() {
-        let server = TestServer::start(vec![Reply::status("/releases", 403)]);
-        let error = GithubReleases::at(&server.url("/releases"), false)
+        let server = TestServer::start(vec![
+            Reply::status("/releases", 500),
+            Reply::ok("/page.atom", FEED.as_bytes()),
+        ]);
+        let error = GithubReleases::at(&server.url("/releases"), &server.url("/page"), false)
             .published()
             .unwrap_err();
-        assert!(error.to_string().contains("403"), "{error}");
+        assert!(error.to_string().contains("500"), "{error}");
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    /// The real releases page, read as when the API asks to wait. It needs
+    /// the network.
+    #[test]
+    #[ignore = "needs the network"]
+    fn the_real_releases_page_is_read_over_https() {
+        let releases = GithubReleases::new().read_page().unwrap();
+        for release in &releases {
+            println!("  {} {:?}", release.version, release.assets);
+        }
+        assert_ne!(releases.len(), 0);
     }
 
     /// The real list on GitHub, over HTTPS with the operating system's

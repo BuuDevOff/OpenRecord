@@ -23,6 +23,10 @@ foreach ($language in 'en', 'fr') {
         $env:OPENRECORD_UI_START = "welcome/$page"
         Save-Window $Program "welcome-$page-$language" $Pictures -arguments 'app', $language, 'dark'
     }
+    $env:OPENRECORD_UI_START = 'welcome/0'
+    Save-Window $Program "alpha-asks-$language" $Pictures -arguments 'alpha', $language, 'dark'
+    $env:OPENRECORD_UI_START = $null
+    Save-Window $Program "alpha-closed-$language" $Pictures -arguments 'alpha', $language, 'dark'
     $env:OPENRECORD_UI_START = 'welcome/1'
     Save-Window $Program "welcome-1-light-$language" $Pictures -arguments 'app', $language, 'light'
     foreach ($page in 'general', 'recording', 'recovery', 'privacy', 'updates') {

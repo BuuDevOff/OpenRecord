@@ -358,8 +358,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::Advanced, Text::Key(Key::ProcessingSection), None),
     section(C::Advanced, Text::Key(Key::AdaptiveSection), None),
     // Privacy.
-    section(C::Privacy, Text::Key(Key::PrivacySent), None),
-    section(C::Privacy, Text::Key(Key::PrivacyKept), None),
+    section(C::Privacy, Text::Key(Key::PrivacySending), None),
     section(
         C::Privacy,
         Text::Key(Key::CrashSection),

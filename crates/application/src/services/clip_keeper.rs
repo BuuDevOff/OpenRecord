@@ -51,6 +51,8 @@ impl Picture {
 struct Turns {
     outputs: Arc<ProgramOutputs>,
     preferences: Arc<dyn PreferencesStore>,
+    /// Whether the app may be used at all.
+    open: Box<dyn Fn() -> bool + Send>,
     state: Arc<Mutex<ClipState>>,
     on: bool,
     picture: Option<Picture>,
@@ -63,7 +65,7 @@ impl Turns {
     /// Bring the clips to what the preferences say.
     fn turn(&mut self) {
         // A switch that cannot be read is off: nothing is captured then.
-        if !self.preferences.clipping().unwrap_or(false) {
+        if !self.preferences.clipping().unwrap_or(false) || !(self.open)() {
             if self.on || self.not_before.is_some() {
                 self.outputs.stop_clipping();
                 self.on = false;
@@ -156,20 +158,23 @@ impl ClipStatus for KeptClips {
 }
 
 impl ClipKeeper {
-    /// Keep the clips of `outputs` as `preferences` say, read each `every`.
+    /// Keep the clips of `outputs` as `preferences` say, read each `every`,
+    /// and only while `open` says that the app may be used.
     #[must_use]
     pub fn start(
         outputs: Arc<ProgramOutputs>,
         preferences: Arc<dyn PreferencesStore>,
+        open: impl Fn() -> bool + Send + 'static,
         every: Duration,
     ) -> Self {
-        Self::retrying(outputs, preferences, every, RETRY)
+        Self::retrying(outputs, preferences, open, every, RETRY)
     }
 
     /// [`Self::start`], trying again `retry` after a failure.
     pub(crate) fn retrying(
         outputs: Arc<ProgramOutputs>,
         preferences: Arc<dyn PreferencesStore>,
+        open: impl Fn() -> bool + Send + 'static,
         every: Duration,
         retry: Duration,
     ) -> Self {
@@ -178,6 +183,7 @@ impl ClipKeeper {
         let mut turns = Turns {
             outputs,
             preferences,
+            open: Box::new(open),
             state: Arc::clone(&state),
             on: false,
             picture: None,

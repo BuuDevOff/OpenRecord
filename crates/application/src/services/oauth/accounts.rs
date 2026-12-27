@@ -4,9 +4,9 @@
 //! [`AccountLinks`] holds the [`OAuthService`] and the sign-in
 //! configuration of each platform the owner set one up for, so a view
 //! names a destination and never handles a configuration. A platform
-//! without one offers no sign-in. Every call but [`AccountLinks::begin`]
-//! and [`AccountLinks::offers`] may block on the network or the
-//! credential store: call them off the UI thread.
+//! without one offers no sign-in. Every call but [`AccountLinks::offers`],
+//! [`AccountLinks::adds_channels`] and [`AccountLinks::asks_for`] may block
+//! on the network or the credential store: call them off the UI thread.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,7 +22,7 @@ use super::{LinkedAccount, OAuthService, PendingAuthorization, Revocation};
 use crate::cancellation::CancellationToken;
 use crate::ports::destinations::channels::{ChannelReadError, PlatformChannels, SignedInChannel};
 use crate::ports::destinations::Secret;
-use crate::ports::oauth::{OAuthError, OAuthProviderConfig, TokenGrant};
+use crate::ports::oauth::{OAuthError, OAuthProviderConfig, RegisteredClients, TokenGrant};
 use crate::services::destinations::{
     DestinationDraft, DestinationError, DestinationService, StreamKeyChange,
 };
@@ -77,6 +77,18 @@ pub struct AccountLinks {
     timeout: Duration,
     /// Reads the channel a sign-in belongs to.
     channels: Option<Arc<dyn PlatformChannels>>,
+    /// Gives the registrations a new sign-in uses.
+    registered: Option<(Arc<dyn RegisteredClients>, BTreeMap<PlatformId, Route>)>,
+}
+
+/// How a platform whose registration the app's server gives is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The app talks to the platform itself: without an answer of the
+    /// server, the registration in the program serves.
+    Direct,
+    /// The server passes the sign-in on: without its answer, there is none.
+    Relayed,
 }
 
 impl fmt::Debug for AccountLinks {
@@ -102,7 +114,20 @@ impl AccountLinks {
             providers,
             timeout: SIGN_IN_TIMEOUT,
             channels: None,
+            registered: None,
         }
+    }
+
+    /// The same links, starting each new sign-in on one of `platforms` with
+    /// the registration `clients` gives (ADR-0379).
+    #[must_use]
+    pub fn with_registered(
+        mut self,
+        clients: Arc<dyn RegisteredClients>,
+        platforms: BTreeMap<PlatformId, Route>,
+    ) -> Self {
+        self.registered = Some((clients, platforms));
+        self
     }
 
     /// The same links, adding the channel of a sign-in as `channels`
@@ -141,16 +166,16 @@ impl AccountLinks {
     /// refreshed first when it is about to expire, and the app's client
     /// identifier, for a call to the platform's own API.
     pub fn access(&self, destination: &Destination) -> Result<(Secret, String), OAuthError> {
-        let provider = self.provider(&destination.platform)?;
-        let token = self.oauth.access_token(destination.id, provider)?;
-        Ok((token, provider.client_id.clone()))
+        let session = self.session(destination.id, &destination.platform)?;
+        Ok((session.access_token, session.client_id))
     }
 
     /// Start linking `destination`: open the loopback listener and give
-    /// the URL to open in the browser. Opens no browser itself.
+    /// the URL to open in the browser. Opens no browser itself. May ask the
+    /// app's server which registration to use.
     pub fn begin(&self, destination: &Destination) -> Result<PendingAuthorization, OAuthError> {
         self.oauth
-            .begin(destination.id, self.provider(&destination.platform)?)
+            .begin(destination.id, &self.for_sign_in(&destination.platform)?)
     }
 
     /// Wait for the browser to come back to `pending`, a sign-in on
@@ -162,7 +187,7 @@ impl AccountLinks {
         platform: &PlatformId,
         cancel: Option<&CancellationToken>,
     ) -> Result<LinkedAccount, OAuthError> {
-        let provider = self.provider(platform)?;
+        let provider = &self.started_with(platform, &pending)?;
         self.oauth.complete(pending, provider, self.timeout, cancel)
     }
 
@@ -175,9 +200,10 @@ impl AccountLinks {
 
     /// Start a sign-in that adds the channel of an account on `platform`:
     /// open the loopback listener and give the URL to open in the browser.
-    /// Opens no browser itself.
+    /// Opens no browser itself. May ask the app's server which
+    /// registration to use.
     pub fn begin_channel(&self, platform: &PlatformId) -> Result<PendingAuthorization, OAuthError> {
-        self.oauth.begin_unsaved(self.provider(platform)?)
+        self.oauth.begin_unsaved(&self.for_sign_in(platform)?)
     }
 
     /// Wait for the browser to come back to `pending`, a sign-in on
@@ -197,7 +223,7 @@ impl AccountLinks {
         destinations: &DestinationService,
         cancel: Option<&CancellationToken>,
     ) -> Result<AddedChannel, AddChannelError> {
-        let provider = self.provider(platform)?;
+        let provider = &self.started_with(platform, &pending)?;
         let channels = self.channels.as_ref().ok_or(ChannelReadError::NoApi)?;
         let grant = self
             .oauth
@@ -288,7 +314,43 @@ impl AccountLinks {
         let provider = self.provider(platform)?;
         Ok(AccountSession {
             access_token: self.oauth.access_token(destination, provider)?,
-            client_id: provider.client_id.clone(),
+            client_id: self.oauth.of_session(destination, provider)?.client_id,
+        })
+    }
+
+    /// The configuration of a new sign-in on `platform`, with the
+    /// registration of today where the server gives it.
+    fn for_sign_in(&self, platform: &PlatformId) -> Result<OAuthProviderConfig, OAuthError> {
+        let mut provider = self.provider(platform)?.clone();
+        let Some((clients, route)) = self
+            .registered
+            .as_ref()
+            .and_then(|(clients, platforms)| Some((clients, platforms.get(platform)?)))
+        else {
+            return Ok(provider);
+        };
+        let given = clients
+            .client_ids()
+            .inspect_err(|error| tracing::warn!(%error, "the app's registrations were not read"))
+            .ok()
+            .and_then(|mut ids| ids.remove(platform));
+        match (given, route) {
+            (Some(id), _) => provider.client_id = id,
+            (None, Route::Direct) => {}
+            (None, Route::Relayed) => return Err(OAuthError::Unavailable),
+        }
+        Ok(provider)
+    }
+
+    /// The configuration `pending` was started with.
+    fn started_with(
+        &self,
+        platform: &PlatformId,
+        pending: &PendingAuthorization,
+    ) -> Result<OAuthProviderConfig, OAuthError> {
+        Ok(OAuthProviderConfig {
+            client_id: pending.client_id().to_owned(),
+            ..self.provider(platform)?.clone()
         })
     }
 

@@ -15,9 +15,11 @@
 //! The ports block (network, sockets): call them from a background
 //! executor, never from the UI thread.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use openrecord_domain::platform::PlatformId;
 use thiserror::Error;
 
 use crate::cancellation::CancellationToken;
@@ -347,6 +349,10 @@ pub enum OAuthError {
     /// The platform could not be reached.
     #[error("the platform could not be reached")]
     Network,
+    /// The server that says which registration to sign in with, or that
+    /// passes the sign-in on, does not answer or has none for the platform.
+    #[error("signing in to this platform is not available right now; try again later")]
+    Unavailable,
     /// No account is linked to this destination.
     #[error("no account is linked to this destination")]
     NotLinked,
@@ -404,6 +410,13 @@ impl TokenHint {
             Self::RefreshToken => "refresh_token",
         }
     }
+}
+
+/// The client identifiers the app is registered with today, which its
+/// server gives so that a registration can change without a new version.
+pub trait RegisteredClients: Send + Sync {
+    /// The identifier of each platform that has one. Blocks on the network.
+    fn client_ids(&self) -> Result<BTreeMap<PlatformId, String>, OAuthError>;
 }
 
 /// Talks to a platform's token and revocation endpoints. Blocks on the

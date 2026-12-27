@@ -178,7 +178,7 @@ fn the_terms_are_those_of_the_version_and_can_be_read_to_the_end() {
     shown("1.0.0", "fr-FR");
     assert!(alpha.contains("without any warranty"));
     assert!(alpha.contains("This is an alpha"));
-    assert!(alpha.contains("Nothing is sent without your yes"));
+    assert!(alpha.contains("without your yes, nothing is sent and it stays closed"));
     assert!(shown("1.0.0-beta.1", "en-US").contains("This is a beta"));
     let stable = shown("1.0.0", "en-US");
     assert!(!stable.contains("test phase"));

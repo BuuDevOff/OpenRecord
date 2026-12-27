@@ -16,7 +16,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
 /// The parts of Windows a person's own rights are enough for.
 pub trait Desk {
-    /// Whether an installed Open Record of this person runs.
+    /// Whether an Open Record of this person runs, from any folder.
     fn open_record_runs(&self) -> bool;
     /// Wait.
     fn pause(&self, time: Duration);
