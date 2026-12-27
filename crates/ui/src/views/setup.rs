@@ -39,7 +39,7 @@ use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 
 /// The window's size, in logical pixels.
 const WIDTH: f32 = 500.0;
-const HEIGHT: f32 = 400.0;
+const HEIGHT: f32 = 440.0;
 /// Its height when it only shows the progress of an update.
 const UPDATE_HEIGHT: f32 = 170.0;
 

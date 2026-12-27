@@ -180,6 +180,9 @@ $start.UseShellExecute = $false
 $update = [Diagnostics.Process]::Start($start)
 Start-Sleep -Seconds 5
 Assert (-not $update.HasExited -and -not (Test-Path $entry)) 'the update did not wait for Open Record to close'
+# Said, not asserted: without a window the update goes on all the same.
+$window = Get-Process | Where-Object Path -eq $copy | Select-Object -ExpandProperty MainWindowTitle
+"The window of the update: '$window'."
 Stop-Process -Id $running.Id -Force
 Assert $update.WaitForExit(180000) 'the update did not end within three minutes'
 Assert-Installed $false $own

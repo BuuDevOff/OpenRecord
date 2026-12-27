@@ -349,6 +349,27 @@ jobs:
             -Setup (Get-ChildItem dist\*-setup.exe).FullName `
             -Previous (Get-ChildItem previous\*.exe).FullName
 
+      # Its look is for a person to judge: the pictures are kept beside the
+      # release's files, and a problem here does not stop a release.
+      - name: Photograph the Windows installer
+        if: matrix.platform == 'windows-x64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          tools\release\windows\photograph-installer.ps1 `
+            -Setup (Get-ChildItem dist\*-setup.exe).FullName `
+            -Uninstaller (Resolve-Path setup-files\unins000.exe).Path `
+            -Pictures pictures
+
+      - name: Keep the pictures of the installer
+        if: matrix.platform == 'windows-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-pictures
+          path: pictures/*
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Make the macOS disk image
         if: matrix.platform == 'macos-arm64'
         env:
