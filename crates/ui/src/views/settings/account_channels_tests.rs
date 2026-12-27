@@ -61,6 +61,45 @@ fn connect_adds_the_channel_with_its_key() {
     assert_eq!((listed, linked), (2, Ok(true)));
 }
 
+/// The channels of the first steps, in a window of their own.
+struct FirstSteps(gpui::Entity<SettingsView>);
+
+impl Render for FirstSteps {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = crate::theme::ThemeSettings::default().palette();
+        self.0
+            .update(cx, |view, cx| view.welcome_channels(&palette, window, cx).1)
+    }
+}
+
+/// Whether the first steps show Twitch as connected.
+fn first_steps_say_connected(rig: &mut Rig) -> bool {
+    let view = rig.view.clone();
+    let window = rig
+        .cx
+        .open_window(gpui::size(px(900.0), px(600.0)), |_, _| FirstSteps(view));
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), &rig.cx);
+    // Once to read the accounts, once to show them.
+    for _ in 0..2 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    cx.debug_bounds("account-connected-twitch").is_some()
+}
+
+#[gpui::test]
+fn the_first_steps_show_a_platform_as_connected() {
+    let mut rig = open_adding(Arc::new(Channels(Ok("nova"))));
+    assert!(!first_steps_say_connected(&mut rig));
+    tab_to_platform(&mut rig, ADD_FOCUS);
+    press(&mut rig.cx, "enter");
+    assert!(first_steps_say_connected(&mut rig));
+    // An account linked before the first steps were opened again counts too.
+    rig.view
+        .update(&mut rig.cx, |view, _| view.accounts.adding.clear());
+    assert!(first_steps_say_connected(&mut rig));
+}
+
 #[gpui::test]
 fn an_account_that_cannot_stream_adds_nothing_and_says_what_to_do() {
     let mut rig = open_adding(Arc::new(Channels(Err(ChannelReadError::NotAllowed))));

@@ -1817,6 +1817,9 @@ keys! {
     AccountsNoneSetUp = "settings.accounts.none_set_up",
     AccountsConnect = "settings.accounts.connect",
     AccountsConnectName = "settings.accounts.connect_name",
+    /// On the first steps, once the platform has an account.
+    AccountsConnected = "settings.accounts.connected",
+    AccountsConnectedName = "settings.accounts.connected_name",
     AccountsNotYet = "settings.accounts.not_yet",
     AccountsUseKeyButton = "settings.accounts.use_key",
     AccountsUseKeyName = "settings.accounts.use_key_name",

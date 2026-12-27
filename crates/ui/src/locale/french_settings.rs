@@ -130,6 +130,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::AccountsConnect, "Connecter"),
     (Key::AccountsConnectName, "Connecter {platform}"),
+    (Key::AccountsConnected, "Connecté"),
+    (Key::AccountsConnectedName, "{platform} connecté"),
     (Key::AccountsNotYet, "Connexion pas encore disponible"),
     (Key::AccountsUseKeyButton, "Utiliser une clé de stream"),
     (

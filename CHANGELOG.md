@@ -11,6 +11,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Fixed
+
+- First steps: a platform you have signed in to shows a grey "Connected"
+  instead of still offering Connect.
+
 ## [0.1.0-alpha.3] - 2026-12-27
 
 The third version for testers, on Windows, and the first one called an alpha.

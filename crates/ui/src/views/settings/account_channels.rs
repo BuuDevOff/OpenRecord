@@ -36,6 +36,8 @@ pub(super) const ADD_FOCUS: &str = "account-add-channel";
 pub(super) const CANCEL_ADD_FOCUS: &str = "account-cancel-channel";
 pub(super) const KEY_PAGE_FOCUS: &str = "account-key-page";
 const PASTE_FOCUS: &str = "account-paste-key";
+/// Name of the button that says a platform has its account.
+const CONNECTED: &str = "account-connected";
 
 /// The platforms of the first steps, in their order.
 const WELCOMED: [&str; 5] = ["twitch", "youtube", "kick", "tiktok", "instagram"];
@@ -228,6 +230,53 @@ impl SettingsView {
         .into_any_element()
     }
 
+    /// Whether `platform` has an account: one just signed in to, or one
+    /// linked to a destination before.
+    fn is_connected(&self, platform: &PlatformInfo) -> bool {
+        let adding = self.accounts.adding.get(platform.id);
+        if adding.is_some_and(|adding| adding.busy) {
+            return false;
+        }
+        adding.is_some_and(|adding| matches!(adding.said, Some((_, false))))
+            || self.accounts.of_platform(platform.id).any(|destination| {
+                let link = self.accounts.links.get(&destination.id);
+                link.is_some_and(|link| link.linked == Some(true))
+            })
+    }
+
+    /// In place of Connect on the first steps, once `platform` has an
+    /// account: grey, and it does nothing. It keeps the focus of the button
+    /// it replaces, so the keyboard stays where it was.
+    fn connected_button(
+        &mut self,
+        platform: &'static PlatformInfo,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let index = self.platform_index(platform);
+        let handle = self.focus.get(ADD_FOCUS, index, cx);
+        self.focusable(
+            button(
+                (CONNECTED, index),
+                text(Key::AccountsConnected, language),
+                ButtonKind::Secondary,
+                true,
+                palette,
+            ),
+            &handle,
+            radius::MD,
+            palette,
+        )
+        .debug_selector(move || format!("{CONNECTED}-{}", platform.id))
+        .aria_label(fill(
+            Key::AccountsConnectedName,
+            language,
+            &[("platform", platform.name)],
+        ))
+        .into_any_element()
+    }
+
     /// What the row of `platform` says of its sign-in, if anything.
     pub(super) fn adding_words(
         &self,
@@ -324,6 +373,9 @@ impl SettingsView {
             .flatten();
         let language = crate::locale::language(cx);
         let links = links_of(cx);
+        if let Some(links) = &links {
+            self.read_account_links(links, cx);
+        }
         let mut signs_in = false;
         let mut rows = div()
             .id("welcome-channel-list")
@@ -338,7 +390,11 @@ impl SettingsView {
             };
             let row = if adds_channel(links.as_ref(), platform) {
                 signs_in = true;
-                let connect = self.add_channel_button(platform, language, palette, cx);
+                let connect = if self.is_connected(platform) {
+                    self.connected_button(platform, language, palette, cx)
+                } else {
+                    self.add_channel_button(platform, language, palette, cx)
+                };
                 self.welcome_row(platform, connect, language, palette)
             } else if let Some(page) = platform.key_page() {
                 self.key_page_row(platform, page, language, palette, cx)
