@@ -16,6 +16,7 @@ pub(super) const SHADOW: f32 = 20.0;
 pub(super) const LOGO: f32 = 36.0;
 pub(super) const LOGO_LEFT: f32 = 12.0;
 /// Where the text starts.
+#[cfg(windows)]
 pub(super) const TEXT_LEFT: f32 = 60.0;
 
 const RADIUS: f32 = 14.0;

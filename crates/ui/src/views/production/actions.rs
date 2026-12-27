@@ -178,7 +178,11 @@ pub const SAVE_CLIP_2: Shortcut = if cfg!(target_os = "macos") {
 /// Saves a clip of the third shorter length.
 pub const SAVE_CLIP_3: Shortcut = Shortcut {
     keys: "alt-f8",
-    label: "Alt+F8",
+    label: if cfg!(target_os = "macos") {
+        "Option+F8"
+    } else {
+        "Alt+F8"
+    },
     aria: "Alt+F8",
 };
 /// Closes the open drawer, and leaves preview only.
@@ -258,6 +262,7 @@ fn shortcut_label(keys: &str) -> String {
         "ctrl" => "Ctrl".to_owned(),
         "cmd" => "Cmd".to_owned(),
         "shift" => "Shift".to_owned(),
+        "alt" if cfg!(target_os = "macos") => "Option".to_owned(),
         "alt" => "Alt".to_owned(),
         "escape" => "Esc".to_owned(),
         other => other.to_uppercase(),
