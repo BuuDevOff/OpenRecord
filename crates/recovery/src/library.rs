@@ -114,6 +114,13 @@ fn not_listed(folder: &Path, error: &RecoveryError) -> LibraryError {
     }
 }
 
+/// Whether `error` is worth a report. A folder not made yet, as before the
+/// first recording, a drive unplugged and a folder closed to this user are
+/// not: the screen says what to do.
+fn is_fault(error: &LibraryError) -> bool {
+    matches!(error, LibraryError::Scan(_))
+}
+
 /// Whether `folder` names a folder that is there.
 fn is_folder(folder: &Path) -> bool {
     !folder.as_os_str().is_empty() && folder.is_dir()
@@ -191,7 +198,11 @@ impl RecordingLibrary for FileRecordingLibrary {
             .scan_unknown(folder, in_progress, now, &known)
             .map_err(|error| {
                 let error = not_listed(folder, &error);
-                warn!("the recordings folder could not be listed");
+                if is_fault(&error) {
+                    warn!("the recordings folder could not be listed");
+                } else {
+                    info!("the recordings folder is not there to be listed");
+                }
                 error
             })?;
         let mut listing = Listing::default();
@@ -491,6 +502,19 @@ mod tests {
             Some(Container::WebM)
         );
         assert_eq!(container_of(Path::new("x.mov"), None), Some(Container::Mov));
+    }
+
+    #[test]
+    fn a_folder_not_made_yet_is_not_a_fault() {
+        let folder = std::env::temp_dir().join("openrecord-library-not-made-yet");
+        let unreadable = |kind| RecoveryError::DirectoryUnreadable {
+            name: "recordings".into(),
+            kind,
+        };
+        let missing = not_listed(&folder, &unreadable(io::ErrorKind::NotFound));
+        assert_eq!(missing, LibraryError::Missing);
+        assert!(!is_fault(&missing));
+        assert!(is_fault(&LibraryError::Scan("a bad sector".into())));
     }
 
     #[test]

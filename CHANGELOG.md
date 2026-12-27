@@ -15,6 +15,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 - First steps: a platform you have signed in to shows a grey "Connected"
   instead of still offering Connect.
+- Opening the Library before the first recording no longer counts as an error,
+  nor sends a report.
 
 ## [0.1.0-alpha.3] - 2026-12-27
 
