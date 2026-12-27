@@ -39,7 +39,7 @@ interface.
 | **Native Dynamic Delay** | Delay your stream by up to 20 minutes, and change the delay while you are live. No restart, no reconnect. |
 | **Native Multistreaming** | Go live on several platforms at once over RTMP, RTMPS, SRT or WHIP. If one channel drops, the others keep running. |
 | **Multi-Canvas** | A 16:9 and a 9:16 canvas side by side. Record both, or send each one to different channels. |
-| **Built-in Gameplay Clipping** | Save what just happened, up to 20 minutes back, without cutting a long recording. Runs while you record or stream. |
+| **Built-in Gameplay Clipping** | Save what just happened, up to 20 minutes back, without cutting a long recording. Runs while you record or stream, or all the time if you turn it on, with F8 as a shortcut. |
 | **Advanced Audio Routing** | Send any source to any track or bus, with effects on each strip and up to four monitoring devices. |
 | **ORPlugin** | Signed plugins in a single `.orplugin` file. You see what a plugin may do before you allow it. |
 
@@ -88,14 +88,15 @@ it has been checked.
 | Scenes, sources, filters, studio mode | Available | Displays, images and text; no real camera or game yet |
 | PC and Mobile canvases | Available | Automated tests, previews on screen |
 | Clipping (Replay) while recording or streaming | Available | Automated tests |
+| Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
 | Mixer, routing, effects, multitrack | Available | Simulated devices |
 | Multistreaming | Available | Local servers |
+| Adding a Twitch, YouTube or Kick channel by signing in | Available | Test servers; no real account yet |
 | Dynamic delay | Available | Automated tests |
 | ORPlugin | Available for video, text and audio sources | Automated tests |
 | Virtual camera | Available | Windows Camera app, Discord |
 | Recovery of interrupted recordings | Available | Automated tests |
 | AV1 on GeForce RTX 40 and later | Available | Never run on such a card |
-| Clipping with a hotkey, and without recording or streaming | In development, in the source | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
 | Arranging sources separately on the Mobile canvas | In development | |
 | Plugins for audio effects and destinations | In development | |
 | Public plugin registry | In development | |
@@ -109,7 +110,8 @@ hardware.
 
 1. Download the `setup.exe` from the
    [releases page](https://github.com/BuuDevOff/OpenRecord/releases).
-2. Run it. Windows asks for your permission once.
+2. Run it. Windows asks for your permission once. The virtual camera is
+   installed too, unless you turn it off.
 3. The app is not code-signed yet, so Windows shows a warning. Choose
    **More info**, then **Run anyway**.
 

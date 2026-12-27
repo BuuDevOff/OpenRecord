@@ -12,8 +12,8 @@ has a clear reporting channel from day one.
 
 | Version        | Supported for security fixes      |
 |----------------|-----------------------------------|
-| `main`         | yes (best effort, alpha)      |
-| newest `v0.x`  | yes (best effort, alpha)      |
+| `main`         | yes (best effort, alpha)          |
+| newest `v0.x`  | yes (best effort, alpha)          |
 | any `v1.x`     | planned, on reaching stable       |
 
 A fix goes into `main` and the next `v0.x`; older `v0.x` versions are not
@@ -101,5 +101,5 @@ Open Record aims to:
 - provide a vulnerability-disclosure acknowledgement in every release.
 
 Which of these the code already does, and where, is in the threat model
-above; the rest are goals, not guarantees. Until the first release, treat
-Open Record as alpha software.
+above; the rest are goals, not guarantees. Until version 1.0, treat
+Open Record as software in testing.
