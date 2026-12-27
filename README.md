@@ -115,6 +115,11 @@ hardware.
 3. The app is not code-signed yet, so Windows shows a warning. Choose
    **More info**, then **Run anyway**.
 
+An alpha or a beta opens only if you agree to send its crash and error reports
+and its statistics. Nothing is sent before you say yes, and never what you
+record or stream. [The full list](docs/telemetry.md) says what they hold. Stable
+versions will leave the choice.
+
 There is also a portable `.zip`. Open Record asks at startup when a new
 version is out.
 
