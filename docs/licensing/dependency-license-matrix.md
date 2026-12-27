@@ -32,9 +32,9 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `89599a1822cb1ba6…` (line ends as LF).
-- It holds 881 packages: 25 workspace crates and 856 third-party crates, 712 of them built for at least one of the six targets.
-- **586 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 516 on linux-x64, 513 on linux-arm64, 410 on mac-x64, 407 on mac-arm64.
+- Made from the `Cargo.lock` whose SHA-256 is `1ae9ad73c938245e…` (line ends as LF).
+- It holds 883 packages: 26 workspace crates and 857 third-party crates, 712 of them built for at least one of the six targets.
+- **585 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 515 on linux-x64, 512 on linux-arm64, 410 on mac-x64, 407 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
 - Built crates with no licence of the `deny.toml` allow-list: none.
 - Linked crates under MPL-2.0: `option-ext` 0.2.0.
@@ -104,11 +104,11 @@ that ask for it in the lockfile.
 
 | Set | Third-party crates | Command |
 |---|---:|---|
-| `Cargo.lock` | 856 | `cargo metadata` without a platform filter |
-| Union over the six targets | 799 | `cargo metadata --filter-platform` |
+| `Cargo.lock` | 857 | `cargo metadata` without a platform filter |
+| Union over the six targets | 800 | `cargo metadata --filter-platform` |
 | Built for at least one target | 712 | `cargo tree`, and the build crates of a native macOS host |
-| Linked on at least one target | 586 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
-| cargo-deny's graph | 729 | `cargo deny list` |
+| Linked on at least one target | 585 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
+| cargo-deny's graph | 728 | `cargo deny list` |
 
 <!-- end:counts -->
 
@@ -121,11 +121,11 @@ under its strongest kind):
 |---|---:|---:|---:|---:|---:|---:|---:|
 | win-x64 | 582 | 398 | 41 | 40 | 0 | 22 | 81 |
 | win-arm64 | 580 | 398 | 40 | 40 | 0 | 23 | 79 |
-| linux-x64 | 689 | 516 | 52 | 37 | 0 | 17 | 67 |
-| linux-arm64 | 686 | 513 | 51 | 37 | 0 | 18 | 67 |
+| linux-x64 | 690 | 515 | 52 | 37 | 0 | 18 | 68 |
+| linux-arm64 | 687 | 512 | 51 | 37 | 0 | 19 | 68 |
 | mac-x64 | 583 | 410 | 39 | 31 | 9 | 22 | 72 |
 | mac-arm64 | 580 | 407 | 38 | 31 | 9 | 23 | 72 |
-| At least one target | 799 | 586 | 58 | 43 | 9 | 16 | 87 |
+| At least one target | 800 | 585 | 58 | 43 | 9 | 17 | 88 |
 
 <!-- end:per-target -->
 
@@ -169,8 +169,8 @@ cargo-deny reads as `OR`.
 
 | Licence expression (as declared) | Linked | Proc-macro | Build | Build, native macOS host | Dev | Not built | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `MIT OR Apache-2.0` | 268 | 24 | 18 | 7 | 7 | 40 | 364 |
-| `MIT` | 98 | 16 | 13 | 1 | 2 | 22 | 152 |
+| `MIT OR Apache-2.0` | 267 | 24 | 18 | 7 | 8 | 40 | 364 |
+| `MIT` | 98 | 16 | 13 | 1 | 2 | 23 | 153 |
 | `Apache-2.0 OR MIT` | 66 | 5 | 1 |  |  | 6 | 78 |
 | `MIT/Apache-2.0` | 19 | 1 | 2 |  | 3 | 5 | 30 |
 | `Apache-2.0 WITH LLVM-exception` | 19 | 3 | 5 |  |  | 2 | 29 |
@@ -208,7 +208,7 @@ cargo-deny reads as `OR`.
 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |  |  |  |  |  | 1 |
 | `MIT / Apache-2.0` | 1 |  |  |  |  |  | 1 |
 | `Zlib OR MIT OR Apache-2.0` |  | 1 |  |  |  |  | 1 |
-| **Total** | **586** | **58** | **43** | **9** | **16** | **87** | **799** |
+| **Total** | **585** | **58** | **43** | **9** | **17** | **88** | **800** |
 
 <!-- end:expressions -->
 
@@ -228,7 +228,7 @@ the linked total.
 
 | Licence kept | win-x64 | win-arm64 | linux-x64 | linux-arm64 | mac-x64 | mac-arm64 | Union |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| MIT | 326 | 326 | 439 | 436 | 340 | 337 | 504 |
+| MIT | 326 | 326 | 438 | 435 | 340 | 337 | 503 |
 | ISC | 5 | 5 | 6 | 6 | 5 | 5 | 6 |
 | BSD-2-Clause | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | BSD-3-Clause | 10 | 10 | 10 | 10 | 9 | 9 | 10 |
@@ -238,7 +238,7 @@ the linked total.
 | Apache-2.0 WITH LLVM-exception | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
 | Unicode-3.0 | 19 | 19 | 20 | 20 | 19 | 19 | 20 |
 | MPL-2.0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| **Linked crates** | **398** | **398** | **516** | **513** | **410** | **407** | **586** |
+| **Linked crates** | **398** | **398** | **515** | **512** | **410** | **407** | **585** |
 
 <!-- end:kept -->
 
@@ -791,7 +791,7 @@ tool that requires strict SPDX expressions may reject them.
 | fs4 | 1.1.1 | `MIT OR Apache-2.0` | `openrecord-recovery`, `openrecord-storage` | all six | 8 | 1 |
 | futures | 0.3.34 | `MIT OR Apache-2.0` | `openrecord-application`, `openrecord-desktop` | all six | 11 | 0 |
 | gpui | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 221 | 0 |
-| gpui_platform | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 425 | 132 |
+| gpui_platform | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 424 | 131 |
 | image | 0.25.10 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-ui` | all six | 44 | 0 |
 | keyring-core | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | all six | 3 | 0 |
 | libc | 0.2.191 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-virtual-camera` | all six | 1 | 0 |
@@ -1411,7 +1411,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | smallvec | 1.16.6 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg, +3 |
 | smol | 2.0.2 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
 | smol_str | 0.3.7 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| socket2 | 0.6.7 | `MIT OR Apache-2.0` | linked | Linux (dev on Windows, macOS) | direct, gpui_platform |
+| socket2 | 0.6.7 | `MIT OR Apache-2.0` | dev | all six | direct |
 | spin | 0.10.1 | `MIT` | linked | all six | gpui, gpui_platform |
 | spin | 0.9.9 | `MIT` | linked | all six | gpui, gpui_platform |
 | spirv | 0.4.0+sdk-1.4.341.0 | `Apache-2.0` | linked | Linux | gpui_platform |
@@ -1583,12 +1583,12 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
 | zbus | 5.19.0 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus | 6.6.0 | `MIT` | linked | Linux | gpui_platform |
+| zbus | 6.9.0 | `MIT` | linked | Linux | gpui_platform |
 | zbus-lockstep | 0.5.2 | `MIT` | linked | Linux | gpui_platform |
 | zbus-lockstep-macros | 0.5.2 | `MIT` | proc-macro | Linux | gpui_platform |
 | zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | linked | Linux | direct |
 | zbus_macros | 5.19.0 | `MIT` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| zbus_macros | 6.6.0 | `MIT` | proc-macro | Linux | gpui_platform |
+| zbus_macros | 6.9.0 | `MIT` | proc-macro | Linux | gpui_platform |
 | zbus_names | 4.3.5 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | zbus_utils | 6.2.0 | `MIT` | linked | Linux | gpui_platform |
 | zbus_xml | 5.2.1 | `MIT` | linked | Linux | gpui_platform |
@@ -1717,6 +1717,7 @@ targets, and in none of the trees.
 | xcb | 1.7.1 | `MIT` | not built | Linux | zed-scap |
 | zed-scap | 0.3.0 | `MIT` | not built | Windows, Linux | gpui, gpui_platform_linux |
 | zlib-rs | 0.6.9 | `Zlib` | not built | all six | flate2 |
+| zoter | 0.3.0 | `MIT` | not built | Linux | zbus |
 
 <!-- end:appendix-b -->
 

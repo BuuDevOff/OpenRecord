@@ -11,11 +11,20 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-27
+
+The third version for testers, on Windows, and the first one called an alpha.
+It was run on one computer (Windows 11, NVIDIA RTX 3090 Ti) and much of it was
+only tested by programs: do not rely on it for a recording you cannot afford to
+lose. Nothing is code-signed. Version 0.1.0-alpha.2 cannot read the settings
+this one saves.
+
 ### Added
 
 - A new Windows installer, in the style of the app. It installs for everyone on
   the computer, asks Windows for permission once, and sets up the virtual camera
-  too, unless you turn it off. It opens on the terms of use. Uninstalling keeps your settings and recordings.
+  too, unless you turn it off. It opens on the terms of use. Uninstalling keeps
+  your settings and recordings.
 - First steps, once when Open Record opens: pick your theme, take a short tour
   of the studio and add your channels. You can skip any of it, and see it again
   from Settings > General.
@@ -27,8 +36,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Add your Twitch, YouTube or Kick channel by signing in, in Settings >
   Accounts: the server and stream key come with it. On YouTube, Go Live opens
   the broadcast. Signing in needs openrecord.studio to be reachable: it names
-  the app to the platform and keeps nothing. TikTok and Instagram give no key to other apps: their row
-  opens the page where it is.
+  the app to the platform and keeps nothing. Google has not verified the app
+  yet: it may accept only the accounts of its testers, and ask them to sign in
+  again every 7 days. A YouTube stream key works for everyone.
+  TikTok and Instagram give no key to other apps: their row opens the page
+  where it is.
 - Clips while you play: **Keep clips ready** in Settings > Recording keeps the
   last moments of the scene with no recording and no stream. A dot on the
   Replay button shows that it is on. It needs an H.264 encoder on the graphics
