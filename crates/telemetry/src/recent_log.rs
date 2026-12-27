@@ -266,15 +266,18 @@ mod tests {
     fn a_report_carries_no_word_the_code_did_not_write() {
         let recent = RecentLog::default();
         logged(&recent, || {
-            let error = "The Nadine canvas cannot stream: \"match.mp4\" is taken\nby Nadine 7";
+            let error = "The Ophelia canvas cannot stream: \"match.mp4\" is taken\nby Ophelia 7";
             warn!(code = 5, %error, live = true, kind = ?io::ErrorKind::NotFound, "no stream");
-            warn!(title = %"Nadine", kind = %"two Nadine", "a name=x is a field");
-            warn!(target: "wgpu", "Nadine said a crate that is not ours");
+            warn!(title = %"Ophelia", kind = %"two Ophelia", "a name=x is a field");
+            warn!(target: "wgpu", "Ophelia said a crate that is not ours");
         });
-        assert!(recent.text().contains("Nadine canvas"), "what is kept here");
+        assert!(
+            recent.text().contains("Ophelia canvas"),
+            "what is kept here"
+        );
         let sent = to_send(&recent.text(), &Redactor::default());
         assert_eq!(sent.lines().count(), 2, "{sent}");
-        for gone in ["Nadine", "match", "wgpu"] {
+        for gone in ["Ophelia", "match", "wgpu"] {
             assert!(!sent.contains(gone), "{sent}");
         }
         assert!(sent.contains("no stream code=5"), "{sent}");
