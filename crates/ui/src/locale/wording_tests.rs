@@ -56,8 +56,8 @@ const CAUSE_SLOTS: &[&str] = &["error", "reason", "problem", "cause", "why"];
 /// with the reason. They hold in every language.
 const CATALOG_ALLOWED: &[(&str, &str)] = &[
     (
-        "setup.terms.stable",
-        "terms: what is sent, no failure happened",
+        "welcome.ask.reports",
+        "the question about reports: what one holds; nothing failed",
     ),
     (
         "settings.privacy.telemetry",

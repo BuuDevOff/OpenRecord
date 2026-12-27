@@ -33,7 +33,8 @@ copies never run it.
 5. **They keep nothing of their own.** The theme is the shell's setting, and
    the rows of the channels are those of the Accounts page. Where this build
    signs in nowhere, the page offers the stream key instead.
-6. **What the first start says of statistics comes after them.**
+6. **The question about reports and statistics comes before them**, on a page
+   of its own that is not passed (ADR-0377).
 
 ## Consequences
 

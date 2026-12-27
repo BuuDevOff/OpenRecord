@@ -54,6 +54,18 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Telemetry only after a yes
+
+- Task / milestone: the owner's choice, ADR-0377 (proposed). It replaces the
+  rule of the entry below, which no release followed.
+- What it does: nothing is measured or sent before a yes, in any version. The
+  first screen asks, with two buttons alike; Enter and Escape do not answer.
+  Settings > Privacy has a switch for each of the three again.
+- Tests: ui, desktop, application, telemetry and updates suites, clippy and
+  the architecture check, on one Windows machine.
+- Limitations: no person has gone through it yet. The wording is not legal
+  advice.
+
 ### 2026-12-27 — Telemetry on by default, the setup's size and its uninstaller
 
 - Task / milestone: the owner's requests, ADR-0375 (proposed).

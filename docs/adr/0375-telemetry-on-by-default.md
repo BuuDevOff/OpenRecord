@@ -1,6 +1,7 @@
 # ADR-0375: Telemetry always on before stable, on by default after
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR-0377](0377-telemetry-only-after-a-yes.md)
+  before any release followed it
 - **Date:** 2026-12-27
 - **Authors:** BuuDevOff
 - **Related:** ADR-0219, ADR-0367, ADR-0368, ADR-0369 (what is sent and how),

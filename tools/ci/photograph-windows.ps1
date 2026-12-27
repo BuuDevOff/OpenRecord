@@ -19,12 +19,12 @@ foreach ($language in 'en', 'fr') {
     Save-Window $Program "setup-3-$language" $Pictures -arguments 'installed', $language -keys '{ENTER}{ENTER}'
     Save-Window $Program "uninstall-$language" $Pictures -arguments 'uninstall', $language
     Save-Window $Program "update-$language" $Pictures -arguments 'update', $language
-    foreach ($page in 0..5) {
+    foreach ($page in 0..6) {
         $env:OPENRECORD_UI_START = "welcome/$page"
         Save-Window $Program "welcome-$page-$language" $Pictures -arguments 'app', $language, 'dark'
     }
-    $env:OPENRECORD_UI_START = 'welcome/0'
-    Save-Window $Program "welcome-0-light-$language" $Pictures -arguments 'app', $language, 'light'
+    $env:OPENRECORD_UI_START = 'welcome/1'
+    Save-Window $Program "welcome-1-light-$language" $Pictures -arguments 'app', $language, 'light'
     foreach ($page in 'general', 'recording', 'recovery', 'privacy', 'updates') {
         $env:OPENRECORD_UI_START = "settings/$page"
         Save-Window $Program "settings-$page-$language" $Pictures -arguments 'app', $language, 'dark'

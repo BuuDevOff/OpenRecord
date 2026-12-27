@@ -94,7 +94,4 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyUsage, "Statistiques d’utilisation"),
     (Key::PrivacyUsageConsent, "Envoyer les statistiques d’utilisation"),
     (Key::PrivacyUsageHelp, "Open Record compte sur cet ordinateur combien de fois il démarre, enregistre, diffuse et garde un clip, pendant combien de temps, et s’il s’est bien fermé. Les totaux partent une fois par semaine, avec votre langue et votre thème, vos versions d’Open Record et de Windows, et rien qui dise qui vous êtes."),
-    (Key::PrivacyAlwaysOn, "Toujours activé"),
-    (Key::PrivacyAlwaysOnHelp, "Toujours activé dans les versions alpha et bêta."),
-    (Key::PrivacyOnByDefault, "Activé sauf si vous le désactivez."),
 ];

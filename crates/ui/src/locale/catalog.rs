@@ -1832,12 +1832,6 @@ keys! {
     PrivacyUsageConsent = "settings.privacy.usage_consent",
     /// What is counted and sent, and when.
     PrivacyUsageHelp = "settings.privacy.usage_help",
-    /// In place of the switches in an alpha or a beta (ADR-0375).
-    PrivacyAlwaysOn = "settings.privacy.always_on",
-    /// Before what each one sends, in an alpha or a beta.
-    PrivacyAlwaysOnHelp = "settings.privacy.always_on_help",
-    /// The same, in the other versions.
-    PrivacyOnByDefault = "settings.privacy.on_by_default",
     // The safe mode notice above every tab (ADR-0265).
     /// Its title.
     SafeModeTitle = "shell.safe_mode.title",
@@ -4806,14 +4800,10 @@ keys! {
     SetupTermsUseTitle = "setup.terms.use_title",
     /// Their responsibility for what they record and stream.
     SetupTermsUse = "setup.terms.use",
-    /// Terms of an alpha or a beta: the telemetry (ADR-0375).
-    SetupTermsJoinTitle = "setup.terms.join_title",
-    /// What the person agrees to by taking part.
-    SetupTermsJoin = "setup.terms.join",
-    /// Terms of a stable version: the telemetry (ADR-0375).
-    SetupTermsStableTitle = "setup.terms.stable_title",
-    /// What a stable version sends, and how to stop it.
-    SetupTermsStable = "setup.terms.stable",
+    /// Terms: the reports and statistics (ADR-0377).
+    SetupTermsSentTitle = "setup.terms.sent_title",
+    /// That the app asks at its first start.
+    SetupTermsSent = "setup.terms.sent",
     /// Terms: what the data hold.
     SetupTermsDataTitle = "setup.terms.data_title",
     /// What is never sent, how long the rest is kept, and when it starts.
@@ -4898,10 +4888,22 @@ keys! {
     WelcomeChannelsHelp = "welcome.channels.help",
     /// Under it, when this build signs in nowhere.
     WelcomeKeysHelp = "welcome.channels.keys",
-    /// On the first page, in an alpha or a beta: what is sent (ADR-0375).
-    WelcomeSentAlways = "welcome.sent.always",
-    /// The same, in the other versions.
-    WelcomeSentDefault = "welcome.sent.default",
+    /// The first question: may reports and statistics be sent (ADR-0377).
+    WelcomeAsk = "welcome.ask",
+    /// Under it: what for, and that nothing is sent without a yes.
+    WelcomeAskHelp = "welcome.ask.help",
+    /// What the crash and error reports hold.
+    WelcomeAskReports = "welcome.ask.reports",
+    /// What the performance statistics hold.
+    WelcomeAskStatistics = "welcome.ask.statistics",
+    /// What the usage statistics hold.
+    WelcomeAskUsage = "welcome.ask.usage",
+    /// Where to change the answer.
+    WelcomeAskChange = "welcome.ask.change",
+    /// The button that allows all three.
+    WelcomeAskYes = "welcome.ask.yes",
+    /// The button that allows none.
+    WelcomeAskNo = "welcome.ask.no",
     /// The button that passes all of it.
     WelcomeSkip = "welcome.skip",
     /// The button that passes the tour.

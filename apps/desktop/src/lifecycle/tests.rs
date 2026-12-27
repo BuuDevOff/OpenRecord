@@ -73,7 +73,7 @@ fn a_start_reads_and_writes_only_the_start_history_of_the_config_folder() {
     let run = Run::begin(Some(&scratch.0), no_args(), false);
     assert_eq!(run.mode(), StartupMode::NORMAL);
     let startup = run.startup_services();
-    assert_eq!(startup.consent, TelemetryConsent::On);
+    assert_eq!(startup.consent, TelemetryConsent::Off);
     assert!(!startup.crash_logs);
     // No device, no GPU, no network: one small file, nothing else.
     assert_eq!(names(&scratch.0), [START_HISTORY_FILE]);
@@ -156,24 +156,37 @@ fn a_run_that_stays_up_is_settled_on_a_thread_of_its_own() {
 fn the_kept_consent_reaches_the_interface() {
     let scratch = Scratch::new("consent");
     std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "off\n").unwrap();
-    // Each answer has its own file, and is read by the version's rule.
-    let services = |rule| {
-        let run = Run::begin_as(Some(&scratch.0), no_args(), false, rule);
-        run.startup_services()
-    };
-    let stable = services(TelemetryRule::UnlessRefused);
-    assert_eq!(stable.telemetry_rule, TelemetryRule::UnlessRefused);
-    assert_eq!(stable.consent, TelemetryConsent::Off);
-    assert_eq!(stable.statistics, TelemetryConsent::On);
+    // Each answer has its own file. What was not asked is off, and asked.
+    let services = || Run::begin(Some(&scratch.0), no_args(), false).startup_services();
+    let first = services();
+    assert_eq!(first.consent, TelemetryConsent::Off);
+    assert_eq!(first.statistics, TelemetryConsent::Off);
+    assert_eq!(first.usage, TelemetryConsent::Off);
+    assert!(first.ask_telemetry);
     let save = |store: &Arc<dyn TelemetryConsentStore>, answer| store.save_consent(answer);
-    save(&stable.statistics_store, TelemetryConsent::Off).unwrap();
-    save(&stable.consent_store, TelemetryConsent::On).unwrap();
-    let next = services(TelemetryRule::UnlessRefused);
+    save(&first.statistics_store, TelemetryConsent::Off).unwrap();
+    save(&first.consent_store, TelemetryConsent::On).unwrap();
+    assert!(services().ask_telemetry, "one is not answered");
+    save(&first.usage_store, TelemetryConsent::Off).unwrap();
+    let next = services();
     assert_eq!(next.consent, TelemetryConsent::On);
     assert_eq!(next.statistics, TelemetryConsent::Off);
-    let alpha = services(TelemetryRule::Required);
-    assert_eq!(alpha.telemetry_rule, TelemetryRule::Required);
-    assert_eq!(alpha.statistics, TelemetryConsent::On);
+    assert!(!next.ask_telemetry);
+}
+
+/// This version, on a computer where nobody answered: whatever was seen or
+/// closed there, and however often it starts, nothing is allowed.
+#[test]
+fn no_version_sends_anything_without_a_yes() {
+    let scratch = Scratch::new("no-answer");
+    for _ in 0..2 {
+        let run = Run::begin(Some(&scratch.0), no_args(), false);
+        assert!(!run.statistics().allows_any());
+        let (reports, _) = run.reports.as_ref().unwrap();
+        assert!(!reports.may_send());
+        assert!(run.startup_services().ask_telemetry);
+        run.welcome.as_ref().unwrap().set_seen().unwrap();
+    }
 }
 
 #[test]

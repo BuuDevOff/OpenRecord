@@ -85,9 +85,8 @@ Settings > Privacy says what is sent from this computer and what is kept
 on it:
 
 - Open Record never sends what you record, stream or type.
-- Reports and statistics are **always on in alpha and beta versions**. In
-  the other versions they are on, and each of the three has a switch to turn
-  it off. The first steps say so before anything is sent.
+- Reports and statistics are **sent only after you say yes**. Open Record asks
+  when it first opens, and each of the three has a switch here.
 - **Crash and error reports** say what failed, your versions of Open Record
   and Windows, and the last lines of the log, without keys, paths or names.
   The project's server keeps them for 90 days, without your address.

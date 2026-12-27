@@ -414,38 +414,34 @@ impl PerformanceReports for Server {
     }
 }
 
-/// The statistics in `dir` of a user who was not told of them yet.
-fn not_told(dir: &TempDir, first_start: bool) -> Statistics {
-    Statistics::in_dir(
-        Some(&dir.0),
-        TelemetryRule::UnlessRefused,
-        first_start,
-        false,
-    )
+/// The statistics kept in `dir`.
+fn kept_in(dir: &TempDir, first_start: bool) -> Statistics {
+    Statistics::in_dir(Some(&dir.0), first_start)
 }
 
 #[test]
-fn once_told_they_are_measured_unless_refused_and_always_in_an_alpha() {
+fn each_is_measured_only_after_its_own_yes_also_at_the_next_start() {
     let dir = TempDir::new("rule");
-    let may = |rule, told| {
-        let statistics = Statistics::in_dir(Some(&dir.0), rule, false, told);
-        let allowed = statistics.gate.read();
+    let may = || {
+        let allowed = kept_in(&dir, false).gate.read();
         [Told::Performance, Told::Usage].map(|about| allowed.may(about))
     };
-    assert_eq!(may(TelemetryRule::Required, false), [false; 2]);
-    assert_eq!(may(TelemetryRule::UnlessRefused, true), [true; 2]);
-    let kept = not_told(&dir, false);
-    kept.consent_to(Told::Usage)
-        .save_consent(TelemetryConsent::Off)
-        .unwrap();
-    assert_eq!(may(TelemetryRule::UnlessRefused, true), [true, false]);
-    assert_eq!(may(TelemetryRule::Required, true), [true; 2]);
+    let answer = |about, consent| {
+        let kept = kept_in(&dir, false).consent_to(about);
+        kept.save_consent(consent).unwrap();
+    };
+    assert_eq!(may(), [false; 2], "nobody answered");
+    answer(Told::Performance, TelemetryConsent::On);
+    assert_eq!(may(), [true, false]);
+    answer(Told::Usage, TelemetryConsent::On);
+    answer(Told::Performance, TelemetryConsent::Off);
+    assert_eq!(may(), [false, true]);
 }
 
 #[test]
-fn nothing_is_read_before_the_user_is_told_nor_after_a_no() {
+fn nothing_is_read_before_a_yes_nor_after_a_no() {
     let dir = TempDir::new("consent");
-    let statistics = not_told(&dir, true);
+    let statistics = kept_in(&dir, true);
     let read = Arc::new(AtomicUsize::new(0));
     let fake = Fake {
         activity: Some(Activity::Running(recorded(1080))),
@@ -463,7 +459,7 @@ fn nothing_is_read_before_the_user_is_told_nor_after_a_no() {
     usage.save_consent(TelemetryConsent::On).unwrap();
     let performance = statistics.consent_to(Told::Performance);
     assert!(!statistics.gate.read().may(Told::Performance));
-    assert_eq!(performance.consent().unwrap(), TelemetryConsent::On);
+    assert_eq!(performance.consent().unwrap(), TelemetryConsent::Off);
     let limit = Instant::now() + Duration::from_secs(20);
     while read.load(Ordering::SeqCst) < 3 {
         assert!(Instant::now() < limit, "it looks once allowed");
@@ -485,7 +481,7 @@ fn nothing_is_read_before_the_user_is_told_nor_after_a_no() {
 #[test]
 fn a_no_deletes_what_waits_and_holds_even_when_it_cannot_be_saved() {
     let dir = TempDir::new("no");
-    let statistics = not_told(&dir, false);
+    let statistics = kept_in(&dir, false);
     let consent = statistics.consent_to(Told::Performance);
     consent.save_consent(TelemetryConsent::On).unwrap();
     let outbox = &statistics.files.as_ref().unwrap().outbox;
@@ -521,7 +517,7 @@ fn sent_at(
 #[test]
 fn what_cannot_be_sent_is_kept_and_tried_again_later_and_later() {
     let dir = TempDir::new("sender");
-    let statistics = not_told(&dir, false);
+    let statistics = kept_in(&dir, false);
     let outbox = &statistics.files.as_ref().unwrap().outbox;
     let put = || {
         let now = SystemTime::now();

@@ -1,5 +1,5 @@
-//! Crash and error reports (ADR-0367), sent as the version's rule and the
-//! user's answer say (ADR-0375).
+//! Crash and error reports (ADR-0367), sent once the user said yes
+//! (ADR-0377).
 //!
 //! - [`WatchedConsent`] is the consent's store with what a change means
 //!   for the reports: turning them on writes down the moment, in
@@ -40,10 +40,9 @@ pub struct WatchedConsent {
 }
 
 impl WatchedConsent {
-    /// The consent of `kept`, its moment written in `mark`. Until the user
-    /// was `told` of the reports, none is sent, unless they turn them on.
-    pub fn new(kept: Arc<dyn TelemetryConsentStore>, mark: FileReportMark, told: bool) -> Self {
-        let on = told && kept.consent().is_ok_and(TelemetryConsent::may_send);
+    /// The consent of `kept`, its moment written in `mark`.
+    pub fn new(kept: Arc<dyn TelemetryConsentStore>, mark: FileReportMark) -> Self {
+        let on = kept.consent().is_ok_and(TelemetryConsent::may_send);
         Self {
             kept,
             mark,
@@ -51,7 +50,8 @@ impl WatchedConsent {
         }
     }
 
-    fn may_send(&self) -> bool {
+    /// Whether a report may leave now.
+    pub fn may_send(&self) -> bool {
         self.on.load(Ordering::SeqCst)
     }
 }
@@ -59,6 +59,10 @@ impl WatchedConsent {
 impl TelemetryConsentStore for WatchedConsent {
     fn consent(&self) -> Result<TelemetryConsent, ApplicationError> {
         self.kept.consent()
+    }
+
+    fn answered(&self) -> bool {
+        self.kept.answered()
     }
 
     fn save_consent(&self, consent: TelemetryConsent) -> Result<(), ApplicationError> {

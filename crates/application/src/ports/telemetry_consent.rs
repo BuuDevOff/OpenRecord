@@ -1,5 +1,5 @@
-//! What decides whether telemetry is sent (ADR-0375): always in an alpha
-//! or a beta, and in the others unless the user turns it off.
+//! Whether the user agreed to send telemetry (ADR-0377): nothing is sent
+//! before a yes, in every version.
 //!
 //! With it, Open Record sends reports of its crashes and errors
 //! ([`fault_reports`](super::fault_reports), ADR-0367), and nothing about
@@ -13,8 +13,8 @@ use crate::errors::ApplicationError;
 /// Whether the user agreed to send telemetry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TelemetryConsent {
-    /// Nothing may be sent: the user said no, or the answer kept cannot be
-    /// read.
+    /// Nothing may be sent: the user said no, was not asked yet, or the
+    /// answer kept cannot be read.
     #[default]
     Off,
     /// It may be sent.
@@ -32,35 +32,15 @@ impl TelemetryConsent {
     }
 }
 
-/// What a version of Open Record does about telemetry (ADR-0375).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TelemetryRule {
-    /// An alpha or a beta: always sent. An answer kept from another version
-    /// is left as it is, for the versions that ask.
-    Required,
-    /// Sent unless the user turns it off.
-    UnlessRefused,
-}
-
-impl TelemetryRule {
-    /// The rule of `version`, as `Cargo.toml` writes it.
-    #[must_use]
-    pub fn of(version: &str) -> Self {
-        // What follows `+` names a build, not a version.
-        let version = version.split('+').next().unwrap_or_default();
-        let stage = version.split_once('-').map_or("", |(_, stage)| stage);
-        if stage.starts_with("alpha") || stage.starts_with("beta") {
-            Self::Required
-        } else {
-            Self::UnlessRefused
-        }
-    }
-}
-
 /// Where the [`TelemetryConsent`] is kept between runs.
 pub trait TelemetryConsentStore: Send + Sync {
-    /// The kept answer, or what the version's [`TelemetryRule`] says.
+    /// The kept answer; off without one.
     fn consent(&self) -> Result<TelemetryConsent, ApplicationError>;
+
+    /// Whether the user answered. While they did not, the app asks.
+    fn answered(&self) -> bool {
+        true
+    }
 
     /// Keep `consent`.
     fn save_consent(&self, consent: TelemetryConsent) -> Result<(), ApplicationError>;
@@ -86,16 +66,6 @@ impl TelemetryConsentStore for InMemoryTelemetryConsent {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_an_alpha_and_a_beta_always_send() {
-        for version in ["0.1.0-alpha.3", "1.0.0-beta.1", "1.0.0-beta+x"] {
-            assert_eq!(TelemetryRule::of(version), TelemetryRule::Required);
-        }
-        for version in ["1.0.0", "1.2.3-rc.1", "1.0.0+alpha", ""] {
-            assert_eq!(TelemetryRule::of(version), TelemetryRule::UnlessRefused);
-        }
-    }
 
     #[test]
     fn the_answer_in_memory_starts_off_and_reports_go_to_one_https_address() {

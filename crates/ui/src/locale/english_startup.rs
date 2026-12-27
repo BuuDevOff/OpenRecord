@@ -84,7 +84,4 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyUsage, "Usage statistics"),
     (Key::PrivacyUsageConsent, "Send usage statistics"),
     (Key::PrivacyUsageHelp, "Open Record counts on this computer how often it starts, records, streams and saves a clip, for how long, and whether it ended normally. The totals are sent once a week, with your language and theme, your versions of Open Record and Windows, and nothing that says who you are."),
-    (Key::PrivacyAlwaysOn, "Always on"),
-    (Key::PrivacyAlwaysOnHelp, "Always on in alpha and beta versions."),
-    (Key::PrivacyOnByDefault, "On unless you turn it off."),
 ];

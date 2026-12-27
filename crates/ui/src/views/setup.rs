@@ -24,7 +24,6 @@ use openrecord_application::ports::program_setup::{
 use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
 use openrecord_application::ports::system_motion::SystemMotion;
-use openrecord_application::ports::telemetry_consent::TelemetryRule;
 use openrecord_application::ports::window_backdrop::{WindowBackdrop, CORNER_RADIUS};
 
 use super::settings::statistics_choices::FIELDS_PAGE;
@@ -166,24 +165,25 @@ fn title(task: SetupTask, found: &Found) -> Key {
 
 /// The titles and paragraphs of the terms of `version`.
 fn terms_of(version: &str) -> Vec<(Key, Key)> {
-    let as_is = (Key::SetupTermsAsIsTitle, Key::SetupTermsAsIs);
-    let own = (Key::SetupTermsUseTitle, Key::SetupTermsUse);
-    let data = (Key::SetupTermsDataTitle, Key::SetupTermsData);
-    match TelemetryRule::of(version) {
-        TelemetryRule::Required => {
-            let stage = if version.contains("-beta") {
-                Key::SetupTermsBeta
-            } else {
-                Key::SetupTermsAlpha
-            };
-            let join = (Key::SetupTermsJoinTitle, Key::SetupTermsJoin);
-            vec![(Key::SetupTermsTestTitle, stage), as_is, own, join, data]
-        }
-        TelemetryRule::UnlessRefused => {
-            let sends = (Key::SetupTermsStableTitle, Key::SetupTermsStable);
-            vec![as_is, own, sends, data]
-        }
-    }
+    // What follows `+` names a build, not a version.
+    let version = version.split('+').next().unwrap_or_default();
+    let stage = version.split_once('-').map_or("", |(_, stage)| stage);
+    let test = if stage.starts_with("alpha") {
+        Some(Key::SetupTermsAlpha)
+    } else if stage.starts_with("beta") {
+        Some(Key::SetupTermsBeta)
+    } else {
+        None
+    };
+    test.map(|said| (Key::SetupTermsTestTitle, said))
+        .into_iter()
+        .chain([
+            (Key::SetupTermsAsIsTitle, Key::SetupTermsAsIs),
+            (Key::SetupTermsUseTitle, Key::SetupTermsUse),
+            (Key::SetupTermsSentTitle, Key::SetupTermsSent),
+            (Key::SetupTermsDataTitle, Key::SetupTermsData),
+        ])
+        .collect()
 }
 
 /// Why it did not work, and what to do.
@@ -199,7 +199,7 @@ fn reason(problem: SetupProblem) -> Key {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// The terms, before an installation is chosen (ADR-0375).
+    /// The terms, before an installation is chosen (ADR-0377).
     Terms,
     /// The person has not started it.
     Asking,
@@ -349,8 +349,8 @@ impl SetupView {
         cx.notify();
     }
 
-    /// The terms of this version: a test version says what taking part
-    /// means, a stable one where to turn the telemetry off.
+    /// The terms of this version: a test version says that it is
+    /// one.
     fn terms(&self, palette: &Palette, cx: &App) -> impl IntoElement {
         let language = locale::language(cx);
         let said = terms_of(&self.found.version)

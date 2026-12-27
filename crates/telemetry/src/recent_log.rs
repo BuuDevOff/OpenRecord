@@ -132,7 +132,7 @@ const CHOSEN_WORDS: [&str; 7] = [
     "state",
 ];
 
-/// The lines of `log` a report may carry (ADR-0375). A name the user typed
+/// The lines of `log` a report may carry (ADR-0377). A name the user typed
 /// can stand unquoted in a field, inside the words of an error, where the
 /// redaction cannot tell it. So a line keeps what the code wrote: its
 /// words, its numbers and the [`CHOSEN_WORDS`]. The lines of other crates,

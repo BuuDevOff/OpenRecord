@@ -1,4 +1,4 @@
-//! The statistics, measured and sent as ADR-0375 says:
+//! The statistics, measured and sent once the user said yes (ADR-0377):
 //! how recordings and streams ran (ADR-0368, ADR-0369), and how often
 //! things are used. Each has a consent of its own, apart from that of the
 //! fault reports.
@@ -30,7 +30,7 @@ use openrecord_application::ports::performance_reports::{
     StatisticsLevel, StreamedTo,
 };
 use openrecord_application::ports::telemetry_consent::{
-    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore, TelemetryRule,
+    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_telemetry::outbox::OUTBOX_DIR;
@@ -170,22 +170,15 @@ pub struct Statistics {
 
 impl Statistics {
     /// The consents kept in `config_dir`; one that cannot be read is a no.
-    /// `first_start` says whether Open Record never ran here before. Until
-    /// the user was `told` of the statistics, nothing is measured, unless
-    /// they turn them on (ADR-0375).
-    pub fn in_dir(
-        config_dir: Option<&Path>,
-        rule: TelemetryRule,
-        first_start: bool,
-        told: bool,
-    ) -> Self {
+    /// `first_start` says whether Open Record never ran here before. Nothing
+    /// is measured before a yes.
+    pub fn in_dir(config_dir: Option<&Path>, first_start: bool) -> Self {
         let Some(dir) = config_dir else {
             let none = || Arc::new(InMemoryTelemetryConsent::default());
-            return Self::new(none(), none(), None, first_start, told);
+            return Self::new(none(), none(), None, first_start);
         };
-        let performance =
-            FileTelemetryConsent::for_statistics(dir.join(PERFORMANCE_CONSENT_FILE), rule);
-        let usage = FileTelemetryConsent::for_usage(dir.join(USAGE_CONSENT_FILE), rule);
+        let performance = FileTelemetryConsent::for_statistics(dir.join(PERFORMANCE_CONSENT_FILE));
+        let usage = FileTelemetryConsent::for_usage(dir.join(USAGE_CONSENT_FILE));
         let files = Files {
             outbox: Outbox::new(dir.join(OUTBOX_DIR)),
             level: FileStatisticsLevel::new(dir.join(STATISTICS_LEVEL_FILE)),
@@ -196,7 +189,6 @@ impl Statistics {
             Arc::new(usage),
             Some(files),
             first_start,
-            told,
         )
     }
 
@@ -205,11 +197,9 @@ impl Statistics {
         usage: Arc<dyn TelemetryConsentStore>,
         files: Option<Files>,
         first_start: bool,
-        told: bool,
     ) -> Self {
-        let on = |kept: &dyn TelemetryConsentStore| {
-            told && kept.consent().is_ok_and(TelemetryConsent::may_send)
-        };
+        let on =
+            |kept: &dyn TelemetryConsentStore| kept.consent().is_ok_and(TelemetryConsent::may_send);
         let allowed = Allowed {
             on: [on(&*performance), on(&*usage)],
             changes: [0; 2],
@@ -233,6 +223,12 @@ impl Statistics {
             all: self.clone(),
             told,
         }
+    }
+
+    /// Whether anything may be measured now.
+    #[cfg(test)]
+    pub fn allows_any(&self) -> bool {
+        self.gate.read().on != [false; 2]
     }
 
     /// Delete what was kept of statistics the user does not allow.
@@ -286,6 +282,10 @@ impl StatisticsConsent {
 impl TelemetryConsentStore for StatisticsConsent {
     fn consent(&self) -> Result<TelemetryConsent, ApplicationError> {
         self.kept().consent()
+    }
+
+    fn answered(&self) -> bool {
+        self.kept().answered()
     }
 
     fn save_consent(&self, consent: TelemetryConsent) -> Result<(), ApplicationError> {

@@ -2,8 +2,8 @@
 //! user's consent to crash and error reports (ADR-0367), the one to
 //! performance statistics (ADR-0368) and the one to usage statistics
 //! (ADR-0369). Each is a [`Question`] of its own, kept by the store the
-//! composition root wired for it. An alpha and a beta say that it is always
-//! on; the other versions let the user turn each off (ADR-0375).
+//! composition root wired for it. The first steps ask them together, and
+//! nothing is sent before a yes (ADR-0377).
 //!
 //! Each switch shows the consent read when the run started, then each
 //! answer given; a change is saved on the background executor, and a save
@@ -12,10 +12,8 @@
 use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, Global, Role, Toggled};
-use openrecord_application::ports::telemetry_consent::{
-    TelemetryConsent, TelemetryConsentStore, TelemetryRule,
-};
+use gpui::{prelude::*, App, Context, Div, Global, Role, Toggled};
+use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
 
 use super::statistics_choices::Summary;
 use super::SettingsView;
@@ -37,6 +35,9 @@ pub(super) enum Question {
 }
 
 impl Question {
+    /// All of them, in the order of the page.
+    pub(super) const ALL: [Self; 3] = [Self::Reports, Self::Statistics, Self::Usage];
+
     /// Its title, its switch, what it does, and what is said when an
     /// answer is not saved.
     fn keys(self) -> [Key; 4] {
@@ -119,15 +120,18 @@ fn shown(question: Question, cx: &App) -> TelemetryConsent {
     })
 }
 
-/// What this version does about telemetry (ADR-0375).
-fn rule(cx: &App) -> TelemetryRule {
-    cx.try_global::<UiServices>()
-        .map_or(TelemetryRule::UnlessRefused, |services| {
-            services.startup.telemetry_rule
-        })
-}
-
 impl SettingsView {
+    /// The one answer the first steps ask, kept for each question.
+    pub(in crate::views) fn answer_all_telemetry(
+        &mut self,
+        next: TelemetryConsent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        for question in Question::ALL {
+            self.answer_telemetry(question, next, cx);
+        }
+    }
+
     /// Show the answer `next` to `question` at once, and save it on the background
     /// executor. When it is not saved the switch goes back to the consent
     /// the store keeps.
@@ -216,29 +220,14 @@ impl SettingsView {
                 };
                 view.answer_telemetry(question, next, cx);
             }));
-        let rule = rule(cx);
-        let (switch, said) = match rule {
-            // Nothing to choose: words, not a switch that does not move.
-            TelemetryRule::Required => (
-                div()
-                    .id(switch_id)
-                    .role(Role::Label)
-                    .aria_label(text(Key::PrivacyAlwaysOn, language))
-                    .text_color(palette.text_muted)
-                    .child(text(Key::PrivacyAlwaysOn, language))
-                    .into_any_element(),
-                Key::PrivacyAlwaysOnHelp,
-            ),
-            TelemetryRule::UnlessRefused => (switch.into_any_element(), Key::PrivacyOnByDefault),
-        };
         let more =
             (question == Question::Statistics && on).then(|| self.statistics_choices(palette, cx));
         settings_panel(palette)
             .child(section_title(text(title, language), None, palette))
             .child(row(
                 text(consent, language),
-                format!("{} {}", text(said, language), text(help, language)),
-                Some(switch),
+                text(help, language),
+                Some(switch.into_any_element()),
                 palette,
             ))
             .children(more)
@@ -258,7 +247,7 @@ mod tests {
     fn the_switch_shows_the_kept_consent_then_the_last_answer() {
         let app = TestAppContext::single();
         app.update(|cx| {
-            for question in [Question::Reports, Question::Statistics, Question::Usage] {
+            for question in Question::ALL {
                 assert_eq!(shown(question, cx), TelemetryConsent::Off);
             }
             let mut services = UiServices::in_memory();
@@ -320,7 +309,7 @@ mod tests {
 
     #[test]
     fn each_switch_of_the_privacy_page_saves_its_own_consent() {
-        let all = [Question::Reports, Question::Statistics, Question::Usage];
+        let all = Question::ALL;
         for pressed in all {
             let services = UiServices::in_memory();
             let stores = all.map(|question| Arc::clone(question.wired(&services).1));
@@ -338,19 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn an_alpha_offers_no_switch() {
-        for question in [Question::Reports, Question::Statistics, Question::Usage] {
-            let mut services = UiServices::in_memory();
-            services.startup.telemetry_rule = TelemetryRule::Required;
-            let store = Arc::clone(question.wired(&services).1);
-            let _cx = press_the_switch(question, services);
-            assert_eq!(store.consent().unwrap(), TelemetryConsent::Off, "unchanged");
-        }
-    }
-
-    #[test]
     fn a_consent_that_cannot_be_saved_goes_back_to_off() {
-        for question in [Question::Reports, Question::Statistics, Question::Usage] {
+        for question in Question::ALL {
             let mut services = UiServices::in_memory();
             services.startup.consent_store = Arc::new(Refusing);
             services.startup.statistics_store = Arc::new(Refusing);

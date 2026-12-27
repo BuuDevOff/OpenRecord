@@ -4,15 +4,13 @@ Everything Open Record can send about how it runs, field by field
 ([ADR-0369](adr/0369-telemetry-version-2.md)), and what a crash or error
 report holds.
 
-| Version | Reports and statistics |
-|---|---|
-| Alpha and beta | Always on |
-| Stable | On. Settings > Privacy turns each of the three off |
+**Nothing is measured or sent before you say yes**, in every version
+([ADR-0377](adr/0377-telemetry-only-after-a-yes.md)). When it first opens,
+Open Record asks once, with a Yes and a No. Closing it without an answer sends
+nothing, and it asks again at the next start.
 
-The first steps say so before anything is sent: nothing leaves the computer
-until they were closed and Open Record was started again
-([ADR-0375](adr/0375-telemetry-on-by-default.md)). `0.1.0-alpha.2` and the
-versions before it send nothing unless you allow it.
+A yes allows the three below, from then on. Settings > Privacy has a switch
+for each, at any time. A no deletes what waited to be sent.
 
 - [Crash and error reports](#crash-and-error-reports)
 

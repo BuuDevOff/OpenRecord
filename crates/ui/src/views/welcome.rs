@@ -2,21 +2,28 @@
 //! tabs. The theme, a short tour of the studio, then the channels. It shows
 //! by itself once on a computer, and again from Settings > General.
 //!
-//! Every page can be passed, and all of it at once. It keeps nothing of its
-//! own: the theme is the shell's, and the channels are those of the Accounts
-//! page, whose view draws their rows.
+//! Before them comes one question: may reports and statistics be sent
+//! (ADR-0377). It has two buttons alike, and nothing else leaves it: neither
+//! Enter nor Escape answers. It comes back until it is answered, alone where
+//! the steps were seen, and never again after.
+//!
+//! Every page after it can be passed, and all of them at once. It keeps
+//! nothing of its own: the theme is the shell's, the answer that of the
+//! Privacy page, and the channels are those of the Accounts page, whose view
+//! draws their rows.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
     KeyDownEvent, Render, Role, SharedString, Toggled, WeakEntity, Window,
 };
 
-use openrecord_application::ports::telemetry_consent::TelemetryRule;
+use openrecord_application::ports::telemetry_consent::TelemetryConsent;
 
 use super::settings::SettingsView;
 use super::shell::Shell;
 use crate::components::{
-    button, icon, mini_studio, motion, steps, tab_stop, ButtonKind, IconName, StudioPart,
+    button, glass_panel, icon, mini_studio, motion, steps, tab_stop, ButtonKind, IconName,
+    StudioPart,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -32,12 +39,15 @@ const CARD_STUDIO: f32 = 372.0;
 /// Its width on a page of the tour, and the width of the words beside it.
 const TOUR_STUDIO: f32 = 520.0;
 const WORDS: f32 = 300.0;
-/// Width of what the first page says is sent.
-const SENT_WIDTH: f32 = 460.0;
+/// Width of the names of what may be sent, and of each answer.
+const NAMES: f32 = 230.0;
+const ANSWER: f32 = 220.0;
 
 /// A page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
+    /// May reports and statistics be sent?
+    Question,
     Theme,
     /// A part of the studio, with its name and what is done there.
     Tour(StudioPart, Key, Key),
@@ -46,7 +56,8 @@ enum Page {
 
 /// The pages in their order. The channels are last: pasting a key goes on in
 /// Settings.
-const PAGES: [Page; 6] = [
+const PAGES: [Page; 7] = [
+    Page::Question,
     Page::Theme,
     Page::Tour(
         StudioPart::Scenes,
@@ -63,6 +74,9 @@ const PAGES: [Page; 6] = [
     Page::Channels,
 ];
 
+/// Where the steps start, past the question.
+const THEME: usize = 1;
+
 /// The three steps the pages make.
 const STEPS: [Key; 3] = [
     Key::WelcomeStepTheme,
@@ -74,7 +88,7 @@ impl Page {
     /// Its place in [`STEPS`].
     const fn step(self) -> usize {
         match self {
-            Self::Theme => 0,
+            Self::Question | Self::Theme => 0,
             Self::Tour(..) => 1,
             Self::Channels => 2,
         }
@@ -92,6 +106,8 @@ pub(super) struct Welcome {
     settings: Entity<SettingsView>,
     /// The page shown, a place in [`PAGES`]; none while it is closed.
     at: Option<usize>,
+    /// The steps were seen: the question shows alone.
+    alone: bool,
     focus: FocusHandle,
 }
 
@@ -109,13 +125,19 @@ impl Welcome {
         let startup = cx
             .try_global::<UiServices>()
             .map(|services| &services.startup);
-        let first = startup.is_some_and(|startup| {
-            !startup.mode.is_safe() && startup.welcome.as_ref().is_some_and(|kept| !kept.seen())
-        });
+        let kept = startup
+            .filter(|startup| !startup.mode.is_safe())
+            .and_then(|startup| Some((startup.welcome.as_ref()?.seen(), startup.ask_telemetry)));
+        let (first, alone) = match kept {
+            Some((seen, true)) => (Some(0), seen),
+            Some((false, false)) => (Some(THEME), false),
+            Some((true, false)) | None => (None, false),
+        };
         Self {
             shell,
             settings,
-            at: first.then_some(0).or_else(asked_page),
+            at: first.or_else(asked_page),
+            alone,
             focus: cx.focus_handle(),
         }
     }
@@ -129,9 +151,9 @@ impl Welcome {
         self.is_open() && self.focus.contains_focused(window, cx)
     }
 
-    /// Show it from the start.
+    /// Show the steps from the first one.
     pub(super) fn open(&mut self, cx: &mut Context<'_, Self>) {
-        self.at = Some(0);
+        self.at = Some(THEME);
         cx.notify();
     }
 
@@ -156,6 +178,27 @@ impl Welcome {
         cx.notify();
     }
 
+    fn asks(&self) -> bool {
+        self.at.is_some_and(|at| PAGES[at] == Page::Question)
+    }
+
+    /// Keep the answer to the question, then go on.
+    fn answer(
+        &mut self,
+        consent: TelemetryConsent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.settings.update(cx, |settings, cx| {
+            settings.answer_all_telemetry(consent, cx);
+        });
+        if self.alone {
+            self.close(cx);
+        } else {
+            self.go(THEME, window, cx);
+        }
+    }
+
     fn go(&mut self, to: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.at = Some(to);
         // The control that had it may be gone.
@@ -171,7 +214,8 @@ impl Welcome {
         }
     }
 
-    /// Tab goes round the controls, Enter goes on and Escape passes it all.
+    /// Tab goes round the controls, Enter goes on and Escape passes it all,
+    /// but for the question.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -180,9 +224,11 @@ impl Welcome {
         match event.keystroke.key.as_str() {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
-            "escape" => self.close(cx),
+            "escape" if !self.asks() => self.close(cx),
             // On a control, Enter is that control's.
-            "enter" if self.focus.is_focused(window) && !event.is_held => self.next(window, cx),
+            "enter" if self.focus.is_focused(window) && !event.is_held && !self.asks() => {
+                self.next(window, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -285,6 +331,7 @@ impl Welcome {
     ) -> AnyElement {
         let language = locale::language(cx);
         match PAGES[at] {
+            Page::Question => question(palette, language).into_any_element(),
             Page::Theme => {
                 let settings = cx.global::<Appearance>().settings;
                 div()
@@ -366,11 +413,14 @@ impl Welcome {
 
     /// Which page of the tour the page `at` is.
     fn tour_place(at: usize, language: Language) -> SharedString {
-        let count = PAGES.iter().filter(|page| page.step() == 1).count();
+        let tour = || PAGES.iter().filter(|page| page.step() == 1);
+        let place = tour().position(|page| *page == PAGES[at]);
+        let place = place.map_or(1, |before| before + 1);
+        let count = tour().count();
         fill(
             Key::WelcomePlace,
             language,
-            &[("at", &at.to_string()), ("count", &count.to_string())],
+            &[("at", &place.to_string()), ("count", &count.to_string())],
         )
         .into()
     }
@@ -381,7 +431,7 @@ impl Welcome {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         let language = locale::language(cx);
         let last = PAGES.len() - 1;
         let mut choice = |id: &'static str, label: Key, kind, cx: &mut Context<'_, Self>| {
@@ -389,32 +439,36 @@ impl Welcome {
                 .debug_selector(move || id.to_owned());
             tab_stop(made, id, radius::MD, palette, window, cx)
         };
-        let back = (at > 0).then(|| {
+        if PAGES[at] == Page::Question {
+            // The same glass and the same size: neither is the one to press.
+            let mut answer = |id, label, consent| {
+                choice(id, label, ButtonKind::Secondary, cx)
+                    .w(px(ANSWER))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.answer(consent, window, cx);
+                    }))
+            };
+            return div()
+                .flex_none()
+                .flex()
+                .justify_center()
+                .gap(px(spacing::L))
+                .child(answer(
+                    "welcome-no",
+                    Key::WelcomeAskNo,
+                    TelemetryConsent::Off,
+                ))
+                .child(answer(
+                    "welcome-yes",
+                    Key::WelcomeAskYes,
+                    TelemetryConsent::On,
+                ));
+        }
+        let back = (at > THEME).then(|| {
             // Its label, which has no edge, lines up with the page.
             choice("welcome-back", Key::WelcomeBack, ButtonKind::Quiet, cx)
                 .ml(px(-spacing::L))
                 .on_click(cx.listener(move |view, _, window, cx| view.go(at - 1, window, cx)))
-        });
-        // Said before anything is sent (ADR-0375).
-        let sent = (at == 0).then(|| {
-            let rule = cx
-                .try_global::<UiServices>()
-                .map_or(TelemetryRule::UnlessRefused, |services| {
-                    services.startup.telemetry_rule
-                });
-            let said = match rule {
-                TelemetryRule::Required => Key::WelcomeSentAlways,
-                TelemetryRule::UnlessRefused => Key::WelcomeSentDefault,
-            };
-            div()
-                .id("welcome-sent-words")
-                .debug_selector(|| "welcome-sent-words".to_owned())
-                .role(Role::Label)
-                .aria_label(text(said, language))
-                .max_w(px(SENT_WIDTH))
-                .text_size(px(font_size::LABEL))
-                .text_color(palette.text_muted)
-                .child(text(said, language))
         });
         let pass = (PAGES[at].step() == 1).then(|| {
             choice(
@@ -438,7 +492,6 @@ impl Welcome {
             .items_center()
             .gap(px(spacing::S))
             .children(back)
-            .children(sent)
             .child(div().flex_1())
             .children(pass)
             .child(next)
@@ -454,6 +507,65 @@ fn asked_page() -> Option<usize> {
     let asked = std::env::var("OPENRECORD_UI_START").ok()?;
     let page = asked.strip_prefix("welcome/")?.parse().ok()?;
     (page < PAGES.len()).then_some(page)
+}
+
+/// The question, with what each of the three holds.
+fn question(palette: &Palette, language: Language) -> impl IntoElement {
+    let held = [
+        (Key::PrivacyTelemetry, Key::WelcomeAskReports),
+        (Key::PrivacyStatistics, Key::WelcomeAskStatistics),
+        (Key::PrivacyUsage, Key::WelcomeAskUsage),
+        (Key::SetupTermsDataTitle, Key::SetupTermsData),
+    ]
+    .map(|(name, holds)| {
+        let (name, holds) = (text(name, language), text(holds, language));
+        div()
+            .id(name)
+            .role(Role::Label)
+            .aria_label(format!("{name}. {holds}"))
+            .flex()
+            .gap(px(spacing::L))
+            .line_height(px(line_height::BODY))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(NAMES))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(palette.text_muted)
+                    .child(holds),
+            )
+    });
+    let change = text(Key::WelcomeAskChange, language);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XL))
+        .child(heading(
+            text(Key::WelcomeAsk, language),
+            text(Key::WelcomeAskHelp, language),
+            palette,
+        ))
+        .child(
+            glass_panel(palette)
+                .debug_selector(|| "welcome-question".to_owned())
+                .gap(px(spacing::L))
+                .p(px(spacing::XL))
+                .children(held),
+        )
+        .child(
+            div()
+                .id("welcome-change")
+                .role(Role::Label)
+                .aria_label(change)
+                .text_color(palette.text_muted)
+                .child(change),
+        )
 }
 
 /// A page's heading and the sentence under it.
@@ -528,7 +640,7 @@ impl Render for Welcome {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XL))
-                    .child(
+                    .children((!self.asks()).then(|| {
                         div()
                             .flex_none()
                             .flex()
@@ -540,8 +652,8 @@ impl Render for Welcome {
                                 names[step].to_owned(),
                                 &palette,
                             )))
-                            .child(skip),
-                    )
+                            .child(skip)
+                    }))
                     .child(div().flex_1().min_h_0().child(motion::enter(
                         div().size_full().child(page),
                         ("welcome-page", at),

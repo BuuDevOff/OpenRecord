@@ -286,8 +286,9 @@ supersede an earlier one; we never edit history.
 | [0372](0372-previews-as-fast-as-their-canvas.md) | Previews as fast as their canvas and their display | Proposed |
 | [0373](0373-first-steps-in-the-app.md) | First steps in the app | Proposed |
 | [0374](0374-rounded-window-corners.md) | Rounded window corners | Proposed |
-| [0375](0375-telemetry-on-by-default.md) | Telemetry always on before stable, on by default after | Proposed |
+| [0375](0375-telemetry-on-by-default.md) | Telemetry always on before stable, on by default after | Superseded by 0377 |
 | [0376](0376-updates-look-like-the-installer.md) | Updates look like the installer | Proposed |
+| [0377](0377-telemetry-only-after-a-yes.md) | Telemetry only after a yes | Proposed |
 
 ## Writing a new ADR
 

@@ -27,7 +27,7 @@ use openrecord_application::ports::performance_reports::StatisticsChoices as _;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::start_history::{InMemoryStartHistory, StartHistory};
 use openrecord_application::ports::telemetry_consent::{
-    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore, TelemetryRule,
+    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_application::ports::welcome::WelcomeStore;
@@ -147,8 +147,6 @@ pub struct Run {
     reports: Option<(Arc<WatchedConsent>, CrashLogFolder)>,
     /// The consents to the statistics, questions of their own.
     statistics: Statistics,
-    /// What this version does about telemetry.
-    rule: TelemetryRule,
     /// Whether the welcome was shown; none without a config directory.
     welcome: Option<Arc<dyn WelcomeStore>>,
     crash_logs: bool,
@@ -175,28 +173,14 @@ impl Run {
         args: impl IntoIterator<Item = OsString>,
         crash_logs: bool,
     ) -> Self {
-        let rule = TelemetryRule::of(env!("CARGO_PKG_VERSION"));
-        Self::begin_as(config_dir, args, crash_logs, rule)
-    }
-
-    /// [`Self::begin`] for a version of `rule`.
-    fn begin_as(
-        config_dir: Option<&Path>,
-        args: impl IntoIterator<Item = OsString>,
-        crash_logs: bool,
-        rule: TelemetryRule,
-    ) -> Self {
         let history: Arc<dyn StartHistory> = match config_dir {
             Some(dir) => Arc::new(FileStartHistory::new(dir.join(START_HISTORY_FILE))),
             None => Arc::new(InMemoryStartHistory::default()),
         };
         let welcome = config_dir.map(|dir| FileWelcome::new(dir.join(WELCOME_FILE)));
-        // The first steps say what is sent (ADR-0375). A developer's build
-        // sends nothing by itself.
-        let told = !cfg!(debug_assertions) && welcome.as_ref().is_some_and(WelcomeStore::seen);
         let reports = config_dir.map(|dir| {
-            let kept = FileTelemetryConsent::new(dir.join(TELEMETRY_CONSENT_FILE), rule);
-            let consent = WatchedConsent::new(Arc::new(kept), reports::mark_in(dir), told);
+            let kept = FileTelemetryConsent::new(dir.join(TELEMETRY_CONSENT_FILE));
+            let consent = WatchedConsent::new(Arc::new(kept), reports::mark_in(dir));
             (
                 Arc::new(consent),
                 CrashLogFolder::new(dir.join(CRASH_LOG_DIR)),
@@ -208,14 +192,13 @@ impl Run {
         };
         // Read before this start is counted there.
         let first_start = config_dir.is_some_and(|dir| !dir.join(START_HISTORY_FILE).exists());
-        let statistics = Statistics::in_dir(config_dir, rule, first_start, told);
+        let statistics = Statistics::in_dir(config_dir, first_start);
         let guard = Arc::new(StartGuard::begin(history, safe_mode_asked(args)));
         Self {
             guard,
             consent,
             reports,
             statistics,
-            rule,
             welcome: welcome.map(|kept| Arc::new(kept) as Arc<_>),
             crash_logs,
             held: Mutex::new(Vec::new()),
@@ -247,6 +230,8 @@ impl Run {
         };
         let performance = self.statistics.consent_to(Told::Performance);
         let usage = self.statistics.consent_to(Told::Usage);
+        let ask_telemetry =
+            !(self.consent.answered() && performance.answered() && usage.answered());
         StartupServices {
             mode: self.mode(),
             crash_logs: self.crash_logs,
@@ -258,7 +243,7 @@ impl Run {
             usage_store: Arc::new(usage),
             statistics_level: self.statistics.level(),
             statistics_choices: Arc::new(self.statistics.clone()),
-            telemetry_rule: self.rule,
+            ask_telemetry,
             welcome: self.welcome.clone(),
             second_starts: None,
         }

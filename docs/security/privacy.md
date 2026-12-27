@@ -16,8 +16,8 @@ Related: [`threat-model.md`](threat-model.md),
    without the project's server. Everything it keeps stays on the computer, in the places listed below.
 2. **No usage data without a yes.** Open Record never sends what the user
    records, streams or types. Reports of its crashes and errors (ADR-0367),
-   performance statistics (ADR-0368) and usage statistics (ADR-0369), are sent only once the user turns
-   each of them on in Settings > Privacy. The
+   performance statistics (ADR-0368) and usage statistics (ADR-0369), are sent only once the user said
+   yes: to the question of the first start, or to each of them in Settings > Privacy (ADR-0377). The
    same page shows the crash logs kept here, opens their folder and
    deletes them (ADR-0344).
 3. **Nothing leaves without an action of the user or a setting they can

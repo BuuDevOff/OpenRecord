@@ -58,8 +58,9 @@ says, never in a public issue.
   ([Troubleshooting](troubleshooting.md#crash-logs)); the redactor says
   what it cannot catch, so panic messages must not hold titles or names
   as plain words.
-- Crash and error reports are sent only once the user turns them on in
-  Settings > Privacy, and never by a development build
+- Crash and error reports are sent only once the user said yes, at the first
+  start or in Settings > Privacy
+  ([ADR-0377](../adr/0377-telemetry-only-after-a-yes.md)), and never by a development build
   ([ADR-0367](../adr/0367-crash-and-error-reports-the-user-allows.md)).
   They carry log lines, so the first rule above matters twice.
 - Performance statistics and usage statistics each have a switch and a file

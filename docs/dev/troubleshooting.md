@@ -139,7 +139,7 @@ operating system's credential store.
 | `OPENRECORD_CONFIG_DIR` | all | Use this folder as the settings folder: a clean configuration for a test run, without touching yours |
 | `OPENRECORD_RECORDINGS_DIR` | debug | Write recordings into this folder instead of the one chosen in Settings |
 | `OPENRECORD_UI_DEMO` | debug | Sample channels and scenes; destinations, scenes, preferences and layout kept in memory |
-| `OPENRECORD_UI_START`, `OPENRECORD_UI_THEME`, `OPENRECORD_UI_FOCUS` | debug | Open a given page, theme and focus for interface checks (`crates/ui/src/views/settings/debug_start.rs`), or a page of the first steps with `welcome/0` to `welcome/5`; preferences and layout kept in memory |
+| `OPENRECORD_UI_START`, `OPENRECORD_UI_THEME`, `OPENRECORD_UI_FOCUS` | debug | Open a given page, theme and focus for interface checks (`crates/ui/src/views/settings/debug_start.rs`), or a page of the first steps with `welcome/0` (the question about reports) to `welcome/6`; preferences and layout kept in memory |
 
 If settings, scenes or the layout are not kept between runs, check that
 none of the debug variables is set: an empty value counts as unset.

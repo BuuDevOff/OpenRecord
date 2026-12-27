@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::start_history::StartRecord;
+use openrecord_application::ports::telemetry_consent::TelemetryConsentStore;
 use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
 
@@ -29,13 +30,36 @@ struct Opened {
     cx: VisualTestContext,
     shell: Entity<Shell>,
     kept: Arc<Kept>,
+    /// The consents to the reports and to both statistics.
+    consents: [Arc<dyn TelemetryConsentStore>; 3],
 }
 
 impl Opened {
     fn new(seen: bool, mode: StartupMode, width: f32, height: f32, language: &str) -> Self {
+        Self::start(seen, false, mode, (width, height), language)
+    }
+
+    /// A start where the question was not answered.
+    fn asked(seen: bool, language: &str) -> Self {
+        Self::start(seen, true, StartupMode::NORMAL, (960.0, 600.0), language)
+    }
+
+    fn start(
+        seen: bool,
+        ask: bool,
+        mode: StartupMode,
+        (width, height): (f32, f32),
+        language: &str,
+    ) -> Self {
         let kept = Arc::new(Kept(AtomicBool::new(seen)));
         let mut services = UiServices::in_memory();
         services.startup.mode = mode;
+        services.startup.ask_telemetry = ask;
+        let consents = [
+            Arc::clone(&services.startup.consent_store),
+            Arc::clone(&services.startup.statistics_store),
+            Arc::clone(&services.startup.usage_store),
+        ];
         services.startup.welcome = Some(Arc::clone(&kept) as Arc<_>);
         let mut app = TestAppContext::single();
         app.set_global(services);
@@ -46,7 +70,12 @@ impl Opened {
         let shell = window.root(&mut app).expect("the shell");
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         cx.simulate_accessibility_activation();
-        let mut opened = Self { cx, shell, kept };
+        let mut opened = Self {
+            cx,
+            shell,
+            kept,
+            consents,
+        };
         opened.settle();
         opened
     }
@@ -80,6 +109,10 @@ impl Opened {
         self.settle();
     }
 
+    fn answers(&self) -> [TelemetryConsent; 3] {
+        [0, 1, 2].map(|at| self.consents[at].consent().unwrap())
+    }
+
     fn tree(&mut self) -> String {
         self.cx
             .update(|window, _| window.debug_a11y_tree_json())
@@ -110,19 +143,54 @@ fn it_shows_once_and_goes_through_its_pages() {
 }
 
 #[test]
-fn the_first_page_says_what_is_sent() {
-    let mut opened = Opened::first("en-US");
-    let tree = opened.tree();
-    assert!(tree.contains("Settings > Privacy turns them off"), "{tree}");
-    opened.cx.update(|_, cx| {
-        cx.global_mut::<UiServices>().startup.telemetry_rule = TelemetryRule::Required;
-    });
-    opened.settle();
-    assert!(opened
-        .tree()
-        .contains("Alpha and beta versions always send"));
-    opened.click("welcome-next");
-    assert!(!opened.draws("welcome-sent-words"));
+fn the_first_page_asks_and_only_its_buttons_answer() {
+    for (button, answer) in [
+        ("welcome-yes", TelemetryConsent::On),
+        ("welcome-no", TelemetryConsent::Off),
+    ] {
+        let mut opened = Opened::asked(false, "en-US");
+        // Its bare keys do nothing, and nothing passes it.
+        opened.keys("enter");
+        opened.keys("escape");
+        assert!(opened.draws("welcome-question"));
+        assert!(!opened.draws("welcome-skip") && !opened.draws("welcome-next"));
+        assert_eq!(opened.answers(), [TelemetryConsent::Off; 3]);
+        assert!(opened.tree().contains("Nothing is sent without your yes"));
+
+        opened.click(button);
+        assert_eq!(opened.answers(), [answer; 3]);
+        assert!(opened.tree().contains("Pick your theme"));
+        assert!(!opened.draws("welcome-back"), "answered once");
+        opened.keys("escape");
+        assert!(opened.kept.seen());
+        // Settings shows the steps again, not the question.
+        let shell = opened.shell.clone();
+        shell.update(&mut opened.cx, Shell::show_welcome);
+        opened.settle();
+        assert!(opened.draws("welcome-dark") && !opened.draws("welcome-question"));
+    }
+}
+
+#[test]
+fn who_saw_the_steps_is_asked_the_question_alone() {
+    let mut opened = Opened::asked(true, "fr-FR");
+    assert!(opened.draws("welcome-question"));
+    opened.click("welcome-no");
+    assert!(!opened.draws("welcome"));
+    assert_eq!(opened.answers(), [TelemetryConsent::Off; 3]);
+}
+
+#[test]
+fn both_answers_look_alike_and_fit_the_smallest_window() {
+    for language in ["en-US", "fr-FR"] {
+        let mut opened = Opened::asked(false, language);
+        let mut at = |name| opened.cx.debug_bounds(name).expect(name);
+        let (yes, no) = (at("welcome-yes"), at("welcome-no"));
+        let (asked, whole) = (at("welcome-question"), at("welcome"));
+        assert_eq!((yes.size, yes.top()), (no.size, no.top()), "{language}");
+        assert!(asked.bottom() < yes.top(), "{language}: {asked:?} {yes:?}");
+        assert!(yes.bottom() <= whole.bottom() && yes.right() <= whole.right());
+    }
 }
 
 #[test]
@@ -187,14 +255,14 @@ fn settings_shows_it_again() {
 fn every_page_fits_the_smallest_window() {
     for language in ["en-US", "fr-FR"] {
         let mut opened = Opened::first(language);
-        for (page, kind) in PAGES.into_iter().enumerate() {
+        for (page, kind) in PAGES.into_iter().enumerate().skip(THEME) {
             let whole = opened.cx.debug_bounds("welcome").expect("open");
             let next = opened.cx.debug_bounds("welcome-next").expect("its button");
             assert!(next.bottom() <= whole.bottom(), "{language}, page {page}");
             let drawn = match kind {
                 Page::Theme => Some("welcome-light"),
                 Page::Tour(..) => Some("welcome-studio"),
-                Page::Channels => None,
+                Page::Question | Page::Channels => None,
             };
             if let Some(drawn) = drawn {
                 let drawn = opened.cx.debug_bounds(drawn).expect("its picture");

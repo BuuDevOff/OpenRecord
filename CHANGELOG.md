@@ -33,10 +33,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   Replay button shows that it is on. It needs an H.264 encoder on the graphics
   card, and is off until you turn it on.
 - **Crash and error reports, performance statistics and usage statistics.**
-  They are always on in alpha and beta versions. In stable versions they will
-  be on, and Settings > Privacy will turn each of them off. The first steps
-  say so before anything is sent. They never hold what you record, a key, a
-  name or a file name; [what they hold](docs/telemetry.md) is listed field by
+  Nothing is sent before you say yes: Open Record asks when it first opens,
+  with a Yes and a No, and Settings > Privacy has a switch for each. They never
+  hold what you record, a key, a name or a file name;
+  [what they hold](docs/telemetry.md) is listed field by
   field.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
