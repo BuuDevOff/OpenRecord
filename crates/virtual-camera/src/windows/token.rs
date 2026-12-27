@@ -18,7 +18,8 @@ impl Drop for Owned {
 }
 
 /// The current process user's SID as a string (`S-1-5-21-...`).
-pub(crate) fn current_user_sid() -> Option<String> {
+#[must_use]
+pub fn current_user_sid() -> Option<String> {
     let mut token = HANDLE::default();
     // SAFETY: GetCurrentProcess returns a pseudo handle that needs no
     // closing; `token` is a valid out-parameter.

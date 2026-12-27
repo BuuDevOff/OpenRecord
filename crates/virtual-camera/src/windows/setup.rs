@@ -14,6 +14,7 @@ use std::io::{self, Read};
 use std::iter;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use openrecord_application::ports::virtual_camera::{
     SetupAvailability, SetupError, VirtualCameraSetup,
@@ -64,7 +65,7 @@ use crate::shared::security::Sid;
 
 /// How long the elevated step may run once the prompt is answered. It
 /// copies one small file and writes a few registry values.
-const STEP_TIMEOUT_MS: u32 = 120_000;
+const STEP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Longest account or domain name `LookupAccountSidW` is given room for.
 const NAME_CAPACITY: u32 = 512;
@@ -461,8 +462,19 @@ pub trait Launcher: Send + Sync + 'static {
 
 /// The operating system's permission prompt (`ShellExecuteExW`, verb
 /// `runas`). The step's window is hidden.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ShellLauncher;
+#[derive(Debug, Clone, Copy)]
+pub struct ShellLauncher {
+    /// How long the step may run once the prompt is answered.
+    pub timeout: Duration,
+}
+
+impl Default for ShellLauncher {
+    fn default() -> Self {
+        Self {
+            timeout: STEP_TIMEOUT,
+        }
+    }
+}
 
 impl Launcher for ShellLauncher {
     fn run_elevated(&self, arguments: &[&str]) -> Result<u32, LaunchError> {
@@ -474,10 +486,11 @@ impl Launcher for ShellLauncher {
         }
         let executable = std::env::current_exe().map_err(|_| LaunchError::Failed)?;
         let parameters = arguments.join(" ");
+        let timeout = u32::try_from(self.timeout.as_millis()).map_err(|_| LaunchError::Failed)?;
         // A thread of its own, so that its COM apartment is its own.
         std::thread::Builder::new()
             .name("camera setup".into())
-            .spawn(move || launch_on_this_thread(&executable, &parameters))
+            .spawn(move || launch_on_this_thread(&executable, &parameters, timeout))
             .map_err(|_| LaunchError::Failed)?
             .join()
             .map_err(|_| LaunchError::Failed)?
@@ -485,11 +498,15 @@ impl Launcher for ShellLauncher {
 }
 
 /// `ShellExecuteExW` wants COM initialised on the calling thread.
-fn launch_on_this_thread(executable: &Path, parameters: &str) -> Result<u32, LaunchError> {
+fn launch_on_this_thread(
+    executable: &Path,
+    parameters: &str,
+    timeout: u32,
+) -> Result<u32, LaunchError> {
     // SAFETY: initialises COM for this thread only; undone below when it
     // succeeded.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    let result = launch_and_wait(executable, parameters);
+    let result = launch_and_wait(executable, parameters, timeout);
     if com.is_ok() {
         // SAFETY: balances the successful CoInitializeEx above.
         unsafe { CoUninitialize() };
@@ -507,7 +524,7 @@ impl Drop for Process {
     }
 }
 
-fn launch_and_wait(executable: &Path, parameters: &str) -> Result<u32, LaunchError> {
+fn launch_and_wait(executable: &Path, parameters: &str, timeout: u32) -> Result<u32, LaunchError> {
     let file: Vec<u16> = executable
         .as_os_str()
         .encode_wide()
@@ -540,7 +557,7 @@ fn launch_and_wait(executable: &Path, parameters: &str) -> Result<u32, LaunchErr
     }
     let process = Process(info.hProcess);
     // SAFETY: a valid process handle we own.
-    if unsafe { WaitForSingleObject(process.0, STEP_TIMEOUT_MS) } != WAIT_OBJECT_0 {
+    if unsafe { WaitForSingleObject(process.0, timeout) } != WAIT_OBJECT_0 {
         return Err(LaunchError::Failed);
     }
     let mut code = 0u32;
@@ -590,7 +607,7 @@ impl WindowsCameraSetup {
     #[must_use]
     pub fn system() -> Self {
         Self::new(
-            ShellLauncher,
+            ShellLauncher::default(),
             system::os_build_number(),
             component_next_to_executable(),
             token::current_user_sid(),

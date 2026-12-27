@@ -49,6 +49,7 @@ use tracing::{debug, info, warn};
 pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
 pub use setup::WindowsCameraSetup;
 pub use shared_memory::RingMapping;
+pub use token::current_user_sid;
 
 use crate::convert::{check_frame, Converter, Source};
 use crate::shared::formats::MEDIA_FORMATS;

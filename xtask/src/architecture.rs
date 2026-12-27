@@ -58,6 +58,7 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-virtual-camera-source", Layer::Adapter),
     ("openrecord-ui", Layer::Ui),
     ("openrecord-desktop", Layer::CompositionRoot),
+    ("openrecord-setup", Layer::CompositionRoot),
     ("openrecord-tests", Layer::IntegrationTests),
     ("xtask", Layer::Tooling),
 ];

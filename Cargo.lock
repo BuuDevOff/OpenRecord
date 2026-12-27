@@ -4793,6 +4793,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrecord-setup"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "flate2",
+ "openrecord-virtual-camera",
+ "windows 0.101.0",
+ "winresource",
+]
+
+[[package]]
 name = "openrecord-storage"
 version = "0.1.0-alpha.2"
 dependencies = [

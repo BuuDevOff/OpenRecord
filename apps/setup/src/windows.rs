@@ -1,0 +1,563 @@
+//! The installer on Windows: [`Host`] with administrator rights, [`Desk`]
+//! with the person's own, and the entry point.
+//!
+//! The tests never run [`System`]'s changes: they would install the
+//! program for real. The release workflow does, on a computer it throws
+//! away (`tools/release/windows/check-installer.ps1`).
+
+#![allow(unsafe_code)]
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use openrecord_virtual_camera::setup as camera;
+use openrecord_virtual_camera::setup::Machine;
+use openrecord_virtual_camera::windows::current_user_sid;
+use openrecord_virtual_camera::windows::setup::{
+    LaunchError, Launcher, ShellLauncher, SystemMachine,
+};
+use windows::core::{Interface, GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, HANDLE};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::LibraryLoader::{
+    SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::{
+    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_ProgramFiles, FOLDERID_PublicDesktop,
+    IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
+};
+
+use crate::arguments::{parse, CommandLine, Start, Step};
+use crate::pack;
+use crate::start::{self, Choices, Desk, OwnCopy, UPDATE_WAIT};
+use crate::step::{self, Camera, Entry, Host, Install, Outcome, Place, PROGRAM, UNINSTALLER};
+
+/// The installation folder, under Program Files.
+const FOLDER: &str = "Open Record";
+/// The shortcuts' file name, in every place.
+const SHORTCUT: &str = "Open Record.lnk";
+/// The id Windows knows the running program by (`APP_USER_MODEL_ID` in
+/// `crates/platform/src/toast.rs`, ADR-0247): its notifications and its
+/// place on the taskbar go by the shortcut that carries it.
+const APP_USER_MODEL_ID: &str = "BuuDevOff.OpenRecord";
+/// Open Record in Windows' list of programs. Never change it: it is the
+/// key of the Inno Setup installer before this one, so that an
+/// installation for all users is taken over rather than listed twice.
+const UNINSTALL_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\\
+                             {76FCCBDD-5E3B-4559-A0E8-1D5934B2F15A}_is1";
+const SITE: &str = "https://github.com/BuuDevOff/OpenRecord";
+
+/// How long the step with administrator rights may take: writing the
+/// files on a slow disk, and the camera.
+const STEP_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long the program may take to set up its camera.
+const CAMERA_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the older installer's uninstaller may take.
+const OWN_COPY_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long the step waits for the program's last processes to end.
+const LAST_PROCESSES: Duration = Duration::from_secs(5);
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
+/// Run the program and return its exit code.
+#[must_use]
+pub fn run() -> i32 {
+    // As the linker's flag does for the libraries loaded at the start.
+    // SAFETY: no pointer; it changes this process's search order only.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    // Not the folder it was started in, which may have to go.
+    if let Some(windows) = windows_dir() {
+        let _ = std::env::set_current_dir(windows);
+    }
+    // SAFETY: this thread, for the whole life of the process.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let outcome = match parse(std::env::args_os().skip(1)) {
+        CommandLine::Refused => Outcome::BadArguments,
+        CommandLine::Step(asked) => return i32::from(run_step(&asked).code()),
+        CommandLine::Start(asked) => begin(asked),
+    };
+    i32::from(outcome.exit_code())
+}
+
+fn begin(asked: Start) -> Outcome {
+    let desk = System;
+    if !asked.silent {
+        // Its window comes next (ADR-0371).
+        return Outcome::BadArguments;
+    }
+    if crate::PACK.is_empty() {
+        return start::uninstall(&desk);
+    }
+    let outcome = start::install(&desk, Choices::UPDATE, UPDATE_WAIT);
+    if outcome.is_done() && asked.relaunch {
+        desk.open_program();
+    }
+    outcome
+}
+
+/// The step with administrator rights.
+fn run_step(asked: &Step) -> Outcome {
+    let Some(dir) = install_dir() else {
+        return Outcome::Failed;
+    };
+    match asked {
+        Step::Uninstall => step::uninstall(&mut System, &dir),
+        Step::Install {
+            user,
+            camera,
+            desktop,
+        } => {
+            let Ok(files) = pack::read(crate::PACK) else {
+                return Outcome::Failed;
+            };
+            let asked = Install {
+                files: &files,
+                version: env!("CARGO_PKG_VERSION"),
+                user,
+                camera: *camera,
+                desktop: *desktop,
+            };
+            step::install(&mut System, &dir, &asked)
+        }
+    }
+}
+
+/// This computer.
+#[derive(Debug, Clone, Copy)]
+pub struct System;
+
+fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// A folder of the shell, `None` when this computer has none.
+fn known_folder(id: &GUID) -> Option<PathBuf> {
+    // SAFETY: the id is alive for the call; no token means this user.
+    let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+    // SAFETY: the shell returns a NUL-terminated string.
+    let units = unsafe { path.as_wide() }.to_vec();
+    // SAFETY: allocated by the shell with CoTaskMemAlloc, unused after.
+    unsafe { CoTaskMemFree(Some(path.0.cast_const().cast())) };
+    Some(OsString::from_wide(&units).into())
+}
+
+/// Where Open Record is installed for every account.
+fn install_dir() -> Option<PathBuf> {
+    Some(known_folder(&FOLDERID_ProgramFiles)?.join(FOLDER))
+}
+
+fn windows_dir() -> Option<PathBuf> {
+    let mut buffer = [0; 512];
+    // SAFETY: the buffer is writable for the length the call is given.
+    let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) };
+    let units = buffer.get(..usize::try_from(length).ok()?)?;
+    (!units.is_empty()).then(|| OsString::from_wide(units).into())
+}
+
+fn shortcut(place: Place) -> Option<PathBuf> {
+    let folder = match place {
+        Place::StartMenu => &FOLDERID_CommonPrograms,
+        Place::Desktop => &FOLDERID_PublicDesktop,
+    };
+    Some(known_folder(folder)?.join(SHORTCUT))
+}
+
+fn failed(what: &str) -> io::Error {
+    io::Error::other(what.to_owned())
+}
+
+/// Wait for `child`; its exit code, `None` when it took longer.
+fn wait(child: &mut Child, timeout: Duration) -> Option<i32> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.code(),
+            Err(_) => return None,
+            Ok(None) if start.elapsed() > timeout => return None,
+            Ok(None) => std::thread::sleep(LOOK_AGAIN),
+        }
+    }
+}
+
+fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+// --- With administrator rights ----------------------------------------------
+
+/// Whether the program file at `path` is running, in any session: Windows
+/// then refuses to open it for writing.
+fn is_open(path: &Path) -> bool {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .is_err_and(|error| {
+            error
+                .raw_os_error()
+                .is_some_and(|code| i64::from(code) == i64::from(ERROR_SHARING_VIOLATION.0))
+        })
+}
+
+impl Host for System {
+    fn runs(&self, path: &Path) -> bool {
+        let start = Instant::now();
+        while is_open(path) {
+            if start.elapsed() > LAST_PROCESSES {
+                return true;
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        false
+    }
+
+    fn register(&mut self, dir: &Path, entry: &Entry) -> io::Result<()> {
+        let program = dir.join(PROGRAM).display().to_string();
+        let uninstaller = format!("\"{}\"", dir.join(UNINSTALLER).display());
+        let texts = [
+            ("DisplayName", "Open Record".to_owned()),
+            ("DisplayVersion", entry.version.clone()),
+            ("DisplayIcon", program),
+            ("Publisher", "BuuDevOff".to_owned()),
+            ("InstallLocation", format!("{}\\", dir.display())),
+            ("QuietUninstallString", format!("{uninstaller} /VERYSILENT")),
+            ("UninstallString", uninstaller),
+            ("URLInfoAbout", SITE.to_owned()),
+            ("HelpLink", format!("{SITE}/issues")),
+            ("URLUpdateInfo", format!("{SITE}/releases")),
+        ];
+        let numbers = [
+            ("NoModify", 1),
+            ("NoRepair", 1),
+            ("EstimatedSize", entry.kibibytes),
+        ];
+        let mut machine = SystemMachine;
+        texts
+            .iter()
+            .try_for_each(|(name, text)| machine.set_string(UNINSTALL_KEY, Some(name), text))
+            .and_then(|()| {
+                numbers
+                    .iter()
+                    .try_for_each(|(name, number)| machine.set_dword(UNINSTALL_KEY, name, *number))
+            })
+            .map_err(|_| failed("the list of programs"))
+    }
+
+    fn unregister(&mut self) -> io::Result<()> {
+        SystemMachine
+            .delete_tree(UNINSTALL_KEY)
+            .map_err(|_| failed("the list of programs"))
+    }
+
+    fn has_shortcut(&self, place: Place) -> bool {
+        shortcut(place).is_some_and(|path| path.is_file())
+    }
+
+    fn add_shortcut(&mut self, place: Place, program: &Path) -> io::Result<()> {
+        let path = shortcut(place).ok_or_else(|| failed("no such folder"))?;
+        write_shortcut(&path, program).map_err(io::Error::other)
+    }
+
+    fn remove_shortcut(&mut self, place: Place) -> io::Result<()> {
+        let Some(path) = shortcut(place) else {
+            return Ok(());
+        };
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    fn has_camera(&self) -> bool {
+        known_folder(&FOLDERID_ProgramFiles)
+            .is_some_and(|folder| camera::installed_component(&folder).is_file())
+    }
+
+    /// Started by this process, the program has administrator rights too.
+    fn camera(&mut self, program: &Path, user: Option<&str>) -> Camera {
+        let mut command = quiet(program);
+        match user {
+            Some(user) => command.args([camera::INSTALL_ARGUMENT, user]),
+            None => command.arg(camera::UNINSTALL_ARGUMENT),
+        };
+        let Ok(mut child) = command.spawn() else {
+            return Camera::Failed;
+        };
+        let code = wait(&mut child, CAMERA_TIMEOUT).and_then(|code| u32::try_from(code).ok());
+        match code.map(camera::Outcome::from_code) {
+            Some(camera::Outcome::Done) => Camera::Done,
+            Some(camera::Outcome::InUse) => Camera::InUse,
+            _ => Camera::Failed,
+        }
+    }
+
+    /// A running program cannot be deleted, but it can be moved.
+    fn delete_running(&mut self, path: &Path) -> io::Result<()> {
+        if fs::remove_file(path).is_ok() || !path.exists() {
+            return Ok(());
+        }
+        let moved = windows_dir().map(|windows| {
+            windows
+                .join("Temp")
+                .join(format!("openrecord-uninstall-{}.exe", std::process::id()))
+        });
+        if let Some(moved) = moved.filter(|moved| fs::rename(path, moved).is_ok()) {
+            // Left in Windows' folder of temporary files at worst.
+            let _ = delete_at_restart(&moved);
+            return Ok(());
+        }
+        delete_at_restart(path)?;
+        path.parent().map_or(Ok(()), delete_at_restart)
+    }
+}
+
+fn delete_at_restart(path: &Path) -> io::Result<()> {
+    let path = wide(path);
+    // SAFETY: the path is NUL-terminated and alive for the call; no new
+    // name means deletion.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(path.as_ptr()),
+            PCWSTR::null(),
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        )
+    }
+    .map_err(io::Error::other)
+}
+
+/// A shortcut at `path` to `program`, carrying [`APP_USER_MODEL_ID`].
+/// Needs COM on this thread ([`run`]).
+fn write_shortcut(path: &Path, program: &Path) -> windows::core::Result<()> {
+    let (path, target) = (wide(path), wide(program));
+    let folder = wide(program.parent().unwrap_or(program));
+    let (key, id) = (PKEY_AppUserModel_ID, PROPVARIANT::from(APP_USER_MODEL_ID));
+    // SAFETY: COM is initialised on this thread; every string is
+    // NUL-terminated and alive until the end; the property's value is
+    // copied by the store.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(PCWSTR(target.as_ptr()))?;
+        link.SetWorkingDirectory(PCWSTR(folder.as_ptr()))?;
+        let store: IPropertyStore = link.cast()?;
+        store.SetValue(&raw const key, &raw const id)?;
+        store.Commit()?;
+        let file: IPersistFile = link.cast()?;
+        file.Save(PCWSTR(path.as_ptr()), true)
+    }
+}
+
+// --- With the person's own rights -------------------------------------------
+
+/// Closes a handle.
+struct Owned(HANDLE);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: opened by this module and closed once.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// The file of the process `id`, when this person may know it.
+fn image_of(id: u32) -> Option<PathBuf> {
+    // SAFETY: no pointer is passed; the handle is closed by its owner.
+    let process = Owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) }.ok()?);
+    let mut buffer = vec![0; 1024];
+    let mut length = u32::try_from(buffer.len()).ok()?;
+    // SAFETY: the buffer is writable for `length` characters, which the
+    // call replaces by the length it wrote.
+    unsafe {
+        QueryFullProcessImageNameW(
+            process.0,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &raw mut length,
+        )
+    }
+    .ok()?;
+    let units = buffer.get(..usize::try_from(length).ok()?)?;
+    Some(OsString::from_wide(units).into())
+}
+
+/// The files of the running programs called `name`.
+fn running(name: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    // SAFETY: no pointer is passed; the handle is closed by its owner.
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return found;
+    };
+    let snapshot = Owned(snapshot);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: the snapshot is open and `entry` carries its size, as both
+    // calls want.
+    let mut more = unsafe { Process32FirstW(snapshot.0, &raw mut entry) };
+    while more.is_ok() {
+        let units = entry.szExeFile;
+        let end = units.iter().position(|unit| *unit == 0);
+        let file = String::from_utf16_lossy(&units[..end.unwrap_or(units.len())]);
+        if file.eq_ignore_ascii_case(name) {
+            found.extend(image_of(entry.th32ProcessID));
+        }
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot.0, &raw mut entry) };
+    }
+    found
+}
+
+/// The folder of a copy an older installer put in this person's folders.
+fn own_copy_dir() -> Option<PathBuf> {
+    let (key, value) = (wide(UNINSTALL_KEY), wide("InstallLocation"));
+    let mut buffer = vec![0_u16; 1024];
+    let mut size = u32::try_from(buffer.len() * 2).ok()?;
+    // SAFETY: both names are NUL-terminated and the buffer is writable for
+    // `size` bytes, all alive for the call.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&raw mut size),
+        )
+    };
+    let end = buffer.iter().position(|unit| *unit == 0)?;
+    let dir = PathBuf::from(OsString::from_wide(&buffer[..end]));
+    (status == ERROR_SUCCESS && dir.is_absolute() && dir.join(UNINSTALLER).is_file()).then_some(dir)
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    one.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
+}
+
+impl Desk for System {
+    fn open_record_runs(&self) -> bool {
+        let programs: Vec<PathBuf> = [install_dir(), own_copy_dir()]
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.join(PROGRAM))
+            .collect();
+        running(PROGRAM)
+            .iter()
+            .any(|image| programs.iter().any(|program| same_file(image, program)))
+    }
+
+    fn pause(&self, time: Duration) {
+        std::thread::sleep(time);
+    }
+
+    fn user(&self) -> Option<String> {
+        current_user_sid()
+    }
+
+    fn elevated(&self, step: &Step) -> Outcome {
+        let launcher = ShellLauncher {
+            timeout: STEP_TIMEOUT,
+        };
+        match launcher.run_elevated(&step.arguments()) {
+            Ok(code) => Outcome::from_code(code),
+            Err(LaunchError::Declined) => Outcome::Declined,
+            Err(LaunchError::Failed) => Outcome::Failed,
+        }
+    }
+
+    fn own_copy(&self) -> Option<OwnCopy> {
+        own_copy_dir().map(|_| OwnCopy {
+            on_desktop: known_folder(&FOLDERID_Desktop)
+                .is_some_and(|desktop| desktop.join(SHORTCUT).is_file()),
+        })
+    }
+
+    fn remove_own_copy(&self) -> bool {
+        let Some(dir) = own_copy_dir() else {
+            return true;
+        };
+        let start = Instant::now();
+        let uninstaller = dir.join(UNINSTALLER);
+        let started = quiet(&uninstaller)
+            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            .spawn();
+        if started.is_err() {
+            return false;
+        }
+        // It goes on in a copy of itself: its end is that it is gone. Its
+        // folder may stay, empty, while the program that started the
+        // update has it as its own.
+        while uninstaller.exists() || own_copy_dir().is_some() {
+            if start.elapsed() > OWN_COPY_TIMEOUT {
+                return false;
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
+        true
+    }
+
+    fn open_program(&self) -> bool {
+        install_dir().is_some_and(|dir| quiet(&dir.join(PROGRAM)).current_dir(&dir).spawn().is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_program_is_found_among_the_running_ones() {
+        let own = std::env::current_exe().unwrap();
+        let name = own.file_name().unwrap().to_str().unwrap();
+        assert!(running(name).iter().any(|image| same_file(image, &own)));
+        assert_eq!(running("no such program.exe").len(), 0);
+        // Windows refuses to write into a program that runs.
+        assert!(is_open(&own));
+        assert!(!is_open(Path::new("no such file")));
+    }
+
+    #[test]
+    fn a_shortcut_carries_the_programs_id() {
+        // SAFETY: this test's thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let link = std::env::temp_dir().join(format!("openrecord-link-{}.lnk", std::process::id()));
+        write_shortcut(&link, &std::env::current_exe().unwrap()).unwrap();
+        let bytes = fs::read(&link).unwrap();
+        let _ = fs::remove_file(&link);
+        let id: Vec<u8> = APP_USER_MODEL_ID
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(bytes.windows(id.len()).any(|part| part == id));
+    }
+
+    #[test]
+    fn it_installs_under_program_files() {
+        let dir = install_dir().unwrap();
+        assert!(dir.is_absolute() && dir.ends_with(FOLDER));
+        assert!(windows_dir().is_some_and(|windows| windows.is_dir()));
+    }
+}

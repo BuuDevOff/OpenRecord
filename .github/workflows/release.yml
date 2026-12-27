@@ -77,7 +77,7 @@ jobs:
           python3 tools/release/release.py plan --event "$EVENT" --sha "$SHA" | tee -a "$GITHUB_OUTPUT"
 
   # Each platform's program is built, then made into its installer and
-  # checked on the same runner: Inno Setup runs on Windows, hdiutil on macOS.
+  # checked on the same runner: hdiutil runs on macOS only.
   build:
     name: Build (${{ matrix.platform }})
     needs: [plan, notices]
@@ -243,22 +243,44 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: tools\release\windows\sign.ps1 stage\openrecord.exe stage\openrecord_virtual_camera_source.dll
 
-      # Inno Setup is installed on the Windows runner image.
-      - name: Make the Windows installer
+      # Open Record's own installer (apps/setup, ADR-0371), built twice:
+      # without files it is the uninstaller, which then goes with the files
+      # into the second one. Those are in a folder of their own: the staged
+      # folder becomes the portable archive, which has no uninstaller.
+      - name: Make the uninstaller
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked -p openrecord-setup
+          cp -r stage setup-files
+          cp "$CARGO_TARGET_DIR/release/openrecord-setup.exe" setup-files/unins000.exe
+
+      - name: Sign the uninstaller
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          NUMERIC: ${{ needs.plan.outputs.numeric }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: tools\release\windows\sign.ps1 setup-files\unins000.exe
+
+      - name: Make the Windows installer
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
           LABEL: ${{ needs.plan.outputs.label }}
         run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DAppNumericVersion=$env:NUMERIC" `
-            "/DStageDir=$PWD\stage" "/DOutputDir=$PWD\dist" `
-            "/DOutputBaseFilename=OpenRecord-$env:LABEL-windows-x64-setup" `
-            tools\release\windows\openrecord.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem dist
+          OPENRECORD_SETUP_STAGE="$(cygpath -m "$PWD/setup-files")" \
+            cargo build --release --locked -p openrecord-setup
+          cp "$CARGO_TARGET_DIR/release/openrecord-setup.exe" "dist/OpenRecord-$LABEL-windows-x64-setup.exe"
+          ls -l setup-files dist
+
+      - name: Check what the installer and the uninstaller need
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        run: cargo run --locked -p xtask -- check-program setup-files/unins000.exe dist/*-setup.exe
 
       - name: Sign the Windows installer
         id: signed-setup
@@ -300,10 +322,8 @@ jobs:
           try { tools\release\windows\sign.ps1 $copy } catch { $refused = $true; "Refused as it should be: $_" }
           if (-not $refused) { throw 'an untrusted signature was taken for a valid one' }
 
-      # What the upgrade and the rollback start from: the installer of the
-      # latest release, or, before there is one, an installer of these same
-      # files under an older version, with a program that differs.
-      - name: Get an older installer
+      # What the update starts from: the installer of the latest release.
+      - name: Get the installer before this one
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         env:
@@ -314,28 +334,18 @@ jobs:
           New-Item -ItemType Directory previous | Out-Null
           $tag = gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""'
           if ($LASTEXITCODE -ne 0) { throw 'cannot list the releases' }
-          if ($tag) {
-            gh release download $tag --pattern '*-windows-x64-setup.exe' --dir previous
-            if ($LASTEXITCODE -ne 0) { throw "cannot download the installer of $tag" }
-            "Older installer: the one of $tag."
-          } else {
-            Copy-Item -Recurse stage stage-previous
-            [IO.File]::AppendAllText("$PWD\stage-previous\openrecord.exe", 'older')
-            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-            & $iscc /Qp '/DAppVersion=0.0.0-previous' '/DAppNumericVersion=0.0.0' `
-              "/DStageDir=$PWD\stage-previous" "/DOutputDir=$PWD\previous" `
-              '/DOutputBaseFilename=previous-setup' tools\release\windows\openrecord.iss
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            'Older installer: no release yet, one made for this check.'
-          }
+          if (-not $tag) { throw 'no release to update from' }
+          gh release download $tag --pattern '*-windows-x64-setup.exe' --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "cannot download the installer of $tag" }
+          "The installer of $tag."
 
-      # Clean install and uninstall, then upgrade, rollback, upgrade and
-      # uninstall with a user's settings in place.
+      # Install, repair, camera, uninstall, then the update of the latest
+      # release as Open Record starts it.
       - name: Check the Windows installer
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
-          tools\release\windows\check-installer.ps1 -Stage stage `
+          tools\release\windows\check-installer.ps1 -Files setup-files `
             -Setup (Get-ChildItem dist\*-setup.exe).FullName `
             -Previous (Get-ChildItem previous\*.exe).FullName
 

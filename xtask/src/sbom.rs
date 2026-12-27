@@ -27,6 +27,10 @@ const PROGRAM: &str = "openrecord-desktop";
 /// The component shipped beside it on Windows (ADR-0033).
 const CAMERA: &str = "openrecord-virtual-camera-source";
 
+/// The installer, whose code is also the uninstaller it puts beside the
+/// program on Windows (ADR-0371).
+const SETUP: &str = "openrecord-setup";
+
 /// The registry the workspace takes crates from, as Cargo names it.
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
@@ -224,6 +228,7 @@ fn document(
     let mut roots = vec![program.id.as_str()];
     if target.contains("windows") {
         roots.push(find(CAMERA)?.id.as_str());
+        roots.push(find(SETUP)?.id.as_str());
     }
     let linked = reached(&roots, &nodes, &packages, false);
     let all = reached(&roots, &nodes, &packages, true);
@@ -332,6 +337,7 @@ mod tests {
             "packages": [
                 package("app", PROGRAM, json!("LicenseRef-Own"), "bin", false),
                 package("cam", CAMERA, json!("LicenseRef-Own"), "cdylib", false),
+                package("set", SETUP, json!("LicenseRef-Own"), "bin", false),
                 package("lib", "linked", json!("MIT/Apache-2.0"), "lib", true),
                 package("mac", "derive", json!("MIT"), "proc-macro", true),
                 package("par", "parser", json!("MIT"), "lib", true),
@@ -378,9 +384,10 @@ mod tests {
         );
         assert_eq!(linux["bomFormat"], "CycloneDX");
         assert_eq!(linux["metadata"]["component"]["name"], "openrecord");
-        // The camera component ships on Windows only.
+        // The camera component and the installer ship on Windows only.
         let windows = document(&graph(), &sums(), "x86_64-pc-windows-msvc").unwrap();
         assert!(scopes(&windows).contains(&(CAMERA, "required")));
+        assert!(scopes(&windows).contains(&(SETUP, "required")));
     }
 
     #[test]
@@ -407,7 +414,7 @@ mod tests {
         let error = document(&graph(), &missing, "x86_64-unknown-linux-gnu").unwrap_err();
         assert!(matches!(error, SbomError::NoChecksum(_)), "{error}");
         let mut unlicensed = graph();
-        unlicensed.packages[2].license = None;
+        unlicensed.packages[3].license = None;
         let error = document(&unlicensed, &sums(), "x86_64-unknown-linux-gnu").unwrap_err();
         assert!(matches!(error, SbomError::NoLicense(_)), "{error}");
     }
