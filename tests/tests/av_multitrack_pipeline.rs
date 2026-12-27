@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -116,6 +116,8 @@ const PCM_BACKEND: &str = "test.pcm-as-aac";
 #[derive(Debug)]
 struct Feeder {
     stop: Arc<AtomicBool>,
+    /// Milliseconds the thread sleeps before its next delivery.
+    stall_ms: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
     /// Media-clock time of device frame 0, per endpoint.
     starts: Arc<Mutex<HashMap<String, i64>>>,
@@ -124,13 +126,17 @@ struct Feeder {
 impl Feeder {
     fn start(backend: FakeDeviceBackend, clock: Arc<dyn MediaClock>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let stall_ms = Arc::new(AtomicU64::new(0));
         let starts = Arc::new(Mutex::new(HashMap::new()));
         let thread = {
             let stop = Arc::clone(&stop);
+            let stall_ms = Arc::clone(&stall_ms);
             let starts = Arc::clone(&starts);
             std::thread::spawn(move || {
                 let mut devices: Vec<(FakeStream, SimDevice)> = Vec::new();
                 while !stop.load(Ordering::Acquire) {
+                    let stall = stall_ms.swap(0, Ordering::AcqRel);
+                    std::thread::sleep(Duration::from_millis(stall));
                     let now = clock.now().as_nanos().unwrap();
                     for stream in backend.running_streams() {
                         if devices.iter().any(|(known, _)| known.same_stream(&stream)) {
@@ -161,9 +167,16 @@ impl Feeder {
         };
         Self {
             stop,
+            stall_ms,
             thread: Some(thread),
             starts,
         }
+    }
+
+    /// Deliver nothing for `ms` milliseconds, then everything due since,
+    /// as when a busy machine wakes the device thread late.
+    fn stall(&self, ms: u64) {
+        self.stall_ms.store(ms, Ordering::Release);
     }
 
     fn starts(&self) -> HashMap<String, i64> {
@@ -858,27 +871,31 @@ fn wait_for_streams(backend: &FakeDeviceBackend, count: usize) {
 }
 
 /// Print the engine's per-source counters and say whether every source
-/// ran without an overrun, an underrun, a gap or a resync: a machine
-/// too busy to run the synthetic device threads on time makes the
-/// engine fill or skip audio, which moves the clicks.
+/// ran without an overrun, an underrun, a gap, a resync or an idle
+/// resume: a machine too busy to run the synthetic device threads on
+/// time makes the engine fill or skip audio, which moves or removes
+/// clicks. The synthetic devices never go quiet by themselves, so a
+/// loopback source that was idle was served late.
 fn engine_was_clean(engine: &AudioEngine) -> bool {
     let mut clean = true;
     for source in engine.metrics().sources {
         println!(
             "engine source {:?}: {:?}, {} packets, {} overrun frames, {} underrun blocks, \
-             {} gap frames, {} resyncs",
+             {} gap frames, {} resyncs, {} idle resumes",
             source.key,
             source.status,
             source.packets,
             source.overrun_frames,
             source.underrun_blocks,
             source.gap_frames,
-            source.resyncs
+            source.resyncs,
+            source.idle_resumes
         );
         clean &= source.overrun_frames == 0
             && source.underrun_blocks == 0
             && source.gap_frames == 0
-            && source.resyncs == 0;
+            && source.resyncs == 0
+            && source.idle_resumes == 0;
     }
     clean
 }
@@ -1051,6 +1068,36 @@ fn sync_offsets_move_each_recorded_track_by_its_own_offset() {
     }
     println!("sync offsets per track (ms): {SYNC_OFFSETS_MS:?}");
     check_clicks(&tracks, &starts, origin, len, None);
+}
+
+/// A device thread woken later than the engine's latency leaves a hole in
+/// the mix. The engine counts it as an idle loopback, not as an underrun,
+/// and the click checks must see it.
+#[test]
+fn a_late_device_thread_is_not_a_clean_run() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = tone_backend(true);
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
+    let routing = validate(&six_track_document()).unwrap();
+    engine.apply(build_plan(&routing)).unwrap();
+    wait_for_streams(&backend, 6);
+    std::thread::sleep(Duration::from_millis(400));
+
+    feeder.stall(250);
+    // The hole is counted once a source reads its device again.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while engine.metrics().sources.iter().all(|s| s.idle_resumes == 0) {
+        assert!(std::time::Instant::now() < deadline, "no source resumed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let clean = engine_was_clean(&engine);
+    engine.shutdown();
+    assert!(!clean, "a hole in every source went unnoticed");
 }
 
 /// A pause in the middle of a recording cuts the same span out of the
