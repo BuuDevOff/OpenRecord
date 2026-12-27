@@ -54,16 +54,17 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
-### 2026-12-28 — First real stream, to YouTube
+### 2026-12-28 — First real streams: YouTube, Twitch and Kick
 
 - Task / milestone: `TASK.md` 9 (streaming) and 17 (Instant Delay), section 3
   of `docs/owner-checks.md`.
 - Result, reported by the owner: a stream to YouTube works and is stable, and
-  so does the Instant Delay on it. The first time a real platform received a
-  stream from Open Record.
+  so does the Instant Delay on it. Twitch and Kick were set up and tried, and
+  work well. The first time real platforms received a stream from Open Record.
 - Limitations: a person's report, not a measurement. The length, bitrate, codec
-  and length of the delay were not noted. Not tried: a network drop on a real
-  platform, Twitch, Kick, several platforms at once.
+  and length of the delay were not noted, nor whether the delay was used on
+  Twitch and Kick. Not reported: a network drop on a real platform, several
+  platforms at once.
 
 ### 2026-12-27 — A test version needs its reports, and keys from the server
 

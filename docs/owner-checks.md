@@ -178,9 +178,10 @@ Virtual camera and installer:
 
 ## 3. With an account or a real server
 
-- [x] **One Go Live to a real channel.** Done on YouTube, reported by the
-  owner on 2026-12-28: the stream works and is stable. Its length, bitrate
-  and codec were not noted. Twitch, Kick and the others are still to try.
+- [x] **One Go Live to a real channel.** Done on YouTube, Twitch and Kick,
+  each set up and tried, reported by the owner on 2026-12-28: they work, and
+  YouTube's was said to be stable. Length, bitrate and codec were not noted.
+  The other platforms are still to try.
 - [ ] The same with an Instant Delay. Done on YouTube, reported by the owner
   on 2026-12-28: it works. Left, with a delay of 60 seconds: say what the platform
   shows while the delay builds, and after a drop of the network.
