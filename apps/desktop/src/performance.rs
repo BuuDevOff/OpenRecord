@@ -458,13 +458,28 @@ impl Sender {
         }
     }
 
-    /// Send the oldest summary that waits, if it is time.
-    fn send(&mut self, statistics: &Statistics, reports: &dyn PerformanceReports, now: Instant) {
+    /// Send the oldest summary that waits, if it is time; the oldest of
+    /// `only`, when that is all that may go now.
+    fn send(
+        &mut self,
+        statistics: &Statistics,
+        reports: &dyn PerformanceReports,
+        now: Instant,
+        only: Option<Told>,
+    ) {
         let Some(files) = statistics.files.as_ref().filter(|_| now >= self.next) else {
             return;
         };
-        let Some(waiting) = files.outbox.oldest(SystemTime::now()) else {
-            self.next = now + FIRST_RETRY;
+        let today = SystemTime::now();
+        let waiting = only.map_or_else(
+            || files.outbox.oldest(today),
+            |told| files.outbox.oldest_of(told, today),
+        );
+        let Some(waiting) = waiting else {
+            // What may not go now is looked for again once it may.
+            if only.is_none() {
+                self.next = now + FIRST_RETRY;
+            }
             return;
         };
         self.sending.store(true, Ordering::Release);
@@ -574,13 +589,25 @@ fn run(
             }
         }
         if let Some(usage) = &mut usage {
-            if let Some(report) = usage.look(&activity, &mut readings, looked) {
+            // One waits at a time: without a connection the totals grow, and
+            // leave the summaries their place.
+            let room = || {
+                let waiting = files.outbox.oldest_of(Told::Usage, SystemTime::now());
+                waiting.is_none()
+            };
+            if let Some(report) = usage.look(&activity, &mut readings, looked, room) {
                 keep(Told::Usage, &reports.usage_written(&report), &known);
                 sender.hurry(looked);
             }
         }
-        if activity == Activity::Idle && !watch.measures() {
-            sender.send(statistics, reports, looked);
+        // The totals are a few hundred bytes: they go at once. A summary waits
+        // for the recording or the stream to end.
+        match activity {
+            Activity::Idle if !watch.measures() => sender.send(statistics, reports, looked, None),
+            Activity::Running(_) => {
+                sender.send(statistics, reports, looked, Some(Told::Usage));
+            }
+            Activity::Idle | Activity::Unknown => {}
         }
     }
 }

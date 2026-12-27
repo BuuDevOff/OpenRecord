@@ -47,12 +47,14 @@ impl Usage {
         }
     }
 
-    /// Add what the look at `now` found; the report, once a week.
+    /// Add what the look at `now` found; the report, when there is something
+    /// to tell and `room` for it: until then it is added to the totals.
     pub(super) fn look(
         &mut self,
         activity: &Activity,
         readings: &mut dyn Readings,
         now: Instant,
+        room: impl FnOnce() -> bool,
     ) -> Option<UsageReport> {
         let since = now.saturating_duration_since(self.last);
         self.last = now;
@@ -104,7 +106,11 @@ impl Usage {
             self.log.keep();
             self.kept = now;
         }
-        let (days, totals) = self.log.told(SystemTime::now())?;
+        let today = SystemTime::now();
+        if !self.log.is_due(today) || !room() {
+            return None;
+        }
+        let (days, totals) = self.log.told(today)?;
         let (language, dark) = readings.look_chosen();
         Some(UsageReport {
             id: random_id(),

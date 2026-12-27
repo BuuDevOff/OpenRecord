@@ -11,6 +11,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Changed
+
+- Usage statistics are sent as you use the app, once a minute at most, instead
+  of once a week. The question is asked again: a yes to one report a week is
+  not a yes to this.
+
 ### Fixed
 
 - First steps: a platform you have signed in to shows a grey "Connected"

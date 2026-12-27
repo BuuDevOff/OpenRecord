@@ -13,7 +13,8 @@
 //!   (ADR-0368), a question of its own, in `performance-consent.txt`:
 //!   `statistics-2` or `off`; `statistics` was the yes to a shorter list
 //!   (ADR-0369). And the one to usage statistics, in `usage-consent.txt`:
-//!   `usage` or `off`.
+//!   `usage-2` or `off`; `usage` was the yes to one report a week
+//!   (ADR-0381).
 //! - [`FileStatisticsLevel`]: `statistics-level.txt`, `standard`,
 //!   `advanced`, or `diagnostic` and when it ends.
 //! - [`FileReportMark`]: `reports-sent.txt`, the time of the last crash
@@ -171,7 +172,7 @@ impl FileTelemetryConsent {
     pub fn for_usage(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            yes: "usage",
+            yes: "usage-2",
         }
     }
 }
@@ -183,7 +184,7 @@ impl TelemetryConsentStore for FileTelemetryConsent {
         Ok(match text.as_deref().map(str::trim) {
             Some(said) if said == self.yes => TelemetryConsent::On,
             // Never asked, or asked about something shorter (ADR-0367).
-            None | Some("off" | "on" | "statistics") => TelemetryConsent::Off,
+            None | Some("off" | "on" | "statistics" | "usage") => TelemetryConsent::Off,
             Some(_) => {
                 warn!("the telemetry consent is not readable; telemetry stays off");
                 TelemetryConsent::Off
@@ -357,6 +358,12 @@ mod tests {
         assert_eq!(kept.consent().unwrap(), TelemetryConsent::On);
         let usage = FileTelemetryConsent::for_usage(&path);
         assert_eq!(usage.consent().unwrap(), TelemetryConsent::Off);
+        // The yes to one report a week is no yes to one as things happen.
+        fs::write(&path, "usage\n").unwrap();
+        assert_eq!(usage.consent().unwrap(), TelemetryConsent::Off);
+        assert!(!usage.answered(), "asked again");
+        usage.save_consent(TelemetryConsent::On).unwrap();
+        assert_eq!(usage.consent().unwrap(), TelemetryConsent::On);
     }
 
     #[test]

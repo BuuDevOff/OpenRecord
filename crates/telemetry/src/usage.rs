@@ -18,8 +18,10 @@ use crate::state_files::{read, replace};
 /// Name of the file inside the per-user config directory.
 pub const USAGE_FILE: &str = "usage-statistics.txt";
 
-/// How long totals are added up before they are told.
-pub const USAGE_TIME: Duration = Duration::from_hours(7 * 24);
+/// The least time between two tellings: what happens meanwhile goes together.
+pub const USAGE_TIME: Duration = Duration::from_mins(1);
+/// How much time open is told by itself, with nothing else to tell.
+const OPEN_TOLD: u64 = 60 * 60;
 
 const DAY: u64 = 24 * 60 * 60;
 /// What the server takes as the most days.
@@ -80,18 +82,39 @@ impl UsageLog {
         self.totals.add(used, more);
     }
 
-    /// The totals and the days they cover, once they are to be told at
-    /// `now`; they start again at zero.
+    /// Whether there is something to tell at `now`: something was done, or
+    /// an hour went by, and the last telling is [`USAGE_TIME`] old.
+    #[must_use]
+    pub fn is_due(&self, now: SystemTime) -> bool {
+        let done = Used::ALL
+            .into_iter()
+            .any(|used| !used.is_time() && self.totals.get(used) > 0);
+        (done || self.totals.get(Used::OpenSeconds) >= OPEN_TOLD) && self.covered(now) >= USAGE_TIME
+    }
+
+    /// The totals and the days they cover, when [`Self::is_due`] at `now`;
+    /// they start again at zero. Whole minutes are told: the seconds over
+    /// stay for the next time.
     pub fn told(&mut self, now: SystemTime) -> Option<(u32, UsageTotals)> {
-        let covered = now.duration_since(self.since).unwrap_or_default();
-        if covered < USAGE_TIME {
+        if !self.is_due(now) {
             return None;
         }
-        let days = covered.as_secs().div_ceil(DAY).clamp(1, MOST_DAYS);
+        let days = self
+            .covered(now)
+            .as_secs()
+            .div_ceil(DAY)
+            .clamp(1, MOST_DAYS);
         self.since = now;
         let totals = std::mem::take(&mut self.totals);
+        for used in Used::ALL.into_iter().filter(|used| used.is_time()) {
+            self.totals.add(used, totals.get(used) % 60);
+        }
         self.save(true);
         Some((u32::try_from(days).unwrap_or(1), totals))
+    }
+
+    fn covered(&self, now: SystemTime) -> Duration {
+        now.duration_since(self.since).unwrap_or_default()
     }
 
     /// Write the totals down.
@@ -166,7 +189,6 @@ mod tests {
         // It crashes: nothing marks its end.
         drop(second);
         let mut third = UsageLog::begin(&file.0, "1.1.0", false, at(2));
-        assert_eq!(third.told(at(3)), None, "a week is not over");
         let (days, totals) = third.told(at(9)).unwrap();
         assert_eq!(days, 9);
         for (used, count) in [
@@ -179,6 +201,19 @@ mod tests {
             assert_eq!(totals.get(used), count, "{}", used.name());
         }
         assert_eq!(third.totals, UsageTotals::default());
+        // The next thing done waits a minute; time alone waits an hour, and
+        // the seconds over a minute are kept.
+        let after = |seconds| at(9) + Duration::from_secs(seconds);
+        assert_eq!(third.told(after(90)), None, "nothing was done");
+        third.add(Used::Recordings, 1);
+        third.add(Used::OpenSeconds, 90);
+        assert_eq!(third.told(after(59)), None, "too soon");
+        let (days, totals) = third.told(after(60)).unwrap();
+        assert_eq!((days, totals.get(Used::Recordings)), (1, 1));
+        assert_eq!(third.totals.get(Used::OpenSeconds), 30);
+        assert_eq!(third.told(after(3600)), None);
+        third.add(Used::OpenSeconds, OPEN_TOLD);
+        assert!(third.told(after(3700)).is_some());
         third.end();
         let fourth = UsageLog::begin(&file.0, "1.1.0", false, at(10));
         assert_eq!(fourth.totals.get(Used::Starts), 1);

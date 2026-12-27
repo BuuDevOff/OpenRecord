@@ -22,7 +22,7 @@ choice.
 - [Performance statistics](#performance-statistics): one summary for each
   recording or stream.
 - [Usage statistics](#usage-statistics): counts added up on your computer,
-  sent once a week at most.
+  sent as you use the app.
 - [What is never sent](#what-is-never-sent)
 - [What is not measured](#what-is-not-measured), and why.
 
@@ -239,8 +239,12 @@ one processor core, and one summary of 5,256 bytes for each recording
 
 ## Usage statistics
 
-Open Record adds these up in a file on your computer
-and sends the totals once seven days have passed, then starts again at zero.
+Open Record adds these up in a file on your computer, sends the totals when
+something was done, once a minute at most, then starts again at zero
+([ADR-0381](adr/0381-usage-totals-as-they-happen.md)). They also go during a
+recording or a stream: a few hundred bytes. With nothing done, the time open is
+sent once an hour. Without a connection they add up until there is one. The
+first files of 0.1.0-alpha.3 sent them once a week.
 
 | Field | Meaning |
 |---|---|

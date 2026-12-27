@@ -107,7 +107,19 @@ impl Outbox {
     /// those that do not read, are dropped.
     #[must_use]
     pub fn oldest(&self, now: SystemTime) -> Option<Waiting> {
-        self.list().into_iter().find_map(|(path, stamp, told)| {
+        Self::first_of(self.list(), now)
+    }
+
+    /// The oldest text of that kind that waits, as [`Self::oldest`].
+    #[must_use]
+    pub fn oldest_of(&self, told: Told, now: SystemTime) -> Option<Waiting> {
+        let mut waiting = self.list();
+        waiting.retain(|(_, _, kind)| *kind == told);
+        Self::first_of(waiting, now)
+    }
+
+    fn first_of(waiting: Vec<(PathBuf, u64, Told)>, now: SystemTime) -> Option<Waiting> {
+        waiting.into_iter().find_map(|(path, stamp, told)| {
             let written = UNIX_EPOCH + Duration::from_millis(stamp);
             let too_old = now
                 .duration_since(written)

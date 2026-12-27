@@ -350,8 +350,12 @@ fn usage_counts_what_was_started_and_for_how_long() {
     let mut now = Instant::now();
     let mut usage = Usage::new(log, 0, now);
     let mut fake = Fake::default();
-    // A week passed: the first look tells it.
-    let first = usage.look(&Activity::Idle, &mut fake, now).unwrap();
+    // What cannot be sent yet stays in the totals; then the first look tells it.
+    let full = usage.look(&Activity::Idle, &mut fake, now, || false);
+    assert_eq!(full, None);
+    let first = usage
+        .look(&Activity::Idle, &mut fake, now, || true)
+        .unwrap();
     assert_eq!((first.days, first.totals.get(Used::Starts)), (8, 2));
     assert_eq!(
         (first.language.as_deref(), first.dark),
@@ -376,7 +380,7 @@ fn usage_counts_what_was_started_and_for_how_long() {
         &recording,
     ] {
         now += Duration::from_millis(5500);
-        assert_eq!(usage.look(activity, &mut fake, now), None);
+        assert_eq!(usage.look(activity, &mut fake, now, || true), None);
     }
     usage.end(now);
     let kept = std::fs::read_to_string(&file).unwrap();
@@ -502,6 +506,34 @@ fn a_no_deletes_what_waits_and_holds_even_when_it_cannot_be_saved() {
     assert!(!allowed, "a yes not kept is no yes");
 }
 
+#[test]
+fn the_totals_go_during_a_recording_and_a_summary_waits_for_its_end() {
+    let dir = TempDir::new("live");
+    let statistics = kept_in(&dir, false);
+    for told in [Told::Performance, Told::Usage] {
+        let consent = statistics.consent_to(told);
+        consent.save_consent(TelemetryConsent::On).unwrap();
+    }
+    let outbox = &statistics.files.as_ref().unwrap().outbox;
+    let today = SystemTime::now();
+    outbox.put(Told::Performance, "summary", today).unwrap();
+    let fake = Fake {
+        activity: Some(Activity::Running(recorded(1080))),
+        ..Fake::default()
+    };
+    // Something was done before: due at the first look.
+    let before = today - Duration::from_hours(1);
+    UsageLog::begin(dir.0.join(USAGE_FILE), "1.0.0", false, before).end();
+    let (sent, texts) = channel();
+    let period = Duration::from_millis(2);
+    let measuring = start(&statistics, fake, Server(sent, Ok(())), period);
+    let first = texts.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(first, "usage");
+    assert!(texts.recv_timeout(Duration::from_millis(80)).is_err());
+    assert!(outbox.oldest_of(Told::Performance, today).is_some());
+    drop(measuring);
+}
+
 /// What a sender did at `now` with a text waiting and `answer` given.
 fn sent_at(
     sender: &mut Sender,
@@ -510,7 +542,7 @@ fn sent_at(
     answer: Result<(), NotReceived>,
 ) -> usize {
     let (sent, texts) = channel();
-    sender.send(statistics, &Server(sent, answer), now);
+    sender.send(statistics, &Server(sent, answer), now, None);
     texts.try_iter().count()
 }
 

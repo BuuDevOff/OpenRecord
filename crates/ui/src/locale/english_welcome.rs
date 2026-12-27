@@ -28,7 +28,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WelcomeAskHelp, "They help us fix bugs and improve the app. Nothing is sent without your yes."),
     (Key::WelcomeAskReports, "The error and where it happened in the program, the last lines of the log, your versions of the app and of Windows."),
     (Key::WelcomeAskStatistics, "How each recording or stream ran: your computer’s parts, the video settings, the kinds of sources and platforms, what was lost."),
-    (Key::WelcomeAskUsage, "How often and how long you use the app, once a week, with its language and theme."),
+    (Key::WelcomeAskUsage, "How often and how long you use the app, as you use it, with its language and theme."),
     (Key::WelcomeAskChange, "You can choose each one, and change your mind, in Settings > Privacy."),
     (Key::WelcomeAskNeeded, "Alpha and beta versions need them: without your yes, nothing is sent and the app stays closed."),
     (Key::WelcomeAskNeededChange, "You can stop in Settings > Privacy. An alpha or a beta then closes until you turn it on again."),

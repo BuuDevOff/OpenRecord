@@ -1,6 +1,6 @@
 //! What the usage statistics count (ADR-0369), with a consent of their
-//! own: totals added up on this computer and told about once a week.
-//! Nothing in them says when something was done, only how often.
+//! own: totals added up on this computer and told as things are done, once a
+//! minute at most (ADR-0381). They say how often, and nothing on who.
 
 /// Something counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,6 +50,15 @@ impl Used {
         Self::RecordingSeconds,
         Self::StreamingSeconds,
     ];
+
+    /// Whether it counts seconds.
+    #[must_use]
+    pub const fn is_time(self) -> bool {
+        matches!(
+            self,
+            Self::OpenSeconds | Self::RecordingSeconds | Self::StreamingSeconds
+        )
+    }
 
     /// Its name, in the file and, for a count, in a report.
     #[must_use]
