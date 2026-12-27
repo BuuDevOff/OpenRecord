@@ -37,16 +37,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyCrashLogs,
         "When Open Record crashes, it writes a crash log in the crash-logs folder of your \
          settings folder, with keys, paths and quoted names removed. The last ten are kept. \
-         They are sent only if you allow it below.",
+         What is sent of them is said below.",
     ),
     (Key::PrivacyTelemetry, "Crash and error reports"),
     (Key::PrivacyTelemetryConsent, "Send crash and error reports"),
     (
         Key::PrivacyTelemetryHelp,
-        "Off unless you turn it on. A report says what failed, your versions of Open Record and \
+        "A report says what failed, your versions of Open Record and \
          Windows, and the last lines of the log, with keys, paths and your name removed. It \
          goes to api.openrecord.studio, which keeps it for 90 days without your address or \
-         any identifier. Only what happens from now on is sent.",
+         any identifier.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,
@@ -56,7 +56,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyStatisticsConsent, "Send performance statistics"),
     (
         Key::PrivacyStatisticsHelp,
-        "Off unless you turn it on. After each recording or stream longer than 30 seconds, \
+        "After each recording or stream longer than 30 seconds, \
          one summary says how it ran: processor, graphics card, driver, memory, versions of \
          Open Record and Windows, encoder, size, frame rate, bitrate, number of \
          destinations, how long it lasted, how much of the computer and connection it used, \
@@ -83,7 +83,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacySummaryNone, "No summary yet. One is written after a recording or stream longer than 30 seconds."),
     (Key::PrivacyUsage, "Usage statistics"),
     (Key::PrivacyUsageConsent, "Send usage statistics"),
-    (Key::PrivacyUsageHelp, "Off unless you turn it on. Open Record counts on this computer how often it starts, records, streams and saves a clip, for how long, and whether it ended normally. The totals are sent once a week, with your language and theme, your versions of Open Record and Windows, and nothing that says who you are. Turning this off deletes what was counted."),
-    (Key::PrivacyFirstStart, "Nothing about you is sent"),
-    (Key::PrivacyFirstStartHelp, "Open Record sends no report and no statistics unless you allow it. You can choose in Settings > Privacy."),
+    (Key::PrivacyUsageHelp, "Open Record counts on this computer how often it starts, records, streams and saves a clip, for how long, and whether it ended normally. The totals are sent once a week, with your language and theme, your versions of Open Record and Windows, and nothing that says who you are."),
+    (Key::PrivacyAlwaysOn, "Always on"),
+    (Key::PrivacyAlwaysOnHelp, "Always on in alpha and beta versions."),
+    (Key::PrivacyOnByDefault, "On unless you turn it off."),
 ];

@@ -73,7 +73,7 @@ fn a_start_reads_and_writes_only_the_start_history_of_the_config_folder() {
     let run = Run::begin(Some(&scratch.0), no_args(), false);
     assert_eq!(run.mode(), StartupMode::NORMAL);
     let startup = run.startup_services();
-    assert_eq!(startup.consent, TelemetryConsent::Off);
+    assert_eq!(startup.consent, TelemetryConsent::On);
     assert!(!startup.crash_logs);
     // No device, no GPU, no network: one small file, nothing else.
     assert_eq!(names(&scratch.0), [START_HISTORY_FILE]);
@@ -155,40 +155,25 @@ fn a_run_that_stays_up_is_settled_on_a_thread_of_its_own() {
 #[test]
 fn the_kept_consent_reaches_the_interface() {
     let scratch = Scratch::new("consent");
-    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "reports\n").unwrap();
-    let startup = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
-    assert_eq!(startup.consent, TelemetryConsent::On);
-    startup
-        .consent_store
-        .save_consent(TelemetryConsent::Off)
-        .unwrap();
-    assert_eq!(
-        Run::begin(Some(&scratch.0), no_args(), false)
-            .startup_services()
-            .consent,
-        TelemetryConsent::Off
-    );
-}
-
-#[test]
-fn a_yes_to_the_reports_is_not_a_yes_to_the_statistics() {
-    let scratch = Scratch::new("two-consents");
-    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "reports\n").unwrap();
-    let startup = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
-    assert_eq!(startup.consent, TelemetryConsent::On);
-    assert_eq!(startup.statistics, TelemetryConsent::Off);
-    // And the reverse: each answer has its own file.
-    startup
-        .statistics_store
-        .save_consent(TelemetryConsent::On)
-        .unwrap();
-    startup
-        .consent_store
-        .save_consent(TelemetryConsent::Off)
-        .unwrap();
-    let next = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
-    assert_eq!(next.consent, TelemetryConsent::Off);
-    assert_eq!(next.statistics, TelemetryConsent::On);
+    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "off\n").unwrap();
+    // Each answer has its own file, and is read by the version's rule.
+    let services = |rule| {
+        let run = Run::begin_as(Some(&scratch.0), no_args(), false, rule);
+        run.startup_services()
+    };
+    let stable = services(TelemetryRule::UnlessRefused);
+    assert_eq!(stable.telemetry_rule, TelemetryRule::UnlessRefused);
+    assert_eq!(stable.consent, TelemetryConsent::Off);
+    assert_eq!(stable.statistics, TelemetryConsent::On);
+    let save = |store: &Arc<dyn TelemetryConsentStore>, answer| store.save_consent(answer);
+    save(&stable.statistics_store, TelemetryConsent::Off).unwrap();
+    save(&stable.consent_store, TelemetryConsent::On).unwrap();
+    let next = services(TelemetryRule::UnlessRefused);
+    assert_eq!(next.consent, TelemetryConsent::On);
+    assert_eq!(next.statistics, TelemetryConsent::Off);
+    let alpha = services(TelemetryRule::Required);
+    assert_eq!(alpha.telemetry_rule, TelemetryRule::Required);
+    assert_eq!(alpha.statistics, TelemetryConsent::On);
 }
 
 #[test]

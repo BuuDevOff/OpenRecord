@@ -54,6 +54,23 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Telemetry on by default, the setup's size and its uninstaller
+
+- Task / milestone: the owner's requests, ADR-0375 (proposed).
+- What it does: reports and statistics are always on in an alpha or a beta,
+  and on unless turned off in a stable version. The first steps say so before
+  anything is sent. The log lines of a report keep only the program's words,
+  numbers and a few fixed fields. A window opened across displays of different
+  scales gets the size it was asked for: the setup opened at 80 % on the
+  owner's computer. The setup waits up to five seconds for a file another
+  program holds.
+- Tests: ui, desktop and the other crates' suites, clippy on the workspace
+  and the architecture check, on one Windows machine.
+- Limitations: the size was not seen again on two real displays. The release
+  rehearsal of `ae8b9ff5` failed on Windows, its uninstaller ending with code
+  66 right after an update; a file held for a moment is the likely cause, not
+  a proven one. The legal basis of the telemetry is not settled.
+
 ### 2026-12-27 — Previews as fast as their canvas and their display
 
 - Task / milestone: the owner's rule that no fixed number limits a

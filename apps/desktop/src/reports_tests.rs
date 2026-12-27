@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::telemetry_consent::TelemetryRule;
 use openrecord_telemetry::state_files::TELEMETRY_CONSENT_FILE;
 use openrecord_telemetry::{CrashReport, FileTelemetryConsent, Redactor};
 
@@ -45,9 +46,13 @@ impl Computer {
 
     /// What a new run of the app has.
     fn run(&self) -> Sources {
-        let kept = FileTelemetryConsent::new(self.0.join(TELEMETRY_CONSENT_FILE));
+        self.run_as(TelemetryRule::UnlessRefused, true)
+    }
+
+    fn run_as(&self, rule: TelemetryRule, told: bool) -> Sources {
+        let kept = FileTelemetryConsent::new(self.0.join(TELEMETRY_CONSENT_FILE), rule);
         Sources {
-            consent: Arc::new(WatchedConsent::new(Arc::new(kept), mark_in(&self.0))),
+            consent: Arc::new(WatchedConsent::new(Arc::new(kept), mark_in(&self.0), told)),
             crashes: CrashLogFolder::new(self.0.join("crash-logs")),
             recent: RecentLog::default(),
             version: "0.1.0-alpha.3",
@@ -60,7 +65,8 @@ impl Computer {
             location: Some("crates/ui/src/app.rs:1:2".into()),
             thread: None,
             backtrace: "0: openrecord_ui::app::run".into(),
-            log: "INFO the line before\n".into(),
+            log: "2026-12-27T10:00:00Z  INFO openrecord_ui::app: the line before n=1 of=Nadine\n"
+                .into(),
         };
         let text = crash.render(&Redactor::default(), "0.1.0-alpha.2", unix_ms.into());
         self.run().crashes.write(&text, unix_ms.into(), 7).unwrap();
@@ -77,11 +83,12 @@ impl Drop for Computer {
 fn only_crashes_after_the_consent_are_sent_and_each_once() {
     let computer = Computer::new("crashes");
     let server = Server::default();
-    computer.crash("before anyone was asked", 1000);
-    send_crashes(&computer.run(), &server);
-    assert!(server.messages().is_empty(), "off by default");
+    computer.crash("before anyone was told", 1000);
+    let run = computer.run_as(TelemetryRule::Required, false);
+    send_crashes(&run, &server);
+    assert!(server.messages().is_empty(), "nobody was told");
 
-    let run = computer.run();
+    let run = computer.run_as(TelemetryRule::UnlessRefused, false);
     run.consent.save_consent(TelemetryConsent::On).unwrap();
     send_crashes(&run, &server);
     assert!(server.messages().is_empty(), "the old one is not theirs");
@@ -100,7 +107,10 @@ fn only_crashes_after_the_consent_are_sent_and_each_once() {
     assert_eq!(first.version, "0.1.0-alpha.2");
     assert_eq!(first.part, FaultPart::Interface);
     assert!(first.trace.starts_with("crates/ui/src/app.rs:1:2\n0: "));
-    assert_eq!(first.log, "INFO the line before");
+    assert_eq!(
+        first.log,
+        "2026-12-27T10:00:00Z INFO openrecord_ui::app: the line before n=1\n"
+    );
 
     // Turned off, then on again: what came between stays here.
     let run = computer.run();
@@ -111,6 +121,14 @@ fn only_crashes_after_the_consent_are_sent_and_each_once() {
     run.consent.save_consent(TelemetryConsent::On).unwrap();
     send_crashes(&computer.run(), &server);
     assert_eq!(server.messages().len(), 2);
+
+    // An alpha sends whatever another version was answered.
+    run.consent.save_consent(TelemetryConsent::Off).unwrap();
+    computer.crash("in an alpha", now_ms() + 1);
+    send_crashes(&computer.run(), &server);
+    assert_eq!(server.messages().len(), 2);
+    send_crashes(&computer.run_as(TelemetryRule::Required, true), &server);
+    assert_eq!(server.messages().last().unwrap(), "in an alpha");
 }
 
 #[test]
@@ -119,7 +137,7 @@ fn an_error_is_sent_once_with_the_log_and_only_while_allowed() {
 
     let computer = Computer::new("errors");
     let server = Server::default();
-    let run = computer.run();
+    let run = computer.run_as(TelemetryRule::UnlessRefused, false);
     let consent = Arc::clone(&run.consent);
     let log = tracing_subscriber::registry()
         .with(

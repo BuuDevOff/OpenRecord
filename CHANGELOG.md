@@ -28,18 +28,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   last moments of the scene with no recording and no stream. A dot on the
   Replay button shows that it is on. It needs an H.264 encoder on the graphics
   card, and is off until you turn it on.
-- **Send crash and error reports**, in Settings > Privacy. It is off until you
-  turn it on, and sends only what happens afterwards. An older yes to telemetry
-  does not count.
-- **Send performance statistics**, in Settings > Privacy. It is off until you
-  turn it on, apart from the reports above. For each recording or stream, one
-  summary says how it ran and on which processor, graphics card and encoder.
-  You can read the last one, and choose how much is measured. It says nothing
-  of what you recorded, and of a stream only the kind of platform.
-- **Send usage statistics**, a third switch, off too: how often Open Record is
-  used, added up on your computer and sent once a week.
-- The first time it runs on a computer, Open Record says that nothing is sent
-  and where to choose.
+- **Crash and error reports, performance statistics and usage statistics.**
+  They are always on in alpha and beta versions. In stable versions they will
+  be on, and Settings > Privacy will turn each of them off. The first steps
+  say so before anything is sent. They never hold what you record, a key, a
+  name or a file name; [what they hold](docs/telemetry.md) is listed field by
+  field.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
 - A clip that could not be saved is told outside the window too.

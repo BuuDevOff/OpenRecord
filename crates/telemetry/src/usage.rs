@@ -1,5 +1,5 @@
 //! The usage statistics being added up (ADR-0369), in one text file of the
-//! per-user config directory. It exists only while the user allows them.
+//! per-user config directory. It exists only while they are on.
 //!
 //! The file holds a line for each total, when they began, the version that
 //! wrote it, and whether that run ended: a run that finds the line

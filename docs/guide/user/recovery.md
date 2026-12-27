@@ -61,8 +61,8 @@ the recovery report can repair it") and lists repaired copies
 
 - **Crash logs.** When Open Record crashes, it writes a crash log in the
   `crash-logs` folder of your settings folder, with keys, paths and
-  quoted names removed. The last ten are kept. They are sent only if you
-  allow it in Settings > Privacy.
+  quoted names removed. The last ten are kept. What is
+  sent of them is in [What the statistics hold](../../telemetry.md).
 - **Safe mode.** When the last two starts did not finish, Open Record
   starts in **Safe mode**: it opens none of the saved scenes and their
   sources, the saved layout, the audio routing or plugins, and saves

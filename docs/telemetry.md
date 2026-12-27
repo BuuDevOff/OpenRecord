@@ -1,9 +1,20 @@
 # What the statistics hold
 
 Everything Open Record can send about how it runs, field by field
-([ADR-0369](adr/0369-telemetry-version-2.md)). Nothing is sent unless you
-allow it in Settings > Privacy. Crash and error reports are a question of
-their own ([ADR-0367](adr/0367-crash-and-error-reports-the-user-allows.md)).
+([ADR-0369](adr/0369-telemetry-version-2.md)), and what a crash or error
+report holds.
+
+| Version | Reports and statistics |
+|---|---|
+| Alpha and beta | Always on |
+| Stable | On. Settings > Privacy turns each of the three off |
+
+The first steps say so before anything is sent: nothing leaves the computer
+until they were closed and Open Record was started again
+([ADR-0375](adr/0375-telemetry-on-by-default.md)). `0.1.0-alpha.2` and the
+versions before it send nothing unless you allow it.
+
+- [Crash and error reports](#crash-and-error-reports)
 
 - [Performance statistics](#performance-statistics): one summary for each
   recording or stream.
@@ -13,6 +24,18 @@ their own ([ADR-0367](adr/0367-crash-and-error-reports-the-user-allows.md)).
 - [What is not measured](#what-is-not-measured), and why.
 
 A value that could not be measured is `null`, never zero.
+
+## Crash and error reports
+
+| Field | Meaning |
+|---|---|
+| `event` | `crash` or `error` |
+| `version`, `os`, `part` | Open Record's version; `windows-10`, `windows-11` or `other`; the part of the app |
+| `message`, `trace` | What failed and where in the program, without quoted texts, paths, keys and your account's name |
+| `log` | The last lines of the log: the words written in the program, numbers and a few fixed words. The text of the errors, which can hold a name you typed, is taken out |
+
+Crashes go at the next start, errors as they come, twenty for each run at
+most. The server keeps them for 90 days without your address.
 
 ## Levels
 
@@ -213,7 +236,7 @@ one processor core, and one summary of 5,256 bytes for each recording
 
 ## Usage statistics
 
-A question of its own. Open Record adds these up in a file on your computer
+Open Record adds these up in a file on your computer
 and sends the totals once seven days have passed, then starts again at zero.
 
 | Field | Meaning |
@@ -240,7 +263,7 @@ name of a scene, a source, a device, a plugin or a channel, or a text you
 typed.
 
 The server sees the network address of the connection, as any server does. It
-does not keep it with the statistics.
+does not keep it with the reports and the statistics.
 
 ## What is not measured
 

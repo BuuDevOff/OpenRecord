@@ -36,7 +36,6 @@ impl Opened {
         let kept = Arc::new(Kept(AtomicBool::new(seen)));
         let mut services = UiServices::in_memory();
         services.startup.mode = mode;
-        services.startup.first_start = true;
         services.startup.welcome = Some(Arc::clone(&kept) as Arc<_>);
         let mut app = TestAppContext::single();
         app.set_global(services);
@@ -108,6 +107,22 @@ fn it_shows_once_and_goes_through_its_pages() {
     // At the next start it stays closed.
     let mut again = Opened::new(true, StartupMode::NORMAL, 1280.0, 800.0, "en-US");
     assert!(!again.draws("welcome"));
+}
+
+#[test]
+fn the_first_page_says_what_is_sent() {
+    let mut opened = Opened::first("en-US");
+    let tree = opened.tree();
+    assert!(tree.contains("Settings > Privacy turns them off"), "{tree}");
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<UiServices>().startup.telemetry_rule = TelemetryRule::Required;
+    });
+    opened.settle();
+    assert!(opened
+        .tree()
+        .contains("Alpha and beta versions always send"));
+    opened.click("welcome-next");
+    assert!(!opened.draws("welcome-sent-words"));
 }
 
 #[test]

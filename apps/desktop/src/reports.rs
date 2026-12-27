@@ -1,5 +1,5 @@
-//! Crash and error reports, sent only while the user allows them
-//! (ADR-0367).
+//! Crash and error reports (ADR-0367), sent as the version's rule and the
+//! user's answer say (ADR-0375).
 //!
 //! - [`WatchedConsent`] is the consent's store with what a change means
 //!   for the reports: turning them on writes down the moment, in
@@ -22,9 +22,10 @@ use openrecord_application::ports::fault_reports::{
     FaultKind, FaultPart, FaultReport, FaultReports, NotReceived,
 };
 use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
+use openrecord_telemetry::recent_log::to_send;
 use openrecord_telemetry::recent_log::LoggedFault;
 use openrecord_telemetry::state_files::FileReportMark;
-use openrecord_telemetry::{CrashLogFolder, RecentLog};
+use openrecord_telemetry::{CrashLogFolder, RecentLog, Redactor};
 use tracing::{debug, info};
 
 /// How many errors one run sends: enough to say what is wrong, few enough
@@ -39,9 +40,10 @@ pub struct WatchedConsent {
 }
 
 impl WatchedConsent {
-    /// The consent of `kept`, its moment written in `mark`.
-    pub fn new(kept: Arc<dyn TelemetryConsentStore>, mark: FileReportMark) -> Self {
-        let on = kept.consent().is_ok_and(TelemetryConsent::may_send);
+    /// The consent of `kept`, its moment written in `mark`. Until the user
+    /// was `told` of the reports, none is sent, unless they turn them on.
+    pub fn new(kept: Arc<dyn TelemetryConsentStore>, mark: FileReportMark, told: bool) -> Self {
+        let on = told && kept.consent().is_ok_and(TelemetryConsent::may_send);
         Self {
             kept,
             mark,
@@ -122,7 +124,7 @@ fn send_crashes(sources: &Sources, reports: &dyn FaultReports) {
             part,
             message: crash.message,
             trace: format!("{}\n{}", crash.location, crash.backtrace),
-            log: crash.log,
+            log: to_send(&crash.log, &Redactor::from_environment()),
         };
         let sent = reports.send(&report);
         debug!(?sent, "a crash report");
@@ -145,7 +147,7 @@ fn send_errors(sources: &Sources, faults: &Receiver<LoggedFault>, reports: &dyn 
             part: FaultPart::of(&fault.target),
             message: fault.message,
             trace: fault.target,
-            log: sources.recent.text(),
+            log: to_send(&sources.recent.text(), &Redactor::from_environment()),
         });
         debug!(?sent, "an error report");
     }

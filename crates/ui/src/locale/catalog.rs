@@ -1825,9 +1825,12 @@ keys! {
     PrivacyUsageConsent = "settings.privacy.usage_consent",
     /// What is counted and sent, and when.
     PrivacyUsageHelp = "settings.privacy.usage_help",
-    /// The notification of the first start on a computer.
-    PrivacyFirstStart = "settings.privacy.first_start",
-    PrivacyFirstStartHelp = "settings.privacy.first_start_help",
+    /// In place of the switches in an alpha or a beta (ADR-0375).
+    PrivacyAlwaysOn = "settings.privacy.always_on",
+    /// Before what each one sends, in an alpha or a beta.
+    PrivacyAlwaysOnHelp = "settings.privacy.always_on_help",
+    /// The same, in the other versions.
+    PrivacyOnByDefault = "settings.privacy.on_by_default",
     // The safe mode notice above every tab (ADR-0265).
     /// Its title.
     SafeModeTitle = "shell.safe_mode.title",
@@ -4686,6 +4689,12 @@ keys! {
     WelcomeChannelsHelp = "welcome.channels.help",
     /// Under it, when this build signs in nowhere.
     WelcomeKeysHelp = "welcome.channels.keys",
+    /// On the first page, in an alpha or a beta: what is sent (ADR-0375).
+    WelcomeSentAlways = "welcome.sent.always",
+    /// The same, in the other versions.
+    WelcomeSentDefault = "welcome.sent.default",
+    /// The button beside it, to the page that lists it all.
+    WelcomeSentMore = "welcome.sent.more",
     /// The button that passes all of it.
     WelcomeSkip = "welcome.skip",
     /// The button that passes the tour.

@@ -1,5 +1,5 @@
-//! The user's answer about telemetry, off unless they say otherwise
-//! (ADR-0219).
+//! What decides whether telemetry is sent (ADR-0375): always in an alpha
+//! or a beta, and in the others unless the user turns it off.
 //!
 //! With it, Open Record sends reports of its crashes and errors
 //! ([`fault_reports`](super::fault_reports), ADR-0367), and nothing about
@@ -13,11 +13,11 @@ use crate::errors::ApplicationError;
 /// Whether the user agreed to send telemetry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TelemetryConsent {
-    /// Nothing may be sent: the default, and the answer when none was
-    /// kept or the kept one cannot be read.
+    /// Nothing may be sent: the user said no, or the answer kept cannot be
+    /// read.
     #[default]
     Off,
-    /// The user agreed to crash and error reports.
+    /// It may be sent.
     On,
 }
 
@@ -25,16 +25,41 @@ pub enum TelemetryConsent {
 pub const TELEMETRY_ENDPOINT: &str = "https://api.openrecord.studio/telemetry";
 
 impl TelemetryConsent {
-    /// Whether a report may leave this computer: only with consent.
+    /// Whether a report may leave this computer.
     #[must_use]
     pub fn may_send(self) -> bool {
         self == Self::On
     }
 }
 
+/// What a version of Open Record does about telemetry (ADR-0375).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TelemetryRule {
+    /// An alpha or a beta: always sent. An answer kept from another version
+    /// is left as it is, for the versions that ask.
+    Required,
+    /// Sent unless the user turns it off.
+    UnlessRefused,
+}
+
+impl TelemetryRule {
+    /// The rule of `version`, as `Cargo.toml` writes it.
+    #[must_use]
+    pub fn of(version: &str) -> Self {
+        // What follows `+` names a build, not a version.
+        let version = version.split('+').next().unwrap_or_default();
+        let stage = version.split_once('-').map_or("", |(_, stage)| stage);
+        if stage.starts_with("alpha") || stage.starts_with("beta") {
+            Self::Required
+        } else {
+            Self::UnlessRefused
+        }
+    }
+}
+
 /// Where the [`TelemetryConsent`] is kept between runs.
 pub trait TelemetryConsentStore: Send + Sync {
-    /// The kept answer; [`TelemetryConsent::Off`] when there is none.
+    /// The kept answer, or what the version's [`TelemetryRule`] says.
     fn consent(&self) -> Result<TelemetryConsent, ApplicationError>;
 
     /// Keep `consent`.
@@ -63,7 +88,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn telemetry_is_off_by_default_and_goes_to_one_https_address() {
+    fn only_an_alpha_and_a_beta_always_send() {
+        for version in ["0.1.0-alpha.3", "1.0.0-beta.1", "1.0.0-beta+x"] {
+            assert_eq!(TelemetryRule::of(version), TelemetryRule::Required);
+        }
+        for version in ["1.0.0", "1.2.3-rc.1", "1.0.0+alpha", ""] {
+            assert_eq!(TelemetryRule::of(version), TelemetryRule::UnlessRefused);
+        }
+    }
+
+    #[test]
+    fn the_answer_in_memory_starts_off_and_reports_go_to_one_https_address() {
         let store = InMemoryTelemetryConsent::default();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
         assert!(!TelemetryConsent::Off.may_send());

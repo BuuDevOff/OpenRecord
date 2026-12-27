@@ -121,6 +121,68 @@ impl<'a> MakeWriter<'a> for RecentLog {
     }
 }
 
+/// The fields whose one word the code chose, kept by [`to_send`].
+const CHOSEN_WORDS: [&str; 7] = [
+    "backend",
+    "codec",
+    "container",
+    "kind",
+    "preset",
+    "reason",
+    "state",
+];
+
+/// The lines of `log` a report may carry (ADR-0375). A name the user typed
+/// can stand unquoted in a field, inside the words of an error, where the
+/// redaction cannot tell it. So a line keeps what the code wrote: its
+/// words, its numbers and the [`CHOSEN_WORDS`]. The lines of other crates,
+/// and what follows the first line of a longer value, are left out.
+#[must_use]
+pub fn to_send(log: &str, redactor: &Redactor) -> String {
+    let mut kept = String::new();
+    for line in log.lines() {
+        // `<time>  WARN openrecord_x::y: <words> <name>=<value> …`
+        let mut words = line.split_whitespace();
+        let (Some(time), Some(level), Some(target)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        if !matches!(level, "INFO" | "WARN" | "ERROR")
+            || !target.starts_with("openrecord")
+            || !target.ends_with(':')
+        {
+            continue;
+        }
+        let mut said = format!("{time} {level} {target}");
+        let mut fields = false;
+        for word in words {
+            let field = word.split_once('=').filter(|(name, _)| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            });
+            fields |= field.is_some();
+            let keep = match field {
+                Some((name, value)) => {
+                    value.parse::<f64>().is_ok_and(f64::is_finite)
+                        || matches!(value, "true" | "false")
+                        || (CHOSEN_WORDS.contains(&name)
+                            && value.bytes().all(|b| b.is_ascii_alphanumeric()))
+                }
+                None => !fields,
+            };
+            if keep {
+                said.push(' ');
+                said.push_str(word);
+            }
+        }
+        kept.push_str(&redactor.redact(&said));
+        kept.push('\n');
+    }
+    kept
+}
+
 /// Reads the words of an event and leaves its fields.
 #[derive(Default)]
 struct Words(String);
@@ -198,6 +260,24 @@ mod tests {
         assert!(text.len() <= MAX_RECENT_BYTES);
         assert!(text.ends_with("n=1999\n"), "{text}");
         assert!(!text.contains("the first line"));
+    }
+
+    #[test]
+    fn a_report_carries_no_word_the_code_did_not_write() {
+        let recent = RecentLog::default();
+        logged(&recent, || {
+            let error = "The Nadine canvas cannot stream: \"match.mp4\" is taken\nby Nadine 7";
+            warn!(code = 5, %error, live = true, kind = ?io::ErrorKind::NotFound, "no stream");
+            warn!(title = %"Nadine", kind = %"two Nadine", "a name=x is a field");
+            warn!(target: "wgpu", "Nadine said a crate that is not ours");
+        });
+        assert!(recent.text().contains("Nadine canvas"), "what is kept here");
+        let sent = to_send(&recent.text(), &Redactor::default());
+        assert_eq!(sent.lines().count(), 2, "{sent}");
+        for gone in ["Nadine", "match", "wgpu"] {
+            assert!(!sent.contains(gone), "{sent}");
+        }
+        assert!(sent.contains("no stream code=5"), "{sent}");
     }
 
     #[test]

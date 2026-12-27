@@ -1,9 +1,9 @@
 //! The telemetry sections of the Privacy page (ADR-0219, ADR-0265): the
 //! user's consent to crash and error reports (ADR-0367), the one to
 //! performance statistics (ADR-0368) and the one to usage statistics
-//! (ADR-0369). Each is a [`Question`] of its own,
-//! off unless they turn it on, kept by the store the composition root
-//! wired for it: a yes to one says nothing of the others.
+//! (ADR-0369). Each is a [`Question`] of its own, kept by the store the
+//! composition root wired for it. An alpha and a beta say that it is always
+//! on; the other versions let the user turn each off (ADR-0375).
 //!
 //! Each switch shows the consent read when the run started, then each
 //! answer given; a change is saved on the background executor, and a save
@@ -12,7 +12,9 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, FontWeight, Global, Role, Toggled};
-use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
+use openrecord_application::ports::telemetry_consent::{
+    TelemetryConsent, TelemetryConsentStore, TelemetryRule,
+};
 
 use super::statistics_choices::Summary;
 use super::SettingsView;
@@ -130,6 +132,14 @@ fn shown(question: Question, cx: &App) -> TelemetryConsent {
     })
 }
 
+/// What this version does about telemetry (ADR-0375).
+fn rule(cx: &App) -> TelemetryRule {
+    cx.try_global::<UiServices>()
+        .map_or(TelemetryRule::UnlessRefused, |services| {
+            services.startup.telemetry_rule
+        })
+}
+
 impl SettingsView {
     /// Show the answer `next` to `question` at once, and save it on the background
     /// executor. When it is not saved the switch goes back to the consent
@@ -219,6 +229,21 @@ impl SettingsView {
                 };
                 view.answer_telemetry(question, next, cx);
             }));
+        let rule = rule(cx);
+        let (switch, said) = match rule {
+            // Nothing to choose: words, not a switch that does not move.
+            TelemetryRule::Required => (
+                div()
+                    .id(switch_id)
+                    .role(Role::Label)
+                    .aria_label(text(Key::PrivacyAlwaysOn, language))
+                    .text_color(palette.text_muted)
+                    .child(text(Key::PrivacyAlwaysOn, language))
+                    .into_any_element(),
+                Key::PrivacyAlwaysOnHelp,
+            ),
+            TelemetryRule::UnlessRefused => (switch.into_any_element(), Key::PrivacyOnByDefault),
+        };
         let more =
             (question == Question::Statistics && on).then(|| self.statistics_choices(palette, cx));
         glass_panel(palette)
@@ -247,7 +272,11 @@ impl SettingsView {
                                     .id(help_id)
                                     .text_size(px(font_size::CAPTION))
                                     .text_color(palette.text_faint)
-                                    .child(text(help, language)),
+                                    .child(format!(
+                                        "{} {}",
+                                        text(said, language),
+                                        text(help, language)
+                                    )),
                             ),
                     )
                     .child(switch),
@@ -345,6 +374,17 @@ mod tests {
                 assert_eq!(store.consent().unwrap(), expected);
                 assert_eq!(cx.update(|_, cx| shown(question, cx)), expected);
             }
+        }
+    }
+
+    #[test]
+    fn an_alpha_offers_no_switch() {
+        for question in [Question::Reports, Question::Statistics, Question::Usage] {
+            let mut services = UiServices::in_memory();
+            services.startup.telemetry_rule = TelemetryRule::Required;
+            let store = Arc::clone(question.wired(&services).1);
+            let _cx = press_the_switch(question, services);
+            assert_eq!(store.consent().unwrap(), TelemetryConsent::Off, "unchanged");
         }
     }
 

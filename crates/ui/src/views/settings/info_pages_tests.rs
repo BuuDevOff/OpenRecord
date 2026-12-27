@@ -95,7 +95,7 @@ fn every_fact_of_every_page_is_a_sentence() {
 fn the_privacy_page_says_what_needs_leave_whatever_the_wiring() {
     for wiring in wirings() {
         let network = said(&network_facts(wiring), Language::English);
-        assert!(network[0].contains("only if you allow them"));
+        assert!(network[0].contains("is listed below"));
         assert!(network.iter().any(|fact| fact.contains("Go Live")));
         let storage = said(&storage_facts(wiring), Language::English);
         assert!(storage.iter().any(|fact| fact.contains("never copied")));
@@ -106,8 +106,7 @@ fn the_privacy_page_says_what_needs_leave_whatever_the_wiring() {
         assert_eq!(
             storage
                 .iter()
-                .any(|fact| fact.contains("crash-logs")
-                    && fact.contains("sent only if you allow it")),
+                .any(|fact| fact.contains("crash-logs") && fact.contains("What is sent of them")),
             wiring.crash_logs == CrashLogs::Written
         );
     }

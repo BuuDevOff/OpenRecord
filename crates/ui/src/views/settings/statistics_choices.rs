@@ -18,7 +18,8 @@ use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
 /// What describes every field of a summary.
-const FIELDS_PAGE: &str = "https://github.com/BuuDevOff/OpenRecord/blob/main/docs/telemetry.md";
+pub(crate) const FIELDS_PAGE: &str =
+    "https://github.com/BuuDevOff/OpenRecord/blob/main/docs/telemetry.md";
 /// The height of the summary shown; it scrolls past it.
 const SUMMARY_HEIGHT: f32 = 260.0;
 const LEVEL: &str = "statistics-level";
@@ -301,24 +302,6 @@ impl SettingsView {
             palette,
         )
         .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
-    }
-}
-
-/// Tell, once on this computer, that nothing is sent and where to choose.
-pub(crate) fn say_at_first_start(cx: &mut App) {
-    let first = cx
-        .try_global::<UiServices>()
-        .is_some_and(|services| services.startup.first_start);
-    if first {
-        let language = locale::language(cx);
-        notifications::post(
-            Notification::new(
-                NotificationTone::Info,
-                text(Key::PrivacyFirstStart, language),
-            )
-            .with_body(text(Key::PrivacyFirstStartHelp, language)),
-            cx,
-        );
     }
 }
 

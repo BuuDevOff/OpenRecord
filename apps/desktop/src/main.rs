@@ -815,8 +815,7 @@ fn start_audio(
     sound::AppAudio::unavailable(sound::NoSound::NoDevices, sound::AudioEncoders::platform())
 }
 
-/// The crash and error reports, sent only while the user allows them
-/// (ADR-0367). A development build never sends any.
+/// The crash and error reports, sent as ADR-0375 says (ADR-0367). A development build never sends any.
 fn send_reports(run: &lifecycle::Run, first: &lifecycle::FirstSteps) {
     use openrecord_application::ports::system_capabilities::PlatformCapabilities as _;
     use openrecord_application::ports::telemetry_consent::TELEMETRY_ENDPOINT;
@@ -855,7 +854,7 @@ fn end_readers(run: &lifecycle::Run, (measuring, adaptive): Readers) {
 
 /// The performance statistics of each recording and stream made with
 /// `outputs` and the pipelines of `canvases`, and the usage statistics,
-/// measured and sent only while the user allows them (ADR-0368, ADR-0369).
+/// measured and sent as ADR-0375 says (ADR-0368, ADR-0369).
 /// A development build measures none.
 /// Call it once the stream status and the media meters of `services` are
 /// the real ones.

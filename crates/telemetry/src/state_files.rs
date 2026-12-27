@@ -31,7 +31,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::performance_reports::StatisticsLevel;
 use openrecord_application::ports::start_history::{StartHistory, StartRecord};
-use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
+use openrecord_application::ports::telemetry_consent::{
+    TelemetryConsent, TelemetryConsentStore, TelemetryRule,
+};
 use tracing::warn;
 
 /// Name of the start history inside the per-user config directory.
@@ -142,15 +144,17 @@ pub struct FileTelemetryConsent {
     /// What the file says for a yes: a yes to one question is never read
     /// as a yes to the other.
     yes: &'static str,
+    rule: TelemetryRule,
 }
 
 impl FileTelemetryConsent {
     /// The consent in `path` (usually [`TELEMETRY_CONSENT_FILE`] in the
     /// config directory). Nothing is read or written yet.
     #[must_use]
-    pub fn new(path: impl Into<PathBuf>) -> Self {
+    pub fn new(path: impl Into<PathBuf>, rule: TelemetryRule) -> Self {
         Self {
             path: path.into(),
+            rule,
             yes: "reports",
         }
     }
@@ -158,9 +162,10 @@ impl FileTelemetryConsent {
     /// The consent to performance statistics in `path` (usually
     /// [`PERFORMANCE_CONSENT_FILE`]). Nothing is read or written yet.
     #[must_use]
-    pub fn for_statistics(path: impl Into<PathBuf>) -> Self {
+    pub fn for_statistics(path: impl Into<PathBuf>, rule: TelemetryRule) -> Self {
         Self {
             path: path.into(),
+            rule,
             yes: "statistics-2",
         }
     }
@@ -168,9 +173,10 @@ impl FileTelemetryConsent {
     /// The consent to usage statistics in `path` (usually
     /// [`USAGE_CONSENT_FILE`]). Nothing is read or written yet.
     #[must_use]
-    pub fn for_usage(path: impl Into<PathBuf>) -> Self {
+    pub fn for_usage(path: impl Into<PathBuf>, rule: TelemetryRule) -> Self {
         Self {
             path: path.into(),
+            rule,
             yes: "usage",
         }
     }
@@ -178,11 +184,16 @@ impl FileTelemetryConsent {
 
 impl TelemetryConsentStore for FileTelemetryConsent {
     fn consent(&self) -> Result<TelemetryConsent, ApplicationError> {
+        if self.rule == TelemetryRule::Required {
+            return Ok(TelemetryConsent::On);
+        }
         let text = read(&self.path)
             .map_err(|error| adapter_error("the telemetry consent could not be read", &error))?;
         Ok(match text.as_deref().map(str::trim) {
             Some(said) if said == self.yes => TelemetryConsent::On,
-            None | Some("off" | "on" | "statistics") => TelemetryConsent::Off,
+            Some("off") => TelemetryConsent::Off,
+            // Never asked, or asked about something shorter.
+            None | Some("on" | "statistics") => TelemetryConsent::On,
             Some(_) => {
                 warn!("the telemetry consent is not readable; telemetry stays off");
                 TelemetryConsent::Off
@@ -338,11 +349,13 @@ mod tests {
         fs::create_dir_all(&dir.0).unwrap();
         let path = dir.0.join(PERFORMANCE_CONSENT_FILE);
         fs::write(&path, "statistics\n").unwrap();
-        let kept = FileTelemetryConsent::for_statistics(&path);
+        let kept = FileTelemetryConsent::for_statistics(&path, TelemetryRule::UnlessRefused);
+        assert_eq!(kept.consent().unwrap(), TelemetryConsent::On);
+        kept.save_consent(TelemetryConsent::Off).unwrap();
         assert_eq!(kept.consent().unwrap(), TelemetryConsent::Off);
         kept.save_consent(TelemetryConsent::On).unwrap();
         assert_eq!(kept.consent().unwrap(), TelemetryConsent::On);
-        let usage = FileTelemetryConsent::for_usage(&path);
+        let usage = FileTelemetryConsent::for_usage(&path, TelemetryRule::UnlessRefused);
         assert_eq!(usage.consent().unwrap(), TelemetryConsent::Off);
     }
 
@@ -381,36 +394,41 @@ mod tests {
     fn a_yes_to_the_reports_is_not_a_yes_to_the_statistics() {
         let dir = TempDir::new("statistics");
         let path = dir.0.join(PERFORMANCE_CONSENT_FILE);
-        let statistics = FileTelemetryConsent::for_statistics(&path);
-        assert_eq!(statistics.consent().unwrap(), TelemetryConsent::Off);
+        let statistics = FileTelemetryConsent::for_statistics(&path, TelemetryRule::UnlessRefused);
+        assert_eq!(statistics.consent().unwrap(), TelemetryConsent::On);
         fs::write(&path, "reports\n").unwrap();
         assert_eq!(statistics.consent().unwrap(), TelemetryConsent::Off);
         statistics.save_consent(TelemetryConsent::On).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "statistics-2\n");
         assert_eq!(statistics.consent().unwrap(), TelemetryConsent::On);
-        let reports = FileTelemetryConsent::new(&path);
+        let reports = FileTelemetryConsent::new(&path, TelemetryRule::UnlessRefused);
         assert_eq!(reports.consent().unwrap(), TelemetryConsent::Off);
     }
 
     #[test]
-    fn the_consent_is_off_unless_the_file_says_reports() {
+    fn it_is_sent_unless_the_file_says_no_or_cannot_be_read() {
         let dir = TempDir::new("consent");
         let path = dir.0.join(TELEMETRY_CONSENT_FILE);
-        let store = FileTelemetryConsent::new(&path);
+        let store = FileTelemetryConsent::new(&path, TelemetryRule::UnlessRefused);
+        assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
+        store.save_consent(TelemetryConsent::Off).unwrap();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
-
         store.save_consent(TelemetryConsent::On).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "reports\n");
         assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
-
-        store.save_consent(TelemetryConsent::Off).unwrap();
+        fs::write(&path, "no thank you").unwrap();
         assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
+    }
 
-        // Said before there was anything to send.
-        for other in ["on\n", "yes please"] {
-            fs::write(&path, other).unwrap();
-            assert_eq!(store.consent().unwrap(), TelemetryConsent::Off);
-        }
+    #[test]
+    fn an_alpha_sends_and_leaves_the_no_for_the_versions_that_ask() {
+        let dir = TempDir::new("required");
+        let path = dir.0.join(TELEMETRY_CONSENT_FILE);
+        fs::write(&path, "off\n").unwrap();
+        let alpha = FileTelemetryConsent::new(&path, TelemetryRule::Required);
+        assert_eq!(alpha.consent().unwrap(), TelemetryConsent::On);
+        let stable = FileTelemetryConsent::new(&path, TelemetryRule::UnlessRefused);
+        assert_eq!(stable.consent().unwrap(), TelemetryConsent::Off);
     }
 
     #[test]

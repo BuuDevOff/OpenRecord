@@ -86,13 +86,13 @@ Settings > Privacy says what is sent from this computer and what is kept
 on it:
 
 - Open Record never sends what you record, stream or type.
-- **Send crash and error reports** is off unless you turn it on. A report
-  says what failed, your versions of Open Record and Windows, and the last
-  lines of the log, with keys, paths and your name removed. The project's
-  server keeps it for 90 days, without your address. Only what happens
-  after you turn it on is sent.
-- **Send performance statistics** is a separate switch, also off unless you
-  turn it on. For each recording or stream of 30 seconds or more, one summary
+- Reports and statistics are **always on in alpha and beta versions**. In
+  the other versions they are on, and each of the three has a switch to turn
+  it off. The first steps say so before anything is sent.
+- **Crash and error reports** say what failed, your versions of Open Record
+  and Windows, and the last lines of the log, without keys, paths or names.
+  The project's server keeps them for 90 days, without your address.
+- **Performance statistics**: for each recording or stream of 30 seconds or more, one summary
   says how it ran: the parts of your computer, the encoder and video settings,
   how much of the computer it used, how smooth it was and what was lost. It
   has no title, name or address, and says of a stream only the kind of
@@ -103,11 +103,11 @@ on it:
     Diagnostic goes back to Standard after 24 hours.
   - **Show the last summary** shows exactly what is sent.
     [What the statistics hold](../../telemetry.md) explains each field.
-- **Send usage statistics** is a third switch, off too. Open Record counts on
+- **Usage statistics**: Open Record counts on
   your computer how often and how long you use it, and sends the totals once a
   week.
 - Turning a statistics switch off deletes what was waiting to be sent.
-- Crash logs stay on this computer unless that switch is on
+- Crash logs stay on this computer; a report is made from them
   ([Recovery](recovery.md#when-open-record-itself-crashes)).
 - Streams go only to the channels you turn on, or to your relay alone
   while it is on, once you press Go Live, and a stream key only to its

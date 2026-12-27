@@ -9,7 +9,7 @@ use openrecord_application::ports::performance_reports::{
 };
 use openrecord_application::ports::second_start::SecondStarts;
 use openrecord_application::ports::telemetry_consent::{
-    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
+    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore, TelemetryRule,
 };
 use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
@@ -41,9 +41,9 @@ pub struct StartupServices {
     pub statistics_level: StatisticsLevel,
     /// Where that is kept, and the last summary written.
     pub statistics_choices: Arc<dyn StatisticsChoices>,
-    /// Whether Open Record never ran on this computer before: the window
-    /// then says that nothing is sent, and where to choose.
-    pub first_start: bool,
+    /// What this version does about telemetry: whether the user may turn it
+    /// off (ADR-0375).
+    pub telemetry_rule: TelemetryRule,
     /// Whether the welcome was shown (ADR-0373). `None`: it never shows
     /// by itself.
     pub welcome: Option<Arc<dyn WelcomeStore>>,
@@ -68,7 +68,7 @@ impl StartupServices {
             usage_store: Arc::new(InMemoryTelemetryConsent::default()),
             statistics_level: StatisticsLevel::default(),
             statistics_choices: Arc::new(InMemoryStatisticsChoices::default()),
-            first_start: false,
+            telemetry_rule: TelemetryRule::UnlessRefused,
             welcome: None,
             second_starts: None,
         }

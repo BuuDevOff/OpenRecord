@@ -764,8 +764,7 @@ fn follow_system_settings(window: &mut Window, cx: &mut Context<'_, Shell>) {
         .detach();
 }
 
-/// The first steps (ADR-0373). What the window says at the first start
-/// comes after them.
+/// The first steps (ADR-0373).
 fn first_steps(
     settings: &Entity<SettingsView>,
     window: &Window,
@@ -773,14 +772,10 @@ fn first_steps(
 ) -> Entity<Welcome> {
     let shell = cx.weak_entity();
     let welcome = cx.new(|cx| Welcome::new(shell, settings.clone(), cx));
-    if !welcome.read(cx).is_open() {
-        super::settings::statistics_choices::say_at_first_start(cx);
-    }
     cx.subscribe_in(
         &welcome,
         window,
         |shell, _, _: &WelcomeClosed, window, cx| {
-            super::settings::statistics_choices::say_at_first_start(cx);
             window.focus(&shell.tabs_focus, cx);
             cx.notify();
         },
