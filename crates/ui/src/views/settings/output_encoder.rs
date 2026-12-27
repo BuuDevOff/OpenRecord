@@ -11,12 +11,13 @@
 //! background executor, one save at a time. The section speaks the
 //! interface's language (ADR-0118).
 
+use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedString,
-    Stateful, Subscription, Toggled, WeakEntity,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, Role, SharedString, Stateful,
+    Subscription, Toggled, WeakEntity,
 };
 use openrecord_application::ports::encoding::{QualityPreset, RateControlModeKind};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -25,16 +26,16 @@ use openrecord_application::services::encoder_settings::output::{
 };
 
 use super::page::{column, error_note, note};
-use super::status_pages::render_status_page;
+use super::status_pages::render_status_panel;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
-    FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, choice, field, toggle, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
+    TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{px, radius, spacing};
 
 /// Room in a field: more than any valid value, so that a long paste is
 /// reported rather than cut to a number that passes.
@@ -415,18 +416,19 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let facts = render_status_page(SettingsCategory::Output, palette, cx)
-            .unwrap_or_else(|| div().into_any_element());
+        let category = SettingsCategory::Output;
+        let header = category_header(category, locale::language(cx), palette);
         column()
-            .child(facts)
+            .child(header)
             .child(self.encoder_section(palette, cx))
+            .children(render_status_panel(category, palette, cx))
             .into_any_element()
     }
 
     /// The video encoder section of the Output page.
     pub(super) fn encoder_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::OutputEncoderSection, language),
             None,
             palette,
@@ -471,14 +473,12 @@ impl SettingsView {
         let rate = self.rate_choice(&encoder, picked, problems, &view, language, palette, cx);
         let texts = text_fields(&encoder, picked, &inputs, problems, language, palette);
         let preset = self.preset_choice(&encoder, picked, &view, language, palette, cx);
-        column = column.child(
+        column = column.child(rate).child(preset).child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_start()
                 .gap(px(spacing::L))
-                .child(cell(rate))
-                .child(cell(preset))
                 .children(texts.into_iter().map(cell)),
         );
         if controls.b_frames() == 0 {
@@ -582,19 +582,26 @@ impl SettingsView {
             &on_select,
         )
         .aria_label(title);
-        let help = match field_message(
+        let (help, problem) = match field_message(
             problems,
             OutputField::RateControl,
             text(Key::OutputEncoderRateHelp, language).to_owned(),
             language,
         ) {
             FieldMessage::Error(said) => {
-                error_note("output-encoder-rate-problem", said, palette).into_any_element()
+                let problem = error_note("output-encoder-rate-problem", said, palette);
+                (String::new(), Some(problem))
             }
-            FieldMessage::Help(said) => note(said, palette).into_any_element(),
-            FieldMessage::None => div().into_any_element(),
+            FieldMessage::Help(said) => (said.to_string(), None),
+            FieldMessage::None => (String::new(), None),
         };
-        labelled(title, choices).child(help)
+        let row = row(title, help, Some(choices.into_any_element()), palette);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(row)
+            .children(problem)
     }
 
     /// The presets, with the native parameters of the one picked.
@@ -634,14 +641,12 @@ impl SettingsView {
         )
         .aria_label(title);
         let parameters = encoder.controls.preset_parameters(picked.preset);
-        labelled(title, choices).child(note(
-            fill(
-                Key::OutputEncoderPresetHelp,
-                language,
-                &[("parameters", parameters)],
-            ),
-            palette,
-        ))
+        let help = fill(
+            Key::OutputEncoderPresetHelp,
+            language,
+            &[("parameters", parameters)],
+        );
+        row(title, help, Some(choices.into_any_element()), palette)
     }
 
     /// The low-latency switch.
@@ -666,32 +671,12 @@ impl SettingsView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.pick_encoder(|settings| settings.low_latency = !on, cx);
             }));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .py(px(spacing::XS))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(text(Key::OutputEncoderLowLatency, language)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font_size::CAPTION))
-                            .text_color(palette.text_faint)
-                            .child(text(Key::OutputEncoderLowLatencyHelp, language)),
-                    ),
-            )
-            .child(switch)
+        row(
+            text(Key::OutputEncoderLowLatency, language),
+            text(Key::OutputEncoderLowLatencyHelp, language),
+            Some(switch.into_any_element()),
+            palette,
+        )
     }
 
     fn encoder_button(
@@ -769,16 +754,6 @@ fn picker(
             view.pick_encoder(|settings| pick(index, settings), cx);
         });
     })
-}
-
-/// `control` under its title.
-fn labelled(title: &'static str, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(div().font_weight(FontWeight::MEDIUM).child(title))
-        .child(control)
 }
 
 /// The preferences port, if the services are wired.

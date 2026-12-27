@@ -10,6 +10,7 @@
 //! chosen above does not take. Its sentences are English: the catalog of
 //! translated strings (ADR-0118) gains them in the interface's own lane.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ use openrecord_domain::audio_routing::RoutingDocument;
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::AudioTrackId;
 
-use crate::components::{choice, glass_panel, section_header, toggle, OnChange, SWITCH_RADIUS};
+use crate::components::{choice, toggle, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -295,7 +296,7 @@ impl SettingsView {
         }
         let language = locale::language(cx);
         let say = |key| text(key, language);
-        let panel = glass_panel(palette).child(section_header(say(TITLE), None, palette));
+        let panel = settings_panel(palette).child(section_title(say(TITLE), None, palette));
         let Some(read) = self.recording.selection.read.clone() else {
             return panel.child(note(say(Key::SelectionReading), palette));
         };

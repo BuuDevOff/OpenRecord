@@ -68,28 +68,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "La recherche d’une version plus récente d’Open Record.",
     ),
     // Settings > General.
-    (Key::PageThisBuild, "Cette version"),
+    (Key::PageThisComputer, "Cet ordinateur"),
     (Key::PageVersion, "Open Record {version}"),
     (Key::GeneralAtStartup, "Au démarrage"),
-    (
-        Key::GeneralRecovery,
-        "Open Record cherche les enregistrements interrompus et propose de les \
-         réparer\u{a0}; la page Récupération indique ce qu’il a trouvé.",
-    ),
-    (
-        Key::GeneralRecoveryOff,
-        "Open Record ne cherche pas les enregistrements interrompus\u{a0}: cette \
-         recherche est désactivée sur la page Récupération, qui permet de la lancer.",
-    ),
-    (
-        Key::GeneralPrefsSaved,
-        "L’apparence et les autres préférences sont lues dans votre dossier de paramètres.",
-    ),
-    (
-        Key::GeneralPrefsMemory,
-        "Les préférences ne sont pas enregistrées dans cette session\u{a0}; Open Record \
-         démarre donc avec les réglages par défaut.",
-    ),
     // Settings > Privacy.
     (Key::PrivacySent, "Envoyé depuis cet ordinateur"),
     (Key::PrivacyKept, "Conservé sur cet ordinateur"),
@@ -239,72 +220,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Les journaux vont uniquement sur la sortie standard\u{a0}: Open Record n’écrit \
          aucun fichier journal.",
     ),
-    (
-        Key::PrivacyLater,
-        "Des rapports de plantage sur demande et la conservation des données.",
-    ),
     // Settings > Advanced.
-    (
-        Key::AdvancedFolderWindows,
-        "Votre dossier de paramètres est %LOCALAPPDATA%\\OpenRecord\u{a0}; la variable \
-         OPENRECORD_CONFIG_DIR le remplace.",
-    ),
-    (
-        Key::AdvancedFolderMacos,
-        "Votre dossier de paramètres est ~/Library/Application Support/OpenRecord\u{a0}; la \
-         variable OPENRECORD_CONFIG_DIR le remplace.",
-    ),
-    (
-        Key::AdvancedFolderXdg,
-        "Votre dossier de paramètres est $XDG_CONFIG_HOME/openrecord, ou \
-         ~/.config/openrecord\u{a0}; la variable OPENRECORD_CONFIG_DIR le remplace.",
-    ),
-    (
-        Key::AdvancedLogs,
-        "Les journaux vont sur la sortie standard. RUST_LOG fixe leur niveau\u{a0}: info, \
-         et debug pour Open Record, quand elle n’est pas définie.",
-    ),
-    (
-        Key::AdvancedNoConsole,
-        "Une version publiée pour Windows n’a pas de console\u{a0}; ses journaux ne sont \
-         donc pas affichés.",
-    ),
-    (
-        Key::AdvancedChosen,
-        "La capture et l’encodeur sont choisis pour cet ordinateur\u{a0}; la page \
-         Sortie indique lesquels et contient les réglages de l’encodeur.",
-    ),
     // Settings > Updates.
-    (Key::UpdatesHow, "Comment arrivent les mises à jour"),
-    (
-        Key::UpdatesAsksGithub,
-        "Open Record demande à GitHub la liste de ses versions. La requête ne porte ni \
-         compte, ni jeton, ni identifiant.",
-    ),
-    (
-        Key::UpdatesInstaller,
-        "Mettre à jour télécharge le programme d’installation, compare son SHA-256 à \
-         SHA256SUMS.txt de la même version, puis le lance. Open Record se ferme, et le \
-         programme d’installation le rouvre.",
-    ),
-    (
-        Key::UpdatesNotSigned,
-        "Les versions ne sont pas encore signées\u{a0}: la somme de contrôle montre que le \
-         fichier est celui que la version liste, pas qui l’a publié.",
-    ),
-    (
-        Key::UpdatesTestBuilds,
-        "Une version de test, comme 1.0.0-rc.1, n’est proposée qu’à qui en utilise déjà \
-         une.",
-    ),
-    (
-        Key::UpdatesNotWhileRecording,
-        "Rien n’est installé pendant un enregistrement.",
-    ),
-    (
-        Key::UpdatesDownloadPage,
-        "Télécharger ouvre la page de la version\u{a0}; prenez-y la nouvelle version.",
-    ),
     (
         Key::UpdatesNeverChecks,
         "Cette version ne cherche pas de mises à jour\u{a0}: c’est une version de \
@@ -324,8 +241,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesAtStartupHelp,
-        "Une fois par démarrage, en arrière-plan\u{a0}; une recherche sans réponse \
-         n’affiche rien.",
+        "Open Record vous demande avant d’installer quoi que ce soit.",
     ),
     (Key::UpdatesCheckNow, "Rechercher maintenant"),
     (
@@ -367,7 +283,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsKind, "{category} · {auth}"),
     (
         Key::AccountsBrowserNote,
-        "Connecter ouvre la page de connexion de la plateforme dans votre navigateur. Le navigateur revient vers Open Record sur cet ordinateur uniquement, et la connexion est gardée dans le coffre d’identifiants du système.",
+        "Vous vous connectez dans votre navigateur. La connexion est gardée dans le coffre d’identifiants du système.",
     ),
     (
         Key::AccountsNotSetUp,
@@ -501,18 +417,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusSeparate,
         "Le direct et l’enregistrement ont chacun leur capture et leur encodeur vidéo.",
     ),
-    (Key::StatusNoInput, "Aucune entrée audio pour l’instant."),
-    (Key::StatusInputs, "Entrées\u{a0}: {names}."),
     (
         Key::StatusSilent,
         "Muettes tant que leur type de capture n’existe pas\u{a0}: {names}.",
-    ),
-    (Key::StatusOneMix, "Une chaîne a son propre mix."),
-    (Key::StatusMixes, "{count} chaînes ont leur propre mix."),
-    (
-        Key::StatusMixer,
-        "Les faders, la coupure, le solo, le panoramique et les effets sont dans la console \
-         de l’onglet Production.",
     ),
     (Key::StatusReadingRouting, "Lecture du routage audio."),
     (
@@ -546,23 +453,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          de la fenêtre ouvre le rapport, sauf si vous l’avez masqué.",
     ),
     (
-        Key::StatusRepairCopy,
-        "Une réparation écrit une copie\u{a0}; l’original n’est supprimé qu’après votre \
-         confirmation.",
-    ),
-    (
-        Key::StatusReserve,
-        "Pendant un enregistrement, {mib} Mio du disque sont gardés en réserve et rendus \
-         avant un arrêt pour manque de place\u{a0}; les seuils sont sur la page \
-         Enregistrement.",
-    ),
-    (
-        Key::StatusRecoveryLater,
-        "Un dossier à part pour les copies réparées, la durée pendant laquelle les \
-         enregistrements écartés restent hors de la liste, et le choix de la réserve \
-         disque.",
-    ),
-    (
         Key::RecoverySettingsScanSection,
         "Enregistrements inachevés",
     ),
@@ -585,31 +475,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecoverySettingsAtStartupHelp,
-        "Désactivé, Open Record ne cherche que lorsque vous choisissez Chercher maintenant. \
-         Un changement s’applique au prochain démarrage.",
+        "S’applique au prochain démarrage.",
     ),
     (
         Key::RecoverySettingsNotSaved,
         "Impossible d’enregistrer le réglage de récupération\u{a0}: {reason}.",
-    ),
-    (
-        Key::RecoverySettingsKeptSafe,
-        "Comment les enregistrements sont protégés",
-    ),
-    (
-        Key::RecoverySettingsCopyPlace,
-        "Une copie réparée est écrite à côté de son enregistrement, avec recovered ajouté à \
-         son nom, comme dans clip.recovered.mp4.",
-    ),
-    (
-        Key::RecoverySettingsNothingRemoved,
-        "Rien n’est supprimé de lui-même\u{a0}: originaux, copies et enregistrements \
-         écartés restent jusqu’à ce que vous les supprimiez.",
-    ),
-    (
-        Key::RecoverySettingsDismissed,
-        "Un enregistrement écarté reste sur le disque et revient dans la liste si lui ou son \
-         journal change.",
     ),
     // Settings > Audio.
     (
@@ -619,9 +489,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioTracksCaption,
-        "Les pistes écrites dans chaque enregistrement, dans l’ordre du fichier, avec le \
-         codec et le débit de chacune. MP4 et MOV prennent l’AAC, MP4 et WebM l’Opus, et \
-         MKV les quatre. Le prochain enregistrement les utilise.",
+        "MP4 et MOV prennent l’AAC, MP4 et WebM l’Opus, MKV les quatre codecs.",
     ),
     (
         Key::AudioStreamCaption,
@@ -678,9 +546,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioCodecName, "Codec de {track}"),
     (
         Key::RecordingOpusNote,
-        "Enregistrées en Opus\u{a0}: {tracks}. L’Opus reste proche de la source à un débit plus \
-         bas que l’AAC. MP4, MKV et WebM le prennent, pas MOV, et certains logiciels de \
-         montage et lecteurs ne le lisent pas dans un MP4.",
+        "Enregistrées en Opus\u{a0}: {tracks}. MOV ne le prend pas, et certains logiciels ne le lisent pas dans un MP4.",
     ),
     (Key::AudioLayoutName, "Canaux de {track}"),
     (Key::AudioStreamMix, "Mix de diffusion"),
@@ -781,8 +647,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdateAskInstall,
-        "Vous avez la {current}. Installer la nouvelle version maintenant\u{a0}? Open Record \
-         la télécharge, se ferme, puis se rouvre tout seul.",
+        "Vous avez la {current}. Open Record télécharge la nouvelle version, redémarre et c’est prêt.",
     ),
     (
         Key::UpdateAskDownload,
@@ -869,22 +734,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoReading, "Lecture des canevas…"),
     (
         Key::VideoCanvasesDrawnSmall,
-        "L’enregistrement et le direct dessinent ces canevas dès que la scène à \
-         l’antenne contient une source\u{a0}; un changement s’applique à leur prochain \
-         démarrage. L’encodeur logiciel de cet ordinateur les reçoit réduits\u{a0}: \
-         640×360 pour un canevas de 1920×1080, 30 images par seconde au plus.",
+        "Utilisés au prochain enregistrement ou direct. L’encodeur logiciel de cet ordinateur les réduit\u{a0}: 640×360 pour un canevas de 1920×1080, 30\u{a0}images par seconde au plus.",
     ),
     (
         Key::VideoCanvasesDrawn,
-        "L’enregistrement et le direct dessinent ces canevas dès que la scène à \
-         l’antenne contient une source\u{a0}; un changement s’applique à leur prochain \
-         démarrage.",
+        "Utilisés au prochain enregistrement ou direct.",
     ),
     (
         Key::VideoCanvasesNotDrawn,
-        "Sur cet ordinateur, l’enregistrement et le direct utilisent l’encodeur \
-         logiciel\u{a0}: ils capturent l’écran principal et ne dessinent pas ces \
-         canevas.",
+        "Cet ordinateur utilise l’encodeur logiciel\u{a0}: il capture l’écran principal et ne dessine pas ces canevas.",
     ),
     (
         Key::VideoUsedAtStart,
@@ -914,11 +772,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoWidthName, "Largeur de {name} en pixels"),
     (Key::VideoHeightName, "Hauteur de {name} en pixels"),
     (Key::VideoRateName, "Fréquence d’images de {name}"),
-    (
-        Key::VideoColour,
-        "Chaque canevas est dessiné en SDR. Rec. 709 est la couleur attendue par les lecteurs \
-         et les plateformes\u{a0}; n’en choisissez une autre que pour un outil qui la demande.",
-    ),
     (Key::VideoColourChoice, "Couleur"),
     (Key::VideoShapeChoice, "Format"),
     (Key::VideoColourName, "Couleur de {name}"),

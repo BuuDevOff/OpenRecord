@@ -7,19 +7,18 @@
 //! answer given; a change is saved on the background executor, and a save
 //! that fails is said in a notification and the switch goes back.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, FontWeight, Global, Role, Toggled};
+use gpui::{prelude::*, App, Context, Div, Global, Role, Toggled};
 use openrecord_application::ports::telemetry_consent::TelemetryConsent;
 
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, toggle, SWITCH_RADIUS};
+use crate::components::{toggle, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
-
 /// The consent the switch shows, once the user answered in this run.
 #[derive(Debug, Clone, Copy)]
 struct Answered(TelemetryConsent);
@@ -112,41 +111,18 @@ impl SettingsView {
                 };
                 view.answer_telemetry(next, cx);
             }));
-        glass_panel(palette)
-            .child(section_header(
+        settings_panel(palette)
+            .child(section_title(
                 text(Key::PrivacyTelemetry, language),
                 None,
                 palette,
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::L))
-                    .py(px(spacing::XS))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(text(Key::PrivacyTelemetryConsent, language)),
-                            )
-                            .child(
-                                div()
-                                    .id("telemetry-consent-help")
-                                    .text_size(px(font_size::CAPTION))
-                                    .text_color(palette.text_faint)
-                                    .child(text(Key::PrivacyTelemetryHelp, language)),
-                            ),
-                    )
-                    .child(switch),
-            )
+            .child(row(
+                text(Key::PrivacyTelemetryConsent, language),
+                text(Key::PrivacyTelemetryHelp, language),
+                Some(switch.into_any_element()),
+                palette,
+            ))
     }
 }
 

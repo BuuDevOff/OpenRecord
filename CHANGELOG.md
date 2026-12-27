@@ -25,7 +25,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. The
   lengths can be changed.
 - A small notice over the game and a short sound say whether a clip was saved.
-  Each has a switch, and both stay silent while you record or stream.
+  Each has a switch, and both stay silent while you record or stream. The
+  notice slides in with the logo and leaves after 2.5 seconds.
 - A **Clips** switch in the Production bar, in windows at least 1440 px wide.
 - A clip that could not be saved is told outside the window too.
 - Record and Go Live no longer empty the seconds kept for clips, unless the
@@ -33,6 +34,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Settings are redrawn: an icon for each page, pages in four groups, one kind
+  of row for every setting and shorter texts. The selection and the pages glide
+  into place, unless motion is reduced.
+- A portable copy now installs an update by itself after you say Yes, instead
+  of opening the download page.
 - The Library tab shows its files as a grid, with a search by name and
   drop-downs for the order, the state and the date. The player opens beside the
   grid when a file is chosen, and closes with Escape. A video plays without

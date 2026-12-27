@@ -86,17 +86,12 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ),
 ];
 
-/// Settings > General no longer names a part left in English, and no file
-/// is left out for being so.
+/// No file is left out for being still in English.
 #[test]
 fn nothing_is_left_in_english() {
-    use super::{text, Key, Language};
-
     for (file, reason) in NOT_COVERED {
         assert!(!reason.contains("still English"), "{file}: {reason}");
     }
-    assert!(!text(Key::LanguageScope, Language::English).contains("Still in English"));
-    assert!(!text(Key::LanguageScope, Language::French).contains("Encore en anglais"));
 }
 
 /// Literals that look like words but are not shown as text, with the

@@ -7,6 +7,7 @@
 //! Installing is not offered here: pressing Virtual camera in Production
 //! does it. Every call to the camera runs on the background executor.
 
+use crate::views::settings::page::{category_header, section_title, settings_panel};
 use gpui::{
     div, prelude::*, AnyElement, Context, Entity, KeyDownEvent, Role, SharedString, Subscription,
 };
@@ -15,11 +16,10 @@ use openrecord_application::ports::virtual_camera::{
 };
 use openrecord_application::services::virtual_camera::{CameraServiceError, Renamed};
 
-use super::page::{column, error_note, note, page_header};
+use super::page::{column, error_note, note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
-    TextInputEvent,
+    button, field, ButtonKind, FieldMessage, FieldState, TextInput, TextInputEvent,
 };
 use crate::locale::{self, text, Key, Language, Reason};
 use crate::services::UiServices;
@@ -370,11 +370,7 @@ impl SettingsView {
         let category = SettingsCategory::VirtualCamera;
         let language = locale::language(cx);
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .child(self.camera_name_panel(palette, cx))
             .child(self.camera_component_panel(palette, cx))
             .into_any_element()
@@ -382,7 +378,7 @@ impl SettingsView {
 
     fn camera_name_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> AnyElement {
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette).child(section_header(
+        let mut panel = settings_panel(palette).child(section_title(
             text(Key::CameraNameSection, language),
             None,
             palette,
@@ -454,8 +450,8 @@ impl SettingsView {
     ) -> AnyElement {
         let facts = self.camera.facts.clone();
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(
+        let mut panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::CameraComponent, language),
                 None,
                 palette,

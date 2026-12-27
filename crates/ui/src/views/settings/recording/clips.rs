@@ -6,6 +6,7 @@
 //! the background executor, one save at a time: a switch as it is flipped,
 //! the lengths with Save or Enter. The next clip reads them.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -18,8 +19,7 @@ use openrecord_domain::ids::AudioTrackId;
 
 use super::selection::routed_tracks;
 use crate::components::{
-    button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
-    TextInputEvent,
+    button, field, ButtonKind, FieldMessage, FieldState, TextInput, TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -314,7 +314,7 @@ impl SettingsView {
         let language = locale::language(cx);
         let say = |key| text(key, language);
         let panel =
-            glass_panel(palette).child(section_header(say(Key::ClipsSection), None, palette));
+            settings_panel(palette).child(section_title(say(Key::ClipsSection), None, palette));
         let Some(read) = self.recording.clips.read.clone() else {
             return Some(panel.child(note(say(Key::OutputReading), palette)));
         };

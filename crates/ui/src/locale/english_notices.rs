@@ -158,9 +158,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::GeneralSystemNoticesHelp,
-        "While Open Record is not in front, the system tells you that a replay was saved, a \
-         recording was converted, a live channel dropped, a sound device went missing or a \
-         recording stopped by itself.",
+        "A saved replay, a dropped channel, a missing device or a recording that stopped, while Open Record is in the background.",
     ),
     (
         Key::GeneralSystemNoticesUnavailable,

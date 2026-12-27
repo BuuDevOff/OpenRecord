@@ -10,6 +10,7 @@
 //! section says what is waiting and can cancel it. Every call runs on the
 //! background executor. Paths are never logged or shown.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use openrecord_application::ports::settings_archive::{
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, ButtonKind};
 use crate::locale::{say, say_with, service_words, Key};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
@@ -545,8 +546,8 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         self.read_scheduled(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(say(TITLE), None, palette))
+        let mut panel = settings_panel(palette)
+            .child(section_title(say(TITLE), None, palette))
             .child(div().child(say(INTRO)))
             .child(note(secrets_note(), palette));
         let unavailable = cx.try_global::<UiServices>().map_or(Some(""), |services| {

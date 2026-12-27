@@ -21,9 +21,9 @@ const FRAME: Duration = Duration::from_micros(16_667);
 type Build<S> = Box<dyn Fn(&S, &mut Window, &mut Context<'_, Host<S>>) -> AnyElement>;
 
 /// A view showing one component built from `state`.
-pub(super) struct Host<S: 'static> {
+pub(crate) struct Host<S: 'static> {
     /// What the test changes and reads back.
-    pub(super) state: S,
+    pub(crate) state: S,
     build: Build<S>,
 }
 
@@ -35,7 +35,7 @@ impl<S: 'static> Render for Host<S> {
 }
 
 /// A test window 480 x 320 px showing `build(state)`, and its host.
-pub(super) fn open<S: 'static>(
+pub(crate) fn open<S: 'static>(
     state: S,
     build: impl Fn(&S, &mut Window, &mut Context<'_, Host<S>>) -> AnyElement + 'static,
 ) -> (VisualTestContext, Entity<Host<S>>) {
@@ -53,13 +53,13 @@ pub(super) fn open<S: 'static>(
 }
 
 /// The palette of the default settings.
-pub(super) fn palette() -> Palette {
+pub(crate) fn palette() -> Palette {
     ThemeSettings::default().palette()
 }
 
 /// Let `count` display frames go by, delivering the frame callbacks that
 /// animations wait for. Returns how many ran.
-pub(super) fn frames(cx: &mut VisualTestContext, count: u32) -> usize {
+pub(crate) fn frames(cx: &mut VisualTestContext, count: u32) -> usize {
     let mut callbacks = 0;
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
@@ -71,13 +71,13 @@ pub(super) fn frames(cx: &mut VisualTestContext, count: u32) -> usize {
 }
 
 /// Where the element tagged `selector` was laid out in the last frame.
-pub(super) fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("nothing tagged {selector} was drawn"))
 }
 
 /// The centre of the element tagged `selector`.
-pub(super) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
     let bounds = bounds(cx, selector);
     point(
         bounds.origin.x + bounds.size.width / 2.0,
@@ -87,7 +87,7 @@ pub(super) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Poin
 
 /// Press and release `key` (a GPUI key name such as "enter"), as a
 /// keyboard does: GPUI turns Enter and Space into a click on the key up.
-pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
+pub(crate) fn press(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = Keystroke::parse(key).expect("a key name");
     cx.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),

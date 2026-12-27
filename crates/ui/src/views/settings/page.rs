@@ -4,11 +4,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
+use gpui::{
+    div, prelude::*, AnyElement, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful,
+};
 
 pub(super) use super::page_grid::{column, Page};
-use super::SettingsView;
-use crate::components::{focus_ring, glass_panel, icon, section_header, IconName};
+use super::{SettingsCategory, SettingsView};
+use crate::components::{focus_ring, glass_panel, icon, mark, section_header, IconName};
 use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, icon_size, line_height, px, spacing};
@@ -41,6 +43,100 @@ pub(super) fn with_notice<R>(notice: Option<SharedString>, build: impl FnOnce() 
     let previous = NOTICE.with(|cell| cell.replace(notice));
     let _restore = Restore(previous);
     build()
+}
+
+/// The title of the page of `category`, then the line about a missing
+/// service if the build has one ([`with_notice`]).
+pub(super) fn category_header(
+    category: SettingsCategory,
+    language: Language,
+    palette: &Palette,
+) -> Div {
+    let notice = NOTICE.with(|cell| cell.borrow_mut().take());
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::S))
+        .child(
+            div()
+                .text_size(px(font_size::HEADING))
+                .line_height(px(line_height::HEADING))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(category.label_in(language)),
+        )
+        .children(notice.map(|notice| notice_line(notice, palette)))
+}
+
+/// A section of a page: glass with room around its rows.
+pub(super) fn settings_panel(palette: &Palette) -> Div {
+    glass_panel(palette)
+        .px(px(spacing::L))
+        .py(px(spacing::M + 2.0))
+        .gap(px(spacing::S + 2.0))
+}
+
+/// The title of a section, with what it stands at on its right. Settings
+/// search marks the section it found.
+pub(super) fn section_title(
+    title: impl Into<SharedString>,
+    meta: Option<SharedString>,
+    palette: &Palette,
+) -> Div {
+    section_header(title, meta, palette)
+        .text_size(px(font_size::TITLE))
+        .line_height(px(line_height::TITLE))
+        .text_color(palette.text)
+}
+
+/// Narrowest a row's label gets beside its control.
+const LABEL_MIN: f32 = 180.0;
+
+/// A setting: its title and at most a line about it on the left, its
+/// control on the right, under them when the page is too narrow. A
+/// hairline parts it from what is above. Settings search marks the title
+/// it found.
+pub(super) fn row(
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    control: Option<AnyElement>,
+    palette: &Palette,
+) -> Div {
+    row_from(LABEL_MIN, title, about, control, palette)
+}
+
+/// [`row`] whose label is at least `label_min` wide beside its control:
+/// less for a short one with several controls.
+pub(super) fn row_from(
+    label_min: f32,
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    control: Option<AnyElement>,
+    palette: &Palette,
+) -> Div {
+    let (title, about) = (title.into(), about.into());
+    let name = div()
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(line_height::BODY))
+        .child(title.clone());
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(spacing::L))
+        .gap_y(px(spacing::S))
+        .pt(px(spacing::S + 2.0))
+        .border_t_1()
+        .border_color(palette.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(label_min))
+                .flex()
+                .flex_col()
+                .child(mark(&title, name))
+                .children((!about.is_empty()).then(|| note(about, palette))),
+        )
+        .children(control.map(|control| div().min_w_0().max_w_full().child(control)))
 }
 
 /// The title of a page and the line that says what it covers, then the
@@ -128,6 +224,7 @@ pub(super) fn page_note(text: impl Into<SharedString>, palette: &Palette) -> Div
 fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .text_size(px(font_size::CAPTION))
+        .line_height(px(line_height::CAPTION))
         .text_color(color)
         .child(text.into())
 }

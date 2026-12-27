@@ -131,7 +131,6 @@ keys! {
     HotkeysFixedPreview = "settings.hotkeys.fixed_preview",
     HotkeysMovesInLists = "settings.hotkeys.moves_in_lists",
     HotkeysMovesInListsMac = "settings.hotkeys.moves_in_lists_mac",
-    HotkeysMixerKeys = "settings.hotkeys.mixer_keys",
     HotkeysStopDrag = "settings.hotkeys.stop_drag",
     HotkeysItemMenu = "settings.hotkeys.item_menu",
     HotkeysItemVisibility = "settings.hotkeys.item_visibility",
@@ -157,13 +156,6 @@ keys! {
     HotkeysBusy = "settings.hotkeys.busy",
     HotkeysNotRegistered = "settings.hotkeys.not_registered",
     HotkeysSwitchNotSaved = "settings.hotkeys.switch_not_saved",
-    HotkeysControls = "settings.hotkeys.controls",
-    HotkeysStreamKeys = "settings.hotkeys.stream_keys",
-    HotkeysTextKeys = "settings.hotkeys.text_keys",
-    HotkeysTextKeysMac = "settings.hotkeys.text_keys_mac",
-    HotkeysSliderKeys = "settings.hotkeys.slider_keys",
-    HotkeysSettingsKeys = "settings.hotkeys.settings_keys",
-    HotkeysSettingsKeysMac = "settings.hotkeys.settings_keys_mac",
     HotkeysOr = "settings.hotkeys.or",
     HotkeysSpoken = "settings.hotkeys.spoken",
     HotkeysInBackground = "settings.hotkeys.in_background",
@@ -1198,10 +1190,6 @@ keys! {
     ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
     ServiceClipsNeedAnEncoder = "service.clips_need_an_encoder",
     ServiceClipsCouldNotStart = "service.clips_could_not_start",
-    /// The title of a page's list of what is true in this build.
-    PageInThisBuild = "settings.page.in_this_build",
-    /// The title of a page's list of what will come.
-    PageComingLater = "settings.page.coming_later",
 
     /// The language section's header.
     LanguageSection = "settings.language.section",
@@ -1215,17 +1203,11 @@ keys! {
     LanguageSystemUnsupported = "settings.language.system_unsupported",
     /// The computer's language could not be read.
     LanguageSystemUnread = "settings.language.system_unread",
-    /// What is translated so far.
-    LanguageScope = "settings.language.scope",
-    /// The choice is saved and used again at the next start.
-    LanguageSaved = "settings.language.saved",
     /// The choice could not be saved, for `{reason}`.
     LanguageNotSaved = "settings.language.not_saved",
 
     /// The Recording page's title.
     RecordingTitle = "settings.recording.title",
-    /// Under the title, when the choice is saved.
-    RecordingNoteSaved = "settings.recording.note_saved",
     /// Under the title, when the choice is kept in memory.
     RecordingNoteMemory = "settings.recording.note_memory",
     /// A fact: what Record captures.
@@ -1234,12 +1216,6 @@ keys! {
     RecordingFactScene = "settings.recording.fact_scene",
     /// A fact: Record captures the display, on this computer.
     RecordingFactDisplay = "settings.recording.fact_display",
-    /// A fact: how recordings are named.
-    RecordingFactNames = "settings.recording.fact_names",
-    /// A fact: what `{canvas}` and `{scene}` hold in a file name.
-    RecordingFactCanvas = "settings.recording.fact_canvas",
-    /// A fact: a missing folder stops the start.
-    RecordingFactUnreachable = "settings.recording.fact_unreachable",
 
     /// The folder section's header.
     FolderSection = "settings.recording.folder.section",
@@ -1553,8 +1529,6 @@ keys! {
     PluginsStateFaulted = "settings.plugins.state.faulted",
     /// A plugin turned off after too many faults.
     PluginsStateQuarantined = "settings.plugins.state.quarantined",
-    /// Coming later: sound, effects and destinations from plugins.
-    PluginsLaterMedia = "settings.plugins.later.media",
     /// A size of `{count}` bytes.
     PluginsSizeBytes = "settings.plugins.size.bytes",
     /// A size of `{count}` KiB.
@@ -1766,14 +1740,9 @@ keys! {
     /// Search words for the Plugins page.
     SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.
-    PageThisBuild = "settings.page.this_build",
+    PageThisComputer = "settings.page.this_computer",
     PageVersion = "settings.page.version",
     GeneralAtStartup = "settings.general.at_startup",
-    GeneralRecovery = "settings.general.recovery",
-    /// The look at startup is turned off (ADR-0249).
-    GeneralRecoveryOff = "settings.general.recovery_off",
-    GeneralPrefsSaved = "settings.general.prefs_saved",
-    GeneralPrefsMemory = "settings.general.prefs_memory",
     // Settings > Privacy.
     PrivacySent = "settings.privacy.sent",
     PrivacyKept = "settings.privacy.kept",
@@ -1818,7 +1787,6 @@ keys! {
     PrivacyLibraryIndex = "settings.privacy.library_index",
     PrivacyKeysHidden = "settings.privacy.keys_hidden",
     PrivacyNoLogFile = "settings.privacy.no_log_file",
-    PrivacyLater = "settings.privacy.later",
     /// Where crash logs go and what is removed from them (ADR-0265).
     PrivacyCrashLogs = "settings.privacy.crash_logs",
     /// The Telemetry section of the Privacy page.
@@ -1846,21 +1814,6 @@ keys! {
     SafeModeAlreadyOpen = "shell.safe_mode.already_open",
     /// How to start in safe mode then.
     SafeModeAlreadyOpenBody = "shell.safe_mode.already_open_body",
-    // Settings > Advanced.
-    AdvancedFolderWindows = "settings.advanced.folder_windows",
-    AdvancedFolderMacos = "settings.advanced.folder_macos",
-    AdvancedFolderXdg = "settings.advanced.folder_xdg",
-    AdvancedLogs = "settings.advanced.logs",
-    AdvancedNoConsole = "settings.advanced.no_console",
-    AdvancedChosen = "settings.advanced.chosen",
-    // Settings > Updates.
-    UpdatesHow = "settings.updates.how",
-    UpdatesAsksGithub = "settings.updates.asks_github",
-    UpdatesInstaller = "settings.updates.installer",
-    UpdatesNotSigned = "settings.updates.not_signed",
-    UpdatesTestBuilds = "settings.updates.test_builds",
-    UpdatesNotWhileRecording = "settings.updates.not_while_recording",
-    UpdatesDownloadPage = "settings.updates.download_page",
     UpdatesNeverChecks = "settings.updates.never_checks",
     UpdatesNotSaved = "settings.updates.not_saved",
     UpdatesAtStartup = "settings.updates.at_startup",
@@ -1952,12 +1905,7 @@ keys! {
     StatusShared = "settings.status.shared",
     /// Go Live and Record do not share an encoder on this computer.
     StatusSeparate = "settings.status.separate",
-    StatusNoInput = "settings.status.no_input",
-    StatusInputs = "settings.status.inputs",
     StatusSilent = "settings.status.silent",
-    StatusOneMix = "settings.status.one_mix",
-    StatusMixes = "settings.status.mixes",
-    StatusMixer = "settings.status.mixer",
     StatusReadingRouting = "settings.status.reading_routing",
     /// The recorder has not said yet what it captures and encodes with.
     StatusReadingSetup = "settings.status.reading_setup",
@@ -1967,9 +1915,6 @@ keys! {
     StatusNoneFound = "settings.status.none_found",
     StatusOneFound = "settings.status.one_found",
     StatusManyFound = "settings.status.many_found",
-    StatusRepairCopy = "settings.status.repair_copy",
-    StatusReserve = "settings.status.reserve",
-    StatusRecoveryLater = "settings.status.recovery_later",
     /// The Recovery page's section of the last look and Scan now.
     RecoverySettingsScanSection = "settings.recovery.scan_section",
     /// The button that looks for unfinished recordings now.
@@ -1986,14 +1931,6 @@ keys! {
     RecoverySettingsAtStartupHelp = "settings.recovery.at_startup_help",
     /// The switch could not be saved, for `{reason}`.
     RecoverySettingsNotSaved = "settings.recovery.not_saved",
-    /// The section of how recordings are kept safe.
-    RecoverySettingsKeptSafe = "settings.recovery.kept_safe",
-    /// A fact: where a repaired copy is written.
-    RecoverySettingsCopyPlace = "settings.recovery.copy_place",
-    /// A fact: nothing is removed on its own.
-    RecoverySettingsNothingRemoved = "settings.recovery.nothing_removed",
-    /// A fact: what happens to a dismissed recording.
-    RecoverySettingsDismissed = "settings.recovery.dismissed",
     // Settings > Audio.
     AudioOutputsRun = "settings.audio.outputs_run",
     AudioTracksCaption = "settings.audio.tracks_caption",
@@ -2491,7 +2428,6 @@ keys! {
     VideoWidthName = "settings.video.width_name",
     VideoHeightName = "settings.video.height_name",
     VideoRateName = "settings.video.rate_name",
-    VideoColour = "settings.video.colour",
     VideoColourChoice = "settings.video.colour_choice",
     /// The caption of a canvas's shape choice.
     VideoShapeChoice = "settings.video.shape_choice",
@@ -4807,11 +4743,6 @@ keys! {
     /// Notice: no translucent windows.
     SystemNoticeOpaqueWindows = "settings.system.notice.opaque_windows",
 
-    // Settings > Appearance and the display settings.
-    /// Under the title, when the appearance is saved.
-    AppearanceNoteSaved = "settings.appearance.note_saved",
-    /// Under the title, when the appearance is kept in memory.
-    AppearanceNoteMemory = "settings.appearance.note_memory",
     /// The Theme section's title.
     AppearanceThemeTitle = "settings.appearance.theme",
     /// The dark theme.

@@ -200,8 +200,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          Apparence, conviennent ici.",
     ),
     // Paramètres > Apparence.
-    (Key::AppearanceNoteSaved, "Les changements s’appliquent aussitôt et sont enregistrés."),
-    (Key::AppearanceNoteMemory, "Les changements s’appliquent aussitôt et sont annulés à la fermeture d’Open Record."),
     (Key::AppearanceThemeTitle, "Thème"),
     (Key::AppearanceDarkGlass, "Verre sombre"),
     (Key::AppearanceLightGlass, "Verre clair"),
@@ -250,7 +248,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Paramètres > Enregistrement : canevas et pistes ; le menu partagé.
     (Key::MenuUnavailable, "Indisponible\u{a0}: {reason}"),
     (Key::SelectionTitle, "Canevas et pistes"),
-    (Key::SelectionHelp, "Choisissez ce qu’Enregistrer enregistre. Les deux enregistre deux fichiers d’un seul départ, un par canevas\u{a0}; le nom du canevas termine le nom de chaque fichier, sauf si le modèle contient {canvas}."),
+    (Key::SelectionHelp, "Les deux enregistre deux fichiers, un par canevas."),
     (Key::SelectionReading, "Lecture de ce que les enregistrements enregistrent…"),
     (Key::SelectionCanvas, "Canevas"),
     (Key::SelectionPc, "PC"),
@@ -270,7 +268,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::TextInputHideNamed, "Masquer {name}"),
     // Paramètres > Audio : le panneau Périphériques.
     (Key::AudioDevicesTitle, "Périphériques"),
-    (Key::AudioDevicesCaption, "Le périphérique de chaque entrée, le tampon qu’il prend et le temps que met son son pour atteindre le retour."),
+    (Key::AudioDevicesCaption, "Le périphérique de chaque entrée et sa latence."),
     (Key::AudioDevicesReading, "Lecture des périphériques audio…"),
     (Key::AudioDevicesRefusedTitle, "Tenu hors du retour"),
     (Key::AudioDevicesStateOpening, "Ouverture"),

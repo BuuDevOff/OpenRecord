@@ -10,7 +10,7 @@ mod find_mark;
 mod focus_ring;
 mod ghost_button;
 #[cfg(test)]
-mod headless;
+pub(crate) mod headless;
 mod icon;
 mod menu;
 pub mod motion;

@@ -78,7 +78,9 @@ is in front, and a buffer that fills with no recording and no stream.
 12. **The notice and the sound stay silent during a recording or a stream.**
     Windows can hide a window from captures, but no code here may ask for that
     (ADR-0132). The notice is a small window that takes neither the focus nor
-    the mouse. A game captured as a window does not contain it.
+    the mouse. A game captured as a window does not contain it. It shows for
+    2.5 seconds with its slide in and out, is drawn on the processor only while
+    it moves, and does not slide when Windows has animations off.
 
 ## Consequences
 

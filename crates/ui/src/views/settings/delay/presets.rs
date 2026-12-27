@@ -5,6 +5,7 @@
 //! that name. A change is saved at once; a name that cannot be kept says
 //! why under its field and changes nothing.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use gpui::{div, prelude::*, Context, Div, Entity, Focusable, FontWeight};
 use openrecord_application::ports::preferences::{
     PresetError, UserDelayPreset, MAX_PRESET_NAME_CHARS,
@@ -13,9 +14,7 @@ use openrecord_domain::stream::delay::DelayUnit;
 
 use super::draft::{preset_error_key, shown};
 use super::{Change, Rename, Unmade};
-use crate::components::{
-    button, field, glass_panel, section_header, ButtonKind, FieldMessage, TextInput, TextInputEvent,
-};
+use crate::components::{button, field, ButtonKind, FieldMessage, TextInput, TextInputEvent};
 use crate::locale::{self, fill, say, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -208,7 +207,7 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelayPresetsSection, language),
             None,
             palette,

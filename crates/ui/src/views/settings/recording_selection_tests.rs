@@ -117,7 +117,7 @@ fn the_section_says_what_opus_tracks_mean_for_the_file() {
     assert!(said.contains("MOV does not"), "{said}");
     let french = opus_note(&document, &all, Language::French).expect("a note");
     assert!(french.contains("Track 1, Track 3"), "{french}");
-    assert!(french.contains("pas MOV"), "{french}");
+    assert!(french.contains("MOV ne"), "{french}");
     // Only of the tracks the recording keeps.
     let second = RecordedTracks::only([document.routes.recording[1].track]);
     assert_eq!(opus_note(&document, &second, Language::English), None);

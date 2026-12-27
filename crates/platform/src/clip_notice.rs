@@ -2,11 +2,13 @@
 //! 18.1b, ADR-0364).
 //!
 //! [`SystemClipSignals`] implements [`ClipSignals`]: a thread of its own
-//! draws a small window with GDI, above the others, which takes neither
-//! the focus nor a click, on the display of the window in front. It opens
-//! for each notice and is destroyed after [`SHOWN_FOR`]; the thread waits
-//! on its queue otherwise, so nothing runs and no picture is held between
-//! two clips. The sound is made here once, two short notes, and played on
+//! draws a small card with the logo in a window above the others, which
+//! takes neither the focus nor a click, on the display of the window in
+//! front. The card slides in and fades, stands still, and leaves the same
+//! way, [`SHOWN_FOR`] in all; it only shows and goes when the system asks
+//! for no animations. It is drawn on the processor, and only while it
+//! moves. The window is destroyed at its end: nothing runs and no picture
+//! is held between two clips. The sound is made here once, two short notes, and played on
 //! the default output.
 //!
 //! A game in exclusive full screen can hide the window. A screen capture
@@ -20,10 +22,12 @@ use std::time::Duration;
 use openrecord_application::ports::clip_notice::{ClipNews, ClipSignals};
 use tracing::warn;
 
+#[cfg(any(windows, test))]
+mod card;
 #[cfg(windows)]
 mod win32;
 
-/// How long a notice stays.
+/// How long a notice shows, with its entrance and its exit.
 pub const SHOWN_FOR: Duration = Duration::from_millis(2_500);
 
 /// Notices waiting for the thread; one more is dropped.
@@ -84,19 +88,14 @@ impl ClipSignals for SystemClipSignals {
     }
 }
 
-/// Show each notice of `queue` in turn, a newer one in place of the one
-/// shown, until its sender goes.
+/// Show each notice of `queue`, a newer one in place of the one shown,
+/// until its sender goes.
 fn show_each(queue: &Receiver<ClipNews>) {
-    let mut next = queue.recv().ok();
-    while let Some(news) = next {
+    while let Ok(news) = queue.recv() {
         #[cfg(windows)]
-        let newer = win32::show(&news, SHOWN_FOR, queue);
+        win32::show(news, SHOWN_FOR, queue);
         #[cfg(not(windows))]
-        let newer = {
-            let _ = news;
-            None
-        };
-        next = newer.or_else(|| queue.recv().ok());
+        drop(news);
     }
 }
 

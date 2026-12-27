@@ -273,6 +273,8 @@ supersede an earlier one; we never edit history.
 | [0362](0362-the-mit-license.md) | The MIT license | Accepted |
 | [0363](0363-ask-to-update-at-startup.md) | Ask to update at startup | Accepted |
 | [0364](0364-clips-without-a-recording.md) | Clips without a recording or a stream | Proposed |
+| [0365](0365-portable-copies-update-themselves.md) | Portable copies update themselves | Proposed |
+| [0366](0366-settings-one-row-and-fewer-words.md) | Settings: one row, fewer words | Proposed |
 
 ## Writing a new ADR
 

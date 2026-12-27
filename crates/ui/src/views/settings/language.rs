@@ -9,19 +9,18 @@
 //! while a save runs is saved once that one returns, so the last choice
 //! is the one kept.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
+use gpui::{prelude::*, Context, Div, SharedString};
 
-use super::page::{error_note, note};
+use super::page::error_note;
 use super::SettingsView;
-use crate::components::{choice, glass_panel, section_header, OnChange};
+use crate::components::{choice, OnChange};
 use crate::locale::{self, fill, text, Key, Language, LanguageChoice, Locale, SystemLanguage};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::px;
-
 /// The save of the language choice.
 #[derive(Debug, Default)]
 pub(super) struct LanguageSave {
@@ -133,23 +132,18 @@ impl SettingsView {
             "language", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(title);
-        let section = glass_panel(palette)
-            .child(section_header(
+        let section = settings_panel(palette)
+            .child(section_title(
                 text(Key::LanguageSection, language),
                 None,
                 palette,
             ))
-            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-            .child(choices)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(note(system_line(locale.system(), language), palette))
-                    .child(note(text(Key::LanguageScope, language), palette))
-                    .child(note(text(Key::LanguageSaved, language), palette)),
-            );
+            .child(row(
+                title,
+                system_line(locale.system(), language),
+                Some(choices.into_any_element()),
+                palette,
+            ));
         match self.language_save.error_text(language) {
             Some(error) => section.child(error_note("language-error", error, palette)),
             None => section,

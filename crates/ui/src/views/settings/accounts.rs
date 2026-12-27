@@ -4,6 +4,7 @@
 //! the platform's Connect button is disabled and says why. Platforms that
 //! also take a stream key offer that way too.
 
+use crate::views::settings::page::{category_header, section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
@@ -12,9 +13,9 @@ use openrecord_domain::platform::{AuthMethod, PlatformInfo};
 
 use super::account_links::{links_of, offers};
 use super::destinations::catalog::{auth_label, category_label, is_custom};
-use super::page::{column, page_header, page_note};
+use super::page::{column, page_note};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{button, glass_panel, platform_badge, section_header, ButtonKind};
+use crate::components::{button, platform_badge, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -98,7 +99,7 @@ impl SettingsView {
             self.read_account_links(links, cx);
         }
         let page_says = page_note_key(links.as_ref(), &platforms);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::AccountsPlatforms, language),
             (!platforms.is_empty()).then(|| platforms.len().to_string().into()),
             palette,
@@ -126,11 +127,7 @@ impl SettingsView {
             panel.child(rows)
         };
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .wide(page_note(text(page_says, language), palette))
             .child(panel)
             .into_any_element()

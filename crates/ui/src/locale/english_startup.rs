@@ -43,9 +43,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyTelemetryConsent, "Allow telemetry"),
     (
         Key::PrivacyTelemetryHelp,
-        "Off unless you turn it on; your answer is kept in telemetry-consent.txt in your \
-         settings folder. This build has nowhere to send telemetry, so nothing is sent \
-         either way.",
+        "This build has nowhere to send telemetry: nothing is sent either way.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,

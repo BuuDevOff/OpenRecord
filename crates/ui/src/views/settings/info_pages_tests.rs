@@ -72,21 +72,14 @@ fn sentence(fact: &str) {
 
 #[test]
 fn every_fact_of_every_page_is_a_sentence() {
-    for wiring in wirings() {
-        for fact in said(&startup_facts(wiring), Language::English)
-            .into_iter()
-            .chain(said(&network_facts(wiring), Language::English))
-            .chain(said(&storage_facts(wiring), Language::English))
-        {
-            sentence(fact);
-        }
-    }
     for language in Language::ALL {
-        for fact in [ADVANCED_FACTS, PRIVACY_LATER]
-            .into_iter()
-            .flat_map(|facts| said(facts, language))
-        {
-            sentence(fact);
+        for wiring in wirings() {
+            for fact in said(&network_facts(wiring), language)
+                .into_iter()
+                .chain(said(&storage_facts(wiring), language))
+            {
+                sentence(fact);
+            }
         }
     }
 }
@@ -196,47 +189,6 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
             wiring.records && wiring.preferences == Persistence::Saved
         );
     }
-}
-
-#[test]
-fn the_general_page_says_when_it_looks_for_recordings_cut_short() {
-    for wiring in wirings() {
-        let facts = said(&startup_facts(wiring), Language::English).join(" ");
-        assert_eq!(
-            facts.contains("looks for recordings"),
-            wiring.recovery == RecoveryLook::AtStartup,
-            "{facts}"
-        );
-        assert_eq!(
-            facts.contains("turned off on the Recovery page"),
-            wiring.recovery == RecoveryLook::OnRequest,
-            "{facts}"
-        );
-        assert_eq!(
-            facts.contains("settings folder"),
-            wiring.preferences == Persistence::Saved
-        );
-    }
-}
-
-#[test]
-fn the_advanced_page_names_this_system_s_settings_folder() {
-    let expected = if cfg!(windows) {
-        "%LOCALAPPDATA%\\OpenRecord"
-    } else if cfg!(target_os = "macos") {
-        "Application Support/OpenRecord"
-    } else {
-        ".config/openrecord"
-    };
-    for language in Language::ALL {
-        let folder = text(SETTINGS_FOLDER, language);
-        assert!(folder.contains(expected), "{folder}");
-        assert!(folder.contains("OPENRECORD_CONFIG_DIR"));
-        assert!(said(ADVANCED_FACTS, language)
-            .iter()
-            .any(|fact| fact.contains("RUST_LOG")));
-    }
-    assert!(ADVANCED_FACTS.contains(&SETTINGS_FOLDER));
 }
 
 #[test]

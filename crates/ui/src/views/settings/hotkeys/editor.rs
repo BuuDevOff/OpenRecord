@@ -13,6 +13,7 @@
 //! the row, the page says in words when their keys cannot, or another
 //! program holds them.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{
@@ -24,9 +25,7 @@ use openrecord_application::ports::preferences::HotkeyOverrides;
 use super::super::page::{error_note, header_with_action, note};
 use super::super::SettingsView;
 use super::{hotkey_row, key_caps, spoken_keys, ROW_HEIGHT};
-use crate::components::{
-    button, glass_panel, mark, section_header, toggle, ButtonKind, SWITCH_RADIUS,
-};
+use crate::components::{button, mark, toggle, ButtonKind, SWITCH_RADIUS};
 use crate::locale::{say, say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -43,6 +42,9 @@ pub(in crate::views::settings) const IN_BACKGROUND: Key = Key::HotkeysInBackgrou
 /// The row of the Production table that has the first of those switches
 /// (Record), whose focus slot Settings search moves to.
 pub(in crate::views::settings) const FIRST_BACKGROUND_ROW: u64 = 5;
+
+/// Room for the keys of a row.
+const KEYS_MIN: f32 = 96.0;
 
 /// The default keys of `row`, as a sentence names them.
 fn default_keys(row: &Changeable) -> String {
@@ -131,7 +133,7 @@ impl SettingsView {
             }
             rows
         });
-        let header = section_header(
+        let header = section_title(
             say(title),
             Some(SharedString::from(say_with(
                 Key::HotkeysPageHint,
@@ -182,7 +184,7 @@ impl SettingsView {
                 .child(note(sentence.said(), palette)),
             Said::Refused(sentence) => error_note("hotkeys-said", sentence.said(), palette),
         });
-        glass_panel(palette)
+        settings_panel(palette)
             .child(header)
             .child(rows)
             .children(kept)
@@ -213,7 +215,11 @@ impl SettingsView {
             self.capture_field(index, row, palette, cx)
                 .into_any_element()
         } else {
-            key_caps(&labels, palette).into_any_element()
+            // One width for most keys, so the switches line up.
+            key_caps(&labels, palette)
+                .min_w(px(KEYS_MIN))
+                .justify_end()
+                .into_any_element()
         };
 
         let named = |key, keys: &str| say_with(key, &[("action", say(row.action)), ("keys", keys)]);

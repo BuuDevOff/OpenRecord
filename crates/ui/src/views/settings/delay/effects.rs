@@ -8,10 +8,11 @@
 //! choice the profile does not play is kept and not shown, and a line says
 //! which profile plays it. The next stream delayed uses them.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, FontWeight, Role, SharedString, Toggled};
+use gpui::{div, prelude::*, App, Context, Div, Role, SharedString, Toggled};
 use openrecord_application::ports::preferences::{
     DelayEffectsPreferences, DelayFiller, DelayProfile, PreferencesStore,
 };
@@ -21,9 +22,7 @@ use openrecord_domain::ids::SceneId;
 use super::super::page::{error_note, note};
 use super::super::recording::path_box;
 use super::super::SettingsView;
-use crate::components::{
-    button, choice, glass_panel, section_header, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
-};
+use crate::components::{button, choice, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
@@ -198,7 +197,7 @@ impl SettingsView {
             self.read_delay_effects(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelayEffectsSection, language),
             None,
             palette,
@@ -481,16 +480,16 @@ impl SettingsView {
         let focus = self.focus.get(id, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(title, locale::language(cx));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::M))
-            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-            .child(
-                choice(id, labels, selected, &focus, ringed, palette, on_select).aria_label(title),
-            )
+        row(
+            title,
+            "",
+            Some(
+                choice(id, labels, selected, &focus, ringed, palette, on_select)
+                    .aria_label(title)
+                    .into_any_element(),
+            ),
+            palette,
+        )
     }
 
     fn delay_switch(
@@ -517,22 +516,12 @@ impl SettingsView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.edit_delay_effects(move |effects| switch.set(effects, !on), cx);
             }));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                    .child(note(text(switch.help(), language), palette)),
-            )
-            .child(control)
+        row(
+            title,
+            text(switch.help(), language),
+            Some(control.into_any_element()),
+            palette,
+        )
     }
 
     /// The filler at `index` of the choice: a file is asked for, a scene is

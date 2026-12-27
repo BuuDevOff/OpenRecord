@@ -12,6 +12,7 @@
 //! from the destinations port, read on the background executor each time
 //! the page is opened.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,12 +22,10 @@ use openrecord_domain::audio_routing::{
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId};
 
-use super::audio_settings::{control_row, stream_mixes, AudioEdit};
-use super::page::{error_note, note};
+use super::audio_settings::{stream_mixes, AudioEdit};
+use super::page::{error_note, note, row};
 use super::SettingsView;
-use crate::components::{
-    button, choice, glass_panel, section_header, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
-};
+use crate::components::{button, choice, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -344,8 +343,8 @@ impl SettingsView {
     ) -> Div {
         self.read_audio_channels(cx);
         let language = locale::language(cx);
-        let mut panel = glass_panel(palette)
-            .child(section_header(
+        let mut panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::AudioChannelsTitle, language),
                 None,
                 palette,
@@ -368,7 +367,7 @@ impl SettingsView {
         }
         for channel in &channels {
             let caption = mix_caption(document, channel.id, language);
-            panel = panel.child(control_row(channel.name.clone(), caption, None, palette));
+            panel = panel.child(row(channel.name.clone(), caption, None, palette));
             if locked {
                 continue;
             }
@@ -396,7 +395,7 @@ impl SettingsView {
                 .map(|(id, name)| (Some(id), name)),
         );
         let title = text(Key::AudioVodTrack, language);
-        let row = control_row(title, text(Key::AudioVodCaption, language), None, palette);
+        let row = row(title, text(Key::AudioVodCaption, language), None, palette);
         // A track made wider than stereo since it was chosen is not among
         // the choices: it is not sent, as when there is none.
         let current = document.routes.vod;

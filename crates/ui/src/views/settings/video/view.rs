@@ -3,6 +3,7 @@
 //! and the controls, each reachable with Tab (`video.rs` holds the rules
 //! and the section's state).
 
+use crate::views::settings::page::{category_header, section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{
@@ -16,8 +17,7 @@ use openrecord_domain::canvas::{
 };
 use openrecord_domain::ids::CanvasId;
 
-use super::super::page::{column, error_note, note, page_header};
-use super::super::status_pages::setup_now;
+use super::super::page::{column, error_note, note, page_note};
 use super::super::{program_facts, SettingsCategory, SettingsView};
 use super::{
     canvas_summary, color_index, color_label, free_name, parse_canvas, rate_text, setup_label,
@@ -26,8 +26,8 @@ use super::{
     SETUPS, SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
 };
 use crate::components::{
-    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
-    FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, choice, field, toggle, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
+    TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -256,34 +256,17 @@ impl SettingsView {
     ) -> AnyElement {
         let category = SettingsCategory::Video;
         let language = locale::language(cx);
-        let recorder = setup_now(cx, language);
-        let facts = glass_panel(palette)
-            .child(section_header(
-                text(Key::PageInThisBuild, language),
-                None,
-                palette,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::S))
-                    .child(recorder)
-                    .child(text(
-                        program_facts::canvases_used(program_facts::current(cx)),
-                        language,
-                    ))
-                    .child(text(Key::VideoColour, language)),
-            );
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
+            .child(category_header(category, language, palette))
+            .wide(page_note(
+                text(
+                    program_facts::canvases_used(program_facts::current(cx)),
+                    language,
+                ),
                 palette,
             ))
             // The canvases side by side take the page's width.
             .across(self.canvas_section(palette, cx))
-            .across(facts)
             .into_any_element()
     }
 
@@ -312,7 +295,7 @@ impl SettingsView {
             self.read_canvases(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::VideoCanvases, language),
             None,
             palette,
@@ -528,7 +511,7 @@ impl SettingsView {
             .gap(px(spacing::S))
             .pt(px(spacing::S))
             .border_t_1()
-            .border_color(palette.control_border)
+            .border_color(palette.border)
             .child(title)
             .child(
                 div()

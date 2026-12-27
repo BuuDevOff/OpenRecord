@@ -104,6 +104,9 @@ use crate::tokens::{px, radius, spacing};
 #[derive(Debug)]
 pub struct SettingsView {
     category: SettingsCategory,
+    /// Whether the page shown is above the one before in the rail: it
+    /// then comes in from above.
+    from_above: bool,
     /// The shell, which owns the appearance settings.
     shell: WeakEntity<Shell>,
     /// Focus of the category rail, a tab stop.
@@ -192,6 +195,7 @@ impl SettingsView {
             .detach();
         let view = Self {
             category: SettingsCategory::default(),
+            from_above: false,
             shell,
             rail_focus: cx.focus_handle().tab_stop(true),
             catalog: PLATFORMS,
@@ -299,7 +303,10 @@ impl SettingsView {
         if self.category == SettingsCategory::VirtualCamera {
             self.camera.leave();
         }
+        self.from_above = category.index() < self.category.index();
         self.category = category;
+        // A page opens at its top.
+        self.search.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         cx.notify();
     }
 
@@ -393,10 +400,11 @@ impl Render for SettingsView {
                     window.focus_next(cx);
                 }
             }))
-            .child(self.left_column(&palette, &on_select, language, cx))
-            .child(scroller.child(motion::enter(
+            .child(self.left_column(&palette, &on_select, language, window, cx))
+            .child(scroller.child(motion::enter_from(
                 div().w_full().child(page),
                 ("settings-page", self.category.index()),
+                self.from_above,
             )))
     }
 }
@@ -435,6 +443,7 @@ impl SettingsView {
         palette: &crate::theme::Palette,
         on_select: &OnChange<SettingsCategory>,
         language: crate::locale::Language,
+        window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> gpui::Div {
         let query = self.search_query(cx);
@@ -442,8 +451,11 @@ impl SettingsView {
         let below = if query.is_empty() {
             rail::rail(
                 self.category,
-                &self.rail_focus,
-                self.visible_focus.as_ref() == Some(&self.rail_focus),
+                window.viewport_size().height / px(1.0),
+                (
+                    &self.rail_focus,
+                    self.visible_focus.as_ref() == Some(&self.rail_focus),
+                ),
                 palette,
                 on_select,
                 language,

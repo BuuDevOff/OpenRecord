@@ -528,11 +528,11 @@ fn the_panel_is_there_only_with_a_file_chosen() {
     let mut opened = open_with(many, ClipPhase::Ready);
     let width = |opened: &mut Opened| opened.cx.debug_bounds("library-list").unwrap().size.width;
     let whole = width(&mut opened);
-    opened.click("library-line-30");
+    opened.click("library-line-10");
     assert!(opened.is_drawn("library-panel"));
     assert!(width(&mut opened) < whole * 0.5);
     let list = opened.cx.debug_bounds("library-list").unwrap();
-    let card = opened.cx.debug_bounds("library-line-30").unwrap();
+    let card = opened.cx.debug_bounds("library-line-10").unwrap();
     assert!(
         list.contains(&card.center()),
         "the card chosen stays in view"

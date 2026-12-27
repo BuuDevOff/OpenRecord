@@ -175,6 +175,8 @@ again every few seconds.
 - Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. You can
   change the lengths, but a clip is never longer than what is held.
 - A notice over the game and a short sound tell you whether a clip was saved.
+  The notice leaves after 2.5 seconds. **Show a notice over the game** and
+  **Play a sound** turn them off.
   Both stay silent while you record or stream, because they would end up in
   it. A clip saved soon after another can contain the sound. A game in
   exclusive full screen may hide the notice, and may not be captured: use its

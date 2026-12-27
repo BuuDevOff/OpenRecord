@@ -15,6 +15,7 @@
 //! its own field only: it is never logged, put in an accessible name or
 //! printed by `Debug`.
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, Role, Stateful, Subscription};
@@ -26,13 +27,13 @@ use openrecord_application::services::destinations::{
 use openrecord_application::services::live::relay::{validate_relay_url, UploadService};
 
 use crate::components::{
-    button, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage, FieldState,
-    TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, field, toggle, ButtonKind, FieldMessage, FieldState, TextInput, TextInputEvent,
+    SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{px, radius, spacing};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::SettingsView;
 
@@ -167,9 +168,9 @@ impl SettingsView {
     /// The Upload and relay section.
     pub(super) fn upload_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette)
+        let panel = settings_panel(palette)
             .debug_selector(|| "upload-section".to_owned())
-            .child(section_header(
+            .child(section_title(
                 text(Key::UploadSection, language),
                 None,
                 palette,
@@ -404,31 +405,12 @@ impl SettingsView {
                 view.write_upload(Arc::clone(&service), Change::Enabled(!on), cx);
             }));
         }
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::L))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(text(Key::UploadRelaySwitch, language)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font_size::CAPTION))
-                            .text_color(palette.text_faint)
-                            .child(text(Key::UploadRelaySwitchHelp, language)),
-                    ),
-            )
-            .child(control)
+        row(
+            text(Key::UploadRelaySwitch, language),
+            text(Key::UploadRelaySwitchHelp, language),
+            Some(control.into_any_element()),
+            palette,
+        )
     }
 
     fn upload_button(

@@ -46,9 +46,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyTelemetryConsent, "Autoriser la télémétrie"),
     (
         Key::PrivacyTelemetryHelp,
-        "Désactivée sauf si vous l’activez\u{a0}; votre réponse est gardée dans \
-         telemetry-consent.txt dans votre dossier de réglages. Cette version n’a aucun \
-         endroit où envoyer de la télémétrie, donc rien n’est envoyé dans les deux cas.",
+        "Cette version n’a aucun endroit où envoyer de la télémétrie\u{a0}: rien n’est envoyé dans les deux cas.",
     ),
     (
         Key::PrivacyTelemetryNotSaved,

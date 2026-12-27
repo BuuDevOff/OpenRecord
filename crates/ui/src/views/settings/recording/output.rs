@@ -12,6 +12,7 @@
 //! keeps its own. The section speaks the interface's language
 //! (ADR-0118).
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -25,8 +26,8 @@ use openrecord_application::ports::recorder::{RecordingCodec, RecordingContainer
 use openrecord_application::services::remux::AutoRemux;
 
 use crate::components::{
-    button, choice, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState,
-    OnChange, TextInput, TextInputEvent,
+    button, choice, field, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
+    TextInputEvent,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -477,7 +478,7 @@ impl SettingsView {
             self.read_output_choices(cx);
         }
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::OutputSection, language),
             None,
             palette,

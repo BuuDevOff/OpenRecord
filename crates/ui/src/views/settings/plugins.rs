@@ -33,6 +33,7 @@ mod tests;
 
 pub(in crate::views) use self::news::news_text;
 
+use crate::views::settings::page::{category_header, section_title, settings_panel};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,9 +43,9 @@ use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::plugin_news;
 use openrecord_domain::plugin::{Capability, PluginId, PluginKind};
 
-use super::page::{column, error_note, fact_list, note, page_header, page_note, said};
+use super::page::{column, error_note, note, page_note};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::components::{button, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::plugin_watch::why_text;
 use crate::services::UiServices;
@@ -130,9 +131,6 @@ pub(super) struct PluginsPage {
     /// Installing, updating, going back and uninstalling.
     manage: manage::Manage,
 }
-
-/// What the page lists as coming later.
-const LATER: &[Key] = &[Key::PluginsLaterMedia];
 
 /// The catalog of the services, if the build has one.
 fn catalog(cx: &Context<'_, SettingsView>) -> Option<Arc<PluginCatalog>> {
@@ -269,11 +267,7 @@ impl SettingsView {
             }
             self.watch_plugins(catalog, cx);
         }
-        let mut page = column().child(page_header(
-            category.label_in(language),
-            category.summary_in(language),
-            palette,
-        ));
+        let mut page = column().child(category_header(category, language, palette));
         if !has_catalog {
             page = page.wide(page_note(text(Key::PluginsUnavailable, language), palette));
         }
@@ -282,8 +276,8 @@ impl SettingsView {
                 .child(self.install_panel(trust, palette, language, cx))
                 .children(self.news_panel(palette, language, cx));
         }
-        let mut installed = glass_panel(palette)
-            .child(section_header(
+        let mut installed = settings_panel(palette)
+            .child(section_title(
                 text(Key::PluginsInstalled, language),
                 None,
                 palette,
@@ -337,13 +331,7 @@ impl SettingsView {
                 installed
             }
         };
-        page.child(installed)
-            .child(fact_list(
-                text(Key::PageComingLater, language),
-                &said(LATER, language),
-                palette,
-            ))
-            .into_any_element()
+        page.child(installed).into_any_element()
     }
 }
 

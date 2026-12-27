@@ -76,8 +76,6 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
 const TABLE: &[(Key, &str)] = &[
     (Key::CommonSave, "Save"),
     (Key::CommonUseDefault, "Use default"),
-    (Key::PageInThisBuild, "In this build"),
-    (Key::PageComingLater, "Coming later"),
     // Settings > General > Language.
     (Key::LanguageSection, "Language"),
     (Key::LanguageTitle, "Interface language"),
@@ -96,24 +94,11 @@ const TABLE: &[(Key, &str)] = &[
          English.",
     ),
     (
-        Key::LanguageScope,
-        "Everything on screen is translated. The names you give, the log and what \
-         the system adds to a message stay as they were written.",
-    ),
-    (
-        Key::LanguageSaved,
-        "Your choice is saved and used again at the next start.",
-    ),
-    (
         Key::LanguageNotSaved,
         "Could not save the language: {reason}.",
     ),
     // Settings > Recording.
     (Key::RecordingTitle, "Recording"),
-    (
-        Key::RecordingNoteSaved,
-        "Where recordings go. Your choice is saved.",
-    ),
     (
         Key::RecordingNoteMemory,
         "Where recordings go. Your choice resets when Open Record closes.",
@@ -132,21 +117,6 @@ const TABLE: &[(Key, &str)] = &[
         Key::RecordingFactDisplay,
         "On this computer Record uses the software encoder: it captures the primary \
          display, whatever the scene holds.",
-    ),
-    (
-        Key::RecordingFactNames,
-        "Recordings are named by the pattern under File names, by default after the date \
-         and time they start.",
-    ),
-    (
-        Key::RecordingFactCanvas,
-        "In a file name, {canvas} is the canvas recorded and {scene} the scene on air when \
-         the recording starts.",
-    ),
-    (
-        Key::RecordingFactUnreachable,
-        "If the chosen folder cannot be reached, recording does not start; nothing is \
-         written elsewhere.",
     ),
     (Key::FolderSection, "Folder"),
     (Key::FolderLabel, "Recordings folder"),
@@ -298,14 +268,11 @@ const TABLE: &[(Key, &str)] = &[
     (Key::OutputContainerLabel, "Recording format"),
     (
         Key::OutputContainerHelp,
-        "The next recording is written in this format. Every format keeps what was \
-         written before a crash; Classic MP4 and MOV are finished when the recording stops.",
+        "Classic MP4 and MOV are finished when the recording stops. The other formats survive a crash as they are.",
     ),
     (
         Key::OutputWebmHelp,
-        "WebM takes an AV1 or VP9 picture and Opus sound. A recording with an H.264 picture \
-         or AAC sound is refused before it starts: choose AV1 or VP9 where it is offered, and Opus \
-         for its tracks in Settings, Audio.",
+        "WebM needs an AV1 or VP9 picture and Opus sound.",
     ),
     (Key::OutputSaved, "Saved."),
     (Key::OutputNotSaved, "Could not save the choice: {reason}."),
@@ -336,7 +303,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipLengthsHelp,
-        "Each shortcut saves the last seconds of the replay buffer, never more than it holds. Change the keys in Hotkeys.",
+        "One length per shortcut. Change the keys in Hotkeys.",
     ),
     (
         Key::ClipLengthLabel,
@@ -356,7 +323,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipTracksHelp,
-        "Applied when a clip is saved. Until then the buffer holds every recorded track in memory. Choose which sources feed a track in the mixer.",
+        "The sound kept in each clip. Choose what feeds a track in the mixer.",
     ),
     (
         Key::ClipNoTrack,
@@ -368,7 +335,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipGameHelp,
-        "When a game or another app fills the screen in front, clips show it instead of your scene. Recordings and streams always show your scene, and so do clips while one runs.",
+        "Clips show the game or app that fills the screen. While you record or stream, they show your scene.",
     ),
     (
         Key::ClipNotice,
@@ -376,7 +343,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipNoticeHelp,
-        "For a saved clip, or one that could not be saved. Not while you record or stream, as it would be in the picture. A game in exclusive full screen can hide it.",
+        "Hidden while you record or stream. A game in exclusive full screen can cover it.",
     ),
     (
         Key::ClipSound,
@@ -384,7 +351,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipSoundHelp,
-        "Not while you record or stream either. A clip saved soon after can hold the notice or the sound.",
+        "Silent while you record or stream. A clip saved just after can hold it.",
     ),
     (
         Key::ClipsLabel,
@@ -400,7 +367,7 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ClipsHelp,
-        "Always captures the scene and its sound in memory, without recording or streaming, and {shortcut} saves the last moments, even with a game in front. A dot on the Replay button shows it is on.",
+        "Keeps the last moments in memory without recording. Press {shortcut} to save them.",
     ),
     (Key::ReplayNotANumber, "Type a whole number."),
     (Key::ReplaySecondsOutOfRange, "Use 1 to 1200 seconds."),
@@ -416,9 +383,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::SplitSection, "File splitting"),
     (
         Key::SplitHelp,
-        "Once a file reaches a limit, the recording goes on in a new file from the next \
-         keyframe, named after the first with a part number. Leave both fields empty to \
-         record one file.",
+        "Starts a new file at either limit. Leave both empty to record one file.",
     ),
     (Key::SplitMinutesLabel, "New file after, in minutes"),
     (

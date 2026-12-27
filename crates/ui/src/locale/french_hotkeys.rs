@@ -203,7 +203,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysFixedPreview, "Échap ne se change pas\u{a0}; les autres touches ci-dessous se changent dans la liste des scènes et des sources."),
     (Key::HotkeysMovesInLists, "{keys} parcourt les listes. Ajoutez Ctrl ou Alt."),
     (Key::HotkeysMovesInListsMac, "{keys} parcourt les listes. Ajoutez Cmd, Contrôle ou Option."),
-    (Key::HotkeysMixerKeys, "La table de mixage, la baie de brassage et la matrice de routage gardent leurs propres touches."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,
@@ -297,41 +296,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Impossible d’enregistrer ce choix\u{a0}: {error}. Rien n’a changé.",
     ),
     // The page.
-    (
-        Key::HotkeysControls,
-        "Champs de texte, curseurs et paramètres",
-    ),
-    (
-        Key::HotkeysStreamKeys,
-        "Les clés de stream ne sont jamais copiées ni coupées.",
-    ),
-    (
-        Key::HotkeysTextKeys,
-        "Champs de texte\u{a0}: Ctrl+flèches déplacent d’un mot\u{a0}; Ctrl+A, C, X et V \
-         sélectionnent, copient, coupent et collent\u{a0}; Entrée valide, Échap annule.",
-    ),
-    (
-        Key::HotkeysTextKeysMac,
-        "Champs de texte\u{a0}: Option+flèches déplacent d’un mot\u{a0}; Commande+A, C, X et V \
-         sélectionnent, copient, coupent et collent\u{a0}; Retour valide, Échap annule.",
-    ),
-    (
-        Key::HotkeysSliderKeys,
-        "Curseurs\u{a0}: les flèches déplacent de 1\u{a0}%, Page précédente et Page suivante \
-         de 10\u{a0}%, Début et Fin vont aux extrémités.",
-    ),
-    (
-        Key::HotkeysSettingsKeys,
-        "Paramètres\u{a0}: Ctrl+F cherche dans les paramètres, Haut et Bas choisissent un \
-         résultat et Entrée l’ouvre\u{a0}; Haut et Bas changent de page dans la liste\u{a0}; \
-         Tab et Maj+Tab passent d’une commande à l’autre.",
-    ),
-    (
-        Key::HotkeysSettingsKeysMac,
-        "Paramètres\u{a0}: Commande+F cherche dans les paramètres, Haut et Bas choisissent un \
-         résultat et Retour l’ouvre\u{a0}; Haut et Bas changent de page dans la liste\u{a0}; \
-         Tab et Maj+Tab passent d’une commande à l’autre.",
-    ),
     (Key::HotkeysOr, "ou"),
     (Key::HotkeysSpoken, "{keys}\u{a0}: {action}"),
     (Key::HotkeysInBackground, "En arrière-plan"),

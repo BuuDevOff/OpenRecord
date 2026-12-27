@@ -14,18 +14,17 @@
 //! never touch the disk; the audio routing is read on the background
 //! executor each time the Audio page is selected, as the mixer reads it.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Div, SharedString};
+use gpui::{div, prelude::*, App, Context, Div, SharedString};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
 use openrecord_domain::audio_routing::{InputKind, RoutingDocument};
 
-use super::page::{column, page_header};
 use super::{encoder_why, program_facts, service_status, SettingsCategory, SettingsView};
-use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -94,17 +93,6 @@ pub(super) fn output_page(
     StatusPage { now }
 }
 
-/// The audio routing as the Audio page knows it.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum AudioRouting<'a> {
-    /// The routing did not load, for this reason.
-    Unavailable(String),
-    /// Not read yet.
-    Reading,
-    /// The applied routing.
-    Read(&'a RoutingDocument),
-}
-
 /// `names` joined with commas.
 fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let names: Vec<String> = names
@@ -114,66 +102,23 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     names.join(", ")
 }
 
+/// The inputs of the routing nobody hears, said in one sentence; `None`
+/// when all are heard.
+pub(super) fn silent_inputs(document: &RoutingDocument, language: Language) -> Option<String> {
+    let silent: Vec<&str> = document
+        .inputs
+        .iter()
+        .filter(|input| is_silent(&input.kind))
+        .map(|input| input.name.as_str())
+        .collect();
+    (!silent.is_empty()).then(|| fill(Key::StatusSilent, language, &[("names", &listed(silent))]))
+}
+
 /// Whether an input of `kind` is never heard: its kind of capture is not
 /// built. Devices, applications and audio files are played, and so is an
 /// audio file source of a scene, by the input linked to it (ADR-0274).
 fn is_silent(kind: &InputKind) -> bool {
     !kind.is_played() && !matches!(kind, InputKind::SceneSource(_))
-}
-
-/// What the routing `document` captures and mixes besides the recorded
-/// tracks and the stream mix, which the Audio page sets
-/// (`audio_settings.rs`).
-fn routing_facts(document: &RoutingDocument, language: Language) -> Vec<String> {
-    let mut now = Vec::new();
-    if document.inputs.is_empty() {
-        now.push(text(Key::StatusNoInput, language).to_owned());
-    } else {
-        now.push(fill(
-            Key::StatusInputs,
-            language,
-            &[(
-                "names",
-                &listed(document.inputs.iter().map(|input| &input.name)),
-            )],
-        ));
-        let silent: Vec<&str> = document
-            .inputs
-            .iter()
-            .filter(|input| is_silent(&input.kind))
-            .map(|input| input.name.as_str())
-            .collect();
-        if !silent.is_empty() {
-            now.push(fill(
-                Key::StatusSilent,
-                language,
-                &[("names", &listed(silent))],
-            ));
-        }
-    }
-    match document.routes.destination_mixes.len() {
-        0 => {}
-        1 => now.push(text(Key::StatusOneMix, language).to_owned()),
-        count => now.push(fill(
-            Key::StatusMixes,
-            language,
-            &[("count", &count.to_string())],
-        )),
-    }
-    now.push(text(Key::StatusMixer, language).to_owned());
-    now
-}
-
-/// The Audio page.
-pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> StatusPage {
-    let now = match routing {
-        AudioRouting::Unavailable(reason) => {
-            vec![Reason::from(reason.clone()).said_in(language)]
-        }
-        AudioRouting::Reading => vec![text(Key::StatusReadingRouting, language).to_owned()],
-        AudioRouting::Read(document) => routing_facts(document, language),
-    };
-    StatusPage { now }
 }
 
 /// The audio routing the Audio page shows.
@@ -224,8 +169,8 @@ pub(super) fn facts_panel(title: &'static str, facts: &[SharedString], palette: 
                 .child(div().flex_1().min_w_0().child(fact.clone())),
         );
     }
-    glass_panel(palette)
-        .child(section_header(title, None, palette))
+    settings_panel(palette)
+        .child(section_title(title, None, palette))
         .child(list)
 }
 
@@ -285,12 +230,12 @@ pub(super) fn output_now(cx: &App) -> Vec<String> {
     status_page(SettingsCategory::Output, cx).map_or_else(Vec::new, |page| page.now)
 }
 
-/// The page of `category`, if it is the Output page.
-pub(super) fn render_status_page(
+/// What this computer runs, on the Output page.
+pub(super) fn render_status_panel(
     category: SettingsCategory,
     palette: &Palette,
     cx: &App,
-) -> Option<AnyElement> {
+) -> Option<Div> {
     let page = status_page(category, cx)?;
     let language = locale::language(cx);
     // What the line under the title says already is not said again.
@@ -301,20 +246,7 @@ pub(super) fn render_status_page(
         .filter(|fact| notice.as_ref() != Some(fact))
         .map(SharedString::from)
         .collect();
-    Some(
-        column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
-            .child(facts_panel(
-                text(Key::PageInThisBuild, language),
-                &now,
-                palette,
-            ))
-            .into_any_element(),
-    )
+    (!now.is_empty()).then(|| facts_panel(text(Key::PageThisComputer, language), &now, palette))
 }
 
 #[cfg(test)]
@@ -406,16 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn the_audio_page_lists_the_default_routing() {
-        let page = audio_page(&AudioRouting::Read(&default_document()), Language::English);
-        sentences(&page);
-        assert_eq!(page.now[0], "Inputs: Desktop Audio.");
-        assert!(page.now[1].contains("mixer of the Production tab"));
-        assert_eq!(page.now.len(), 2);
-    }
-
-    #[test]
-    fn the_audio_page_names_silent_inputs_and_leaves_paths_out() {
+    fn the_audio_page_names_the_inputs_nobody_hears() {
         let mut document = default_document();
         // Copies of Desktop Audio, so the test does not depend on every
         // field of an input.
@@ -456,30 +379,11 @@ mod tests {
         document
             .inputs
             .extend([microphone, game, synth, music, jingle]);
-        let page = audio_page(&AudioRouting::Read(&document), Language::English);
-        sentences(&page);
         assert_eq!(
-            page.now[0],
-            "Inputs: Desktop Audio, Microphone, Game, Synth, Music, Jingle."
+            silent_inputs(&document, Language::English).as_deref(),
+            Some("Silent until their kind of capture is built: Synth.")
         );
-        assert_eq!(
-            page.now[1],
-            "Silent until their kind of capture is built: Synth."
-        );
-        assert!(!page.now.iter().any(|line| line.contains("game.exe")));
-        assert!(!page.now.iter().any(|line| line.contains("music.wav")));
-        assert!(!page.now.iter().any(|line| line.contains("endpoint")));
-    }
-
-    #[test]
-    fn the_audio_page_says_why_there_is_no_routing() {
-        let reason = "The audio routing could not be read.";
-        let page = audio_page(&AudioRouting::Unavailable(reason.into()), Language::English);
-        sentences(&page);
-        assert_eq!(page.now, [reason]);
-        let page = audio_page(&AudioRouting::Reading, Language::English);
-        sentences(&page);
-        assert_eq!(page.now, ["Reading the audio routing."]);
+        assert_eq!(silent_inputs(&default_document(), Language::English), None);
     }
 
     #[test]
@@ -496,9 +400,6 @@ mod tests {
             "Choisi pour cet ordinateur\u{a0}: Écran principal, 640×360 à 30\u{a0}images/s, AV1 \
              (logiciel)."
         );
-        let page = audio_page(&AudioRouting::Read(&default_document()), Language::French);
-        sentences(&page);
-        assert_eq!(page.now[0], "Entrées\u{a0}: Desktop Audio.");
     }
 
     /// A Settings view in a headless test window, with `services`.

@@ -8,6 +8,7 @@
 //! that starts, which the section says. A card chosen and no longer there
 //! stays chosen: the section says the automatic choice serves instead.
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::num::NonZeroU8;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use openrecord_application::ApplicationError;
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{choice, glass_panel, section_header, OnChange};
+use crate::components::{choice, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -136,9 +137,9 @@ impl SettingsView {
     ) -> Div {
         let language = locale::language(cx);
         let say = |key| text(key, language);
-        let panel = glass_panel(palette)
+        let panel = settings_panel(palette)
             .debug_selector(|| "processing-section".to_owned())
-            .child(section_header(say(Key::ProcessingSection), None, palette));
+            .child(section_title(say(Key::ProcessingSection), None, palette));
         if ports(cx).is_none() {
             return panel.child(note(say(Key::ProcessingUnavailable), palette));
         }

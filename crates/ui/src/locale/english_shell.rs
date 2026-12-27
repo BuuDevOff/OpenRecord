@@ -185,8 +185,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          right here.",
     ),
     // Settings > Appearance.
-    (Key::AppearanceNoteSaved, "Changes apply live and are saved."),
-    (Key::AppearanceNoteMemory, "Changes apply live and reset when Open Record closes."),
     (Key::AppearanceThemeTitle, "Theme"),
     (Key::AppearanceDarkGlass, "Dark Glass"),
     (Key::AppearanceLightGlass, "Light Glass"),
@@ -235,7 +233,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Settings > Recording: canvases and tracks; the shared menu.
     (Key::MenuUnavailable, "Unavailable: {reason}"),
     (Key::SelectionTitle, "Canvases and tracks"),
-    (Key::SelectionHelp, "Choose what Record records. Both records two files from one start, one per canvas; the canvas's name ends each file's name unless the pattern holds {canvas}."),
+    (Key::SelectionHelp, "Both records two files, one per canvas."),
     (Key::SelectionReading, "Reading what recordings record…"),
     (Key::SelectionCanvas, "Canvas"),
     (Key::SelectionPc, "PC"),
@@ -255,7 +253,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::TextInputHideNamed, "Hide {name}"),
     // Settings > Audio: the Devices panel.
     (Key::AudioDevicesTitle, "Devices"),
-    (Key::AudioDevicesCaption, "Each input's device, the buffer it takes and how long its sound takes to reach the monitor."),
+    (Key::AudioDevicesCaption, "Each input's device and its latency."),
     (Key::AudioDevicesReading, "Reading the audio devices…"),
     (Key::AudioDevicesRefusedTitle, "Kept off the monitor"),
     (Key::AudioDevicesStateOpening, "Opening"),

@@ -38,6 +38,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
+use crate::views::settings::page::{category_header, row, section_title, settings_panel};
 use std::sync::Arc;
 
 use gpui::{
@@ -50,11 +51,11 @@ use openrecord_application::ports::preferences::{
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
 use self::draft::{error_key, shown, DelayDraft, EntryField};
-use super::page::{column, error_note, note, page_header, page_note};
+use super::page::{column, error_note, note, page_note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
-    FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
+    button, choice, field, toggle, ButtonKind, FieldMessage, FieldState, OnChange, TextInput,
+    TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -614,11 +615,7 @@ impl SettingsView {
         self.rename_delay_fields(language, cx);
         let category = SettingsCategory::InstantDelay;
         column()
-            .child(page_header(
-                category.label_in(language),
-                category.summary_in(language),
-                palette,
-            ))
+            .child(category_header(category, language, palette))
             .wide(page_note(text(note_key(cx), language), palette))
             .child(self.delay_section(palette, cx))
             .child(self.delay_plan_section(palette, cx))
@@ -657,7 +654,7 @@ impl SettingsView {
     /// the confirmation of a drop, Revert and Save.
     fn delay_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelaySection, language),
             None,
             palette,
@@ -740,17 +737,16 @@ impl SettingsView {
         let focus = self.focus.get(UNIT, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::DelayUnitTitle, language);
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(spacing::M))
-            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-            .child(
+        row(
+            title,
+            "",
+            Some(
                 choice(UNIT, &labels, selected, &focus, ringed, palette, &on_select)
-                    .aria_label(title),
-            )
+                    .aria_label(title)
+                    .into_any_element(),
+            ),
+            palette,
+        )
     }
 
     /// One second less, the slider, one second more, and the delay as
@@ -981,7 +977,7 @@ impl SettingsView {
     /// Whether a large drop asks first, saved as soon as it changes.
     fn delay_drop_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette).child(section_header(
+        let panel = settings_panel(palette).child(section_title(
             text(Key::DelayDropSection, language),
             None,
             palette,
@@ -1005,28 +1001,12 @@ impl SettingsView {
                 view.set_delay_setting(move |saved| saved.confirm_large_drop = !on, cx);
             }));
         panel
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::L))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(text(Key::DelayDropAsk, language)),
-                            )
-                            .child(note(text(Key::DelayDropAskHelp, language), palette)),
-                    )
-                    .child(switch),
-            )
+            .child(row(
+                text(Key::DelayDropAsk, language),
+                text(Key::DelayDropAskHelp, language),
+                Some(switch.into_any_element()),
+                palette,
+            ))
             .children(self.delay_lowering_rows(palette, cx))
     }
 }

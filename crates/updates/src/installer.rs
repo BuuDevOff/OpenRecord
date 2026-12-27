@@ -18,6 +18,7 @@ use ureq::Agent;
 
 use crate::checksums::sha256_of;
 use crate::http::agent;
+use crate::portable::replace_and_start;
 
 /// The largest `SHA256SUMS.txt` read.
 const SUMS_LIMIT: u64 = 64 * 1024;
@@ -52,6 +53,14 @@ impl DownloadingInstaller {
     #[must_use]
     pub fn windows_setup(folder: PathBuf) -> Self {
         Self::with(folder, true, Box::new(start_windows_setup))
+    }
+
+    /// Downloads release archives into `folder`, over HTTPS only, and
+    /// replaces the portable copy at `program` with what they hold.
+    #[must_use]
+    pub fn windows_portable(folder: PathBuf, program: PathBuf) -> Self {
+        let launch = move |archive: &Path| replace_and_start(archive, &program);
+        Self::with(folder, true, Box::new(launch))
     }
 
     fn with(folder: PathBuf, https_only: bool, launch: Launch) -> Self {
@@ -219,11 +228,12 @@ fn sha256_of_file(path: &Path) -> io::Result<[u8; 32]> {
     Ok(digest)
 }
 
-/// Whether `name` is an installer this adapter downloads, whole or in
-/// part.
+/// Whether `name` is an installer or an archive this adapter downloads,
+/// whole or in part.
 pub(crate) fn is_release_file(name: &str) -> bool {
-    name.starts_with("OpenRecord-")
-        && (name.ends_with("-setup.exe") || name.ends_with("-setup.exe.part"))
+    let whole = name.strip_suffix(".part").unwrap_or(name);
+    whole.starts_with("OpenRecord-")
+        && (whole.ends_with("-setup.exe") || whole.ends_with("-windows-x64.zip"))
 }
 
 /// A name the release workflow gives its files: letters, digits, `.`, `-`

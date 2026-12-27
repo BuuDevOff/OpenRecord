@@ -13,20 +13,20 @@
 //! while it runs, the policy only lowers the preview: the section says
 //! so and leaves the two settings of the bitrate out (ADR-0292).
 
+use crate::views::settings::page::{row, section_title, settings_panel};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString, Toggled};
+use gpui::{div, prelude::*, Context, Div, Role, SharedString, Toggled};
 use openrecord_application::ports::preferences::AdaptivePolicyPreferences;
 use openrecord_application::services::adaptive_policy::AdaptiveService;
 
 use super::page::error_note;
 use super::{program_facts, SettingsView};
-use crate::components::{choice, glass_panel, section_header, toggle, OnChange, SWITCH_RADIUS};
+use crate::components::{choice, toggle, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
 use crate::views::save_order::SaveOrder;
 
 /// The lowest shares of the stream's bitrate offered, in percent: from
@@ -54,9 +54,9 @@ impl SettingsView {
     /// The Adaptive resources section.
     pub(super) fn adaptive_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette)
+        let panel = settings_panel(palette)
             .debug_selector(|| "adaptive-section".to_owned())
-            .child(section_header(
+            .child(section_title(
                 text(Key::AdaptiveSection, language),
                 None,
                 palette,
@@ -155,10 +155,10 @@ impl SettingsView {
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.change_adaptive(Arc::clone(&service), next, cx);
             }));
-        setting(
+        row(
             text(switch.title, language),
             text(switch.help, language),
-            control.into_any_element(),
+            Some(control.into_any_element()),
             palette,
         )
     }
@@ -214,10 +214,10 @@ impl SettingsView {
             &on_select,
         )
         .aria_label(text(Key::AdaptiveFloor, language));
-        setting(
+        row(
             text(Key::AdaptiveFloor, language),
             text(Key::AdaptiveFloorHelp, language),
-            choices.into_any_element(),
+            Some(choices.into_any_element()),
             palette,
         )
     }
@@ -262,37 +262,6 @@ struct Switch {
     on: bool,
     /// The settings a click puts in force.
     next: AdaptivePolicyPreferences,
-}
-
-/// A row: `title` over `help` on the left, `control` on the right.
-fn setting(
-    title: &'static str,
-    help: &'static str,
-    control: gpui::AnyElement,
-    palette: &Palette,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(spacing::L))
-        .py(px(spacing::XS))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(
-                    div()
-                        .text_size(px(font_size::CAPTION))
-                        .text_color(palette.text_faint)
-                        .child(help),
-                ),
-        )
-        .child(control)
 }
 
 #[cfg(test)]

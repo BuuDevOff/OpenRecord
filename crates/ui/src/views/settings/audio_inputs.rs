@@ -17,6 +17,7 @@
 //!
 //! [`AudioInputOffers`]: openrecord_application::ports::audio_inputs::AudioInputOffers
 
+use crate::views::settings::page::{section_title, settings_panel};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -38,7 +39,7 @@ use super::monitor_device::{devices_after, MonitorEdit};
 use super::page::{error_note, note};
 use super::status_pages::routing_service;
 use super::SettingsView;
-use crate::components::{button, glass_panel, section_header, select, ButtonKind, OnChange};
+use crate::components::{button, select, ButtonKind, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -382,8 +383,8 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = locale::language(cx);
-        let panel = glass_panel(palette)
-            .child(section_header(
+        let panel = settings_panel(palette)
+            .child(section_title(
                 text(Key::AudioSourcesTitle, language),
                 None,
                 palette,
