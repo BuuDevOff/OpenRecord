@@ -4,6 +4,7 @@
 //! schedule says so. Every Win32 call is in [`ffi`].
 
 mod ffi;
+mod refresh;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use tracing::{debug, warn};
 use super::occlusion::{self, Session, Watched};
 use super::region::Rect;
 use super::schedule::{Schedule, Step};
+use refresh::RefreshRates;
 
 /// The state of the tracker's thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,11 +41,16 @@ struct Inner {
 #[derive(Debug)]
 struct Shared {
     inner: Mutex<Inner>,
+    rates: Mutex<RefreshRates>,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn rates(&self) -> MutexGuard<'_, RefreshRates> {
+        self.rates.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A region changed or a watch ended: check again.
@@ -68,6 +75,7 @@ impl Tracker {
                     watches: Vec::new(),
                     worker: Worker::Stopped,
                 }),
+                rates: Mutex::default(),
             }),
         }
     }
@@ -79,6 +87,8 @@ impl Tracker {
                 shared.wake();
             }
         });
+        // Known before the first picture is drawn.
+        region.publish_refresh_rate(self.shared.rates().of(window));
         let mut inner = self.shared.lock();
         inner.watches.push(region);
         match inner.worker {
@@ -146,6 +156,9 @@ fn run(shared: &Shared) {
         if ffi::take_changed() {
             schedule.changed();
         }
+        if ffi::take_displays_changed() {
+            shared.rates().forget();
+        }
         let Some(watches) = open_watches(shared) else {
             break;
         };
@@ -153,7 +166,7 @@ fn run(shared: &Shared) {
         let all_drawn = watches.iter().all(|watch| watch.exposure().should_render());
         match schedule.next(now, all_drawn) {
             Step::Check => {
-                check(&watches, ffi::session(), &mut stats);
+                check(&watches, ffi::session(), shared, &mut stats);
                 schedule.checked(now);
             }
             Step::Wait(timeout) => ffi::wait(Some(timeout)),
@@ -193,12 +206,20 @@ struct Stats {
 }
 
 /// Check every watch and publish the answers.
-fn check(watches: &[Arc<WatchedRegion>], session: Session, stats: &mut Stats) {
+fn check(watches: &[Arc<WatchedRegion>], session: Session, shared: &Shared, stats: &mut Stats) {
     let started = Instant::now();
     let displays = ffi::displays();
     let shell = ffi::shell_window();
     for watch in watches {
         let exposure = answer(session, watch.window(), watch.region(), &displays, shell);
+        // Before the answer, so that a preview shown again starts at the
+        // rate of the display it is on now.
+        if exposure.should_render() {
+            let rate = shared.rates().of(watch.window());
+            if watch.publish_refresh_rate(rate) {
+                debug!(?rate, "the window's display has another refresh rate");
+            }
+        }
         if watch.publish(exposure) {
             stats.changes += 1;
             debug!(?exposure, "region exposure changed");

@@ -251,6 +251,18 @@ is drawn as a cut and the studio row says why; the folder stays chosen.
 Once the folder is back, choose another kind and then **Stinger** again
 to read it.
 
+### How smooth a preview is
+
+A preview shows as many pictures a second as its canvas is recorded at,
+the **Frame rate** of **Settings > Video**, and follows a change at once.
+It never draws more than the display its own window is on can show: with a
+canvas at 144, the preview runs at 60 on a 60 Hz display, and at 144 once
+you move the window to a 144 Hz one. A projector follows the display it is
+on. A window across two displays counts on the one that holds most of it.
+While the computer is overloaded a preview may skip pictures, because the
+recording comes first. Recordings and streams keep their own rate whatever
+the display.
+
 ### Turning a preview off
 
 The preview stage draws both canvases: the scene you prepare, laid out

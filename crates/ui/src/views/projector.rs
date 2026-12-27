@@ -5,8 +5,9 @@
 //!
 //! - [`ProjectorView`] is the window's root. It starts its frame feed (a
 //!   [`ProgramPreview`] drawing the projected canvas or scene) at the size
-//!   the picture takes on the display, in physical pixels, polls it about
-//!   60 times a second for a newer frame, and stops it when it closes.
+//!   the picture takes on the display, in physical pixels, shows each frame
+//!   it publishes, however many a second the canvas has (ADR-0372), and
+//!   stops it when it closes.
 //!   While nobody can see the window (the display is off, the session is
 //!   locked, another window covers it) the feed is stopped, as the stage's
 //!   preview is (ADR-0034), and its captures close; the last picture stays
@@ -45,14 +46,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, img, prelude::*, App, Context, Entity, FocusHandle, Global, ImageSource, KeyDownEvent,
-    RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
+    div, img, prelude::*, App, Context, Entity, FocusHandle, FutureExt as _, Global, ImageSource,
+    KeyDownEvent, RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
 };
 use openrecord_application::ports::capture::PlacedDisplay;
 use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorWindow;
 use openrecord_application::services::projectors::{OpenProjectorError, ProjectorService};
-use openrecord_domain::canvas::{CanvasSet, Size as CanvasSize};
+use openrecord_domain::canvas::{CanvasSet, FrameRate, Size as CanvasSize};
 use openrecord_domain::projector::{
     CloseReason, Projector, ProjectorId, ProjectorSource, Screen, ScreenKey,
 };
@@ -67,8 +68,8 @@ use crate::locale::{self, text, Key};
 use crate::native::notifications::NotificationTone;
 use crate::services::UiServices;
 
-/// How often the projector looks for a newer frame: about 60 times a
-/// second.
+/// Longest time between two polls of the feed. A new frame wakes the
+/// projector sooner.
 pub const POLL_PERIOD: Duration = Duration::from_micros(16_667);
 
 /// Why a projector window closes from inside.
@@ -175,7 +176,7 @@ impl ProjectorView {
             view.keep_polling(window, cx);
         })
         .detach();
-        let poller = Some(Self::poll(window, cx));
+        let poller = Some(Self::poll(&feed, window, cx));
         Self {
             id,
             feed,
@@ -204,7 +205,8 @@ impl ProjectorView {
 
     /// The polling loop, which ends once the feed is stopped because
     /// nobody can see the window.
-    fn poll(window: &Window, cx: &Context<'_, Self>) -> Task<()> {
+    fn poll(feed: &Arc<dyn ProgramPreview>, window: &Window, cx: &Context<'_, Self>) -> Task<()> {
+        let mut frames = feed.subscribe();
         cx.spawn_in(window, async move |this, cx| loop {
             let Ok(Some(request)) = this.update_in(cx, |view, window, cx| view.request(window, cx))
             else {
@@ -220,14 +222,19 @@ impl ProjectorView {
             ) {
                 break;
             }
-            cx.background_executor().timer(POLL_PERIOD).await;
+            // A frame wakes the window, however many a second the canvas
+            // has (ADR-0372).
+            let executor = cx.background_executor().clone();
+            if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
+                executor.timer(POLL_PERIOD).await;
+            }
         })
     }
 
     /// Poll again if the window can be seen and the loop had ended.
     fn keep_polling(&mut self, window: &Window, cx: &Context<'_, Self>) {
         if !self.closing && self.poller.is_none() && self.seen(window, cx) {
-            self.poller = Some(Self::poll(window, cx));
+            self.poller = Some(Self::poll(&self.feed, window, cx));
         }
     }
 
@@ -245,6 +252,10 @@ impl ProjectorView {
         (!self.closing).then(|| Request {
             feed: Arc::clone(&self.feed),
             seen: self.seen(window, cx),
+            refresh: self
+                .exposed
+                .as_ref()
+                .and_then(|exposed| exposed.read(cx).refresh_rate()),
             wanted: fit(self.canvas, room(window)),
             started: self.started,
             shown: self.shown.as_ref().map(|(sequence, _)| *sequence),
@@ -306,6 +317,8 @@ struct Request {
     feed: Arc<dyn ProgramPreview>,
     /// Whether the window can be seen: the feed is stopped otherwise.
     seen: bool,
+    /// The refresh rate of the display the window is on, when known.
+    refresh: Option<FrameRate>,
     /// The picture's size now.
     wanted: (u32, u32),
     /// The size the feed was started at.
@@ -336,6 +349,7 @@ impl Request {
                 frame: None,
             };
         }
+        self.feed.shown_at(self.refresh);
         let mut started = self.started;
         if self.wanted != (0, 0) && started != Some(self.wanted) {
             self.feed.start(self.wanted.0, self.wanted.1);

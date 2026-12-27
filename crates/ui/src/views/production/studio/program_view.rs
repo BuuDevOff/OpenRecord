@@ -62,8 +62,8 @@ const fn aspect_of(canvas: StudioCanvas) -> f32 {
     }
 }
 
-/// Longest time between two polls of the preview. A new frame wakes the
-/// view sooner.
+/// Longest time between two polls of the preview. Each new frame wakes the
+/// view sooner, so this is no limit on how many a second it shows.
 const POLL_PERIOD: Duration = Duration::from_millis(33);
 /// How long a redraw request may go unanswered before the view counts as
 /// off screen.
@@ -259,10 +259,13 @@ impl ProgramView {
                 if !matches!(goes_on, Ok(Ok(true))) {
                     break;
                 }
-                let Ok((started, shown)) = this.read_with(cx, |view, _| {
+                let Ok((started, shown, refresh)) = this.read_with(cx, |view, cx| {
                     (
                         view.started,
                         view.shown.as_ref().map(|shown| shown.sequence),
+                        view.exposed
+                            .as_ref()
+                            .and_then(|exposed| exposed.read(cx).refresh_rate()),
                     )
                 }) else {
                     break;
@@ -276,6 +279,7 @@ impl ProgramView {
                         if canvases.is_some_and(|canvases| !has_mobile(&*canvases)) {
                             return rest(&*preview, started);
                         }
+                        preview.shown_at(refresh);
                         poll(&*preview, wanted, started, shown)
                     })
                     .await;

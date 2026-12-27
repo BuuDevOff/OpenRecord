@@ -1,4 +1,4 @@
-//! That the welcome was shown (ADR-0372): a small JSON file, normally
+//! That the welcome was shown (ADR-0373): a small JSON file, normally
 //! [`WELCOME_FILE`] in [`crate::paths::config_dir`], whose presence is the
 //! answer. Errors never carry the file's path.
 

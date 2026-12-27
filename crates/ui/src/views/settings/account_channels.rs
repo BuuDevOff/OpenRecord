@@ -302,7 +302,7 @@ impl SettingsView {
         });
     }
 
-    /// The channels of the first steps (ADR-0372): a row for each platform
+    /// The channels of the first steps (ADR-0373): a row for each platform
     /// of [`WELCOMED`], as on the Accounts page, and whether one of them can
     /// be signed in to.
     pub(in crate::views) fn welcome_channels(

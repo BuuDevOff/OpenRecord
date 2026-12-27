@@ -49,7 +49,7 @@ use super::compose::{
 };
 use super::context::ContextGuard;
 use super::device::D3d11Device;
-use super::done::Done;
+use super::done::{Done, Patience};
 use super::timing::GpuTimer;
 use crate::GpuError;
 
@@ -66,14 +66,6 @@ pub const MAX_RING_DEPTH: usize = 8;
 /// How long [`PreviewEngine::read`] waits for a frame before it reports
 /// the GPU as stuck.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Longest sleep of a blocking read before it looks at the device again:
-/// a device that is lost may never say that a frame is finished.
-const LOOK_AGAIN: Duration = Duration::from_millis(50);
-
-/// Sleep between two tries once the GPU was said to have finished and the
-/// frame cannot be mapped yet.
-const SHORTLY: Duration = Duration::from_micros(200);
 
 /// A frame submitted to the GPU, to read with [`PreviewEngine::read`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +171,7 @@ pub struct PreviewEngine {
     targets: Option<Targets>,
     sequence: u64,
     timers: Option<PassTimers>,
+    patience: Patience,
     stats: PreviewStats,
 }
 
@@ -235,6 +228,7 @@ impl PreviewEngine {
             targets: None,
             sequence: 0,
             timers: None,
+            patience: Patience::default(),
             stats: PreviewStats::default(),
         })
     }
@@ -449,7 +443,10 @@ impl PreviewEngine {
         self.timers = timers;
         LayerPipeline::unbind(guard);
         result?;
-        guard.flush_then_set(&targets.staging[slot].done);
+        let done = &targets.staging[slot].done;
+        // One that came late for the frame before says nothing of this one.
+        done.wait(Duration::ZERO);
+        guard.flush_then_set(done);
 
         self.sequence = sequence;
         let staging = &mut targets.staging[slot];
@@ -514,10 +511,10 @@ impl PreviewEngine {
                     "the GPU did not finish a preview frame within {READ_TIMEOUT:?}"
                 )));
             }
-            if done.wait(LOOK_AGAIN) {
-                std::thread::sleep(SHORTLY);
-            }
+            self.patience.still_drawing();
+            self.patience.sleep(done);
         };
+        self.patience.mapped();
         let mapped_at = Instant::now();
         let copied = mapped.copy_rows(ticket.width, ticket.height, out);
         self.stats.row_pitch = mapped.row_pitch;

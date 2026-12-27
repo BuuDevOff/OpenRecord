@@ -42,7 +42,7 @@ pub trait WindowBackdrop: Send + Sync {
     fn animate_resizes(&self, window: NativeWindow, animate: bool) -> bool;
 
     /// Round the corners of `window` while it is neither maximized nor full
-    /// screen (ADR-0373). `true` when the compositor cuts them, by
+    /// screen (ADR-0374). `true` when the compositor cuts them, by
     /// [`CORNER_RADIUS`]; `false` where it has no such setting: what the
     /// window draws must then stay square.
     fn round_corners(&self, window: NativeWindow) -> bool {

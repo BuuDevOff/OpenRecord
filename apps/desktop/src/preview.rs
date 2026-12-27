@@ -29,6 +29,7 @@ use openrecord_compositor::{ThrottleConfig, ThrottledPreviewRenderer, TimedPrevi
 use openrecord_media_core::MediaClock;
 
 pub(crate) mod pressure;
+pub(crate) mod rate;
 
 use pressure::{ProgramLoad, UnderLoad};
 
@@ -43,7 +44,7 @@ pub(crate) const CARD: openrecord_gpu::d3d11::AdapterPreference =
 
 /// The renderer of the program preview, timed and throttled on `clock`,
 /// under the load of the app's program ([`pressure::program_load`]).
-/// The preview runs at [`PreviewConfig::DEFAULT`]'s frame rate.
+/// It is throttled at the rate the preview says it draws at ([`rate`]).
 pub(crate) fn renderer(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
     around(drawing(Arc::clone(&clock)), clock, pressure::program_load())
 }
@@ -56,6 +57,7 @@ fn around(
     load: &Arc<ProgramLoad>,
 ) -> Arc<dyn PreviewRenderer> {
     let timed = Arc::new(TimedPreviewRenderer::new(drawing, Arc::clone(&clock)));
+    // Until the preview says its own as it starts.
     let interval = PreviewConfig::DEFAULT
         .frame_rate
         .frame_duration()

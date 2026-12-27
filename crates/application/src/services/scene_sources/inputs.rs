@@ -40,6 +40,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
@@ -118,7 +119,7 @@ struct Live {
 
 impl Live {
     /// `opened`, read once every `tick`.
-    fn new(opened: VideoCaptureOpenResult, tick: std::time::Duration) -> Self {
+    fn new(opened: VideoCaptureOpenResult, tick: Duration) -> Self {
         Self {
             session: opened.session,
             frames: Newest::follow(opened.frames, tick),
@@ -229,6 +230,8 @@ pub(crate) struct Inputs {
     /// Whether what draws the inputs takes captured frames kept on the
     /// GPU.
     gpu_frames: bool,
+    /// How often the inputs are read: once a frame of what draws them.
+    read_every: Duration,
     /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
@@ -243,6 +246,7 @@ pub(crate) struct Inputs {
 impl Inputs {
     pub(crate) fn new(ports: InputPorts) -> Self {
         Self {
+            read_every: frame_interval(ports.frame_rate),
             ports,
             text: None,
             chat: None,
@@ -444,6 +448,7 @@ impl Inputs {
                     browsers: None,
                     resume: None,
                     playlist_resume: None,
+                    read_every: self.read_every,
                     now,
                 };
                 input.recover(&self.ports, &opening);
@@ -451,6 +456,51 @@ impl Inputs {
             }
         }
         any
+    }
+
+    /// From now on the inputs are read `drawn` times a second, and captures
+    /// run at `captured`. Those that run at another rate are opened again,
+    /// their last picture shown until the new one comes; everything else
+    /// goes on as it is.
+    pub(crate) fn set_rates(&mut self, drawn: FrameRate, captured: FrameRate) {
+        let read_every = frame_interval(drawn);
+        let same_captures = captured == self.ports.frame_rate;
+        if same_captures && read_every == self.read_every {
+            return;
+        }
+        self.read_every = read_every;
+        self.ports.frame_rate = captured;
+        let now = self.clock.now();
+        for (id, input) in &mut self.entries {
+            if input.captures().is_none() {
+                continue;
+            }
+            match &input.state {
+                State::Live(live) if same_captures => live.frames.read_every(read_every),
+                State::Live(_) | State::Waiting(_) => {
+                    let opening = Opening {
+                        source: *id,
+                        region: input.region,
+                        text: None,
+                        chat: None,
+                        alerts: None,
+                        folders: None,
+                        videos: None,
+                        regions: self.regions.as_ref(),
+                        devices: None,
+                        network: None,
+                        plugins: None,
+                        browsers: None,
+                        resume: None,
+                        playlist_resume: None,
+                        read_every,
+                        now,
+                    };
+                    input.open_at_new_rate(&self.ports, &opening);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Say which collection the next [`reconcile`](Self::reconcile) is
@@ -554,6 +604,7 @@ impl Inputs {
                 browsers: self.browsers.as_deref(),
                 resume: self.resume.get(id),
                 playlist_resume: self.playlist_resume.get(id),
+                read_every: self.read_every,
                 now: self.clock.now(),
             };
             let mut input = Input::open(&source.kind, &self.ports, &opening);
@@ -680,6 +731,8 @@ struct Opening<'a> {
     resume: Option<&'a Resume>,
     /// Where a playlist that does not restart goes on from.
     playlist_resume: Option<&'a PlaylistResume>,
+    /// How often what it shows is read.
+    read_every: Duration,
     /// The clock's time: a slideshow or a video starts here.
     now: Timestamp,
 }
@@ -716,20 +769,20 @@ impl Input {
                 target: Some(target),
                 cursor,
             } => match (opening.region, opening.regions) {
-                (None, _) => open_capture(ports, &DISPLAY, target, *cursor, None),
+                (None, _) => open_capture(ports, opening, &DISPLAY, target, *cursor, None),
                 (Some(region), Some(regions)) => {
                     let crop = Crop {
                         port: Arc::clone(regions),
                         region: CaptureRegion::new(region.x, region.y, region.width, region.height),
                     };
-                    open_capture(ports, &DISPLAY, target, *cursor, Some(crop))
+                    open_capture(ports, opening, &DISPLAY, target, *cursor, Some(crop))
                 }
                 (Some(_), None) => State::Problem(NO_REGIONS.into()),
             },
             SourceKind::Window {
                 target: Some(target),
                 cursor,
-            } => open_capture(ports, &WINDOW, target, *cursor, None),
+            } => open_capture(ports, opening, &WINDOW, target, *cursor, None),
             SourceKind::VideoDevice { device: None, .. } => State::Problem(CHOOSE_DEVICE.into()),
             SourceKind::VideoDevice {
                 device: Some(target),
@@ -1051,9 +1104,11 @@ struct Crop {
 }
 
 /// Open the capture of `target` on a helper thread, if this build has
-/// capture: only the region of `crop` when given.
+/// capture: only the region of `crop` when given. Its frames are read as
+/// often as `opening` says.
 fn open_capture(
     ports: &InputPorts,
+    opening: &Opening<'_>,
     what: &'static CaptureKind,
     target: &CaptureTarget,
     cursor: bool,
@@ -1070,10 +1125,10 @@ fn open_capture(
         frame_queue_capacity: 2,
         event_queue_capacity: 8,
     };
-    let tick = frame_interval(ports.frame_rate);
+    let read_every = opening.read_every;
     helper("openrecord-preview-capture", move || {
         start_capture(capture.as_ref(), what, &target, config, crop.as_ref())
-            .map(|opened| Opened::Capture(Box::new(Live::new(opened, tick))))
+            .map(|opened| Opened::Capture(Box::new(Live::new(opened, read_every))))
     })
 }
 

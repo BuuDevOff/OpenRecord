@@ -4645,8 +4645,8 @@ keys! {
     /// The third.
     SetupNextChannels = "setup.next.channels",
 
-    // The first steps (ADR-0372).
-    /// What the first steps are called, in Settings and to a screen reader (ADR-0372).
+    // The first steps (ADR-0373).
+    /// What the first steps are called, in Settings and to a screen reader (ADR-0373).
     WelcomeName = "welcome.name",
     /// The first step, one word.
     WelcomeStepTheme = "welcome.step.theme",

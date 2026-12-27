@@ -1,5 +1,6 @@
-//! Every Windows call of the exposure tracker. This is the only module of
-//! the tracker that may use `unsafe`; each block states why it is sound
+//! Every Windows call of the exposure tracker but those that read a
+//! refresh rate (`refresh.rs`). These two are the only modules of the
+//! tracker that may use `unsafe`; each block states why it is sound
 //! (ADR-0034).
 //!
 //! Nothing here reads a window's title, class name or process name: the
@@ -23,6 +24,8 @@
 //!   <https://learn.microsoft.com/en-us/windows/win32/power/power-setting-guids>
 //! - `WTSRegisterSessionNotification` and `WM_WTSSESSION_CHANGE`:
 //!   <https://learn.microsoft.com/en-us/windows/win32/termserv/wm-wtssession-change>
+//! - `WM_DISPLAYCHANGE`, sent to every top-level window:
+//!   <https://learn.microsoft.com/en-us/windows/win32/gdi/wm-displaychange>
 //! - `SetThreadDpiAwarenessContext`:
 //!   <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddpiawarenesscontext>
 
@@ -68,8 +71,9 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GA_ROOT, GWL_EXSTYLE,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, MWMO_INPUTAVAILABLE,
     OBJID_WINDOW, PBT_POWERSETTINGCHANGE, PM_NOREMOVE, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_POWERBROADCAST, WM_QUIT, WM_USER, WM_WTSSESSION_CHANGE,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_QUIT, WM_USER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use openrecord_application::ports::exposure::{ClientRect, NativeWindow};
 use tracing::warn;
@@ -98,6 +102,8 @@ const EVENT_RANGES: [(u32, u32); 6] = [
 struct Recorded {
     /// Something happened that may change an answer.
     changed: bool,
+    /// A display was added, removed or given another mode.
+    displays_changed: bool,
     session: Session,
     /// Window events received.
     events: u64,
@@ -112,6 +118,7 @@ thread_local! {
     static RECORDED: Cell<Recorded> = const {
         Cell::new(Recorded {
             changed: false,
+            displays_changed: false,
             session: Session { locked: false, display_off: false },
             events: 0,
             relevant: 0,
@@ -139,6 +146,17 @@ pub(super) fn take_changed() -> bool {
     })
 }
 
+/// Whether a display was added, removed or given another mode since the
+/// last call.
+pub(super) fn take_displays_changed() -> bool {
+    RECORDED.with(|cell| {
+        let mut recorded = cell.get();
+        let changed = std::mem::take(&mut recorded.displays_changed);
+        cell.set(recorded);
+        changed
+    })
+}
+
 /// The session state the notifications told this thread.
 pub(super) fn session() -> Session {
     RECORDED.with(Cell::get).session
@@ -151,7 +169,7 @@ pub(super) fn events() -> (u64, u64, u64) {
     (recorded.events, recorded.relevant, recorded.display_reports)
 }
 
-fn hwnd(window: NativeWindow) -> HWND {
+pub(super) fn hwnd(window: NativeWindow) -> HWND {
     HWND(window.raw() as *mut _)
 }
 
@@ -164,7 +182,7 @@ fn to_rect(rect: RECT) -> Rect {
 }
 
 /// The size of `T` for the Win32 calls that take it as a `u32`.
-fn size_u32<T>() -> u32 {
+pub(super) fn size_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 
@@ -328,6 +346,13 @@ unsafe extern "system" fn on_message(
                 }
             }
             LRESULT(1)
+        }
+        WM_DISPLAYCHANGE => {
+            record(|recorded| {
+                recorded.displays_changed = true;
+                recorded.changed = true;
+            });
+            LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
             if let Some(locked) = occlusion::session_locked(wparam.0) {

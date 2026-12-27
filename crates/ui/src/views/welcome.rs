@@ -1,4 +1,4 @@
-//! The welcome (ADR-0372): the first steps in Open Record, in place of the
+//! The welcome (ADR-0373): the first steps in Open Record, in place of the
 //! tabs. The theme, a short tour of the studio, then the channels. It shows
 //! by itself once on a computer, and again from Settings > General.
 //!

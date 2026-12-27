@@ -435,7 +435,7 @@ impl SettingsView {
         page.into_any_element()
     }
 
-    /// The first steps, to see again (ADR-0372).
+    /// The first steps, to see again (ADR-0373).
     fn welcome_section(
         &mut self,
         palette: &Palette,

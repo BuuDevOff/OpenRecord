@@ -1,4 +1,4 @@
-# ADR-0372: First steps in the app
+# ADR-0373: First steps in the app
 
 - **Status:** Proposed
 - **Date:** 2026-12-27

@@ -1,6 +1,6 @@
 # Pictures of the windows people see first, in English and in French: every
 # stage of the installer (ADR-0371) and every page of the first steps
-# (ADR-0372). They come from apps/setup/examples/pictures.rs, which installs
+# (ADR-0373). They come from apps/setup/examples/pictures.rs, which installs
 # nothing.
 #
 # Usage: photograph-windows.ps1 -Program <pictures.exe> -Pictures <folder>

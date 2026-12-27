@@ -3,7 +3,8 @@
 //!
 //! The thread runs only between [`ProgramPreview::start`] and
 //! [`ProgramPreview::stop`], which the preview stage calls as it is shown
-//! and hidden. It wakes at the frame rate to take the newest frame of
+//! and hidden. It wakes at the frame rate of the canvas it shows, which it
+//! follows as it changes ([`rate`], ADR-0372), to take the newest frame of
 //! every input, and at once when the scenes change, so an edit is drawn
 //! as soon as the frame being drawn is done. It draws one frame at a time;
 //! edits made meanwhile are drawn together in the next. It draws again
@@ -27,6 +28,7 @@ mod effects;
 mod masks;
 mod only;
 mod program;
+pub mod rate;
 #[cfg(test)]
 mod tests;
 mod timings;
@@ -53,6 +55,7 @@ use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
 use self::only::Only;
 use self::program::{Mix, ProgramSource, Shot};
+use self::rate::{PreviewRates, RateSource};
 use self::timings::PreviewTimings;
 use crate::ports::alert::AlertWidgetRenderer;
 use crate::ports::capture::{RegionCapturePort, VideoCapturePort, VideoSourceKind};
@@ -88,19 +91,20 @@ pub struct PreviewConfig {
     pub canvas: Size,
     /// Largest preview drawn; larger requests are scaled down to fit.
     pub max_size: Size,
-    /// Frame rate of the preview and of the captures it opens.
+    /// Frame rate of the preview and of the captures it opens, unless it
+    /// follows a canvas ([`ProgramPreviewService::with_rates`]).
     pub frame_rate: FrameRate,
     /// R'G'B' under every layer.
     pub background: [u8; 3],
 }
 
 impl PreviewConfig {
-    /// A 1920 × 1080 canvas, previewed at up to 1920 × 1080 and 30 frames
-    /// per second, over black.
+    /// The standard PC canvas, 1920 × 1080 at 60 frames per second,
+    /// previewed at up to its size, over black.
     pub const DEFAULT: Self = Self {
         canvas: Size::new(1920, 1080),
         max_size: Size::new(1920, 1080),
-        frame_rate: FrameRate::FPS_30,
+        frame_rate: FrameRate::FPS_60,
         background: [0, 0, 0],
     };
 }
@@ -133,6 +137,8 @@ struct Shared {
     /// The cameras drawn in the format of another source (ADR-0296).
     other_formats: HashMap<SourceId, VideoModeChoice>,
     size: Size,
+    /// The refresh rate of the display the preview is shown on, when known.
+    refresh: Option<FrameRate>,
     sequence: u64,
     /// Woken with every frame published.
     subscribers: Vec<mpsc::Sender<()>>,
@@ -152,6 +158,25 @@ impl Shared {
 struct Worker {
     stop: Sender<()>,
     thread: JoinHandle<()>,
+}
+
+/// How late a wait on a channel may end: a period of the system's timer,
+/// 15.6 ms on Windows unless a program asks for a finer one. That is longer
+/// than a frame at 120 a second, so the end of a wait is slept instead,
+/// which Windows times precisely.
+const LATE_WAKE: Duration = Duration::from_millis(16);
+
+/// How often a running preview draws, and when next.
+struct Pace {
+    /// The rates of the canvas, as last read.
+    canvas: PreviewRates,
+    /// Those the preview runs at.
+    rates: PreviewRates,
+    /// The time between two ticks.
+    interval: Duration,
+    /// When the rates were last read.
+    read: Instant,
+    tick: Instant,
 }
 
 struct Inner {
@@ -207,6 +232,9 @@ struct Inner {
     /// Where capture to preview is recorded (ADR-0240); nowhere by
     /// default.
     timings: PreviewTimings,
+    /// Where the rate of the canvas shown is read; without it the
+    /// preview runs at its configuration's.
+    rates: Option<RateSource>,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -254,12 +282,14 @@ impl ProgramPreviewService {
                 only: None,
                 sound_clock: None,
                 timings: PreviewTimings::default(),
+                rates: None,
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
                     drawn: None,
                     other_formats: HashMap::new(),
                     size: Size::new(0, 0),
+                    refresh: None,
                     sequence: 0,
                     subscribers: Vec::new(),
                 }),
@@ -452,6 +482,15 @@ impl ProgramPreviewService {
         self
     }
 
+    /// The same preview, drawing as often as `rates` says, read as it
+    /// starts and again while it runs (ADR-0372). A running preview is
+    /// stopped first.
+    #[must_use]
+    pub fn with_rates(mut self, rates: RateSource) -> Self {
+        self.inner_mut().rates = Some(rates);
+        self
+    }
+
     /// Play `stinger` over the Program changes whose transition is a
     /// stinger, or none: such a change is then shown as a cut. Does
     /// nothing on a preview that does not follow a Program.
@@ -517,6 +556,10 @@ impl ProgramPreview for ProgramPreviewService {
                 };
             }
         }
+    }
+
+    fn shown_at(&self, refresh: Option<FrameRate>) {
+        self.inner.shared().refresh = refresh;
     }
 
     fn stop(&self) {
@@ -679,12 +722,88 @@ impl Inner {
         inputs
     }
 
+    /// The rates to run at now, `canvas` being those of the canvas shown
+    /// when they were last read: as the canvas has them, and no faster than
+    /// the display the preview's window is on.
+    fn rates(&self, canvas: &mut PreviewRates) -> PreviewRates {
+        if let Some(read) = self.rates.as_ref().and_then(|rates| rates()) {
+            *canvas = read;
+        }
+        canvas.shown_at(self.shared().refresh)
+    }
+
+    /// The pace of a preview starting, its first tick now.
+    fn start_pace(&self, inputs: &mut Inputs) -> Pace {
+        let mut canvas = PreviewRates::both(self.config.frame_rate);
+        let rates = self.rates(&mut canvas);
+        let now = Instant::now();
+        Pace {
+            canvas,
+            rates,
+            interval: self.run_at(rates, inputs),
+            read: now,
+            tick: now,
+        }
+    }
+
+    /// Run at `rates` from now on: the captures, and what the renderer
+    /// takes a frame to last. Returns the time between two ticks.
+    fn run_at(&self, rates: PreviewRates, inputs: &mut Inputs) -> Duration {
+        inputs.set_rates(rates.drawn, rates.captured);
+        let interval = frame_interval(rates.drawn);
+        self.renderer.paced_at(interval);
+        interval
+    }
+
+    /// Wait for the next tick, or for a change of the scenes. The rates are
+    /// read again meanwhile, also between two ticks of a slow canvas.
+    /// `false` once told to stop.
+    fn wait(
+        &self,
+        pace: &mut Pace,
+        inputs: &mut Inputs,
+        stop: &crossbeam_channel::Receiver<()>,
+        woken: &crossbeam_channel::Receiver<()>,
+    ) -> bool {
+        let mut now = Instant::now();
+        if pace.tick <= now {
+            pace.tick = next_tick(now, pace.interval);
+        }
+        while now < pace.tick {
+            let until = pace.tick.min(pace.read + rate::READ_EVERY);
+            let mut left = until.saturating_duration_since(now);
+            if left <= LATE_WAKE {
+                std::thread::sleep(left);
+                left = Duration::ZERO;
+            }
+            let edited = crossbeam_channel::select! {
+                recv(stop) -> _ => return false,
+                recv(woken) -> _ => true,
+                default(left.saturating_sub(LATE_WAKE)) => false,
+            };
+            now = Instant::now();
+            if now.saturating_duration_since(pace.read) >= rate::READ_EVERY {
+                pace.read = now;
+                let rates = self.rates(&mut pace.canvas);
+                if rates != pace.rates {
+                    pace.rates = rates;
+                    pace.interval = self.run_at(rates, inputs);
+                    pace.tick = next_tick(now, pace.interval);
+                }
+            }
+            if edited {
+                break;
+            }
+        }
+        true
+    }
+
     /// The preview thread: draw what changed, then wait for the next tick
     /// of the frame rate or a change of the scenes, until told to stop.
     /// While a stinger plays, every tick draws.
     fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
         let mut inputs = self.inputs();
-        let interval = frame_interval(self.config.frame_rate);
+        let mut pace = self.start_pace(&mut inputs);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.
         let mut reconnects = self.reconnects.as_ref().map(SourceReconnects::cursor);
@@ -708,7 +827,6 @@ impl Inner {
             .map(|program| ProgramTrack::new(program.canvas, &program.studio));
         let mut drawn: Option<Drawn> = None;
         let mut laid = Vec::new();
-        let mut tick = Instant::now();
         loop {
             // Take the changes so far; the next one wakes this thread.
             while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
@@ -764,14 +882,8 @@ impl Inner {
                     });
                 }
             }
-            let now = Instant::now();
-            if tick <= now {
-                tick = next_tick(now, interval);
-            }
-            crossbeam_channel::select! {
-                recv(stop) -> _ => break,
-                recv(woken) -> _ => {}
-                default(tick.saturating_duration_since(now)) => {}
+            if !self.wait(&mut pace, &mut inputs, stop, &woken) {
+                break;
             }
         }
         inputs.close_all();

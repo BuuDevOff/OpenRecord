@@ -44,7 +44,7 @@ pub struct StartupServices {
     /// Whether Open Record never ran on this computer before: the window
     /// then says that nothing is sent, and where to choose.
     pub first_start: bool,
-    /// Whether the welcome was shown (ADR-0372). `None`: it never shows
+    /// Whether the welcome was shown (ADR-0373). `None`: it never shows
     /// by itself.
     pub welcome: Option<Arc<dyn WelcomeStore>>,
     /// The starts of Open Record that come while this one runs, which the

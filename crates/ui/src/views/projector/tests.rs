@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use gpui::{TestAppContext, VisualTestContext};
-use openrecord_application::ports::program::PreviewStatus;
+use openrecord_application::ports::program::{FrameSubscription, PreviewStatus};
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::CanvasId;
 
@@ -20,6 +20,11 @@ const MOBILE_SIZE: CanvasSize = CanvasSize::new(1080, 1920);
 pub(super) struct Feed {
     starts: Mutex<Vec<(u32, u32)>>,
     stops: AtomicUsize,
+    /// Frames published after the first.
+    published: AtomicUsize,
+    subscribers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+    /// The refresh rate it was last told.
+    refresh: Mutex<Option<FrameRate>>,
 }
 
 impl Feed {
@@ -30,9 +35,31 @@ impl Feed {
     pub(super) fn stops(&self) -> usize {
         self.stops.load(Ordering::SeqCst)
     }
+
+    pub(super) fn refresh(&self) -> Option<FrameRate> {
+        *self.refresh.lock().unwrap()
+    }
+
+    /// Publish another frame and wake who subscribed.
+    fn publish(&self) {
+        self.published.fetch_add(1, Ordering::SeqCst);
+        for wake in self.subscribers.lock().unwrap().iter() {
+            wake();
+        }
+    }
 }
 
 impl ProgramPreview for Feed {
+    fn shown_at(&self, refresh: Option<FrameRate>) {
+        *self.refresh.lock().unwrap() = refresh;
+    }
+
+    fn subscribe(&self) -> FrameSubscription {
+        let (wake, subscription) = FrameSubscription::with_waker();
+        self.subscribers.lock().unwrap().push(wake);
+        subscription
+    }
+
     fn status(&self) -> PreviewStatus {
         PreviewStatus::Stopped
     }
@@ -52,7 +79,7 @@ impl ProgramPreview for Feed {
             width,
             height,
             bgra: Arc::from(vec![255_u8; bytes]),
-            sequence: 1,
+            sequence: 1 + self.published.load(Ordering::SeqCst) as u64,
         }))
     }
 }
@@ -158,6 +185,26 @@ fn a_projector_opens_a_fullscreen_window_and_draws_its_feed_at_the_picture_size(
         .update(|cx| window.read_with(cx, |view, _| view.shown.as_ref().map(|(seq, _)| *seq)))
         .unwrap();
     assert_eq!(shown, Some(1));
+}
+
+#[test]
+fn every_frame_is_shown_at_once_however_many_a_second() {
+    let (mut app, feeds) = app();
+    let id = open(&mut app, ProjectorSource::Canvas(PC));
+    run(&mut app, 2);
+    let feed = Arc::clone(&feeds.lock().unwrap()[0]);
+    let window = handle(&mut app, id).unwrap();
+    // A quarter of a second of a 240 canvas: no poll period goes by
+    // between two frames.
+    for frame in 2..=61 {
+        feed.publish();
+        app.run_until_parked();
+        let shown = app
+            .update(|cx| window.read_with(cx, |view, _| view.shown.as_ref().map(|(seq, _)| *seq)))
+            .unwrap();
+        assert_eq!(shown, Some(frame));
+        app.executor().advance_clock(Duration::from_secs(1) / 240);
+    }
 }
 
 #[test]

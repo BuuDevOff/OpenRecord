@@ -35,6 +35,7 @@ use openrecord_application::services::program_output::{ProgramPlan, ProgramRate}
 use openrecord_application::services::recording::RecordingPlan;
 use openrecord_application::services::software_encoding::SoftwareEncoding;
 use openrecord_encoding::Rav1eBackend;
+use openrecord_media_core::FrameRate;
 use tracing::warn;
 
 use super::super::plan::{VideoPath, FRAME_RATE};
@@ -289,6 +290,13 @@ impl OutputEncoderSource for ProgramEncoder {
 
     fn software_encoding(&self) -> Option<SoftwareEncoding> {
         self.program.software_encoding_now()
+    }
+
+    fn encoded_rate(&self, canvas: FrameRate) -> FrameRate {
+        self.program
+            .prepared
+            .get()
+            .map_or(canvas, |prepared| prepared.path.encoded_rate(canvas))
     }
 
     fn records_vp9(&self) -> Option<bool> {

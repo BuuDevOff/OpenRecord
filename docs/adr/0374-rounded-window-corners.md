@@ -1,4 +1,4 @@
-# ADR-0373: Rounded window corners
+# ADR-0374: Rounded window corners
 
 - **Status:** Proposed
 - **Date:** 2026-12-27

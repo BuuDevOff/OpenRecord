@@ -1,4 +1,4 @@
-//! Whether the welcome was shown (ADR-0372): the first steps the window
+//! Whether the welcome was shown (ADR-0373): the first steps the window
 //! offers, once on each computer.
 
 use crate::errors::ApplicationError;

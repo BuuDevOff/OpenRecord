@@ -12,8 +12,11 @@
 //!   between drawn frames stays above [`ThrottleConfig::high_load`], and
 //!   falls by one when the render would stay under
 //!   [`ThrottleConfig::low_load`] of the shorter spacing for
-//!   [`ThrottleConfig::lower_after`]. A [`PreviewPressure`] set from
-//!   outside raises the floor of the stride.
+//!   [`ThrottleConfig::lower_after`]. Past four, which only a fast
+//!   preview reaches, it moves by several at once. A [`PreviewPressure`]
+//!   set from outside raises the floor of the stride. All of it is counted
+//!   in frames of the preview's own rate, which the preview says and may
+//!   change ([`PreviewRenderer::paced_at`], ADR-0372).
 //! - [`ThrottledPreviewRenderer`] applies it to any [`PreviewRenderer`]:
 //!   a request it skips returns the frame drawn last, so the preview keeps
 //!   its picture. A changed scene or size is always drawn, so an edit
@@ -49,7 +52,8 @@ pub enum PreviewPressure {
     /// The pipeline is behind: the preview draws at most every other
     /// request.
     High,
-    /// The pipeline is dropping frames: the preview draws at its slowest.
+    /// The pipeline is dropping frames: the preview draws one request in
+    /// four.
     Critical,
 }
 
@@ -95,12 +99,30 @@ impl PreviewPressureSignal {
     }
 }
 
+/// The stride under [`PreviewPressure::Critical`].
+const FEW: u32 = 4;
+
+/// Drawing that takes too long may space the frames at least this far
+/// apart, whatever the rate: four frames at 30 a second. Four frames at 240
+/// are 17 ms, which would leave a slow renderer drawing all the time.
+const LONGEST_SPACING: Duration = Duration::from_millis(133);
+
+/// The longest stride of a preview drawn every `frame_interval`: a quarter
+/// of its rate, or [`LONGEST_SPACING`] when that is longer.
+fn longest_stride(frame_interval: Duration) -> u32 {
+    let nanos = frame_interval.as_nanos().max(1);
+    u32::try_from(LONGEST_SPACING.as_nanos().div_ceil(nanos))
+        .unwrap_or(u32::MAX)
+        .clamp(FEW, 1_000)
+}
+
 /// How [`PreviewThrottle`] decides.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThrottleConfig {
     /// Time between two requests of the preview: one frame at its rate.
     pub frame_interval: Duration,
-    /// Slowest rate: one request drawn in `max_stride`. At least 1.
+    /// Slowest rate drawing that takes too long leads to: one request drawn
+    /// in `max_stride`. At least 1.
     pub max_stride: u32,
     /// The stride rises when the smoothed render time exceeds this share
     /// of the time between drawn frames.
@@ -118,13 +140,14 @@ pub struct ThrottleConfig {
 
 impl ThrottleConfig {
     /// The defaults for a preview drawn every `frame_interval`: down to a
-    /// quarter of its rate, rising over 75 % of the time between drawn
+    /// quarter of its rate, or to one frame every 133 ms when that is
+    /// slower, rising over 75 % of the time between drawn
     /// frames for three renders, falling after two seconds under 50 %.
     #[must_use]
     pub fn for_interval(frame_interval: Duration) -> Self {
         Self {
             frame_interval,
-            max_stride: 4,
+            max_stride: longest_stride(frame_interval),
             high_load: 0.75,
             low_load: 0.5,
             raise_after: 3,
@@ -191,6 +214,19 @@ impl PreviewThrottle {
         self.stats
     }
 
+    /// The preview is drawn every `frame_interval` from now on: at its full
+    /// rate again, its load measured against the new interval.
+    pub fn set_interval(&mut self, frame_interval: Duration) {
+        if frame_interval == self.config.frame_interval {
+            return;
+        }
+        self.config.frame_interval = frame_interval;
+        self.config.max_stride = longest_stride(frame_interval);
+        self.stride = 1;
+        self.over = 0;
+        self.calm_since = None;
+    }
+
     /// The smoothed render time, once a render was measured.
     #[must_use]
     pub fn smoothed_render(&self) -> Option<Duration> {
@@ -204,7 +240,7 @@ impl PreviewThrottle {
         let floor = match pressure {
             PreviewPressure::Normal => 1,
             PreviewPressure::High => 2,
-            PreviewPressure::Critical => self.config.max_stride,
+            PreviewPressure::Critical => FEW,
         };
         self.stride.max(floor).min(self.config.max_stride)
     }
@@ -253,7 +289,8 @@ impl PreviewThrottle {
             self.calm_since = None;
             self.over += 1;
             if self.over >= self.config.raise_after && self.stride < self.config.max_stride {
-                self.stride += 1;
+                // One more up to four; half as many again past them.
+                self.stride = (self.stride + (self.stride / 2).max(1)).min(self.config.max_stride);
                 self.over = 0;
                 self.stats.raised += 1;
                 debug!(
@@ -265,7 +302,8 @@ impl PreviewThrottle {
             return;
         }
         self.over = 0;
-        let lower = self.stride - 1;
+        // One less up to five; a third less past them.
+        let lower = self.stride - (self.stride / 3).max(1);
         if lower == 0 || cost / (interval * f64::from(lower)) >= self.config.low_load {
             self.calm_since = None;
             return;
@@ -364,6 +402,10 @@ impl ThrottledPreviewRenderer {
 }
 
 impl PreviewRenderer for ThrottledPreviewRenderer {
+    fn paced_at(&self, interval: Duration) {
+        self.state().throttle.set_interval(interval);
+    }
+
     fn admits(&self, changed: bool) -> bool {
         let now = since_epoch(self.clock.as_ref());
         let mut state = self.state();
@@ -913,5 +955,105 @@ mod tests {
         assert_eq!(gauge.observe(secs(1.0), 10, 0), PreviewPressure::Normal);
         assert_eq!(gauge.observe(secs(1.5), 40, 0), PreviewPressure::Normal);
         assert_eq!(gauge.observe(secs(2.0), 60, 10), PreviewPressure::Critical);
+    }
+
+    /// The interval of `rate` frames a second.
+    fn every(rate: u32) -> Duration {
+        Duration::from_secs(1) / rate
+    }
+
+    /// One second of requests at `rate`, each drawn one taking `render`,
+    /// from `at`: how many were drawn.
+    fn second(throttle: &mut PreviewThrottle, rate: u32, at: Duration, render: Duration) -> u32 {
+        (0..rate)
+            .filter(|&index| {
+                let now = at + every(rate) * index;
+                let drawn = throttle.admit(now, PreviewPressure::Normal, false);
+                if drawn {
+                    throttle.record_render(render, now + render);
+                }
+                drawn
+            })
+            .count()
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_load_is_measured_against_the_rate_and_the_full_rate_comes_back() {
+        for rate in [30, 60, 144, 240] {
+            let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(every(rate)));
+            // Cheap for this rate: every request is drawn.
+            let (cheap, costly) = (every(rate) * 2 / 5, every(rate) * 9 / 10);
+            assert_eq!(second(&mut throttle, rate, secs(0.0), cheap), rate);
+            // The same share of a frame is too much at every rate.
+            second(&mut throttle, rate, secs(1.0), costly);
+            let drawn = second(&mut throttle, rate, secs(2.0), costly);
+            assert_eq!(drawn, rate / 2, "at {rate}");
+            // Back to the full rate once it is cheap again.
+            for at in [3.0, 4.0, 5.0] {
+                second(&mut throttle, rate, secs(at), cheap);
+            }
+            assert_eq!(second(&mut throttle, rate, secs(6.0), cheap), rate);
+        }
+    }
+
+    #[test]
+    fn a_lost_frame_costs_the_same_share_of_every_rate() {
+        for rate in [30, 60, 144, 240] {
+            let throttle = PreviewThrottle::new(ThrottleConfig::for_interval(every(rate)));
+            assert_eq!(throttle.stride(PreviewPressure::High), 2, "at {rate}");
+            assert_eq!(throttle.stride(PreviewPressure::Critical), 4, "at {rate}");
+        }
+    }
+
+    #[test]
+    fn a_slow_renderer_is_not_kept_busy_at_a_high_rate() {
+        // 40 ms a frame, asked 240 times a second: four frames apart it
+        // would draw without a pause.
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(every(240)));
+        let slow = ms(40);
+        for at in 0..10 {
+            second(&mut throttle, 240, ms(at * 1_000), slow);
+        }
+        let drawn = second(&mut throttle, 240, secs(10.0), slow);
+        assert!((7..=19).contains(&drawn), "{drawn} a second");
+        // And it is back at 240 once drawing is quick again.
+        for at in 11..36 {
+            second(&mut throttle, 240, ms(at * 1_000), ms(1));
+        }
+        assert_eq!(second(&mut throttle, 240, secs(36.0), ms(1)), 240);
+    }
+
+    #[test]
+    fn a_new_rate_starts_at_the_full_rate() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(every(240)));
+        second(&mut throttle, 240, secs(0.0), ms(10));
+        assert!(throttle.stride(PreviewPressure::Normal) > 1);
+        // 10 ms are 30 % of a frame at 30 a second.
+        throttle.set_interval(every(30));
+        assert_eq!(second(&mut throttle, 30, secs(1.0), ms(10)), 30);
+        // The rate it already has changes nothing.
+        second(&mut throttle, 30, secs(2.0), ms(40));
+        let stride = throttle.stride(PreviewPressure::Normal);
+        assert!(stride > 1);
+        throttle.set_interval(every(30));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), stride);
+    }
+
+    #[test]
+    fn the_preview_says_how_often_the_renderer_is_asked() {
+        let rig = rig(ms(10));
+        let scene = scene(1);
+        // 10 ms are cheap at 30 a second, and all there is at 100.
+        for tick in 0..10 {
+            rig.request(&scene, tick);
+        }
+        assert_eq!(rig.throttled.stride(), 1);
+        rig.throttled.paced_at(every(100));
+        for tick in 10..14 {
+            rig.request(&scene, tick);
+        }
+        assert_eq!(rig.throttled.stride(), 2);
     }
 }

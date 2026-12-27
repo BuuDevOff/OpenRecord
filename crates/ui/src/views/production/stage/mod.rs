@@ -5,8 +5,9 @@
 //! drawn at the canvas's size in physical pixels, or a share of it on each
 //! side under a lower [`PreviewQuality`] (ADR-0095). While the stage is on
 //! screen and the PC canvas can be seen, [`PreviewStage`] reads it on the
-//! background executor as soon as it publishes a frame, and at least about
-//! 30 times a second for its status; it stops it, closing its captures,
+//! background executor as soon as it publishes a frame, however many a
+//! second its canvas has (ADR-0372), and every 33 ms for its status when
+//! none comes; it stops it, closing its captures,
 //! once the stage leaves the screen, the window is minimised or hidden, or
 //! other windows cover all of the PC canvas (ADR-0034, through
 //! [`Exposed`]), and starts it again when the canvas can be seen (see
@@ -713,10 +714,11 @@ impl PreviewStage {
                     }
                     _ => break,
                 }
-                let Ok((started, shown)) = this.read_with(cx, |stage, _| {
+                let Ok((started, shown, refresh)) = this.read_with(cx, |stage, cx| {
                     (
                         stage.started,
                         stage.shown.as_ref().map(|shown| shown.sequence),
+                        stage.exposed.read(cx).refresh_rate(),
                     )
                 }) else {
                     break;
@@ -725,7 +727,10 @@ impl PreviewStage {
                 let preview = Arc::clone(&preview);
                 let polled = cx
                     .background_executor()
-                    .spawn(async move { poll(&*preview, wanted, started, shown) })
+                    .spawn(async move {
+                        preview.shown_at(refresh);
+                        poll(&*preview, wanted, started, shown)
+                    })
                     .await;
                 let applied = cx.update(|window, cx| {
                     this.update(cx, |stage, cx| stage.apply(polled, window, cx))

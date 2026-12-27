@@ -14,7 +14,8 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::StreamExt;
@@ -22,7 +23,7 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::{CaptureTarget, VideoModeChoice};
-use openrecord_media_core::VideoFrame;
+use openrecord_media_core::{FrameRate, VideoFrame};
 
 use crate::ports::compositor::{CompositorError, Scene};
 
@@ -94,6 +95,19 @@ impl FrameSubscription {
         )
     }
 
+    /// A subscription, and what wakes it: for previews outside this crate,
+    /// those of tests among them.
+    pub fn with_waker() -> (Box<dyn Fn() + Send + Sync>, Self) {
+        let (sender, subscription) = Self::channel();
+        let sender = Mutex::new(sender);
+        let wake = move || {
+            let mut sender = sender.lock().unwrap_or_else(PoisonError::into_inner);
+            // Full: a wake is pending already.
+            let _ = sender.try_send(());
+        };
+        (Box::new(wake), subscription)
+    }
+
     /// A subscription that never wakes.
     #[must_use]
     pub fn never() -> Self {
@@ -148,6 +162,14 @@ pub trait ProgramPreview: Send + Sync {
     /// canvas well on screen. Calling it again while running changes the
     /// size. Returns at once: the work happens on the preview's thread.
     fn start(&self, width: u32, height: u32);
+
+    /// The window the preview is shown in is on a display that shows
+    /// `refresh` pictures a second, or on one whose rate is not known: no
+    /// more than that are drawn from now on (ADR-0372). Cheap, so it can be
+    /// said at every look. Ignored by default.
+    fn shown_at(&self, refresh: Option<FrameRate>) {
+        let _ = refresh;
+    }
 
     /// Stop drawing and close every capture the preview opened. Returns
     /// once they are closed.
@@ -234,6 +256,13 @@ pub trait ImageFolderReader: Send + Sync {
 
 /// Draws a scene of layers into BGRA rows.
 pub trait PreviewRenderer: Send + Sync {
+    /// Frames are asked for every `interval` from now on: what a renderer
+    /// that draws less often under load measures its load against. Said as
+    /// a preview starts and when its rate changes (ADR-0372).
+    fn paced_at(&self, interval: Duration) {
+        let _ = interval;
+    }
+
     /// Whether to draw a frame now, asked before the work it needs is done
     /// (filters, a copy). A renderer that draws less often than it is
     /// asked, under load, may refuse: the caller then keeps the frame it

@@ -1,4 +1,4 @@
-//! The French table of the first steps (ADR-0372).
+//! The French table of the first steps (ADR-0373).
 
 use super::Key;
 

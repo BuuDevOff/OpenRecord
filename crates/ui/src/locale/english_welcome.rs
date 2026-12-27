@@ -1,4 +1,4 @@
-//! The English table of the first steps (ADR-0372).
+//! The English table of the first steps (ADR-0373).
 
 use super::Key;
 

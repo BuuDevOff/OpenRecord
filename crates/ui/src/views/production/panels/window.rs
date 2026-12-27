@@ -86,7 +86,7 @@ pub(super) struct PanelView {
     /// Whether the compositor animates the window's size changes, as it
     /// last took it (ADR-0032).
     resize_animation: Option<bool>,
-    /// Whether the compositor rounds the window (ADR-0373).
+    /// Whether the compositor rounds the window (ADR-0374).
     rounded: bool,
     exposed: Entity<Exposed>,
     _subscriptions: Vec<Subscription>,

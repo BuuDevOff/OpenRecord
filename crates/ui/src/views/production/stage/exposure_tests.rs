@@ -19,6 +19,7 @@ use openrecord_application::ports::exposure::{
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::resources::{ResourceMonitor, ResourceSnapshot};
+use openrecord_domain::canvas::FrameRate;
 
 use super::super::ProductionView;
 use crate::exposure::TestNativeWindow;
@@ -40,6 +41,8 @@ struct FakePreview {
     running: Mutex<bool>,
     starts: AtomicU64,
     stops: AtomicU64,
+    /// The refresh rate it was last told.
+    refresh: Mutex<Option<FrameRate>>,
 }
 
 impl FakePreview {
@@ -57,6 +60,10 @@ impl FakePreview {
 }
 
 impl ProgramPreview for FakePreview {
+    fn shown_at(&self, refresh: Option<FrameRate>) {
+        *self.refresh.lock().unwrap_or_else(PoisonError::into_inner) = refresh;
+    }
+
     fn status(&self) -> PreviewStatus {
         if self.is_running() {
             PreviewStatus::Running {
@@ -308,4 +315,24 @@ fn every_hidden_answer_stops_the_preview() {
             "{answer:?} after {exposure:?} started the preview again"
         );
     }
+}
+
+#[test]
+fn the_preview_is_told_the_refresh_rate_of_its_window_s_display() {
+    let mut opened = open();
+    let preview = Arc::clone(&opened.preview);
+    assert!(frames_until(&mut opened.cx, || preview.is_running()));
+    let told = || {
+        *preview
+            .refresh
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    assert_eq!(told(), None);
+    for num in [60, 144] {
+        let rate = Some(FrameRate { num, den: 1 });
+        opened.tracker.canvas.set_refresh_rate(WINDOW, rate);
+        assert!(frames_until(&mut opened.cx, || told() == rate), "{num}");
+    }
+    assert_eq!((preview.starts(), preview.stops()), (1, 0));
 }

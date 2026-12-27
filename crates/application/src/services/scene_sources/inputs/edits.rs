@@ -23,7 +23,7 @@ use std::time::Duration;
 use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
 use openrecord_media_core::{Timestamp, VideoFrame};
 
-use super::{Input, State};
+use super::{Input, InputPorts, Opening, State};
 use crate::ports::browser_page::PageProblem;
 use crate::ports::program::VideoFileReader;
 
@@ -152,6 +152,27 @@ impl Input {
                 patient_ns,
             },
         })
+    }
+
+    /// Open the capture of this input again with `ports` and `opening`, at
+    /// another rate: what it names is the same, so its last picture stays
+    /// until the first new one, however long that takes.
+    pub(super) fn open_at_new_rate(&mut self, ports: &InputPorts, opening: &Opening<'_>) {
+        let limit = i128::try_from(HOLD_LIMIT.as_nanos()).unwrap_or(0);
+        let held = self.frame.take().map(|frame| Held {
+            frame,
+            rule: self.held.take().unwrap_or(HeldRule {
+                until_ns: None,
+                patient_ns: nanos(opening.now) + limit,
+            }),
+        });
+        // The former session is closed first: a region of a display is not
+        // captured twice.
+        self.close();
+        self.state = Self::open(&self.kind, ports, opening).state;
+        if let Some(held) = held {
+            self.keep_showing(held, opening.now);
+        }
     }
 
     /// Show `held` until this input, just opened, has a picture of its

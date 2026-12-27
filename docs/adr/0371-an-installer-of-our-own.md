@@ -54,7 +54,7 @@ but 0. Whatever replaces it has to understand them.
 8. **Its window shows the app.** Beside the choices, the studio in small,
    whose parts light up while it installs. It does not say how much is left,
    which the elevated step does not tell. The first steps are the app's
-   (ADR-0372).
+   (ADR-0373).
 
 ## Consequences
 

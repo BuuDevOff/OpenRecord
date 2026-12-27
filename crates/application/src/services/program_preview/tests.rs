@@ -25,6 +25,7 @@ mod load;
 mod media;
 mod only;
 mod program;
+mod rate;
 mod text;
 mod timings;
 

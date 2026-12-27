@@ -116,9 +116,9 @@ pub struct Shell {
     library: Entity<LibraryTab>,
     settings_view: Entity<SettingsView>,
     /// The first steps, in place of the tabs while they are open
-    /// (ADR-0372).
+    /// (ADR-0373).
     welcome: Entity<Welcome>,
-    /// Whether the compositor rounds the window (ADR-0373).
+    /// Whether the compositor rounds the window (ADR-0374).
     rounded: bool,
     marketplace: Entity<MarketplaceView>,
     /// The notice of earlier recordings that need attention, above every
@@ -423,7 +423,7 @@ impl Shell {
             .update(cx, |production, cx| production.apply_layout(layout, cx));
     }
 
-    /// Show the first steps again (ADR-0372).
+    /// Show the first steps again (ADR-0373).
     pub(super) fn show_welcome(&mut self, cx: &mut Context<'_, Self>) {
         if self.tab == Tab::Production {
             self.production.update(cx, ProductionView::hide);
@@ -764,7 +764,7 @@ fn follow_system_settings(window: &mut Window, cx: &mut Context<'_, Shell>) {
         .detach();
 }
 
-/// The first steps (ADR-0372). What the window says at the first start
+/// The first steps (ADR-0373). What the window says at the first start
 /// comes after them.
 fn first_steps(
     settings: &Entity<SettingsView>,

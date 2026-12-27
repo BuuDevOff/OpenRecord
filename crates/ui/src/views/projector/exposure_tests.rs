@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use gpui::{TestAppContext, VisualTestContext, Window};
+use gpui::{div, prelude::*, Context, Entity, TestAppContext, VisualTestContext, Window};
 use openrecord_application::ports::exposure::{Exposure, ManualExposureTracker, NativeWindow};
+use openrecord_domain::canvas::FrameRate;
 use openrecord_domain::projector::{ProjectorId, ProjectorSource};
 
 use super::tests::{app, handle, open, run, Feed, PC};
 use super::ProjectorHost;
-use crate::exposure::TestNativeWindow;
+use crate::exposure::{Exposed, TestNativeWindow};
 use crate::services::UiServices;
 
 struct Rig {
@@ -101,4 +102,73 @@ fn a_projector_closed_while_the_session_is_locked_leaves_nothing_running() {
     assert_eq!(rig.counts(), (1, 1));
     assert!(handle(&mut rig.app, id).is_none());
     assert_eq!(rig.tracker.watched().len(), 0, "the watch ended");
+}
+
+fn fps(num: u32) -> FrameRate {
+    FrameRate { num, den: 1 }
+}
+
+#[test]
+fn a_projector_is_limited_by_the_display_its_own_window_is_on() {
+    let mut rig = rig();
+    let window = NativeWindow::from_raw(0x51);
+    let elsewhere = NativeWindow::from_raw(0x52);
+    assert_eq!(rig.feed.refresh(), None, "not known: no limit");
+    // Another window's display, the main one's for example, plays no part.
+    rig.tracker.set_refresh_rate(elsewhere, Some(fps(240)));
+    run(&mut rig.app, 3);
+    assert_eq!(rig.feed.refresh(), None);
+
+    for rate in [Some(fps(60)), Some(fps(144)), None] {
+        rig.tracker.set_refresh_rate(window, rate);
+        run(&mut rig.app, 3);
+        assert_eq!(rig.feed.refresh(), rate);
+    }
+    // Followed without a restart.
+    assert_eq!(rig.counts(), (1, 0));
+}
+
+#[test]
+fn neither_the_pointer_nor_the_focus_changes_the_limit() {
+    let mut rig = rig();
+    rig.tracker
+        .set_refresh_rate(NativeWindow::from_raw(0x51), Some(fps(60)));
+    run(&mut rig.app, 3);
+    assert_eq!(rig.feed.refresh(), Some(fps(60)));
+
+    // A window on a display of 144 takes the focus and the pointer.
+    let other = NativeWindow::from_raw(0x52);
+    rig.tracker.set_refresh_rate(other, Some(fps(144)));
+    rig.app.set_global(TestNativeWindow(other));
+    let second = rig
+        .app
+        .open_window(gpui::size(gpui::px(300.0), gpui::px(200.0)), |_, cx| Seen {
+            exposed: cx.new(Exposed::new),
+        });
+    let mut cx = VisualTestContext::from_window(second.into(), &rig.app);
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(20.0), gpui::px(20.0)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    cx.run_until_parked();
+    let its_own = second
+        .read_with(&cx, |view, cx| view.exposed.read(cx).refresh_rate())
+        .unwrap();
+    assert_eq!(its_own, Some(fps(144)), "each window has its display's");
+    run(&mut rig.app, 5);
+    assert_eq!(rig.feed.refresh(), Some(fps(60)));
+    assert_eq!(rig.counts(), (1, 0));
+}
+
+/// A window that holds one probe.
+struct Seen {
+    exposed: Entity<Exposed>,
+}
+
+impl Render for Seen {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div().size_full().child(Exposed::probe(&self.exposed))
+    }
 }
