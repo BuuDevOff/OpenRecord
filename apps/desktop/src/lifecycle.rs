@@ -30,11 +30,13 @@ use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::{
     safe_mode_asked, StartGuard, StartupMode, SETTLE_AFTER,
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
+use openrecord_storage::welcome::{FileWelcome, WELCOME_FILE};
 use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
 use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
@@ -137,6 +139,8 @@ pub struct Run {
     reports: Option<(Arc<WatchedConsent>, CrashLogFolder)>,
     /// The consents to the statistics, questions of their own.
     statistics: Statistics,
+    /// Whether the welcome was shown; none without a config directory.
+    welcome: Option<Arc<dyn WelcomeStore>>,
     crash_logs: bool,
     held: Mutex<Vec<Held>>,
     began: Instant,
@@ -186,6 +190,8 @@ impl Run {
             consent,
             reports,
             statistics,
+            welcome: config_dir
+                .map(|dir| Arc::new(FileWelcome::new(dir.join(WELCOME_FILE))) as Arc<_>),
             crash_logs,
             held: Mutex::new(Vec::new()),
             began: Instant::now(),
@@ -228,6 +234,7 @@ impl Run {
             statistics_level: self.statistics.level(),
             statistics_choices: Arc::new(self.statistics.clone()),
             first_start: self.statistics.first_start(),
+            welcome: self.welcome.clone(),
             second_starts: None,
         }
     }

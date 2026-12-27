@@ -4626,6 +4626,80 @@ keys! {
     SetupActionCancel = "setup.action.cancel",
     /// The button that closes the window at the end.
     SetupActionClose = "setup.action.close",
+    /// What the installer says of the app, large, beside its logo.
+    SetupTagline = "setup.tagline",
+    /// The installer's first step, one or two words.
+    SetupStepChoose = "setup.step.choose",
+    /// Its second step.
+    SetupStepInstall = "setup.step.install",
+    /// Its last step.
+    SetupStepReady = "setup.step.ready",
+    /// Under the heading while it installs.
+    SetupWorkingHelp = "setup.installing.help",
+    /// Once installed, before what the app offers when it first opens.
+    SetupNext = "setup.next",
+    /// The first of them.
+    SetupNextTheme = "setup.next.theme",
+    /// The second.
+    SetupNextTour = "setup.next.tour",
+    /// The third.
+    SetupNextChannels = "setup.next.channels",
+
+    // The first steps (ADR-0372).
+    /// What the first steps are called, in Settings and to a screen reader (ADR-0372).
+    WelcomeName = "welcome.name",
+    /// The first step, one word.
+    WelcomeStepTheme = "welcome.step.theme",
+    /// The second step.
+    WelcomeStepTour = "welcome.step.tour",
+    /// The last step.
+    WelcomeStepChannels = "welcome.step.channels",
+    /// Heading of the page that offers the themes.
+    WelcomeTheme = "welcome.theme",
+    /// Under it.
+    WelcomeThemeHelp = "welcome.theme.help",
+    /// The dark theme.
+    WelcomeDark = "welcome.theme.dark",
+    /// The light theme.
+    WelcomeLight = "welcome.theme.light",
+    /// Which page of the tour it is; `{at}` and `{count}`.
+    WelcomePlace = "welcome.tour.place",
+    /// A page of the tour.
+    WelcomeScenes = "welcome.scenes",
+    /// Under it.
+    WelcomeScenesHelp = "welcome.scenes.help",
+    /// A page of the tour.
+    WelcomeSound = "welcome.sound",
+    /// Under it.
+    WelcomeSoundHelp = "welcome.sound.help",
+    /// A page of the tour.
+    WelcomeRecord = "welcome.record",
+    /// Under it.
+    WelcomeRecordHelp = "welcome.record.help",
+    /// A page of the tour.
+    WelcomeLive = "welcome.live",
+    /// Under it.
+    WelcomeLiveHelp = "welcome.live.help",
+    /// Heading of the page that adds channels.
+    WelcomeChannels = "welcome.channels",
+    /// Under it, when an account can be signed in to.
+    WelcomeChannelsHelp = "welcome.channels.help",
+    /// Under it, when this build signs in nowhere.
+    WelcomeKeysHelp = "welcome.channels.keys",
+    /// The button that passes all of it.
+    WelcomeSkip = "welcome.skip",
+    /// The button that passes the tour.
+    WelcomePassTour = "welcome.skip.tour",
+    /// The button to the page before.
+    WelcomeBack = "welcome.back",
+    /// The button to the next page.
+    WelcomeNext = "welcome.next",
+    /// The button that ends it.
+    WelcomeFinish = "welcome.finish",
+    /// The button of Settings > General that shows it again.
+    WelcomeAgain = "welcome.again",
+    /// Beside that button.
+    WelcomeAgainHelp = "welcome.again.help",
 
     // The window's frame: the title bar and the Marketplace tab.
     /// The title bar's badge of the release stage, in small letters.

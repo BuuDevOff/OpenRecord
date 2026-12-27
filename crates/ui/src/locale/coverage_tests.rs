@@ -143,6 +143,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the name of a debug build's environment variable, never shown",
     ),
     (
+        "views/welcome.rs",
+        "OPENRECORD_UI_START",
+        "the name of a debug build's environment variable, never shown",
+    ),
+    (
+        "views/welcome.rs",
+        "the welcome will show again",
+        "a line of the log, read by developers",
+    ),
+    (
         "exposure.rs",
         "Exposed",
         "a type's name in its Debug output, never shown",

@@ -9,6 +9,10 @@
 //! Other compositors are expected to keep their blur through resizes, and
 //! their adapters decline.
 
+/// The radius the Windows 11 compositor rounds a window by, in logical
+/// pixels.
+pub const CORNER_RADIUS: f32 = 8.0;
+
 /// A native top-level window, opaque to the application layer: the `HWND`
 /// on Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,6 +40,15 @@ pub trait WindowBackdrop: Send + Sync {
     /// animates. Returns `true` when the compositor took the setting, `false`
     /// where it has no such setting or no such window.
     fn animate_resizes(&self, window: NativeWindow, animate: bool) -> bool;
+
+    /// Round the corners of `window` while it is neither maximized nor full
+    /// screen (ADR-0373). `true` when the compositor cuts them, by
+    /// [`CORNER_RADIUS`]; `false` where it has no such setting: what the
+    /// window draws must then stay square.
+    fn round_corners(&self, window: NativeWindow) -> bool {
+        let _ = window;
+        false
+    }
 }
 
 /// Leaves the compositor's defaults: the default where no adapter is wired,
@@ -63,5 +76,6 @@ mod tests {
         let window = NativeWindow::from_raw(1);
         assert!(!ToolkitBackdrop.animate_resizes(window, false));
         assert!(!ToolkitBackdrop.animate_resizes(window, true));
+        assert!(!ToolkitBackdrop.round_corners(window));
     }
 }

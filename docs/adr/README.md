@@ -278,6 +278,8 @@ supersede an earlier one; we never edit history.
 | [0369](0369-telemetry-version-2.md) | Statistics, second version | Proposed |
 | [0370](0370-adding-a-channel-by-signing-in.md) | Adding a channel by signing in | Proposed |
 | [0371](0371-an-installer-of-our-own.md) | An installer of our own | Proposed |
+| [0372](0372-first-steps-in-the-app.md) | First steps in the app | Proposed |
+| [0373](0373-rounded-window-corners.md) | Rounded window corners | Proposed |
 
 ## Writing a new ADR
 

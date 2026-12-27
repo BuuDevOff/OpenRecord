@@ -37,4 +37,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupActionRetry, "Try again"),
     (Key::SetupActionCancel, "Cancel"),
     (Key::SetupActionClose, "Close"),
+    (Key::SetupTagline, "Record, stream and clip from one studio."),
+    (Key::SetupStepChoose, "Your choices"),
+    (Key::SetupStepInstall, "Install"),
+    (Key::SetupStepReady, "Ready"),
+    (Key::SetupWorkingHelp, "This takes a few seconds. Say yes when Windows asks."),
+    (Key::SetupNext, "When it first opens, Open Record helps you:"),
+    (Key::SetupNextTheme, "Pick a theme"),
+    (Key::SetupNextTour, "Find your way around the studio"),
+    (Key::SetupNextChannels, "Add your channels"),
 ];

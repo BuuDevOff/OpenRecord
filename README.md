@@ -92,7 +92,7 @@ it has been checked.
 | Multistreaming | Available | Local servers |
 | Dynamic delay | Available | Automated tests |
 | ORPlugin | Available for video, text and audio sources | Automated tests |
-| Virtual camera | Available | Windows Camera app |
+| Virtual camera | Available | Windows Camera app, Discord |
 | Recovery of interrupted recordings | Available | Automated tests |
 | AV1 on GeForce RTX 40 and later | Available | Never run on such a card |
 | Clipping with a hotkey, and without recording or streaming | In development, in the source | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |

@@ -1,0 +1,47 @@
+name: pictures
+
+# Pictures of the installer and of the first steps, taken on a runner's
+# screen, for a person to look at. Run by hand; it checks and publishes
+# nothing.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same toolchain as rust-toolchain.toml.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: 1.100.1
+
+      - name: Build the windows
+        run: cargo build -p openrecord-setup --example pictures --locked
+
+      - name: Take the pictures
+        shell: pwsh
+        run: tools\ci\photograph-windows.ps1 -Program (Resolve-Path target\debug\examples\pictures.exe).Path -Pictures pictures
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: pictures/*
+          retention-days: 7

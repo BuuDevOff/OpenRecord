@@ -10,6 +10,8 @@ use gpui::{
     Render, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
 };
 
+use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
+
 use super::library::LibraryTab;
 use super::marketplace::{MarketplaceEvent, MarketplaceView};
 use super::production::ProductionEvent;
@@ -18,6 +20,7 @@ use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::update::{UpdateHandle, UpdateView};
 use super::update_question::UpdateQuestion;
+use super::welcome::{Welcome, WelcomeClosed};
 use super::{ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
@@ -25,7 +28,7 @@ use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::native::second_start;
 use crate::services::UiServices;
-use crate::theme::{Appearance, Contrast, ThemeSettings, Transparency};
+use crate::theme::{Appearance, Contrast, Palette, ThemeSettings, Transparency};
 use crate::tokens::{font_size, px, radius, spacing};
 
 pub(super) const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
@@ -112,6 +115,11 @@ pub struct Shell {
     production: Entity<ProductionView>,
     library: Entity<LibraryTab>,
     settings_view: Entity<SettingsView>,
+    /// The first steps, in place of the tabs while they are open
+    /// (ADR-0372).
+    welcome: Entity<Welcome>,
+    /// Whether the compositor rounds the window (ADR-0373).
+    rounded: bool,
     marketplace: Entity<MarketplaceView>,
     /// The notice of earlier recordings that need attention, above every
     /// tab (ADR-0025).
@@ -214,29 +222,13 @@ impl Shell {
                 .note(window, |shell: &mut Self| &mut shell.placement, cx);
         })
         .detach();
-        // A contrast theme is turned on, and the transparency effects off,
-        // in the system's settings, away from this window: read them again
-        // when the window comes back to the front, and when the system
-        // tells the window its appearance changed.
-        cx.observe_window_activation(window, |shell, window, cx| {
-            shell.follow_system_surfaces(window, cx);
-        })
-        .detach();
-        cx.observe_window_appearance(window, |shell, window, cx| {
-            shell.follow_system_surfaces(window, cx);
-        })
-        .detach();
-        // The system's animation setting is changed away from this window
-        // too: the System motion reads it again when the window comes back.
-        cx.observe_window_activation(window, |_, _, cx| display_settings::follow_system(cx))
-            .detach();
+        follow_system_settings(window, cx);
         // Before the Settings view, whose Updates page reads it.
         let update = cx.new(UpdateView::new);
         cx.set_global(UpdateHandle(update.clone()));
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
-        super::settings::statistics_choices::say_at_first_start(cx);
         // Another start of Open Record brings this window forward (ADR-0314).
         second_start::watch(window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).
@@ -258,18 +250,30 @@ impl Shell {
         });
         let recovery = cx.new(RecoveryView::new);
         let update_question = cx.new(|cx| UpdateQuestion::new(update.clone(), cx));
-        leave_focus_in_notices(&production, &recovery, &update, &update_question, cx);
-        let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
+        let settings_view = cx.new(|cx| SettingsView::new(shell.clone(), cx));
+        let welcome = first_steps(&settings_view, window, cx);
+        leave_focus_in_notices(
+            &production,
+            &recovery,
+            &update,
+            &update_question,
+            &welcome,
+            cx,
+        );
+        let rounded = backdrop::native_window(window)
+            .is_some_and(|window| backdrop::port(cx).round_corners(window));
         Self {
-            placement,
+            placement: placement::Keeper::new(cx),
             notifications,
             production,
             library: cx.new(|cx| LibraryTab::new(window, cx)),
             marketplace: marketplace_tab(cx),
             update,
             update_question,
-            settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
+            settings_view,
+            welcome,
+            rounded,
             recovery,
             settings,
             tab,
@@ -417,6 +421,23 @@ impl Shell {
     ) {
         self.production
             .update(cx, |production, cx| production.apply_layout(layout, cx));
+    }
+
+    /// Show the first steps again (ADR-0372).
+    pub(super) fn show_welcome(&mut self, cx: &mut Context<'_, Self>) {
+        if self.tab == Tab::Production {
+            self.production.update(cx, ProductionView::hide);
+        }
+        self.welcome.update(cx, Welcome::open);
+        cx.notify();
+    }
+
+    /// Leave the first steps for the Settings tab, if they are open.
+    pub(super) fn welcome_to_settings(&mut self, cx: &mut Context<'_, Self>) {
+        if self.welcome.read(cx).is_open() {
+            self.welcome.update(cx, Welcome::close);
+            self.select_tab(Tab::Settings, cx);
+        }
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
@@ -580,7 +601,9 @@ impl Render for Shell {
             let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
         });
 
+        let first_steps = self.welcome.read(cx).is_open();
         let content = match self.tab {
+            _ if first_steps => self.welcome.clone().into_any_element(),
             Tab::Production => self.production.clone().into_any_element(),
             Tab::Library => self.library.clone().into_any_element(),
             Tab::Settings => self.settings_view.clone().into_any_element(),
@@ -604,11 +627,12 @@ impl Render for Shell {
         )
         // What a screen reader says before the tab: the tab list's name.
         .aria_label(text(TABS_NAME, language));
+        // The first steps are in their place.
+        let tabs = (!first_steps).then_some(tabs);
 
         let (scale, opacity) = self.settled(window, cx);
         let viewport = window.viewport_size();
 
-        let [violet, indigo] = palette.lights;
         let surface = div()
             .relative()
             .overflow_hidden()
@@ -616,25 +640,18 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(palette.window)
+            .when(
+                self.rounded && !window.is_maximized() && !window.is_fullscreen(),
+                |surface| surface.rounded(px(CORNER_RADIUS)),
+            )
             .border_1()
             .border_color(palette.edge)
             .text_color(palette.text)
             .text_size(px(font_size::BODY))
-            // Two coloured lights behind the glass, under every panel. They
-            // are static, so they cost nothing between frames.
-            .child(
-                light(violet, 640.0, 420.0, 200.0)
-                    .top(px(-180.0))
-                    .left(px(-160.0)),
-            )
-            .child(
-                light(indigo, 720.0, 440.0, 220.0)
-                    .bottom(px(-220.0))
-                    .right(px(-180.0)),
-            )
+            .children(lights(&palette))
             .child(title_bar(
                 &self.logo,
-                tabs,
+                div().children(tabs),
                 centre_button(&self.notifications, &palette, window, cx),
                 &palette,
                 window,
@@ -663,7 +680,7 @@ impl Render for Shell {
                             .flex()
                             .flex_col()
                             .child(content),
-                        ("tab-content", self.tab.index()),
+                        ("tab-content", if first_steps { Tab::ALL.len() } else { self.tab.index() }),
                     ))
                     .children(self.over_the_tab()),
             );
@@ -698,16 +715,78 @@ fn leave_focus_in_notices(
     recovery: &Entity<RecoveryView>,
     update: &Entity<UpdateView>,
     question: &Entity<UpdateQuestion>,
+    welcome: &Entity<Welcome>,
     cx: &mut App,
 ) {
     let (recovery, update, question) = (recovery.clone(), update.clone(), question.clone());
+    let welcome = welcome.clone();
     production.update(cx, |production, _| {
         production.leave_focus_while(move |window, cx| {
             recovery.read(cx).holds_focus(window)
                 || update.read(cx).holds_focus(window)
                 || question.read(cx).holds_focus(window, cx)
+                || welcome.read(cx).holds_focus(window, cx)
         });
     });
+}
+
+/// Two coloured lights behind the glass, under every panel. They are static,
+/// so they cost nothing between frames.
+fn lights(palette: &Palette) -> [impl IntoElement; 2] {
+    let [violet, indigo] = palette.lights;
+    [
+        light(violet, 640.0, 420.0, 200.0)
+            .top(px(-180.0))
+            .left(px(-160.0)),
+        light(indigo, 720.0, 440.0, 220.0)
+            .bottom(px(-220.0))
+            .right(px(-180.0)),
+    ]
+}
+
+/// Follow the system's contrast, transparency and motion.
+fn follow_system_settings(window: &mut Window, cx: &mut Context<'_, Shell>) {
+    // A contrast theme is turned on, and the transparency effects off,
+    // in the system's settings, away from this window: read them again
+    // when the window comes back to the front, and when the system
+    // tells the window its appearance changed.
+    cx.observe_window_activation(window, |shell, window, cx| {
+        shell.follow_system_surfaces(window, cx);
+    })
+    .detach();
+    cx.observe_window_appearance(window, |shell, window, cx| {
+        shell.follow_system_surfaces(window, cx);
+    })
+    .detach();
+    // The system's animation setting is changed away from this window
+    // too: the System motion reads it again when the window comes back.
+    cx.observe_window_activation(window, |_, _, cx| display_settings::follow_system(cx))
+        .detach();
+}
+
+/// The first steps (ADR-0372). What the window says at the first start
+/// comes after them.
+fn first_steps(
+    settings: &Entity<SettingsView>,
+    window: &Window,
+    cx: &mut Context<'_, Shell>,
+) -> Entity<Welcome> {
+    let shell = cx.weak_entity();
+    let welcome = cx.new(|cx| Welcome::new(shell, settings.clone(), cx));
+    if !welcome.read(cx).is_open() {
+        super::settings::statistics_choices::say_at_first_start(cx);
+    }
+    cx.subscribe_in(
+        &welcome,
+        window,
+        |shell, _, _: &WelcomeClosed, window, cx| {
+            super::settings::statistics_choices::say_at_first_start(cx);
+            window.focus(&shell.tabs_focus, cx);
+            cx.notify();
+        },
+    )
+    .detach();
+    welcome
 }
 
 /// The Marketplace tab, whose button opens Settings > Plugins (ADR-0290).

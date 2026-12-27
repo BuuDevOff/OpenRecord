@@ -75,5 +75,6 @@ pub mod usage_reports;
 pub mod video_devices;
 pub mod virtual_camera;
 pub mod volume_space;
+pub mod welcome;
 pub mod window_backdrop;
 pub mod workspace;

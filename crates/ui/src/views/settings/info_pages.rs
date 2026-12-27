@@ -22,17 +22,18 @@ use openrecord_application::ports::startup_recovery::RecoveryStatus;
 use openrecord_application::services::startup_recovery::scans_at_start;
 use openrecord_domain::platform::PLATFORMS;
 
+use super::super::shell::Shell;
 use super::account_links::offers;
 use super::accounts::sign_in_platforms;
 use super::page::{column, fact_list, page_header, said};
 use super::telemetry_consent::Question;
 use super::{SettingsCategory, SettingsView};
-use crate::components::{glass_panel, mark, section_header, toggle};
+use crate::components::{button, glass_panel, mark, section_header, toggle, ButtonKind};
 use crate::locale::{self, fill, text, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::{Persistence, ScenePersistence, UiServices};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{font_size, px, radius, spacing};
 
 /// Corner radius of a switch, for its focus ring.
 const SWITCH_RADIUS: f32 = 11.0;
@@ -419,6 +420,7 @@ impl SettingsView {
         if let Some(services) = &services {
             page = page.child(self.notifications_section(services, palette, cx));
         }
+        page = page.child(self.welcome_section(palette, cx));
         if let Some(version) = version {
             page = page.child(
                 glass_panel(palette)
@@ -431,6 +433,41 @@ impl SettingsView {
             );
         }
         page.into_any_element()
+    }
+
+    /// The first steps, to see again (ADR-0372).
+    fn welcome_section(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let language = locale::language(cx);
+        let focus = self.focus.get("welcome-again", 0, cx);
+        let again = self
+            .focusable(
+                button(
+                    "welcome-again",
+                    text(Key::WelcomeAgain, language),
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &focus,
+                radius::MD,
+                palette,
+            )
+            .debug_selector(|| "welcome-again".to_owned())
+            .on_click(cx.listener(|view, _, _, cx| {
+                let _ = view.shell.update(cx, Shell::show_welcome);
+            }));
+        glass_panel(palette)
+            .child(section_header(
+                text(Key::WelcomeName, language),
+                None,
+                palette,
+            ))
+            .child(div().child(text(Key::WelcomeAgainHelp, language)))
+            .child(div().flex().child(again))
     }
 
     /// Turn the system notifications on or off at once, and save the

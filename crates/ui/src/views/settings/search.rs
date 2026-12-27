@@ -171,6 +171,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     // General.
     section(C::General, Text::Key(Key::LanguageSection), None),
     section(C::General, Text::Key(Key::GeneralAtStartup), None),
+    section(C::General, Text::Key(Key::WelcomeName), None),
     section(
         C::General,
         Text::Key(Key::GeneralNotifications),

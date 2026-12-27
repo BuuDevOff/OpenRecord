@@ -163,8 +163,8 @@ Virtual camera and installer:
   one meeting application, a rename, the removal. Its
   files are on this machine since 2026-12-22, and no session saw how the
   prompt went. On 2026-12-24 the owner reported that the camera works in
-  the Windows Camera app. Left: one meeting application, the rename and
-  the removal.
+  the Windows Camera app, and on 2026-12-27 in Discord and other apps they
+  did not name. Left: the rename and the removal.
 - [ ] The installer (ADR-0371), from the artifacts of a `release` run
   started by hand (`gh workflow run release.yml`, which publishes
   nothing): the permission prompt, an update over 0.1.0-alpha.2, then

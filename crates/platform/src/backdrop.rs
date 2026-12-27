@@ -35,6 +35,18 @@ impl WindowBackdrop for SystemWindowBackdrop {
             false
         }
     }
+
+    fn round_corners(&self, window: NativeWindow) -> bool {
+        #[cfg(windows)]
+        {
+            win32::round_corners(window.raw())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -48,5 +60,6 @@ mod tests {
         let nothing = NativeWindow::from_raw(0);
         assert!(!SystemWindowBackdrop::new().animate_resizes(nothing, false));
         assert!(!SystemWindowBackdrop::new().animate_resizes(nothing, true));
+        assert!(!SystemWindowBackdrop::new().round_corners(nothing));
     }
 }

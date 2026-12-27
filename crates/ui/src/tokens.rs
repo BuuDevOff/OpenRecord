@@ -129,6 +129,8 @@ pub mod font_size {
     pub const TITLE: f32 = 15.0;
     /// Page headings.
     pub const HEADING: f32 = 20.0;
+    /// The one heading of the installer and of the welcome.
+    pub const DISPLAY: f32 = 26.0;
 }
 
 /// Line boxes of the type scale, on the 4 px grid, in logical pixels. A
@@ -145,6 +147,8 @@ pub mod line_height {
     pub const TITLE: f32 = 24.0;
     /// For [`super::font_size::HEADING`].
     pub const HEADING: f32 = 28.0;
+    /// The one heading of the installer and of the welcome.
+    pub const DISPLAY: f32 = 32.0;
 }
 
 /// Heights of controls, in logical pixels. Each is the control's hit
@@ -278,6 +282,7 @@ const _: () = {
     assert!(radius::SM < radius::MD && radius::MD < radius::LG);
     assert!(font_size::CAPTION < font_size::LABEL && font_size::LABEL < font_size::BODY);
     assert!(font_size::BODY < font_size::TITLE && font_size::TITLE < font_size::HEADING);
+    assert!(font_size::HEADING < font_size::DISPLAY);
     assert!(on_grid(line_height::CAPTION) && on_grid(line_height::LABEL));
     assert!(on_grid(line_height::BODY) && on_grid(line_height::TITLE));
     assert!(on_grid(line_height::HEADING));

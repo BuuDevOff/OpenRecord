@@ -50,6 +50,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_panels::TABLE,
     super::english_upload::TABLE,
     super::english_setup::TABLE,
+    super::english_welcome::TABLE,
 ];
 
 /// The clauses joined into a sentence of the areas with their own lists, beside

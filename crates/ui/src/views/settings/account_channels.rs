@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role, Window};
 use openrecord_application::cancellation::{cancellation_pair, Canceller};
 use openrecord_application::ports::destinations::channels::ChannelReadError;
 use openrecord_application::ports::oauth::OAuthError;
@@ -21,6 +21,7 @@ use openrecord_application::services::oauth::accounts::{
 };
 use openrecord_domain::platform::{PlatformId, PlatformInfo};
 
+use super::super::shell::Shell;
 use super::account_links::{links_of, Listing};
 use super::page::error_note;
 use super::{SettingsCategory, SettingsView};
@@ -35,6 +36,9 @@ pub(super) const ADD_FOCUS: &str = "account-add-channel";
 pub(super) const CANCEL_ADD_FOCUS: &str = "account-cancel-channel";
 pub(super) const KEY_PAGE_FOCUS: &str = "account-key-page";
 const PASTE_FOCUS: &str = "account-paste-key";
+
+/// The platforms of the first steps, in their order.
+const WELCOMED: [&str; 5] = ["twitch", "youtube", "kick", "tiktok", "instagram"];
 
 /// Side of the platform badge in a row.
 const BADGE: f32 = 32.0;
@@ -287,6 +291,133 @@ impl SettingsView {
         )
     }
 
+    /// Open the form a stream key of `platform` is pasted into, leaving the
+    /// first steps for it when they are open.
+    pub(super) fn paste_key(&mut self, platform: &PlatformInfo, cx: &mut Context<'_, Self>) {
+        self.select(SettingsCategory::Destinations, cx);
+        self.open_add(platform, cx);
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, Shell::welcome_to_settings);
+        });
+    }
+
+    /// The channels of the first steps (ADR-0372): a row for each platform
+    /// of [`WELCOMED`], as on the Accounts page, and whether one of them can
+    /// be signed in to.
+    pub(in crate::views) fn welcome_channels(
+        &mut self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> (bool, AnyElement) {
+        // This view is not drawn meanwhile, and its rows ask for the focus.
+        if let Some(focus) = self.pending_focus.take() {
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        self.visible_focus = window
+            .last_input_was_keyboard()
+            .then(|| window.focused(cx))
+            .flatten();
+        let language = crate::locale::language(cx);
+        let links = links_of(cx);
+        let mut signs_in = false;
+        let mut rows = div()
+            .id("welcome-channel-list")
+            .role(Role::List)
+            .aria_label(text(Key::AccountsPlatforms, language))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S));
+        for id in WELCOMED {
+            let Some(platform) = self.catalog.iter().find(|platform| platform.id == id) else {
+                continue;
+            };
+            let row = if adds_channel(links.as_ref(), platform) {
+                signs_in = true;
+                let connect = self.add_channel_button(platform, language, palette, cx);
+                self.welcome_row(platform, connect, language, palette)
+            } else if let Some(page) = platform.key_page() {
+                self.key_page_row(platform, page, language, palette, cx)
+                    .into_any_element()
+            } else {
+                let paste = self.paste_button(platform, language, palette, cx);
+                self.welcome_row(platform, paste, language, palette)
+            };
+            rows = rows.child(
+                div()
+                    .rounded(px(radius::MD))
+                    .bg(palette.panel)
+                    .border_1()
+                    .border_color(palette.border)
+                    .child(row),
+            );
+        }
+        (signs_in, rows.into_any_element())
+    }
+
+    /// A platform with one button, and what its sign-in came to.
+    fn welcome_row(
+        &self,
+        platform: &PlatformInfo,
+        action: AnyElement,
+        language: Language,
+        palette: &Palette,
+    ) -> AnyElement {
+        div()
+            .id(("welcome-channel", self.platform_index(platform)))
+            .role(Role::ListItem)
+            .aria_label(platform.name)
+            .flex()
+            .items_center()
+            .gap(px(spacing::M))
+            .px(px(spacing::M))
+            .py(px(spacing::S))
+            .child(platform_badge(platform, BADGE))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(platform.name))
+                    .children(self.adding_words(platform, language, palette)),
+            )
+            .child(action)
+            .into_any_element()
+    }
+
+    /// The button that opens the form a key is pasted into.
+    fn paste_button(
+        &mut self,
+        platform: &'static PlatformInfo,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let index = self.platform_index(platform);
+        let focus = self.focus.get(PASTE_FOCUS, index, cx);
+        let label = text(Key::AccountsUseKeyButton, language);
+        self.focusable(
+            button(
+                (PASTE_FOCUS, index),
+                label,
+                ButtonKind::Secondary,
+                false,
+                palette,
+            ),
+            &focus,
+            radius::MD,
+            palette,
+        )
+        .debug_selector(move || format!("{PASTE_FOCUS}-{}", platform.id))
+        .aria_label(fill(
+            Key::AccountsUseKeyName,
+            language,
+            &[("platform", platform.name)],
+        ))
+        .on_click(cx.listener(move |view, _, _, cx| view.paste_key(platform, cx)))
+        .into_any_element()
+    }
+
     fn key_page_row(
         &mut self,
         platform: &'static PlatformInfo,
@@ -298,7 +429,6 @@ impl SettingsView {
         let index = self.platform_index(platform);
         let name = [("platform", platform.name)];
         let open = self.focus.get(KEY_PAGE_FOCUS, index, cx);
-        let paste = self.focus.get(PASTE_FOCUS, index, cx);
         let open = self
             .focusable(
                 button(
@@ -314,24 +444,7 @@ impl SettingsView {
             )
             .aria_label(fill(Key::AccountsOpenKeyPageName, language, &name))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(page)));
-        let paste = self
-            .focusable(
-                button(
-                    (PASTE_FOCUS, index),
-                    text(Key::AccountsUseKeyButton, language),
-                    ButtonKind::Secondary,
-                    false,
-                    palette,
-                ),
-                &paste,
-                radius::MD,
-                palette,
-            )
-            .aria_label(fill(Key::AccountsUseKeyName, language, &name))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.select(SettingsCategory::Destinations, cx);
-                view.open_add(platform, cx);
-            }));
+        let paste = self.paste_button(platform, language, palette, cx);
         let why = match platform.id {
             "tiktok" => Key::AccountsTikTokKey,
             _ => Key::AccountsInstagramKey,

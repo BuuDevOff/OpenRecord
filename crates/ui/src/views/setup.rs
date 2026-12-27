@@ -1,5 +1,6 @@
 //! The installer's window (ADR-0371): a small window of the app's glass
-//! that says what will be installed, installs it and says how it went.
+//! that says what will be installed, installs it and says how it went,
+//! beside the studio in small, whose parts light up meanwhile.
 //! The uninstaller is the same window with another question, and an update
 //! shows only its progress and closes by itself.
 //!
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, point, prelude::*, relative, size, Animation,
+    div, img, linear_color_stop, linear_gradient, point, prelude::*, relative, size, Animation,
     AnimationExt, App, Bounds, Context, Div, FocusHandle, FontWeight, Image, ImageFormat,
     KeyDownEvent, Render, Role, SharedString, Stateful, TitlebarOptions, Window, WindowBounds,
     WindowOptions,
@@ -25,21 +26,31 @@ use openrecord_application::ports::program_setup::{
 use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
 use openrecord_application::ports::system_motion::SystemMotion;
+use openrecord_application::ports::window_backdrop::{WindowBackdrop, CORNER_RADIUS};
 
 use super::shell::{light, LOGO_PNG};
 use super::title_bar::setup_bar;
 use crate::app::await_window;
 use crate::assets::Assets;
+use crate::backdrop;
 use crate::components::{
-    button, glass_panel, icon, motion, tab_stop, toggle, ButtonKind, IconName, SWITCH_RADIUS,
+    button, glass_panel, icon, mini_studio, motion, steps, tab_stop, toggle, ButtonKind, IconName,
+    StudioPart, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Locale};
 use crate::theme::{Contrast, Palette, ThemeSettings, Transparency};
 use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 
-/// The window's size, in logical pixels.
+/// The size of the installer's window, in logical pixels.
+const INSTALL_WIDTH: f32 = 860.0;
+const HEIGHT: f32 = 520.0;
+/// Width of the half with the studio in small, and of that drawing.
+const HERO: f32 = 396.0;
+const STUDIO: f32 = 340.0;
+/// Size of the logo there.
+const LOGO: f32 = 56.0;
+/// Width of the window when it uninstalls or updates.
 const WIDTH: f32 = 500.0;
-const HEIGHT: f32 = 440.0;
 /// Its height when it uninstalls: a sentence and two buttons.
 const UNINSTALL_HEIGHT: f32 = 270.0;
 /// Its height when it only shows the progress of an update.
@@ -49,6 +60,8 @@ const UPDATE_HEIGHT: f32 = 170.0;
 const BAR: f32 = 6.0;
 /// The share of the bar that is lit.
 const LIT: f32 = 0.3;
+/// How long the light takes to go through the parts of the studio.
+const TOUR: Duration = Duration::from_secs(5);
 /// How long the light takes to go across the bar and back.
 const SWEEP: Duration = Duration::from_millis(2_400);
 
@@ -72,6 +85,8 @@ pub struct SetupSystem {
     pub contrast: Arc<dyn SystemContrast>,
     /// Whether they want less motion.
     pub motion: Arc<dyn SystemMotion>,
+    /// The compositor, which rounds the window.
+    pub backdrop: Arc<dyn WindowBackdrop>,
 }
 
 /// How the installer ended.
@@ -89,6 +104,7 @@ pub fn run_setup(
     let ended = Rc::new(Cell::new(None));
     let (window_opened, result) = (Rc::clone(&opened), Rc::clone(&ended));
     let locale = Locale::from_system(&*system.languages);
+    let compositor = Arc::clone(&system.backdrop);
     let reduced = system.motion.reduces_motion() == Some(true);
     let settings = ThemeSettings {
         contrast: if system.contrast.high_contrast() {
@@ -108,12 +124,12 @@ pub fn run_setup(
         cx.set_reduce_motion(reduced);
         let found = setup.find();
         let title = text(title(task, &found), locale.language());
-        let height = match task {
-            SetupTask::Install => HEIGHT,
-            SetupTask::Uninstall => UNINSTALL_HEIGHT,
-            SetupTask::Update => UPDATE_HEIGHT,
+        let (width, height) = match task {
+            SetupTask::Install => (INSTALL_WIDTH, HEIGHT),
+            SetupTask::Uninstall => (WIDTH, UNINSTALL_HEIGHT),
+            SetupTask::Update => (WIDTH, UPDATE_HEIGHT),
         };
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(height)), cx);
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -126,7 +142,13 @@ pub fn run_setup(
             ..Default::default()
         };
         let opening = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| SetupView::new(setup, task, found, settings, result, window, cx))
+            let rounded = backdrop::native_window(window)
+                .is_some_and(|window| compositor.round_corners(window));
+            cx.new(|cx| {
+                let mut view = SetupView::new(setup, task, found, settings, result, window, cx);
+                view.rounded = rounded;
+                view
+            })
         });
         await_window(opening, window_opened, App::quit, cx);
         cx.activate(true);
@@ -175,6 +197,8 @@ struct SetupView {
     /// The last result, for who opened the window.
     ended: Rc<Cell<Option<SetupResult>>>,
     settings: ThemeSettings,
+    /// Whether the compositor rounds the window.
+    rounded: bool,
     logo: Arc<Image>,
     focus: FocusHandle,
 }
@@ -209,6 +233,7 @@ impl SetupView {
             stage: Stage::Asking,
             ended,
             settings,
+            rounded: false,
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
             focus,
         };
@@ -323,6 +348,100 @@ impl SetupView {
                 (heading, say(reason(problem)))
             }
         }
+    }
+
+    /// The half with the app: its name, what it does, and the studio in
+    /// small, a part of which is lit after another while it installs.
+    fn hero(&self, palette: &Palette, cx: &App) -> impl IntoElement {
+        let language = locale::language(cx);
+        let look = *palette;
+        let studio = if self.stage == Stage::Working {
+            div()
+                .with_animation("studio", Animation::new(TOUR).repeat(), move |frame, at| {
+                    frame.child(mini_studio("setup-studio", &look, STUDIO, part_at(at)))
+                })
+                .into_any_element()
+        } else {
+            mini_studio("setup-studio", palette, STUDIO, None).into_any_element()
+        };
+        div()
+            .flex_none()
+            .w(px(HERO))
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .pl(px(28.0))
+            .pt(px(spacing::L))
+            .pb(px(32.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::M))
+                    .child(img(Arc::clone(&self.logo)).flex_none().size(px(LOGO)))
+                    .child(
+                        div()
+                            .w(px(STUDIO))
+                            .text_size(px(font_size::DISPLAY))
+                            .line_height(px(line_height::DISPLAY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text(Key::SetupTagline, language)),
+                    ),
+            )
+            .child(studio)
+    }
+
+    /// Where the installation is: choose, install, ready.
+    fn steps(&self, palette: &Palette, cx: &App) -> impl IntoElement {
+        let language = locale::language(cx);
+        let names = [
+            Key::SetupStepChoose,
+            Key::SetupStepInstall,
+            Key::SetupStepReady,
+        ]
+        .map(|key| text(key, language));
+        let at = match self.stage {
+            Stage::Asking => 0,
+            Stage::Working | Stage::Ended(Err(_)) => 1,
+            Stage::Ended(Ok(_)) => 2,
+        };
+        steps(&names, at, names[at].to_owned(), palette)
+    }
+
+    /// What Open Record offers when it first opens.
+    fn next(palette: &Palette, cx: &App) -> impl IntoElement {
+        let language = locale::language(cx);
+        glass_panel(palette)
+            .gap(px(spacing::M))
+            .p(px(spacing::L))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(text(Key::SetupNext, language)),
+            )
+            .children(
+                [
+                    (IconName::Layout, Key::SetupNextTheme),
+                    (IconName::Play, Key::SetupNextTour),
+                    (IconName::Live, Key::SetupNextChannels),
+                ]
+                .map(|(glyph, said)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::M))
+                        .child(icon(glyph, icon_size::MD, palette.accent_text))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_height(px(line_height::BODY))
+                                .text_color(palette.text_muted)
+                                .child(text(said, language)),
+                        )
+                }),
+            )
     }
 
     /// The heading with its sentence, and a mark once it ended.
@@ -497,6 +616,16 @@ fn option(
         .child(switch)
 }
 
+/// The part of the studio in the light, `at` of the way through its tour;
+/// none at the end, where reduced motion leaves it.
+fn part_at(at: f32) -> Option<StudioPart> {
+    let mut end = 0.0;
+    StudioPart::ALL.into_iter().find(|_| {
+        end += 0.2;
+        at < end
+    })
+}
+
 /// Where the light of the bar starts, `at` of the way through its sweep.
 /// It is back at the left at the end, where reduced motion leaves it.
 fn sweep(at: f32) -> f32 {
@@ -538,15 +667,29 @@ impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = self.settings.palette();
         let [violet, indigo] = palette.lights;
-        let asks_to_install = self.stage == Stage::Asking && self.task == SetupTask::Install;
+        let installs = self.task == SetupTask::Install;
+        let asks_to_install = self.stage == Stage::Asking && installs;
         let mut content = div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(spacing::L))
+            .when(installs, |content| content.child(self.steps(&palette, cx)))
             .child(self.heading(&palette, cx));
         if self.stage == Stage::Working {
             content = content.child(progress(&palette));
+            if installs {
+                content = content.child(
+                    div()
+                        .line_height(px(line_height::BODY))
+                        .text_color(palette.text_muted)
+                        .child(text(Key::SetupWorkingHelp, locale::language(cx))),
+                );
+            }
+        }
+        // Sure to come only where Open Record never was.
+        if installs && matches!(self.stage, Stage::Ended(Ok(_))) && self.found.installed.is_none() {
+            content = content.child(Self::next(&palette, cx));
         }
         if asks_to_install {
             content = content.child(self.options(&palette, window, cx)).child(
@@ -574,6 +717,7 @@ impl Render for SetupView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .bg(palette.window)
+            .when(self.rounded, |window| window.rounded(px(CORNER_RADIUS)))
             .border_1()
             .border_color(palette.edge)
             .text_color(palette.text)
@@ -594,9 +738,16 @@ impl Render for SetupView {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .p(px(spacing::XL))
+                    .flex()
                     .bg(palette.window_plate)
-                    .child(motion::enter(content, ("setup-stage", step))),
+                    .children(installs.then(|| self.hero(&palette, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p(px(spacing::XL))
+                            .child(motion::enter(content, ("setup-stage", step))),
+                    ),
             )
     }
 }

@@ -39,6 +39,7 @@
 //!   versioned JSON file, written atomically (ADR-0285);
 //! - [`removed_destinations`]: the destinations removed while the audio
 //!   routing was closed, whose mixes the next start drops (ADR-0265);
+//! - [`welcome`]: that the first steps were shown (ADR-0372);
 //! - [`delay_ring`]: the ring file of Instant Delay, the packet store's
 //!   medium on disk, with its RAM window, sizing, free-space check and
 //!   removal at stop and after a crash (ADR-0223).
@@ -70,6 +71,7 @@ pub mod settings_archive;
 pub mod studio_state;
 pub mod upload_settings;
 pub mod volume_space;
+pub mod welcome;
 pub mod workspace;
 
 pub use audio_buffers::{JsonBufferSizeStore, AUDIO_BUFFERS_FILE};

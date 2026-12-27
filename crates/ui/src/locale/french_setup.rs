@@ -37,4 +37,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupActionRetry, "Réessayer"),
     (Key::SetupActionCancel, "Annuler"),
     (Key::SetupActionClose, "Fermer"),
+    (Key::SetupTagline, "Enregistrez, streamez et gardez vos meilleurs moments."),
+    (Key::SetupStepChoose, "Vos choix"),
+    (Key::SetupStepInstall, "Installation"),
+    (Key::SetupStepReady, "Prêt"),
+    (Key::SetupWorkingHelp, "Cela prend quelques secondes. Répondez oui quand Windows vous le demande."),
+    (Key::SetupNext, "À sa première ouverture, Open Record vous aide à\u{a0}:"),
+    (Key::SetupNextTheme, "Choisir un thème"),
+    (Key::SetupNextTour, "Vous repérer dans le studio"),
+    (Key::SetupNextChannels, "Ajouter vos chaînes"),
 ];

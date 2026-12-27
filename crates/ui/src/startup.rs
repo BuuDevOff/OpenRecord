@@ -11,6 +11,7 @@ use openrecord_application::ports::second_start::SecondStarts;
 use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
+use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
 
 /// This start, as the composition root decided it.
@@ -43,6 +44,9 @@ pub struct StartupServices {
     /// Whether Open Record never ran on this computer before: the window
     /// then says that nothing is sent, and where to choose.
     pub first_start: bool,
+    /// Whether the welcome was shown (ADR-0372). `None`: it never shows
+    /// by itself.
+    pub welcome: Option<Arc<dyn WelcomeStore>>,
     /// The starts of Open Record that come while this one runs, which the
     /// window answers by coming forward (ADR-0314). `None`: none is heard.
     pub second_starts: Option<Arc<SecondStarts>>,
@@ -65,6 +69,7 @@ impl StartupServices {
             statistics_level: StatisticsLevel::default(),
             statistics_choices: Arc::new(InMemoryStatisticsChoices::default()),
             first_start: false,
+            welcome: None,
             second_starts: None,
         }
     }

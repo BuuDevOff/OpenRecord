@@ -16,6 +16,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A new Windows installer, in the style of the app. It installs for everyone on
   the computer, asks Windows for permission once, and sets up the virtual camera
   too, unless you turn it off. Uninstalling keeps your settings and recordings.
+- First steps, once when Open Record opens: pick your theme, take a short tour
+  of the studio and add your channels. You can skip any of it, and see it again
+  from Settings > General.
+- On Windows 11, the window has rounded corners when it is not maximized.
 - Add your Twitch, YouTube or Kick channel by signing in, in Settings >
   Accounts: the server and stream key come with it. On YouTube, Go Live opens
   the broadcast. TikTok and Instagram give no key to other apps: their row

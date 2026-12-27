@@ -51,6 +51,11 @@ but 0. Whatever replaces it has to understand them.
 7. **It keeps the old entry in Windows' list of programs**, so an earlier
    installation for everyone is taken over.
 
+8. **Its window shows the app.** Beside the choices, the studio in small,
+   whose parts light up while it installs. It does not say how much is left,
+   which the elevated step does not tell. The first steps are the app's
+   (ADR-0372).
+
 ## Consequences
 
 - An update asks for permission each time.
@@ -69,4 +74,5 @@ but 0. Whatever replaces it has to understand them.
   French.
 - The release workflow installs, changes, updates over the previous release,
   and uninstalls it on a computer it throws away.
+- The `pictures` workflow photographs each stage in English and French.
 - Not covered there: the permission prompt itself, as that computer has none.

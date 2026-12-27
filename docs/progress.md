@@ -277,6 +277,17 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - **Not verified: no AV1 picture was ever encoded by this code.** It needs
   a GeForce RTX 40 or later (`docs/owner-checks.md`, section 4).
 
+### 2026-12-27 — An installer of our own, first steps and rounded corners
+
+- Implementation: ADR-0371 (the installer and its window), ADR-0372 (theme,
+  tour and channels in the app, once), ADR-0373 (corners cut by Windows 11).
+- CI evidence: `release` run 52066269802, a dry run, installed, changed,
+  updated over 0.1.0-alpha.2 and uninstalled the setup on a runner, camera
+  included. It is from before the window was redrawn.
+- Owner evidence: the owner reports that the virtual camera works in Discord
+  and in other apps on Windows. Which build is not known.
+- Not verified: the permission prompt, and the setup on a person's computer.
+
 ### 2026-12-24 — The virtual camera seen in the Windows Camera app
 
 - Owner evidence: the owner started the virtual camera, watched it in

@@ -254,6 +254,10 @@ they check, or by hand from the Actions page:
 | [`credential-store.yml`](../../.github/workflows/credential-store.yml) | `os_credential_store_live` (`openrecord-storage`) | `crates/storage/src/credentials.rs`, the test |
 | [`desktop-session.yml`](../../.github/workflows/desktop-session.yml) | `exposure_live` (`openrecord-platform`) | `crates/platform/src/exposure/`, the test |
 
+[`pictures.yml`](../../.github/workflows/pictures.yml), run by hand, takes a
+picture of every page of the installer and of the first steps, in English
+and French, for a person to look at. It checks nothing.
+
 A pull request does not run them: look at these workflows after the
 merge. Run an ignored test by its target, in release when its reason says
 so:

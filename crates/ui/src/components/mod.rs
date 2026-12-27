@@ -13,6 +13,7 @@ mod ghost_button;
 mod headless;
 mod icon;
 mod menu;
+mod mini_studio;
 pub mod motion;
 mod panel;
 mod platform_badge;
@@ -23,6 +24,7 @@ mod slider;
 mod splitter;
 mod stat;
 mod status_pill;
+mod steps;
 mod tab_bar;
 mod text_input;
 mod toggle;
@@ -39,6 +41,7 @@ pub use menu::{
     floating_room, menu_caption, menu_fill, menu_item, menu_panel, menu_section, menu_separator,
     MenuItemLook,
 };
+pub use mini_studio::{mini_studio, StudioPart};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
@@ -50,6 +53,7 @@ pub use splitter::{
 };
 pub use stat::stat_row;
 pub use status_pill::{status_dot, status_pill, StatusTone};
+pub use steps::steps;
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
 pub use toggle::{toggle, SWITCH_RADIUS};

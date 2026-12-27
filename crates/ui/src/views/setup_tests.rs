@@ -75,7 +75,7 @@ impl Opened {
         app.set_global(Locale::from_system_tags([language]));
         let ended = Rc::new(Cell::new(None));
         let (setup, result) = (Arc::clone(fake), Rc::clone(&ended));
-        let window = app.open_window(size(px(WIDTH), px(HEIGHT)), move |window, cx| {
+        let window = app.open_window(size(px(INSTALL_WIDTH), px(HEIGHT)), move |window, cx| {
             let found = setup.find();
             SetupView::new(
                 setup,

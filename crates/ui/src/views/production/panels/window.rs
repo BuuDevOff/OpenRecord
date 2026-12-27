@@ -12,6 +12,7 @@ use gpui::{
     Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
+use openrecord_application::ports::window_backdrop::CORNER_RADIUS;
 
 use super::super::actions::KEY_CONTEXT;
 use super::super::inspector::{self, SourceInspector};
@@ -85,6 +86,8 @@ pub(super) struct PanelView {
     /// Whether the compositor animates the window's size changes, as it
     /// last took it (ADR-0032).
     resize_animation: Option<bool>,
+    /// Whether the compositor rounds the window (ADR-0373).
+    rounded: bool,
     exposed: Entity<Exposed>,
     _subscriptions: Vec<Subscription>,
 }
@@ -155,6 +158,8 @@ impl PanelView {
             title: String::new(),
             background: settings.background_appearance(),
             resize_animation,
+            rounded: backdrop::native_window(window)
+                .is_some_and(|window| backdrop::port(cx).round_corners(window)),
             exposed,
             _subscriptions: subscriptions,
         }
@@ -309,6 +314,10 @@ impl Render for PanelView {
             .flex()
             .flex_col()
             .bg(palette.window)
+            .when(
+                self.rounded && !window.is_maximized() && !window.is_fullscreen(),
+                |root| root.rounded(px(CORNER_RADIUS)),
+            )
             .border_1()
             .border_color(palette.edge)
             .text_color(palette.text)

@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::program_setup::{
     Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
 };
-use openrecord_platform::{SystemAnimations, SystemDisplayLanguages, SystemHighContrast};
+use openrecord_platform::{
+    SystemAnimations, SystemDisplayLanguages, SystemHighContrast, SystemWindowBackdrop,
+};
 use openrecord_ui::{run_setup, SetupSystem, SetupTask};
 use openrecord_virtual_camera::setup as camera;
 use openrecord_virtual_camera::setup::{Machine, MIN_WINDOWS_BUILD};
@@ -119,6 +121,7 @@ fn begin(asked: Start) -> Outcome {
             languages: Arc::new(SystemDisplayLanguages),
             contrast: Arc::new(SystemHighContrast),
             motion: Arc::new(SystemAnimations),
+            backdrop: Arc::new(SystemWindowBackdrop::new()),
         };
         run_setup(Arc::new(System), task, &system)
     });
