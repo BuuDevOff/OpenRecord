@@ -273,6 +273,12 @@ fn a_delayed_go_live_sends_stored_frames_no_newer_than_the_delay_over_rtmp() {
         if frame_ns(frame) < i64::from(DELAY_SECONDS) * 1_000_000_000 {
             assert_eq!(readout.state.output, OutputState::Priming, "{readout:?}");
             assert_eq!(readout.state.protection, ProtectionState::Requested);
+        } else {
+            // The clock waits for the scheduler to start the output: one that
+            // starts late stays that much further behind, to the end.
+            wait("the delayed output to start", || {
+                delay.readout().state.output == OutputState::Delayed
+            });
         }
     }
     let last = SECONDS * GOP - 1;
@@ -287,7 +293,7 @@ fn a_delayed_go_live_sends_stored_frames_no_newer_than_the_delay_over_rtmp() {
         sessions.first().is_some_and(|session| {
             frames(session)
                 .last()
-                .is_some_and(|message| frame_of(message) >= newest_due - GOP)
+                .is_some_and(|message| frame_of(message) >= newest_due - 1)
         })
     });
     assert!(matches!(

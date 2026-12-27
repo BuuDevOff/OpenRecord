@@ -437,7 +437,7 @@ fn decoding_too_slowly_skips_pictures_and_never_time() {
     let (player, video) = player(
         Video {
             pictures: 100,
-            decode: Duration::from_millis(25),
+            decode: Duration::from_millis(60),
             ..Video::default()
         },
         None,
@@ -447,8 +447,9 @@ fn decoding_too_slowly_skips_pictures_and_never_time() {
     let started = Instant::now();
     player.play();
     until(&player, |state| state.ended);
-    // Every picture would take 2.5 s.
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // Every picture would take 6 s; the clip lasts 1 s, and a busy
+    // computer adds to it.
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(video.skips.load(Ordering::SeqCst) > 0);
 }
 
