@@ -54,6 +54,31 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — What the performance statistics cost
+
+- Task / milestone: `TASK.md` section 13, ADR-0369 (proposed). Closes a
+  limitation of the entry below.
+- What was run: the release app at `c0151f69` with the changes of `f1f95881`,
+  on one computer (Windows 11, GeForce RTX 3090 Ti, Ryzen 7 7800X3D).
+  Four recordings of about 44 seconds, 1080p60, H.264 through NVENC at
+  12 Mbit/s, in the order off, on, on, off. Each summary went to the
+  website's server run on the same computer.
+
+  | Statistics | Processor, % of one core | Working set, MiB | Graphics 3D, % | Graphics encoder, % | Video memory, MiB | Thread that measures, % of one core |
+  |---|---|---|---|---|---|---|
+  | off | 12.19 | 177.7 | 4.29 | 20.74 | 280.6 | – |
+  | on | 10.00 | 173.1 | 4.49 | 22.72 | 263.6 | 0.0243 |
+  | on | 9.32 | 170.6 | 2.99 | 28.58 | 271.9 | 0.0256 |
+  | off | 9.58 | 169.7 | 2.96 | 27.86 | 270.4 | – |
+
+- Reading: two runs with the same setting differ more than the runs with and
+  without the statistics, so no cost shows in the totals. The thread's own
+  time is the figure to keep: about 0.025 % of one core. No picture was lost
+  or late and no sound was missing in any run. Each run with the statistics
+  sent one summary of 5,256 bytes; those without sent none.
+- Known limitations: one computer, one encoder, one short length, two runs
+  each. Streams, long recordings and other makers' cards were not measured.
+
 ### 2026-12-27 — Fuller statistics, and the camera component in every build
 
 - Task / milestone: `TASK.md` sections 11 and 13. ADR-0369 (proposed), asked

@@ -207,6 +207,10 @@ where nothing was read.
 What measuring took: `cpu_ms`, processor time of the measuring thread, and
 `samples_missed`, readings that came more than a period late.
 
+Measured on one computer on 2026-12-27, at 1080p60 with NVENC: about 0.025 % of
+one processor core, and one summary of 5,256 bytes for each recording
+([progress log](progress.md)).
+
 ## Usage statistics
 
 A question of its own. Open Record adds these up in a file on your computer
