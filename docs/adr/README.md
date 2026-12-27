@@ -274,6 +274,7 @@ supersede an earlier one; we never edit history.
 | [0363](0363-ask-to-update-at-startup.md) | Ask to update at startup | Accepted |
 | [0364](0364-clips-without-a-recording.md) | Clips without a recording or a stream | Proposed |
 | [0367](0367-crash-and-error-reports-the-user-allows.md) | Crash and error reports the user allows | Accepted |
+| [0368](0368-performance-statistics-the-user-allows.md) | Performance statistics the user allows | Proposed |
 
 ## Writing a new ADR
 

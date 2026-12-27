@@ -1791,10 +1791,19 @@ keys! {
     PrivacyTelemetry = "settings.privacy.telemetry",
     /// The telemetry consent switch, and its accessible name.
     PrivacyTelemetryConsent = "settings.privacy.telemetry_consent",
-    /// What the telemetry consent does: nothing is sent either way.
+    /// What the telemetry consent does: what is sent and when.
     PrivacyTelemetryHelp = "settings.privacy.telemetry_help",
     /// The telemetry answer was not saved; `{reason}` says why.
     PrivacyTelemetryNotSaved = "settings.privacy.telemetry_not_saved",
+    /// The performance statistics' section, of a consent of its own
+    /// (ADR-0368).
+    PrivacyStatistics = "settings.privacy.statistics",
+    /// Its switch, and its accessible name.
+    PrivacyStatisticsConsent = "settings.privacy.statistics_consent",
+    /// What is measured and sent, and what is not.
+    PrivacyStatisticsHelp = "settings.privacy.statistics_help",
+    /// The answer was not saved; `{reason}` says why.
+    PrivacyStatisticsNotSaved = "settings.privacy.statistics_not_saved",
     // The safe mode notice above every tab (ADR-0265).
     /// Its title.
     SafeModeTitle = "shell.safe_mode.title",
@@ -5500,6 +5509,7 @@ mod tests {
                 assert!(seen.insert(*key), "{key:?} twice in {language:?}");
                 assert!(!text.trim().is_empty(), "{key:?} empty in {language:?}");
                 assert_eq!(text.trim(), *text, "{key:?} padded in {language:?}");
+                assert!(!text.contains("  "), "{key:?} spaced twice in {language:?}");
             }
             for key in Key::ALL {
                 assert!(seen.contains(key), "{key:?} missing in {language:?}");

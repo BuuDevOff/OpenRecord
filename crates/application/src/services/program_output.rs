@@ -69,6 +69,7 @@ use crate::ports::muxing::{
     check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
     TrackIndex, VideoTrackConfig,
 };
+use crate::ports::performance_reports::EncodedVideo;
 use crate::ports::recorder::RecordedTracks;
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
 use crate::services::audio_lead::{before, AudioLead};
@@ -913,6 +914,8 @@ pub struct ProgramPipeline {
     pause: Arc<PauseTimeline>,
     canceller: Canceller,
     video: ProgramVideo,
+    /// The encoder and its settings, for the statistics (ADR-0368).
+    encoded: EncodedVideo,
     sound: ProgramSound,
     /// What the destinations that keep sources live mix in
     /// ([`ProgramAudio::kept`]).
@@ -1193,6 +1196,7 @@ impl ProgramPipeline {
             pause,
             canceller,
             video,
+            encoded: EncodedVideo::of(&plan.encoder_backend, &plan.encoder),
             sound,
             kept,
             recorded_taps,
@@ -2890,8 +2894,8 @@ pub use stream_bitrate::{StreamBitrate, StreamBitrateError};
 mod recorded_codecs;
 
 mod stats_feed;
-pub use stats_feed::PipelineReports;
 use stats_feed::StoppedPipelines;
+pub use stats_feed::{PipelineNow, PipelineReports};
 
 #[cfg(test)]
 mod audio_edges_tests;

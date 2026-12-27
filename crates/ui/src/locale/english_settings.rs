@@ -87,8 +87,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PrivacyKept, "Kept on this computer"),
     (
         Key::PrivacyNoTelemetry,
-        "Open Record never sends what you do with it. Reports of its crashes and errors \
-         leave this computer only if you allow them below.",
+        "Open Record never sends what you record, stream or type. Reports of its crashes and \
+         errors, and performance statistics, leave this computer only if you allow them \
+         below: each has its own switch.",
     ),
     (
         Key::PrivacyUpdatesNever,

@@ -4898,6 +4898,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "openrecord-application",
  "openrecord-domain",
+ "openrecord-media-core",
  "ring",
  "rustls",
  "serde",

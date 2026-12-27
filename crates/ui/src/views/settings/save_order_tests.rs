@@ -14,6 +14,7 @@ use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
 
+use super::telemetry_consent::Question;
 use super::{SettingsCategory, SettingsView};
 use crate::adaptive::tests::{service, FakeOutputs};
 use crate::services::UiServices;
@@ -114,8 +115,8 @@ fn the_last_of_two_quick_consent_answers_is_saved() {
         services.startup.consent_store = Arc::clone(&store) as Arc<dyn TelemetryConsentStore>;
         let (view, mut cx) = open(seed, services, SettingsCategory::Privacy);
         view.update(&mut cx, |view, cx| {
-            view.answer_telemetry(TelemetryConsent::On, cx);
-            view.answer_telemetry(TelemetryConsent::Off, cx);
+            view.answer_telemetry(Question::Reports, TelemetryConsent::On, cx);
+            view.answer_telemetry(Question::Reports, TelemetryConsent::Off, cx);
         });
         cx.run_until_parked();
         assert_eq!(

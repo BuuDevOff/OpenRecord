@@ -14,6 +14,8 @@
 //!   trust file names, when the user asks (ADR-0320).
 //! - [`HttpsFaultReports`] sends crash and error reports, once the user
 //!   allowed them (ADR-0367).
+//! - [`HttpsPerformanceReports`] sends how a recording or a stream
+//!   performed, with a consent of its own (ADR-0368).
 //!
 //! The update check's requests send nothing that identifies the user: no
 //! token, no cookie, no version, a fixed user agent. The sign-in's
@@ -35,6 +37,7 @@ mod http;
 mod installer;
 mod kept_installers;
 pub mod oauth;
+mod performance_reports;
 pub mod platform_api;
 #[cfg(test)]
 mod test_server;
@@ -48,3 +51,4 @@ pub use folder::{FolderError, HttpsFolder};
 pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};
 pub use kept_installers::KeptInstallers;
+pub use performance_reports::HttpsPerformanceReports;

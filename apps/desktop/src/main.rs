@@ -128,6 +128,7 @@ mod media;
 mod notices;
 mod one_instance;
 mod opus_outputs;
+mod performance;
 mod plugin_pictures;
 mod plugin_sounds;
 mod plugins;
@@ -339,7 +340,7 @@ fn main() {
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     keep_clips(&mut services, &program, &run);
-    let adaptive = adaptive::start(&mut services, program.outputs);
+    let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
@@ -347,8 +348,8 @@ fn main() {
     alone.hand_to(&mut services);
     run.window_ran(openrecord_ui::run(services));
     alone.window_closed();
-    // The adaptive policy's thread first, then the followers, in order.
-    end_adaptive(&run, adaptive);
+    // The threads that only read first, then the followers, in order.
+    end_readers(&run, readers);
     end_followers(&run, replay_settings, conditions);
     // Skipped when the operating system ends the process instead; in four
     // phases within one budget (ADR-0265).
@@ -821,6 +822,64 @@ fn send_reports(run: &lifecycle::Run, first: &lifecycle::FirstSteps) {
         first.recent(),
         openrecord_updates::HttpsFaultReports::new(TELEMETRY_ENDPOINT, os),
     );
+}
+
+/// The threads that read what the outputs do: the performance statistics,
+/// and the adaptive policy.
+type Readers = (Option<performance::Measuring>, Option<AdaptiveLoop>);
+
+/// Start both, once the outputs' ports of `services` are final.
+fn start_readers(
+    run: &lifecycle::Run,
+    services: &mut UiServices,
+    outputs: Arc<ProgramOutputs>,
+    canvases: Option<&recording::canvases::Canvases>,
+) -> Readers {
+    let measuring = measure_performance(run, services, Arc::clone(&outputs), canvases);
+    (measuring, adaptive::start(services, outputs))
+}
+
+/// End both, without waiting for a statistic being sent.
+fn end_readers(run: &lifecycle::Run, (measuring, adaptive): Readers) {
+    drop(measuring);
+    end_adaptive(run, adaptive);
+}
+
+/// The performance statistics of each recording and stream made with
+/// `outputs` and the pipelines of `canvases`, measured and sent only while
+/// the user allows them (ADR-0368). A development build measures none.
+/// Call it once the stream status and the media meters of `services` are
+/// the real ones.
+fn measure_performance(
+    run: &lifecycle::Run,
+    services: &UiServices,
+    outputs: Arc<ProgramOutputs>,
+    canvases: Option<&recording::canvases::Canvases>,
+) -> Option<performance::Measuring> {
+    use openrecord_application::ports::system_capabilities::PlatformCapabilities as _;
+    use openrecord_application::ports::telemetry_consent::TELEMETRY_ENDPOINT;
+
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    let beside = canvases.map(recording::canvases::Canvases::outputs);
+    let readings = performance::AppReadings::new(
+        stats::Pipelines::new(outputs, beside),
+        Arc::clone(stats::media_metrics()),
+        Arc::clone(&services.media_meters),
+        Arc::clone(&services.stream_status),
+    );
+    let reports = openrecord_updates::HttpsPerformanceReports::new(
+        TELEMETRY_ENDPOINT,
+        env!("CARGO_PKG_VERSION"),
+        openrecord_platform::SystemPlatformCapabilities.os_version(),
+    );
+    Some(performance::start(
+        run.statistics(),
+        readings,
+        reports,
+        performance::SAMPLE_PERIOD,
+    ))
 }
 
 /// The update check and installer (ADR-0036). A development build and

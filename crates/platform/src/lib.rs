@@ -60,6 +60,7 @@ pub mod motion;
 pub mod permissions;
 #[cfg(windows)]
 pub mod plugin_launcher;
+pub mod processor;
 pub mod recycle_bin;
 pub mod resources;
 pub mod single_instance;
@@ -76,6 +77,7 @@ pub use motion::SystemAnimations;
 pub use permissions::SystemPermissionsAdapter;
 #[cfg(windows)]
 pub use plugin_launcher::SystemPluginLauncher;
+pub use processor::processor_name;
 pub use recycle_bin::SystemRecycleBin;
 pub use resources::SystemResourceMonitor;
 pub use toast::SystemToasts;

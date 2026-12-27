@@ -124,6 +124,24 @@ pub fn enumerate_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
         .collect()
 }
 
+/// The version of the driver of the adapter `luid`, such as
+/// `32.0.15.6094`; `None` when DXGI does not say.
+#[must_use]
+pub fn driver_version(luid: i64) -> Option<String> {
+    let adapter = find_adapter(luid).ok()?;
+    // SAFETY: `adapter` is a live DXGI adapter, and the identifier lives
+    // for the call, which only reads it.
+    let version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()?;
+    let part = |shift: u32| (version >> shift) & 0xFFFF;
+    Some(format!(
+        "{}.{}.{}.{}",
+        part(48),
+        part(32),
+        part(16),
+        part(0)
+    ))
+}
+
 /// The feature levels a device is created at, best first.
 const DEVICE_LEVELS: [D3D_FEATURE_LEVEL; 2] = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
 

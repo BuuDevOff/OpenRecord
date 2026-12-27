@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use openrecord_application::ports::capture::VideoCaptureMetricsSnapshot;
+use openrecord_application::ports::performance_reports::EncodedVideo;
 use openrecord_application::services::canvas_loop::PacingStats;
 use openrecord_application::services::recording::RecordingMeter;
 
@@ -19,6 +20,13 @@ impl OwnRecordings {
         let mut meters = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         meters.retain(|meter| !meter.is_over());
         meters.push(meter);
+    }
+
+    /// What each recording that runs encodes.
+    pub fn videos(&self) -> Vec<EncodedVideo> {
+        let mut meters = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        meters.retain(|meter| !meter.is_over());
+        meters.iter().map(|meter| meter.video().clone()).collect()
     }
 
     /// The counters so far of each recording that runs. Never waits for

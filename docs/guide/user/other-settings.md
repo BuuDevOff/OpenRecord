@@ -85,12 +85,21 @@ canvas and, while a Mobile canvas is on, the Mobile one beside it.
 Settings > Privacy says what is sent from this computer and what is kept
 on it:
 
-- Open Record never sends what you do with it.
+- Open Record never sends what you record, stream or type.
 - **Send crash and error reports** is off unless you turn it on. A report
   says what failed, your versions of Open Record and Windows, and the last
   lines of the log, with keys, paths and your name removed. The project's
   server keeps it for 90 days, without your address. Only what happens
   after you turn it on is sent.
+- **Send performance statistics** is a separate switch, also off unless you
+  turn it on. When a recording or stream of 30 seconds or more ends, one
+  summary says how it ran: your processor, memory, graphics card and its
+  driver, the versions of Open Record and Windows, the encoder and video
+  settings, the number of destinations, how long it lasted, how much of the
+  computer it used and the frames lost. It has no title, name or address, and
+  does not say where you streamed. The project's server keeps it, with the
+  day only, for 25 months. A recording still running when you close Open
+  Record is not counted.
 - Crash logs stay on this computer unless that switch is on
   ([Recovery](recovery.md#when-open-record-itself-crashes)).
 - Streams go only to the channels you turn on, or to your relay alone

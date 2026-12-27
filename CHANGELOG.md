@@ -20,6 +20,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - **Send crash and error reports**, in Settings > Privacy. It is off until you
   turn it on, and sends only what happens afterwards. An older yes to telemetry
   does not count.
+- **Send performance statistics**, in Settings > Privacy. It is off until you
+  turn it on, apart from the reports above. After a recording or stream, one
+  summary says which processor, graphics card and encoder ran it, and how much
+  of the computer it used. It says nothing of what you recorded or where you
+  streamed.
 - A Save clip shortcut, F8, which also works while a game is in front. If F8
   was already yours, it keeps what you gave it.
 - A clip that could not be saved is told outside the window too.

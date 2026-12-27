@@ -38,8 +38,8 @@ pub use compose::{
 pub use context::ContextGuard;
 pub use copy::{copy_region, copy_region_from, copy_texture, texture_bytes};
 pub use device::{
-    enumerate_adapters, probe_feature_level, AdapterInfo, AdapterPreference, D3d11Device, DeviceId,
-    NVIDIA_VENDOR_ID,
+    driver_version, enumerate_adapters, probe_feature_level, AdapterInfo, AdapterPreference,
+    D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
 };
 pub use hdr::{
     create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,

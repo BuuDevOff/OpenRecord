@@ -25,6 +25,7 @@ use openrecord_domain::platform::PLATFORMS;
 use super::account_links::offers;
 use super::accounts::sign_in_platforms;
 use super::page::{column, fact_list, page_header, said};
+use super::telemetry_consent::Question;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, mark, section_header, toggle};
 use crate::locale::{self, fill, text, Key};
@@ -352,7 +353,8 @@ impl SettingsView {
                     &said(&storage_facts(wiring), language),
                     palette,
                 ))
-                .child(self.telemetry_section(palette, cx))
+                .child(self.telemetry_section(Question::Reports, palette, cx))
+                .child(self.telemetry_section(Question::Statistics, palette, cx))
                 .child(fact_list(
                     coming_later,
                     &said(PRIVACY_LATER, language),

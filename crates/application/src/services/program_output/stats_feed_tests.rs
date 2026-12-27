@@ -114,6 +114,7 @@ impl Rig {
 fn idle_outputs_read_no_counters_and_start_nothing() {
     let rig = Rig::new();
     assert!(rig.outputs.pipeline_counters().is_none());
+    assert_eq!(rig.outputs.pipeline_now(), Some(PipelineNow::default()));
     assert!(rig.launcher.launches().is_empty(), "no pipeline started");
     assert_eq!(rig.reports(), 0);
     // A second hook is refused: the first keeps every report.
@@ -132,6 +133,12 @@ fn a_recording_alone_hands_its_pipeline_report_once() {
             .pipeline_counters()
             .is_some_and(|(_, pacing)| pacing.frames_in >= 5)
     });
+    let now = rig
+        .outputs
+        .pipeline_now()
+        .expect("nothing holds the outputs");
+    assert!(now.recording && !now.streaming && !now.paused);
+    assert_eq!(now.video.expect("it encodes").backend.as_str(), "fake");
     let report = rig.outputs.stop_recording().expect("the recording stops");
     assert!(report.pipeline.is_some(), "the recording carries it too");
     assert_eq!(rig.reports(), 1);

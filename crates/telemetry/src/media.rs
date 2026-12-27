@@ -37,7 +37,7 @@ use openrecord_application::services::program_output::PipelineReport;
 use openrecord_application::services::recording::RecordingReport;
 use openrecord_application::services::recording_audio::AudioRecordingReport;
 
-use crate::metrics::{Counter, Histogram, LatencySummary, RollingRate, TotalDelta};
+use crate::metrics::{Counter, Histogram, LatencyCounts, LatencySummary, RollingRate, TotalDelta};
 
 /// Window of the network throughput rate.
 pub const THROUGHPUT_WINDOW: Duration = Duration::from_secs(5);
@@ -183,6 +183,19 @@ pub struct MediaMetricsSnapshot {
     pub network_bytes_per_second: Option<f64>,
 }
 
+/// What [`MediaMetrics::timings_with`] reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunTimings {
+    /// Laying out and composing the program's picture.
+    pub compose: LatencyCounts,
+    /// From a frame's capture to the first composed picture with it.
+    pub capture_to_output: LatencyCounts,
+    /// Encoding a frame.
+    pub encode: LatencyCounts,
+    /// Bytes sent to every stream destination.
+    pub bytes_sent: u64,
+}
+
 impl MediaMetrics {
     /// Empty figures.
     #[must_use]
@@ -309,6 +322,20 @@ impl MediaMetrics {
     #[must_use]
     pub fn encode_latency_with(&self, running: &LatencyHistogram) -> LatencySummary {
         self.encode_latency.summary_with(running)
+    }
+
+    /// Every sample of the run so far, with the encode latency of the
+    /// pipeline still `running` added, not stored: read twice, they tell
+    /// what one recording did (ADR-0368).
+    #[must_use]
+    pub fn timings_with(&self, running: &LatencyHistogram) -> RunTimings {
+        let none = LatencyHistogram::default();
+        RunTimings {
+            compose: self.render_latency.counts_with(&none),
+            capture_to_output: self.capture_to_output.counts_with(&none),
+            encode: self.encode_latency.counts_with(running),
+            bytes_sent: self.network_bytes_sent.get(),
+        }
     }
 
     /// The figures now.

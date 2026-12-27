@@ -12,8 +12,11 @@
 
 use std::sync::{Arc, OnceLock, TryLockError};
 
+use openrecord_domain::recording::RecordingState;
+
 use super::{PipelineReport, ProgramOutputs, ProgramPipeline};
 use crate::ports::capture::VideoCaptureMetricsSnapshot;
+use crate::ports::performance_reports::EncodedVideo;
 use crate::services::canvas_loop::PacingStats;
 use crate::services::encode_loop::LatencyHistogram;
 
@@ -40,7 +43,44 @@ impl StoppedPipelines {
     }
 }
 
+/// What the program pipeline does now, read in one go (ADR-0368).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PipelineNow {
+    /// A recording is attached.
+    pub recording: bool,
+    /// A stream is attached.
+    pub streaming: bool,
+    /// The recording is paused.
+    pub paused: bool,
+    /// What the running pipeline encodes; `None` when none runs.
+    pub video: Option<EncodedVideo>,
+}
+
 impl ProgramOutputs {
+    /// What the pipeline does now; `None` while a start, a stop or a rate
+    /// switch holds the outputs. Never waits and never starts a pipeline.
+    #[must_use]
+    pub fn pipeline_now(&self) -> Option<PipelineNow> {
+        let outputs = match self.outputs.try_lock() {
+            Ok(outputs) => outputs,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(PipelineNow {
+            recording: outputs.recording.is_some(),
+            streaming: outputs.stream.is_some(),
+            paused: outputs
+                .recording
+                .as_ref()
+                .is_some_and(|recording| recording.session.state() == RecordingState::Paused),
+            video: outputs
+                .pipeline
+                .as_ref()
+                .filter(|pipeline| pipeline.is_running())
+                .map(|pipeline| pipeline.encoded.clone()),
+        })
+    }
+
     /// Hand the report of every pipeline that stops from now on to
     /// `hook`, once each (ADR-0267). Only the first hook is kept: returns
     /// whether this one was.

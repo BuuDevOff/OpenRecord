@@ -1,15 +1,17 @@
-//! The Telemetry section of the Privacy page (ADR-0219, ADR-0265): the
-//! user's consent to crash and error reports (ADR-0367), off unless they
-//! turn it on, kept by the store the composition root wired.
+//! The telemetry sections of the Privacy page (ADR-0219, ADR-0265): the
+//! user's consent to crash and error reports (ADR-0367), and the one to
+//! performance statistics (ADR-0368). Each is a [`Question`] of its own,
+//! off unless they turn it on, kept by the store the composition root
+//! wired for it: a yes to one says nothing of the other.
 //!
-//! The switch shows the consent read when the run started, then each
+//! Each switch shows the consent read when the run started, then each
 //! answer given; a change is saved on the background executor, and a save
 //! that fails is said in a notification and the switch goes back.
 
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, FontWeight, Global, Role, Toggled};
-use openrecord_application::ports::telemetry_consent::TelemetryConsent;
+use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
 
 use super::SettingsView;
 use crate::components::{glass_panel, section_header, toggle, SWITCH_RADIUS};
@@ -19,36 +21,119 @@ use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
-/// The consent the switch shows, once the user answered in this run.
-#[derive(Debug, Clone, Copy)]
-struct Answered(TelemetryConsent);
+/// What the user is asked to allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Question {
+    /// Crash and error reports.
+    Reports,
+    /// Performance statistics.
+    Statistics,
+}
+
+impl Question {
+    /// Its title, its switch, what it does, and what is said when an
+    /// answer is not saved.
+    fn keys(self) -> [Key; 4] {
+        match self {
+            Self::Reports => [
+                Key::PrivacyTelemetry,
+                Key::PrivacyTelemetryConsent,
+                Key::PrivacyTelemetryHelp,
+                Key::PrivacyTelemetryNotSaved,
+            ],
+            Self::Statistics => [
+                Key::PrivacyStatistics,
+                Key::PrivacyStatisticsConsent,
+                Key::PrivacyStatisticsHelp,
+                Key::PrivacyStatisticsNotSaved,
+            ],
+        }
+    }
+
+    /// The identifiers of its switch, of the switch's focus and of its
+    /// explanation.
+    fn ids(self) -> [&'static str; 3] {
+        match self {
+            Self::Reports => [
+                "telemetry-consent",
+                "telemetry-consent-switch",
+                "telemetry-consent-help",
+            ],
+            Self::Statistics => [
+                "statistics-consent",
+                "statistics-consent-switch",
+                "statistics-consent-help",
+            ],
+        }
+    }
+
+    /// The answer kept when the run started, and where one is kept.
+    fn wired(self, services: &UiServices) -> (TelemetryConsent, &Arc<dyn TelemetryConsentStore>) {
+        let startup = &services.startup;
+        match self {
+            Self::Reports => (startup.consent, &startup.consent_store),
+            Self::Statistics => (startup.statistics, &startup.statistics_store),
+        }
+    }
+}
+
+/// The consents the switches show, once the user answered in this run.
+#[derive(Debug, Clone, Copy, Default)]
+struct Answered {
+    reports: Option<TelemetryConsent>,
+    statistics: Option<TelemetryConsent>,
+}
 
 impl Global for Answered {}
 
+impl Answered {
+    fn to(&mut self, question: Question) -> &mut Option<TelemetryConsent> {
+        match question {
+            Question::Reports => &mut self.reports,
+            Question::Statistics => &mut self.statistics,
+        }
+    }
+}
+
+/// The answer to `question` from now on.
+fn answer(question: Question, consent: TelemetryConsent, cx: &mut App) {
+    *cx.default_global::<Answered>().to(question) = Some(consent);
+}
+
 /// The consent to show: the last answer of this run, or the one kept
 /// when it started; off without services.
-fn shown(cx: &App) -> TelemetryConsent {
-    if let Some(Answered(consent)) = cx.try_global::<Answered>() {
-        return *consent;
-    }
-    cx.try_global::<UiServices>()
-        .map_or(TelemetryConsent::Off, |services| services.startup.consent)
+fn shown(question: Question, cx: &App) -> TelemetryConsent {
+    let answered = cx
+        .try_global::<Answered>()
+        .and_then(|answered| *{ *answered }.to(question));
+    answered.unwrap_or_else(|| {
+        cx.try_global::<UiServices>()
+            .map_or(TelemetryConsent::Off, |services| question.wired(services).0)
+    })
 }
 
 impl SettingsView {
-    /// Show the answer `next` at once, and save it on the background
+    /// Show the answer `next` to `question` at once, and save it on the background
     /// executor. When it is not saved the switch goes back to the consent
     /// the store keeps.
-    pub(super) fn answer_telemetry(&mut self, next: TelemetryConsent, cx: &mut Context<'_, Self>) {
-        cx.set_global(Answered(next));
+    pub(super) fn answer_telemetry(
+        &mut self,
+        question: Question,
+        next: TelemetryConsent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        answer(question, next, cx);
         cx.notify();
         let Some(store) = cx
             .try_global::<UiServices>()
-            .map(|services| Arc::clone(&services.startup.consent_store))
+            .map(|services| Arc::clone(question.wired(services).1))
         else {
             return;
         };
-        let save = self.consent_saves.begin();
+        let save = match question {
+            Question::Reports => self.consent_saves.begin(),
+            Question::Statistics => self.statistics_saves.begin(),
+        };
         cx.spawn(async move |this, cx| {
             let ordered = save.clone();
             let saved = cx
@@ -66,13 +151,10 @@ impl SettingsView {
                     return;
                 }
                 if let Some(Err((error, kept))) = saved {
-                    cx.set_global(Answered(kept));
+                    answer(question, kept, cx);
+                    let [.., not_saved] = question.keys();
                     let reason = error.to_string();
-                    let said = fill(
-                        Key::PrivacyTelemetryNotSaved,
-                        locale::language(cx),
-                        &[("reason", &reason)],
-                    );
+                    let said = fill(not_saved, locale::language(cx), &[("reason", &reason)]);
                     notifications::post(
                         Notification::new(NotificationTone::Failure, said).with_details(reason),
                         cx,
@@ -84,20 +166,23 @@ impl SettingsView {
         .detach();
     }
 
-    /// The Telemetry section: the consent switch and what it does.
+    /// The section of `question`: its switch and what it does.
     pub(super) fn telemetry_section(
         &mut self,
+        question: Question,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = locale::language(cx);
-        let on = shown(cx) == TelemetryConsent::On;
-        let focus = self.focus.get("telemetry-consent-switch", 0, cx);
+        let [title, consent, help, _] = question.keys();
+        let [switch_id, focus_id, help_id] = question.ids();
+        let on = shown(question, cx) == TelemetryConsent::On;
+        let focus = self.focus.get(focus_id, 0, cx);
         let switch = self
             .focusable(
-                toggle("telemetry-consent", on, palette)
+                toggle(switch_id, on, palette)
                     .role(Role::Switch)
-                    .aria_label(text(Key::PrivacyTelemetryConsent, language))
+                    .aria_label(text(consent, language))
                     .aria_toggled(if on { Toggled::True } else { Toggled::False }),
                 &focus,
                 SWITCH_RADIUS,
@@ -109,14 +194,10 @@ impl SettingsView {
                 } else {
                     TelemetryConsent::On
                 };
-                view.answer_telemetry(next, cx);
+                view.answer_telemetry(question, next, cx);
             }));
         glass_panel(palette)
-            .child(section_header(
-                text(Key::PrivacyTelemetry, language),
-                None,
-                palette,
-            ))
+            .child(section_header(text(title, language), None, palette))
             .child(
                 div()
                     .flex()
@@ -134,14 +215,14 @@ impl SettingsView {
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(text(Key::PrivacyTelemetryConsent, language)),
+                                    .child(text(consent, language)),
                             )
                             .child(
                                 div()
-                                    .id("telemetry-consent-help")
+                                    .id(help_id)
                                     .text_size(px(font_size::CAPTION))
                                     .text_color(palette.text_faint)
-                                    .child(text(Key::PrivacyTelemetryHelp, language)),
+                                    .child(text(help, language)),
                             ),
                     )
                     .child(switch),
@@ -153,9 +234,6 @@ impl SettingsView {
 mod tests {
     use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
     use openrecord_application::errors::ApplicationError;
-    use openrecord_application::ports::telemetry_consent::{
-        InMemoryTelemetryConsent, TelemetryConsentStore,
-    };
 
     use super::super::SettingsCategory;
     use super::*;
@@ -165,13 +243,18 @@ mod tests {
     fn the_switch_shows_the_kept_consent_then_the_last_answer() {
         let app = TestAppContext::single();
         app.update(|cx| {
-            assert_eq!(shown(cx), TelemetryConsent::Off);
+            for question in [Question::Reports, Question::Statistics] {
+                assert_eq!(shown(question, cx), TelemetryConsent::Off);
+            }
             let mut services = UiServices::in_memory();
             services.startup.consent = TelemetryConsent::On;
             cx.set_global(services);
-            assert_eq!(shown(cx), TelemetryConsent::On);
-            cx.set_global(Answered(TelemetryConsent::Off));
-            assert_eq!(shown(cx), TelemetryConsent::Off);
+            assert_eq!(shown(Question::Reports, cx), TelemetryConsent::On);
+            assert_eq!(shown(Question::Statistics, cx), TelemetryConsent::Off);
+            answer(Question::Reports, TelemetryConsent::Off, cx);
+            answer(Question::Statistics, TelemetryConsent::On, cx);
+            assert_eq!(shown(Question::Reports, cx), TelemetryConsent::Off);
+            assert_eq!(shown(Question::Statistics, cx), TelemetryConsent::On);
         });
     }
 
@@ -188,11 +271,9 @@ mod tests {
         }
     }
 
-    /// The Privacy page in a headless window over `store`, with the
-    /// switch pressed once from the keyboard.
-    fn press_the_switch(store: Arc<dyn TelemetryConsentStore>) -> VisualTestContext {
-        let mut services = UiServices::in_memory();
-        services.startup.consent_store = store;
+    /// The Privacy page in a headless window over `services`, with the
+    /// switch of `question` pressed once from the keyboard.
+    fn press_the_switch(question: Question, services: UiServices) -> VisualTestContext {
         let mut app = TestAppContext::single();
         app.set_global(services);
         app.set_global(Appearance {
@@ -207,9 +288,7 @@ mod tests {
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         cx.run_until_parked();
         cx.update(Window::simulate_next_frame);
-        let switch = view.update(&mut cx, |view, cx| {
-            view.focus.get("telemetry-consent-switch", 0, cx)
-        });
+        let switch = view.update(&mut cx, |view, cx| view.focus.get(question.ids()[1], 0, cx));
         cx.update(|window, cx| window.focus(&switch, cx));
         cx.run_until_parked();
         // A key down and up on a focused element is a click.
@@ -225,16 +304,40 @@ mod tests {
     }
 
     #[test]
-    fn the_privacy_page_switch_saves_the_consent() {
-        let store = Arc::new(InMemoryTelemetryConsent::default());
-        let mut cx = press_the_switch(Arc::clone(&store) as _);
-        assert_eq!(store.consent().unwrap(), TelemetryConsent::On);
-        assert_eq!(cx.update(|_, cx| shown(cx)), TelemetryConsent::On);
+    fn each_switch_of_the_privacy_page_saves_its_own_consent() {
+        for (question, reports, statistics) in [
+            (
+                Question::Reports,
+                TelemetryConsent::On,
+                TelemetryConsent::Off,
+            ),
+            (
+                Question::Statistics,
+                TelemetryConsent::Off,
+                TelemetryConsent::On,
+            ),
+        ] {
+            let services = UiServices::in_memory();
+            let startup = services.startup.clone();
+            let mut cx = press_the_switch(question, services);
+            assert_eq!(startup.consent_store.consent().unwrap(), reports);
+            assert_eq!(startup.statistics_store.consent().unwrap(), statistics);
+            cx.update(|_, cx| {
+                assert_eq!(shown(Question::Reports, cx), reports);
+                assert_eq!(shown(Question::Statistics, cx), statistics);
+            });
+        }
     }
 
     #[test]
     fn a_consent_that_cannot_be_saved_goes_back_to_off() {
-        let mut cx = press_the_switch(Arc::new(Refusing));
-        assert_eq!(cx.update(|_, cx| shown(cx)), TelemetryConsent::Off);
+        for question in [Question::Reports, Question::Statistics] {
+            let mut services = UiServices::in_memory();
+            services.startup.consent_store = Arc::new(Refusing);
+            services.startup.statistics_store = Arc::new(Refusing);
+            let mut cx = press_the_switch(question, services);
+            let after = cx.update(|_, cx| shown(question, cx));
+            assert_eq!(after, TelemetryConsent::Off);
+        }
     }
 }

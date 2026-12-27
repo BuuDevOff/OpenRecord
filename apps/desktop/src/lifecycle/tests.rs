@@ -171,6 +171,27 @@ fn the_kept_consent_reaches_the_interface() {
 }
 
 #[test]
+fn a_yes_to_the_reports_is_not_a_yes_to_the_statistics() {
+    let scratch = Scratch::new("two-consents");
+    std::fs::write(scratch.0.join(TELEMETRY_CONSENT_FILE), "reports\n").unwrap();
+    let startup = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
+    assert_eq!(startup.consent, TelemetryConsent::On);
+    assert_eq!(startup.statistics, TelemetryConsent::Off);
+    // And the reverse: each answer has its own file.
+    startup
+        .statistics_store
+        .save_consent(TelemetryConsent::On)
+        .unwrap();
+    startup
+        .consent_store
+        .save_consent(TelemetryConsent::Off)
+        .unwrap();
+    let next = Run::begin(Some(&scratch.0), no_args(), false).startup_services();
+    assert_eq!(next.consent, TelemetryConsent::Off);
+    assert_eq!(next.statistics, TelemetryConsent::On);
+}
+
+#[test]
 fn a_safe_start_opens_neither_the_saved_layout_nor_the_saved_scenes() {
     let scratch = Scratch::new("safe-state");
     // A saved collection, as a normal run leaves it.

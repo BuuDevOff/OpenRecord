@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 
 use crate::ports::capture::{CaptureError, VideoCaptureMetricsSnapshot, VideoCaptureSession};
+use crate::ports::performance_reports::EncodedVideo;
 use crate::services::canvas_loop::{PacingMeter, PacingStats};
 
 type Session = Option<Box<dyn VideoCaptureSession>>;
@@ -17,13 +18,19 @@ type Session = Option<Box<dyn VideoCaptureSession>>;
 pub(super) struct MeteredCapture {
     session: Arc<Mutex<Session>>,
     pacing: Arc<PacingMeter>,
+    video: EncodedVideo,
 }
 
 impl MeteredCapture {
-    pub(super) fn new(session: Box<dyn VideoCaptureSession>, pacing: Arc<PacingMeter>) -> Self {
+    pub(super) fn new(
+        session: Box<dyn VideoCaptureSession>,
+        pacing: Arc<PacingMeter>,
+        video: EncodedVideo,
+    ) -> Self {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
             pacing,
+            video,
         }
     }
 
@@ -35,6 +42,7 @@ impl MeteredCapture {
         RecordingMeter {
             session: Arc::downgrade(&self.session),
             pacing: Arc::clone(&self.pacing),
+            video: self.video.clone(),
         }
     }
 
@@ -62,6 +70,7 @@ impl Drop for MeteredCapture {
 pub struct RecordingMeter {
     session: Weak<Mutex<Session>>,
     pacing: Arc<PacingMeter>,
+    video: EncodedVideo,
 }
 
 impl RecordingMeter {
@@ -79,6 +88,12 @@ impl RecordingMeter {
         Some((capture, self.pacing.snapshot()))
     }
 
+    /// What the recording encodes (ADR-0368).
+    #[must_use]
+    pub fn video(&self) -> &EncodedVideo {
+        &self.video
+    }
+
     /// Whether its recording is gone, so nothing will be read again.
     #[must_use]
     pub fn is_over(&self) -> bool {
@@ -88,8 +103,11 @@ impl RecordingMeter {
 
 #[cfg(test)]
 mod tests {
+    use openrecord_media_core::FrameRate;
+
     use super::*;
     use crate::ports::capture::{CaptureSourceId, VideoCaptureSourceDescriptor, VideoSourceKind};
+    use crate::ports::encoding::{BackendId, VideoCodec};
 
     #[derive(Debug)]
     struct Counting(VideoCaptureSourceDescriptor, #[allow(dead_code)] Arc<()>);
@@ -128,6 +146,14 @@ mod tests {
         MeteredCapture::new(
             Box::new(Counting(descriptor, Arc::clone(alive))),
             Arc::new(PacingMeter::new()),
+            EncodedVideo {
+                backend: BackendId::new("software.test"),
+                codec: VideoCodec::Av1,
+                width: 1280,
+                height: 720,
+                frame_rate: FrameRate { num: 30, den: 1 },
+                bitrate_kbps: None,
+            },
         )
     }
 
@@ -137,6 +163,7 @@ mod tests {
         let capture = capture(&alive);
         let meter = capture.meter();
         assert_eq!(meter.read().unwrap().0.frames_dropped, 7);
+        assert_eq!(meter.video().codec, VideoCodec::Av1);
 
         // The recording is stopping: the reader does not wait for it.
         let stopping = capture.lock();

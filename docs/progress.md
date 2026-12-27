@@ -54,6 +54,29 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Performance statistics the user allows
+
+- Task / milestone: `TASK.md` sections 11 and 13. ADR-0368 (proposed), asked
+  by the owner.
+- Implementation: a second switch in Settings > Privacy, off by default, with
+  a file of its own. While it is on, one summary is sent when a recording or
+  stream of 30 seconds or more ends: the parts of the computer, the encoder
+  and video settings, the load, the time of each frame and the frames lost.
+  The website's administration puts them together by graphics card, processor,
+  encoder, picture size, version and driver.
+- Found on the way: a text of the catalog with two spaces in a row now fails a
+  test.
+- Tests and actual results: 5172 tests of the seven crates touched pass,
+  clippy gives no warning, the architecture check passes. The website's
+  server, run on the same computer, took a full summary and a bare one from
+  the sender, and refused a wrong one.
+- Platforms verified / not verified: Windows 11, by tests only. The switch was
+  not looked at on screen; Linux and macOS are compiled on CI, and name no
+  graphics card.
+- Known limitations: no recording was measured by the real app yet, so the
+  figures themselves and the cost of reading them are not checked. Development
+  builds never send. 0.1.0-alpha.2 does not have the setting.
+
 ### 2026-12-26 — Crash and error reports the user allows
 
 - Task / milestone: `TASK.md` sections 11 and 13. ADR-0367, asked by the owner.

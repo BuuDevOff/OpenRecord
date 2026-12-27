@@ -26,7 +26,7 @@ use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::start_history::{InMemoryStartHistory, StartHistory};
 use openrecord_application::ports::telemetry_consent::{
-    InMemoryTelemetryConsent, TelemetryConsentStore,
+    InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_application::services::safe_mode::{
@@ -36,13 +36,16 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
 use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
-use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
+use openrecord_telemetry::state_files::{
+    PERFORMANCE_CONSENT_FILE, START_HISTORY_FILE, TELEMETRY_CONSENT_FILE,
+};
 use openrecord_telemetry::{
     install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, RecentLog, Redactor,
 };
 use openrecord_ui::{StartupServices, UiServices};
 use tracing::{info, warn};
 
+use crate::performance::Statistics;
 use crate::recording::RemuxJobs;
 use crate::reports::{self, WatchedConsent};
 use crate::sound::AppAudio;
@@ -124,6 +127,8 @@ pub struct Run {
     /// The same consent with what the reports need; none without a
     /// config directory.
     reports: Option<(Arc<WatchedConsent>, CrashLogFolder)>,
+    /// The consent to the performance statistics, a question of its own.
+    statistics: Statistics,
     crash_logs: bool,
     held: Mutex<Vec<Held>>,
 }
@@ -163,11 +168,18 @@ impl Run {
             Some((consent, _)) => Arc::clone(consent) as _,
             None => Arc::new(InMemoryTelemetryConsent::default()),
         };
+        let statistics = Statistics::new(match config_dir {
+            Some(dir) => Arc::new(FileTelemetryConsent::for_statistics(
+                dir.join(PERFORMANCE_CONSENT_FILE),
+            )),
+            None => Arc::new(InMemoryTelemetryConsent::default()),
+        });
         let guard = Arc::new(StartGuard::begin(history, safe_mode_asked(args)));
         Self {
             guard,
             consent,
             reports,
+            statistics,
             crash_logs,
             held: Mutex::new(Vec::new()),
         }
@@ -183,15 +195,19 @@ impl Run {
     /// logs are written, and the telemetry consent as it is kept now.
     #[must_use]
     pub fn startup_services(&self) -> StartupServices {
-        let consent = self.consent.consent().unwrap_or_else(|error| {
-            warn!(%error, "the telemetry consent could not be read; it stays off");
-            openrecord_application::ports::telemetry_consent::TelemetryConsent::Off
-        });
+        let kept = |store: &dyn TelemetryConsentStore| {
+            store.consent().unwrap_or_else(|error| {
+                warn!(%error, "a telemetry consent could not be read; it stays off");
+                TelemetryConsent::Off
+            })
+        };
         StartupServices {
             mode: self.mode(),
             crash_logs: self.crash_logs,
-            consent,
+            consent: kept(&*self.consent),
             consent_store: Arc::clone(&self.consent),
+            statistics: kept(&self.statistics),
+            statistics_store: Arc::new(self.statistics.clone()),
             second_starts: None,
         }
     }
@@ -217,6 +233,12 @@ impl Run {
             version: env!("CARGO_PKG_VERSION"),
         };
         reports::start(sources, to);
+    }
+
+    /// The consent to the performance statistics (ADR-0368).
+    #[must_use]
+    pub fn statistics(&self) -> &Statistics {
+        &self.statistics
     }
 
     /// Settle this start once the run has been up for `delay`, on a

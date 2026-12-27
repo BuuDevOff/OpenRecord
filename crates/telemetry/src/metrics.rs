@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use openrecord_application::ports::performance_reports::Percentiles;
 use openrecord_application::services::encode_loop::{LatencyHistogram, LATENCY_BUCKETS_MICROS};
 
 /// Buckets of a [`Histogram`]: one per bound of
@@ -141,6 +142,16 @@ impl Histogram {
         std::array::from_fn(|bucket| self.counts[bucket].load(Ordering::Acquire))
     }
 
+    /// The samples so far with those of `extra` added, which are not kept.
+    #[must_use]
+    pub fn counts_with(&self, extra: &LatencyHistogram) -> LatencyCounts {
+        let mut counts = self.bucket_counts();
+        for (count, more) in counts.iter_mut().zip(extra.bucket_counts()) {
+            *count = count.saturating_add(more);
+        }
+        LatencyCounts(counts)
+    }
+
     /// Samples recorded.
     #[must_use]
     pub fn count(&self) -> u64 {
@@ -185,6 +196,47 @@ impl Histogram {
             p99: quantile(990),
             max: Some(max),
         }
+    }
+}
+
+/// The samples of a [`Histogram`] at one moment, to tell those of a part
+/// of the run by [`since`](Self::since) (ADR-0368).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LatencyCounts([u64; BUCKETS]);
+
+impl LatencyCounts {
+    /// What came after `earlier`.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        Self(std::array::from_fn(|bucket| {
+            self.0[bucket].saturating_sub(earlier.0[bucket])
+        }))
+    }
+
+    /// Samples counted.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.0
+            .iter()
+            .fold(0, |sum, count| sum.saturating_add(*count))
+    }
+
+    /// The 50th, 95th and 99th percentiles, each the upper bound of its
+    /// bucket, or `None` when slower than every bound, since nothing then
+    /// says how slow. `None` altogether without samples.
+    #[must_use]
+    pub fn percentiles(&self) -> Option<Percentiles> {
+        let count = self.count();
+        let at = |per_mille| {
+            Some(quantile(&self.0, count, Duration::MAX, per_mille))
+                .filter(|found| *found != Duration::MAX)
+        };
+        (count > 0).then_some(())?;
+        Some(Percentiles {
+            p50: at(500),
+            p95: at(950),
+            p99: at(990),
+        })
     }
 }
 
@@ -328,6 +380,34 @@ mod tests {
 
     fn us(micros: u64) -> Duration {
         Duration::from_micros(micros)
+    }
+
+    #[test]
+    fn the_samples_of_a_part_of_the_run_are_told_apart() {
+        let histogram = Histogram::new();
+        histogram.record(Duration::from_millis(200));
+        let before = histogram.counts_with(&LatencyHistogram::default());
+        assert_eq!(before.since(&before).percentiles(), None);
+        for _ in 0..98 {
+            histogram.record(Duration::from_millis(2));
+        }
+        let mut running = LatencyHistogram::default();
+        running.record(Duration::from_millis(9));
+        running.record(Duration::from_millis(9));
+        let part = histogram.counts_with(&running).since(&before);
+        assert_eq!(part.count(), 100);
+        let found = part.percentiles().unwrap();
+        assert_eq!(found.p50, Some(Duration::from_millis(2)));
+        assert_eq!(found.p95, Some(Duration::from_millis(2)));
+        assert_eq!(found.p99, Some(Duration::from_millis(10)));
+        // Slower than every bound: nothing is made up.
+        let slow = Histogram::new();
+        slow.record(Duration::from_secs(9));
+        let counts = slow.counts_with(&LatencyHistogram::default());
+        assert_eq!(
+            (counts.count(), counts.percentiles()),
+            (1, Some(Percentiles::default()))
+        );
     }
 
     #[test]

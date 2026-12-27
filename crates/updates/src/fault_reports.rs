@@ -9,7 +9,7 @@ use openrecord_application::ports::fault_reports::{
     FaultKind, FaultPart, FaultReport, FaultReports, NotReceived, MAX_MESSAGE, MAX_TEXT,
 };
 use openrecord_application::ports::system_capabilities::{OsFamily, OsVersion, WINDOWS_11_BUILD};
-use serde_json::json;
+use serde_json::{json, Value};
 use ureq::Agent;
 
 use crate::oauth::https_agent;
@@ -39,14 +39,31 @@ impl HttpsFaultReports {
         Self {
             agent: https_agent(https_only),
             address: address.to_owned(),
-            os: match os {
-                Some(os) if os.family == OsFamily::Windows && os.build >= WINDOWS_11_BUILD => {
-                    "windows-11"
-                }
-                Some(os) if os.family == OsFamily::Windows && os.major == 10 => "windows-10",
-                _ => "other",
-            },
+            os: system_name(os),
         }
+    }
+}
+
+/// What a report says of the system.
+pub(crate) fn system_name(os: Option<OsVersion>) -> &'static str {
+    match os {
+        Some(os) if os.family == OsFamily::Windows && os.build >= WINDOWS_11_BUILD => "windows-11",
+        Some(os) if os.family == OsFamily::Windows && os.major == 10 => "windows-10",
+        _ => "other",
+    }
+}
+
+/// Send `body` to `address`, and say what the server made of it.
+pub(crate) fn post(agent: &Agent, address: &str, body: &Value) -> Result<(), NotReceived> {
+    let response = agent
+        .post(address)
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .map_err(|_| NotReceived::Later)?;
+    match response.status().as_u16() {
+        200..=299 => Ok(()),
+        400 | 413 | 415 | 422 => Err(NotReceived::Refused),
+        _ => Err(NotReceived::Later),
     }
 }
 
@@ -71,17 +88,7 @@ impl FaultReports for HttpsFaultReports {
             "trace": start(&report.trace, MAX_TEXT),
             "log": end(&report.log, MAX_TEXT),
         });
-        let response = self
-            .agent
-            .post(&self.address)
-            .header("Content-Type", "application/json")
-            .send(body.to_string())
-            .map_err(|_| NotReceived::Later)?;
-        match response.status().as_u16() {
-            200..=299 => Ok(()),
-            400 | 413 | 415 | 422 => Err(NotReceived::Refused),
-            _ => Err(NotReceived::Later),
-        }
+        post(&self.agent, &self.address, &body)
     }
 }
 

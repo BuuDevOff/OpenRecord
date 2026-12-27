@@ -31,6 +31,7 @@ use crate::ports::muxing::{
     check_codecs, Codec, Container, MuxError, MuxSink, MuxingPort, TrackConfig, TrackIndex,
     VideoTrackConfig,
 };
+use crate::ports::performance_reports::EncodedVideo;
 use crate::ports::recovery::RecoveryJournal;
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
@@ -565,7 +566,11 @@ impl Recording {
         Ok(Self {
             session,
             clock,
-            capture: live_meter::MeteredCapture::new(capture, pacing),
+            capture: live_meter::MeteredCapture::new(
+                capture,
+                pacing,
+                EncodedVideo::of(&plan.encoder_backend, &plan.encoder),
+            ),
             events,
             canvas: ended::StageThread::new(canvas),
             encode: ended::StageThread::new(encode),

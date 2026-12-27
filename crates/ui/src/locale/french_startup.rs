@@ -59,4 +59,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyTelemetryNotSaved,
         "Votre réponse sur les rapports n’a pas pu être enregistrée. {reason}",
     ),
+    (Key::PrivacyStatistics, "Statistiques de performances"),
+    (
+        Key::PrivacyStatisticsConsent,
+        "Envoyer les statistiques de performances",
+    ),
+    (
+        Key::PrivacyStatisticsHelp,
+        "Désactivé sauf si vous l’activez. Après chaque enregistrement ou live de plus de \
+         30 secondes, un résumé dit comment il s’est passé : processeur, carte graphique, \
+         pilote, mémoire, versions d’Open Record et de Windows, encodeur, taille, images \
+         par seconde, débit, nombre de destinations, durée, part de l’ordinateur et de la \
+         connexion utilisée, temps pris par chaque image, images et son perdus. Rien ne dit \
+         ce que vous avez enregistré, où vous avez diffusé ni qui vous êtes. Il va à \
+         api.openrecord.studio, qui n’en garde que le jour, sans votre adresse, pendant 25 \
+         mois, pour comparer les ordinateurs et les encodeurs.",
+    ),
+    (
+        Key::PrivacyStatisticsNotSaved,
+        "Votre réponse sur les statistiques n’a pas pu être enregistrée. {reason}",
+    ),
 ];

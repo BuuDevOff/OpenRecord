@@ -52,4 +52,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyTelemetryNotSaved,
         "Your answer about the reports could not be saved. {reason}",
     ),
+    (Key::PrivacyStatistics, "Performance statistics"),
+    (Key::PrivacyStatisticsConsent, "Send performance statistics"),
+    (
+        Key::PrivacyStatisticsHelp,
+        "Off unless you turn it on. After each recording or stream longer than 30 seconds, \
+         one summary says how it ran: processor, graphics card, driver, memory, versions of \
+         Open Record and Windows, encoder, size, frame rate, bitrate, number of \
+         destinations, how long it lasted, how much of the computer and connection it used, \
+         the time each frame took, and the frames and sound lost. Nothing says what you \
+         recorded, where you streamed or who you are. It goes to api.openrecord.studio, \
+         which keeps the day only, without your address, for 25 months, to compare \
+         computers and encoders.",
+    ),
+    (
+        Key::PrivacyStatisticsNotSaved,
+        "Your answer about the statistics could not be saved. {reason}",
+    ),
 ];

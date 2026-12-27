@@ -14,9 +14,10 @@ Related: [`threat-model.md`](threat-model.md),
 
 1. **Local first.** Open Record has no account of its own, and works
    without the project's server. Everything it keeps stays on the computer, in the places listed below.
-2. **No usage data.** Open Record never sends what the user does with it.
-   Reports of its crashes and errors are sent only once the user turns
-   them on in Settings > Privacy (ADR-0367).
+2. **No usage data without a yes.** Open Record never sends what the user
+   records, streams or types. Reports of its crashes and errors (ADR-0367),
+   and performance statistics (ADR-0368), are sent only once the user turns
+   each of them on in Settings > Privacy.
 3. **Nothing leaves without an action of the user or a setting they can
    turn off.** Each connection is in the next section.
 4. **Secrets live in the operating system's credential store**, never in
@@ -30,6 +31,7 @@ Related: [`threat-model.md`](threat-model.md),
 | Update check | GitHub's API for the Open Record repository | At start, unless turned off on the General or Updates page; or when Check now is pressed. A development build and the `0.0.0` version never check. | A fixed user agent; no account, token, cookie, version or identifier (`crates/updates/src/lib.rs`). GitHub sees the IP address and the time. |
 | Installer download | The asset URLs of the release GitHub lists | Only when Update is pressed | The same: no identifier. |
 | Crash and error reports | The project's server, `api.openrecord.studio` | Only while Send crash and error reports is on: crash logs written since it was turned on, at the next start; errors as they happen, each once a run and 20 at most. Never from a development build. | Crash or error, the versions of Open Record and Windows, the part of the app, the message, the backtrace, the last lines of the log, redacted like the crash logs; no identifier or cookie (`apps/desktop/src/reports.rs`, ADR-0367). The server sees the IP address and does not keep it; it keeps the report 90 days. What redaction misses is in it: a name written as plain words, or typed by the user for an audio input. |
+| Performance statistics | The project's server, `api.openrecord.studio` | Only while Send performance statistics is on: one summary when a recording or stream of 30 seconds or more ends. Never from a development build, and never at the exit. | The versions of Open Record and Windows; the processor and its threads, the memory in whole GiB, the first graphics card with its memory and driver version, the number of cards; the encoder, codec, size, frame rate, bitrate, number of videos and of destinations, recorded or streamed; the duration; the average, 95th percentile and peak of the processor, memory, graphics card and upload; the time taken for each frame, the frames encoded and lost, the gaps in the sound. No title, name, path, platform or identifier, and no cookie (`apps/desktop/src/performance.rs`, `crates/updates/src/performance_reports.rs`, ADR-0368). The server sees the IP address and does not keep it; it keeps the summary and its day 25 months. A rare set of parts could still show that two summaries come from the same computer. |
 | Live streams | Each destination turned on, and the relay if one is set and on | Only after Go Live | The program's video and audio; each stream key only to its own server. |
 | Chat | The chat server of each enabled Twitch destination (`irc.chat.twitch.tv`); for a YouTube or Kick destination with an account connected, that platform's API (`www.googleapis.com`, `api.kick.com`) | Only after the chat is opened | The channel's name and, with an account connected, its token and the messages you send. Twitch is read anonymously without an account (ADR-0255, ADR-0305). The platform sees the IP address. |
 | Stream titles and categories | The API of the platform of each enabled channel with a title or category saved and an account connected (`api.twitch.tv`, `youtube.googleapis.com`, `api.kick.com`, `api.x.com`) | After Go Live, once the stream runs | The title and the category, with the account's access token, to that platform only (`apps/desktop/src/stream_titles.rs`, ADR-0190, ADR-0348). |
@@ -83,6 +85,7 @@ atomically, so a crash leaves the old or the new contents.
 | `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
 | `removed-destinations.txt` | The numbers of the destinations removed while the audio routing was closed (a safe start, or a file that could not be read) | None | Removed at the next start that opens the routing | No |
 | `telemetry-consent.txt` | The answer of Settings > Privacy's switch for the reports, `reports` or `off` (an `on` of an older version is read as `off`) | None | Changed by the switch | No |
+| `performance-consent.txt` | The answer of Settings > Privacy's switch for the performance statistics, `statistics` or `off` | None | Changed by the switch | No |
 | `reports-sent.txt` | The time up to which crash logs were sent, or the time the reports were turned on | None | Changed by each report | No |
 | `plugin-trust.json` | The signing keys the user trusts, and the address of a plugin registry | None, beyond the publishers' names written there | Written and removed by hand; Open Record only reads it | No |
 | `data/plugins.json` | The plugins installed: version, on or off, what each may do; the number and checksum of the last registry list accepted | Which plugins the user installed | A plugin leaves it when it is uninstalled | No |

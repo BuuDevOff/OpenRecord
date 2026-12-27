@@ -165,8 +165,9 @@ pub struct SettingsView {
     language_save: language::LanguageSave,
     /// The General page: the saves of the system notifications' switch.
     notice_saves: SaveOrder,
-    /// The Privacy page: the saves of the telemetry answer.
+    /// The Privacy page: the saves of each telemetry answer.
     consent_saves: SaveOrder,
+    statistics_saves: SaveOrder,
     /// The General page: whether the system refuses the notifications.
     notice_permission: notice_permission::NoticePermission,
     /// The search field, its results and the mark it leaves (ADR-0208).
@@ -221,6 +222,7 @@ impl SettingsView {
             language_save: language::LanguageSave::default(),
             notice_saves: SaveOrder::default(),
             consent_saves: SaveOrder::default(),
+            statistics_saves: SaveOrder::default(),
             notice_permission: notice_permission::NoticePermission::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),

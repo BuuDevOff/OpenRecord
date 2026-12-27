@@ -41,7 +41,7 @@ use openrecord_application::services::canvas_loop::PacingStats;
 use openrecord_application::services::encode_loop::LatencyHistogram;
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::{
-    PipelineReport, PipelineReports, ProgramOutputs,
+    PipelineNow, PipelineReport, PipelineReports, ProgramOutputs,
 };
 use openrecord_telemetry::media::video_drops;
 use openrecord_telemetry::{MediaMeterReader, MediaMetrics};
@@ -130,7 +130,7 @@ impl OutputMeters for ProgramMeters {
 
 /// Every pipeline the panel's figures cover.
 #[derive(Clone)]
-struct Pipelines {
+pub(crate) struct Pipelines {
     program: Arc<ProgramOutputs>,
     /// The canvases beside the program, when this build composes them.
     beside: Option<Arc<dyn CanvasOutputs>>,
@@ -139,6 +139,36 @@ struct Pipelines {
 }
 
 impl Pipelines {
+    /// The pipeline of `program`, those of the canvases `beside` it and
+    /// the recordings on a pipeline of their own.
+    pub(crate) fn new(
+        program: Arc<ProgramOutputs>,
+        beside: Option<Arc<dyn CanvasOutputs>>,
+    ) -> Self {
+        Self {
+            program,
+            beside,
+            own: Arc::clone(own_recordings()),
+        }
+    }
+
+    /// What every pipeline does now, the program's first, then the
+    /// recordings on their own (ADR-0368); `None` while one is starting or
+    /// stopping. Never waits.
+    pub(crate) fn now(&self) -> Option<Vec<PipelineNow>> {
+        let mut all = self
+            .all()
+            .iter()
+            .map(|outputs| outputs.pipeline_now())
+            .collect::<Option<Vec<_>>>()?;
+        all.extend(self.own.videos().into_iter().map(|video| PipelineNow {
+            recording: true,
+            video: Some(video),
+            ..PipelineNow::default()
+        }));
+        Some(all)
+    }
+
     /// The outputs made so far, the program's first. Makes none.
     fn all(&self) -> Vec<Arc<ProgramOutputs>> {
         let beside = self.beside.iter().flat_map(|canvases| canvases.beside());
@@ -197,7 +227,7 @@ impl Pipelines {
 
     /// The running pipelines' encode latency so far, together; `None`
     /// when none runs.
-    fn encode_latency(&self) -> Option<LatencyHistogram> {
+    pub(crate) fn encode_latency(&self) -> Option<LatencyHistogram> {
         self.all()
             .iter()
             .filter_map(|outputs| outputs.pipeline_encode_latency())

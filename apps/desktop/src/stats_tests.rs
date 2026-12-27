@@ -526,3 +526,35 @@ mod pipeline {
         assert_eq!(reader.sample().encode.count, figures.encode_latency.count);
     }
 }
+
+/// The performance statistics read what this computer says of itself, and
+/// start no pipeline (ADR-0368).
+#[test]
+fn the_performance_statistics_read_idle_outputs_as_idle() {
+    use openrecord_application::ports::performance_reports::Gauge;
+
+    use crate::performance::{Activity, AppReadings, Readings};
+
+    let launcher = Arc::new(CountingLauncher::default());
+    let mut readings = AppReadings::new(
+        alone(&outputs(&launcher)),
+        Arc::new(MediaMetrics::new()),
+        UiServices::in_memory().media_meters,
+        Arc::new(Statuses::default()),
+    );
+    assert_eq!(readings.activity(), Activity::Idle);
+    assert_eq!(readings.destinations(), 0);
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
+    let gauges = readings.gauges();
+    let machine = readings.machine();
+    assert!(machine.threads.is_some_and(|threads| threads > 0));
+    if cfg!(any(windows, target_os = "linux")) {
+        assert!(gauges
+            .iter()
+            .any(|(gauge, value)| *gauge == Gauge::Resident && *value > 1.0));
+        assert!(machine
+            .memory_bytes
+            .is_some_and(|bytes| bytes > 512 * 1024 * 1024));
+    }
+    readings.rest();
+}

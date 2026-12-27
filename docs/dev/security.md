@@ -61,8 +61,12 @@ says, never in a public issue.
 - Crash and error reports are sent only once the user turns them on in
   Settings > Privacy, and never by a development build
   ([ADR-0367](../adr/0367-crash-and-error-reports-the-user-allows.md)).
-  They carry log lines, so the first rule above matters twice. Nothing
-  else is sent. Anything more needs the user's consent first and a line
+  They carry log lines, so the first rule above matters twice.
+- Performance statistics have a switch and a file of their own, and are
+  never sent by a development build either
+  ([ADR-0368](../adr/0368-performance-statistics-the-user-allows.md)).
+  They hold figures and the names of parts, never a text the user typed.
+- Nothing else is sent. Anything more needs the user's consent first and a line
   in `privacy.md`.
 
 ## Network
