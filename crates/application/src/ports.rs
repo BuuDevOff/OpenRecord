@@ -45,6 +45,7 @@ pub mod plugin_sounds;
 pub mod plugins;
 pub mod preferences;
 pub mod program;
+pub mod program_setup;
 pub mod projector;
 pub mod recorder;
 pub mod recording_library;

@@ -1,13 +1,14 @@
 # User guide
 
-Open Record is a pre-alpha for Windows. Most of it is covered by automated
+Open Record is an alpha for Windows. Most of it is covered by automated
 tests rather than daily use, and each page says what has not been tried.
 
 ## Install
 
 1. Download `OpenRecord-<version>-windows-x64-setup.exe` from the
    [releases page](https://github.com/BuuDevOff/OpenRecord/releases) and run
-   it. It needs no administrator rights.
+   it. Windows asks for your permission once, and the virtual camera is
+   installed too unless you turn it off.
 2. Windows warns about an unknown publisher, as the app is not code-signed
    yet. Choose **More info**, then **Run anyway**.
 

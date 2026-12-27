@@ -48,7 +48,7 @@ impl std::fmt::Debug for DownloadingInstaller {
 
 impl DownloadingInstaller {
     /// Downloads Windows setup programs into `folder`, over HTTPS only, and
-    /// starts them as the release's Inno Setup installer expects.
+    /// starts them as the release's installer expects (ADR-0371).
     #[must_use]
     pub fn windows_setup(folder: PathBuf) -> Self {
         Self::with(folder, true, Box::new(start_windows_setup))
@@ -236,10 +236,10 @@ fn is_plain_file_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// Start the release's Inno Setup installer (`tools/release/windows`): a
-/// progress window only, no questions; it closes Open Record if it still
-/// runs, replaces it in the folder of the previous install, and starts it
-/// again when done (`/RELAUNCH=1`). When it ends without installing, this
+/// Start the release's installer (`apps/setup`, ADR-0371) with the switches
+/// every published version uses: a progress window only, no questions but
+/// Windows' own; it waits for Open Record to close, replaces it, and starts
+/// it again when done (`/RELAUNCH=1`). When it ends without installing, this
 /// program is opened again.
 #[cfg(windows)]
 fn start_windows_setup(installer: &Path) -> io::Result<()> {

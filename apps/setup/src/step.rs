@@ -8,6 +8,8 @@
 use std::io;
 use std::path::Path;
 
+use openrecord_application::ports::program_setup::{SetupDone, SetupProblem};
+
 use crate::arguments::Choice;
 use crate::files::{self, LIST};
 use crate::pack::File;
@@ -92,6 +94,34 @@ impl Outcome {
             0
         } else {
             self.code()
+        }
+    }
+}
+
+impl From<Outcome> for Result<SetupDone, SetupProblem> {
+    fn from(outcome: Outcome) -> Self {
+        Err(match outcome {
+            Outcome::Done => return Ok(SetupDone { camera: true }),
+            Outcome::DoneWithoutCamera => return Ok(SetupDone { camera: false }),
+            Outcome::Running => SetupProblem::Running,
+            Outcome::CameraInUse => SetupProblem::CameraInUse,
+            Outcome::NoSpace => SetupProblem::NoSpace,
+            Outcome::Declined => SetupProblem::Declined,
+            Outcome::BadArguments | Outcome::Failed => SetupProblem::Failed,
+        })
+    }
+}
+
+impl From<Result<SetupDone, SetupProblem>> for Outcome {
+    fn from(result: Result<SetupDone, SetupProblem>) -> Self {
+        match result {
+            Ok(SetupDone { camera: true }) => Self::Done,
+            Ok(SetupDone { camera: false }) => Self::DoneWithoutCamera,
+            Err(SetupProblem::Running) => Self::Running,
+            Err(SetupProblem::CameraInUse) => Self::CameraInUse,
+            Err(SetupProblem::NoSpace) => Self::NoSpace,
+            Err(SetupProblem::Declined) => Self::Declined,
+            Err(SetupProblem::Failed) => Self::Failed,
         }
     }
 }

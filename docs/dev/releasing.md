@@ -19,7 +19,7 @@ its notes. A `0.x`
 version is a pre-release. Do not call a release alpha, beta or stable
 before its gate in
 [`docs/progress/release-review.md`](../progress/release-review.md#release-gates)
-passes.
+passes, unless the owner says so, as for the alpha on 2026-12-27.
 
 **Which number to raise.** Versions follow
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). What a

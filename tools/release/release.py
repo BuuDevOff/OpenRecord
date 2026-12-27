@@ -157,7 +157,7 @@ For Windows 10 and 11, x64. Run on Windows 11 only.
 
 | File | What it is |
 |---|---|
-| `OpenRecord-{label}-windows-x64-setup.exe` | The installer: no administrator rights needed, a Start menu shortcut and an uninstaller. |
+| `OpenRecord-{label}-windows-x64-setup.exe` | The installer: Open Record, its virtual camera and an uninstaller. Windows asks for permission once. |
 | `OpenRecord-{label}-windows-x64.zip` | The same program, to run from any folder without installing. |
 | `OpenRecord-{label}-windows-x64.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6): every Rust crate in the program, with its version, license and checksum. |
 | `SHA256SUMS.txt` | SHA-256 of every file above. |
@@ -168,7 +168,7 @@ capture or record yet.
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 `THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
 
-- This is a pre-alpha build: settings files and interfaces can still change.
+- This is an alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
 {signatures}
 - Every file above carries an attestation that this repository's workflow

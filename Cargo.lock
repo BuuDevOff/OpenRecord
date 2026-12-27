@@ -4797,6 +4797,9 @@ name = "openrecord-setup"
 version = "0.1.0-alpha.2"
 dependencies = [
  "flate2",
+ "openrecord-application",
+ "openrecord-platform",
+ "openrecord-ui",
  "openrecord-virtual-camera",
  "windows 0.101.0",
  "winresource",

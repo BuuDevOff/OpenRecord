@@ -9,7 +9,7 @@
   <a href="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml"><img src="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows-blue" alt="Platform: Windows" /></a>
-  <a href="#status"><img src="https://img.shields.io/badge/status-pre--alpha-red" alt="Status: pre-alpha" /></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" /></a>
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@ take a plugin or a second program. It is a native app: no Electron, no web
 interface.
 
 > [!WARNING]
-> This is a pre-alpha. It has been tested on one Windows 11 computer, and
+> This is an alpha. It has been tested on one Windows 11 computer, and
 > streaming only against local servers. Don't use it for anything you
 > can't record twice.
 
@@ -109,7 +109,7 @@ hardware.
 
 1. Download the `setup.exe` from the
    [releases page](https://github.com/BuuDevOff/OpenRecord/releases).
-2. Run it. It needs no administrator rights.
+2. Run it. Windows asks for your permission once.
 3. The app is not code-signed yet, so Windows shows a warning. Choose
    **More info**, then **Run anyway**.
 

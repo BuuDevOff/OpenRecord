@@ -17,8 +17,12 @@ path = "src/main.rs"
 # Unpacks the files the installer carries. Already in the build of the app
 # through `image` (MIT OR Apache-2.0).
 flate2 = "1"
+openrecord-application.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Its window, and the language, contrast and motion it follows.
+openrecord-platform.workspace = true
+openrecord-ui.workspace = true
 # The permission prompt, the machine's registry and the camera's place are
 # those of the camera setup (ADR-0033).
 openrecord-virtual-camera.workspace = true

@@ -1,0 +1,40 @@
+//! The French table of the installer's window (ADR-0371).
+
+use super::Key;
+
+/// The keys of the installer with their text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::SetupInstall, "Installer Open Record"),
+    (Key::SetupUpdate, "Mettre à jour Open Record"),
+    (Key::SetupReinstall, "Réinstaller Open Record"),
+    (Key::SetupVersion, "Version\u{a0}{version}"),
+    (Key::SetupVersionReplaces, "Version\u{a0}{version}, à la place de {installed}"),
+    (Key::SetupCamera, "Caméra virtuelle"),
+    (Key::SetupCameraHelp, "Montre votre scène comme une webcam dans vos appels et vos autres applications."),
+    (Key::SetupCameraNeeds, "Nécessite Windows 11."),
+    (Key::SetupDesktop, "Raccourci sur le bureau"),
+    (Key::SetupPermission, "Windows demandera votre autorisation une seule fois. Vos réglages et vos enregistrements restent."),
+    (Key::SetupInstalling, "Installation d’Open Record…"),
+    (Key::SetupUninstalling, "Désinstallation d’Open Record…"),
+    (Key::SetupInstalled, "Open Record est installé"),
+    (Key::SetupInstalledHelp, "Vous le trouverez dans le menu Démarrer."),
+    (Key::SetupInstalledNoCamera, "La caméra virtuelle n’a pas pu être installée. Vous pourrez l’activer plus tard dans Open Record."),
+    (Key::SetupUninstall, "Désinstaller Open Record"),
+    (Key::SetupUninstallHelp, "L’application, ses raccourcis et sa caméra virtuelle seront supprimés. Vos réglages et vos enregistrements restent."),
+    (Key::SetupUninstalled, "Open Record est désinstallé"),
+    (Key::SetupUninstalledHelp, "Vos réglages et vos enregistrements sont toujours sur cet ordinateur."),
+    (Key::SetupUninstalledCamera, "La caméra virtuelle n’a pas pu être supprimée."),
+    (Key::SetupNotInstalled, "Open Record n’a pas été installé"),
+    (Key::SetupNotUninstalled, "Open Record n’a pas été désinstallé"),
+    (Key::SetupRunning, "Open Record est ouvert. Fermez-le, puis réessayez."),
+    (Key::SetupCameraInUse, "Une autre application utilise la caméra virtuelle. Fermez-la, puis réessayez."),
+    (Key::SetupNoSpace, "Il n’y a pas assez de place sur le disque. Libérez de l’espace, puis réessayez."),
+    (Key::SetupDeclined, "Windows n’a pas reçu votre autorisation, donc rien n’a changé."),
+    (Key::SetupFailed, "Windows a refusé une modification. Redémarrez l’ordinateur, puis réessayez."),
+    (Key::SetupActionInstall, "Installer"),
+    (Key::SetupActionUninstall, "Désinstaller"),
+    (Key::SetupActionOpen, "Ouvrir l’application"),
+    (Key::SetupActionRetry, "Réessayer"),
+    (Key::SetupActionCancel, "Annuler"),
+    (Key::SetupActionClose, "Fermer"),
+];

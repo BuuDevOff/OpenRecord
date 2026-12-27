@@ -13,6 +13,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- A new Windows installer, in the style of the app. It installs for everyone on
+  the computer, asks Windows for permission once, and sets up the virtual camera
+  too, unless you turn it off. Uninstalling keeps your settings and recordings.
 - Add your Twitch, YouTube or Kick channel by signing in, in Settings >
   Accounts: the server and stream key come with it. On YouTube, Go Live opens
   the broadcast. TikTok and Instagram give no key to other apps: their row
@@ -41,6 +44,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Open Record is now an alpha, no longer a pre-alpha.
 - The settings file is in version 33: version 0.1.0-alpha.2 cannot read it.
 
 ### Fixed

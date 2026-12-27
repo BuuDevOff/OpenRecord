@@ -28,7 +28,7 @@ use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings, Transparency};
 use crate::tokens::{font_size, px, radius, spacing};
 
-const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
+pub(super) const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
 
 /// How long the settings must stay unchanged before they are saved, so
 /// that dragging a slider writes the file once, not at every step.
@@ -755,7 +755,7 @@ pub(crate) fn as_the_system_asks(settings: ThemeSettings, cx: &App) -> ThemeSett
 
 /// A soft coloured light: the blurred shadow of an ellipse that draws
 /// nothing itself. The caller positions it.
-fn light(color: Hsla, width: f32, height: f32, blur: f32) -> Div {
+pub(super) fn light(color: Hsla, width: f32, height: f32, blur: f32) -> Div {
     div()
         .absolute()
         .w(px(width))

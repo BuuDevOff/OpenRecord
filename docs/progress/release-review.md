@@ -122,8 +122,7 @@ release; `cargo run -p xtask -- check-secrets` clean.
    saved key, close while recording, uninstall
    ([`../owner-checks.md`](../owner-checks.md), sections 1 to 3).
 3. The README has its screenshots and says what is not there.
-4. The version is `0.1.0-alpha.1`; the notes say unsigned, and pre-alpha
-   where it is.
+4. The notes say that it is unsigned and an alpha.
 
 ### Beta: V1 is complete, and measured
 
@@ -155,6 +154,8 @@ release; `cargo run -p xtask -- check-secrets` clean.
 **The owner published `0.1.0-alpha.1` before this gate passed** (decision of
 2026-12-24): the checks of point 2 were not done from the installer, and the
 README has no screenshots yet. The release notes say what was not tried.
+On 2026-12-27 the owner decided to call the app an alpha from
+`0.1.0-alpha.3` on, with the checks of point 2 still open.
 
 Linux and macOS are not part of these gates: their files ship marked
 untested, or not at all, until "After V1" is done.

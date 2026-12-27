@@ -13,6 +13,7 @@ use super::Key;
 /// The keys of the frame spelled as in English.
 #[cfg(test)]
 pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::TitleBarAlpha,
     Key::MarketplaceTitle,
     Key::MarketplaceSources,
     Key::MarketplaceWidgets,
@@ -28,7 +29,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
 /// The keys of the frame with their French text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // La barre de titre.
-    (Key::TitleBarPreAlpha, "pré-alpha"),
+    (Key::TitleBarAlpha, "alpha"),
     (Key::TitleBarDeveloperMode, "mode-développeur"),
     (Key::TitleBarMinimize, "Réduire"),
     (Key::TitleBarMaximize, "Agrandir"),

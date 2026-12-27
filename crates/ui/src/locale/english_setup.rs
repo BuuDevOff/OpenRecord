@@ -1,0 +1,40 @@
+//! The English table of the installer's window (ADR-0371).
+
+use super::Key;
+
+/// The keys of the installer with their text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::SetupInstall, "Install Open Record"),
+    (Key::SetupUpdate, "Update Open Record"),
+    (Key::SetupReinstall, "Reinstall Open Record"),
+    (Key::SetupVersion, "Version {version}"),
+    (Key::SetupVersionReplaces, "Version {version}, in place of {installed}"),
+    (Key::SetupCamera, "Virtual camera"),
+    (Key::SetupCameraHelp, "Shows your scene as a webcam in your calls and other apps."),
+    (Key::SetupCameraNeeds, "Needs Windows 11."),
+    (Key::SetupDesktop, "Desktop shortcut"),
+    (Key::SetupPermission, "Windows will ask for your permission once. Your settings and recordings stay."),
+    (Key::SetupInstalling, "Installing Open Record…"),
+    (Key::SetupUninstalling, "Uninstalling Open Record…"),
+    (Key::SetupInstalled, "Open Record is installed"),
+    (Key::SetupInstalledHelp, "You will find it in the Start menu."),
+    (Key::SetupInstalledNoCamera, "The virtual camera could not be set up. You can turn it on later in Open Record."),
+    (Key::SetupUninstall, "Uninstall Open Record"),
+    (Key::SetupUninstallHelp, "The app, its shortcuts and its virtual camera will be removed. Your settings and recordings stay."),
+    (Key::SetupUninstalled, "Open Record is uninstalled"),
+    (Key::SetupUninstalledHelp, "Your settings and recordings are still on this computer."),
+    (Key::SetupUninstalledCamera, "The virtual camera could not be removed."),
+    (Key::SetupNotInstalled, "Open Record was not installed"),
+    (Key::SetupNotUninstalled, "Open Record was not uninstalled"),
+    (Key::SetupRunning, "Open Record is open. Close it, then try again."),
+    (Key::SetupCameraInUse, "Another app is using the virtual camera. Close it, then try again."),
+    (Key::SetupNoSpace, "There is not enough room on the disk. Free some space, then try again."),
+    (Key::SetupDeclined, "Windows did not get your permission, so nothing was changed."),
+    (Key::SetupFailed, "Windows refused a change. Restart the computer, then try again."),
+    (Key::SetupActionInstall, "Install"),
+    (Key::SetupActionUninstall, "Uninstall"),
+    (Key::SetupActionOpen, "Open the app"),
+    (Key::SetupActionRetry, "Try again"),
+    (Key::SetupActionCancel, "Cancel"),
+    (Key::SetupActionClose, "Close"),
+];

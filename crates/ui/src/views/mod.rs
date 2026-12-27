@@ -18,6 +18,7 @@ mod safe_mode;
 mod save_order;
 mod screen_reader;
 mod settings;
+mod setup;
 mod shell;
 mod title_bar;
 mod update;
@@ -29,6 +30,7 @@ pub use projector::{CloseCause, FeedFactory, OnClose, ProjectorHost, ProjectorVi
 pub use routing_matrix::RoutingMatrixView;
 pub use routing_modes::RoutingModesView;
 pub use settings::SettingsView;
+pub use setup::{run_setup, SetupResult, SetupSystem, SetupTask};
 
 pub(crate) use shell::as_the_system_asks;
 pub use shell::{Shell, Tab};

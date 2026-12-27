@@ -79,7 +79,7 @@ pub fn title_bar(
                     .child(BRAND),
             )
             .child(chip(
-                text(Key::TitleBarPreAlpha, language),
+                text(Key::TitleBarAlpha, language),
                 palette.border,
                 palette,
             ))
@@ -185,6 +185,61 @@ pub(crate) fn panel_bar(
     } else {
         bar.child(div().w(px(spacing::M)))
     }
+}
+
+/// The bar of the installer's window (ADR-0371), which keeps its size:
+/// the brand, then the minimize and close buttons.
+pub(crate) fn setup_bar(
+    logo: &Arc<Image>,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let font = icon_font(cx);
+    let language = locale::language(cx);
+    let brand = drag_area("setup-bar-brand")
+        .flex_1()
+        .h_full()
+        .pl(px(spacing::L))
+        .flex()
+        .items_center()
+        .gap(px(spacing::S))
+        .child(img(Arc::clone(logo)).flex_none().size(px(22.0)))
+        .child(
+            div()
+                .text_size(px(font_size::TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(BRAND),
+        );
+    div()
+        .id("setup-bar")
+        .flex_none()
+        .h(px(HEIGHT))
+        .bg(palette.window_plate)
+        .flex()
+        .items_center()
+        .child(brand)
+        .child(window_button(
+            ("minimize", WindowControlArea::Min),
+            (MINIMIZE, text(Key::TitleBarMinimize, language)),
+            font,
+            (palette.raised, palette.text),
+            palette,
+            window,
+            cx,
+        ))
+        .child(window_button(
+            ("close", WindowControlArea::Close),
+            (CLOSE, text(Key::TitleBarClose, language)),
+            font,
+            (
+                with_alpha(tokens::CLOSE_RED, 1.0),
+                with_alpha(tokens::WHITE, 1.0),
+            ),
+            palette,
+            window,
+            cx,
+        ))
 }
 
 /// A small badge next to the name: the release stage, and in debug
@@ -414,7 +469,7 @@ mod tests {
                 .map(|language| text(key, language))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(said(Key::TitleBarPreAlpha), ["pre-alpha", "pré-alpha"]);
+        assert_eq!(said(Key::TitleBarAlpha), ["alpha", "alpha"]);
         assert_eq!(
             said(Key::TitleBarDeveloperMode),
             ["developer-mode", "mode-développeur"]

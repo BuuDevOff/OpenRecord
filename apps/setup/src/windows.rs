@@ -13,14 +13,20 @@ use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::program_setup::{
+    Found, ProgramSetup, SetupChoices, SetupDone, SetupProblem,
+};
+use openrecord_platform::{SystemAnimations, SystemDisplayLanguages, SystemHighContrast};
+use openrecord_ui::{run_setup, SetupSystem, SetupTask};
 use openrecord_virtual_camera::setup as camera;
-use openrecord_virtual_camera::setup::Machine;
-use openrecord_virtual_camera::windows::current_user_sid;
+use openrecord_virtual_camera::setup::{Machine, MIN_WINDOWS_BUILD};
 use openrecord_virtual_camera::windows::setup::{
     LaunchError, Launcher, ShellLauncher, SystemMachine,
 };
+use openrecord_virtual_camera::windows::{current_user_sid, Environment, SystemEnvironment};
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -36,7 +42,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::LibraryLoader::{
     SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+};
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -47,7 +55,7 @@ use windows::Win32::UI::Shell::{
     IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
 };
 
-use crate::arguments::{parse, CommandLine, Start, Step};
+use crate::arguments::{parse, Choice, CommandLine, Start, Step};
 use crate::pack;
 use crate::start::{self, Choices, Desk, OwnCopy, UPDATE_WAIT};
 use crate::step::{self, Camera, Entry, Host, Install, Outcome, Place, PROGRAM, UNINSTALLER};
@@ -99,19 +107,72 @@ pub fn run() -> i32 {
 }
 
 fn begin(asked: Start) -> Outcome {
-    let desk = System;
-    if !asked.silent {
-        // Its window comes next (ADR-0371).
-        return Outcome::BadArguments;
-    }
-    if crate::PACK.is_empty() {
-        return start::uninstall(&desk);
-    }
-    let outcome = start::install(&desk, Choices::UPDATE, UPDATE_WAIT);
-    if outcome.is_done() && asked.relaunch {
-        desk.open_program();
+    let uninstalls = crate::PACK.is_empty();
+    let task = match (uninstalls, asked.silent) {
+        (true, false) => Some(SetupTask::Uninstall),
+        (false, false) => Some(SetupTask::Install),
+        (false, true) if !asked.hidden => Some(SetupTask::Update),
+        (_, true) => None,
+    };
+    let shown = task.and_then(|task| {
+        let system = SetupSystem {
+            languages: Arc::new(SystemDisplayLanguages),
+            contrast: Arc::new(SystemHighContrast),
+            motion: Arc::new(SystemAnimations),
+        };
+        run_setup(Arc::new(System), task, &system)
+    });
+    let outcome = match shown {
+        Some(result) => Outcome::from(result),
+        // An update goes on without a window that could not open.
+        None if !asked.silent => Outcome::Failed,
+        None if uninstalls => start::uninstall(&System),
+        None => start::install(&System, Choices::UPDATE, UPDATE_WAIT),
+    };
+    if outcome.is_done() && asked.silent && asked.relaunch {
+        System.open_program();
     }
     outcome
+}
+
+/// What the window asks for, done.
+impl ProgramSetup for System {
+    fn find(&self) -> Found {
+        Found {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            installed: [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
+                .into_iter()
+                .find_map(|root| listed(root, "DisplayVersion")),
+            camera: runs_cameras().then(|| self.has_camera()),
+            desktop: self.has_shortcut(Place::Desktop)
+                || self.own_copy().is_some_and(|copy| copy.on_desktop),
+        }
+    }
+
+    fn install(&self, choices: SetupChoices) -> Result<SetupDone, SetupProblem> {
+        let camera = if runs_cameras() {
+            Choice::from(choices.camera)
+        } else {
+            Choice::Keep
+        };
+        let choices = Choices {
+            camera,
+            desktop: choices.desktop.into(),
+        };
+        start::install(self, choices, Duration::ZERO).into()
+    }
+
+    fn update(&self) -> Result<SetupDone, SetupProblem> {
+        start::install(self, Choices::UPDATE, UPDATE_WAIT).into()
+    }
+
+    fn uninstall(&self) -> Result<SetupDone, SetupProblem> {
+        start::uninstall(self).into()
+    }
+
+    fn open(&self) {
+        self.open_program();
+    }
 }
 
 /// The step with administrator rights.
@@ -430,16 +491,16 @@ fn running(name: &str) -> Vec<PathBuf> {
     found
 }
 
-/// The folder of a copy an older installer put in this person's folders.
-fn own_copy_dir() -> Option<PathBuf> {
-    let (key, value) = (wide(UNINSTALL_KEY), wide("InstallLocation"));
+/// A text of Open Record's entry in the list of programs under `root`.
+fn listed(root: HKEY, value: &str) -> Option<String> {
+    let (key, value) = (wide(UNINSTALL_KEY), wide(value));
     let mut buffer = vec![0_u16; 1024];
     let mut size = u32::try_from(buffer.len() * 2).ok()?;
     // SAFETY: both names are NUL-terminated and the buffer is writable for
     // `size` bytes, all alive for the call.
     let status = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             PCWSTR(key.as_ptr()),
             PCWSTR(value.as_ptr()),
             RRF_RT_REG_SZ,
@@ -449,8 +510,20 @@ fn own_copy_dir() -> Option<PathBuf> {
         )
     };
     let end = buffer.iter().position(|unit| *unit == 0)?;
-    let dir = PathBuf::from(OsString::from_wide(&buffer[..end]));
-    (status == ERROR_SUCCESS && dir.is_absolute() && dir.join(UNINSTALLER).is_file()).then_some(dir)
+    (status == ERROR_SUCCESS && end > 0).then(|| String::from_utf16_lossy(&buffer[..end]))
+}
+
+/// The folder of a copy an older installer put in this person's folders.
+fn own_copy_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(listed(HKEY_CURRENT_USER, "InstallLocation")?);
+    (dir.is_absolute() && dir.join(UNINSTALLER).is_file()).then_some(dir)
+}
+
+/// Whether this Windows can have a virtual camera.
+fn runs_cameras() -> bool {
+    SystemEnvironment
+        .os_build()
+        .is_some_and(|build| build >= MIN_WINDOWS_BUILD)
 }
 
 fn same_file(one: &Path, other: &Path) -> bool {

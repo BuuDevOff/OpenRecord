@@ -2,7 +2,7 @@
 
 ## Project status
 
-Open Record is **pre-alpha**: the Windows app records, previews and recovers
+Open Record is **alpha**: the Windows app records, previews and recovers
 recordings, but it is not yet a shipping product. Its releases are
 pre-releases for testers and are not code-signed. This policy is in place
 early so that security research on `main` and on the alpha and beta builds
@@ -12,8 +12,8 @@ has a clear reporting channel from day one.
 
 | Version        | Supported for security fixes      |
 |----------------|-----------------------------------|
-| `main`         | yes (best effort, pre-alpha)      |
-| newest `v0.x`  | yes (best effort, pre-alpha)      |
+| `main`         | yes (best effort, alpha)      |
+| newest `v0.x`  | yes (best effort, alpha)      |
 | any `v1.x`     | planned, on reaching stable       |
 
 A fix goes into `main` and the next `v0.x`; older `v0.x` versions are not
@@ -102,4 +102,4 @@ Open Record aims to:
 
 Which of these the code already does, and where, is in the threat model
 above; the rest are goals, not guarantees. Until the first release, treat
-Open Record as pre-alpha software.
+Open Record as alpha software.

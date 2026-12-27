@@ -51,6 +51,6 @@ pub use theme::{
     MIN_TEXT_PANEL_ALPHA,
 };
 pub use views::{
-    CloseCause, FeedFactory, OnClose, ProductionView, ProjectorHost, ProjectorView,
-    RoutingMatrixView, SettingsView, Shell, Tab,
+    run_setup, CloseCause, FeedFactory, OnClose, ProductionView, ProjectorHost, ProjectorView,
+    RoutingMatrixView, SettingsView, SetupResult, SetupSystem, SetupTask, Shell, Tab,
 };

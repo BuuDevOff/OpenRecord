@@ -46,6 +46,16 @@ impl Choice {
     }
 }
 
+impl From<bool> for Choice {
+    fn from(on: bool) -> Self {
+        if on {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+}
+
 /// What the step with administrator rights does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {

@@ -4559,9 +4559,77 @@ keys! {
     /// Channels suspended rather than sent anything early; `{count}`.
     DelayQuickChannelsSuspended = "production.delay.channels_suspended",
 
+    // The installer's own window (ADR-0371).
+    /// The installer's window: its title on a computer without Open Record.
+    SetupInstall = "setup.install.title",
+    /// Its title when another version is installed.
+    SetupUpdate = "setup.update.title",
+    /// Its title when this version is installed.
+    SetupReinstall = "setup.reinstall.title",
+    /// The version it installs; `{version}`.
+    SetupVersion = "setup.version",
+    /// The same over another one; `{version}` and `{installed}`.
+    SetupVersionReplaces = "setup.version_replaces",
+    /// The choice of the virtual camera.
+    SetupCamera = "setup.camera",
+    /// What it is for.
+    SetupCameraHelp = "setup.camera.help",
+    /// Why it cannot be chosen before Windows 11.
+    SetupCameraNeeds = "setup.camera.needs",
+    /// The choice of the desktop shortcut.
+    SetupDesktop = "setup.desktop",
+    /// What comes after the button is pressed.
+    SetupPermission = "setup.permission",
+    /// While it installs.
+    SetupInstalling = "setup.installing",
+    /// While it uninstalls.
+    SetupUninstalling = "setup.uninstalling",
+    /// It is installed.
+    SetupInstalled = "setup.installed",
+    /// Where to find it.
+    SetupInstalledHelp = "setup.installed.help",
+    /// It is installed but its camera is not.
+    SetupInstalledNoCamera = "setup.installed.no_camera",
+    /// The uninstaller's title.
+    SetupUninstall = "setup.uninstall.title",
+    /// What goes and what stays.
+    SetupUninstallHelp = "setup.uninstall.help",
+    /// It is uninstalled.
+    SetupUninstalled = "setup.uninstalled",
+    /// What stayed.
+    SetupUninstalledHelp = "setup.uninstalled.help",
+    /// Its camera did not go.
+    SetupUninstalledCamera = "setup.uninstalled.camera",
+    /// It failed.
+    SetupNotInstalled = "setup.not_installed",
+    /// The removal failed.
+    SetupNotUninstalled = "setup.not_uninstalled",
+    /// Why: it is open.
+    SetupRunning = "setup.problem.running",
+    /// Why: its camera is in use.
+    SetupCameraInUse = "setup.problem.camera",
+    /// Why: no room.
+    SetupNoSpace = "setup.problem.space",
+    /// Why: no permission.
+    SetupDeclined = "setup.problem.declined",
+    /// Why: anything else.
+    SetupFailed = "setup.problem.failed",
+    /// The button that installs.
+    SetupActionInstall = "setup.action.install",
+    /// The button that uninstalls.
+    SetupActionUninstall = "setup.action.uninstall",
+    /// The button that opens the installed app.
+    SetupActionOpen = "setup.action.open",
+    /// The button that starts again.
+    SetupActionRetry = "setup.action.retry",
+    /// The button that leaves without a change.
+    SetupActionCancel = "setup.action.cancel",
+    /// The button that closes the window at the end.
+    SetupActionClose = "setup.action.close",
+
     // The window's frame: the title bar and the Marketplace tab.
     /// The title bar's badge of the release stage, in small letters.
-    TitleBarPreAlpha = "window.title_bar.pre_alpha",
+    TitleBarAlpha = "window.title_bar.alpha",
     /// The title bar's badge of a debug build, in small letters.
     TitleBarDeveloperMode = "window.title_bar.developer_mode",
     /// The window button that minimizes the window.

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Open Record is in pre-alpha; please
+        Thanks for reporting a bug. Open Record is in alpha; please
         note that most features are not yet implemented. For security
         issues, use the private process in `SECURITY.md` instead.
   - type: textarea

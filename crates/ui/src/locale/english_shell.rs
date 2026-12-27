@@ -11,7 +11,7 @@ use super::Key;
 /// is, and the clauses the System section joins into a line.
 #[cfg(test)]
 pub(super) const FRAGMENTS: &[Key] = &[
-    Key::TitleBarPreAlpha,
+    Key::TitleBarAlpha,
     Key::TitleBarDeveloperMode,
     Key::SystemAdapterSoftware,
     Key::SystemWarpAvailable,
@@ -26,7 +26,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
 /// The keys of the frame with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The title bar.
-    (Key::TitleBarPreAlpha, "pre-alpha"),
+    (Key::TitleBarAlpha, "alpha"),
     (Key::TitleBarDeveloperMode, "developer-mode"),
     (Key::TitleBarMinimize, "Minimize"),
     (Key::TitleBarMaximize, "Maximize"),

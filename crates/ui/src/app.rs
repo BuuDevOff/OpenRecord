@@ -82,7 +82,7 @@ pub fn run(services: UiServices) -> bool {
 /// `quit` when it could not open: GPUI ends its loop when the last window
 /// closes, so one that never opened would leave the process running with
 /// nothing on screen, answering the later starts in its place (ADR-0314).
-fn await_window<W: 'static>(
+pub(crate) fn await_window<W: 'static>(
     opening: Task<gpui::Result<W>>,
     opened: Rc<Cell<bool>>,
     quit: impl FnOnce(&App) + 'static,

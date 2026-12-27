@@ -165,9 +165,10 @@ Virtual camera and installer:
   prompt went. On 2026-12-24 the owner reported that the camera works in
   the Windows Camera app. Left: one meeting application, the rename and
   the removal.
-- [ ] The installer, from the artifacts of a `release` run started by
-  hand (`gh workflow run release.yml`, which publishes nothing):
-  install, start, turn on system notifications (Settings > General), put
+- [ ] The installer (ADR-0371), from the artifacts of a `release` run
+  started by hand (`gh workflow run release.yml`, which publishes
+  nothing): the permission prompt, an update over 0.1.0-alpha.2, then
+  start, turn on system notifications (Settings > General), put
   another window in front and let a recording be converted (Settings >
   Recording): the toast shows. Then uninstall. Only an installed copy
   can show a toast (ADR-0247); the installer's whole life is checked in
