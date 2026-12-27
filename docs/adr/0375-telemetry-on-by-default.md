@@ -37,7 +37,14 @@ on by default in stable ones with a way to turn it off.
    bearable for a report the user asked to send. Now the lines of the log are
    cut to their fixed words, numbers and a few listed fields before they
    leave. The log on the computer is unchanged.
-6. **A build made from the source in debug mode sends nothing by itself.**
+6. **The setup opens on its terms.** Before any choice, it shows the terms of
+   that version: a test phase or not, provided as is, what the person answers
+   for, and the telemetry. In an alpha or a beta, taking part includes sending
+   it; who does not agree is told to wait for a stable version. "Accept and
+   continue" goes on, and nothing is installed before it. An automatic update
+   and a silent installation do not show them: the first steps of the app
+   still say what is sent.
+7. **A build made from the source in debug mode sends nothing by itself.**
 
 ## Consequences
 
@@ -50,6 +57,9 @@ on by default in stable ones with a way to turn it off.
   sending such data without consent, when the service does not need it, may
   not be allowed (ePrivacy directive, article 5(3); in France, article 82 of
   the Data Protection Act). The owner decides, with legal advice.
+  The terms describe the telemetry as part of a test the person joins. Whether
+  accepting terms as a whole is a valid consent is for a lawyer to say. Their
+  wording is a draft until the owner approves it.
 
 ## Alternatives considered
 

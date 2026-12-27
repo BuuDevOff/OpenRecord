@@ -15,7 +15,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 - A new Windows installer, in the style of the app. It installs for everyone on
   the computer, asks Windows for permission once, and sets up the virtual camera
-  too, unless you turn it off. Uninstalling keeps your settings and recordings.
+  too, unless you turn it off. It opens on the terms of use. Uninstalling keeps your settings and recordings.
 - First steps, once when Open Record opens: pick your theme, take a short tour
   of the studio and add your channels. You can skip any of it, and see it again
   from Settings > General.

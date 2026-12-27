@@ -4617,6 +4617,40 @@ keys! {
     SetupDeclined = "setup.problem.declined",
     /// Why: anything else.
     SetupFailed = "setup.problem.failed",
+    /// The installer's first step: its terms.
+    SetupStepTerms = "setup.step.terms",
+    /// The heading of the terms, shown before anything is chosen.
+    SetupTerms = "setup.terms",
+    /// Terms: this is a test version.
+    SetupTermsTestTitle = "setup.terms.test_title",
+    /// What an alpha is.
+    SetupTermsAlpha = "setup.terms.alpha",
+    /// What a beta is.
+    SetupTermsBeta = "setup.terms.beta",
+    /// Terms: no warranty.
+    SetupTermsAsIsTitle = "setup.terms.as_is_title",
+    /// The licence, the lack of warranty and its limit.
+    SetupTermsAsIs = "setup.terms.as_is",
+    /// Terms: what the person answers for.
+    SetupTermsUseTitle = "setup.terms.use_title",
+    /// Their responsibility for what they record and stream.
+    SetupTermsUse = "setup.terms.use",
+    /// Terms of an alpha or a beta: the telemetry (ADR-0375).
+    SetupTermsJoinTitle = "setup.terms.join_title",
+    /// What the person agrees to by taking part.
+    SetupTermsJoin = "setup.terms.join",
+    /// Terms of a stable version: the telemetry (ADR-0375).
+    SetupTermsStableTitle = "setup.terms.stable_title",
+    /// What a stable version sends, and how to stop it.
+    SetupTermsStable = "setup.terms.stable",
+    /// Terms: what the data hold.
+    SetupTermsDataTitle = "setup.terms.data_title",
+    /// What is never sent, how long the rest is kept, and when it starts.
+    SetupTermsData = "setup.terms.data",
+    /// The button to the page that lists every field sent.
+    SetupTermsMore = "setup.terms.more",
+    /// The button that accepts the terms and goes on.
+    SetupTermsAccept = "setup.terms.accept",
     /// The button that installs.
     SetupActionInstall = "setup.action.install",
     /// The button that uninstalls.

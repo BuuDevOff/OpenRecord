@@ -16,8 +16,8 @@ use std::time::Duration;
 use gpui::{
     div, img, linear_color_stop, linear_gradient, point, prelude::*, relative, size, Animation,
     AnimationExt, App, Bounds, Context, Div, FocusHandle, FontWeight, Image, ImageFormat,
-    KeyDownEvent, Render, Role, SharedString, Stateful, TitlebarOptions, Window, WindowBounds,
-    WindowOptions,
+    KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 use openrecord_application::ports::program_setup::{
@@ -26,8 +26,10 @@ use openrecord_application::ports::program_setup::{
 use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
 use openrecord_application::ports::system_motion::SystemMotion;
+use openrecord_application::ports::telemetry_consent::TelemetryRule;
 use openrecord_application::ports::window_backdrop::{WindowBackdrop, CORNER_RADIUS};
 
+use super::settings::statistics_choices::FIELDS_PAGE;
 use super::shell::{light, LOGO_PNG};
 use super::title_bar::setup_bar;
 use crate::app::await_window;
@@ -44,7 +46,7 @@ use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 
 /// The size of the installer's window, in logical pixels.
 const INSTALL_WIDTH: f32 = 860.0;
-const HEIGHT: f32 = 520.0;
+const HEIGHT: f32 = 580.0;
 /// Width of the half with the studio in small, and of that drawing.
 const HERO: f32 = 396.0;
 const STUDIO: f32 = 340.0;
@@ -56,6 +58,12 @@ const WIDTH: f32 = 500.0;
 const UNINSTALL_HEIGHT: f32 = 270.0;
 /// Its height when it only shows the progress of an update.
 const UPDATE_HEIGHT: f32 = 170.0;
+
+/// How far an arrow and a page key move the terms.
+const LINE: f32 = 40.0;
+const PAGE: f32 = 200.0;
+/// Width of the titles of the terms.
+const TERM: f32 = 190.0;
 
 /// Height of the progress bar.
 const BAR: f32 = 6.0;
@@ -170,6 +178,28 @@ fn title(task: SetupTask, found: &Found) -> Key {
     }
 }
 
+/// The titles and paragraphs of the terms of `version`.
+fn terms_of(version: &str) -> Vec<(Key, Key)> {
+    let as_is = (Key::SetupTermsAsIsTitle, Key::SetupTermsAsIs);
+    let own = (Key::SetupTermsUseTitle, Key::SetupTermsUse);
+    let data = (Key::SetupTermsDataTitle, Key::SetupTermsData);
+    match TelemetryRule::of(version) {
+        TelemetryRule::Required => {
+            let stage = if version.contains("-beta") {
+                Key::SetupTermsBeta
+            } else {
+                Key::SetupTermsAlpha
+            };
+            let join = (Key::SetupTermsJoinTitle, Key::SetupTermsJoin);
+            vec![(Key::SetupTermsTestTitle, stage), as_is, own, join, data]
+        }
+        TelemetryRule::UnlessRefused => {
+            let sends = (Key::SetupTermsStableTitle, Key::SetupTermsStable);
+            vec![as_is, own, sends, data]
+        }
+    }
+}
+
 /// Why it did not work, and what to do.
 fn reason(problem: SetupProblem) -> Key {
     match problem {
@@ -183,6 +213,8 @@ fn reason(problem: SetupProblem) -> Key {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
+    /// The terms, before an installation is chosen (ADR-0375).
+    Terms,
     /// The person has not started it.
     Asking,
     Working,
@@ -202,6 +234,8 @@ struct SetupView {
     /// Whether the compositor rounds the window.
     rounded: bool,
     logo: Arc<Image>,
+    /// Where the terms are read.
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
@@ -232,7 +266,12 @@ impl SetupView {
             task,
             found,
             choices,
-            stage: Stage::Asking,
+            stage: if task == SetupTask::Install {
+                Stage::Terms
+            } else {
+                Stage::Asking
+            },
+            scroll: ScrollHandle::new(),
             ended,
             settings,
             rounded: false,
@@ -279,6 +318,11 @@ impl SetupView {
     fn act(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         match (self.stage, self.task) {
             (Stage::Working, _) => {}
+            (Stage::Terms, _) => {
+                self.stage = Stage::Asking;
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
             (Stage::Asking | Stage::Ended(Err(_)), _) => self.start(window, cx),
             (Stage::Ended(Ok(_)), SetupTask::Uninstall) => window.remove_window(),
             (Stage::Ended(Ok(_)), _) => {
@@ -298,12 +342,71 @@ impl SetupView {
         match event.keystroke.key.as_str() {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
+            "down" if self.stage == Stage::Terms => self.read_on(LINE, cx),
+            "up" if self.stage == Stage::Terms => self.read_on(-LINE, cx),
+            "pagedown" if self.stage == Stage::Terms => self.read_on(PAGE, cx),
+            "pageup" if self.stage == Stage::Terms => self.read_on(-PAGE, cx),
             "escape" if self.stage != Stage::Working => window.remove_window(),
             // On a control, Enter is that control's.
             "enter" if self.focus.is_focused(window) && !event.is_held => self.act(window, cx),
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    /// Move the terms by `by`, no further than their ends.
+    fn read_on(&self, by: f32, cx: &mut Context<'_, Self>) {
+        let at = self.scroll.offset();
+        let end = self.scroll.max_offset().y;
+        self.scroll
+            .set_offset(point(at.x, (at.y - px(by)).clamp(-end, px(0.0))));
+        cx.notify();
+    }
+
+    /// The terms of this version: a test version says what taking part
+    /// means, a stable one where to turn the telemetry off.
+    fn terms(&self, palette: &Palette, cx: &App) -> impl IntoElement {
+        let language = locale::language(cx);
+        let said = terms_of(&self.found.version)
+            .into_iter()
+            .map(|(title, body)| {
+                let (title, body) = (text(title, language), text(body, language));
+                div()
+                    .id(title)
+                    .role(Role::Label)
+                    .aria_label(format!("{title}. {body}"))
+                    .flex()
+                    .gap(px(spacing::L))
+                    .line_height(px(line_height::BODY))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(TERM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(palette.text_muted)
+                            .child(body),
+                    )
+            });
+        glass_panel(palette).flex_1().min_h_0().child(
+            div()
+                .id("setup-terms")
+                .debug_selector(|| "setup-terms".to_owned())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .gap(px(spacing::M))
+                .p(px(spacing::L))
+                .children(said),
+        )
     }
 
     /// The heading, and the sentence under it.
@@ -313,7 +416,7 @@ impl SetupView {
             Stage::Asking if self.task == SetupTask::Uninstall => {
                 (Key::SetupUninstall, say(Key::SetupUninstallHelp))
             }
-            Stage::Asking | Stage::Working => {
+            Stage::Terms | Stage::Asking | Stage::Working => {
                 let version = self.found.version.as_str();
                 let line = match self.found.installed.as_deref() {
                     _ if self.task == SetupTask::Uninstall => String::new(),
@@ -327,6 +430,7 @@ impl SetupView {
                 let heading = match (self.stage, self.task) {
                     (Stage::Working, SetupTask::Uninstall) => Key::SetupUninstalling,
                     (Stage::Working, _) => Key::SetupInstalling,
+                    (Stage::Terms, _) => Key::SetupTerms,
                     _ => title(self.task, &self.found),
                 };
                 (heading, line.into())
@@ -398,15 +502,17 @@ impl SetupView {
     fn steps(&self, palette: &Palette, cx: &App) -> impl IntoElement {
         let language = locale::language(cx);
         let names = [
+            Key::SetupStepTerms,
             Key::SetupStepChoose,
             Key::SetupStepInstall,
             Key::SetupStepReady,
         ]
         .map(|key| text(key, language));
         let at = match self.stage {
-            Stage::Asking => 0,
-            Stage::Working | Stage::Ended(Err(_)) => 1,
-            Stage::Ended(Ok(_)) => 2,
+            Stage::Terms => 0,
+            Stage::Asking => 1,
+            Stage::Working | Stage::Ended(Err(_)) => 2,
+            Stage::Ended(Ok(_)) => 3,
         };
         steps(&names, at, names[at].to_owned(), palette)
     }
@@ -453,7 +559,7 @@ impl SetupView {
         let mark = match self.stage {
             Stage::Ended(Ok(_)) => Some((IconName::Check, palette.accent_text)),
             Stage::Ended(Err(_)) => Some((IconName::Warning, palette.error_text)),
-            Stage::Asking | Stage::Working => None,
+            Stage::Terms | Stage::Asking | Stage::Working => None,
         };
         div()
             .id("setup-heading")
@@ -542,6 +648,10 @@ impl SetupView {
     ) -> impl IntoElement {
         let uninstalls = self.task == SetupTask::Uninstall;
         let (leave, act) = match self.stage {
+            Stage::Terms => (
+                Some(Key::SetupActionCancel),
+                (Key::SetupTermsAccept, ButtonKind::Primary),
+            ),
             Stage::Asking if uninstalls => (
                 Some(Key::SetupActionCancel),
                 (Key::SetupActionUninstall, ButtonKind::Danger),
@@ -579,10 +689,23 @@ impl SetupView {
         let act = button("setup-act", text(act.0, language), act.1, false, palette)
             .debug_selector(|| "setup-act".to_owned())
             .on_click(cx.listener(|view, _, window, cx| view.act(window, cx)));
+        let more = (self.stage == Stage::Terms).then(|| {
+            let more = button(
+                "setup-terms-more",
+                text(Key::SetupTermsMore, language),
+                ButtonKind::Quiet,
+                false,
+                palette,
+            )
+            .on_click(|_, _, cx| cx.open_url(FIELDS_PAGE));
+            tab_stop(more, "setup-terms-more", radius::MD, palette, window, cx)
+        });
         div()
             .flex()
             .justify_end()
             .gap(px(spacing::S))
+            .children(more)
+            .child(div().flex_1())
             .children(leave)
             .child(tab_stop(act, "setup-act", radius::MD, palette, window, cx))
     }
@@ -693,6 +816,9 @@ impl Render for SetupView {
         if installs && matches!(self.stage, Stage::Ended(Ok(_))) && self.found.installed.is_none() {
             content = content.child(Self::next(&palette, cx));
         }
+        if self.stage == Stage::Terms {
+            content = content.child(self.terms(&palette, cx));
+        }
         if asks_to_install {
             content = content.child(self.options(&palette, window, cx)).child(
                 div()
@@ -703,12 +829,16 @@ impl Render for SetupView {
             );
         }
         let content = content
-            .child(div().flex_1())
+            // The terms take what is left.
+            .when(self.stage != Stage::Terms, |content| {
+                content.child(div().flex_1())
+            })
             .child(self.buttons(&palette, window, cx));
         let step = match self.stage {
-            Stage::Asking => 0_usize,
-            Stage::Working => 1,
-            Stage::Ended(_) => 2,
+            Stage::Terms => 0_usize,
+            Stage::Asking => 1,
+            Stage::Working => 2,
+            Stage::Ended(_) => 3,
         };
         div()
             .size_full()
@@ -742,7 +872,10 @@ impl Render for SetupView {
                     .min_h_0()
                     .flex()
                     .bg(palette.window_plate)
-                    .children(installs.then(|| self.hero(&palette, cx)))
+                    // The terms are read over the whole width.
+                    .children(
+                        (installs && self.stage != Stage::Terms).then(|| self.hero(&palette, cx)),
+                    )
                     .child(
                         div()
                             .flex_1()

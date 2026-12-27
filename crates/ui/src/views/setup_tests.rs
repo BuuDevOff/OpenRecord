@@ -93,6 +93,16 @@ impl Opened {
         Self { cx, view, ended }
     }
 
+    /// The installer past its terms.
+    fn agreed(fake: &Arc<Fake>, language: &str) -> Self {
+        let mut opened = Self::new(fake, SetupTask::Install, language);
+        opened.settle();
+        assert_eq!(opened.stage(), Stage::Terms);
+        opened.click("setup-act");
+        assert!(fake.asked().is_empty(), "agreeing installs nothing");
+        opened
+    }
+
     fn settle(&mut self) {
         self.cx.run_until_parked();
         if self.cx.windows().is_empty() {
@@ -127,7 +137,7 @@ impl Opened {
 #[test]
 fn it_installs_with_the_camera_and_the_shortcut_unless_told_otherwise() {
     let fake = Fake::new(None, Some(false));
-    let mut opened = Opened::new(&fake, SetupTask::Install, "en-US");
+    let mut opened = Opened::agreed(&fake, "en-US");
     let tree = opened.tree();
     for said in ["Install Open Record. Version 2.0.0", "Virtual camera."] {
         assert!(tree.contains(said), "{said}: {tree}");
@@ -142,10 +152,43 @@ fn it_installs_with_the_camera_and_the_shortcut_unless_told_otherwise() {
 }
 
 #[test]
+fn the_terms_are_those_of_the_version_and_can_be_read_to_the_end() {
+    let shown = |version: &str, language: &str| {
+        let mut fake = Fake::new(None, Some(false));
+        Arc::get_mut(&mut fake).unwrap().found.version = version.into();
+        let mut opened = Opened::new(&fake, SetupTask::Install, language);
+        let tree = opened.tree();
+        assert!(
+            language != "en-US" || tree.contains("Terms of use"),
+            "{tree}"
+        );
+        // The test's letters are wider than the real ones, so they scroll.
+        for _ in 0..20 {
+            opened.cx.simulate_keystrokes("pagedown");
+        }
+        opened.settle();
+        let scroll = opened
+            .view
+            .read_with(&opened.cx, |view, _| view.scroll.clone());
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "{version}");
+        tree
+    };
+    let alpha = shown("0.1.0-alpha.3", "en-US");
+    shown("0.1.0-alpha.3", "fr-FR");
+    shown("1.0.0", "fr-FR");
+    assert!(alpha.contains("without any warranty"));
+    assert!(alpha.contains("This is an alpha"));
+    assert!(alpha.contains("Essential to the test"));
+    assert!(shown("1.0.0-beta.1", "en-US").contains("This is a beta"));
+    let stable = shown("1.0.0", "en-US");
+    assert!(!stable.contains("test phase") && !stable.contains("Essential"));
+    assert!(stable.contains("Privacy turns them off"));
+}
+
+#[test]
 fn the_switches_change_what_is_installed() {
     let fake = Fake::new(None, Some(false));
-    let mut opened = Opened::new(&fake, SetupTask::Install, "en-US");
-    opened.settle();
+    let mut opened = Opened::agreed(&fake, "en-US");
     opened.click("setup-camera");
     opened.click("setup-desktop");
     opened.click("setup-act");
@@ -155,7 +198,7 @@ fn the_switches_change_what_is_installed() {
 #[test]
 fn before_windows_11_the_camera_cannot_be_chosen() {
     let fake = Fake::new(Some("1.0.0"), None);
-    let mut opened = Opened::new(&fake, SetupTask::Install, "fr-FR");
+    let mut opened = Opened::agreed(&fake, "fr-FR");
     let tree = opened.tree();
     assert!(tree.contains("Nécessite Windows 11."), "{tree}");
     assert!(tree.contains("Mettre à jour Open Record"), "{tree}");
@@ -175,8 +218,7 @@ fn every_problem_is_said_and_can_be_tried_again() {
         (SetupProblem::Failed, "Restart the computer"),
     ] {
         let fake = Fake::new(None, Some(false)).answers(Err(problem));
-        let mut opened = Opened::new(&fake, SetupTask::Install, "en-US");
-        opened.settle();
+        let mut opened = Opened::agreed(&fake, "en-US");
         opened.click("setup-act");
         let tree = opened.tree();
         assert!(tree.contains("was not installed"), "{tree}");
@@ -278,6 +320,12 @@ fn everything_fits_in_the_window_in_both_languages() {
             let fake = Fake::new(Some("1.0.0"), camera);
             let mut opened = Opened::new(&fake, SetupTask::Install, language);
             opened.settle();
+            let act = opened.cx.debug_bounds("setup-act").expect("drawn");
+            assert!(act.bottom() <= px(HEIGHT), "{language}: {act:?}");
+            let terms = opened.cx.debug_bounds("setup-terms").expect("drawn");
+            assert!(terms.bottom() < act.top(), "{language}");
+            assert!(terms.size.height > px(200.0), "{language}: {terms:?}");
+            opened.click("setup-act");
             let act = opened.cx.debug_bounds("setup-act").expect("drawn");
             assert!(act.bottom() <= px(HEIGHT), "{language}: {act:?}");
             let desktop = opened.cx.debug_bounds("setup-desktop").expect("drawn");

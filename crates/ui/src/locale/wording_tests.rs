@@ -56,6 +56,10 @@ const CAUSE_SLOTS: &[&str] = &["error", "reason", "problem", "cause", "why"];
 /// with the reason. They hold in every language.
 const CATALOG_ALLOWED: &[(&str, &str)] = &[
     (
+        "setup.terms.stable",
+        "terms: what is sent, no failure happened",
+    ),
+    (
         "settings.privacy.telemetry",
         "the title of the setting for crash and error reports; nothing failed",
     ),

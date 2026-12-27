@@ -13,9 +13,10 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 
 foreach ($language in 'en', 'fr') {
-    Save-Window $Program "setup-1-$language" $Pictures -arguments 'setup', $language
-    Save-Window $Program "setup-2-$language" $Pictures -arguments 'working', $language -keys '{ENTER}'
-    Save-Window $Program "setup-3-$language" $Pictures -arguments 'installed', $language -keys '{ENTER}'
+    Save-Window $Program "setup-0-$language" $Pictures -arguments 'setup', $language
+    Save-Window $Program "setup-1-$language" $Pictures -arguments 'setup', $language -keys '{ENTER}'
+    Save-Window $Program "setup-2-$language" $Pictures -arguments 'working', $language -keys '{ENTER}{ENTER}'
+    Save-Window $Program "setup-3-$language" $Pictures -arguments 'installed', $language -keys '{ENTER}{ENTER}'
     Save-Window $Program "uninstall-$language" $Pictures -arguments 'uninstall', $language
     Save-Window $Program "update-$language" $Pictures -arguments 'update', $language
     foreach ($page in 0..5) {
