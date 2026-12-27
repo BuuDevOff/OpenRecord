@@ -344,7 +344,8 @@ impl Drop for TempDir {
 fn usage_counts_what_was_started_and_for_how_long() {
     let dir = TempDir::new("usage");
     let file = dir.0.join(USAGE_FILE);
-    let before = SystemTime::now() - Duration::from_hours(8 * 24);
+    // An hour short of eight whole days: a slow computer stays in the eighth.
+    let before = SystemTime::now() - Duration::from_hours(8 * 24 - 1);
     UsageLog::begin(&file, "1.0.0", true, before).end();
     let log = UsageLog::begin(&file, "1.0.0", false, before);
     let mut now = Instant::now();
