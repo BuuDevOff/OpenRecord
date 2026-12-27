@@ -91,7 +91,7 @@ it has been checked.
 | Clipping with F8, and without recording or streaming | Available | Clips saved with NVENC, F8 pressed over a full-screen window; no real game yet |
 | Mixer, routing, effects, multitrack | Available | Simulated devices |
 | Multistreaming | Available | Local servers |
-| Adding a Twitch, YouTube or Kick channel by signing in | Available | Test servers; no real account yet |
+| Adding a Twitch, YouTube or Kick channel by signing in | Available | Real accounts connected on one computer; no real stream confirmed yet |
 | Dynamic delay | Available | Automated tests |
 | ORPlugin | Available for video, text and audio sources | Automated tests |
 | Virtual camera | Available | Windows Camera app, Discord |
