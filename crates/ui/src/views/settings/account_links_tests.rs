@@ -379,6 +379,22 @@ fn connect_opens_the_sign_in_page_and_links_the_account() {
 }
 
 #[gpui::test]
+fn an_account_lines_up_with_its_platform() {
+    let mut rig = open(&["twitch"]);
+    tab_to(&mut rig, CONNECT_FOCUS);
+    press(&mut rig.cx, "enter");
+    let mut at = |name| rig.cx.debug_bounds(name).expect(name);
+    assert_eq!(
+        at("account-actions-3").right(),
+        at("platform-actions-twitch").right()
+    );
+    assert_eq!(
+        at("account-words-3").left(),
+        at("platform-words-twitch").left()
+    );
+}
+
+#[gpui::test]
 fn a_refused_refresh_asks_to_connect_again() {
     let mut rig = open(&["twitch"]);
     tab_to(&mut rig, CONNECT_FOCUS);

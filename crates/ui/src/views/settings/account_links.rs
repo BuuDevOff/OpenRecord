@@ -23,6 +23,7 @@ use openrecord_domain::platform::{PlatformId, PlatformInfo};
 use openrecord_domain::stream::Destination;
 
 use super::account_channels::{adds_channel, Adding};
+use super::accounts::BADGE;
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, ButtonKind};
@@ -416,7 +417,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .pl(px(spacing::XL + spacing::M));
+            // Under the platform's name, its buttons under the platform's.
+            .pl(px(spacing::M + BADGE + spacing::M))
+            .pr(px(spacing::M));
         match &self.accounts.listing {
             Listing::Unread | Listing::Reading => {
                 return lines
@@ -525,7 +528,12 @@ impl SettingsView {
                 on_click: Self::connect_account,
             }],
         };
-        let mut actions = div().flex().items_center().gap(px(spacing::S));
+        let id = destination.id.get();
+        let mut actions = div()
+            .debug_selector(|| format!("account-actions-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(spacing::S));
         for spec in specs {
             actions = actions.child(self.account_button(spec, destination, palette, cx));
         }
@@ -581,6 +589,7 @@ fn destination_words(
 ) -> gpui::Div {
     let id = destination.id.get();
     let words = div()
+        .debug_selector(|| format!("account-words-{id}"))
         .flex_1()
         .min_w_0()
         .flex()

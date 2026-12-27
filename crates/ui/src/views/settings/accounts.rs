@@ -26,7 +26,7 @@ use crate::tokens::{font_size, px, radius, spacing};
 /// Height of a platform row.
 const ROW_HEIGHT: f32 = 56.0;
 /// Side of the platform badge in a row.
-const BADGE: f32 = 32.0;
+pub(super) const BADGE: f32 = 32.0;
 
 /// The platforms of `catalog` that offer sign-in, in catalog order.
 pub(super) fn sign_in_platforms(catalog: &'static [PlatformInfo]) -> Vec<&'static PlatformInfo> {
@@ -206,6 +206,7 @@ impl SettingsView {
             .child(platform_badge(platform, BADGE))
             .child(
                 div()
+                    .debug_selector(|| format!("platform-words-{}", platform.id))
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -228,6 +229,7 @@ impl SettingsView {
             )
             .child(
                 div()
+                    .debug_selector(|| format!("platform-actions-{}", platform.id))
                     .flex()
                     .flex_col()
                     .items_end()
