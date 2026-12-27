@@ -386,7 +386,9 @@ impl Welcome {
             tab_stop(made, id, radius::MD, palette, window, cx)
         };
         let back = (at > 0).then(|| {
+            // Its label, which has no edge, lines up with the page.
             choice("welcome-back", Key::WelcomeBack, ButtonKind::Quiet, cx)
+                .ml(px(-spacing::L))
                 .on_click(cx.listener(move |view, _, window, cx| view.go(at - 1, window, cx)))
         });
         let pass = (PAGES[at].step() == 1).then(|| {
@@ -475,7 +477,8 @@ impl Render for Welcome {
         )
         .debug_selector(|| "welcome-skip".to_owned())
         .on_click(cx.listener(|view, _, _, cx| view.close(cx)));
-        let skip = tab_stop(skip, "welcome-skip", radius::MD, &palette, window, cx);
+        let skip =
+            tab_stop(skip, "welcome-skip", radius::MD, &palette, window, cx).mr(px(-spacing::L));
         let page = self.page(at, &palette, window, cx);
         let buttons = Self::buttons(at, &palette, window, cx);
         div()

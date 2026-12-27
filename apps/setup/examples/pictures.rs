@@ -6,6 +6,9 @@
 //! `pictures app <en|fr> <dark|light>` for the app itself, whose page is
 //! `OPENRECORD_UI_START` (debug builds).
 
+// Without it a console opens, over the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(windows)]
 fn main() {
     windows_only::main();
