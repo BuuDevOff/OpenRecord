@@ -101,12 +101,13 @@ pub(crate) fn services() -> UiServices {
             transport: Arc::new(Tokens),
             listener: Arc::new(LoopbackRedirectListener),
             entropy: Arc::new(RingOAuthEntropy::new()),
+            channels: SignInPorts::system().channels,
         },
     )
 }
 
 /// An enabled Twitch channel titled "Late", its account linked or not.
-fn channel(services: &UiServices, linked: bool) -> DestinationId {
+pub(crate) fn channel(services: &UiServices, linked: bool) -> DestinationId {
     let destinations = &services.destination_service;
     let id = destinations
         .add(

@@ -50,7 +50,7 @@ platforms on, a note under **Channels** in Production names those that
 forbid it, set conditions, or have no rule Open Record found. It is
 information: Go Live starts all the same.
 
-You can also connect a platform account to a destination; see
+On Twitch, YouTube and Kick, signing in adds the channel with its key; see
 [Settings backup and accounts](backup-and-accounts.md#platform-accounts).
 A stream key is still what Go Live uses.
 

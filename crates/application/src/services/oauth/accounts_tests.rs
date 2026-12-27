@@ -277,3 +277,105 @@ fn a_chat_signs_in_with_the_account_of_its_destination() {
     destinations.upsert(twitch).unwrap();
     assert!(!sign_ins.linked(&platform, "sample", &["stream:read"]));
 }
+
+/// Reads the channel it holds, for Twitch only.
+struct Channels(Result<SignedInChannel, ChannelReadError>);
+
+impl PlatformChannels for Channels {
+    fn covers(&self, platform: &PlatformId) -> bool {
+        platform.as_str() == "twitch"
+    }
+
+    fn read(
+        &self,
+        _: &PlatformId,
+        access_token: &Secret,
+        client_id: &str,
+    ) -> Result<SignedInChannel, ChannelReadError> {
+        assert_eq!(access_token.expose(), "sample-access");
+        assert_eq!(client_id, "sample-client");
+        self.0.clone()
+    }
+}
+
+fn channel(key: &str) -> SignedInChannel {
+    SignedInChannel {
+        name: "Nova".into(),
+        server_url: None,
+        stream_key: Secret::new(key),
+    }
+}
+
+/// The links of a rig that reads `channel`, over an empty destination
+/// list.
+fn adding(
+    channel: Result<SignedInChannel, ChannelReadError>,
+) -> (Arc<Transport>, AccountLinks, DestinationService) {
+    let Rig {
+        transport, links, ..
+    } = rig();
+    let destinations = DestinationService::new(
+        Arc::new(crate::in_memory::InMemoryDestinationRepository::default()),
+        Arc::new(InMemoryCredentialStore::default()),
+    );
+    let links = links.with_channels(Arc::new(Channels(channel)));
+    (transport, links, destinations)
+}
+
+fn add(
+    links: &AccountLinks,
+    destinations: &DestinationService,
+) -> Result<AddedChannel, AddChannelError> {
+    let twitch = PlatformId::new("twitch");
+    let pending = links.begin_channel(&twitch).unwrap();
+    assert_eq!(pending.destination(), None);
+    links.add_channel(pending, &twitch, destinations, None)
+}
+
+#[test]
+fn a_sign_in_adds_its_channel_with_its_key_and_its_account() {
+    let (transport, links, destinations) = adding(Ok(channel("live_1")));
+    assert!(links.adds_channels(&PlatformId::new("twitch")));
+    assert!(!links.adds_channels(&PlatformId::new("youtube")));
+    let added = add(&links, &destinations).unwrap();
+    assert!(!added.known);
+    assert_eq!(added.channel, "Nova");
+    let target = destinations
+        .resolve_publish_target(added.destination)
+        .unwrap();
+    assert_eq!(target.stream_key, Some(Secret::new("live_1")));
+    assert_eq!(target.protocol, Protocol::Rtmps);
+    assert_eq!(links.is_linked(added.destination), Ok(true));
+    assert!(destinations.list().unwrap()[0].enabled);
+
+    // Signing in again brings the key up to date and keeps the rest.
+    destinations.set_enabled(added.destination, false).unwrap();
+    let links = links.with_channels(Arc::new(Channels(Ok(SignedInChannel {
+        name: "nova".into(),
+        ..channel("live_2")
+    }))));
+    let again = add(&links, &destinations).unwrap();
+    assert!(again.known);
+    assert_eq!(again.destination, added.destination);
+    let listed = destinations.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].enabled);
+    let target = destinations
+        .resolve_publish_target(added.destination)
+        .unwrap();
+    assert_eq!(target.stream_key, Some(Secret::new("live_2")));
+    assert!(transport.revoked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_sign_in_without_a_channel_leaves_nothing_and_is_revoked() {
+    for channel in [Err(ChannelReadError::NotAllowed), Ok(channel(" "))] {
+        let (transport, links, destinations) = adding(channel);
+        add(&links, &destinations).unwrap_err();
+        assert_eq!(destinations.list().unwrap().len(), 0);
+        assert_eq!(
+            *transport.revoked.lock().unwrap(),
+            [TokenHint::RefreshToken, TokenHint::AccessToken]
+        );
+    }
+}

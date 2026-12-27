@@ -22,6 +22,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformId, PlatformInfo};
 use openrecord_domain::stream::Destination;
 
+use super::account_channels::{adds_channel, Adding};
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, ButtonKind};
@@ -108,6 +109,8 @@ pub(super) struct AccountLinksState {
     pub listing: Listing,
     /// Each destination's account.
     pub links: HashMap<DestinationId, Link>,
+    /// The sign-ins that add a channel, by platform.
+    pub adding: HashMap<&'static str, Adding>,
 }
 
 impl AccountLinksState {
@@ -118,6 +121,7 @@ impl AccountLinksState {
         for link in self.links.values_mut() {
             link.waiting = None;
         }
+        self.adding.values_mut().for_each(Adding::cancel);
     }
 
     /// The destinations of `platform`, once read.
@@ -428,6 +432,10 @@ impl SettingsView {
             }
             Listing::Read(_) => {}
         }
+        // Connect on the platform's row adds one.
+        if destinations.is_empty() && adds_channel(links_of(cx).as_ref(), platform) {
+            return div().into_any_element();
+        }
         if destinations.is_empty() {
             return lines
                 .child(note(text(Key::AccountsNoDestination, language), palette))
@@ -612,4 +620,4 @@ pub(super) fn offers(links: Option<&Arc<AccountLinks>>, platform: &PlatformInfo)
 
 #[cfg(test)]
 #[path = "account_links_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -318,7 +318,7 @@ fn youtubes_title_goes_to_the_broadcast_live_or_the_only_one_waiting() {
         .iter()
         .map(|request| request.request_line.clone())
         .collect();
-    let list = "GET /youtube/v3/liveBroadcasts?part=id&broadcastType=all&broadcastStatus";
+    let list = "GET /youtube/v3/liveBroadcasts?part=id,contentDetails&broadcastType=all&maxResults=50&broadcastStatus";
     assert_eq!(
         lines,
         [

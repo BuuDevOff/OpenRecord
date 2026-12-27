@@ -15,6 +15,7 @@
 //! into it; the shell calls it when it hides the tab. Tab and Shift+Tab
 //! move between the controls of the tab once focus is inside it.
 
+mod account_channels;
 mod account_links;
 mod accounts;
 mod adaptive;

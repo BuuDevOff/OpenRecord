@@ -1,6 +1,8 @@
 //! The Accounts page: the platforms of the catalog that offer sign-in.
 //! When this build offers a sign-in on a platform (`account_links.rs`,
-//! ADR-0253), each of its destinations can connect an account; otherwise
+//! ADR-0253), each of its destinations can connect an account, and
+//! Connect on the platform adds the account's channel where its API gives
+//! the key (`account_channels.rs`, ADR-0370); otherwise
 //! the platform's Connect button is disabled and says why. Platforms that
 //! also take a stream key offer that way too.
 
@@ -10,6 +12,7 @@ use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_domain::platform::{AuthMethod, PlatformInfo};
 
+use super::account_channels::adds_channel;
 use super::account_links::{links_of, offers};
 use super::destinations::catalog::{auth_label, category_label, is_custom};
 use super::page::{column, page_header, page_note};
@@ -25,7 +28,7 @@ const ROW_HEIGHT: f32 = 56.0;
 const BADGE: f32 = 32.0;
 
 /// The platforms of `catalog` that offer sign-in, in catalog order.
-pub(super) fn sign_in_platforms(catalog: &[PlatformInfo]) -> Vec<&PlatformInfo> {
+pub(super) fn sign_in_platforms(catalog: &'static [PlatformInfo]) -> Vec<&'static PlatformInfo> {
     catalog
         .iter()
         .filter(|platform| !is_custom(platform))
@@ -133,13 +136,14 @@ impl SettingsView {
             ))
             .wide(page_note(text(page_says, language), palette))
             .child(panel)
+            .children(self.key_pages(language, palette, cx))
             .into_any_element()
     }
 
     fn account_row(
         &mut self,
         index: usize,
-        platform: &PlatformInfo,
+        platform: &'static PlatformInfo,
         language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
@@ -187,6 +191,11 @@ impl SettingsView {
                 })),
             );
         }
+        let links = links_of(cx);
+        if adds_channel(links.as_ref(), platform) {
+            actions = actions.child(self.add_channel_button(platform, language, palette, cx));
+        }
+        let adding = self.adding_words(platform, language, palette);
         div()
             .id(("account", index))
             .role(Role::ListItem)
@@ -217,7 +226,8 @@ impl SettingsView {
                             .text_color(palette.text_faint)
                             .truncate()
                             .child(kind_text(platform, language)),
-                    ),
+                    )
+                    .children(adding),
             )
             .child(
                 div()

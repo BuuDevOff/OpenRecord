@@ -128,6 +128,7 @@ pub fn title_notice(inbox: Arc<NotificationInbox>) -> TitleFailedHook {
 const fn title_problem(error: MetadataError) -> TitleProblem {
     match error {
         MetadataError::NoBroadcast => TitleProblem::NoBroadcast,
+        MetadataError::BroadcastNotOpened => TitleProblem::BroadcastNotOpened,
         MetadataError::Refused | MetadataError::Invalid => TitleProblem::Refused,
         MetadataError::RateLimited | MetadataError::Unreachable => TitleProblem::Unreachable,
         MetadataError::NoApi

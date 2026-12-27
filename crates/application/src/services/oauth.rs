@@ -40,7 +40,8 @@ pub const DEFAULT_REFRESH_MARGIN: Duration = Duration::from_secs(300);
 /// A sign-in waiting for the browser. Open [`Self::authorization_url`]
 /// in the user's browser, then hand it to [`OAuthService::complete`].
 pub struct PendingAuthorization {
-    destination: DestinationId,
+    /// `None` for a sign-in that adds a channel not saved yet.
+    destination: Option<DestinationId>,
     authorization_url: Secret,
     state: Secret,
     verifier: Secret,
@@ -48,9 +49,9 @@ pub struct PendingAuthorization {
 }
 
 impl PendingAuthorization {
-    /// The destination being linked.
+    /// The destination being linked; `None` when the sign-in adds one.
     #[must_use]
-    pub fn destination(&self) -> DestinationId {
+    pub fn destination(&self) -> Option<DestinationId> {
         self.destination
     }
 
@@ -170,6 +171,19 @@ impl OAuthService {
         destination: DestinationId,
         provider: &OAuthProviderConfig,
     ) -> Result<PendingAuthorization, OAuthError> {
+        Ok(PendingAuthorization {
+            destination: Some(destination),
+            ..self.begin_unsaved(provider)?
+        })
+    }
+
+    /// Start a sign-in that no destination is saved for yet: hand it to
+    /// [`Self::authorize`], then [`Self::keep`] what it gave under the
+    /// destination made of it, or [`Self::discard`] it (ADR-0370).
+    pub fn begin_unsaved(
+        &self,
+        provider: &OAuthProviderConfig,
+    ) -> Result<PendingAuthorization, OAuthError> {
         provider.validate()?;
         let pkce = pkce::Pkce::generate(self.entropy.as_ref())?;
         let state = pkce::random_token(self.entropy.as_ref())?;
@@ -177,7 +191,7 @@ impl OAuthService {
         let authorization_url =
             pkce::authorization_url(provider, redirect.redirect_uri(), &state, &pkce.challenge);
         Ok(PendingAuthorization {
-            destination,
+            destination: None,
             authorization_url,
             state,
             verifier: pkce.verifier,
@@ -190,26 +204,49 @@ impl OAuthService {
     /// for the destination is replaced.
     pub fn complete(
         &self,
-        mut pending: PendingAuthorization,
+        pending: PendingAuthorization,
         provider: &OAuthProviderConfig,
         timeout: Duration,
         cancel: Option<&CancellationToken>,
     ) -> Result<LinkedAccount, OAuthError> {
+        let destination = pending.destination.ok_or(OAuthError::NotLinked)?;
+        let grant = self.authorize(pending, provider, timeout, cancel)?;
+        self.keep(destination, provider, grant)
+    }
+
+    /// Wait up to `timeout` for the browser to come back and exchange the
+    /// code. Nothing is stored: the caller keeps or discards the grant.
+    pub fn authorize(
+        &self,
+        mut pending: PendingAuthorization,
+        provider: &OAuthProviderConfig,
+        timeout: Duration,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<TokenGrant, OAuthError> {
         provider.validate()?;
         let code = pending.redirect.wait(&pending.state, timeout, cancel)?;
         let redirect_uri = pending.redirect.redirect_uri().to_owned();
         // The listener is closed before the network exchange.
         drop(pending.redirect);
-        let grant =
-            self.transport
-                .exchange_code(provider, &code, &pending.verifier, &redirect_uri)?;
-        let destination = pending.destination;
+        self.transport
+            .exchange_code(provider, &code, &pending.verifier, &redirect_uri)
+    }
+
+    /// Link `destination` to the account of `grant`: its refresh token is
+    /// stored, replacing one stored earlier. A grant that cannot be
+    /// stored is revoked.
+    pub fn keep(
+        &self,
+        destination: DestinationId,
+        provider: &OAuthProviderConfig,
+        grant: TokenGrant,
+    ) -> Result<LinkedAccount, OAuthError> {
         let mut access = self.lock();
         let refresh_token_stored = if let Some(refresh) = &grant.refresh_token {
             if let Err(error) = self.store(destination, refresh) {
                 // Nothing keeps a token that cannot be stored: revoke it
                 // at the platform, best effort.
-                self.revoke_grant(provider, &grant);
+                self.discard(provider, &grant);
                 return Err(error);
             }
             true
@@ -444,7 +481,9 @@ impl OAuthService {
         }
     }
 
-    fn revoke_grant(&self, provider: &OAuthProviderConfig, grant: &TokenGrant) {
+    /// Revoke `grant`, which nothing keeps, at the platform when it has a
+    /// revocation endpoint; best effort.
+    pub fn discard(&self, provider: &OAuthProviderConfig, grant: &TokenGrant) {
         if provider.revocation_endpoint.is_none() {
             return;
         }

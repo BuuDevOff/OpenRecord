@@ -125,10 +125,16 @@ missing.
 ### 5.4 Platform sign-in (OAuth)
 
 Settings > Accounts connects an account to a saved destination
-(ADR-0253). It offers only the platforms the user named in
-`oauth-providers.json`; the build ships none. Nothing opens at launch: the
-listener and the browser open on Connect, the HTTPS client on the first
-token request (`apps/desktop/src/accounts.rs`).
+(ADR-0253), or adds the account's channel (ADR-0370). It offers the
+platforms the build is registered with, and those the user named in
+`oauth-providers.json`. The listener and the browser open on Connect. At
+launch, only a connected Twitch account is checked, with Twitch
+(`apps/desktop/src/accounts.rs`, `twitch_checks.rs`).
+
+Kick's token requests pass through the project's server, which adds the
+client secret: that server sees the tokens as they pass. That it keeps none
+is a promise, not something the app can check. Twitch and YouTube never go
+through it.
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|

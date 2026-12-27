@@ -27,15 +27,19 @@ impl TitleNotSet {
         let platform = platform::find(&self.platform)
             .map_or_else(|| self.platform.as_str(), |platform| platform.name);
         let channel = self.channel.trim();
-        let title = if channel.is_empty() {
-            fill(
-                Key::NotifyTitleNotSetOn,
-                language,
-                &[("platform", platform)],
+        let (named, unnamed) = if self.problem == TitleProblem::BroadcastNotOpened {
+            (
+                Key::NotifyBroadcastNotOpened,
+                Key::NotifyBroadcastNotOpenedOn,
             )
         } else {
+            (Key::NotifyTitleNotSet, Key::NotifyTitleNotSetOn)
+        };
+        let title = if channel.is_empty() {
+            fill(unnamed, language, &[("platform", platform)])
+        } else {
             fill(
-                Key::NotifyTitleNotSet,
+                named,
                 language,
                 &[("channel", channel), ("platform", platform)],
             )

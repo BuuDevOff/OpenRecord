@@ -98,7 +98,7 @@ impl ProviderSessions for LinkedSessions {
 
 /// The HTTPS client, built on its first use so startup sets up no TLS.
 #[derive(Default)]
-struct HttpsExchange(OnceLock<PlatformApiClient>);
+pub(crate) struct HttpsExchange(OnceLock<PlatformApiClient>);
 
 impl HttpExchange for HttpsExchange {
     fn send(&self, request: &MetadataRequest, token: &Secret) -> Result<HttpReply, ExchangeFailed> {

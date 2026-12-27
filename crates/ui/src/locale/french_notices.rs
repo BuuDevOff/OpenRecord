@@ -48,6 +48,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          titre à définir sur la plateforme.",
     ),
     (
+        Key::NotifyBroadcastNotOpened,
+        "Aucune diffusion ouverte\u{a0}: {channel} ({platform})",
+    ),
+    (
+        Key::NotifyBroadcastNotOpenedOn,
+        "Aucune diffusion ouverte sur {platform}",
+    ),
+    (
+        Key::SystemNoticeBroadcastNotOpened,
+        "Aucune diffusion ouverte",
+    ),
+    (
+        Key::SystemNoticeBroadcastNotOpenedBody,
+        "Le direct est envoyé, mais peut-être pas visible\u{a0}: ouvrez une diffusion sur la \
+         plateforme.",
+    ),
+    (
         Key::SystemNoticeTitleRefusedBody,
         "Le direct continue. La plateforme refuse le titre ou la catégorie\u{a0}: \
          vérifiez-les dans Paramètres.",

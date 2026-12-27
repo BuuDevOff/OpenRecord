@@ -134,10 +134,17 @@ struct TokenReply {
     scope: Option<Value>,
 }
 
-/// An OAuth error answer; only the code is read.
+/// What Twitch answers for a refresh token that no longer serves, where
+/// RFC 6749 has `invalid_grant`
+/// (<https://dev.twitch.tv/docs/authentication/refresh-tokens/>).
+const TWITCH_ENDED: &str = "Invalid refresh token";
+
+/// An OAuth error answer; only the code, and Twitch's words in its place,
+/// are read.
 #[derive(Deserialize)]
 struct ErrorReply {
     error: Option<String>,
+    message: Option<String>,
 }
 
 pub(super) fn parse_grant(body: &Secret) -> Result<TokenGrant, OAuthError> {
@@ -188,9 +195,16 @@ pub(super) fn parse_grant(body: &Secret) -> Result<TokenGrant, OAuthError> {
 /// code is reported by its status.
 pub(super) fn rejection(status: u16, body: &Secret) -> OAuthError {
     match serde_json::from_str::<ErrorReply>(body.expose()) {
-        Ok(ErrorReply { error: Some(code) }) => {
-            OAuthError::Rejected(ProviderErrorCode::from_code(&code))
+        // Twitch says it in words of its own beside, or instead of, a code.
+        Ok(ErrorReply {
+            message: Some(message),
+            ..
+        }) if message.eq_ignore_ascii_case(TWITCH_ENDED) => {
+            OAuthError::Rejected(ProviderErrorCode::InvalidGrant)
         }
+        Ok(ErrorReply {
+            error: Some(code), ..
+        }) => OAuthError::Rejected(ProviderErrorCode::from_code(&code)),
         _ => OAuthError::Server(status),
     }
 }

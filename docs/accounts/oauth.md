@@ -1,19 +1,24 @@
 # Platform sign-in with OAuth: what the owner registers
 
-Open Record ships with **no client identifier and no client secret**.
-Before a platform can offer "Sign in" instead of a pasted stream key, the
-owner registers the app with that platform and writes its registration
-into `oauth-providers.json` in Open Record's per-user configuration
-directory (`%LOCALAPPDATA%\OpenRecord` on Windows; see
-`crates/storage/src/paths.rs`). The format is described in
-`crates/storage/src/oauth_providers.rs` and in ADR-0189. This file is
-never committed and is not part of a settings export.
+The app signs in with registrations that are **not in the source**: the
+release workflow gives them to the compiler (ADR-0370). Without them a
+platform reads "not set up" and takes a pasted stream key.
 
-> **Everything platform-specific below must be checked against each
-> platform's own developer documentation before it is used**, except the
-> lines marked "read on 2026-12-22", which come from it (ADR-0341). The
-> rest lists what to look for, and the values named are starting points to
-> verify, not facts.
+| GitHub setting | Kind | From |
+|---|---|---|
+| `OPENRECORD_TWITCH_CLIENT_ID` | Variable | Twitch |
+| `OPENRECORD_YOUTUBE_CLIENT_ID` | Variable | Google |
+| `OPENRECORD_YOUTUBE_CLIENT_SECRET` | Secret | Google |
+| `OPENRECORD_KICK_CLIENT_ID` | Variable | Kick |
+
+They go in the app's repository, Settings > Secrets and variables >
+Actions. Kick's client secret goes on the site's server only
+([below](#kick-kick)).
+
+`oauth-providers.json`, in Open Record's per-user configuration directory
+(`%LOCALAPPDATA%\OpenRecord` on Windows), adds a platform or replaces one.
+Its format is in `crates/storage/src/oauth_providers.rs` and ADR-0189. It
+is never committed and is not part of a settings export.
 
 ## What the app does, on every platform
 
@@ -39,7 +44,12 @@ never committed and is not part of a settings export.
 ## What the access token is used for
 
 Beyond the token and revocation endpoints, a linked account is used for
-two things, which a platform's review of the app may ask about:
+three things, which a platform's review of the app may ask about:
+
+- **Adding the channel**, on Twitch, YouTube and Kick: its name, server and
+  stream key are read once, on Connect. On YouTube the app creates one
+  stream, named Open Record, and Go Live opens a broadcast on it when none
+  waits (`crates/streaming/src/provider_metadata/channels.rs`, ADR-0370).
 
 - **The stream's title and category**, on Twitch, YouTube, Kick and X:
   set once the stream runs, with what the user wrote for that
@@ -72,52 +82,65 @@ For each platform, write down from its developer documentation:
 
 ### Twitch (`twitch`)
 
-- To check: app registration in the Twitch developer console; whether a
-  "public" client can use the authorization code flow with PKCE without a
-  secret; whether the redirect URI must match exactly, port included.
-- Starting points to verify: endpoints under `https://id.twitch.tv/oauth2/`
-  (`authorize`, `token`, `revoke`); a scope that reads the stream key;
-  `chat:read` and `chat:edit` to write in the chat (ADR-0305).
-- Read on 2026-12-22: the title and category need
-  `channel:manage:broadcast`; the authorization code flow with PKCE is
-  meant for desktop apps that cannot keep a secret
-  (<https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/>).
+Read on 2026-12-27 (<https://dev.twitch.tv/docs/authentication/>). No review.
+
+1. Turn on two-factor authentication on the Twitch account.
+2. <https://dev.twitch.tv/console/apps> > **Register Your Application**.
+3. Name: `Open Record`, or close to it: it must be unique and may not hold
+   "Twitch". OAuth Redirect URL: `http://localhost:47813/oauth/callback`.
+   Category: Broadcaster Suite. Client Type: **Public**.
+4. Copy the client ID into `OPENRECORD_TWITCH_CLIENT_ID`. There is no
+   secret.
+
+Scopes: `channel:read:stream_key`, `channel:manage:broadcast`, `chat:read`,
+`chat:edit`. Refresh tokens serve once and last 30 days. Twitch asks for a
+check of each sign-in at start and every hour
+(`apps/desktop/src/twitch_checks.rs`).
 
 ### YouTube (`youtube`)
 
-- To check: a Google Cloud project with an OAuth consent screen and a
-  "Desktop app" client; whether loopback redirects accept any port; that
-  the desktop client's secret is sent in token requests; the verification
-  Google requires for YouTube scopes.
-- Starting points to verify: Google's authorization endpoint
-  (`https://accounts.google.com/o/oauth2/v2/auth`), token endpoint
-  (`https://oauth2.googleapis.com/token`) and revocation endpoint
-  (`https://oauth2.googleapis.com/revoke`); an extra parameter
-  `access_type=offline` to receive a refresh token.
+Read on 2026-12-27
+(<https://developers.google.com/identity/protocols/oauth2/native-app>).
 
-- For the chat (ADR-0305): the scope
-  `https://www.googleapis.com/auth/youtube.force-ssl` to read and write
-  it, or `youtube.readonly` to read it only.
-- Read on 2026-12-22: the title and category need `youtube` or
-  `youtube.force-ssl`, and Google verifies a public app that asks for a
-  user's data.
+1. <https://console.cloud.google.com> > new project > enable **YouTube Data
+   API v3**.
+2. **Google Auth Platform**: audience External; branding with the site, the
+   privacy policy and the terms of openrecord.studio.
+3. Data access: add `https://www.googleapis.com/auth/youtube.force-ssl`.
+4. Clients > create > **Desktop app**. The client ID goes into
+   `OPENRECORD_YOUTUBE_CLIENT_ID`, the secret, shown once, into
+   `OPENRECORD_YOUTUBE_CLIENT_SECRET`.
+5. Test users first (100 at most, signed out after 7 days), then publish and
+   ask for verification: until it is granted, a warning is shown and 100
+   users can sign in over the project's life.
+
+The project has 10,000 units of API quota a day, shared by all users.
 
 ### Kick (`kick`)
 
-- For the chat only: Kick streams with a key. To check: app registration
-  in Kick's developer settings; that its OAuth 2.1 flow takes PKCE and a
-  loopback redirect for a desktop app, and whether a client secret is
-  required.
-- Starting points to verify: endpoints under `https://id.kick.com/oauth/`
-  (`authorize`, `token`, `revoke`); the scopes `channel:read` and
-  `chat:write`.
-- Read on 2026-12-22 (<https://docs.kick.com/getting-started/generating-tokens-oauth2-flow>
-  and its changelog of 2026-12-17): the title and category need
-  `channel:write`; PKCE is required **and** a client secret; the redirect
-  URI must match a registered one exactly, so set a fixed `"port"`, and
-  Kick recommends `localhost`; revocation takes the client credentials by
-  HTTP Basic only, which Open Record does not send, so Unlink forgets the
-  tokens here and Kick does not confirm it.
+Read on 2026-12-27
+(<https://docs.kick.com/getting-started/generating-tokens-oauth2-flow>).
+
+1. Turn on two-factor authentication, then Settings > Developer > create an
+   app.
+2. Redirect URL: `http://localhost:47813/oauth/callback`. Scopes:
+   `channel:read`, `channel:write`, `streamkey:read`, `chat:write`.
+3. The client ID goes into `OPENRECORD_KICK_CLIENT_ID`, and into the site's
+   server as `KICK_CLIENT_ID`; the secret goes there only, as
+   `KICK_CLIENT_SECRET`.
+
+Kick wants the secret with every token request, so these requests go through
+`https://api.openrecord.studio/oauth/kick`, which adds it and keeps nothing.
+
+### TikTok and Instagram
+
+No sign-in is possible: TikTok gives no server or key through a public API,
+and Instagram only to a reviewed business app. The Accounts page opens the
+page where the platform shows them.
+
+> **Below, everything must be checked against the platform's own
+> documentation before it is used**, except the lines marked "read on" a
+> date, which come from it.
 
 ### Facebook (`facebook`)
 
@@ -150,7 +173,7 @@ For each platform, write down from its developer documentation:
 
 ## Not covered
 
-- Reading an ingest URL or a stream key with the access token is per
-  platform and not written yet: the user pastes the key.
+- Reading a stream key on Facebook, X, Dailymotion and Restream: the user
+  pastes it.
 - No platform has been signed in to; every test runs against in-process
   servers on the loopback interface.

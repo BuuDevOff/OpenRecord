@@ -1,6 +1,7 @@
 //! Platform sign-in for Settings > Accounts (TASK.md 9.3e, ADR-0189,
 //! ADR-0253): the OAuth service over the saved destinations' credential
-//! store, the platforms set up in `oauth-providers.json`, the HTTPS
+//! store, the platforms this build is registered with (ADR-0370) and those
+//! set up in `oauth-providers.json`, the HTTPS
 //! transport, the loopback listener and the system's random source.
 //!
 //! Wiring it opens nothing: the provider file is read, and the transport
@@ -12,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use openrecord_application::ports::destinations::channels::PlatformChannels;
 use openrecord_application::ports::destinations::{CredentialStore, Secret};
 use openrecord_application::ports::oauth::{
     OAuthEntropy, OAuthError, OAuthProviderConfig, OAuthTransport, RedirectListener,
@@ -21,9 +23,14 @@ use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::oauth::OAuthService;
 use openrecord_domain::platform::PlatformId;
 use openrecord_storage::{load_oauth_providers, OAUTH_PROVIDERS_FILE};
+use openrecord_streaming::provider_metadata::channels::HttpPlatformChannels;
+use openrecord_streaming::provider_metadata::ApiBases;
 use openrecord_ui::UiServices;
 use openrecord_updates::oauth::{HttpOAuthTransport, LoopbackRedirectListener, RingOAuthEntropy};
 use tracing::{info, warn};
+
+use crate::sign_in_apps::Registrations;
+use crate::stream_titles::HttpsExchange;
 
 /// The ports a sign-in goes through.
 pub(crate) struct SignInPorts {
@@ -33,6 +40,8 @@ pub(crate) struct SignInPorts {
     pub listener: Arc<dyn RedirectListener>,
     /// Draws the PKCE verifier and the state.
     pub entropy: Arc<dyn OAuthEntropy>,
+    /// Reads the channel and the key of a new sign-in.
+    pub channels: Arc<dyn PlatformChannels>,
 }
 
 impl SignInPorts {
@@ -42,22 +51,25 @@ impl SignInPorts {
             transport: Arc::new(OnDemandTransport::default()),
             listener: Arc::new(LoopbackRedirectListener),
             entropy: Arc::new(RingOAuthEntropy::new()),
+            channels: Arc::new(HttpPlatformChannels::new(
+                Arc::new(HttpsExchange::default()),
+                ApiBases::official(),
+            )),
         }
     }
 }
 
 /// `services` with platform sign-in for the destinations saved in `dir`,
 /// whose refresh tokens go into the credential store `services` already
-/// holds. A provider file that cannot be used offers no sign-in, said in
-/// the log by its rule.
+/// holds: the platforms this build is registered with, and those of the
+/// provider file, which come first. A file that cannot be used is left
+/// out, said in the log by its rule.
 pub(crate) fn with_accounts(services: UiServices, dir: &Path) -> UiServices {
-    let providers = match load_oauth_providers(&dir.join(OAUTH_PROVIDERS_FILE)) {
-        Ok(providers) => providers,
-        Err(error) => {
-            warn!(%error, "no platform offers a sign-in in this session");
-            BTreeMap::new()
-        }
-    };
+    let mut providers = Registrations::BUILT_IN.providers();
+    match load_oauth_providers(&dir.join(OAUTH_PROVIDERS_FILE)) {
+        Ok(saved) => providers.extend(saved),
+        Err(error) => warn!(%error, "the sign-ins of the provider file are left out"),
+    }
     info!(platforms = providers.len(), "platform sign-in wired");
     with_accounts_over(services, providers, SignInPorts::system())
 }
@@ -79,7 +91,9 @@ pub(crate) fn with_accounts_over(
         Arc::new(SystemOAuthClock),
     );
     UiServices {
-        accounts: Some(Arc::new(AccountLinks::new(Arc::new(oauth), providers))),
+        accounts: Some(Arc::new(
+            AccountLinks::new(Arc::new(oauth), providers).with_channels(ports.channels),
+        )),
         ..services
     }
 }

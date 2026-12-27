@@ -15,6 +15,7 @@ use openrecord_domain::stream::Destination;
 
 use crate::errors::ApplicationError;
 
+pub mod channels;
 pub mod metadata;
 
 /// The user's configured destinations.

@@ -11,7 +11,9 @@
 //! [`HttpExchange`], which sends it with the access token. A sign-in that
 //! does not name what the request changes is asked first: Twitch for the
 //! signed-in user, YouTube and X for the broadcast waiting to start or
-//! live.
+//! live. Before a stream starts, [`HttpProviderMetadata`] also opens the
+//! YouTube broadcast it will be shown in, and [`channels`] reads the key of
+//! a new sign-in (ADR-0370).
 //!
 //! The endpoints, fields, headers and status codes here are those of the
 //! API references listed in
@@ -25,6 +27,7 @@
 //!
 //! [`ProviderMetadata`]: openrecord_application::ports::destinations::metadata::ProviderMetadata
 
+pub mod channels;
 mod json;
 mod kick;
 mod twitch;
@@ -34,8 +37,10 @@ mod youtube;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use openrecord_application::ports::destinations::metadata::{MetadataError, ProviderMetadata};
 use openrecord_application::ports::destinations::Secret;
@@ -48,6 +53,8 @@ use openrecord_domain::stream::metadata::StreamMetadata;
 pub enum HttpMethod {
     /// Read.
     Get,
+    /// Create, or tie together.
+    Post,
     /// Change the fields sent, keep the others.
     Patch,
     /// Replace what is sent.
@@ -60,6 +67,7 @@ impl HttpMethod {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Get => "GET",
+            Self::Post => "POST",
             Self::Patch => "PATCH",
             Self::Put => "PUT",
         }
@@ -202,6 +210,10 @@ pub struct HttpProviderMetadata {
     sessions: Arc<dyn ProviderSessions>,
     exchange: Arc<dyn HttpExchange>,
     bases: ApiBases,
+    /// The YouTube broadcast each destination's stream goes to, as far as
+    /// [`ProviderMetadata::prepare`] knows: with several waiting to start,
+    /// the title goes to this one.
+    prepared: Mutex<HashMap<DestinationId, String>>,
 }
 
 impl fmt::Debug for HttpProviderMetadata {
@@ -225,7 +237,39 @@ impl HttpProviderMetadata {
             sessions,
             exchange,
             bases,
+            prepared: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn prepared(&self) -> MutexGuard<'_, HashMap<DestinationId, String>> {
+        self.prepared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The YouTube broadcast that shows what is sent with `key`: the one
+    /// already tied to it, live or waiting to start, or else a new one.
+    /// `None` when the key is not one of the account's streams: the user
+    /// pasted it and prepares the broadcast on YouTube.
+    fn youtube_broadcast(
+        &self,
+        session: &ProviderSession,
+        key: &Secret,
+        metadata: &StreamMetadata,
+    ) -> Result<Option<String>, MetadataError> {
+        let base = &self.bases.youtube;
+        let streams = self.send(&youtube::streams(base), session)?;
+        let Some(stream) = youtube::stream_of_key(&streams.body, key)? else {
+            return Ok(None);
+        };
+        for status in youtube::BROADCASTS {
+            let listed = self.send(&youtube::broadcasts(base, status), session)?;
+            if let Some(tied) = youtube::broadcast_of_stream(&listed.body, &stream)? {
+                return Ok(Some(tied));
+            }
+        }
+        let opened = youtube::open_broadcast(base, metadata, SystemTime::now());
+        let broadcast = youtube::created(&self.send(&opened, session)?.body)?;
+        self.send(&youtube::tie(base, &broadcast, &stream)?, session)?;
+        Ok(Some(broadcast))
     }
 
     fn send(
@@ -297,6 +341,30 @@ pub fn status_result(status: u16) -> Result<(), MetadataError> {
 }
 
 impl ProviderMetadata for HttpProviderMetadata {
+    fn prepare(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+        stream_key: &Secret,
+        metadata: &StreamMetadata,
+    ) -> Result<(), MetadataError> {
+        if platform.as_str() != youtube::PLATFORM {
+            return Ok(());
+        }
+        self.prepared().remove(&destination);
+        let Some(session) = self.sessions.session(destination, platform) else {
+            return Ok(());
+        };
+        // Why it failed is the same thing to do for the user: open one.
+        let found = self
+            .youtube_broadcast(&session, stream_key, metadata)
+            .map_err(|_| MetadataError::BroadcastNotOpened)?;
+        if let Some(broadcast) = found {
+            self.prepared().insert(destination, broadcast);
+        }
+        Ok(())
+    }
+
     fn apply(
         &self,
         destination: DestinationId,
@@ -332,6 +400,10 @@ impl ProviderMetadata for HttpProviderMetadata {
                 // Checked before the read, so a title YouTube would refuse
                 // costs no request.
                 youtube::check(metadata)?;
+                let mut session = session;
+                if session.target.is_none() {
+                    session.target = self.prepared().get(&destination).cloned();
+                }
                 let session = self.on_youtube(session)?;
                 let read = youtube::read(&self.bases.youtube, &session)?;
                 let reply = self.send(&read, &session)?;

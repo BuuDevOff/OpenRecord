@@ -17,6 +17,8 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::metadata::StreamMetadata;
 use thiserror::Error;
 
+use super::Secret;
+
 /// Why a title and category could not be set on the platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MetadataError {
@@ -37,6 +39,10 @@ pub enum MetadataError {
     /// none open, or several that Open Record cannot tell apart.
     #[error("the account has no single broadcast open to put the title on")]
     NoBroadcast,
+    /// The platform shows a stream only through a broadcast, and none
+    /// could be opened for the stream about to start (ADR-0370).
+    #[error("no broadcast could be opened for the stream: open one on the platform")]
+    BroadcastNotOpened,
     /// The platform refused the title or the category (HTTP 400, 404 or
     /// 422).
     #[error("the platform refused the title or the category")]
@@ -73,6 +79,26 @@ pub trait ProviderMetadata: Send + Sync {
         platform: &PlatformId,
         metadata: &StreamMetadata,
     ) -> Result<(), MetadataError>;
+
+    /// Make sure that the stream `destination` is about to send to
+    /// `platform` with `stream_key` will be shown there, before it starts:
+    /// on YouTube, viewers see a broadcast, which has to exist and be tied
+    /// to the key. A platform that shows any stream it receives needs
+    /// nothing, and so does a destination without a sign-in, or a key that
+    /// is not the account's: the user prepared that one on the platform.
+    ///
+    /// # Errors
+    ///
+    /// [`MetadataError::BroadcastNotOpened`]. The stream still starts.
+    fn prepare(
+        &self,
+        _destination: DestinationId,
+        _platform: &PlatformId,
+        _stream_key: &Secret,
+        _metadata: &StreamMetadata,
+    ) -> Result<(), MetadataError> {
+        Ok(())
+    }
 }
 
 /// The [`ProviderMetadata`] of a build that sets no title on any platform:
@@ -102,6 +128,7 @@ mod tests {
             MetadataError::NotSignedIn,
             MetadataError::SignInExpired,
             MetadataError::NotAllowed,
+            MetadataError::BroadcastNotOpened,
             MetadataError::Refused,
             MetadataError::RateLimited,
             MetadataError::Invalid,

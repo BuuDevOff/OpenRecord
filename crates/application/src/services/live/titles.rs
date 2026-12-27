@@ -17,7 +17,7 @@ use std::thread;
 use tracing::warn;
 
 use super::{lock, State};
-use crate::services::destinations::{MetadataOutcome, MetadataPublisher};
+use crate::services::destinations::{MetadataOutcome, MetadataPublisher, ResolvedTarget};
 
 /// The thread that sends the titles of a stream.
 const TITLES_THREAD: &str = "openrecord-live-titles";
@@ -49,6 +49,14 @@ impl Titles {
     /// Send them through `publisher` from now on.
     pub(super) fn send_through(&mut self, publisher: Arc<MetadataPublisher>) {
         self.publisher = Some(publisher);
+    }
+
+    /// Have the platforms ready to show the stream about to go to
+    /// `targets`; see [`MetadataPublisher::prepare`].
+    pub(super) fn prepare(&self, targets: &[ResolvedTarget]) {
+        if let Some(publisher) = &self.publisher {
+            publisher.prepare(targets);
+        }
     }
 
     /// What each came to so far, in the order sent.

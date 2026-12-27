@@ -155,6 +155,7 @@ fn rig() -> Rig {
             transport: Arc::clone(&platform) as _,
             listener: Arc::clone(&listener) as _,
             entropy: Arc::new(RingOAuthEntropy::new()),
+            channels: SignInPorts::system().channels,
         },
     );
     Rig {

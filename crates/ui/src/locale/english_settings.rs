@@ -420,6 +420,33 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AccountsReadLinkFailed,
         "Could not read the account: {error}",
     ),
+    (
+        Key::AccountsChannelAdded,
+        "{channel} is ready: it goes live with your next stream.",
+    ),
+    (
+        Key::AccountsChannelUpdated,
+        "{channel} was already there: its stream key is up to date.",
+    ),
+    (
+        Key::AccountsCannotStream,
+        "{platform} does not let this account go live yet. Finish setting up live streaming on {platform}, then connect again.",
+    ),
+    (
+        Key::AccountsNoChannel,
+        "This account has no channel on {platform}. Create one there, then connect again.",
+    ),
+    (Key::AccountsKeyPages, "Platforms with a key to copy"),
+    (Key::AccountsOpenKeyPage, "Get the key"),
+    (Key::AccountsOpenKeyPageName, "Get the {platform} stream key in the browser"),
+    (
+        Key::AccountsTikTokKey,
+        "TikTok gives no key to other apps. Copy the server and key from its LIVE Center, if your account can use streaming software.",
+    ),
+    (
+        Key::AccountsInstagramKey,
+        "Instagram gives a new key for each live: on instagram.com, choose Create, then Live video.",
+    ),
     // The platform catalog's words.
     (Key::PlatformGaming, "Gaming"),
     (Key::PlatformSocial, "Social"),

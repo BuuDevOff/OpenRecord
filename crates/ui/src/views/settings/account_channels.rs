@@ -1,0 +1,380 @@
+//! Adding a channel by signing in, on the Accounts page (ADR-0370).
+//!
+//! Where the platform's API gives the stream key, Connect on the
+//! platform's row opens its sign-in page in the browser, then the channel
+//! appears among the destinations with its server and key: nothing to
+//! copy. The wait, the reading of the key and the saving run on the
+//! background executor; leaving the page cancels a sign-in that waits.
+//! Neither the key nor the authorization URL is drawn or logged.
+//!
+//! TikTok and Instagram give no key to a desktop app. Their rows open the
+//! page of theirs that shows it, and the form it is pasted into.
+
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
+use openrecord_application::cancellation::{cancellation_pair, Canceller};
+use openrecord_application::ports::destinations::channels::ChannelReadError;
+use openrecord_application::ports::oauth::OAuthError;
+use openrecord_application::services::oauth::accounts::{
+    AccountLinks, AddChannelError, AddedChannel,
+};
+use openrecord_domain::platform::{PlatformId, PlatformInfo};
+
+use super::account_links::{links_of, Listing};
+use super::page::error_note;
+use super::{SettingsCategory, SettingsView};
+use crate::components::{button, glass_panel, platform_badge, section_header, ButtonKind};
+use crate::locale::{fill, text, Key, Language};
+use crate::services::UiServices;
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+
+/// Focus names of a platform row's controls.
+pub(super) const ADD_FOCUS: &str = "account-add-channel";
+pub(super) const CANCEL_ADD_FOCUS: &str = "account-cancel-channel";
+pub(super) const KEY_PAGE_FOCUS: &str = "account-key-page";
+const PASTE_FOCUS: &str = "account-paste-key";
+
+/// Side of the platform badge in a row.
+const BADGE: f32 = 32.0;
+/// Narrowest the words of a row are drawn beside its buttons.
+const WORDS_MIN: f32 = 240.0;
+
+/// A sign-in that adds a channel, on one platform.
+#[derive(Debug, Default)]
+pub(super) struct Adding {
+    /// Whether it runs.
+    pub busy: bool,
+    /// What the last one ended with, and whether it failed.
+    pub said: Option<(String, bool)>,
+    /// Cancels the wait for the browser; dropping it does too.
+    waiting: Option<Canceller>,
+}
+
+impl Adding {
+    /// Stop waiting for the browser.
+    pub(super) fn cancel(&mut self) {
+        self.waiting = None;
+    }
+}
+
+/// Whether Connect on the row of `platform` adds its channel.
+pub(super) fn adds_channel(links: Option<&Arc<AccountLinks>>, platform: &PlatformInfo) -> bool {
+    links.is_some_and(|links| links.adds_channels(&PlatformId::new(platform.id)))
+}
+
+/// What the row says once a sign-in ended, and whether it failed; `None`
+/// after a cancel.
+fn ending(
+    done: Result<AddedChannel, AddChannelError>,
+    platform: &PlatformInfo,
+    language: Language,
+) -> Option<(String, bool)> {
+    let on = [("platform", platform.name)];
+    Some(match done {
+        Ok(added) => {
+            let key = if added.known {
+                Key::AccountsChannelUpdated
+            } else {
+                Key::AccountsChannelAdded
+            };
+            (fill(key, language, &[("channel", &added.channel)]), false)
+        }
+        Err(AddChannelError::SignIn(OAuthError::Cancelled)) => return None,
+        Err(AddChannelError::Channel(ChannelReadError::NotAllowed)) => {
+            (fill(Key::AccountsCannotStream, language, &on), true)
+        }
+        Err(AddChannelError::Channel(ChannelReadError::NoChannel)) => {
+            (fill(Key::AccountsNoChannel, language, &on), true)
+        }
+        Err(error) => {
+            let why = [("error", &*error.to_string())];
+            (fill(Key::AccountsSignInFailed, language, &why), true)
+        }
+    })
+}
+
+impl SettingsView {
+    /// Sign in on `platform` and add the channel of the account.
+    pub(super) fn add_channel(
+        &mut self,
+        platform: &'static PlatformInfo,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some(links), Some(destinations)) = (
+            links_of(cx),
+            cx.try_global::<UiServices>()
+                .map(|services| Arc::clone(&services.destination_service)),
+        ) else {
+            return;
+        };
+        let language = crate::locale::language(cx);
+        let index = self.platform_index(platform);
+        let adding = self.accounts.adding.entry(platform.id).or_default();
+        if adding.busy {
+            return;
+        }
+        let id = PlatformId::new(platform.id);
+        let pending = match links.begin_channel(&id) {
+            Ok(pending) => pending,
+            Err(error) => {
+                adding.said = ending(Err(error.into()), platform, language);
+                cx.notify();
+                return;
+            }
+        };
+        cx.open_url(pending.authorization_url());
+        let (canceller, token) = cancellation_pair();
+        *adding = Adding {
+            busy: true,
+            said: None,
+            waiting: Some(canceller),
+        };
+        self.pending_focus = Some(self.focus.get(CANCEL_ADD_FOCUS, index, cx));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { links.add_channel(pending, &id, &destinations, Some(&token)) })
+                .await;
+            this.update(cx, |view, cx| {
+                if let Ok(added) = &done {
+                    view.accounts.links.remove(&added.destination);
+                    // Both lists are read again: the channel is in them.
+                    view.accounts.listing = Listing::Unread;
+                    view.destinations.wrote();
+                }
+                let language = crate::locale::language(cx);
+                view.accounts.adding.insert(
+                    platform.id,
+                    Adding {
+                        said: ending(done, platform, language),
+                        ..Adding::default()
+                    },
+                );
+                view.pending_focus = Some(view.focus.get(ADD_FOCUS, index, cx));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The place of `platform` in the catalog, which numbers its controls.
+    fn platform_index(&self, platform: &PlatformInfo) -> u64 {
+        let place = self.catalog.iter().position(|p| p.id == platform.id);
+        place
+            .and_then(|p| u64::try_from(p).ok())
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Connect on the row of `platform`, or Cancel while its sign-in
+    /// waits for the browser.
+    pub(super) fn add_channel_button(
+        &mut self,
+        platform: &'static PlatformInfo,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let index = self.platform_index(platform);
+        let busy = self
+            .accounts
+            .adding
+            .get(platform.id)
+            .is_some_and(|a| a.busy);
+        let name = [("platform", platform.name), ("channel", platform.name)];
+        let (focus, label, named, kind) = if busy {
+            (
+                CANCEL_ADD_FOCUS,
+                Key::AccountsCancelSignIn,
+                Key::AccountsCancelName,
+                ButtonKind::Quiet,
+            )
+        } else {
+            (
+                ADD_FOCUS,
+                Key::AccountsConnect,
+                Key::AccountsConnectName,
+                ButtonKind::Primary,
+            )
+        };
+        let handle = self.focus.get(focus, index, cx);
+        self.focusable(
+            button((focus, index), text(label, language), kind, false, palette),
+            &handle,
+            radius::MD,
+            palette,
+        )
+        .aria_label(fill(named, language, &name))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if busy {
+                // The wait ends with `Cancelled`, which resets the row.
+                if let Some(adding) = view.accounts.adding.get_mut(platform.id) {
+                    adding.cancel();
+                }
+            } else {
+                view.add_channel(platform, cx);
+            }
+        }))
+        .into_any_element()
+    }
+
+    /// What the row of `platform` says of its sign-in, if anything.
+    pub(super) fn adding_words(
+        &self,
+        platform: &PlatformInfo,
+        language: Language,
+        palette: &Palette,
+    ) -> Option<AnyElement> {
+        let adding = self.accounts.adding.get(platform.id)?;
+        let said = if adding.busy {
+            text(Key::AccountsWaiting, language).to_owned()
+        } else {
+            let (said, failed) = adding.said.clone()?;
+            if failed {
+                let id = format!("account-adding-{}", platform.id);
+                return Some(error_note(id, said, palette).into_any_element());
+            }
+            said
+        };
+        Some(
+            div()
+                .id(format!("account-adding-{}", platform.id))
+                .role(Role::Status)
+                .text_size(px(font_size::CAPTION))
+                .child(said)
+                .into_any_element(),
+        )
+    }
+
+    /// The platforms that show their key on a page of their own, or
+    /// `None` when the catalog has none.
+    pub(super) fn key_pages(
+        &mut self,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let listed: Vec<(&'static PlatformInfo, &'static str)> = self
+            .catalog
+            .iter()
+            .filter_map(|platform| Some((platform, platform.key_page()?)))
+            .collect();
+        if listed.is_empty() {
+            return None;
+        }
+        let mut rows = div()
+            .id("key-page-list")
+            .role(Role::List)
+            .aria_label(text(Key::AccountsKeyPages, language))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S));
+        for (platform, page) in listed {
+            rows = rows.child(self.key_page_row(platform, page, language, palette, cx));
+        }
+        Some(
+            glass_panel(palette)
+                .child(section_header(
+                    text(Key::AccountsKeyPages, language),
+                    None,
+                    palette,
+                ))
+                .child(rows)
+                .into_any_element(),
+        )
+    }
+
+    fn key_page_row(
+        &mut self,
+        platform: &'static PlatformInfo,
+        page: &'static str,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let index = self.platform_index(platform);
+        let name = [("platform", platform.name)];
+        let open = self.focus.get(KEY_PAGE_FOCUS, index, cx);
+        let paste = self.focus.get(PASTE_FOCUS, index, cx);
+        let open = self
+            .focusable(
+                button(
+                    (KEY_PAGE_FOCUS, index),
+                    text(Key::AccountsOpenKeyPage, language),
+                    ButtonKind::Primary,
+                    false,
+                    palette,
+                ),
+                &open,
+                radius::MD,
+                palette,
+            )
+            .aria_label(fill(Key::AccountsOpenKeyPageName, language, &name))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(page)));
+        let paste = self
+            .focusable(
+                button(
+                    (PASTE_FOCUS, index),
+                    text(Key::AccountsUseKeyButton, language),
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &paste,
+                radius::MD,
+                palette,
+            )
+            .aria_label(fill(Key::AccountsUseKeyName, language, &name))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.select(SettingsCategory::Destinations, cx);
+                view.open_add(platform, cx);
+            }));
+        let why = match platform.id {
+            "tiktok" => Key::AccountsTikTokKey,
+            _ => Key::AccountsInstagramKey,
+        };
+        div()
+            .id(("key-page", index))
+            .role(Role::ListItem)
+            .aria_label(platform.name)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(spacing::M))
+            .px(px(spacing::M))
+            .py(px(spacing::S))
+            .child(platform_badge(platform, BADGE))
+            .child(
+                // With less room, the buttons go under the words.
+                div()
+                    .flex_1()
+                    .min_w(px(WORDS_MIN))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(platform.name))
+                    .child(
+                        div()
+                            .text_size(px(font_size::CAPTION))
+                            .text_color(palette.text_faint)
+                            .child(text(why, language)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::S))
+                    .child(paste)
+                    .child(open),
+            )
+    }
+}
+
+#[cfg(test)]
+#[path = "account_channels_tests.rs"]
+mod tests;

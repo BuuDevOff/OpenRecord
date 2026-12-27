@@ -1934,6 +1934,24 @@ keys! {
     AccountsDisconnectFailed = "settings.accounts.disconnect_failed",
     /// Whether an account is connected could not be read, `{error}` why.
     AccountsReadLinkFailed = "settings.accounts.read_link_failed",
+    /// A sign-in added the channel `{channel}` with its key.
+    AccountsChannelAdded = "settings.accounts.channel_added",
+    /// It was there already: its key was brought up to date.
+    AccountsChannelUpdated = "settings.accounts.channel_updated",
+    /// `{platform}` gives no key to this account yet.
+    AccountsCannotStream = "settings.accounts.cannot_stream",
+    /// The account has no channel on `{platform}`.
+    AccountsNoChannel = "settings.accounts.no_channel",
+    /// The platforms whose key is copied from a page of theirs.
+    AccountsKeyPages = "settings.accounts.key_pages",
+    /// The button that opens that page.
+    AccountsOpenKeyPage = "settings.accounts.open_key_page",
+    /// Its name, `{platform}` the platform.
+    AccountsOpenKeyPageName = "settings.accounts.open_key_page_name",
+    /// How TikTok gives its server and key.
+    AccountsTikTokKey = "settings.accounts.tiktok_key",
+    /// How Instagram gives its server and key.
+    AccountsInstagramKey = "settings.accounts.instagram_key",
     // The platform catalog's words.
     PlatformGaming = "settings.platform.gaming",
     PlatformSocial = "settings.platform.social",
@@ -2554,6 +2572,14 @@ keys! {
     NotifyTitleNotSet = "notifications.title_not_set",
     /// The same for a channel the user left unnamed.
     NotifyTitleNotSetOn = "notifications.title_not_set_on",
+    /// The window's title of a channel whose platform opened no broadcast.
+    NotifyBroadcastNotOpened = "notifications.broadcast_not_opened",
+    /// The same for a channel the user left unnamed.
+    NotifyBroadcastNotOpenedOn = "notifications.broadcast_not_opened_on",
+    /// What the system shows of it.
+    SystemNoticeBroadcastNotOpened = "notifications.system.broadcast_not_opened",
+    /// Its body.
+    SystemNoticeBroadcastNotOpenedBody = "notifications.system.broadcast_not_opened_body",
     /// Why: no broadcast, or several, to put the title on.
     SystemNoticeTitleNoBroadcastBody = "notifications.system.title_no_broadcast_body",
     /// Why: the platform refused the title or the category.

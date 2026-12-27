@@ -143,6 +143,7 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             NoticeTopic::Stream,
             NoticeTopic::Stream,
             NoticeTopic::Stream,
+            NoticeTopic::Stream,
             NoticeTopic::Storage,
             // A recording that ended on its own, for each of its reasons.
             NoticeTopic::Recording,

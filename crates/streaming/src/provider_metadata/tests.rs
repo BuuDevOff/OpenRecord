@@ -22,7 +22,7 @@ fn session(client_id: Option<&str>, target: Option<&str>) -> ProviderSession {
     }
 }
 
-const BASE: &str = "https://api.example.test";
+pub(super) const BASE: &str = "https://api.example.test";
 
 #[test]
 fn the_adapter_covers_exactly_the_platforms_the_application_lists() {
@@ -328,20 +328,20 @@ fn statuses_map_to_fixed_errors() {
 
 /// Answers from a script and keeps what it was sent.
 #[derive(Default)]
-struct ScriptedExchange {
+pub(super) struct ScriptedExchange {
     replies: Mutex<VecDeque<Result<HttpReply, ExchangeFailed>>>,
     sent: Mutex<Vec<(MetadataRequest, String)>>,
 }
 
 impl ScriptedExchange {
-    fn answering(replies: Vec<Result<HttpReply, ExchangeFailed>>) -> Arc<Self> {
+    pub(super) fn answering(replies: Vec<Result<HttpReply, ExchangeFailed>>) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
             sent: Mutex::default(),
         })
     }
 
-    fn sent(&self) -> Vec<(MetadataRequest, String)> {
+    pub(super) fn sent(&self) -> Vec<(MetadataRequest, String)> {
         self.sent.lock().unwrap().clone()
     }
 }
@@ -380,7 +380,7 @@ fn adapter(
     )
 }
 
-fn reply(status: u16, body: &str) -> HttpReply {
+pub(super) fn reply(status: u16, body: &str) -> HttpReply {
     HttpReply {
         status,
         body: body.as_bytes().to_vec(),
@@ -403,6 +403,112 @@ fn the_adapter_sends_with_the_sessions_token_and_reads_the_status() {
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].1, "token-never-printed");
     assert_eq!(sent[1].0.body.as_deref(), Some("{\"title\":\"Two\"}"));
+}
+
+/// The account's streams, of which `ours` is Open Record's.
+const STREAMS: &str = r#"{"items":[
+    {"id":"other","snippet":{"title":"Default stream key"},
+     "cdn":{"ingestionInfo":{"streamName":"aaaa-1111"}}},
+    {"id":"ours","snippet":{"title":"Open Record"},
+     "cdn":{"ingestionInfo":{"streamName":"bbbb-2222"}}}]}"#;
+
+const NO_ITEMS: &str = r#"{"items":[]}"#;
+
+fn prepare(port: &HttpProviderMetadata, key: &str) -> Result<(), MetadataError> {
+    let title = metadata("Late show", "20");
+    port.prepare(ID, &PlatformId::new("youtube"), &Secret::new(key), &title)
+}
+
+#[test]
+fn a_youtube_stream_without_a_broadcast_gets_one_tied_to_its_key() {
+    let exchange = ScriptedExchange::answering(vec![
+        Ok(reply(200, STREAMS)),
+        Ok(reply(200, NO_ITEMS)),
+        Ok(reply(200, NO_ITEMS)),
+        Ok(reply(200, r#"{"id":"new_1"}"#)),
+        Ok(reply(200, r#"{"id":"new_1"}"#)),
+        // Then the title: the broadcast is known, so none is searched for.
+        Ok(reply(
+            200,
+            r#"{"items":[{"snippet":{"title":"Late show"}}]}"#,
+        )),
+        Ok(reply(200, "{}")),
+    ]);
+    let port = adapter(Some(session(None, None)), &exchange);
+    assert_eq!(prepare(&port, "bbbb-2222"), Ok(()));
+    let youtube = PlatformId::new("youtube");
+    assert_eq!(
+        port.apply(ID, &youtube, &metadata("Late show", "20")),
+        Ok(())
+    );
+
+    let sent = exchange.sent();
+    let created = &sent[3].0;
+    assert_eq!(created.method, HttpMethod::Post);
+    let body = json::parse(created.body.as_deref().unwrap().as_bytes()).unwrap();
+    let title = body.get("snippet").and_then(|snippet| snippet.get("title"));
+    assert_eq!(title.and_then(json::Value::as_str), Some("Late show"));
+    let details = body.get("contentDetails").unwrap();
+    for asked in ["enableAutoStart", "enableAutoStop"] {
+        assert_eq!(details.get(asked), Some(&json::Value::Bool(true)));
+    }
+    assert_eq!(
+        sent[4].0.url,
+        "https://api.example.test/youtube/v3/liveBroadcasts/bind?part=id&id=new_1&streamId=ours"
+    );
+    assert_eq!(sent[4].0.body.as_deref(), Some(""));
+    assert!(sent[5].0.url.ends_with("/videos?part=snippet&id=new_1"));
+    // The key was compared here and sent nowhere.
+    assert!(sent.iter().all(|(request, _)| !request.url.contains("bbbb")
+        && !request.body.as_deref().unwrap_or_default().contains("bbbb")));
+}
+
+#[test]
+fn a_youtube_broadcast_the_key_already_has_is_left_as_it_is() {
+    let waiting = r#"{"items":[{"id":"b1","contentDetails":{"boundStreamId":"other"}},
+        {"id":"b2","contentDetails":{"boundStreamId":"ours"}}]}"#;
+    let exchange = ScriptedExchange::answering(vec![
+        Ok(reply(200, STREAMS)),
+        Ok(reply(200, NO_ITEMS)),
+        Ok(reply(200, waiting)),
+    ]);
+    let port = adapter(Some(session(None, None)), &exchange);
+    assert_eq!(prepare(&port, "bbbb-2222"), Ok(()));
+    assert_eq!(exchange.sent().len(), 3);
+
+    // A key that is not the account's, or no account: nothing is touched.
+    let exchange = ScriptedExchange::answering(vec![Ok(reply(200, STREAMS))]);
+    let port = adapter(Some(session(None, None)), &exchange);
+    assert_eq!(prepare(&port, "pasted-key"), Ok(()));
+    assert_eq!(exchange.sent().len(), 1);
+    let exchange = ScriptedExchange::answering(Vec::new());
+    assert_eq!(prepare(&adapter(None, &exchange), "bbbb-2222"), Ok(()));
+    let twitch = PlatformId::new("twitch");
+    let port = adapter(Some(session(Some("client"), None)), &exchange);
+    let key = Secret::new("live_1");
+    assert_eq!(port.prepare(ID, &twitch, &key, &metadata("", "")), Ok(()));
+    assert_eq!(exchange.sent().len(), 0);
+}
+
+#[test]
+fn a_youtube_broadcast_that_cannot_be_opened_is_told() {
+    for replies in [
+        vec![Ok(reply(403, ""))],
+        vec![Err(ExchangeFailed)],
+        vec![
+            Ok(reply(200, STREAMS)),
+            Ok(reply(200, NO_ITEMS)),
+            Ok(reply(200, NO_ITEMS)),
+            Ok(reply(400, "{}")),
+        ],
+    ] {
+        let exchange = ScriptedExchange::answering(replies);
+        let port = adapter(Some(session(None, None)), &exchange);
+        assert_eq!(
+            prepare(&port, "bbbb-2222"),
+            Err(MetadataError::BroadcastNotOpened)
+        );
+    }
 }
 
 #[test]

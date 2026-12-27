@@ -28,7 +28,7 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::metadata::{StreamMetadata, TITLE_MAX_CHARS};
 use tracing::warn;
 
-use super::{DestinationError, DestinationService};
+use super::{DestinationError, DestinationService, ResolvedTarget};
 use crate::ports::destinations::metadata::{MetadataError, ProviderMetadata};
 
 #[cfg(test)]
@@ -457,6 +457,32 @@ impl MetadataPublisher {
             }
         }
         Ok(())
+    }
+
+    /// Have the platforms ready to show the stream about to go to
+    /// `targets` ([`ProviderMetadata::prepare`]), one after the other.
+    /// A platform that is not is told like a title that was not set, and
+    /// stops nothing. Blocks on the port's network calls.
+    pub fn prepare(&self, targets: &[ResolvedTarget]) {
+        for (id, target) in targets {
+            let Ok(target) = target else { continue };
+            let Some(key) = &target.stream_key else {
+                continue;
+            };
+            let metadata = self.destinations.metadata(*id).unwrap_or_default();
+            let Err(error) = self.port.prepare(*id, &target.platform, key, &metadata) else {
+                continue;
+            };
+            warn!(destination = id.get(), platform = %target.platform, %error, "not prepared");
+            if let Some(failed) = &self.failed {
+                let channel = self.destinations.find(*id).map(|found| found.channel);
+                failed(UnsetTitle {
+                    channel: channel.unwrap_or_default(),
+                    platform: target.platform.clone(),
+                    error,
+                });
+            }
+        }
     }
 
     fn publish(&self, entry: &EnabledMetadata) -> Result<(), MetadataError> {

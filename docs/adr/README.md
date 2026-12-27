@@ -276,6 +276,7 @@ supersede an earlier one; we never edit history.
 | [0367](0367-crash-and-error-reports-the-user-allows.md) | Crash and error reports the user allows | Accepted |
 | [0368](0368-performance-statistics-the-user-allows.md) | Performance statistics the user allows | Proposed |
 | [0369](0369-telemetry-version-2.md) | Statistics, second version | Proposed |
+| [0370](0370-adding-a-channel-by-signing-in.md) | Adding a channel by signing in | Proposed |
 
 ## Writing a new ADR
 

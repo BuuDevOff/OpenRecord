@@ -147,3 +147,15 @@ fn fuzz_requests_to_the_loopback_listener() {
         },
     );
 }
+
+#[test]
+fn twitchs_own_words_for_an_ended_sign_in_are_understood() {
+    use openrecord_application::ports::oauth::{OAuthError, ProviderErrorCode};
+    let ended = Secret::new(r#"{"status":400,"message":"Invalid refresh token"}"#);
+    assert_eq!(
+        rejection(400, &ended),
+        OAuthError::Rejected(ProviderErrorCode::InvalidGrant)
+    );
+    let other = Secret::new(r#"{"status":400,"message":"missing client id"}"#);
+    assert_eq!(rejection(400, &other), OAuthError::Server(400));
+}

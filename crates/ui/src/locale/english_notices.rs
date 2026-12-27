@@ -58,6 +58,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          platform.",
     ),
     (
+        Key::NotifyBroadcastNotOpened,
+        "No broadcast opened: {channel} ({platform})",
+    ),
+    (
+        Key::NotifyBroadcastNotOpenedOn,
+        "No broadcast opened on {platform}",
+    ),
+    (Key::SystemNoticeBroadcastNotOpened, "No broadcast opened"),
+    (
+        Key::SystemNoticeBroadcastNotOpenedBody,
+        "The stream is sent, but viewers may not see it yet: open a broadcast on the platform.",
+    ),
+    (
         Key::SystemNoticeTitleRefusedBody,
         "The stream goes on. The platform refused the title or the category: check them in \
          Settings.",

@@ -242,7 +242,7 @@ impl DestinationsPage {
 
     /// A write ended: answers to reads started before now may predate it,
     /// so they are dropped, and the list is read again.
-    fn wrote(&mut self) {
+    pub(super) fn wrote(&mut self) {
         self.listing.applied = self.listing.issued;
         self.listing.stale = true;
     }

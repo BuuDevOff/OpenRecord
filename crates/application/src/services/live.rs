@@ -78,7 +78,8 @@
 //! platforms once the stream runs, on a thread of their own (ADR-0348): a
 //! slow platform holds nothing up, and a start that fails changes no
 //! title. A failure is kept ([`LiveService::metadata_outcomes`]) and never
-//! stops the stream.
+//! stops the stream. Before the stream starts, the same publisher has the
+//! platforms that need it open what viewers will see (ADR-0370).
 //!
 //! # A stream that ends on its own
 //!
@@ -456,6 +457,9 @@ impl LiveService {
         }
         let profiles = self.stream_profiles()?;
         let resolved = profiles.check(resolved);
+        // YouTube shows a stream only through a broadcast that was there
+        // before it (ADR-0370).
+        self.titles.prepare(&resolved);
         let channels: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
         let armed = self.armed_delay()?;
         let delayed = self.delays_any(&resolved, armed)?;
@@ -671,6 +675,9 @@ impl LiveService {
                 .ok_or_else(|| LiveError::Failed(NOT_IN_STREAM.to_owned()))?,
             None => resolved,
         };
+        let again = [(destination, resolved)];
+        self.titles.prepare(&again);
+        let [(_, resolved)] = again;
         Ok((resolved, profiles))
     }
 

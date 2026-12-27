@@ -13,6 +13,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Add your Twitch, YouTube or Kick channel by signing in, in Settings >
+  Accounts: the server and stream key come with it. On YouTube, Go Live opens
+  the broadcast. TikTok and Instagram give no key to other apps: their row
+  opens the page where it is.
 - Clips while you play: **Keep clips ready** in Settings > Recording keeps the
   last moments of the scene with no recording and no stream. A dot on the
   Replay button shows that it is on. It needs an H.264 encoder on the graphics

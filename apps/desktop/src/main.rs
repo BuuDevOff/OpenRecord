@@ -8,8 +8,9 @@
 //! - Apply the settings import or reset scheduled in Settings > Advanced
 //!   before any store opens, and hand the Settings backup section the
 //!   archive over the settings folder (ADR-0159, [`settings_backup`]).
-//! - Wire platform sign-in for the saved destinations, set up in
-//!   `oauth-providers.json`, with the refresh tokens beside the stream
+//! - Wire platform sign-in for the saved destinations, on the platforms
+//!   this build is registered with ([`sign_in_apps`], ADR-0370) or set up
+//!   in `oauth-providers.json`, checked every hour on Twitch, with the refresh tokens beside the stream
 //!   keys in the credential store (ADR-0189, ADR-0253, [`accounts`]).
 //! - Wire the persistent destination list and the operating system's
 //!   credential store (ADR-0014), the preferences file and the workspace
@@ -142,11 +143,13 @@ mod saves;
 mod scene_audio;
 mod scene_inputs;
 mod settings_backup;
+mod sign_in_apps;
 mod sound;
 mod sound_notices;
 mod stats;
 mod stream_titles;
 mod studio_wiring;
+mod twitch_checks;
 mod widgets;
 
 use std::path::Path;
@@ -639,6 +642,7 @@ fn go_live(
     // The channels' titles, set on their platforms once the stream runs,
     // with the accounts connected in Settings (ADR-0190, ADR-0348).
     let live = stream_titles::with_titles(live, services);
+    twitch_checks::start(services);
     let live = Arc::new(on_canvases.live(live));
     services.live = Arc::clone(&live) as _;
     live

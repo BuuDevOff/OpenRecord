@@ -81,6 +81,9 @@ pub enum TitleProblem {
     /// The platform puts the title on a broadcast, and there is not one
     /// open, or several.
     NoBroadcast,
+    /// The platform opened no broadcast for the stream: nobody sees it
+    /// there yet (ADR-0370).
+    BroadcastNotOpened,
     /// The platform refused the title or the category.
     Refused,
     /// The platform could not be reached, or asked to wait.
@@ -89,13 +92,14 @@ pub enum TitleProblem {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ReplaySaved,
         Self::ReplayFailed,
         Self::RemuxFinished,
         Self::RemuxFailed,
         Self::TitleNotSet(TitleProblem::Account),
         Self::TitleNotSet(TitleProblem::NoBroadcast),
+        Self::TitleNotSet(TitleProblem::BroadcastNotOpened),
         Self::TitleNotSet(TitleProblem::Refused),
         Self::TitleNotSet(TitleProblem::Unreachable),
         Self::ChannelDropped,
@@ -145,11 +149,17 @@ impl BackgroundEvent {
                 Key::SystemNoticeRemuxFailed,
                 Key::SystemNoticeRemuxFailedBody,
             ),
+            Self::TitleNotSet(TitleProblem::BroadcastNotOpened) => (
+                Key::SystemNoticeBroadcastNotOpened,
+                Key::SystemNoticeBroadcastNotOpenedBody,
+            ),
             Self::TitleNotSet(problem) => (
                 Key::SystemNoticeTitleNotSet,
                 match problem {
                     TitleProblem::Account => Key::SystemNoticeTitleNotSetBody,
-                    TitleProblem::NoBroadcast => Key::SystemNoticeTitleNoBroadcastBody,
+                    TitleProblem::NoBroadcast | TitleProblem::BroadcastNotOpened => {
+                        Key::SystemNoticeTitleNoBroadcastBody
+                    }
                     TitleProblem::Refused => Key::SystemNoticeTitleRefusedBody,
                     TitleProblem::Unreachable => Key::SystemNoticeTitleUnreachableBody,
                 },

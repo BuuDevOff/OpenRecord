@@ -15,12 +15,17 @@ use std::time::Duration;
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
-use openrecord_domain::stream::Destination;
+use openrecord_domain::stream::{Destination, Protocol};
+use thiserror::Error;
 
 use super::{LinkedAccount, OAuthService, PendingAuthorization, Revocation};
 use crate::cancellation::CancellationToken;
+use crate::ports::destinations::channels::{ChannelReadError, PlatformChannels, SignedInChannel};
 use crate::ports::destinations::Secret;
-use crate::ports::oauth::{OAuthError, OAuthProviderConfig};
+use crate::ports::oauth::{OAuthError, OAuthProviderConfig, TokenGrant};
+use crate::services::destinations::{
+    DestinationDraft, DestinationError, DestinationService, StreamKeyChange,
+};
 
 /// How long a sign-in waits for the browser to come back.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -38,12 +43,40 @@ pub struct AccountSession {
     pub client_id: String,
 }
 
+/// A channel [`AccountLinks::add_channel`] saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedChannel {
+    /// Its destination.
+    pub destination: DestinationId,
+    /// The channel's name on its platform.
+    pub channel: String,
+    /// Whether the user already had this channel: its key was brought up
+    /// to date, and nothing was added.
+    pub known: bool,
+}
+
+/// Why a sign-in added no channel. Each prints a fixed sentence.
+#[derive(Debug, Error)]
+pub enum AddChannelError {
+    /// The sign-in did not finish.
+    #[error(transparent)]
+    SignIn(#[from] OAuthError),
+    /// The platform did not give the channel.
+    #[error(transparent)]
+    Channel(#[from] ChannelReadError),
+    /// The channel could not be saved.
+    #[error(transparent)]
+    Save(#[from] DestinationError),
+}
+
 /// The OAuth use cases by destination, over the configurations of the
 /// platforms that offer a sign-in.
 pub struct AccountLinks {
     oauth: Arc<OAuthService>,
     providers: BTreeMap<PlatformId, OAuthProviderConfig>,
     timeout: Duration,
+    /// Reads the channel a sign-in belongs to.
+    channels: Option<Arc<dyn PlatformChannels>>,
 }
 
 impl fmt::Debug for AccountLinks {
@@ -68,7 +101,16 @@ impl AccountLinks {
             oauth,
             providers,
             timeout: SIGN_IN_TIMEOUT,
+            channels: None,
         }
+    }
+
+    /// The same links, adding the channel of a sign-in as `channels`
+    /// reads it.
+    #[must_use]
+    pub fn with_channels(mut self, channels: Arc<dyn PlatformChannels>) -> Self {
+        self.channels = Some(channels);
+        self
     }
 
     /// The same links, waiting `timeout` for the browser.
@@ -122,6 +164,82 @@ impl AccountLinks {
     ) -> Result<LinkedAccount, OAuthError> {
         let provider = self.provider(platform)?;
         self.oauth.complete(pending, provider, self.timeout, cancel)
+    }
+
+    /// Whether signing in on `platform` adds its channel, key included:
+    /// the sign-in is set up and the platform's API gives the key.
+    #[must_use]
+    pub fn adds_channels(&self, platform: &PlatformId) -> bool {
+        self.offers(platform) && self.channels.as_ref().is_some_and(|c| c.covers(platform))
+    }
+
+    /// Start a sign-in that adds the channel of an account on `platform`:
+    /// open the loopback listener and give the URL to open in the browser.
+    /// Opens no browser itself.
+    pub fn begin_channel(&self, platform: &PlatformId) -> Result<PendingAuthorization, OAuthError> {
+        self.oauth.begin_unsaved(self.provider(platform)?)
+    }
+
+    /// Wait for the browser to come back to `pending`, a sign-in on
+    /// `platform`, read the account's channel and save it in
+    /// `destinations` with its key, linked to the account (ADR-0370). A
+    /// channel of the same name on that platform is brought up to date
+    /// instead of added twice. A sign-in that ends in no channel leaves
+    /// nothing here and is revoked at the platform, best effort.
+    ///
+    /// # Errors
+    ///
+    /// [`AddChannelError`].
+    pub fn add_channel(
+        &self,
+        pending: PendingAuthorization,
+        platform: &PlatformId,
+        destinations: &DestinationService,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<AddedChannel, AddChannelError> {
+        let provider = self.provider(platform)?;
+        let channels = self.channels.as_ref().ok_or(ChannelReadError::NoApi)?;
+        let grant = self
+            .oauth
+            .authorize(pending, provider, self.timeout, cancel)?;
+        let saved = channels
+            .read(platform, &grant.access_token, &provider.client_id)
+            .map_err(AddChannelError::from)
+            .and_then(|channel| {
+                if cancel.is_some_and(CancellationToken::is_cancelled) {
+                    return Err(OAuthError::Cancelled.into());
+                }
+                save_channel(platform, channel, destinations).map_err(AddChannelError::from)
+            });
+        match saved {
+            Ok(added) => self.keep_channel(added, provider, grant, destinations),
+            Err(error) => {
+                self.oauth.discard(provider, &grant);
+                Err(error)
+            }
+        }
+    }
+
+    /// Link the channel just saved to its account; one that was added for
+    /// it is removed again when that fails.
+    fn keep_channel(
+        &self,
+        added: AddedChannel,
+        provider: &OAuthProviderConfig,
+        grant: TokenGrant,
+        destinations: &DestinationService,
+    ) -> Result<AddedChannel, AddChannelError> {
+        match self.oauth.keep(added.destination, provider, grant) {
+            Ok(_) => Ok(added),
+            Err(error) => {
+                if !added.known {
+                    if let Err(error) = destinations.remove(added.destination) {
+                        tracing::warn!(%error, "a channel without its account stays in the list");
+                    }
+                }
+                Err(error.into())
+            }
+        }
     }
 
     /// Whether an account is linked to `destination`.
@@ -179,6 +297,47 @@ impl AccountLinks {
             .get(platform)
             .ok_or(OAuthError::InvalidConfiguration(NOT_SET_UP))
     }
+}
+
+/// Save `channel` of `platform` with its key: in the destination that
+/// already names it, or in a new one that goes live with the next stream.
+fn save_channel(
+    platform: &PlatformId,
+    channel: SignedInChannel,
+    destinations: &DestinationService,
+) -> Result<AddedChannel, DestinationError> {
+    let known = destinations.list()?.into_iter().find(|destination| {
+        destination.platform == *platform
+            && destination.channel.to_lowercase() == channel.name.to_lowercase()
+    });
+    let plain = channel
+        .server_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("rtmp://"));
+    let draft = DestinationDraft {
+        platform: platform.clone(),
+        channel: channel.name.clone(),
+        protocol: if plain {
+            Protocol::Rtmp
+        } else {
+            Protocol::Rtmps
+        },
+        ingest_url: channel.server_url,
+        enabled: known.as_ref().is_none_or(|known| known.enabled),
+    };
+    let destination = match &known {
+        Some(known) => {
+            let key = StreamKeyChange::Replace(channel.stream_key);
+            destinations.edit(known.id, &draft, key)?;
+            known.id
+        }
+        None => destinations.add(&draft, Some(channel.stream_key))?,
+    };
+    Ok(AddedChannel {
+        destination,
+        channel: channel.name,
+        known: known.is_some(),
+    })
 }
 
 #[cfg(test)]

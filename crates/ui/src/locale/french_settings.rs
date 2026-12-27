@@ -466,6 +466,36 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AccountsReadLinkFailed,
         "Impossible de lire le compte\u{a0}: {error}",
     ),
+    (
+        Key::AccountsChannelAdded,
+        "{channel} est prête\u{a0}: elle passera en direct avec votre prochain stream.",
+    ),
+    (
+        Key::AccountsChannelUpdated,
+        "{channel} était déjà là\u{a0}: sa clé de stream est à jour.",
+    ),
+    (
+        Key::AccountsCannotStream,
+        "{platform} n’autorise pas encore ce compte à passer en direct. Terminez la configuration du direct sur {platform}, puis reconnectez-vous.",
+    ),
+    (
+        Key::AccountsNoChannel,
+        "Ce compte n’a pas de chaîne sur {platform}. Créez-en une là-bas, puis reconnectez-vous.",
+    ),
+    (Key::AccountsKeyPages, "Plateformes avec une clé à copier"),
+    (Key::AccountsOpenKeyPage, "Obtenir la clé"),
+    (
+        Key::AccountsOpenKeyPageName,
+        "Obtenir la clé de stream {platform} dans le navigateur",
+    ),
+    (
+        Key::AccountsTikTokKey,
+        "TikTok ne donne pas de clé aux autres applications. Copiez le serveur et la clé depuis son LIVE Center, si votre compte a accès aux logiciels de streaming.",
+    ),
+    (
+        Key::AccountsInstagramKey,
+        "Instagram donne une nouvelle clé à chaque direct\u{a0}: sur instagram.com, choisissez Créer, puis Vidéo en direct.",
+    ),
     // The platform catalog's words.
     (Key::PlatformGaming, "Jeux vidéo"),
     (Key::PlatformSocial, "Réseaux sociaux"),

@@ -331,6 +331,19 @@ impl PlatformInfo {
         self.auth != AuthMethod::StreamKey || self.id == "kick"
     }
 
+    /// The platform's own page that gives the user a server and a key, for
+    /// a platform whose API gives neither to a desktop app (ADR-0370):
+    /// TikTok's LIVE Center (<https://livecenter.tiktok.com/>), and
+    /// Instagram, whose Live Producer opens from the site's add button.
+    #[must_use]
+    pub fn key_page(&self) -> Option<&'static str> {
+        match self.id {
+            "tiktok" => Some("https://livecenter.tiktok.com/activity/obs_onboarding"),
+            "instagram" => Some("https://www.instagram.com/"),
+            _ => None,
+        }
+    }
+
     /// Whether the platform documents an ingest over `protocol`, with a
     /// fixed server or with a server issued per account.
     #[must_use]

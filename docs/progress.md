@@ -54,6 +54,20 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Adding a channel by signing in
+
+- Task / milestone: platform sign-in, ADR-0370 (proposed).
+- What it does: Connect on Twitch, YouTube or Kick adds the account's channel
+  with its server and key; YouTube gets its broadcast at Go Live; Twitch
+  sign-ins are checked at start and every hour; TikTok and Instagram open
+  the page where their key is.
+- Tests: the suites of the domain, application, streaming, updates, desktop
+  and UI crates pass, over platforms played in memory; clippy on the whole
+  workspace gives no warning.
+- Limitations: no build is registered with a platform yet, so none offers a
+  sign-in. Nothing was tried with a real account, nor looked at on screen.
+  Kick also needs its secret on the project's server.
+
 ### 2026-12-27 — What the performance statistics cost
 
 - Task / milestone: `TASK.md` section 13, ADR-0369 (proposed). Closes a

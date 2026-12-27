@@ -29,10 +29,16 @@ pub(super) const PLATFORM: &str = "twitch";
 ///
 /// [`MetadataError::NotSignedIn`] without a client ID.
 fn client_id(session: &ProviderSession) -> Result<(&'static str, String), MetadataError> {
-    session
-        .client_id
-        .as_deref()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    client_id_header(session.client_id.as_deref())
+}
+
+/// The `Client-Id` header of the app registered as `id`.
+///
+/// # Errors
+///
+/// [`MetadataError::NotSignedIn`] without an ID Twitch would give.
+pub(super) fn client_id_header(id: Option<&str>) -> Result<(&'static str, String), MetadataError> {
+    id.filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
         .map(|id| ("Client-Id", id.to_owned()))
         .ok_or(MetadataError::NotSignedIn)
 }

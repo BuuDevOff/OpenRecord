@@ -54,19 +54,22 @@ real start.
 
 ## Platform accounts
 
-Settings > Accounts connects a platform account to a destination you
-already added.
+Settings > Accounts connects your channels.
 
-**Before it works.** Open Record ships with no sign-in registration for
-any platform. A platform offers **Connect** only once its registration
-is written in `oauth-providers.json` in your settings folder; the
-developer notes in [`docs/accounts/oauth.md`](../../accounts/oauth.md)
-say what goes there. Without it the page says "Sign-in is not set up for
-this platform", and you use a stream key instead (**Use a stream key**
-adds a destination on that platform).
+**Add a channel by signing in.** On Twitch, YouTube and Kick, press
+**Connect** on the platform and finish in your browser. Your channel appears
+among the destinations with its server and stream key: nothing to copy. If
+it was there already, its key is brought up to date. On YouTube, Open Record
+makes a stream of its own, and opens the broadcast when you go live.
 
-**Connecting.** **Platforms with sign-in** lists the platforms, then each
-of your destinations on them:
+**TikTok and Instagram** give no key to other apps. **Get the key** opens
+their page, **Use a stream key** the form to paste it in. TikTok shows a key
+only to accounts it allows to use streaming software.
+
+If a platform says "Sign-in is not set up for this platform", this version
+was built without it: use a stream key.
+
+**A destination you added yourself** can take an account too:
 
 1. **Connect** opens the platform's sign-in page in your browser. The
    page waits ("Waiting for the browser: finish the sign-in there.");
@@ -80,9 +83,14 @@ of your destinations on them:
    removed, the page says so and asks you to remove the access on the
    platform's own page too.
 
-**What a connected account does today: the chat, and titles.** With it you
+**What a connected account does.** With it you
 can write in a Twitch, YouTube or Kick chat and read a YouTube one
 ([Streaming](streaming.md#the-chat)), and Go Live sets the title and
 category saved for a Twitch, YouTube, Kick or X destination. Go Live still
 streams with the destination's stream key. Not tried with a real platform
 account for this guide.
+
+**Where it goes.** Open Record talks to Twitch and YouTube directly. Kick
+wants a password of the app's own, which cannot be in the app: its sign-in
+passes through openrecord.studio, which adds it and keeps nothing. Your
+sign-ins stay in this computer's credential store.

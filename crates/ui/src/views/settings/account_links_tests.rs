@@ -14,6 +14,7 @@ use gpui::{
 };
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::in_memory::{InMemoryCredentialStore, InMemoryDestinationRepository};
+use openrecord_application::ports::destinations::channels::PlatformChannels;
 use openrecord_application::ports::destinations::{DestinationRepository, Secret};
 use openrecord_application::ports::oauth::{
     OAuthEntropy, OAuthProviderConfig, OAuthTransport, PendingRedirect, ProviderErrorCode,
@@ -152,11 +153,11 @@ fn twitch() -> Destination {
     }
 }
 
-struct Rig {
+pub(in crate::views::settings) struct Rig {
     platform: Arc<Platform>,
     listener: Arc<Listener>,
-    cx: VisualTestContext,
-    view: Entity<SettingsView>,
+    pub cx: VisualTestContext,
+    pub view: Entity<SettingsView>,
 }
 
 /// The services with sign-in set up on `platforms`, one Twitch
@@ -232,7 +233,7 @@ fn open(platforms: &[&str]) -> Rig {
     open_with(services, platform, listener)
 }
 
-fn press(cx: &mut VisualTestContext, key: &'static str) {
+pub(in crate::views::settings) fn press(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = Keystroke::parse(key).expect("a key name");
     cx.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
@@ -247,12 +248,35 @@ fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
     cx.update(|window, cx| window.focused(cx))
 }
 
+/// The page of a build that adds the channel `channels` reads on Twitch.
+pub(in crate::views::settings) fn open_adding(channels: Arc<dyn PlatformChannels>) -> Rig {
+    let platform = Arc::new(Platform::default());
+    let listener = Arc::new(Listener::default());
+    let mut services = services(&["twitch"], &platform, &listener);
+    let links = services.accounts.take().and_then(Arc::into_inner).unwrap();
+    services.accounts = Some(Arc::new(links.with_channels(channels)));
+    open_with(services, platform, listener)
+}
+
 /// Press Tab until the control `name` of the destination has the focus.
 fn tab_to(rig: &mut Rig, name: &str) {
+    tab_to_control(rig, name, DESTINATION);
+}
+
+/// Press Tab until the first control `name` of a platform has the focus.
+pub(in crate::views::settings) fn tab_to_platform(rig: &mut Rig, name: &str) {
+    let index = rig.view.read_with(&rig.cx, |view, _| {
+        (0..u64::try_from(view.catalog.len()).unwrap())
+            .find(|index| view.focus.existing(name, *index).is_some())
+    });
+    tab_to_control(rig, name, index.expect("the control is drawn"));
+}
+
+fn tab_to_control(rig: &mut Rig, name: &str, index: u64) {
     for _ in 0..=MOST_STOPS {
         let target = rig
             .view
-            .read_with(&rig.cx, |view, _| view.focus.existing(name, DESTINATION));
+            .read_with(&rig.cx, |view, _| view.focus.existing(name, index));
         if target.is_some() && focused(&mut rig.cx) == target {
             return;
         }
