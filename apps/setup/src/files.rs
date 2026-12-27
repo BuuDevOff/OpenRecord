@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::pack::{is_plain, File};
 
@@ -34,6 +35,32 @@ pub struct Replaced(Vec<Change>);
 impl std::fmt::Debug for Replaced {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Replaced").field(&self.0.len()).finish()
+    }
+}
+
+/// How long a file another program holds is waited for.
+const HELD: Duration = Duration::from_secs(5);
+
+/// Do `change` to a file, again while another program holds it: an
+/// antivirus or the shell reads a new file for a moment, and Windows
+/// refuses to move or delete it meanwhile.
+pub fn patiently(mut change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    // Access denied, sharing violation, lock violation.
+    const REFUSED: [i32; 3] = [5, 32, 33];
+    let start = Instant::now();
+    loop {
+        match change() {
+            Err(error)
+                if cfg!(windows)
+                    && error
+                        .raw_os_error()
+                        .is_some_and(|code| REFUSED.contains(&code))
+                    && start.elapsed() < HELD =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -122,7 +149,7 @@ pub fn replace(dir: &Path, files: &[File]) -> io::Result<Replaced> {
         let path = dir.join(name);
         let moved = replaced
             .set_aside(path.clone())
-            .and_then(|()| fs::rename(beside(&path, ".new"), &path));
+            .and_then(|()| patiently(|| fs::rename(beside(&path, ".new"), &path)));
         if let Err(error) = moved {
             replaced.undo();
             drop_new(dir, &names);
@@ -141,7 +168,7 @@ fn drop_new(dir: &Path, names: &BTreeSet<String>) {
 impl Replaced {
     /// Rename the file at `path`, if there is one, to `<name>.old`.
     fn set_aside(&mut self, path: PathBuf) -> io::Result<()> {
-        let had_old = match fs::rename(&path, beside(&path, ".old")) {
+        let had_old = match patiently(|| fs::rename(&path, beside(&path, ".old"))) {
             Ok(()) => true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) => return Err(error),
@@ -212,6 +239,35 @@ mod tests {
             name: name.into(),
             bytes: text.into(),
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_for_a_moment_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let folder = Folder::new("held");
+        fs::create_dir_all(&folder.0).unwrap();
+        let path = folder.0.join("held.exe");
+        fs::write(&path, "new").unwrap();
+        // As a reader that shares nothing.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(fs::remove_file(&path).is_err());
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        patiently(|| fs::remove_file(&path)).unwrap();
+        reader.join().unwrap();
+        assert!(!path.exists());
+        // What is not there is said at once.
+        let start = Instant::now();
+        assert!(patiently(|| fs::remove_file(&path)).is_err());
+        assert!(start.elapsed() < HELD);
     }
 
     fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {

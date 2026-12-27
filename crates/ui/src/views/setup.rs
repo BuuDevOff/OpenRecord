@@ -38,6 +38,7 @@ use crate::components::{
     StudioPart, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Locale};
+use crate::native::opened_size;
 use crate::theme::{Contrast, Palette, ThemeSettings, Transparency};
 use crate::tokens::{font_size, icon_size, line_height, px, radius, spacing};
 
@@ -142,6 +143,7 @@ pub fn run_setup(
             ..Default::default()
         };
         let opening = cx.open_window(options, move |window, cx| {
+            opened_size::keep(WindowBounds::Windowed(bounds), window);
             let rounded = backdrop::native_window(window)
                 .is_some_and(|window| compositor.round_corners(window));
             cx.new(|cx| {

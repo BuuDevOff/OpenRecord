@@ -299,7 +299,7 @@ pub fn uninstall(host: &mut dyn Host, dir: &Path) -> Outcome {
     // Last, as it says what is left to remove.
     names.remove(LIST);
     for name in names.iter().map(String::as_str).chain([LIST]) {
-        match std::fs::remove_file(dir.join(name)) {
+        match files::patiently(|| std::fs::remove_file(dir.join(name))) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Outcome::Failed,
             _ => {}
         }

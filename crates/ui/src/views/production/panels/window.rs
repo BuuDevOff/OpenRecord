@@ -23,6 +23,7 @@ use crate::backdrop;
 use crate::components::{focus_ring, icon_button, tooltip, IconName};
 use crate::exposure::Exposed;
 use crate::locale::{self, text, Key};
+use crate::native::opened_size;
 use crate::theme::Appearance;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::shell::{display_settings, placement};
@@ -66,6 +67,7 @@ pub(super) fn open(
     };
     let kind = opening.kind;
     cx.open_window(options, move |window, cx| {
+        opened_size::keep(bounds, window);
         cx.new(|cx| PanelView::new(kind, production, main, window, cx))
     })
 }

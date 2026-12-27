@@ -58,6 +58,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use crate::arguments::{parse, Choice, CommandLine, Start, Step};
+use crate::files;
 use crate::pack;
 use crate::start::{self, Choices, Desk, OwnCopy, UPDATE_WAIT};
 use crate::step::{self, Camera, Entry, Host, Install, Outcome, Place, PROGRAM, UNINSTALLER};
@@ -349,7 +350,7 @@ impl Host for System {
         let Some(path) = shortcut(place) else {
             return Ok(());
         };
-        match fs::remove_file(path) {
+        match files::patiently(|| fs::remove_file(&path)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }

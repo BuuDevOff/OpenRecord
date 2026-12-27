@@ -10,6 +10,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::assets::Assets;
+use crate::native::opened_size;
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
 use crate::views::as_the_system_asks;
@@ -61,6 +62,7 @@ pub fn run(services: UiServices) -> bool {
         };
 
         let opening = cx.open_window(options, move |window, cx| {
+            opened_size::keep(bounds, window);
             cx.new(move |cx| {
                 let mut shell = Shell::new(settings, window, cx);
                 if let Some(error) = load_error {
