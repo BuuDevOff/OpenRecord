@@ -236,6 +236,7 @@ impl Shell {
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
+        super::settings::statistics_choices::say_at_first_start(cx);
         // Another start of Open Record brings this window forward (ADR-0314).
         second_start::watch(window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).

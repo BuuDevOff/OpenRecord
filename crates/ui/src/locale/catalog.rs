@@ -1804,6 +1804,30 @@ keys! {
     PrivacyStatisticsHelp = "settings.privacy.statistics_help",
     /// The answer was not saved; `{reason}` says why.
     PrivacyStatisticsNotSaved = "settings.privacy.statistics_not_saved",
+    /// How much the performance statistics measure (ADR-0369).
+    PrivacyLevel = "settings.privacy.level",
+    PrivacyLevelStandard = "settings.privacy.level_standard",
+    PrivacyLevelAdvanced = "settings.privacy.level_advanced",
+    PrivacyLevelDiagnostic = "settings.privacy.level_diagnostic",
+    PrivacyLevelStandardHelp = "settings.privacy.level_standard_help",
+    PrivacyLevelAdvancedHelp = "settings.privacy.level_advanced_help",
+    PrivacyLevelDiagnosticHelp = "settings.privacy.level_diagnostic_help",
+    /// Shows the last summary written, to the letter.
+    PrivacySummaryShow = "settings.privacy.summary_show",
+    PrivacySummaryHide = "settings.privacy.summary_hide",
+    PrivacySummaryCopy = "settings.privacy.summary_copy",
+    /// Opens the page that describes every field.
+    PrivacySummaryFields = "settings.privacy.summary_fields",
+    PrivacySummaryNone = "settings.privacy.summary_none",
+    /// The usage statistics' section, of a consent of its own (ADR-0369).
+    PrivacyUsage = "settings.privacy.usage",
+    /// Its switch, and its accessible name.
+    PrivacyUsageConsent = "settings.privacy.usage_consent",
+    /// What is counted and sent, and when.
+    PrivacyUsageHelp = "settings.privacy.usage_help",
+    /// The notification of the first start on a computer.
+    PrivacyFirstStart = "settings.privacy.first_start",
+    PrivacyFirstStartHelp = "settings.privacy.first_start_help",
     // The safe mode notice above every tab (ADR-0265).
     /// Its title.
     SafeModeTitle = "shell.safe_mode.title",

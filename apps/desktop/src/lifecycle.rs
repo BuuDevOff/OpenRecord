@@ -19,10 +19,11 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openrecord_application::ports::fault_reports::FaultReports;
 use openrecord_application::ports::live::GoLive;
+use openrecord_application::ports::performance_reports::StatisticsChoices as _;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::start_history::{InMemoryStartHistory, StartHistory};
 use openrecord_application::ports::telemetry_consent::{
@@ -36,11 +37,10 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
 use openrecord_storage::JsonSceneFiles;
 use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
-use openrecord_telemetry::state_files::{
-    PERFORMANCE_CONSENT_FILE, START_HISTORY_FILE, TELEMETRY_CONSENT_FILE,
-};
+use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
 use openrecord_telemetry::{
-    install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, RecentLog, Redactor,
+    install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, RecentLog,
+    Redactor, Told,
 };
 use openrecord_ui::{StartupServices, UiServices};
 use tracing::{info, warn};
@@ -63,11 +63,14 @@ pub struct FirstSteps {
     config_dir: Option<PathBuf>,
     crash_logs: bool,
     recent: RecentLog,
+    /// When the program began.
+    began: Instant,
 }
 
 /// Find the per-user config directory and [`install_crash_logs`] there.
 /// It only resolves a path and lists the crash logs to keep ten.
 pub fn crash_logs_first() -> FirstSteps {
+    let began = Instant::now();
     let config_dir = openrecord_storage::config_dir();
     let recent = RecentLog::new(Redactor::from_environment());
     let crash_logs = install_crash_logs(config_dir.as_deref(), &recent);
@@ -75,6 +78,7 @@ pub fn crash_logs_first() -> FirstSteps {
         config_dir,
         crash_logs,
         recent,
+        began,
     }
 }
 
@@ -94,11 +98,15 @@ impl FirstSteps {
     /// [`Run::begin`] in the config directory, with this process's
     /// arguments.
     pub fn begin_run(&self) -> Run {
-        Run::begin(
+        let run = Run::begin(
             self.config_dir.as_deref(),
             std::env::args_os(),
             self.crash_logs,
-        )
+        );
+        Run {
+            began: self.began,
+            ..run
+        }
     }
 }
 
@@ -127,10 +135,11 @@ pub struct Run {
     /// The same consent with what the reports need; none without a
     /// config directory.
     reports: Option<(Arc<WatchedConsent>, CrashLogFolder)>,
-    /// The consent to the performance statistics, a question of its own.
+    /// The consents to the statistics, questions of their own.
     statistics: Statistics,
     crash_logs: bool,
     held: Mutex<Vec<Held>>,
+    began: Instant,
 }
 
 impl std::fmt::Debug for Run {
@@ -168,12 +177,9 @@ impl Run {
             Some((consent, _)) => Arc::clone(consent) as _,
             None => Arc::new(InMemoryTelemetryConsent::default()),
         };
-        let statistics = Statistics::new(match config_dir {
-            Some(dir) => Arc::new(FileTelemetryConsent::for_statistics(
-                dir.join(PERFORMANCE_CONSENT_FILE),
-            )),
-            None => Arc::new(InMemoryTelemetryConsent::default()),
-        });
+        // Read before this start is counted there.
+        let first_start = config_dir.is_some_and(|dir| !dir.join(START_HISTORY_FILE).exists());
+        let statistics = Statistics::in_dir(config_dir, first_start);
         let guard = Arc::new(StartGuard::begin(history, safe_mode_asked(args)));
         Self {
             guard,
@@ -182,7 +188,14 @@ impl Run {
             statistics,
             crash_logs,
             held: Mutex::new(Vec::new()),
+            began: Instant::now(),
         }
+    }
+
+    /// The time since the program began.
+    #[must_use]
+    pub fn since_start(&self) -> Duration {
+        self.began.elapsed()
     }
 
     /// This start's mode.
@@ -201,13 +214,20 @@ impl Run {
                 TelemetryConsent::Off
             })
         };
+        let performance = self.statistics.consent_to(Told::Performance);
+        let usage = self.statistics.consent_to(Told::Usage);
         StartupServices {
             mode: self.mode(),
             crash_logs: self.crash_logs,
             consent: kept(&*self.consent),
             consent_store: Arc::clone(&self.consent),
-            statistics: kept(&self.statistics),
-            statistics_store: Arc::new(self.statistics.clone()),
+            statistics: kept(&performance),
+            statistics_store: Arc::new(performance),
+            usage: kept(&usage),
+            usage_store: Arc::new(usage),
+            statistics_level: self.statistics.level(),
+            statistics_choices: Arc::new(self.statistics.clone()),
+            first_start: self.statistics.first_start(),
             second_starts: None,
         }
     }
@@ -235,7 +255,7 @@ impl Run {
         reports::start(sources, to);
     }
 
-    /// The consent to the performance statistics (ADR-0368).
+    /// The statistics and their consents (ADR-0368, ADR-0369).
     #[must_use]
     pub fn statistics(&self) -> &Statistics {
         &self.statistics

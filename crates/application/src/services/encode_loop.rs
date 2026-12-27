@@ -204,6 +204,132 @@ pub enum EncodeLoopExit {
     Failed(EncoderError),
 }
 
+/// The upper bounds of a [`Pace`]'s buckets, in thousandths of the time
+/// one picture lasts; the last bucket takes everything longer. The bounds
+/// are close together around one picture, where a steady video is.
+pub const PACE_BOUNDS_MILLE: [u64; 18] = [
+    500, 800, 900, 950, 1_000, 1_050, 1_100, 1_200, 1_350, 1_500, 2_000, 2_500, 3_000, 4_000,
+    6_000, 10_000, 20_000, 60_000,
+];
+
+/// The time between two pictures given to an encoder one after the other,
+/// against the time one picture lasts (ADR-0369): how steady the video is
+/// as it is encoded. A picture the canvas repeats counts like any other;
+/// a pause does not count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pace {
+    counts: [u64; PACE_BOUNDS_MILLE.len() + 1],
+}
+
+impl Pace {
+    /// Count one `interval` where a picture lasts `picture`.
+    fn record(&mut self, interval: Duration, picture: Duration) {
+        let mille = interval.as_nanos().saturating_mul(1000) / picture.as_nanos().max(1);
+        let mille = u64::try_from(mille).unwrap_or(u64::MAX);
+        self.counts[PACE_BOUNDS_MILLE.partition_point(|bound| *bound < mille)] += 1;
+    }
+
+    /// Add the intervals of `other`.
+    pub fn merge(&mut self, other: &Self) {
+        for (count, more) in self.counts.iter_mut().zip(other.counts) {
+            *count = count.saturating_add(more);
+        }
+    }
+
+    /// The intervals counted after `earlier`.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        Self {
+            counts: std::array::from_fn(|at| self.counts[at].saturating_sub(earlier.counts[at])),
+        }
+    }
+
+    /// Intervals counted.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
+    /// Intervals longer than `mille` thousandths of a picture, one of
+    /// [`PACE_BOUNDS_MILLE`].
+    #[must_use]
+    pub fn longer_than(&self, mille: u64) -> u64 {
+        let from = PACE_BOUNDS_MILLE.partition_point(|bound| *bound <= mille);
+        self.counts[from..].iter().sum()
+    }
+
+    /// The `per_mille`/1000 quantile (nearest rank) in thousandths of a
+    /// picture: the upper bound of its bucket. `None` without an interval,
+    /// or when it is longer than every bound.
+    #[must_use]
+    pub fn quantile_mille(&self, per_mille: u64) -> Option<u64> {
+        let rank = self.count().saturating_mul(per_mille).div_ceil(1000);
+        if rank == 0 {
+            return None;
+        }
+        let mut seen = 0;
+        let at = self.counts.iter().position(|count| {
+            seen += count;
+            seen >= rank
+        })?;
+        PACE_BOUNDS_MILLE.get(at).copied()
+    }
+}
+
+/// What came out of an encoder, and how steadily pictures went in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncodeOutput {
+    /// Bytes of every packet.
+    pub bytes: u64,
+    /// Packets that begin with a keyframe.
+    pub keyframes: u64,
+    /// Bytes of those.
+    pub keyframe_bytes: u64,
+    /// How steadily pictures went in; empty without a
+    /// [`frame_budget`](EncodeLoopOptions::frame_budget).
+    pub pace: Pace,
+}
+
+impl EncodeOutput {
+    /// Add what `other` counted.
+    pub fn merge(&mut self, other: &Self) {
+        self.bytes = self.bytes.saturating_add(other.bytes);
+        self.keyframes = self.keyframes.saturating_add(other.keyframes);
+        self.keyframe_bytes = self.keyframe_bytes.saturating_add(other.keyframe_bytes);
+        self.pace.merge(&other.pace);
+    }
+}
+
+/// What a running encode loop did so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncodeProgress {
+    /// As [`EncodeLoopReport::feed_to_packet`].
+    pub latency: LatencyHistogram,
+    /// As [`EncodeLoopReport::frames_encoded`].
+    pub frames_encoded: u64,
+    /// As [`EncodeLoopReport::frames_skipped_busy`].
+    pub frames_skipped_busy: u64,
+    /// As [`EncodeLoopReport::frames_over_budget`].
+    pub frames_over_budget: u64,
+    /// As [`EncodeLoopReport::output`].
+    pub output: EncodeOutput,
+}
+
+impl EncodeProgress {
+    /// Add what `other` did.
+    pub fn merge(&mut self, other: &Self) {
+        self.latency.merge(&other.latency);
+        self.frames_encoded = self.frames_encoded.saturating_add(other.frames_encoded);
+        self.frames_skipped_busy = self
+            .frames_skipped_busy
+            .saturating_add(other.frames_skipped_busy);
+        self.frames_over_budget = self
+            .frames_over_budget
+            .saturating_add(other.frames_over_budget);
+        self.output.merge(&other.output);
+    }
+}
+
 /// What an encode loop did before it stopped.
 #[derive(Debug, Clone)]
 pub struct EncodeLoopReport {
@@ -227,8 +353,24 @@ pub struct EncodeLoopReport {
     /// for that frame. A drain that returns a B-frame group has a budget
     /// for each picture of it. Zero without a budget.
     pub frames_over_budget: u64,
+    /// What came out of the encoder, and how steadily pictures went in.
+    pub output: EncodeOutput,
     /// Why the loop stopped.
     pub exit: EncodeLoopExit,
+}
+
+impl EncodeLoopReport {
+    /// What the loop did, as its meter tells it while it runs.
+    #[must_use]
+    pub const fn progress(&self) -> EncodeProgress {
+        EncodeProgress {
+            latency: self.feed_to_packet,
+            frames_encoded: self.frames_encoded,
+            frames_skipped_busy: self.frames_skipped_busy,
+            frames_over_budget: self.frames_over_budget,
+            output: self.output,
+        }
+    }
 }
 
 /// How an encode loop measures itself.
@@ -239,13 +381,13 @@ pub struct EncodeLoopOptions {
     pub frame_budget: Option<Duration>,
 }
 
-/// The encode latency of a loop while it runs, for readers on other
-/// threads such as the Stats panel (ADR-0240, ADR-0263). The loop
-/// publishes its histogram each time a drain timed a packet; a reading is
+/// What a loop did while it runs, for readers on other threads such as the
+/// Stats panel (ADR-0240, ADR-0263, ADR-0369). The loop publishes its
+/// figures each time a drain timed a packet; a reading is
 /// what the loop's report will hold so far, never more.
 #[derive(Debug, Default)]
 pub struct EncodeMeter {
-    latency: Mutex<LatencyHistogram>,
+    progress: Mutex<EncodeProgress>,
 }
 
 impl EncodeMeter {
@@ -259,12 +401,18 @@ impl EncodeMeter {
     /// far.
     #[must_use]
     pub fn latency(&self) -> LatencyHistogram {
-        *self.latency.lock().unwrap_or_else(PoisonError::into_inner)
+        self.progress().latency
     }
 
-    fn publish(&self, latency: LatencyHistogram) {
+    /// Everything the loop counted so far.
+    #[must_use]
+    pub fn progress(&self) -> EncodeProgress {
+        *self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish(&self, progress: &EncodeProgress) {
         // A fixed-size copy: a panicking reader leaves whole numbers.
-        *self.latency.lock().unwrap_or_else(PoisonError::into_inner) = latency;
+        *self.progress.lock().unwrap_or_else(PoisonError::into_inner) = *progress;
     }
 }
 
@@ -377,6 +525,8 @@ fn run_encode_loop_inner<S: EncodeSession>(
         packets_forwarded: 0,
         feed_to_packet: LatencyHistogram::default(),
         frames_over_budget: 0,
+        encoded: EncodeOutput::default(),
+        fed_at: None,
         meter,
     };
 
@@ -401,6 +551,7 @@ fn run_encode_loop_inner<S: EncodeSession>(
         packets_forwarded: run.packets_forwarded,
         feed_to_packet: run.feed_to_packet,
         frames_over_budget: run.frames_over_budget,
+        output: run.encoded,
         exit,
     };
     if let EncodeLoopExit::Failed(error) = &report.exit {
@@ -425,7 +576,10 @@ struct Run<'a, S: EncodeSession> {
     packets_forwarded: u64,
     feed_to_packet: LatencyHistogram,
     frames_over_budget: u64,
-    /// Where the latency is published while the loop runs.
+    encoded: EncodeOutput,
+    /// When the last accepted input was fed; `None` after a pause.
+    fed_at: Option<Instant>,
+    /// Where the figures are published while the loop runs.
     meter: Option<Arc<EncodeMeter>>,
 }
 
@@ -433,6 +587,7 @@ impl<S: EncodeSession> Run<'_, S> {
     fn encode(&mut self, frame: &S::Input) -> Result<(), EncodeLoopExit> {
         if self.session.holds_back(frame) {
             self.frames_paused += 1;
+            self.fed_at = None;
             return Ok(());
         }
         let started = Instant::now();
@@ -454,6 +609,11 @@ impl<S: EncodeSession> Run<'_, S> {
         };
         if fed {
             self.frames_encoded += 1;
+            let before = self.fed_at.replace(started);
+            if let (Some(before), Some(picture)) = (before, self.options.frame_budget) {
+                let interval = started.duration_since(before);
+                self.encoded.pace.record(interval, picture);
+            }
             if let Some(pts) = self.session.input_pts(frame) {
                 if self.timed.len() == TIMED_INPUTS {
                     self.timed.pop_front();
@@ -503,6 +663,12 @@ impl<S: EncodeSession> Run<'_, S> {
     fn time_packets(&mut self, from: usize, at: Instant) {
         let mut timed = false;
         for packet in &self.scratch[from..] {
+            let bytes = packet.data.len() as u64;
+            self.encoded.bytes += bytes;
+            if packet.is_keyframe {
+                self.encoded.keyframes += 1;
+                self.encoded.keyframe_bytes += bytes;
+            }
             if let Some(position) = self.timed.iter().position(|(pts, _)| *pts == packet.pts) {
                 if let Some((_, started)) = self.timed.remove(position) {
                     self.feed_to_packet.record(at.duration_since(started));
@@ -511,7 +677,13 @@ impl<S: EncodeSession> Run<'_, S> {
             }
         }
         if let (true, Some(meter)) = (timed, &self.meter) {
-            meter.publish(self.feed_to_packet);
+            meter.publish(&EncodeProgress {
+                latency: self.feed_to_packet,
+                frames_encoded: self.frames_encoded,
+                frames_skipped_busy: self.frames_skipped_busy,
+                frames_over_budget: self.frames_over_budget,
+                output: self.encoded,
+            });
         }
     }
 

@@ -92,14 +92,21 @@ on it:
   server keeps it for 90 days, without your address. Only what happens
   after you turn it on is sent.
 - **Send performance statistics** is a separate switch, also off unless you
-  turn it on. When a recording or stream of 30 seconds or more ends, one
-  summary says how it ran: your processor, memory, graphics card and its
-  driver, the versions of Open Record and Windows, the encoder and video
-  settings, the number of destinations, how long it lasted, how much of the
-  computer it used and the frames lost. It has no title, name or address, and
-  does not say where you streamed. The project's server keeps it, with the
-  day only, for 25 months. A recording still running when you close Open
-  Record is not counted.
+  turn it on. For each recording or stream of 30 seconds or more, one summary
+  says how it ran: the parts of your computer, the encoder and video settings,
+  how much of the computer it used, how smooth it was and what was lost. It
+  has no title, name or address, and says of a stream only the kind of
+  platform. It is sent once you stop recording and streaming, or the next time
+  you open Open Record. The project's server keeps it, with the day only, for
+  25 months.
+  - **Standard**, **Advanced** and **Diagnostic** choose how much is measured.
+    Diagnostic goes back to Standard after 24 hours.
+  - **Show the last summary** shows exactly what is sent.
+    [What the statistics hold](../../telemetry.md) explains each field.
+- **Send usage statistics** is a third switch, off too. Open Record counts on
+  your computer how often and how long you use it, and sends the totals once a
+  week.
+- Turning a statistics switch off deletes what was waiting to be sent.
 - Crash logs stay on this computer unless that switch is on
   ([Recovery](recovery.md#when-open-record-itself-crashes)).
 - Streams go only to the channels you turn on, or to your relay alone

@@ -11,7 +11,11 @@
 //!   the user is to say yes to what is sent now (ADR-0367).
 //!   The same type keeps the consent to performance statistics
 //!   (ADR-0368), a question of its own, in `performance-consent.txt`:
-//!   `statistics` or `off`.
+//!   `statistics-2` or `off`; `statistics` was the yes to a shorter list
+//!   (ADR-0369). And the one to usage statistics, in `usage-consent.txt`:
+//!   `usage` or `off`.
+//! - [`FileStatisticsLevel`]: `statistics-level.txt`, `standard`,
+//!   `advanced`, or `diagnostic` and when it ends.
 //! - [`FileReportMark`]: `reports-sent.txt`, the time of the last crash
 //!   that was sent, or of the consent.
 //!
@@ -22,8 +26,10 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::performance_reports::StatisticsLevel;
 use openrecord_application::ports::start_history::{StartHistory, StartRecord};
 use openrecord_application::ports::telemetry_consent::{TelemetryConsent, TelemetryConsentStore};
 use tracing::warn;
@@ -38,6 +44,16 @@ pub const TELEMETRY_CONSENT_FILE: &str = "telemetry-consent.txt";
 /// directory.
 pub const PERFORMANCE_CONSENT_FILE: &str = "performance-consent.txt";
 
+/// Name of the usage statistics' consent inside the per-user config
+/// directory.
+pub const USAGE_CONSENT_FILE: &str = "usage-consent.txt";
+
+/// Name of the statistics' level inside the per-user config directory.
+pub const STATISTICS_LEVEL_FILE: &str = "statistics-level.txt";
+
+/// How long the diagnostic level lasts.
+pub const DIAGNOSTIC_TIME: Duration = Duration::from_hours(24);
+
 /// Name of the reports' mark inside the per-user config directory.
 pub const REPORTS_SENT_FILE: &str = "reports-sent.txt";
 
@@ -45,7 +61,7 @@ pub const REPORTS_SENT_FILE: &str = "reports-sent.txt";
 const UNFINISHED: &str = "unfinished-starts ";
 
 /// The text of `path`, `None` when the file does not exist.
-fn read(path: &Path) -> io::Result<Option<String>> {
+pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -55,7 +71,7 @@ fn read(path: &Path) -> io::Result<Option<String>> {
 
 /// Replace `path` with `text` through a temporary file next to it,
 /// creating the directory if needed.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -77,7 +93,7 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
     written
 }
 
-fn adapter_error(what: &str, error: &io::Error) -> ApplicationError {
+pub(crate) fn adapter_error(what: &str, error: &io::Error) -> ApplicationError {
     ApplicationError::Adapter(format!("{what}: {error}"))
 }
 
@@ -145,7 +161,17 @@ impl FileTelemetryConsent {
     pub fn for_statistics(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            yes: "statistics",
+            yes: "statistics-2",
+        }
+    }
+
+    /// The consent to usage statistics in `path` (usually
+    /// [`USAGE_CONSENT_FILE`]). Nothing is read or written yet.
+    #[must_use]
+    pub fn for_usage(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            yes: "usage",
         }
     }
 }
@@ -156,7 +182,7 @@ impl TelemetryConsentStore for FileTelemetryConsent {
             .map_err(|error| adapter_error("the telemetry consent could not be read", &error))?;
         Ok(match text.as_deref().map(str::trim) {
             Some(said) if said == self.yes => TelemetryConsent::On,
-            None | Some("off" | "on") => TelemetryConsent::Off,
+            None | Some("off" | "on" | "statistics") => TelemetryConsent::Off,
             Some(_) => {
                 warn!("the telemetry consent is not readable; telemetry stays off");
                 TelemetryConsent::Off
@@ -171,6 +197,64 @@ impl TelemetryConsentStore for FileTelemetryConsent {
         };
         replace(&self.path, &format!("{text}\n"))
             .map_err(|error| adapter_error("the telemetry consent could not be written", &error))
+    }
+}
+
+/// The level of the performance statistics (ADR-0369), in a file of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStatisticsLevel {
+    path: PathBuf,
+}
+
+impl FileStatisticsLevel {
+    /// The level in `path` (usually [`STATISTICS_LEVEL_FILE`] in the config
+    /// directory). Nothing is read or written yet.
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// The level at `now`: the standard one when none was kept, when the
+    /// file does not read, and once the diagnostic one ended.
+    #[must_use]
+    pub fn load(&self, now: SystemTime) -> StatisticsLevel {
+        let kept = read(&self.path).ok().flatten().unwrap_or_default();
+        let mut words = kept.split_whitespace();
+        match words.next() {
+            Some("advanced") => StatisticsLevel::Advanced,
+            Some("diagnostic") => {
+                let left = words
+                    .next()
+                    .and_then(|end| end.parse().ok())
+                    .map(|end| UNIX_EPOCH + Duration::from_secs(end))
+                    .and_then(|end| end.duration_since(now).ok());
+                // An end further than it can be is a clock set back.
+                if left.is_some_and(|left| !left.is_zero() && left <= DIAGNOSTIC_TIME) {
+                    StatisticsLevel::Diagnostic
+                } else {
+                    StatisticsLevel::Standard
+                }
+            }
+            _ => StatisticsLevel::Standard,
+        }
+    }
+
+    /// Keep `level`, chosen at `now`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub fn save(&self, level: StatisticsLevel, now: SystemTime) -> Result<(), ApplicationError> {
+        let text = match level {
+            StatisticsLevel::Standard => "standard\n".to_owned(),
+            StatisticsLevel::Advanced => "advanced\n".to_owned(),
+            StatisticsLevel::Diagnostic => {
+                let end = now.duration_since(UNIX_EPOCH).unwrap_or_default() + DIAGNOSTIC_TIME;
+                format!("diagnostic {}\n", end.as_secs())
+            }
+        };
+        replace(&self.path, &text)
+            .map_err(|error| adapter_error("the statistics' level could not be written", &error))
     }
 }
 
@@ -233,6 +317,36 @@ mod tests {
     }
 
     #[test]
+    fn a_level_is_kept_and_the_diagnostic_one_ends_by_itself() {
+        let dir = TempDir::new("statistics-level");
+        let level = FileStatisticsLevel::new(dir.0.join(STATISTICS_LEVEL_FILE));
+        let now = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+        assert_eq!(level.load(now), StatisticsLevel::Standard);
+        for kept in StatisticsLevel::ALL {
+            level.save(kept, now).unwrap();
+            assert_eq!(level.load(now), kept);
+        }
+        let hour = Duration::from_hours(1);
+        assert_eq!(level.load(now + hour * 23), StatisticsLevel::Diagnostic);
+        assert_eq!(level.load(now + hour * 24), StatisticsLevel::Standard);
+        assert_eq!(level.load(now - hour), StatisticsLevel::Standard);
+    }
+
+    #[test]
+    fn a_yes_to_the_shorter_list_is_no_yes_to_this_one() {
+        let dir = TempDir::new("statistics-words");
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join(PERFORMANCE_CONSENT_FILE);
+        fs::write(&path, "statistics\n").unwrap();
+        let kept = FileTelemetryConsent::for_statistics(&path);
+        assert_eq!(kept.consent().unwrap(), TelemetryConsent::Off);
+        kept.save_consent(TelemetryConsent::On).unwrap();
+        assert_eq!(kept.consent().unwrap(), TelemetryConsent::On);
+        let usage = FileTelemetryConsent::for_usage(&path);
+        assert_eq!(usage.consent().unwrap(), TelemetryConsent::Off);
+    }
+
+    #[test]
     fn the_start_history_survives_a_new_adapter_and_starts_at_zero() {
         let dir = TempDir::new("start-history");
         let path = dir.0.join("nested").join(START_HISTORY_FILE);
@@ -272,7 +386,7 @@ mod tests {
         fs::write(&path, "reports\n").unwrap();
         assert_eq!(statistics.consent().unwrap(), TelemetryConsent::Off);
         statistics.save_consent(TelemetryConsent::On).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "statistics\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "statistics-2\n");
         assert_eq!(statistics.consent().unwrap(), TelemetryConsent::On);
         let reports = FileTelemetryConsent::new(&path);
         assert_eq!(reports.consent().unwrap(), TelemetryConsent::Off);

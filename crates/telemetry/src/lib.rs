@@ -17,21 +17,27 @@
 #![deny(missing_docs)]
 
 pub mod crash_log;
+pub mod distribution;
 pub mod log_lines;
 pub mod media;
 pub mod metrics;
+pub mod outbox;
 mod own_files;
 pub mod recent_log;
 pub mod redact;
 pub mod state_files;
+pub mod usage;
 
 pub use crash_log::{install_panic_hook, CrashLogFolder, CrashReport, KeptCrash};
+pub use distribution::Distribution;
 pub use log_lines::RedactedLog;
-pub use media::{MediaMeterReader, MediaMetrics, MediaMetricsSnapshot, RunTimings};
+pub use media::{MediaMeterReader, MediaMetrics, MediaMetricsSnapshot, RunCounts, RunningNow};
 pub use metrics::{Counter, Histogram, LatencyCounts, LatencySummary, RollingRate, TotalDelta};
+pub use outbox::{Outbox, Told};
 pub use recent_log::RecentLog;
 pub use redact::Redactor;
-pub use state_files::{FileStartHistory, FileTelemetryConsent};
+pub use state_files::{FileStartHistory, FileStatisticsLevel, FileTelemetryConsent};
+pub use usage::UsageLog;
 
 /// Placeholder marker for the telemetry module.
 #[derive(Debug, Default)]

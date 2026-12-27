@@ -839,20 +839,22 @@ fn start_readers(
     (measuring, adaptive::start(services, outputs))
 }
 
-/// End both, without waiting for a statistic being sent.
+/// End both, once the statistics are written down; a statistic being sent
+/// is not waited for.
 fn end_readers(run: &lifecycle::Run, (measuring, adaptive): Readers) {
     drop(measuring);
     end_adaptive(run, adaptive);
 }
 
 /// The performance statistics of each recording and stream made with
-/// `outputs` and the pipelines of `canvases`, measured and sent only while
-/// the user allows them (ADR-0368). A development build measures none.
+/// `outputs` and the pipelines of `canvases`, and the usage statistics,
+/// measured and sent only while the user allows them (ADR-0368, ADR-0369).
+/// A development build measures none.
 /// Call it once the stream status and the media meters of `services` are
 /// the real ones.
 fn measure_performance(
     run: &lifecycle::Run,
-    services: &UiServices,
+    services: &mut UiServices,
     outputs: Arc<ProgramOutputs>,
     canvases: Option<&recording::canvases::Canvases>,
 ) -> Option<performance::Measuring> {
@@ -866,20 +868,19 @@ fn measure_performance(
     let readings = performance::AppReadings::new(
         stats::Pipelines::new(outputs, beside),
         Arc::clone(stats::media_metrics()),
-        Arc::clone(&services.media_meters),
-        Arc::clone(&services.stream_status),
+        performance::Parts::of(services, Some(run.since_start())),
     );
     let reports = openrecord_updates::HttpsPerformanceReports::new(
         TELEMETRY_ENDPOINT,
         env!("CARGO_PKG_VERSION"),
         openrecord_platform::SystemPlatformCapabilities.os_version(),
     );
-    Some(performance::start(
+    performance::start(
         run.statistics(),
         readings,
         reports,
-        performance::SAMPLE_PERIOD,
-    ))
+        performance::LOOK_PERIOD,
+    )
 }
 
 /// The update check and installer (ADR-0036). A development build and

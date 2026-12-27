@@ -71,12 +71,29 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          pilote, mémoire, versions d’Open Record et de Windows, encodeur, taille, images \
          par seconde, débit, nombre de destinations, durée, part de l’ordinateur et de la \
          connexion utilisée, temps pris par chaque image, images et son perdus. Rien ne dit \
-         ce que vous avez enregistré, où vous avez diffusé ni qui vous êtes. Il va à \
-         api.openrecord.studio, qui n’en garde que le jour, sans votre adresse, pendant 25 \
+         ce que vous avez enregistré, où vous avez diffusé ni qui vous êtes. Vous pouvez \
+         lire ici le dernier résumé. Il va à api.openrecord.studio, qui n’en garde que le jour, sans votre adresse, pendant 25 \
          mois, pour comparer les ordinateurs et les encodeurs.",
     ),
     (
         Key::PrivacyStatisticsNotSaved,
         "Votre réponse sur les statistiques n’a pas pu être enregistrée. {reason}",
     ),
+    (Key::PrivacyLevel, "Que mesurer"),
+    (Key::PrivacyLevelStandard, "Standard"),
+    (Key::PrivacyLevelAdvanced, "Avancé"),
+    (Key::PrivacyLevelDiagnostic, "Diagnostic"),
+    (Key::PrivacyLevelStandardHelp, "Un résumé par enregistrement ou live."),
+    (Key::PrivacyLevelAdvancedHelp, "Le même résumé, avec les moyennes de chaque minute."),
+    (Key::PrivacyLevelDiagnosticHelp, "Mesure chaque seconde pour trouver un problème. Revient à Standard après 24 heures."),
+    (Key::PrivacySummaryShow, "Voir le dernier résumé"),
+    (Key::PrivacySummaryHide, "Masquer le résumé"),
+    (Key::PrivacySummaryCopy, "Copier le résumé"),
+    (Key::PrivacySummaryFields, "Que veut dire chaque champ"),
+    (Key::PrivacySummaryNone, "Pas encore de résumé. Il s’en écrit un après un enregistrement ou un live de plus de 30 secondes."),
+    (Key::PrivacyUsage, "Statistiques d’utilisation"),
+    (Key::PrivacyUsageConsent, "Envoyer les statistiques d’utilisation"),
+    (Key::PrivacyUsageHelp, "Désactivé sauf si vous l’activez. Open Record compte sur cet ordinateur combien de fois il démarre, enregistre, diffuse et garde un clip, pendant combien de temps, et s’il s’est bien fermé. Les totaux partent une fois par semaine, avec votre langue et votre thème, vos versions d’Open Record et de Windows, et rien qui dise qui vous êtes. Désactiver efface ce qui a été compté."),
+    (Key::PrivacyFirstStart, "Rien n’est envoyé à votre sujet"),
+    (Key::PrivacyFirstStartHelp, "Open Record n’envoie ni rapport ni statistique sans votre accord. Vous pouvez choisir dans Paramètres > Confidentialité."),
 ];

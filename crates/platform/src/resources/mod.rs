@@ -179,6 +179,17 @@ impl SystemResourceMonitor {
     }
 }
 
+#[cfg(windows)]
+impl SystemResourceMonitor {
+    /// Pages of memory brought in for this process since it began, from the
+    /// disk or not (`PageFaultCount`). Windows counts them in 32 bits, so
+    /// the count starts again past four billion.
+    #[must_use]
+    pub fn page_faults(&self) -> Option<u32> {
+        self::windows::page_faults(&self.target)
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn working_set_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;

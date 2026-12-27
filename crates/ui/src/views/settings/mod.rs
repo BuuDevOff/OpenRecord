@@ -65,6 +65,7 @@ mod search_bar;
 mod search_tests;
 mod service_notice;
 mod service_status;
+pub(crate) mod statistics_choices;
 mod status_pages;
 mod system_report;
 mod telemetry_consent;
@@ -168,6 +169,11 @@ pub struct SettingsView {
     /// The Privacy page: the saves of each telemetry answer.
     consent_saves: SaveOrder,
     statistics_saves: SaveOrder,
+    usage_saves: SaveOrder,
+    /// The saves of how much the statistics measure, and the last summary
+    /// (ADR-0369).
+    level_saves: SaveOrder,
+    summary: statistics_choices::Summary,
     /// The General page: whether the system refuses the notifications.
     notice_permission: notice_permission::NoticePermission,
     /// The search field, its results and the mark it leaves (ADR-0208).
@@ -223,6 +229,9 @@ impl SettingsView {
             notice_saves: SaveOrder::default(),
             consent_saves: SaveOrder::default(),
             statistics_saves: SaveOrder::default(),
+            usage_saves: SaveOrder::default(),
+            level_saves: SaveOrder::default(),
+            summary: statistics_choices::Summary::default(),
             notice_permission: notice_permission::NoticePermission::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),

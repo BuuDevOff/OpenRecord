@@ -238,7 +238,8 @@ impl SceneService {
     /// The active scene, the collection it is one of and
     /// [`opened`](Self::opened), read as one: the scene of one collection
     /// is never looked up in another.
-    pub(crate) fn on_air(&self) -> (Option<SceneId>, Arc<SceneCollection>, u64) {
+    #[must_use]
+    pub fn on_air(&self) -> (Option<SceneId>, Arc<SceneCollection>, u64) {
         let state = self.state();
         (state.active, Arc::clone(&state.collection), state.opened)
     }

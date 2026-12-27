@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use openrecord_application::ports::performance_reports::Percentiles;
+use openrecord_application::ports::performance_reports::Spread;
 use openrecord_application::services::encode_loop::{LatencyHistogram, LATENCY_BUCKETS_MICROS};
 
 /// Buckets of a [`Histogram`]: one per bound of
@@ -221,23 +221,42 @@ impl LatencyCounts {
             .fold(0, |sum, count| sum.saturating_add(*count))
     }
 
-    /// The 50th, 95th and 99th percentiles, each the upper bound of its
-    /// bucket, or `None` when slower than every bound, since nothing then
-    /// says how slow. `None` altogether without samples.
+    /// The percentiles, in milliseconds, each the upper bound of its
+    /// bucket: `None` when slower than every bound, since nothing then says
+    /// how slow, and when the samples are too few to place it. The buckets
+    /// tell no other statistic. `None` altogether without samples.
     #[must_use]
-    pub fn percentiles(&self) -> Option<Percentiles> {
-        let count = self.count();
+    pub fn spread(&self) -> Option<Spread> {
+        let samples = self.count();
         let at = |per_mille| {
-            Some(quantile(&self.0, count, Duration::MAX, per_mille))
+            enough_for(samples, per_mille)
+                .then(|| quantile(&self.0, samples, Duration::MAX, per_mille))
                 .filter(|found| *found != Duration::MAX)
+                .map(|found| found.as_secs_f64() * 1000.0)
         };
-        (count > 0).then_some(())?;
-        Some(Percentiles {
+        (samples > 0).then(|| Spread {
+            samples,
             p50: at(500),
+            p90: at(900),
             p95: at(950),
             p99: at(990),
+            p999: at(999),
+            ..Spread::default()
         })
     }
+}
+
+impl From<&LatencyHistogram> for LatencyCounts {
+    fn from(histogram: &LatencyHistogram) -> Self {
+        Self(histogram.bucket_counts())
+    }
+}
+
+/// Whether one of `samples` at least stands above the `per_mille`/1000
+/// quantile: with fewer, it would only repeat the largest.
+#[must_use]
+pub const fn enough_for(samples: u64, per_mille: u64) -> bool {
+    samples.saturating_mul(1000 - per_mille) >= 1000
 }
 
 /// The `per_mille`/1000 quantile of `counts` (nearest rank), as the
@@ -387,7 +406,7 @@ mod tests {
         let histogram = Histogram::new();
         histogram.record(Duration::from_millis(200));
         let before = histogram.counts_with(&LatencyHistogram::default());
-        assert_eq!(before.since(&before).percentiles(), None);
+        assert_eq!(before.since(&before).spread(), None);
         for _ in 0..98 {
             histogram.record(Duration::from_millis(2));
         }
@@ -396,18 +415,19 @@ mod tests {
         running.record(Duration::from_millis(9));
         let part = histogram.counts_with(&running).since(&before);
         assert_eq!(part.count(), 100);
-        let found = part.percentiles().unwrap();
-        assert_eq!(found.p50, Some(Duration::from_millis(2)));
-        assert_eq!(found.p95, Some(Duration::from_millis(2)));
-        assert_eq!(found.p99, Some(Duration::from_millis(10)));
+        let found = part.spread().unwrap();
+        assert_eq!((found.samples, found.p50), (100, Some(2.0)));
+        assert_eq!((found.p95, found.p99), (Some(2.0), Some(10.0)));
+        assert_eq!(found.p999, None, "a hundred samples do not place it");
+        assert_eq!((found.min, found.average, found.max), (None, None, None));
         // Slower than every bound: nothing is made up.
         let slow = Histogram::new();
         slow.record(Duration::from_secs(9));
         let counts = slow.counts_with(&LatencyHistogram::default());
-        assert_eq!(
-            (counts.count(), counts.percentiles()),
-            (1, Some(Percentiles::default()))
-        );
+        let found = counts.spread().unwrap();
+        assert_eq!((found.samples, found.p50), (1, None));
+        let slow = LatencyCounts([0; BUCKETS]);
+        assert_eq!(slow.spread(), None);
     }
 
     #[test]

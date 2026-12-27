@@ -51,6 +51,7 @@ pub mod backdrop;
 pub mod browser_source;
 pub mod capabilities;
 pub mod clock;
+pub mod computer;
 pub mod contrast;
 pub mod exposure;
 pub mod hotkeys;
@@ -68,6 +69,7 @@ pub mod toast;
 
 pub use backdrop::SystemWindowBackdrop;
 pub use capabilities::SystemPlatformCapabilities;
+pub use computer::{thread_time, Computer};
 pub use contrast::SystemHighContrast;
 pub use exposure::SystemExposureTracker;
 pub use hotkeys::SystemGlobalHotkeys;

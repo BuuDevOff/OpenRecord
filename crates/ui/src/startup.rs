@@ -1,9 +1,12 @@
 //! What the interface is told of this start (ADR-0219, ADR-0265): whether
-//! it is a safe one, whether crash logs are written, and the two
+//! it is a safe one, whether crash logs are written, and the three
 //! telemetry consents with the stores that keep them.
 
 use std::sync::Arc;
 
+use openrecord_application::ports::performance_reports::{
+    InMemoryStatisticsChoices, StatisticsChoices, StatisticsLevel,
+};
 use openrecord_application::ports::second_start::SecondStarts;
 use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
@@ -28,6 +31,18 @@ pub struct StartupServices {
     pub statistics: TelemetryConsent,
     /// Where that one is kept.
     pub statistics_store: Arc<dyn TelemetryConsentStore>,
+    /// The consent to usage statistics (ADR-0369), another question, as it
+    /// was kept when the run started.
+    pub usage: TelemetryConsent,
+    /// Where that one is kept.
+    pub usage_store: Arc<dyn TelemetryConsentStore>,
+    /// How much is measured, as it was kept when the run started.
+    pub statistics_level: StatisticsLevel,
+    /// Where that is kept, and the last summary written.
+    pub statistics_choices: Arc<dyn StatisticsChoices>,
+    /// Whether Open Record never ran on this computer before: the window
+    /// then says that nothing is sent, and where to choose.
+    pub first_start: bool,
     /// The starts of Open Record that come while this one runs, which the
     /// window answers by coming forward (ADR-0314). `None`: none is heard.
     pub second_starts: Option<Arc<SecondStarts>>,
@@ -45,6 +60,11 @@ impl StartupServices {
             consent_store: Arc::new(InMemoryTelemetryConsent::default()),
             statistics: TelemetryConsent::Off,
             statistics_store: Arc::new(InMemoryTelemetryConsent::default()),
+            usage: TelemetryConsent::Off,
+            usage_store: Arc::new(InMemoryTelemetryConsent::default()),
+            statistics_level: StatisticsLevel::default(),
+            statistics_choices: Arc::new(InMemoryStatisticsChoices::default()),
+            first_start: false,
             second_starts: None,
         }
     }
@@ -57,6 +77,7 @@ impl std::fmt::Debug for StartupServices {
             .field("crash_logs", &self.crash_logs)
             .field("consent", &self.consent)
             .field("statistics", &self.statistics)
+            .field("usage", &self.usage)
             .finish_non_exhaustive()
     }
 }

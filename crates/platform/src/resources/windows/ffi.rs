@@ -188,6 +188,11 @@ pub(super) fn working_set_bytes(target: &Target) -> Option<u64> {
     u64::try_from(memory_counters(target)?.WorkingSetSize).ok()
 }
 
+/// `PageFaultCount` of `target`: pages brought in, from the disk or not.
+pub(super) fn page_faults(target: &Target) -> Option<u32> {
+    Some(memory_counters(target)?.PageFaultCount)
+}
+
 /// The memory counters of `target`.
 fn memory_counters(target: &Target) -> Option<PROCESS_MEMORY_COUNTERS_EX> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();

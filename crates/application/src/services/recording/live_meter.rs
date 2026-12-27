@@ -103,11 +103,13 @@ impl RecordingMeter {
 
 #[cfg(test)]
 mod tests {
-    use openrecord_media_core::FrameRate;
+    use openrecord_media_core::{FrameRate, PixelFormat};
 
     use super::*;
     use crate::ports::capture::{CaptureSourceId, VideoCaptureSourceDescriptor, VideoSourceKind};
-    use crate::ports::encoding::{BackendId, VideoCodec};
+    use crate::ports::encoding::{
+        BackendId, LatencyMode, QualityPreset, RateControlModeKind, VideoCodec,
+    };
 
     #[derive(Debug)]
     struct Counting(VideoCaptureSourceDescriptor, #[allow(dead_code)] Arc<()>);
@@ -153,6 +155,12 @@ mod tests {
                 height: 720,
                 frame_rate: FrameRate { num: 30, den: 1 },
                 bitrate_kbps: None,
+                rate_control: RateControlModeKind::Cq,
+                preset: QualityPreset::Balanced,
+                latency: LatencyMode::Balanced,
+                keyframe_frames: 60,
+                b_frames: 0,
+                pixel_format: PixelFormat::Nv12,
             },
         )
     }

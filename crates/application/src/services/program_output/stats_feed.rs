@@ -18,7 +18,7 @@ use super::{PipelineReport, ProgramOutputs, ProgramPipeline};
 use crate::ports::capture::VideoCaptureMetricsSnapshot;
 use crate::ports::performance_reports::EncodedVideo;
 use crate::services::canvas_loop::PacingStats;
-use crate::services::encode_loop::LatencyHistogram;
+use crate::services::encode_loop::{EncodeProgress, LatencyHistogram};
 
 /// Takes the report of a stopped pipeline. Called on the thread that
 /// stops it, while the outputs are held: it must not call back into the
@@ -122,5 +122,21 @@ impl ProgramOutputs {
             .as_ref()
             .filter(|pipeline| pipeline.is_running())
             .map(ProgramPipeline::encode_latency)
+    }
+
+    /// Everything the running pipeline's encoder did so far (ADR-0369);
+    /// `None` as for [`Self::pipeline_encode_latency`]. Never waits.
+    #[must_use]
+    pub fn pipeline_encode_progress(&self) -> Option<EncodeProgress> {
+        let outputs = match self.outputs.try_lock() {
+            Ok(outputs) => outputs,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        outputs
+            .pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.is_running())
+            .map(ProgramPipeline::encode_progress)
     }
 }

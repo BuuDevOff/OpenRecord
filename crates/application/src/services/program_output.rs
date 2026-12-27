@@ -84,7 +84,7 @@ use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_metered, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeMeter,
-    EncodeSession, LatencyHistogram,
+    EncodeProgress, EncodeSession, LatencyHistogram,
 };
 use crate::services::live::delay::SlateSource;
 use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
@@ -1271,6 +1271,12 @@ impl ProgramPipeline {
         self.encode_meter.latency()
     }
 
+    /// Everything the encode loop counted so far (ADR-0369).
+    #[must_use]
+    pub fn encode_progress(&self) -> EncodeProgress {
+        self.encode_meter.progress()
+    }
+
     /// Video frames lost so far between the capture and the encoder's
     /// input: dropped at the capture queue, or lost by the canvas. Frames
     /// a busy encoder skipped are counted in the stop report only
@@ -1561,6 +1567,7 @@ impl ProgramPipeline {
                 packets_forwarded: 0,
                 feed_to_packet: crate::services::encode_loop::LatencyHistogram::default(),
                 frames_over_budget: 0,
+                output: crate::services::encode_loop::EncodeOutput::default(),
                 exit: EncodeLoopExit::Cancelled,
             }
         });

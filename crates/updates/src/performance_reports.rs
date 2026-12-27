@@ -1,17 +1,27 @@
-//! Performance reports over HTTPS (ADR-0368), sent the way the fault
-//! reports are: one request, no cookie, no identifier of the user or of
-//! the computer, no redirect followed.
+//! Performance and usage reports over HTTPS (ADR-0368, ADR-0369), sent the
+//! way the fault reports are: one request, no cookie, no identifier of the
+//! user or of the computer, no redirect followed. `docs/telemetry.md`
+//! describes every field; keep both the same.
+//!
+//! What was not measured is `null`, never zero and never left out.
 
 use std::fmt;
 use std::time::Duration;
 
-use openrecord_application::ports::encoding::VideoCodec;
+use openrecord_application::ports::encoding::{
+    LatencyMode, QualityPreset, RateControlModeKind, VideoCodec,
+};
 use openrecord_application::ports::fault_reports::NotReceived;
 use openrecord_application::ports::performance_reports::{
-    Gauge, PerformanceReport, PerformanceReports, Timing,
+    Count, EncodedVideo, Ended, Figure, PerformanceReport, PerformanceReports, SceneCounts, Spread,
+    StatisticsLevel, StreamedTo,
 };
-use openrecord_application::ports::system_capabilities::OsVersion;
-use serde_json::{json, Map, Value};
+use openrecord_application::ports::system_capabilities::{OsFamily, OsVersion};
+use openrecord_application::ports::usage_reports::{UsageReport, Used};
+use openrecord_domain::platform::PlatformCategory;
+use openrecord_domain::stream::Protocol;
+use openrecord_media_core::PixelFormat;
+use serde_json::{json, Value};
 use ureq::Agent;
 
 use crate::fault_reports::{post, system_name};
@@ -29,6 +39,7 @@ pub struct HttpsPerformanceReports {
     address: String,
     version: &'static str,
     os: &'static str,
+    build: Option<u32>,
 }
 
 impl fmt::Debug for HttpsPerformanceReports {
@@ -52,111 +63,288 @@ impl HttpsPerformanceReports {
             address: address.to_owned(),
             version,
             os: system_name(os),
+            build: os
+                .filter(|os| os.family == OsFamily::Windows && os.build > 0)
+                .map(|os| os.build),
         }
+    }
+
+    fn header(&self, event: &str, schema: u32, id: u128, startup: Option<Duration>) -> Value {
+        json!({
+            "event": event,
+            "schema": schema,
+            "id": format!("{id:032x}"),
+            "app": {
+                "version": self.version,
+                "arch": match std::env::consts::ARCH {
+                    known @ ("x86_64" | "aarch64") => known,
+                    _ => "other",
+                },
+                "startup_ms": startup.map(whole_millis),
+            },
+        })
     }
 
     fn body(&self, report: &PerformanceReport) -> Value {
         let machine = &report.machine;
-        let video = &report.video;
-        let mut body = json!({
-            "event": "performance",
-            "version": self.version,
+        let mut body = self.header("performance", 2, report.id, report.startup);
+        body["level"] = match report.level {
+            StatisticsLevel::Standard => "standard",
+            StatisticsLevel::Advanced => "advanced",
+            StatisticsLevel::Diagnostic => "diagnostic",
+        }
+        .into();
+        body["system"] = json!({
             "os": self.os,
-            "encoder": match video.backend.as_str() {
-                "hardware.nvenc" => "nvenc",
-                "hardware.media-foundation" => "windows-hardware",
-                "software.media-foundation" => "windows-software",
-                "software.rav1e" => "rav1e",
-                _ => "other",
-            },
-            "codec": match video.codec {
-                VideoCodec::H264 => "h264",
-                VideoCodec::Hevc => "hevc",
-                VideoCodec::Av1 => "av1",
-                VideoCodec::Vp8 => "vp8",
-                VideoCodec::Vp9 => "vp9",
-            },
-            "width": video.width,
-            "height": video.height,
-            "fps": tenths(f64::from(video.frame_rate.num) / f64::from(video.frame_rate.den.max(1))),
-            "encodes": report.encodes,
-            "destinations": report.destinations,
-            "record": report.recording,
-            "stream": report.streaming,
+            "build": self.build,
+            "power": machine.on_mains.map(|mains| if mains { "mains" } else { "battery" }),
+            "remote": machine.remote,
+            "displays": machine.displays,
+            "refresh_hz": machine.refresh_hz,
+        });
+        body["hardware"] = json!({
+            "cpu": machine.cpu.as_deref().and_then(part_name),
+            "cores": machine.cores,
+            "threads": machine.threads,
+            "memory_gib": machine.memory_bytes.and_then(gibibytes),
+            "gpu": machine.gpu.as_deref().and_then(part_name),
+            "gpu_memory_gib": machine.gpu_memory_bytes.and_then(gibibytes),
+            "gpus": machine.gpus,
+            "driver": machine.driver,
+        });
+        body["session"] = json!({
             "seconds": report.lasted.as_secs(),
             "samples": report.samples,
-            "lost": {
-                "capture": report.drops.capture,
-                "canvas": report.drops.canvas,
-                "encoder": report.drops.encoder,
-                "network": report.drops.network,
+            "sample_seconds": report.level.sample_period().as_secs(),
+            "record": report.recording,
+            "stream": report.streaming,
+            "ended": match report.ended {
+                Ended::Stopped => "stopped",
+                Ended::Changed => "changed",
+                Ended::Split => "split",
+                Ended::Closed => "closed",
             },
-            "audio_gaps": report.audio_gaps,
-            "gauges": report.gauges.iter().map(|(gauge, spread)| {
-                let figures = [spread.average, spread.p95, spread.peak].map(tenths);
-                (gauge_name(*gauge).to_owned(), json!(figures))
-            }).collect::<Map<_, _>>(),
-            "timings": report.timings.iter().map(|(timing, found)| {
-                let figures = [found.p50, found.p95, found.p99].map(|at| at.map(millis));
-                (timing_name(*timing).to_owned(), json!(figures))
-            }).collect::<Map<_, _>>(),
+            "encodes": report.encodes,
+            "destinations": report.destinations,
         });
-        // What was not found is left out, never guessed.
-        let mut tell = |name: &str, value: Option<Value>| {
-            if let (Some(value), Some(body)) = (value, body.as_object_mut()) {
-                body.insert(name.to_owned(), value);
+        body["video"] = video(&report.video);
+        body["scene"] = report.scene.as_ref().map_or(Value::Null, |scene| {
+            json!({
+                "scenes": scene.scenes,
+                "items": scene.items,
+                "hidden": scene.hidden,
+                "filters": scene.filters,
+                "sources": all_of(&SceneCounts::KINDS, |kind| {
+                    let of_kind = scene.sources.iter().filter(|(known, _)| known == kind);
+                    (*kind, of_kind.map(|(_, count)| count).sum::<u32>().into())
+                }),
+            })
+        });
+        body["features"] = json!({
+            "clips": report.features.clips,
+            "delay_seconds": report.features.delay.map(|delay| delay.as_secs()),
+            "plugins": report.features.plugins,
+        });
+        body["counts"] = all_of(&Count::ALL, |count| {
+            (count.name(), found(&report.counts, *count).into())
+        });
+        body["metrics"] = all_of(&Figure::ALL, |figure| {
+            let spread = found(&report.figures, *figure);
+            (
+                figure.name(),
+                spread.map_or(Value::Null, |of| metric(figure.unit(), &of)),
+            )
+        });
+        body["trends"] = all_of(&Figure::TRENDS, |figure| {
+            let trend = found(&report.trends, *figure);
+            let told = trend.map_or(Value::Null, |trend| {
+                json!({
+                    "unit": figure.unit(),
+                    "first": rounded(trend.first),
+                    "last": rounded(trend.last),
+                    "per_hour": trend.per_hour.map(rounded),
+                })
+            });
+            (figure.name(), told)
+        });
+        body["streams"] = report.streams.iter().map(stream).collect();
+        body["timeline"] = report.timeline.as_ref().map_or(Value::Null, |timeline| {
+            let mut told = json!({ "every_seconds": timeline.every.as_secs() });
+            for (figure, points) in &timeline.points {
+                let points = points.iter().map(|point| point.map(rounded));
+                told[figure.name()] = points.collect::<Vec<_>>().into();
             }
-        };
-        tell("bitrate", video.bitrate_kbps.map(Value::from));
-        tell("frames", report.frames.map(Value::from));
-        tell("cpu", machine.cpu.as_deref().and_then(part_name));
-        tell("threads", machine.threads.map(Value::from));
-        tell("memory", machine.memory_bytes.and_then(gibibytes));
-        tell("gpu", machine.gpu.as_deref().and_then(part_name));
-        tell("gpus", machine.gpus.map(Value::from));
-        tell("gpu_memory", machine.gpu_memory_bytes.and_then(gibibytes));
-        tell("driver", machine.driver.as_deref().map(Value::from));
+            told
+        });
+        body["cost"] = json!({
+            "cpu_ms": report.cost.cpu.map(whole_millis),
+            "samples_missed": report.cost.samples_missed,
+        });
+        body
+    }
+
+    fn usage_body(&self, report: &UsageReport) -> Value {
+        let mut body = self.header("usage", 1, report.id, None);
+        if let Some(app) = body["app"].as_object_mut() {
+            app.remove("startup_ms");
+        }
+        let minutes = |used| report.totals.get(used) / 60;
+        body["system"] = json!({ "os": self.os });
+        body["days"] = report.days.into();
+        body["counts"] = all_of(&Used::ALL[..10], |used| {
+            (used.name(), report.totals.get(*used).into())
+        });
+        body["minutes"] = json!({
+            "open": minutes(Used::OpenSeconds),
+            "recording": minutes(Used::RecordingSeconds),
+            "streaming": minutes(Used::StreamingSeconds),
+        });
+        body["settings"] = json!({
+            // Two languages today; another one says nothing yet.
+            "language": match report.language.as_deref() {
+                Some("fr") => "fr",
+                Some("en") => "en",
+                _ => "system",
+            },
+            "theme": match report.dark {
+                Some(true) => "dark",
+                Some(false) => "light",
+                None => "system",
+            },
+        });
         body
     }
 }
 
 impl PerformanceReports for HttpsPerformanceReports {
-    fn send(&self, report: &PerformanceReport) -> Result<(), NotReceived> {
-        post(&self.agent, &self.address, &self.body(report))
+    fn written(&self, report: &PerformanceReport) -> String {
+        self.body(report).to_string()
+    }
+
+    fn usage_written(&self, report: &UsageReport) -> String {
+        self.usage_body(report).to_string()
+    }
+
+    fn send(&self, written: &str) -> Result<(), NotReceived> {
+        post(&self.agent, &self.address, written.to_owned())
     }
 }
 
-fn gauge_name(gauge: Gauge) -> &'static str {
-    match gauge {
-        Gauge::Cpu => "cpu",
-        Gauge::SystemCpu => "system_cpu",
-        Gauge::Memory => "memory",
-        Gauge::Resident => "resident",
-        Gauge::Gpu => "gpu",
-        Gauge::SystemGpu => "system_gpu",
-        Gauge::GpuThreeD => "gpu_3d",
-        Gauge::GpuCopy => "gpu_copy",
-        Gauge::GpuEncode => "gpu_encode",
-        Gauge::GpuDecode => "gpu_decode",
-        Gauge::VideoMemory => "video_memory",
-        Gauge::Upload => "upload",
-    }
+/// An object with a field for each of `of`, those nothing was found for
+/// included.
+fn all_of<T>(of: &[T], tell: impl Fn(&T) -> (&'static str, Value)) -> Value {
+    let fields = of.iter().map(tell);
+    Value::Object(
+        fields
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
 }
 
-fn timing_name(timing: Timing) -> &'static str {
-    match timing {
-        Timing::Compose => "compose",
-        Timing::CaptureToOutput => "capture_to_output",
-        Timing::Encode => "encode",
-    }
+fn found<K: PartialEq + Copy, V: Copy>(in_these: &[(K, V)], wanted: K) -> Option<V> {
+    let mut all = in_these.iter();
+    all.find(|(key, _)| *key == wanted).map(|(_, value)| *value)
 }
 
-fn tenths(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0
+fn video(video: &EncodedVideo) -> Value {
+    json!({
+        "encoder": match video.backend.as_str() {
+            "hardware.nvenc" => "nvenc",
+            "hardware.media-foundation" => "windows-hardware",
+            "software.media-foundation" => "windows-software",
+            "software.rav1e" => "rav1e",
+            _ => "other",
+        },
+        "codec": match video.codec {
+            VideoCodec::H264 => "h264",
+            VideoCodec::Hevc => "hevc",
+            VideoCodec::Av1 => "av1",
+            VideoCodec::Vp8 => "vp8",
+            VideoCodec::Vp9 => "vp9",
+        },
+        "width": video.width,
+        "height": video.height,
+        "fps": rounded(f64::from(video.frame_rate.num) / f64::from(video.frame_rate.den.max(1))),
+        "bitrate_kbps": video.bitrate_kbps,
+        "rate_control": match video.rate_control {
+            RateControlModeKind::Cbr => "cbr",
+            RateControlModeKind::Vbr => "vbr",
+            RateControlModeKind::Cq => "cq",
+            RateControlModeKind::Cqp => "cqp",
+        },
+        "preset": match video.preset {
+            QualityPreset::UltraFast => "fastest",
+            QualityPreset::Fast => "fast",
+            QualityPreset::Balanced => "balanced",
+            QualityPreset::HighQuality => "quality",
+            QualityPreset::Placebo => "slowest",
+        },
+        "latency": match video.latency {
+            LatencyMode::ZeroLatency => "zero",
+            LatencyMode::LowLatency => "low",
+            LatencyMode::Balanced => "balanced",
+            LatencyMode::HighQuality => "quality",
+        },
+        "keyframe_frames": video.keyframe_frames,
+        "b_frames": video.b_frames,
+        "pixel_format": match video.pixel_format {
+            PixelFormat::Nv12 => "nv12",
+            PixelFormat::P010 => "p010",
+            _ => "other",
+        },
+    })
 }
 
-fn millis(time: Duration) -> f64 {
-    (time.as_secs_f64() * 100_000.0).round() / 100.0
+fn metric(unit: &str, spread: &Spread) -> Value {
+    json!({
+        "unit": unit,
+        "min": spread.min.map(rounded),
+        "avg": spread.average.map(rounded),
+        "p50": spread.p50.map(rounded),
+        "p90": spread.p90.map(rounded),
+        "p95": spread.p95.map(rounded),
+        "p99": spread.p99.map(rounded),
+        "p999": spread.p999.map(rounded),
+        "max": spread.max.map(rounded),
+        "sd": spread.deviation.map(rounded),
+        "samples": spread.samples,
+    })
+}
+
+/// A destination: how it is reached and how it went, never which it is.
+fn stream(to: &StreamedTo) -> Value {
+    json!({
+        "protocol": match to.protocol {
+            Protocol::Rtmp => "rtmp",
+            Protocol::Rtmps => "rtmps",
+            Protocol::Srt => "srt",
+            Protocol::Whip => "whip",
+        },
+        "platform": match to.platform {
+            Some(PlatformCategory::Gaming) => "gaming",
+            Some(PlatformCategory::Social) => "social",
+            Some(PlatformCategory::Video) => "video",
+            Some(PlatformCategory::Regional) => "regional",
+            Some(PlatformCategory::Professional) => "professional",
+            Some(PlatformCategory::SelfHosted) => "self-hosted",
+            None => "other",
+        },
+        "bytes": to.bytes,
+        "frames": to.frames,
+        "frames_dropped": to.frames_dropped,
+        "congestions": to.congestions,
+        "reconnects": to.reconnects,
+        "failed": to.failed,
+    })
+}
+
+/// Two decimals: finer than anything measured here.
+fn rounded(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+fn whole_millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Whole gibibytes: enough for a benchmark, and less telling of one
@@ -187,144 +375,5 @@ fn part_name(name: &str) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use openrecord_application::ports::encoding::BackendId;
-    use openrecord_application::ports::performance_reports::{
-        EncodedVideo, Machine, Percentiles, Spread,
-    };
-    use openrecord_application::ports::resources::FrameDrops;
-    use openrecord_media_core::FrameRate;
-
-    use super::*;
-    use crate::test_server::{Reply, TestServer};
-
-    fn report() -> PerformanceReport {
-        PerformanceReport {
-            machine: Machine {
-                cpu: Some("Intel(R) Core(TM) i9-14900K".into()),
-                threads: Some(32),
-                memory_bytes: Some(68_400_000_000),
-                gpu: Some("NVIDIA GeForce RTX 3090 Ti".into()),
-                gpu_memory_bytes: Some(25_500_000_000),
-                driver: Some("32.0.15.6094".into()),
-                gpus: Some(1),
-            },
-            video: EncodedVideo {
-                backend: BackendId::new("hardware.nvenc"),
-                codec: VideoCodec::H264,
-                width: 1920,
-                height: 1080,
-                frame_rate: FrameRate {
-                    num: 60_000,
-                    den: 1001,
-                },
-                bitrate_kbps: Some(6000),
-            },
-            encodes: 1,
-            recording: true,
-            streaming: false,
-            destinations: 0,
-            lasted: Duration::from_millis(60_900),
-            samples: 12,
-            gauges: vec![(
-                Gauge::Cpu,
-                Spread {
-                    average: 1.234,
-                    p95: 2.0,
-                    peak: 2.55,
-                },
-            )],
-            timings: vec![(
-                Timing::Encode,
-                Percentiles {
-                    p50: Some(Duration::from_micros(4000)),
-                    p95: Some(Duration::from_micros(6250)),
-                    p99: None,
-                },
-            )],
-            frames: Some(3600),
-            drops: FrameDrops::default(),
-            audio_gaps: 0,
-        }
-    }
-
-    #[test]
-    fn the_body_holds_parts_and_figures_and_nothing_else() {
-        let body = HttpsPerformanceReports::at("", "0.1.0-alpha.3", None, false).body(&report());
-        assert_eq!(
-            body,
-            json!({
-                "event": "performance", "version": "0.1.0-alpha.3", "os": "other",
-                "cpu": "Intel(R) Core(TM) i9-14900K", "threads": 32, "memory": 64,
-                "gpu": "NVIDIA GeForce RTX 3090 Ti", "gpu_memory": 24, "gpus": 1,
-                "driver": "32.0.15.6094", "encoder": "nvenc", "codec": "h264",
-                "width": 1920, "height": 1080, "fps": 59.9, "bitrate": 6000,
-                "encodes": 1, "destinations": 0, "record": true, "stream": false,
-                "seconds": 60, "samples": 12, "frames": 3600, "audio_gaps": 0,
-                "lost": { "capture": 0, "canvas": 0, "encoder": 0, "network": 0 },
-                "gauges": { "cpu": [1.2, 2.0, 2.6] },
-                "timings": { "encode": [4.0, 6.25, null] },
-            })
-        );
-    }
-
-    #[test]
-    fn what_was_not_found_is_left_out() {
-        let mut bare = report();
-        bare.machine = Machine::default();
-        bare.video.bitrate_kbps = None;
-        bare.frames = None;
-        let body = HttpsPerformanceReports::at("", "1.0.0", None, false).body(&bare);
-        for name in [
-            "cpu",
-            "threads",
-            "memory",
-            "gpu",
-            "gpus",
-            "gpu_memory",
-            "driver",
-            "bitrate",
-            "frames",
-        ] {
-            assert!(body.get(name).is_none(), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_part_name_is_made_of_what_the_server_takes() {
-        assert_eq!(part_name("Radeon™  RX é"), Some("Radeon RX".into()));
-        assert_eq!(part_name("=cmd|x"), Some("cmd x".into()));
-        assert_eq!(part_name("™"), None);
-        let long = part_name(&"A1 ".repeat(60)).unwrap();
-        assert!(long.as_str().unwrap().len() <= MOST_NAME);
-    }
-
-    #[test]
-    fn the_answer_is_read() {
-        let server = TestServer::start(vec![Reply::status("/ok", 204), Reply::status("/bad", 400)]);
-        let send = |path: &str| {
-            HttpsPerformanceReports::at(&server.url(path), "1.0.0", None, false).send(&report())
-        };
-        assert_eq!(send("/ok"), Ok(()));
-        assert_eq!(send("/bad"), Err(NotReceived::Refused));
-    }
-
-    /// Against a real server, by hand:
-    /// `OPENRECORD_REPORTS_URL=http://127.0.0.1:8787/api/telemetry`.
-    #[test]
-    #[ignore = "needs the website's server on this computer"]
-    fn the_real_server_takes_a_report() {
-        let address = std::env::var("OPENRECORD_REPORTS_URL").expect("an address");
-        let server = HttpsPerformanceReports::at(&address, "0.1.0-alpha.3", None, false);
-        assert_eq!(server.send(&report()), Ok(()));
-        let mut bare = report();
-        bare.machine = Machine::default();
-        bare.video.bitrate_kbps = None;
-        bare.frames = None;
-        bare.gauges.clear();
-        bare.timings.clear();
-        assert_eq!(server.send(&bare), Ok(()));
-        let wrong = HttpsPerformanceReports::at(&address, "not a version", None, false);
-        assert_eq!(wrong.send(&report()), Err(NotReceived::Refused));
-    }
-}
+#[path = "performance_reports_tests.rs"]
+mod tests;

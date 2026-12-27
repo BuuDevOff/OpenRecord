@@ -111,6 +111,11 @@ pub(in crate::resources) fn working_set_bytes(target: &Target) -> Option<u64> {
     ffi::working_set_bytes(target)
 }
 
+/// Pages of memory brought in for `target` (`PageFaultCount`).
+pub(in crate::resources) fn page_faults(target: &Target) -> Option<u32> {
+    ffi::page_faults(target)
+}
+
 /// Another process to read, `None` when it does not run or the system
 /// refuses.
 pub(in crate::resources) fn open_process(pid: u32) -> Option<Target> {

@@ -1,41 +1,111 @@
-//! The figures of the performance statistics (ADR-0368), read from what
-//! the Stats panel reads: the pipelines, the media figures, a resource
-//! monitor that lives as long as a session, and the graphics cards.
+//! The figures of the statistics (ADR-0368, ADR-0369), read from what the
+//! Stats panel reads: the pipelines, the media figures, a resource monitor
+//! that lives as long as a session, and the graphics cards; and from the
+//! services, what the scenes hold and what else is on.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use openrecord_application::ports::performance_reports::{Gauge, Machine};
+use openrecord_application::ports::clips::{ClipState, ClipStatus};
+use openrecord_application::ports::destinations::DestinationRepository;
+use openrecord_application::ports::instant_delay::InstantDelayControl;
+use openrecord_application::ports::performance_reports::{
+    Features, Figure, Machine, SceneCounts, StreamedTo,
+};
+use openrecord_application::ports::preferences::{AppearanceTheme, PreferencesStore};
 use openrecord_application::ports::resources::{MediaMeters, ResourceMonitor};
 use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
-use openrecord_platform::SystemResourceMonitor;
+use openrecord_application::services::plugin_catalog::PluginCatalog;
+use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::studio::StudioService;
+use openrecord_domain::platform;
+use openrecord_domain::scene::{ItemContent, SceneCollection, SceneItem};
+use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::StudioCanvas;
+use openrecord_platform::{Computer, SystemResourceMonitor};
+use openrecord_telemetry::media::RunningNow;
 use openrecord_telemetry::MediaMetrics;
+use openrecord_ui::media::ReplaySaver;
+use openrecord_ui::UiServices;
 
-use super::{Activity, Readings, Running, Totals};
+use super::{Activity, Destination, Readings, Running, Totals};
 use crate::stats::Pipelines;
+
+/// What of the services is read, and nothing more of them.
+pub struct Parts {
+    meters: Arc<dyn MediaMeters>,
+    streams: Arc<dyn StreamStatusPort>,
+    destinations: Arc<dyn DestinationRepository>,
+    scenes: Arc<SceneService>,
+    studio: Option<Arc<StudioService>>,
+    delay: Option<Arc<dyn InstantDelayControl>>,
+    clips: Option<Arc<dyn ClipStatus>>,
+    plugins: Option<Arc<PluginCatalog>>,
+    preferences: Arc<dyn PreferencesStore>,
+    saved: Arc<AtomicU64>,
+    startup: Option<Duration>,
+}
+
+impl Parts {
+    /// Those of `services`, whose clips are counted from now on. The window
+    /// is about to open `startup` after the program began.
+    pub fn of(services: &mut UiServices, startup: Option<Duration>) -> Self {
+        let saved = Arc::new(AtomicU64::new(0));
+        services.media.replay = services.media.replay.take().map(|inner| {
+            Arc::new(CountedClips {
+                inner,
+                saved: Arc::clone(&saved),
+            }) as _
+        });
+        Self {
+            meters: Arc::clone(&services.media_meters),
+            streams: Arc::clone(&services.stream_status),
+            destinations: Arc::clone(&services.destinations),
+            scenes: Arc::clone(&services.scenes.service),
+            studio: services.studio.service.clone(),
+            delay: services.instant_delay.clone(),
+            clips: services.media.clips.clone(),
+            plugins: services.plugins.clone(),
+            preferences: Arc::clone(&services.preferences),
+            saved,
+            startup,
+        }
+    }
+}
+
+/// Saves clips through `inner` and counts those saved.
+struct CountedClips {
+    inner: Arc<dyn ReplaySaver>,
+    saved: Arc<AtomicU64>,
+}
+
+impl ReplaySaver for CountedClips {
+    fn save(&self) -> Result<PathBuf, String> {
+        let saved = self.inner.save();
+        self.saved
+            .fetch_add(u64::from(saved.is_ok()), Ordering::Relaxed);
+        saved
+    }
+}
 
 /// [`Readings`] of this program.
 pub struct AppReadings {
     pipelines: Pipelines,
     metrics: Arc<MediaMetrics>,
-    meters: Arc<dyn MediaMeters>,
-    streams: Arc<dyn StreamStatusPort>,
+    parts: Parts,
     monitor: Option<SystemResourceMonitor>,
 }
 
 impl AppReadings {
-    /// Those of `pipelines`, whose figures `meters` reads into `metrics`,
-    /// and of the destinations `streams` reports. Reads nothing yet.
-    pub fn new(
-        pipelines: Pipelines,
-        metrics: Arc<MediaMetrics>,
-        meters: Arc<dyn MediaMeters>,
-        streams: Arc<dyn StreamStatusPort>,
-    ) -> Self {
+    /// Those of `pipelines`, whose figures the meters of `parts` read into
+    /// `metrics`. Reads nothing yet.
+    pub fn new(pipelines: Pipelines, metrics: Arc<MediaMetrics>, parts: Parts) -> Self {
         Self {
             pipelines,
             metrics,
-            meters,
-            streams,
+            parts,
             monitor: None,
         }
     }
@@ -69,54 +139,108 @@ impl Readings for AppReadings {
     }
 
     #[allow(clippy::cast_precision_loss)]
-    fn gauges(&mut self) -> Vec<(Gauge, f64)> {
+    fn figures(&mut self) -> Vec<(Figure, f64)> {
         const MIB: f64 = 1024.0 * 1024.0;
 
         let monitor = self.monitor.get_or_insert_with(SystemResourceMonitor::new);
         let read = monitor.sample();
         let mebibytes = |bytes: Option<u64>| bytes.map(|bytes| bytes as f64 / MIB);
         #[cfg_attr(not(windows), allow(unused_mut))] // the engines are added on Windows
-        let mut gauges = vec![
-            (Gauge::Cpu, read.process_cpu_percent.map(f64::from)),
-            (Gauge::SystemCpu, read.system_cpu_percent.map(f64::from)),
-            (Gauge::Memory, mebibytes(read.process_memory_bytes)),
-            (Gauge::Resident, mebibytes(read.process_resident_bytes)),
-            (Gauge::Gpu, read.process_gpu_percent.map(f64::from)),
-            (Gauge::SystemGpu, read.system_gpu_percent.map(f64::from)),
-            (Gauge::VideoMemory, mebibytes(read.process_gpu_memory_bytes)),
+        let mut figures = vec![
+            (Figure::Cpu, read.process_cpu_percent.map(f64::from)),
+            (Figure::SystemCpu, read.system_cpu_percent.map(f64::from)),
+            (Figure::Memory, mebibytes(read.process_memory_bytes)),
+            (Figure::Resident, mebibytes(read.process_resident_bytes)),
+            (
+                Figure::SystemMemory,
+                read.system_memory_used_bytes
+                    .zip(read.system_memory_total_bytes)
+                    .filter(|(_, total)| *total > 0)
+                    .map(|(used, total)| used as f64 * 100.0 / total as f64),
+            ),
+            (
+                Figure::Handles,
+                monitor.open_handles().map(|open| open as f64),
+            ),
+            (Figure::Gpu, read.process_gpu_percent.map(f64::from)),
+            (Figure::SystemGpu, read.system_gpu_percent.map(f64::from)),
+            (
+                Figure::VideoMemory,
+                mebibytes(read.process_gpu_memory_bytes),
+            ),
         ];
         #[cfg(windows)]
         if let Some(engines) = monitor.gpu_engines() {
-            gauges.extend([
-                (Gauge::GpuThreeD, Some(f64::from(engines.three_d))),
-                (Gauge::GpuCopy, Some(f64::from(engines.copy))),
-                (Gauge::GpuEncode, Some(f64::from(engines.video_encode))),
-                (Gauge::GpuDecode, Some(f64::from(engines.video_decode))),
+            figures.extend([
+                (Figure::GpuThreeD, Some(f64::from(engines.three_d))),
+                (Figure::GpuCopy, Some(f64::from(engines.copy))),
+                (Figure::GpuEncode, Some(f64::from(engines.video_encode))),
+                (Figure::GpuDecode, Some(f64::from(engines.video_decode))),
             ]);
         }
-        gauges
+        figures
             .into_iter()
-            .filter_map(|(gauge, value)| Some((gauge, value?)))
+            .filter_map(|(figure, value)| Some((figure, value?)))
             .collect()
     }
 
     fn totals(&mut self) -> Totals {
         // Reads the audio engine and the destinations into the figures.
-        let read = self.meters.sample();
-        let running = self.pipelines.encode_latency().unwrap_or_default();
+        let _ = self.parts.meters.sample();
+        let encoders = self.pipelines.progress();
+        let mut running = RunningNow::default();
+        for encoder in &encoders {
+            running.encode.merge(encoder);
+        }
+        for (capture, pacing) in self.pipelines.counters() {
+            running.add_counters(capture.frames_dropped, &pacing);
+        }
+        #[cfg(windows)]
+        let page_faults = self
+            .monitor
+            .get_or_insert_with(SystemResourceMonitor::new)
+            .page_faults();
+        #[cfg(not(windows))]
+        let page_faults = None;
         Totals {
-            timings: self.metrics.timings_with(&running),
-            drops: read.drops,
-            audio_gaps: read.audio_underruns,
+            run: self.metrics.counts_with(&running),
+            // A recording on a pipeline of its own tells at its end only.
+            first_frames: encoders
+                .first()
+                .filter(|_| !self.pipelines.any_own())
+                .map(|encoder| encoder.frames_encoded),
+            page_faults,
         }
     }
 
-    fn destinations(&mut self) -> usize {
-        self.streams
-            .statuses()
+    fn destinations(&mut self) -> Vec<Destination> {
+        let statuses = self.parts.streams.statuses();
+        if statuses.is_empty() {
+            return Vec::new();
+        }
+        let known = self.parts.destinations.list().unwrap_or_default();
+        statuses
             .iter()
-            .filter(|destination| matches!(destination.status, LinkStatus::Live { .. }))
-            .count()
+            .filter_map(|seen| {
+                let destination = known.iter().find(|known| known.id == seen.destination)?;
+                let counters = &seen.counters;
+                Some(Destination {
+                    id: seen.destination,
+                    live: matches!(seen.status, LinkStatus::Live { .. }),
+                    queued: Duration::from_millis(counters.queued_ms),
+                    so_far: StreamedTo {
+                        protocol: destination.protocol,
+                        platform: platform::find(&destination.platform).map(|of| of.category),
+                        bytes: counters.bytes_sent,
+                        frames: counters.video_frames_sent,
+                        frames_dropped: counters.dropped_frames(),
+                        congestions: counters.congestion_events,
+                        reconnects: counters.reconnects,
+                        failed: matches!(seen.status, LinkStatus::Failed { .. }),
+                    },
+                })
+            })
+            .collect()
     }
 
     fn machine(&mut self) -> Machine {
@@ -124,19 +248,123 @@ impl Readings for AppReadings {
             .monitor
             .as_ref()
             .and_then(|monitor| monitor.sample().system_memory_total_bytes);
+        let computer = Computer::read();
         let machine = Machine {
             cpu: openrecord_platform::processor_name(),
             threads: std::thread::available_parallelism()
                 .ok()
                 .and_then(|threads| u32::try_from(threads.get()).ok()),
             memory_bytes: memory,
+            cores: computer.cores,
+            on_mains: computer.on_mains,
+            remote: computer.remote,
+            displays: computer.displays,
+            refresh_hz: computer.refresh_hz,
             ..Machine::default()
         };
         with_graphics_card(machine)
     }
 
+    fn scene(&mut self) -> Option<SceneCounts> {
+        let (on_air, scenes, _) = self.parts.studio.as_ref().map_or_else(
+            || self.parts.scenes.on_air(),
+            |studio| studio.now_on_air(StudioCanvas::Pc),
+        );
+        let items = on_air.and_then(|scene| scenes.scene(scene));
+        Some(counted(
+            &scenes,
+            items.map_or(&[], |scene| &scene.items[..]),
+        ))
+    }
+
+    fn features(&mut self) -> Features {
+        let parts = &self.parts;
+        Features {
+            clips: parts
+                .clips
+                .as_ref()
+                .map(|clips| clips.state() == ClipState::On),
+            delay: Some(
+                parts
+                    .delay
+                    .as_ref()
+                    .map_or(Duration::ZERO, |delay| delay.readout().target.duration()),
+            ),
+            plugins: parts
+                .plugins
+                .as_ref()
+                .and_then(|plugins| plugins.installed().ok())
+                .and_then(|installed| u32::try_from(installed.len()).ok()),
+        }
+    }
+
+    fn startup(&mut self) -> Option<Duration> {
+        self.parts.startup
+    }
+
+    fn thread_time(&mut self) -> Option<Duration> {
+        openrecord_platform::thread_time()
+    }
+
+    fn clips(&mut self) -> u64 {
+        self.parts.saved.load(Ordering::Relaxed)
+    }
+
+    fn look_chosen(&mut self) -> (Option<String>, Option<bool>) {
+        let preferences = &self.parts.preferences;
+        let theme = preferences.appearance().ok().flatten();
+        (
+            preferences.interface_language().ok().flatten(),
+            theme.map(|look| look.theme == AppearanceTheme::Dark),
+        )
+    }
+
     fn rest(&mut self) {
         self.monitor = None;
+    }
+}
+
+/// What `scenes` hold, and the `items` of the scene on air. Counts only.
+fn counted(scenes: &SceneCollection, items: &[SceneItem]) -> SceneCounts {
+    let count = |all: usize| u32::try_from(all).unwrap_or(u32::MAX);
+    let mut found = SceneCounts {
+        scenes: count(scenes.scenes().len()),
+        sources: SceneCounts::KINDS.map(|kind| (kind, 0)).to_vec(),
+        ..SceneCounts::default()
+    };
+    for source in scenes.sources() {
+        let kind = kind_name(source.kind.tag());
+        if let Some((_, count)) = found.sources.iter_mut().find(|(known, _)| *known == kind) {
+            *count += 1;
+        }
+    }
+    let mut left: Vec<&SceneItem> = items.iter().collect();
+    while let Some(item) = left.pop() {
+        found.items += 1;
+        found.hidden += u32::from(!item.visible);
+        found.filters += count(item.filters.len());
+        if let ItemContent::Group(items) = &item.content {
+            left.extend(items);
+        }
+    }
+    found
+}
+
+/// The name of a kind of source in a report.
+const fn kind_name(kind: SourceKindTag) -> &'static str {
+    match kind {
+        SourceKindTag::Display => "display",
+        SourceKindTag::Window => "window",
+        SourceKindTag::VideoDevice => "camera",
+        SourceKindTag::Image | SourceKindTag::Slideshow => "image",
+        SourceKindTag::VideoFile | SourceKindTag::MediaPlaylist | SourceKindTag::Network => "video",
+        SourceKindTag::Browser => "browser",
+        SourceKindTag::Text => "text",
+        SourceKindTag::Color => "color",
+        SourceKindTag::ChatWidget
+        | SourceKindTag::AlertWidget
+        | SourceKindTag::AudioFile
+        | SourceKindTag::Plugin => "other",
     }
 }
 
@@ -166,4 +394,30 @@ fn with_graphics_card(machine: Machine) -> Machine {
 #[cfg(not(windows))]
 fn with_graphics_card(machine: Machine) -> Machine {
     machine
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::ids::SceneItemId;
+
+    use super::*;
+
+    #[test]
+    fn a_scene_is_told_by_counts_alone() {
+        let mut inside = SceneItem::new(SceneItemId::from_raw(2), ItemContent::Group(Vec::new()));
+        inside.visible = false;
+        let mut group = SceneItem::new(SceneItemId::from_raw(1), ItemContent::Group(vec![inside]));
+        group.name = Some("my secret group".into());
+        let found = counted(&SceneCollection::empty("Mine").unwrap(), &[group]);
+        assert_eq!((found.items, found.hidden, found.filters), (2, 1, 0));
+        assert_eq!(found.sources.len(), SceneCounts::KINDS.len());
+        assert!(!format!("{found:?}").contains("secret"));
+    }
+
+    #[test]
+    fn every_kind_of_source_has_a_name_the_server_knows() {
+        for kind in SourceKindTag::ALL {
+            assert!(SceneCounts::KINDS.contains(&kind_name(kind)), "{kind:?}");
+        }
+    }
 }

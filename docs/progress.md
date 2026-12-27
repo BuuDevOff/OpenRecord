@@ -54,6 +54,37 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-27 — Fuller statistics, and the camera component in every build
+
+- Task / milestone: `TASK.md` sections 11 and 13. ADR-0369 (proposed), asked
+  by the owner.
+- Implementation: the performance summary has a second version: average,
+  percentiles, spread and count for each figure, the time between two
+  pictures, trends of memory, what the scene holds in numbers, each stream by
+  kind of platform, and what measuring cost. A figure that was not measured is
+  `null`, never zero. Usage totals have a switch of their own and leave once a
+  week. Summaries wait on disk, at most 20 for 14 days, are sent only while
+  nothing records or streams, and are tried again later and later. Settings >
+  Privacy shows the last summary exactly as it is sent. `docs/telemetry.md`
+  lists every field, with its unit and where it comes from.
+- Implementation: `cargo run -p xtask -- app <folder>` puts the release app
+  and, on Windows, the virtual camera component in one folder. Copies made by
+  hand had left the component behind.
+- Tests and actual results: application 2357, telemetry 67, updates 79,
+  desktop 486, ui 1919, platform 191 and xtask 56 pass; clippy gives no
+  warning. The website's server, run on the same computer, took a full
+  summary, a bare one and usage totals from the sender, and refused a wrong
+  one.
+- Platforms verified / not verified: Windows 11, by tests. The virtual camera
+  component was installed from such a build on the owner's Windows 11 PC, as
+  `tools/virtual-camera/status.ps1` reports; no application was seen reading
+  the camera. Linux and macOS are compiled on CI.
+- Known limitations: no recording was measured by the real app with this
+  version yet, so the figures and the cost of reading them are not checked.
+  The new settings were not looked at on screen. Not measured, and said so in
+  the document: time of each graphics pass, temperatures, frozen or black
+  pictures, load per thread, round-trip time of streams.
+
 ### 2026-12-27 — Performance statistics the user allows
 
 - Task / milestone: `TASK.md` sections 11 and 13. ADR-0368 (proposed), asked

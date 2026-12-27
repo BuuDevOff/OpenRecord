@@ -32,7 +32,9 @@ use openrecord_application::ports::resources::{
 };
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_application::services::canvas_loop::PacingStats;
-use openrecord_application::services::encode_loop::{EncodeLoopReport, LatencyHistogram};
+use openrecord_application::services::encode_loop::{
+    EncodeLoopReport, EncodeProgress, LatencyHistogram,
+};
 use openrecord_application::services::program_output::PipelineReport;
 use openrecord_application::services::recording::RecordingReport;
 use openrecord_application::services::recording_audio::AudioRecordingReport;
@@ -130,6 +132,8 @@ pub struct MediaMetrics {
     network_audio_dropped: Counter,
     audio: Mutex<AudioBaseline>,
     network: Mutex<NetworkBaseline>,
+    /// What the pipelines that stopped had counted (ADR-0369).
+    stopped: Mutex<RunningNow>,
 }
 
 /// The figures of a [`MediaMetrics`] at one moment. Only numbers.
@@ -183,17 +187,63 @@ pub struct MediaMetricsSnapshot {
     pub network_bytes_per_second: Option<f64>,
 }
 
-/// What [`MediaMetrics::timings_with`] reads.
+/// The counters so far of the pipelines that run, together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RunTimings {
+pub struct RunningNow {
+    /// Their encoders'.
+    pub encode: EncodeProgress,
+    /// Their canvases'.
+    pub pacing: PacingStats,
+    /// Pictures dropped before the canvas.
+    pub capture_dropped: u64,
+}
+
+impl RunningNow {
+    /// Add the counters of one stage before the encoder.
+    pub fn add_counters(&mut self, capture_dropped: u64, pacing: &PacingStats) {
+        self.capture_dropped = self.capture_dropped.saturating_add(capture_dropped);
+        let sum = &mut self.pacing;
+        for (sum, more) in [
+            (&mut sum.frames_in, pacing.frames_in),
+            (&mut sum.frames_presented, pacing.frames_presented),
+            (&mut sum.frames_superseded, pacing.frames_superseded),
+            (&mut sum.frames_late, pacing.frames_late),
+            (&mut sum.frames_late_same_slot, pacing.frames_late_same_slot),
+            (&mut sum.repeats, pacing.repeats),
+            (&mut sum.slots_skipped, pacing.slots_skipped),
+        ] {
+            *sum = sum.saturating_add(more);
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.encode.merge(&other.encode);
+        self.add_counters(other.capture_dropped, &other.pacing);
+    }
+}
+
+/// What [`MediaMetrics::counts_with`] reads: everything counted since the
+/// run began.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunCounts {
     /// Laying out and composing the program's picture.
     pub compose: LatencyCounts,
     /// From a frame's capture to the first composed picture with it.
     pub capture_to_output: LatencyCounts,
-    /// Encoding a frame.
-    pub encode: LatencyCounts,
+    /// From a frame's capture to the first preview picture with it.
+    pub capture_to_preview: LatencyCounts,
+    /// The pipelines', stopped and running.
+    pub pipelines: RunningNow,
+    /// Blocks of sound a source had too little data for.
+    pub audio_gap_blocks: u64,
+    /// Audio frames dropped at a full buffer.
+    pub audio_overrun_frames: u64,
+    /// Blocks mixed after their deadline.
+    pub audio_late_blocks: u64,
     /// Bytes sent to every stream destination.
     pub bytes_sent: u64,
+    /// Video frames those dropped.
+    pub stream_frames_dropped: u64,
 }
 
 impl MediaMetrics {
@@ -232,6 +282,12 @@ impl MediaMetrics {
     ) {
         self.observe_encode(encode);
         self.add_video_drops(video_drops(capture, pacing, encode.frames_skipped_busy));
+        let mut stopped = RunningNow {
+            encode: encode.progress(),
+            ..RunningNow::default()
+        };
+        stopped.add_counters(capture.frames_dropped, pacing);
+        lock(&self.stopped).add(&stopped);
     }
 
     /// Add what the audio gate of a stopped recording dropped.
@@ -324,17 +380,24 @@ impl MediaMetrics {
         self.encode_latency.summary_with(running)
     }
 
-    /// Every sample of the run so far, with the encode latency of the
-    /// pipeline still `running` added, not stored: read twice, they tell
+    /// Everything counted since the run began, with what the pipelines
+    /// still `running` counted added, not stored: read twice, they tell
     /// what one recording did (ADR-0368).
     #[must_use]
-    pub fn timings_with(&self, running: &LatencyHistogram) -> RunTimings {
+    pub fn counts_with(&self, running: &RunningNow) -> RunCounts {
         let none = LatencyHistogram::default();
-        RunTimings {
+        let mut pipelines = *lock(&self.stopped);
+        pipelines.add(running);
+        RunCounts {
             compose: self.render_latency.counts_with(&none),
             capture_to_output: self.capture_to_output.counts_with(&none),
-            encode: self.encode_latency.counts_with(running),
+            capture_to_preview: self.capture_to_preview.counts_with(&none),
+            pipelines,
+            audio_gap_blocks: self.audio_underrun_blocks.get(),
+            audio_overrun_frames: self.audio_overrun_frames.get(),
+            audio_late_blocks: self.audio_late_blocks.get(),
             bytes_sent: self.network_bytes_sent.get(),
+            stream_frames_dropped: self.network_frames_dropped.get(),
         }
     }
 
@@ -434,7 +497,9 @@ mod tests {
         SourceKey, SourceStatus, SourceSyncMetrics, TapId, TapMetrics,
     };
     use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
-    use openrecord_application::services::encode_loop::{EncodeLoopExit, LatencyHistogram};
+    use openrecord_application::services::encode_loop::{
+        EncodeLoopExit, EncodeOutput, LatencyHistogram,
+    };
     use openrecord_application::services::recording_audio::{
         AudioGateExit, AudioGateReport, AudioGateTrackReport,
     };
@@ -458,6 +523,7 @@ mod tests {
             packets_forwarded: latencies.len() as u64,
             feed_to_packet,
             frames_over_budget: over_budget,
+            output: EncodeOutput::default(),
             exit: EncodeLoopExit::InputClosed,
         }
     }

@@ -9,7 +9,7 @@ use openrecord_application::ports::fault_reports::{
     FaultKind, FaultPart, FaultReport, FaultReports, NotReceived, MAX_MESSAGE, MAX_TEXT,
 };
 use openrecord_application::ports::system_capabilities::{OsFamily, OsVersion, WINDOWS_11_BUILD};
-use serde_json::{json, Value};
+use serde_json::json;
 use ureq::Agent;
 
 use crate::oauth::https_agent;
@@ -54,11 +54,11 @@ pub(crate) fn system_name(os: Option<OsVersion>) -> &'static str {
 }
 
 /// Send `body` to `address`, and say what the server made of it.
-pub(crate) fn post(agent: &Agent, address: &str, body: &Value) -> Result<(), NotReceived> {
+pub(crate) fn post(agent: &Agent, address: &str, body: String) -> Result<(), NotReceived> {
     let response = agent
         .post(address)
         .header("Content-Type", "application/json")
-        .send(body.to_string())
+        .send(body)
         .map_err(|_| NotReceived::Later)?;
     match response.status().as_u16() {
         200..=299 => Ok(()),
@@ -88,7 +88,7 @@ impl FaultReports for HttpsFaultReports {
             "trace": start(&report.trace, MAX_TEXT),
             "log": end(&report.log, MAX_TEXT),
         });
-        post(&self.agent, &self.address, &body)
+        post(&self.agent, &self.address, body.to_string())
     }
 }
 

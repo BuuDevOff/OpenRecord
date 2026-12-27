@@ -96,7 +96,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::PrivacyNoTelemetry,
         "Open Record n’envoie jamais ce que vous enregistrez, diffusez ou écrivez. Les rapports \
-         de ses plantages et de ses erreurs, et les statistiques de performances, ne quittent \
+         de ses plantages et de ses erreurs, et les statistiques, ne quittent \
          cet ordinateur que si vous l’autorisez ci-dessous : chacun a son interrupteur.",
     ),
     (

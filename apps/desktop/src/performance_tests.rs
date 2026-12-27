@@ -1,27 +1,31 @@
-//! Tests of the performance statistics: what a session is, what its
-//! report holds, and that nothing is read or sent without the consent.
+//! Tests of the statistics: what a session is, what its report holds, what
+//! is counted of the usage, when something is sent, and that nothing is
+//! read, kept or sent without the consent.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::mpsc::{channel, Sender as Texts};
 
-use openrecord_application::ports::encoding::{BackendId, VideoCodec};
-use openrecord_application::ports::fault_reports::NotReceived;
-use openrecord_application::ports::telemetry_consent::InMemoryTelemetryConsent;
-use openrecord_application::services::encode_loop::LatencyHistogram;
-use openrecord_media_core::FrameRate;
-use openrecord_telemetry::MediaMetrics;
+use openrecord_application::ports::encoding::{
+    BackendId, LatencyMode, QualityPreset, RateControlModeKind, VideoCodec,
+};
+use openrecord_application::ports::performance_reports::{Count, Ended, PerformanceReport, Trend};
+use openrecord_application::ports::usage_reports::{UsageReport, Used};
+use openrecord_domain::stream::Protocol;
+use openrecord_media_core::{FrameRate, PixelFormat};
 
 use super::*;
+
+const PERIOD: Duration = Duration::from_secs(5);
 
 /// Figures the test sets.
 #[derive(Default)]
 struct Fake {
     activity: Option<Activity>,
-    encoded: LatencyHistogram,
-    bytes_sent: u64,
-    drops: FrameDrops,
-    cpu: f64,
+    figures: Vec<(Figure, f64)>,
+    totals: Totals,
+    destinations: Vec<Destination>,
     looks: Arc<AtomicUsize>,
+    clips: Arc<AtomicU64>,
     rested: usize,
 }
 
@@ -31,23 +35,16 @@ impl Readings for Fake {
         self.activity.clone().unwrap_or(Activity::Idle)
     }
 
-    fn gauges(&mut self) -> Vec<(Gauge, f64)> {
-        vec![(Gauge::Cpu, self.cpu), (Gauge::Gpu, f64::NAN)]
+    fn figures(&mut self) -> Vec<(Figure, f64)> {
+        self.figures.clone()
     }
 
     fn totals(&mut self) -> Totals {
-        Totals {
-            timings: RunTimings {
-                bytes_sent: self.bytes_sent,
-                ..MediaMetrics::new().timings_with(&self.encoded)
-            },
-            drops: self.drops,
-            audio_gaps: 0,
-        }
+        self.totals
     }
 
-    fn destinations(&mut self) -> usize {
-        2
+    fn destinations(&mut self) -> Vec<Destination> {
+        self.destinations.clone()
     }
 
     fn machine(&mut self) -> Machine {
@@ -55,6 +52,34 @@ impl Readings for Fake {
             threads: Some(8),
             ..Machine::default()
         }
+    }
+
+    fn scene(&mut self) -> Option<SceneCounts> {
+        None
+    }
+
+    fn features(&mut self) -> Features {
+        Features {
+            clips: Some(true),
+            delay: Some(Duration::from_secs(20)),
+            plugins: None,
+        }
+    }
+
+    fn startup(&mut self) -> Option<Duration> {
+        Some(Duration::from_millis(400))
+    }
+
+    fn thread_time(&mut self) -> Option<Duration> {
+        None
+    }
+
+    fn clips(&mut self) -> u64 {
+        self.clips.load(Ordering::Relaxed)
+    }
+
+    fn look_chosen(&mut self) -> (Option<String>, Option<bool>) {
+        (Some("fr".into()), Some(true))
     }
 
     fn rest(&mut self) {
@@ -71,6 +96,12 @@ fn recorded(height: u32) -> Running {
             height,
             frame_rate: FrameRate { num: 60, den: 1 },
             bitrate_kbps: Some(6000),
+            rate_control: RateControlModeKind::Cbr,
+            preset: QualityPreset::Balanced,
+            latency: LatencyMode::LowLatency,
+            keyframe_frames: 120,
+            b_frames: 0,
+            pixel_format: PixelFormat::Nv12,
         },
         encodes: 1,
         recording: true,
@@ -79,173 +110,431 @@ fn recorded(height: u32) -> Running {
     }
 }
 
-/// `watch` looking `times` more, one period apart from `now` on.
-fn looks(
-    watch: &mut Watch,
-    fake: &mut Fake,
-    now: &mut Instant,
-    times: usize,
-) -> Vec<PerformanceReport> {
-    (0..times)
-        .filter_map(|_| {
-            *now += SAMPLE_PERIOD;
-            watch.look(fake, *now)
-        })
-        .collect()
+fn destination(id: u64, bytes: u64) -> Destination {
+    Destination {
+        id: DestinationId::from_raw(id),
+        live: true,
+        queued: Duration::from_millis(40),
+        so_far: StreamedTo {
+            protocol: Protocol::Rtmps,
+            platform: None,
+            bytes,
+            frames: 0,
+            frames_dropped: 0,
+            congestions: 0,
+            reconnects: 0,
+            failed: false,
+        },
+    }
+}
+
+/// A watch looked through at a level.
+struct Rig {
+    watch: Watch,
+    fake: Fake,
+    now: Instant,
+    level: StatisticsLevel,
+}
+
+impl Rig {
+    fn new(level: StatisticsLevel) -> Self {
+        Self {
+            watch: Watch::default(),
+            fake: Fake::default(),
+            now: Instant::now(),
+            level,
+        }
+    }
+
+    /// Look `times` more, one period apart.
+    fn look(&mut self, times: usize) -> Vec<PerformanceReport> {
+        (0..times)
+            .filter_map(|_| {
+                self.now += self.level.sample_period();
+                let activity = self.fake.activity();
+                let level = self.level;
+                self.watch
+                    .look(&activity, || level, &mut self.fake, self.now)
+            })
+            .collect()
+    }
+
+    fn does(&mut self, activity: Activity) {
+        self.fake.activity = Some(activity);
+    }
+}
+
+fn told<K: PartialEq + Copy, V: Copy>(all: &[(K, V)], wanted: K) -> Option<V> {
+    all.iter()
+        .find(|(key, _)| *key == wanted)
+        .map(|(_, value)| *value)
 }
 
 #[test]
 fn a_recording_is_told_once_when_it_ends_with_what_it_did_alone() {
-    let (mut watch, mut fake, mut now) = (Watch::default(), Fake::default(), Instant::now());
+    let mut rig = Rig::new(StatisticsLevel::Standard);
     // Before it: not its own.
-    fake.encoded.record(Duration::from_millis(100));
-    fake.drops.canvas = 5;
-    fake.activity = Some(Activity::Running(recorded(1080)));
-    assert_eq!(looks(&mut watch, &mut fake, &mut now, 1), []);
-    for step in 1..=20 {
-        fake.cpu = f64::from(step);
-        fake.encoded.record(Duration::from_millis(3));
-        assert_eq!(looks(&mut watch, &mut fake, &mut now, 1), []);
+    rig.fake.totals.run.pipelines.encode.frames_encoded = 1000;
+    rig.fake.totals.run.audio_gap_blocks = 5;
+    rig.fake.totals.first_frames = Some(1000);
+    rig.fake.totals.page_faults = Some(u32::MAX);
+    rig.does(Activity::Running(recorded(1080)));
+    assert_eq!(rig.look(1), []);
+    for step in 1..=20_u32 {
+        rig.fake.figures = vec![
+            (Figure::Cpu, f64::from(step)),
+            (Figure::Memory, 300.0 + f64::from(step)),
+            (Figure::Gpu, f64::NAN),
+        ];
+        rig.fake.totals.run.pipelines.encode.frames_encoded += 300;
+        rig.fake.totals.first_frames = Some(1000 + u64::from(step) * 300);
+        assert_eq!(rig.look(1), []);
     }
-    fake.drops.canvas = 7;
+    rig.fake.totals.run.audio_gap_blocks = 7;
+    rig.fake.totals.page_faults = Some(9);
     // A stop holds the outputs: nothing is concluded from it.
-    fake.activity = Some(Activity::Unknown);
-    assert_eq!(looks(&mut watch, &mut fake, &mut now, 1), []);
-    fake.activity = Some(Activity::Idle);
-    let reports = looks(&mut watch, &mut fake, &mut now, 3);
+    rig.does(Activity::Unknown);
+    assert_eq!(rig.look(1), []);
+    rig.does(Activity::Idle);
+    let reports = rig.look(3);
     assert_eq!(reports.len(), 1);
     let report = &reports[0];
-    assert_eq!((report.samples, report.lasted), (20, SAMPLE_PERIOD * 20));
-    assert_eq!(
-        report.gauges,
-        [(
-            Gauge::Cpu,
-            Spread {
-                average: 10.5,
-                p95: 19.0,
-                peak: 20.0
-            }
-        )],
-        "a figure that is no number is not told"
-    );
-    assert_eq!(report.frames, Some(20));
-    assert_eq!(report.timings.len(), 1, "what was not timed is absent");
-    assert_eq!(report.timings[0].1.p99, Some(Duration::from_millis(3)));
-    assert_eq!((report.drops.canvas, report.destinations), (2, 0));
+    assert_eq!((report.samples, report.lasted), (20, PERIOD * 20));
+    assert_eq!(report.ended, Ended::Stopped);
+    let cpu = told(&report.figures, Figure::Cpu).unwrap();
+    assert_eq!((cpu.min, cpu.max), (Some(1.0), Some(20.0)));
+    assert_eq!((cpu.average, cpu.samples), (Some(10.5), 20));
+    assert_eq!(told(&report.figures, Figure::Gpu), None, "no number");
+    let fps = told(&report.figures, Figure::Fps).unwrap();
+    assert_eq!(fps.average, Some(60.0));
+    assert_eq!(told(&report.figures, Figure::Upload), None, "no stream");
+    let counted = |count| told(&report.counts, count);
+    assert_eq!(counted(Count::FramesEncoded), Some(6000));
+    assert_eq!(counted(Count::AudioGapBlocks), Some(2));
+    assert_eq!(counted(Count::PageFaults), Some(10), "past its 32 bits");
+    assert_eq!(counted(Count::StreamBytes), None, "null, not zero");
+    let memory: Trend = told(&report.trends, Figure::Memory).unwrap();
+    assert!(memory.last > memory.first);
+    assert_eq!(told(&report.trends, Figure::Cpu), None);
     assert!(report.recording && !report.streaming);
-    assert_eq!(report.machine.threads, Some(8));
-    assert_eq!(fake.rested, 3);
+    assert_eq!((report.destinations, report.streams.len()), (0, 0));
+    assert_eq!(
+        (report.timeline.clone(), report.cost.samples_missed),
+        (None, 0)
+    );
+    assert_eq!(rig.fake.rested, 1);
 }
 
 #[test]
 fn a_short_recording_a_pause_and_a_sleep_are_not_measured() {
-    let (mut watch, mut fake, mut now) = (Watch::default(), Fake::default(), Instant::now());
-    fake.activity = Some(Activity::Running(recorded(1080)));
-    looks(&mut watch, &mut fake, &mut now, 4);
+    let mut rig = Rig::new(StatisticsLevel::Standard);
+    rig.does(Activity::Running(recorded(1080)));
+    rig.look(4);
     // Paused for a minute.
-    fake.activity = Some(Activity::Running(Running {
+    rig.does(Activity::Running(Running {
         paused: true,
         ..recorded(1080)
     }));
-    looks(&mut watch, &mut fake, &mut now, 12);
+    rig.look(12);
     // Asleep for an hour.
-    fake.activity = Some(Activity::Running(recorded(1080)));
-    now += Duration::from_secs(3600);
-    looks(&mut watch, &mut fake, &mut now, 1);
-    fake.activity = Some(Activity::Idle);
-    assert_eq!(looks(&mut watch, &mut fake, &mut now, 1), []);
+    rig.does(Activity::Running(recorded(1080)));
+    rig.now += Duration::from_hours(1);
+    rig.look(1);
+    rig.does(Activity::Idle);
+    assert_eq!(rig.look(1), []);
 }
 
 #[test]
 fn other_settings_and_too_long_a_time_start_another_session() {
-    let (mut watch, mut fake, mut now) = (Watch::default(), Fake::default(), Instant::now());
-    fake.activity = Some(Activity::Running(recorded(1080)));
-    looks(&mut watch, &mut fake, &mut now, 8);
-    fake.activity = Some(Activity::Running(Running {
+    let mut rig = Rig::new(StatisticsLevel::Standard);
+    rig.does(Activity::Running(recorded(1080)));
+    rig.look(8);
+    let streamed = Running {
         streaming: true,
         encodes: 2,
         ..recorded(1440)
-    }));
-    let first = looks(&mut watch, &mut fake, &mut now, 1);
-    assert_eq!(first[0].video.height, 1080);
-    fake.bytes_sent += 3_750_000;
-    looks(&mut watch, &mut fake, &mut now, 8);
-    fake.activity = Some(Activity::Idle);
-    let second = looks(&mut watch, &mut fake, &mut now, 1).remove(0);
+    };
+    // One was live before this session; the other joins it.
+    rig.fake.destinations = vec![destination(1, 5_000)];
+    rig.does(Activity::Running(streamed));
+    let first = rig.look(1).remove(0);
+    assert_eq!((first.video.height, first.ended), (1080, Ended::Changed));
+    rig.fake.totals.run.bytes_sent += 3_750_000;
+    rig.fake.destinations = vec![destination(1, 7_000), destination(2, 900)];
+    rig.look(8);
+    // The first starts its counters again after a reconnection.
+    rig.fake.destinations[0].so_far.bytes = 100;
+    rig.look(1);
+    rig.does(Activity::Idle);
+    let second = rig.look(1).remove(0);
     assert_eq!((second.video.height, second.encodes), (1440, 2));
-    assert!(second.streaming);
     assert_eq!(second.destinations, 2);
-    let upload = second.gauges.iter().find(|(g, _)| *g == Gauge::Upload);
-    assert_eq!(upload.unwrap().1.peak, 6000.0);
+    let upload = told(&second.figures, Figure::Upload).unwrap();
+    assert_eq!(upload.max, Some(6000.0));
+    let queue = told(&second.figures, Figure::StreamQueue).unwrap();
+    assert_eq!(queue.max, Some(40.0));
+    let sent: Vec<_> = second.streams.iter().map(|to| to.bytes).collect();
+    assert_eq!(sent, [100, 900]);
 
-    fake.activity = Some(Activity::Running(recorded(1080)));
+    rig.fake.destinations.clear();
+    rig.does(Activity::Running(recorded(1080)));
     let a_day = 24 * 3600 / 5;
-    assert_eq!(looks(&mut watch, &mut fake, &mut now, a_day).len(), 1);
+    let split = rig.look(a_day);
+    assert_eq!((split.len(), split[0].ended), (1, Ended::Split));
 }
 
-/// Hands every report to the test.
-struct Told(Sender<PerformanceReport>);
+#[test]
+fn a_diagnostic_course_stays_bounded_and_keeps_its_averages() {
+    let mut rig = Rig::new(StatisticsLevel::Diagnostic);
+    rig.fake.figures = vec![(Figure::Cpu, 4.0)];
+    rig.does(Activity::Running(recorded(1080)));
+    rig.look(1);
+    rig.look(3 * 3600);
+    let report = rig.watch.close(&mut rig.fake).unwrap();
+    assert_eq!(report.ended, Ended::Closed);
+    let timeline = report.timeline.unwrap();
+    assert_eq!(
+        timeline.every,
+        Duration::from_secs(20),
+        "each two became one"
+    );
+    for (figure, points) in &timeline.points {
+        assert!((300..=720).contains(&points.len()), "{}", points.len());
+        let cpu = *figure == Figure::Cpu;
+        let same = points.iter().all(|point| *point == cpu.then_some(4.0));
+        assert!(same, "{}", figure.name());
+    }
+}
 
-impl PerformanceReports for Told {
-    fn send(&self, report: &PerformanceReport) -> Result<(), NotReceived> {
-        let _ = self.0.send(report.clone());
-        Err(NotReceived::Later)
+#[test]
+fn a_look_that_came_late_is_counted_as_the_cost_of_measuring() {
+    let mut rig = Rig::new(StatisticsLevel::Standard);
+    rig.does(Activity::Running(recorded(1080)));
+    rig.look(8);
+    rig.now += Duration::from_secs(8);
+    rig.look(1);
+    rig.does(Activity::Idle);
+    let report = rig.look(1).remove(0);
+    assert_eq!(report.cost.samples_missed, 1);
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("openrecord-stats-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        self.0.join(name).exists()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn usage_counts_what_was_started_and_for_how_long() {
+    let dir = TempDir::new("usage");
+    let file = dir.0.join(USAGE_FILE);
+    let before = SystemTime::now() - Duration::from_hours(8 * 24);
+    UsageLog::begin(&file, "1.0.0", true, before).end();
+    let log = UsageLog::begin(&file, "1.0.0", false, before);
+    let mut now = Instant::now();
+    let mut usage = Usage::new(log, 0, now);
+    let mut fake = Fake::default();
+    // A week passed: the first look tells it.
+    let first = usage.look(&Activity::Idle, &mut fake, now).unwrap();
+    assert_eq!((first.days, first.totals.get(Used::Starts)), (8, 2));
+    assert_eq!(
+        (first.language.as_deref(), first.dark),
+        (Some("fr"), Some(true))
+    );
+
+    fake.destinations = vec![destination(1, 0), destination(2, 0)];
+    fake.clips.store(3, Ordering::Relaxed);
+    let live = Activity::Running(Running {
+        streaming: true,
+        encodes: 2,
+        ..recorded(1080)
+    });
+    let recording = Activity::Running(recorded(1080));
+    for activity in [
+        &live,
+        &live,
+        &Activity::Unknown,
+        &live,
+        &recording,
+        &Activity::Idle,
+        &recording,
+    ] {
+        now += Duration::from_millis(5500);
+        assert_eq!(usage.look(activity, &mut fake, now), None);
+    }
+    usage.end(now);
+    let kept = std::fs::read_to_string(&file).unwrap();
+    for line in [
+        "running no",
+        "recordings 2",
+        "streams 1",
+        "multistreams 1",
+        "multi_encodes 1",
+        "delayed_streams 1",
+        "clips 3",
+        "open_seconds 38",
+        "recording_seconds 33",
+        "streaming_seconds 22",
+    ] {
+        assert!(kept.lines().any(|kept| kept == line), "{line} in\n{kept}");
+    }
+}
+
+/// Hands every text to the test, and answers what it is told to.
+struct Server(Texts<String>, Result<(), NotReceived>);
+
+impl PerformanceReports for Server {
+    fn written(&self, report: &PerformanceReport) -> String {
+        format!("performance {}", report.samples)
+    }
+
+    fn usage_written(&self, _: &UsageReport) -> String {
+        "usage".into()
+    }
+
+    fn send(&self, written: &str) -> Result<(), NotReceived> {
+        let _ = self.0.send(written.into());
+        self.1
     }
 }
 
 #[test]
 fn nothing_is_read_before_a_yes_nor_after_a_no() {
-    let kept = Arc::new(InMemoryTelemetryConsent::default());
-    let statistics = Statistics::new(Arc::clone(&kept) as _);
+    let dir = TempDir::new("consent");
+    let statistics = Statistics::in_dir(Some(&dir.0), true);
     let read = Arc::new(AtomicUsize::new(0));
     let fake = Fake {
         activity: Some(Activity::Running(recorded(1080))),
         looks: Arc::clone(&read),
         ..Fake::default()
     };
-    let (told, reports) = channel();
+    let (sent, texts) = channel();
     let period = Duration::from_millis(2);
-    let measuring = start(&statistics, fake, Told(told), period);
+    let measuring = start(&statistics, fake, Server(sent, Ok(())), period);
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(read.load(Ordering::SeqCst), 0, "off until a yes");
+    assert!(!dir.holds(USAGE_FILE));
 
-    statistics.save_consent(TelemetryConsent::On).unwrap();
-    assert_eq!(kept.consent().unwrap(), TelemetryConsent::On);
+    let usage = statistics.consent_to(Told::Usage);
+    usage.save_consent(TelemetryConsent::On).unwrap();
+    let performance = statistics.consent_to(Told::Performance);
+    assert_eq!(performance.consent().unwrap(), TelemetryConsent::Off);
     let limit = Instant::now() + Duration::from_secs(20);
     while read.load(Ordering::SeqCst) < 3 {
         assert!(Instant::now() < limit, "it looks once allowed");
         std::thread::sleep(period);
     }
+    assert!(dir.holds(USAGE_FILE));
 
-    statistics.save_consent(TelemetryConsent::Off).unwrap();
+    usage.save_consent(TelemetryConsent::Off).unwrap();
     std::thread::sleep(Duration::from_millis(60));
     let after = read.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(read.load(Ordering::SeqCst), after, "a no stops it");
-    // The thread ends with what was returned, and lets the reports go.
+    assert!(!dir.holds(USAGE_FILE), "and deletes what was counted");
+    // The thread ends with what was returned, and lets the server go.
     drop(measuring);
-    assert!(reports.recv_timeout(Duration::from_secs(20)).is_err());
-}
-
-/// A store that cannot save.
-struct Refusing;
-
-impl TelemetryConsentStore for Refusing {
-    fn consent(&self) -> Result<TelemetryConsent, ApplicationError> {
-        Ok(TelemetryConsent::On)
-    }
-
-    fn save_consent(&self, _: TelemetryConsent) -> Result<(), ApplicationError> {
-        Err(ApplicationError::Adapter("the disk is full".into()))
-    }
+    assert!(texts.recv_timeout(Duration::from_secs(20)).is_err());
 }
 
 #[test]
-fn a_no_holds_even_when_it_cannot_be_saved() {
-    let statistics = Statistics::new(Arc::new(Refusing));
-    assert!(statistics.gate.read().on);
-    assert!(statistics.save_consent(TelemetryConsent::Off).is_err());
-    assert!(!statistics.gate.read().on);
-    assert!(statistics.save_consent(TelemetryConsent::On).is_err());
-    assert!(!statistics.gate.read().on, "a yes not kept is no yes");
+fn a_no_deletes_what_waits_and_holds_even_when_it_cannot_be_saved() {
+    let dir = TempDir::new("no");
+    let statistics = Statistics::in_dir(Some(&dir.0), false);
+    let consent = statistics.consent_to(Told::Performance);
+    consent.save_consent(TelemetryConsent::On).unwrap();
+    let outbox = &statistics.files.as_ref().unwrap().outbox;
+    outbox
+        .put(Told::Performance, "{}", SystemTime::now())
+        .unwrap();
+    assert_eq!(statistics.last_summary().as_deref(), Some("{}"));
+    // A folder where its file should be: nothing can be saved there.
+    let file = dir.0.join(PERFORMANCE_CONSENT_FILE);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("full")).unwrap();
+    assert!(consent.save_consent(TelemetryConsent::Off).is_err());
+    assert!(!statistics.gate.read().may(Told::Performance));
+    assert_eq!(statistics.last_summary(), None);
+    assert_eq!(outbox.oldest(SystemTime::now()), None);
+    assert!(consent.save_consent(TelemetryConsent::On).is_err());
+    let allowed = statistics.gate.read().may(Told::Performance);
+    assert!(!allowed, "a yes not kept is no yes");
+}
+
+/// What a sender did at `now` with a text waiting and `answer` given.
+fn sent_at(
+    sender: &mut Sender,
+    statistics: &Statistics,
+    now: Instant,
+    answer: Result<(), NotReceived>,
+) -> usize {
+    let (sent, texts) = channel();
+    sender.send(statistics, &Server(sent, answer), now);
+    texts.try_iter().count()
+}
+
+#[test]
+fn what_cannot_be_sent_is_kept_and_tried_again_later_and_later() {
+    let dir = TempDir::new("sender");
+    let statistics = Statistics::in_dir(Some(&dir.0), false);
+    let outbox = &statistics.files.as_ref().unwrap().outbox;
+    let put = || {
+        let now = SystemTime::now();
+        outbox.put(Told::Performance, "{}", now).unwrap();
+    };
+    let waits = || outbox.oldest(SystemTime::now()).is_some();
+    let mut sender = Sender::new(Arc::new(AtomicBool::new(false)));
+    let now = Instant::now();
+    put();
+    assert_eq!(sent_at(&mut sender, &statistics, now, Ok(())), 0, "not yet");
+    sender.hurry(now);
+    assert_eq!(
+        sent_at(&mut sender, &statistics, now, Ok(())),
+        0,
+        "not allowed"
+    );
+    let consent = statistics.consent_to(Told::Performance);
+    consent.save_consent(TelemetryConsent::On).unwrap();
+
+    let later = Err(NotReceived::Later);
+    assert_eq!(sent_at(&mut sender, &statistics, now, later), 1);
+    assert!(waits());
+    // A new summary does not shorten the wait of a server that is down.
+    sender.hurry(now);
+    assert_eq!(sent_at(&mut sender, &statistics, now, later), 0);
+    for _ in 0..12 {
+        let at = sender.next;
+        assert_eq!(sent_at(&mut sender, &statistics, at, later), 1);
+    }
+    assert!(sender.next <= Instant::now() + LONGEST_RETRY * 3 / 2);
+    assert!(sender.next >= Instant::now() + LONGEST_RETRY / 3);
+    let at = sender.next;
+    assert_eq!(sent_at(&mut sender, &statistics, at, Ok(())), 1);
+    assert!(!waits(), "sent once");
+    put();
+    let refused = Err(NotReceived::Refused);
+    assert_eq!(sent_at(&mut sender, &statistics, at, refused), 1);
+    assert!(!waits(), "one the server never takes is dropped");
+}
+
+#[test]
+fn each_report_has_an_id_of_its_own() {
+    let ids: std::collections::HashSet<_> = (0..100).map(|_| random_id()).collect();
+    assert_eq!(ids.len(), 100);
 }

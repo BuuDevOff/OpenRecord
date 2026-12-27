@@ -616,6 +616,7 @@ mod tests {
                 packets_forwarded: 150,
                 feed_to_packet: LatencyHistogram::default(),
                 frames_over_budget: 2,
+                output: openrecord_application::services::encode_loop::EncodeOutput::default(),
                 exit: EncodeLoopExit::InputClosed,
             },
             mux: MuxLoopReport {

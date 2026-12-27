@@ -143,7 +143,7 @@ mod tests {
     use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
     use openrecord_application::services::canvas_loop::PacingStats;
     use openrecord_application::services::encode_loop::{
-        EncodeLoopExit, EncodeLoopReport, LatencyHistogram,
+        EncodeLoopExit, EncodeLoopReport, EncodeOutput, LatencyHistogram,
     };
     use openrecord_domain::ids::DestinationId;
 
@@ -263,6 +263,7 @@ mod tests {
             packets_forwarded: 0,
             feed_to_packet: LatencyHistogram::default(),
             frames_over_budget: 0,
+            output: EncodeOutput::default(),
             exit: EncodeLoopExit::InputClosed,
         };
         metrics.observe_video_stages(&capture, &pacing, &encode);
@@ -291,6 +292,7 @@ mod tests {
             packets_forwarded: 3,
             feed_to_packet: first,
             frames_over_budget: 0,
+            output: EncodeOutput::default(),
             exit: EncodeLoopExit::InputClosed,
         });
         let running = Arc::new(Mutex::new(None::<LatencyHistogram>));
@@ -316,6 +318,7 @@ mod tests {
             packets_forwarded: 2,
             feed_to_packet: so_far,
             frames_over_budget: 0,
+            output: EncodeOutput::default(),
             exit: EncodeLoopExit::InputClosed,
         });
         assert_eq!(reader.sample_at(ms(3_000)).encode, live);

@@ -38,7 +38,7 @@ use openrecord_application::ports::resources::{
 };
 use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::services::canvas_loop::PacingStats;
-use openrecord_application::services::encode_loop::LatencyHistogram;
+use openrecord_application::services::encode_loop::{EncodeProgress, LatencyHistogram};
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::{
     PipelineNow, PipelineReport, PipelineReports, ProgramOutputs,
@@ -177,8 +177,22 @@ impl Pipelines {
             .collect()
     }
 
+    /// What the encoder of every pipeline that runs did so far, the
+    /// program's first (ADR-0369). Never waits.
+    pub(crate) fn progress(&self) -> Vec<EncodeProgress> {
+        self.all()
+            .iter()
+            .filter_map(|outputs| outputs.pipeline_encode_progress())
+            .collect()
+    }
+
+    /// Whether a recording runs on a pipeline of its own.
+    pub(crate) fn any_own(&self) -> bool {
+        !self.own.videos().is_empty()
+    }
+
     /// The counters so far of every pipeline that runs.
-    fn counters(&self) -> Vec<(VideoCaptureMetricsSnapshot, PacingStats)> {
+    pub(crate) fn counters(&self) -> Vec<(VideoCaptureMetricsSnapshot, PacingStats)> {
         let mut running = self.own.counters();
         running.extend(
             self.all()
@@ -227,7 +241,7 @@ impl Pipelines {
 
     /// The running pipelines' encode latency so far, together; `None`
     /// when none runs.
-    pub(crate) fn encode_latency(&self) -> Option<LatencyHistogram> {
+    fn encode_latency(&self) -> Option<LatencyHistogram> {
         self.all()
             .iter()
             .filter_map(|outputs| outputs.pipeline_encode_latency())

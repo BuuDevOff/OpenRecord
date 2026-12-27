@@ -86,6 +86,8 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
 /// differs from its English text.
 #[cfg(test)]
 pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::PrivacyLevelStandard,
+    Key::PrivacyLevelDiagnostic,
     Key::CategoryDestinations,
     Key::NamesExampleCanvas,
     Key::CategoryAudio,

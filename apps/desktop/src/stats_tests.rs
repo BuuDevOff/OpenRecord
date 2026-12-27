@@ -531,27 +531,30 @@ mod pipeline {
 /// start no pipeline (ADR-0368).
 #[test]
 fn the_performance_statistics_read_idle_outputs_as_idle() {
-    use openrecord_application::ports::performance_reports::Gauge;
+    use openrecord_application::ports::performance_reports::Figure;
 
-    use crate::performance::{Activity, AppReadings, Readings};
+    use crate::performance::{Activity, AppReadings, Parts, Readings};
 
     let launcher = Arc::new(CountingLauncher::default());
     let mut readings = AppReadings::new(
         alone(&outputs(&launcher)),
         Arc::new(MediaMetrics::new()),
-        UiServices::in_memory().media_meters,
-        Arc::new(Statuses::default()),
+        Parts::of(&mut UiServices::in_memory(), None),
     );
     assert_eq!(readings.activity(), Activity::Idle);
-    assert_eq!(readings.destinations(), 0);
+    assert_eq!(readings.destinations(), []);
+    let totals = readings.totals();
+    assert_eq!((totals.first_frames, totals.run.bytes_sent), (None, 0));
+    assert_eq!(readings.scene().map(|scene| scene.items), Some(0));
+    assert_eq!(readings.clips(), 0);
     assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
-    let gauges = readings.gauges();
+    let figures = readings.figures();
     let machine = readings.machine();
     assert!(machine.threads.is_some_and(|threads| threads > 0));
     if cfg!(any(windows, target_os = "linux")) {
-        assert!(gauges
+        assert!(figures
             .iter()
-            .any(|(gauge, value)| *gauge == Gauge::Resident && *value > 1.0));
+            .any(|(figure, value)| *figure == Figure::Resident && *value > 1.0));
         assert!(machine
             .memory_bytes
             .is_some_and(|bytes| bytes > 512 * 1024 * 1024));
