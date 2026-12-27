@@ -238,7 +238,7 @@ fn an_update_asks_nothing_and_closes_its_window() {
         let mut app = TestAppContext::single();
         let ended = Rc::new(Cell::new(None));
         let (setup, result) = (Arc::clone(&fake), Rc::clone(&ended));
-        app.open_window(size(px(WIDTH), px(UPDATE_HEIGHT)), move |window, cx| {
+        app.open_window(size(px(INSTALL_WIDTH), px(HEIGHT)), move |window, cx| {
             let found = setup.find();
             let settings = ThemeSettings::default();
             SetupView::new(
@@ -332,14 +332,4 @@ fn everything_fits_in_the_window_in_both_languages() {
             assert!(desktop.bottom() < act.top(), "{language}");
         }
     }
-}
-
-#[test]
-fn the_light_stays_on_the_bar_and_comes_back() {
-    for step in 0_u8..=20 {
-        let at = sweep(f32::from(step) / 20.0);
-        assert!((0.0..=1.0 - LIT + 1e-6).contains(&at));
-    }
-    // What reduced motion shows is not an empty bar.
-    assert!(sweep(1.0).abs() < 1e-6);
 }

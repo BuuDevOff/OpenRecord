@@ -18,6 +18,7 @@ pub mod motion;
 mod panel;
 mod platform_badge;
 mod pointer_sheen;
+mod progress;
 mod segmented;
 mod select;
 mod slider;
@@ -41,10 +42,11 @@ pub use menu::{
     floating_room, menu_caption, menu_fill, menu_item, menu_panel, menu_section, menu_separator,
     MenuItemLook,
 };
-pub use mini_studio::{mini_studio, StudioPart};
+pub use mini_studio::{mini_studio, studio_tour, StudioPart};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
+pub use progress::progress;
 pub use segmented::segmented;
 pub use select::{choice, select, Choice};
 pub use slider::slider;

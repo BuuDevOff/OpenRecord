@@ -4,7 +4,12 @@
 //!
 //! A picture of the interface, not the interface: nothing in it answers.
 
-use gpui::{div, linear_color_stop, linear_gradient, prelude::*, Div, Hsla, Pixels, SharedString};
+use std::time::Duration;
+
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, Animation, AnimationExt, Div, Hsla,
+    Pixels, SharedString,
+};
 
 use super::panel::{lift, rim};
 use super::{icon, IconName};
@@ -45,6 +50,28 @@ impl StudioPart {
 /// The height of a drawing `width` wide.
 fn height_of(width: f32) -> f32 {
     width * HEIGHT / 100.0
+}
+
+/// How long the light takes to go through the parts of the studio.
+const TOUR: Duration = Duration::from_secs(5);
+
+/// The part of the studio in the light, `at` of the way through its tour;
+/// none at the end, where reduced motion leaves it.
+fn part_at(at: f32) -> Option<StudioPart> {
+    let mut end = 0.0;
+    StudioPart::ALL.into_iter().find(|_| {
+        end += 0.2;
+        at < end
+    })
+}
+
+/// [`mini_studio`] with its parts lit one after another, while something is
+/// being done.
+pub fn studio_tour(name: &'static str, palette: &Palette, width: f32) -> impl IntoElement {
+    let look = *palette;
+    div().with_animation("studio", Animation::new(TOUR).repeat(), move |frame, at| {
+        frame.child(mini_studio(name, &look, width, part_at(at)))
+    })
 }
 
 /// The studio in `palette`, `width` logical pixels wide, `lit` alone in the

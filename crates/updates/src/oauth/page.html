@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+:root {
+  --ground: #08060d; --raised: #14101d; --line: #2a2338; --ink: #f4f1fb; --soft: #aaa2bc;
+  --edge: clamp(1.25rem, 5vw, 5rem); --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  color-scheme: dark; font: 400 1.0625rem/1.55 'Geologica', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.answered { --signal: #8b5cf6; --glow: #6d28d9; }
+.refused { --signal: #ff4b2e; --glow: #7a2417; }
+* { box-sizing: border-box; margin: 0; }
+html { height: 100%; background: var(--ground); }
+body { min-height: 100%; color: var(--ink); overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
+header { padding: 1.5rem var(--edge); display: flex; align-items: center; gap: 0.7rem; font-weight: 500; }
+header svg { width: 2rem; height: 2rem; border-radius: 0.5rem; }
+main { position: relative; display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr); align-items: center; padding: 0 var(--edge) 6rem; }
+h1 { font-size: clamp(2.2rem, 4.2vw, 3.6rem); font-weight: 400; line-height: 1.06; letter-spacing: -0.035em; text-wrap: balance; }
+p { margin-top: 1.25rem; font-size: 1.1875rem; color: var(--soft); text-wrap: pretty; }
+p + p { font-size: 1rem; }
+.words { position: relative; z-index: 1; animation: come 0.7s var(--ease) backwards; }
+.scene { position: relative; height: 100%; min-height: 24rem; perspective: 1400px; }
+.scene::before { content: ''; position: absolute; inset: 0 -25% -20% -15%; background: radial-gradient(closest-side, var(--glow), transparent); opacity: 0.42; }
+.window {
+  position: absolute; left: max(0rem, 100% - 47rem); top: 50%; width: 42rem; height: 27rem; margin-top: -12rem; padding: 0.9rem;
+  display: grid; grid-template: 1.4rem 1fr 6.4rem / 8.5rem 1fr 13rem; gap: 0.7rem;
+  background: #0f0b17; border: 1px solid #3a3150; border-radius: 1rem;
+  box-shadow: 0 0 6rem -1rem var(--glow), inset 0 1px 0 #ffffff24;
+  transform: rotateX(48deg) rotateZ(-27deg); animation: land 1.1s var(--ease) backwards;
+}
+.window > * { background: var(--raised); border: 1px solid var(--line); border-radius: 0.6rem; }
+.window .bar { grid-column: 1 / -1; background: none; border: 0; display: flex; gap: 0.45rem; align-items: center; }
+.bar i { width: 4.4rem; height: 0.5rem; border-radius: 1rem; background: var(--line); }
+.bar i:first-child { background: #4b4163; }
+.view { background: radial-gradient(120% 130% at 70% 110%, #3b1d7d, #120d1d 62%); }
+.mixer { grid-column: 1 / 3; display: flex; align-items: end; justify-content: space-between; padding: 0.8rem 1.2rem; }
+.mixer i { flex: 0 1 1.5rem; height: var(--level); border-radius: 0.3rem; background: linear-gradient(#a98bff, #4c22a8); opacity: 0.75; }
+.channels { grid-column: 3; grid-row: 2 / 4; padding: 0.8rem; display: grid; gap: 0.6rem; align-content: start; }
+.channels div { height: 3.3rem; border-radius: 0.55rem; border: 1px solid var(--line); display: grid; grid-template-columns: 1.7rem 1fr 0.7rem; align-items: center; gap: 0.7rem; padding: 0 0.8rem; }
+.channels i { height: 0.5rem; border-radius: 1rem; background: #3a3150; }
+.channels i:first-child { height: 1.7rem; border-radius: 0.5rem; }
+.channels i:last-child { height: 0.7rem; }
+.channels .this { border-color: var(--signal); background: color-mix(in srgb, var(--signal) 16%, transparent); box-shadow: 0 0 2.4rem -0.3rem var(--signal); animation: light 0.9s 0.75s var(--ease) backwards; }
+.channels .this i { background: var(--signal); }
+.channels .this i:nth-child(2) { background: var(--ink); }
+@keyframes come { from { opacity: 0; transform: translateY(1rem); } }
+@keyframes land { from { opacity: 0; transform: rotateX(62deg) rotateZ(-34deg) translateZ(-9rem); } }
+@keyframes light { from { border-color: var(--line); background: transparent; box-shadow: none; } }
+@media (max-width: 52rem) {
+  main { grid-template-columns: 1fr; align-items: start; padding-top: 3rem; }
+  .scene { position: absolute; inset: 45% 0 0; min-height: 0; }
+  .window { left: 18%; top: 0; margin-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body class="{look}">
+<header>
+<svg viewBox="0 0 512 512" aria-hidden="true">
+<defs>
+<linearGradient id="l" gradientUnits="userSpaceOnUse" x1="180" y1="140" x2="180" y2="400"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#9a78fb"/><stop offset="1" stop-color="#d9c8ff"/></linearGradient>
+<linearGradient id="t" gradientUnits="userSpaceOnUse" x1="170" y1="150" x2="380" y2="270"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#7c4dff"/><stop offset="1" stop-color="#f0b8ff"/></linearGradient>
+<linearGradient id="u" gradientUnits="userSpaceOnUse" x1="180" y1="380" x2="370" y2="270"><stop offset="0" stop-color="#d9c8ff"/><stop offset=".55" stop-color="#6a3df5"/><stop offset="1" stop-color="#f0b8ff"/></linearGradient>
+</defs>
+<rect width="512" height="512" fill="#1a1230"/>
+<g fill="none" stroke-linecap="round" stroke-width="63"><path d="M180 160V370" stroke="url(#l)"/><path d="M180 370L363 268" stroke="url(#u)"/><path d="M180 160L363 268" stroke="url(#t)"/></g>
+<circle cx="381" cy="120" r="29" fill="#ff4326"/>
+</svg>
+Open Record
+</header>
+<main>
+<div class="words" role="status">
+<h1>{title}</h1>
+<p>{text}</p>
+<p>{next}</p>
+</div>
+<div class="scene" aria-hidden="true">
+<div class="window">
+<div class="bar"><i></i><i></i><i></i></div>
+<div></div>
+<div class="view"></div>
+<div class="mixer"><i style="--level:62%"></i><i style="--level:88%"></i><i style="--level:41%"></i><i style="--level:73%"></i><i style="--level:55%"></i><i style="--level:30%"></i></div>
+<div class="channels"><div class="this"><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div>
+</div>
+</div>
+</main>
+</body>
+</html>

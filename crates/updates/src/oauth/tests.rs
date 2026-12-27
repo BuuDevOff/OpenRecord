@@ -178,7 +178,7 @@ fn sign_in_refresh_and_unlink_against_an_authorization_server() {
             .unwrap();
         let (status, page) = browser.join().unwrap();
         assert_eq!(status, 200);
-        assert!(page.contains("received the platform's answer"));
+        assert!(page.contains("The platform has answered"));
         assert!(linked.refresh_token_stored);
         assert_eq!(
             linked.granted_scope.as_deref(),
@@ -296,7 +296,7 @@ fn the_browser_is_not_told_the_account_is_linked_when_the_exchange_fails() {
     let (status, page) = browser.join().unwrap();
     assert_eq!(status, 200);
     assert!(!page.contains("account is linked"), "{page}");
-    assert!(page.contains("it shows whether your account is connected"));
+    assert!(page.contains("shows whether your account is connected"));
     assert_eq!(service.is_linked(destination()), Ok(false));
 }
 

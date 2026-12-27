@@ -66,14 +66,28 @@ pub struct CheckedInstaller {
     pub path: PathBuf,
 }
 
+/// How far a download is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Downloaded {
+    /// The bytes received.
+    pub bytes: u64,
+    /// How many there are, when the server says so.
+    pub total: Option<u64>,
+}
+
 /// Downloads an installer, checks it and starts it, in two steps so that
 /// the caller can look again at what the app is doing before the
 /// installer starts: the download can take minutes.
 pub trait UpdateInstaller: Send + Sync {
     /// Download `package.installer` and check its SHA-256 against the line
-    /// for it in `package.checksums`. Blocks on the network. Nothing is
-    /// kept when the download or the check fails.
-    fn prepare(&self, package: &UpdatePackage) -> Result<CheckedInstaller, ApplicationError>;
+    /// for it in `package.checksums`. Blocks on the network, and
+    /// tells `progress` how far it is. Nothing is kept when the download or
+    /// the check fails.
+    fn prepare(
+        &self,
+        package: &UpdatePackage,
+        progress: &dyn Fn(Downloaded),
+    ) -> Result<CheckedInstaller, ApplicationError>;
 
     /// Start `installer`. On success it is running and replaces the
     /// program: the app must quit at once, and the installer starts it

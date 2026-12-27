@@ -15,6 +15,7 @@
 
 mod entropy;
 mod listener;
+mod pages;
 mod transport;
 
 #[cfg(test)]

@@ -19,6 +19,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - First steps, once when Open Record opens: pick your theme, take a short tour
   of the studio and add your channels. You can skip any of it, and see it again
   from Settings > General.
+- Updates look like the installer. The dialog shows how far the download is, and
+  says why when an update does not start; you can hide it, and the update goes on.
+- The page your browser shows after signing in to a channel has the look of the
+  website, in English or French.
 - On Windows 11, the window has rounded corners when it is not maximized.
 - Add your Twitch, YouTube or Kick channel by signing in, in Settings >
   Accounts: the server and stream key come with it. On YouTube, Go Live opens

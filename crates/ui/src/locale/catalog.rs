@@ -2197,6 +2197,16 @@ keys! {
     UpdateYesInstall = "update.ask.yes_install",
     UpdateYesDownload = "update.ask.yes_download",
     UpdateNo = "update.ask.no",
+    /// The first step of an update.
+    UpdateStepDownload = "update.step.download",
+    /// The heading while an update is downloaded.
+    UpdateDownloadTitle = "update.download.title",
+    /// What comes after the download.
+    UpdateDownloadHelp = "update.download.help",
+    /// How much of the update is downloaded.
+    UpdatePercent = "update.download.percent",
+    /// The heading when an update did not start; the reason follows.
+    UpdateFailedTitle = "update.failed.title",
     // Production: the stream's status, beside Go Live and on each channel's row.
     StreamNoServer = "production.stream.reason.not_configured",
     StreamNoProtocol = "production.stream.reason.unsupported_protocol",
@@ -4651,6 +4661,10 @@ keys! {
     SetupTermsMore = "setup.terms.more",
     /// The button that accepts the terms and goes on.
     SetupTermsAccept = "setup.terms.accept",
+    /// The heading while an update is installed.
+    SetupUpdating = "setup.updating",
+    /// What comes after an update.
+    SetupUpdatingHelp = "setup.updating.help",
     /// The button that installs.
     SetupActionInstall = "setup.action.install",
     /// The button that uninstalls.
@@ -4727,8 +4741,6 @@ keys! {
     WelcomeSentAlways = "welcome.sent.always",
     /// The same, in the other versions.
     WelcomeSentDefault = "welcome.sent.default",
-    /// The button beside it, to the page that lists it all.
-    WelcomeSentMore = "welcome.sent.more",
     /// The button that passes all of it.
     WelcomeSkip = "welcome.skip",
     /// The button that passes the tour.

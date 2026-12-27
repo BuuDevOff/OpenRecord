@@ -15,7 +15,8 @@ use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
 use openrecord_application::ports::updates::{
-    CheckedInstaller, PublishedRelease, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
+    CheckedInstaller, Downloaded, PublishedRelease, ReleaseAsset, ReleaseFeed, UpdateInstaller,
+    UpdatePackage,
 };
 use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
 use openrecord_domain::ids::DestinationId;
@@ -90,11 +91,24 @@ struct Installer {
     launched: AtomicUsize,
     /// Whether an earlier start ended without replacing the program.
     ended_early: AtomicBool,
+    /// Whether the download fails.
+    fails: AtomicBool,
 }
 
 impl UpdateInstaller for Installer {
-    fn prepare(&self, _: &UpdatePackage) -> Result<CheckedInstaller, ApplicationError> {
+    fn prepare(
+        &self,
+        _: &UpdatePackage,
+        progress: &dyn Fn(Downloaded),
+    ) -> Result<CheckedInstaller, ApplicationError> {
         self.prepared.fetch_add(1, Ordering::SeqCst);
+        progress(Downloaded {
+            bytes: 420,
+            total: Some(1_000),
+        });
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(ApplicationError::Adapter("the file is damaged".to_owned()));
+        }
         Ok(CheckedInstaller {
             path: PathBuf::from("setup.exe"),
         })
@@ -445,4 +459,36 @@ fn the_question_is_for_the_start_and_never_over_a_recording_or_a_stream() {
         assert!(!view.read_with(&cx, |view, _| view.asking()));
         assert!(drawn(&mut cx), "the notice instead");
     }
+}
+
+/// The dialog follows the update it was asked for: how far it is, why it
+/// failed, and the same again.
+#[test]
+fn the_dialog_follows_the_download_and_can_be_put_aside() {
+    let feed = Feed::new(Answer::Releases(vec![release()]));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let installer = Arc::new(Installer::default());
+    installer.fails.store(true, Ordering::SeqCst);
+    let (view, mut cx) = asked(services(&feed, &preferences, Some(Arc::clone(&installer))));
+    view.update(&mut cx, |view, cx| view.answer(true, cx));
+    assert!(view.read_with(&cx, |view, _| view.in_dialog()));
+    assert_eq!(view.read_with(&cx, |view, _| view.downloaded()), None);
+    cx.run_until_parked();
+    assert_eq!(view.read_with(&cx, |view, _| view.downloaded()), Some(420));
+    assert!(matches!(
+        state(&view, &cx),
+        UpdateState::InstallFailed { .. }
+    ));
+    assert!(view.read_with(&cx, |view, _| view.in_dialog()), "says why");
+    assert!(!drawn(&mut cx), "the dialog stands for the notice");
+
+    view.update(&mut cx, |view, cx| {
+        view.update_now(cx);
+        view.leave_dialog(cx);
+    });
+    assert!(!view.read_with(&cx, |view, _| view.in_dialog()));
+    assert!(drawn(&mut cx), "the notice follows it");
+    cx.run_until_parked();
+    assert_eq!(installer.prepared.load(Ordering::SeqCst), 2);
+    assert!(drawn(&mut cx), "and says why it failed");
 }

@@ -48,6 +48,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupTermsData, "Never your name, your keys, your files or what you record. Your IP address is not kept. Reports are deleted after 90 days, statistics after 25 months."),
     (Key::SetupTermsMore, "See all that is sent"),
     (Key::SetupTermsAccept, "Accept and continue"),
+    (Key::SetupUpdating, "Updating Open Record…"),
+    (Key::SetupUpdatingHelp, "Open Record opens again by itself. Say yes when Windows asks."),
     (Key::SetupActionInstall, "Install"),
     (Key::SetupActionUninstall, "Uninstall"),
     (Key::SetupActionOpen, "Open the app"),

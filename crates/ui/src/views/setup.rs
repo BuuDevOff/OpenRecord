@@ -2,7 +2,7 @@
 //! that says what will be installed, installs it and says how it went,
 //! beside the studio in small, whose parts light up meanwhile.
 //! The uninstaller is the same window with another question, and an update
-//! shows only its progress and closes by itself.
+//! shows only its progress and closes by itself (ADR-0376).
 //!
 //! The work goes on in the background executor. The window cannot be
 //! closed during it: Windows is changing files under a permission already
@@ -11,13 +11,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, point, prelude::*, relative, size, Animation,
-    AnimationExt, App, Bounds, Context, Div, FocusHandle, FontWeight, Image, ImageFormat,
-    KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    div, img, point, prelude::*, size, App, Bounds, Context, Div, FocusHandle, FontWeight, Image,
+    ImageFormat, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful, TitlebarOptions,
+    Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 use openrecord_application::ports::program_setup::{
@@ -36,8 +34,8 @@ use crate::app::await_window;
 use crate::assets::Assets;
 use crate::backdrop;
 use crate::components::{
-    button, glass_panel, icon, mini_studio, motion, steps, tab_stop, toggle, ButtonKind, IconName,
-    StudioPart, SWITCH_RADIUS,
+    button, glass_panel, icon, mini_studio, motion, progress, steps, studio_tour, tab_stop, toggle,
+    ButtonKind, IconName, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Locale};
 use crate::native::opened_size;
@@ -52,27 +50,16 @@ const HERO: f32 = 396.0;
 const STUDIO: f32 = 340.0;
 /// Size of the logo there.
 const LOGO: f32 = 56.0;
-/// Width of the window when it uninstalls or updates.
+/// Width of the window when it uninstalls.
 const WIDTH: f32 = 500.0;
 /// Its height when it uninstalls: a sentence and two buttons.
 const UNINSTALL_HEIGHT: f32 = 270.0;
-/// Its height when it only shows the progress of an update.
-const UPDATE_HEIGHT: f32 = 170.0;
 
 /// How far an arrow and a page key move the terms.
 const LINE: f32 = 40.0;
 const PAGE: f32 = 200.0;
 /// Width of the titles of the terms.
 const TERM: f32 = 190.0;
-
-/// Height of the progress bar.
-const BAR: f32 = 6.0;
-/// The share of the bar that is lit.
-const LIT: f32 = 0.3;
-/// How long the light takes to go through the parts of the studio.
-const TOUR: Duration = Duration::from_secs(5);
-/// How long the light takes to go across the bar and back.
-const SWEEP: Duration = Duration::from_millis(2_400);
 
 /// What the window is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,9 +121,8 @@ pub fn run_setup(
         let found = setup.find();
         let title = text(title(task, &found), locale.language());
         let (width, height) = match task {
-            SetupTask::Install => (INSTALL_WIDTH, HEIGHT),
+            SetupTask::Install | SetupTask::Update => (INSTALL_WIDTH, HEIGHT),
             SetupTask::Uninstall => (WIDTH, UNINSTALL_HEIGHT),
-            SetupTask::Update => (WIDTH, UPDATE_HEIGHT),
         };
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
@@ -429,6 +415,7 @@ impl SetupView {
                 };
                 let heading = match (self.stage, self.task) {
                     (Stage::Working, SetupTask::Uninstall) => Key::SetupUninstalling,
+                    (Stage::Working, SetupTask::Update) => Key::SetupUpdating,
                     (Stage::Working, _) => Key::SetupInstalling,
                     (Stage::Terms, _) => Key::SetupTerms,
                     _ => title(self.task, &self.found),
@@ -460,13 +447,8 @@ impl SetupView {
     /// small, a part of which is lit after another while it installs.
     fn hero(&self, palette: &Palette, cx: &App) -> impl IntoElement {
         let language = locale::language(cx);
-        let look = *palette;
         let studio = if self.stage == Stage::Working {
-            div()
-                .with_animation("studio", Animation::new(TOUR).repeat(), move |frame, at| {
-                    frame.child(mini_studio("setup-studio", &look, STUDIO, part_at(at)))
-                })
-                .into_any_element()
+            studio_tour("setup-studio", palette, STUDIO).into_any_element()
         } else {
             mini_studio("setup-studio", palette, STUDIO, None).into_any_element()
         };
@@ -498,21 +480,25 @@ impl SetupView {
             .child(studio)
     }
 
-    /// Where the installation is: choose, install, ready.
+    /// Where the installation is: choose, install, ready. An update was
+    /// downloaded by the app, which asked before (ADR-0376).
     fn steps(&self, palette: &Palette, cx: &App) -> impl IntoElement {
         let language = locale::language(cx);
-        let names = [
-            Key::SetupStepTerms,
-            Key::SetupStepChoose,
-            Key::SetupStepInstall,
-            Key::SetupStepReady,
-        ]
-        .map(|key| text(key, language));
+        let before: &[Key] = if self.task == SetupTask::Update {
+            &[Key::UpdateStepDownload]
+        } else {
+            &[Key::SetupStepTerms, Key::SetupStepChoose]
+        };
+        let names: Vec<_> = before
+            .iter()
+            .chain(&[Key::SetupStepInstall, Key::SetupStepReady])
+            .map(|key| text(*key, language))
+            .collect();
         let at = match self.stage {
             Stage::Terms => 0,
-            Stage::Asking => 1,
-            Stage::Working | Stage::Ended(Err(_)) => 2,
-            Stage::Ended(Ok(_)) => 3,
+            Stage::Asking => before.len() - 1,
+            Stage::Working | Stage::Ended(Err(_)) => before.len(),
+            Stage::Ended(Ok(_)) => before.len() + 1,
         };
         steps(&names, at, names[at].to_owned(), palette)
     }
@@ -741,58 +727,12 @@ fn option(
         .child(switch)
 }
 
-/// The part of the studio in the light, `at` of the way through its tour;
-/// none at the end, where reduced motion leaves it.
-fn part_at(at: f32) -> Option<StudioPart> {
-    let mut end = 0.0;
-    StudioPart::ALL.into_iter().find(|_| {
-        end += 0.2;
-        at < end
-    })
-}
-
-/// Where the light of the bar starts, `at` of the way through its sweep.
-/// It is back at the left at the end, where reduced motion leaves it.
-fn sweep(at: f32) -> f32 {
-    (1.0 - LIT) * (1.0 - (at * std::f32::consts::TAU).cos()) / 2.0
-}
-
-/// A light that goes back and forth: how much is left is not known.
-fn progress(palette: &Palette) -> impl IntoElement {
-    let shared = palette.shared;
-    div()
-        .id("setup-progress")
-        .debug_selector(|| "setup-progress".to_owned())
-        .role(Role::ProgressIndicator)
-        .relative()
-        .w_full()
-        .h(px(BAR))
-        .rounded_full()
-        .overflow_hidden()
-        .bg(palette.well)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .w(relative(LIT))
-                .rounded_full()
-                .bg(linear_gradient(
-                    90.0,
-                    linear_color_stop(shared.accent_bottom, 0.0),
-                    linear_color_stop(shared.accent_top, 1.0),
-                ))
-                .with_animation("sweep", Animation::new(SWEEP).repeat(), |lit, at| {
-                    lit.left(relative(sweep(at)))
-                }),
-        )
-}
-
 impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = self.settings.palette();
         let [violet, indigo] = palette.lights;
-        let installs = self.task == SetupTask::Install;
+        // An update looks like the installation it is.
+        let installs = self.task != SetupTask::Uninstall;
         let asks_to_install = self.stage == Stage::Asking && installs;
         let mut content = div()
             .size_full()
@@ -802,13 +742,18 @@ impl Render for SetupView {
             .when(installs, |content| content.child(self.steps(&palette, cx)))
             .child(self.heading(&palette, cx));
         if self.stage == Stage::Working {
-            content = content.child(progress(&palette));
+            content = content.child(progress("setup-progress", None, &palette));
             if installs {
+                let help = if self.task == SetupTask::Update {
+                    Key::SetupUpdatingHelp
+                } else {
+                    Key::SetupWorkingHelp
+                };
                 content = content.child(
                     div()
                         .line_height(px(line_height::BODY))
                         .text_color(palette.text_muted)
-                        .child(text(Key::SetupWorkingHelp, locale::language(cx))),
+                        .child(text(help, locale::language(cx))),
                 );
             }
         }

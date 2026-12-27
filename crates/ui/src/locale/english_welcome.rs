@@ -26,7 +26,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WelcomeKeysHelp, "Paste the stream key each platform gives you. Your keys stay on this computer."),
     (Key::WelcomeSentAlways, "Alpha and beta versions always send crash reports and usage statistics. Never your videos, your keys or your name."),
     (Key::WelcomeSentDefault, "Open Record sends crash reports and usage statistics, never your videos, your keys or your name. Settings > Privacy turns them off."),
-    (Key::WelcomeSentMore, "What is sent"),
     (Key::WelcomeSkip, "Skip"),
     (Key::WelcomePassTour, "Skip the tour"),
     (Key::WelcomeBack, "Back"),

@@ -48,6 +48,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupTermsData, "Jamais votre nom, vos clés, vos fichiers ni ce que vous enregistrez. Votre adresse IP n’est pas gardée. Les rapports sont effacés après 90 jours, les statistiques après 25 mois."),
     (Key::SetupTermsMore, "Voir tout ce qui est envoyé"),
     (Key::SetupTermsAccept, "Accepter et continuer"),
+    (Key::SetupUpdating, "Mise à jour d’Open Record…"),
+    (Key::SetupUpdatingHelp, "Open Record se rouvre tout seul. Répondez oui quand Windows vous le demande."),
     (Key::SetupActionInstall, "Installer"),
     (Key::SetupActionUninstall, "Désinstaller"),
     (Key::SetupActionOpen, "Ouvrir l’application"),

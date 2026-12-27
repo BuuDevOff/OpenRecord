@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use openrecord_application::errors::ApplicationError;
-use openrecord_application::ports::updates::{CheckedInstaller, UpdateInstaller, UpdatePackage};
+use openrecord_application::ports::updates::{
+    CheckedInstaller, Downloaded, UpdateInstaller, UpdatePackage,
+};
 use ring::digest::{Context, SHA256};
 use tracing::{info, warn};
 use ureq::Agent;
@@ -66,7 +68,11 @@ impl DownloadingInstaller {
     /// checked file; nothing is left behind when the check fails. Files of
     /// earlier updates are removed, and an installer that was already
     /// downloaded is used when it still matches.
-    fn download_checked(&self, package: &UpdatePackage) -> Result<PathBuf, String> {
+    fn download_checked(
+        &self,
+        package: &UpdatePackage,
+        progress: &dyn Fn(Downloaded),
+    ) -> Result<PathBuf, String> {
         let name = &package.installer.name;
         if !is_plain_file_name(name) {
             return Err(format!("{name:?} is not a plain file name"));
@@ -97,7 +103,7 @@ impl DownloadingInstaller {
             return Ok(checked);
         }
         let digest = self
-            .download(&package.installer.url, &part)
+            .download(&package.installer.url, &part, progress)
             .inspect_err(|_| {
                 let _ = fs::remove_file(&part);
             })?;
@@ -127,11 +133,19 @@ impl DownloadingInstaller {
         }
     }
 
-    /// Stream `url` into `path` and return its SHA-256.
-    fn download(&self, url: &str, path: &Path) -> Result<[u8; 32], String> {
+    /// Stream `url` into `path`, telling `progress` after each piece, and
+    /// return its SHA-256.
+    fn download(
+        &self,
+        url: &str,
+        path: &Path,
+        progress: &dyn Fn(Downloaded),
+    ) -> Result<[u8; 32], String> {
         let failed =
             |error: &dyn std::fmt::Display| format!("cannot download the installer: {error}");
         let mut response = self.agent.get(url).call().map_err(|e| failed(&e))?;
+        let total = response.body().content_length();
+        let mut bytes = 0;
         let mut body = response
             .body_mut()
             .with_config()
@@ -147,6 +161,8 @@ impl DownloadingInstaller {
             }
             context.update(&buffer[..read]);
             file.write_all(&buffer[..read]).map_err(|e| failed(&e))?;
+            bytes += read as u64;
+            progress(Downloaded { bytes, total });
         }
         file.sync_all().map_err(|e| failed(&e))?;
         let mut digest = [0_u8; 32];
@@ -156,9 +172,13 @@ impl DownloadingInstaller {
 }
 
 impl UpdateInstaller for DownloadingInstaller {
-    fn prepare(&self, package: &UpdatePackage) -> Result<CheckedInstaller, ApplicationError> {
+    fn prepare(
+        &self,
+        package: &UpdatePackage,
+        progress: &dyn Fn(Downloaded),
+    ) -> Result<CheckedInstaller, ApplicationError> {
         let path = self
-            .download_checked(package)
+            .download_checked(package, progress)
             .map_err(ApplicationError::Adapter)?;
         info!(installer = %package.installer.name, "update downloaded and checked");
         Ok(CheckedInstaller { path })
@@ -387,10 +407,21 @@ mod tests {
                 Reply::ok("/storage/setup.exe", &setup),
             ],
         );
+        let told = Mutex::new(Vec::new());
         let checked = f
             .installer
-            .prepare(&package(&f.server, "/download/setup.exe"))
+            .prepare(&package(&f.server, "/download/setup.exe"), &|at| {
+                told.lock().unwrap().push(at);
+            })
             .unwrap();
+        let told = told.into_inner().unwrap();
+        assert!(told.windows(2).all(|two| two[0].bytes < two[1].bytes));
+        let size = setup.len() as u64;
+        let whole = Downloaded {
+            bytes: size,
+            total: Some(size),
+        };
+        assert_eq!(told.last(), Some(&whole));
         assert_eq!(checked.path, f.folder.join(NAME));
         assert_eq!(fs::read(&checked.path).unwrap(), setup);
         assert!(!f.folder.join(format!("{NAME}.part")).exists());
@@ -418,12 +449,12 @@ mod tests {
         fs::create_dir_all(&f.folder).unwrap();
 
         let error = shipped
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err();
         assert!(error.to_string().contains("SHA256SUMS.txt"), "{error}");
         // The setup on its own, had its checksums come over HTTPS.
         shipped
-            .download(&f.server.url("/setup.exe"), &part)
+            .download(&f.server.url("/setup.exe"), &part, &|_| {})
             .unwrap_err();
 
         assert_eq!(f.server.requests(), Vec::<String>::new());
@@ -451,7 +482,7 @@ mod tests {
             fs::write(f.folder.join(earlier), b"earlier").unwrap();
         }
         f.installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap();
         let mut left: Vec<String> = fs::read_dir(&f.folder)
             .unwrap()
@@ -482,12 +513,12 @@ mod tests {
                 .filter(|head| head.contains("/setup.exe"))
                 .count()
         };
-        let first = f.installer.prepare(&package).unwrap();
-        assert_eq!(f.installer.prepare(&package).unwrap(), first);
+        let first = f.installer.prepare(&package, &|_| {}).unwrap();
+        assert_eq!(f.installer.prepare(&package, &|_| {}).unwrap(), first);
         assert_eq!(downloads(), 1, "the checked file is used again");
 
         fs::write(&first.path, b"swapped").unwrap();
-        f.installer.prepare(&package).unwrap();
+        f.installer.prepare(&package, &|_| {}).unwrap();
         assert_eq!(downloads(), 2, "a file that changed is replaced");
         assert_eq!(fs::read(&first.path).unwrap(), setup);
     }
@@ -504,7 +535,7 @@ mod tests {
         );
         let error = f
             .installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err();
         assert!(error.to_string().contains("does not match"), "{error}");
         assert!(f.started.lock().unwrap().is_empty());
@@ -524,7 +555,7 @@ mod tests {
         );
         let error = f
             .installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err();
         assert!(error.to_string().contains("no line"), "{error}");
         assert!(f.started.lock().unwrap().is_empty());
@@ -546,7 +577,7 @@ mod tests {
         );
         let error = f
             .installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err();
         assert!(error.to_string().contains("404"), "{error}");
         assert!(f.started.lock().unwrap().is_empty());
@@ -573,7 +604,7 @@ mod tests {
         fs::write(&f.folder, b"not a folder").unwrap();
         let error = f
             .installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err()
             .to_string();
         let _ = fs::remove_file(&f.folder);
@@ -585,7 +616,7 @@ mod tests {
         fs::create_dir_all(f.folder.join(NAME)).unwrap();
         let error = f
             .installer
-            .prepare(&package(&f.server, "/setup.exe"))
+            .prepare(&package(&f.server, "/setup.exe"), &|_| {})
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("cannot keep {NAME}")), "{error}");
@@ -699,7 +730,7 @@ mod tests {
         let f = fixture("bad-name", vec![]);
         let mut bad = package(&f.server, "/setup.exe");
         bad.installer.name = "../setup.exe".to_owned();
-        assert!(f.installer.prepare(&bad).is_err());
+        assert!(f.installer.prepare(&bad, &|_| {}).is_err());
         assert_eq!(f.server.requests(), Vec::<String>::new());
     }
 }

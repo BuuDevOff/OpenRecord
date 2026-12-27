@@ -26,7 +26,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WelcomeKeysHelp, "Collez la clé de stream que donne chaque plateforme. Vos clés restent sur cet ordinateur."),
     (Key::WelcomeSentAlways, "Les versions alpha et bêta envoient toujours les plantages et des statistiques d’utilisation. Jamais vos vidéos, vos clés ni votre nom."),
     (Key::WelcomeSentDefault, "Open Record envoie les plantages et des statistiques d’utilisation, jamais vos vidéos, vos clés ni votre nom. Désactivable dans Paramètres > Confidentialité."),
-    (Key::WelcomeSentMore, "Ce qui est envoyé"),
     (Key::WelcomeSkip, "Passer"),
     (Key::WelcomePassTour, "Passer la visite"),
     (Key::WelcomeBack, "Retour"),

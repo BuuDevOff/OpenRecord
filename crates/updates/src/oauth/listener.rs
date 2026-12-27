@@ -13,6 +13,8 @@ use openrecord_application::ports::oauth::{
     RedirectListener,
 };
 
+use super::pages::{wants_french, Page};
+
 /// The largest request head read from the browser.
 const MAX_HEAD: usize = 8 * 1024;
 
@@ -21,16 +23,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How often the listener looks for a connection and for cancellation.
 const POLL: Duration = Duration::from_millis(20);
-
-/// Sent before the code is exchanged and the sign-in stored, which can
-/// still fail: it must not say that the account is linked.
-const SUCCESS_PAGE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<title>Open Record</title></head><body><p>Open Record received the platform's answer. \
-Close this tab and return to the app: it shows whether your account is connected.</p></body></html>";
-
-const FAILURE_PAGE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<title>Open Record</title></head><body><p>The sign-in could not be completed. \
-Return to Open Record and try again.</p></body></html>";
 
 /// [`RedirectListener`] on `127.0.0.1`, never on another interface.
 #[derive(Debug, Default, Clone, Copy)]
@@ -120,8 +112,8 @@ struct Limits<'a> {
 enum Request {
     /// Not a callback: answered and ignored.
     Ignored,
-    /// The callback's query.
-    Callback(Secret),
+    /// The callback's query, and whether the browser reads French.
+    Callback(Secret, bool),
 }
 
 impl LoopbackPending {
@@ -133,16 +125,16 @@ impl LoopbackPending {
         limits: Limits<'_>,
     ) -> Option<Result<Secret, OAuthError>> {
         let request = self.read_request(&mut stream, limits);
-        let Request::Callback(query) = request else {
+        let Request::Callback(query, french) = request else {
             return None;
         };
         let outcome = check_callback(query.expose(), expected_state);
         let (status, page) = if outcome.is_ok() {
-            ("200 OK", SUCCESS_PAGE)
+            ("200 OK", Page::Answered)
         } else {
-            ("400 Bad Request", FAILURE_PAGE)
+            ("400 Bad Request", Page::Refused)
         };
-        respond(&mut stream, status, page);
+        respond(&mut stream, status, &page.html(french));
         Some(outcome)
     }
 
@@ -156,31 +148,35 @@ impl LoopbackPending {
             return Request::Ignored;
         }
         let Some(head) = read_head(stream, limits) else {
-            respond(stream, "400 Bad Request", FAILURE_PAGE);
+            respond(stream, "400 Bad Request", &Page::Refused.html(false));
             return Request::Ignored;
+        };
+        let french = wants_french(head.expose());
+        let refused = |stream: &mut TcpStream, status: &str| {
+            respond(stream, status, &Page::Refused.html(french));
         };
         let line = head.expose().split("\r\n").next().unwrap_or("");
         let mut parts = line.split(' ');
         let (Some(method), Some(target), Some(version), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
-            respond(stream, "400 Bad Request", FAILURE_PAGE);
+            refused(stream, "400 Bad Request");
             return Request::Ignored;
         };
         if !version.starts_with("HTTP/1.") {
-            respond(stream, "400 Bad Request", FAILURE_PAGE);
+            refused(stream, "400 Bad Request");
             return Request::Ignored;
         }
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != self.path {
-            respond(stream, "404 Not Found", FAILURE_PAGE);
+            refused(stream, "404 Not Found");
             return Request::Ignored;
         }
         if method != "GET" {
-            respond(stream, "405 Method Not Allowed", FAILURE_PAGE);
+            refused(stream, "405 Method Not Allowed");
             return Request::Ignored;
         }
-        Request::Callback(Secret::new(query))
+        Request::Callback(Secret::new(query), french)
     }
 }
 
@@ -304,7 +300,9 @@ fn respond(stream: &mut TcpStream, status: &str, page: &str) {
          Cache-Control: no-store\r\n\
          Referrer-Policy: no-referrer\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Content-Security-Policy: default-src 'none'\r\n\
+         Content-Security-Policy: default-src 'none'; \
+         style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; \
+         frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         page.len()
     );

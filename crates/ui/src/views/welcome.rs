@@ -13,7 +13,6 @@ use gpui::{
 
 use openrecord_application::ports::telemetry_consent::TelemetryRule;
 
-use super::settings::statistics_choices::FIELDS_PAGE;
 use super::settings::SettingsView;
 use super::shell::Shell;
 use crate::components::{
@@ -407,24 +406,15 @@ impl Welcome {
                 TelemetryRule::Required => Key::WelcomeSentAlways,
                 TelemetryRule::UnlessRefused => Key::WelcomeSentDefault,
             };
-            let more = choice("welcome-sent", Key::WelcomeSentMore, ButtonKind::Quiet, cx)
-                .on_click(|_, _, cx| cx.open_url(FIELDS_PAGE));
             div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::S))
-                .child(
-                    div()
-                        .id("welcome-sent-words")
-                        .debug_selector(|| "welcome-sent-words".to_owned())
-                        .role(Role::Label)
-                        .aria_label(text(said, language))
-                        .max_w(px(SENT_WIDTH))
-                        .text_size(px(font_size::LABEL))
-                        .text_color(palette.text_muted)
-                        .child(text(said, language)),
-                )
-                .child(more)
+                .id("welcome-sent-words")
+                .debug_selector(|| "welcome-sent-words".to_owned())
+                .role(Role::Label)
+                .aria_label(text(said, language))
+                .max_w(px(SENT_WIDTH))
+                .text_size(px(font_size::LABEL))
+                .text_color(palette.text_muted)
+                .child(text(said, language))
         });
         let pass = (PAGES[at].step() == 1).then(|| {
             choice(

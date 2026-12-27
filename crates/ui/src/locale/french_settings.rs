@@ -811,17 +811,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdateAskInstall,
-        "Vous avez la {current}. Installer la nouvelle version maintenant\u{a0}? Open Record \
-         la télécharge, se ferme, puis se rouvre tout seul.",
+        "L’installer maintenant\u{a0}? Open Record se ferme, puis se rouvre tout seul.",
     ),
     (
         Key::UpdateAskDownload,
-        "Vous avez la {current}. Cette copie ne peut pas se remplacer elle-même\u{a0}: Oui \
-         ouvre la page où télécharger la nouvelle version.",
+        "Cette copie ne peut pas se remplacer elle-même\u{a0}: Oui ouvre la page où télécharger la nouvelle version.",
     ),
     (Key::UpdateYesInstall, "Oui, installer"),
     (Key::UpdateYesDownload, "Oui, ouvrir la page"),
     (Key::UpdateNo, "Non"),
+    (Key::UpdateStepDownload, "Téléchargement"),
+    (Key::UpdateDownloadTitle, "Téléchargement d’Open Record {version}"),
+    (Key::UpdateDownloadHelp, "Open Record se ferme ensuite, puis se rouvre tout seul."),
+    (Key::UpdatePercent, "{percent}\u{a0}%"),
+    (Key::UpdateFailedTitle, "La mise à jour n’a pas démarré"),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,

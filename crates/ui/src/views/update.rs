@@ -6,25 +6,28 @@
 //! install it now (ADR-0363, `update_question.rs`). While something is
 //! recorded or streamed, and for a check asked for later, a notice docks
 //! above the tab instead, as the recovery notice does: what is available,
-//! What's new (its release page), Update and Hide. Update, on Windows, downloads the
+//! What's new (its release page), Update and Hide. The dialog then shows
+//! the download (ADR-0376). Update, on Windows, downloads the
 //! installer, checks it and starts it, and Open Record quits so that the
 //! installer can replace it and open it again; elsewhere it opens the
 //! release page. Nothing is installed while a recording or a stream runs.
 //!
 //! A check that fails shows no notice: the Updates page says why.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, App, Context, Entity, FocusHandle, Global, Render, Role, Task, Window,
 };
 use openrecord_application::errors::ApplicationError;
-use openrecord_application::ports::updates::AvailableUpdate;
+use openrecord_application::ports::updates::{AvailableUpdate, Downloaded};
 use openrecord_application::services::updates::{
     install_update, recording_in_flight, stream_in_flight, InstallError, UpdateCheck,
 };
 
-use crate::components::{ghost_button, rim, status_dot, StatusTone};
+use crate::components::{ghost_button, progress, rim, status_dot, StatusTone};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::reachable;
 use crate::services::UiServices;
@@ -33,6 +36,37 @@ use crate::tokens::{px, radius, spacing};
 
 /// Height of the notice when its text fits one line.
 const NOTICE_HEIGHT: f32 = 40.0;
+/// Width of the progress bar in it.
+const NOTICE_BAR: f32 = 160.0;
+/// The time between two looks at how far the download is.
+const LOOK: Duration = Duration::from_millis(100);
+/// What [`Progress`] holds while the size of the download is not known.
+const UNKNOWN: u64 = u64::MAX;
+
+/// How far the download is, in thousandths, told by the thread that
+/// downloads.
+#[derive(Clone)]
+struct Progress(Arc<AtomicU64>);
+
+impl Progress {
+    fn new() -> Self {
+        Self(Arc::new(AtomicU64::new(UNKNOWN)))
+    }
+
+    fn tell(&self, at: Downloaded) {
+        let share = at
+            .total
+            .filter(|total| *total > 0)
+            .map_or(UNKNOWN, |total| {
+                (at.bytes.saturating_mul(1_000) / total).min(1_000)
+            });
+        self.0.store(share, Ordering::Relaxed);
+    }
+
+    fn thousandths(&self) -> Option<u64> {
+        Some(self.0.load(Ordering::Relaxed)).filter(|share| *share != UNKNOWN)
+    }
+}
 
 /// Where the check and the update stand.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +157,11 @@ impl UpdateState {
     }
 }
 
+/// Thousandths as a share of one.
+pub(crate) fn share(thousandths: u64) -> f32 {
+    f32::from(u16::try_from(thousandths).unwrap_or(1_000)) / 1_000.0
+}
+
 /// `text` as a sentence: ends with a full stop.
 fn sentence(text: impl std::fmt::Display) -> String {
     let text = text.to_string();
@@ -165,8 +204,13 @@ pub struct UpdateView {
     hidden: bool,
     /// Whether the dialog asks to install the update found at startup.
     asking: bool,
+    /// Whether the dialog shows the download, or why it failed.
+    following: bool,
     /// The check or the download in flight.
     task: Option<Task<()>>,
+    /// How far the download is, and what looks at it.
+    progress: Progress,
+    look: Option<Task<()>>,
     /// The Tab stops of What's new, Update and Hide.
     stops: [FocusHandle; 3],
 }
@@ -194,7 +238,10 @@ impl UpdateView {
             state: UpdateState::Unchecked,
             hidden: false,
             asking: false,
+            following: false,
             task: None,
+            progress: Progress::new(),
+            look: None,
             stops: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         };
         let enabled = update_check(cx).is_some()
@@ -226,6 +273,27 @@ impl UpdateView {
     /// Whether the dialog asks to install the offered update.
     pub(crate) fn asking(&self) -> bool {
         self.asking
+    }
+
+    /// Whether the dialog is open: it asks, shows the download, or says why
+    /// it failed (ADR-0376).
+    pub(crate) fn in_dialog(&self) -> bool {
+        self.asking || self.following
+    }
+
+    /// How far the download is, in thousandths, once its size is known.
+    pub(crate) fn downloaded(&self) -> Option<u64> {
+        self.progress.thousandths()
+    }
+
+    /// Close the dialog. A download goes on, and the notice follows it.
+    pub(crate) fn leave_dialog(&mut self, cx: &mut Context<'_, Self>) {
+        if self.asking {
+            self.answer(false, cx);
+        } else if std::mem::take(&mut self.following) {
+            self.hidden = !matches!(self.state, UpdateState::Installing(_));
+            cx.notify();
+        }
     }
 
     /// The user's answer to the dialog: install the update now, or keep
@@ -331,6 +399,10 @@ impl UpdateView {
         let live = Arc::clone(&services.live);
         let language = locale::language(cx);
         self.state = UpdateState::Installing(update.clone());
+        self.following = true;
+        self.progress = Progress::new();
+        self.look = Some(Self::follow(self.progress.clone(), cx));
+        let progress = self.progress.clone();
         // The Updates page offers Update after Hide too: the notice comes
         // back to say how this attempt goes.
         self.hidden = false;
@@ -346,19 +418,44 @@ impl UpdateView {
                         recorder.as_ref(),
                         live.as_ref(),
                         &package,
+                        &|at| progress.tell(at),
                     )
-                    .map_err(|error| install_reason(&error, language))
+                    .map_err(|error| {
+                        // Over a recording or a stream, no dialog.
+                        let quiet = !matches!(error, InstallError::Failed(_));
+                        (install_reason(&error, language), quiet)
+                    })
                 })
                 .await;
             let _ = this.update(cx, |view, cx| match result {
                 // The installer replaces the program and opens it again.
                 Ok(()) => cx.quit(),
-                Err(reason) => {
+                Err((reason, quiet)) => {
                     view.state = UpdateState::InstallFailed { update, reason };
+                    view.look = None;
+                    view.following &= !quiet;
                     cx.notify();
                 }
             });
         }));
+    }
+
+    /// Draw again whenever the download got further.
+    fn follow(progress: Progress, cx: &Context<'_, Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut drawn = None;
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let now = progress.thousandths();
+                if now == drawn {
+                    continue;
+                }
+                drawn = now;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     /// Open the release page of the offered update.
@@ -403,7 +500,15 @@ impl UpdateView {
             .border_color(palette.border)
             .shadow(vec![rim(palette.specular)])
             .child(status_dot(tone, palette))
-            .child(div().flex_1().min_w_0().child(text));
+            .child(div().flex_1().min_w_0().child(text))
+            .children(installing.then(|| {
+                let share = self.downloaded().map(share);
+                div()
+                    .flex_none()
+                    .w(px(NOTICE_BAR))
+                    .pr(px(spacing::S))
+                    .child(progress("update-notice-progress", share, palette))
+            }));
         if installing {
             return strip;
         }
@@ -457,7 +562,7 @@ impl UpdateView {
 impl Render for UpdateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = locale::language(cx);
-        let notice = (!self.hidden && !self.asking)
+        let notice = (!self.hidden && !self.in_dialog())
             .then(|| self.state.notice(language))
             .flatten();
         let Some((tone, text)) = notice else {

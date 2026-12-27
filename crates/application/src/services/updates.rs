@@ -10,7 +10,7 @@ use crate::errors::ApplicationError;
 use crate::ports::live::{GoLive, LiveStatus};
 use crate::ports::recorder::{Recorder, RecorderStatus};
 use crate::ports::updates::{
-    AvailableUpdate, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
+    AvailableUpdate, Downloaded, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
 };
 
 /// The file of every release that holds the SHA-256 of its other files
@@ -87,7 +87,8 @@ pub enum InstallError {
 /// Download and check `package` with `installer`, then start it, unless a
 /// recording or a stream starts, runs or stops. `recorder` and `live` are
 /// asked before the download and again just before the installer starts,
-/// since the download can take minutes. Blocks on the network.
+/// since the download can take minutes. Blocks on the network, and
+/// tells `progress` how far the download is.
 ///
 /// On success the installer runs: the app must quit at once.
 pub fn install_update(
@@ -95,6 +96,7 @@ pub fn install_update(
     recorder: &dyn Recorder,
     live: &dyn GoLive,
     package: &UpdatePackage,
+    progress: &dyn Fn(Downloaded),
 ) -> Result<(), InstallError> {
     let nothing_runs = || {
         if recording_in_flight(&recorder.status()) {
@@ -106,7 +108,7 @@ pub fn install_update(
         }
     };
     nothing_runs()?;
-    let checked = installer.prepare(package)?;
+    let checked = installer.prepare(package, progress)?;
     nothing_runs()?;
     installer.launch(&checked)?;
     Ok(())
@@ -292,7 +294,11 @@ mod tests {
     }
 
     impl UpdateInstaller for FakeInstaller<'_> {
-        fn prepare(&self, _: &UpdatePackage) -> Result<CheckedInstaller, ApplicationError> {
+        fn prepare(
+            &self,
+            _: &UpdatePackage,
+            _: &dyn Fn(Downloaded),
+        ) -> Result<CheckedInstaller, ApplicationError> {
             self.calls.lock().unwrap().push("prepare");
             (self.during_download)();
             if self.fails {
@@ -325,7 +331,14 @@ mod tests {
     fn an_update_downloads_then_starts_when_nothing_records() {
         let recorder = FakeRecorder::new(ready());
         let installer = FakeInstaller::new(|| {});
-        install_update(&installer, &recorder, &FakeLive::off(), &some_package()).unwrap();
+        install_update(
+            &installer,
+            &recorder,
+            &FakeLive::off(),
+            &some_package(),
+            &|_| {},
+        )
+        .unwrap();
         assert_eq!(installer.calls(), ["prepare", "launch"]);
     }
 
@@ -340,8 +353,14 @@ mod tests {
         ] {
             let recorder = FakeRecorder::new(status);
             let installer = FakeInstaller::new(|| {});
-            let error = install_update(&installer, &recorder, &FakeLive::off(), &some_package())
-                .unwrap_err();
+            let error = install_update(
+                &installer,
+                &recorder,
+                &FakeLive::off(),
+                &some_package(),
+                &|_| {},
+            )
+            .unwrap_err();
             assert!(matches!(error, InstallError::Recording), "{error}");
             assert_eq!(installer.calls(), Vec::<&str>::new());
         }
@@ -351,8 +370,14 @@ mod tests {
     fn a_recording_started_during_the_download_keeps_the_installer_from_starting() {
         let recorder = FakeRecorder::new(ready());
         let installer = FakeInstaller::new(|| recorder.set(recording()));
-        let error =
-            install_update(&installer, &recorder, &FakeLive::off(), &some_package()).unwrap_err();
+        let error = install_update(
+            &installer,
+            &recorder,
+            &FakeLive::off(),
+            &some_package(),
+            &|_| {},
+        )
+        .unwrap_err();
         assert!(matches!(error, InstallError::Recording), "{error}");
         assert_eq!(installer.calls(), ["prepare"]);
     }
@@ -368,14 +393,16 @@ mod tests {
             let live = FakeLive::off();
             live.set(status.clone());
             let installer = FakeInstaller::new(|| {});
-            let error = install_update(&installer, &recorder, &live, &some_package()).unwrap_err();
+            let error =
+                install_update(&installer, &recorder, &live, &some_package(), &|_| {}).unwrap_err();
             assert!(matches!(error, InstallError::Live), "{error}");
             assert_eq!(installer.calls(), Vec::<&str>::new());
 
             // Gone live during the download.
             let live = FakeLive::off();
             let installer = FakeInstaller::new(|| live.set(status.clone()));
-            let error = install_update(&installer, &recorder, &live, &some_package()).unwrap_err();
+            let error =
+                install_update(&installer, &recorder, &live, &some_package(), &|_| {}).unwrap_err();
             assert!(matches!(error, InstallError::Live), "{error}");
             assert_eq!(installer.calls(), ["prepare"]);
         }
@@ -386,8 +413,14 @@ mod tests {
         let recorder = FakeRecorder::new(ready());
         let mut installer = FakeInstaller::new(|| {});
         installer.fails = true;
-        let error =
-            install_update(&installer, &recorder, &FakeLive::off(), &some_package()).unwrap_err();
+        let error = install_update(
+            &installer,
+            &recorder,
+            &FakeLive::off(),
+            &some_package(),
+            &|_| {},
+        )
+        .unwrap_err();
         assert!(matches!(error, InstallError::Failed(_)), "{error}");
         assert_eq!(installer.calls(), ["prepare"]);
     }
