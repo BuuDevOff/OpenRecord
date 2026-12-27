@@ -80,6 +80,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The installer asks you to close every open copy of Open Record. An older one,
+  opened from another folder, used to come forward in place of the new version.
 - Looking for an update works when GitHub refuses with "http status: 403",
   because too many programs on the same internet connection asked it.
 - In a small window, the buttons of the Production bar no longer move away from

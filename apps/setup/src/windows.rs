@@ -530,20 +530,11 @@ fn runs_cameras() -> bool {
         .is_some_and(|build| build >= MIN_WINDOWS_BUILD)
 }
 
-fn same_file(one: &Path, other: &Path) -> bool {
-    one.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
-}
-
 impl Desk for System {
     fn open_record_runs(&self) -> bool {
-        let programs: Vec<PathBuf> = [install_dir(), own_copy_dir()]
-            .into_iter()
-            .flatten()
-            .map(|dir| dir.join(PROGRAM))
-            .collect();
-        running(PROGRAM)
-            .iter()
-            .any(|image| programs.iter().any(|program| same_file(image, program)))
+        // From any folder: one Open Record runs at a time (ADR-0314), so an
+        // older copy left open would come forward in place of this one.
+        !running(PROGRAM).is_empty()
     }
 
     fn pause(&self, time: Duration) {
@@ -604,6 +595,10 @@ impl Desk for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn same_file(one: &Path, other: &Path) -> bool {
+        one.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
+    }
 
     #[test]
     fn this_program_is_found_among_the_running_ones() {
