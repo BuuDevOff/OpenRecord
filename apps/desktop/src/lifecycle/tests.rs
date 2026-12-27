@@ -174,6 +174,19 @@ fn the_kept_consent_reaches_the_interface() {
     assert!(!next.ask_telemetry);
 }
 
+#[test]
+fn an_alpha_or_a_beta_needs_the_three_and_a_stable_version_does_not() {
+    for version in ["0.1.0-alpha.3", "0.1.0-beta.1", "1.0.0-rc.1"] {
+        assert!(needs_telemetry(version, false), "{version}");
+        assert!(
+            !needs_telemetry(version, true),
+            "a debug build sends nothing"
+        );
+    }
+    assert!(!needs_telemetry("1.0.0", false));
+    assert!(!needs_telemetry("not a version", false));
+}
+
 /// This version, on a computer where nobody answered: whatever was seen or
 /// closed there, and however often it starts, nothing is allowed.
 #[test]

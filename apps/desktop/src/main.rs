@@ -1656,6 +1656,7 @@ fn keep_clips(services: &mut UiServices, program: &recording::Program, run: &lif
     let keeper = ClipKeeper::start(
         Arc::clone(&program.outputs),
         Arc::clone(&services.preferences),
+        run.open(),
         recording::REPLAY_SETTINGS_POLL,
     );
     services.media.clips = Some(Arc::new(keeper.status()));

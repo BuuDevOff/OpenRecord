@@ -291,6 +291,7 @@ supersede an earlier one; we never edit history.
 | [0377](0377-telemetry-only-after-a-yes.md) | Telemetry only after a yes | Proposed |
 | [0378](0378-updates-from-the-releases-page.md) | Updates from the releases page when GitHub's API asks to wait | Proposed |
 | [0379](0379-registrations-come-from-the-server.md) | The app's registrations come from its server | Proposed |
+| [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 
 ## Writing a new ADR
 

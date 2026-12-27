@@ -316,6 +316,12 @@ impl Shell {
         self.select_tab(Tab::Settings, cx);
     }
 
+    /// The first steps.
+    #[cfg(test)]
+    pub(super) fn welcome(&self) -> &Entity<Welcome> {
+        &self.welcome
+    }
+
     /// The Production tab.
     #[cfg(test)]
     pub(super) fn production(&self) -> &Entity<ProductionView> {
@@ -434,7 +440,7 @@ impl Shell {
 
     /// Leave the first steps for the Settings tab, if they are open.
     pub(super) fn welcome_to_settings(&mut self, cx: &mut Context<'_, Self>) {
-        if self.welcome.read(cx).is_open() {
+        if self.welcome.read(cx).is_open(cx) {
             self.welcome.update(cx, Welcome::close);
             self.select_tab(Tab::Settings, cx);
         }
@@ -601,7 +607,7 @@ impl Render for Shell {
             let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
         });
 
-        let first_steps = self.welcome.read(cx).is_open();
+        let first_steps = self.welcome.read(cx).is_open(cx);
         let content = match self.tab {
             _ if first_steps => self.welcome.clone().into_any_element(),
             Tab::Production => self.production.clone().into_any_element(),

@@ -26,6 +26,7 @@ use crate::locale::{self, text, Key};
 use crate::native::opened_size;
 use crate::theme::Appearance;
 use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::settings::telemetry_consent::access_closed;
 use crate::views::shell::{display_settings, placement};
 use crate::views::title_bar::panel_bar;
 
@@ -338,6 +339,11 @@ impl Render for PanelView {
             self.title = title;
         }
         let seen = self.exposed.read(cx).shows(window);
+        if access_closed(cx) {
+            // The main window says why (ADR-0380).
+            production.update(cx, |view, cx| view.panel_seen(kind, false, cx));
+            return root;
+        }
         let (content, root) = production.update(cx, |view, cx| {
             view.panel_seen(kind, seen, cx);
             let content = view.panel_content(kind, &palette, window, cx);

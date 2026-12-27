@@ -1750,57 +1750,11 @@ keys! {
     PageVersion = "settings.page.version",
     GeneralAtStartup = "settings.general.at_startup",
     // Settings > Privacy.
-    PrivacySent = "settings.privacy.sent",
-    PrivacyKept = "settings.privacy.kept",
-    PrivacyNoTelemetry = "settings.privacy.no_telemetry",
-    PrivacyUpdatesNever = "settings.privacy.updates_never",
-    PrivacyUpdatesAtStartup = "settings.privacy.updates_at_startup",
-    PrivacyUpdatesOnRequest = "settings.privacy.updates_on_request",
-    PrivacyInstaller = "settings.privacy.installer",
-    PrivacyStreams = "settings.privacy.streams",
-    /// The chat is joined when it is opened (ADR-0255).
-    PrivacyChat = "settings.privacy.chat",
-    /// The same where a sign-in is set up: the chat is joined with the
-    /// account connected to the channel (ADR-0305).
-    PrivacyChatSignedIn = "settings.privacy.chat_signed_in",
-    /// The titles set on the platforms at Go Live (ADR-0190).
-    PrivacyStreamTitles = "settings.privacy.stream_titles",
-    /// Sources that connect to their address by themselves (ADR-0304,
-    /// ADR-0313, ADR-0323).
-    PrivacySources = "settings.privacy.sources",
-    /// A sign-in contacts its platform (ADR-0253).
-    PrivacySignIn = "settings.privacy.sign_in",
-    /// A plugin's network use is its own (ADR-0256).
-    PrivacyPlugins = "settings.privacy.plugins",
-    /// The registry of the Marketplace is read on request (ADR-0320).
-    PrivacyRegistry = "settings.privacy.registry",
-    PrivacyDestinationsSaved = "settings.privacy.destinations_saved",
-    /// The refresh tokens of the sign-ins (ADR-0253).
-    PrivacySignInsSaved = "settings.privacy.sign_ins_saved",
-    /// The upload speed and the relay (ADR-0179).
-    PrivacyUploadSaved = "settings.privacy.upload_saved",
-    /// The ring file of Instant Delay (ADR-0242).
-    PrivacyDelayFile = "settings.privacy.delay_file",
-    PrivacyDestinationsMemory = "settings.privacy.destinations_memory",
-    PrivacyPrefsSaved = "settings.privacy.prefs_saved",
-    PrivacyPrefsMemory = "settings.privacy.prefs_memory",
-    PrivacyScenesSaved = "settings.privacy.scenes_saved",
-    PrivacyScenesMemory = "settings.privacy.scenes_memory",
-    PrivacyLayoutSaved = "settings.privacy.layout_saved",
-    PrivacyRoutingSaved = "settings.privacy.routing_saved",
-    PrivacyRecordings = "settings.privacy.recordings",
-    /// What the recordings library keeps of them (ADR-0322).
-    PrivacyLibraryIndex = "settings.privacy.library_index",
-    PrivacyKeysHidden = "settings.privacy.keys_hidden",
     PrivacyNoLogFile = "settings.privacy.no_log_file",
-    /// Where crash logs go and what is removed from them (ADR-0265).
-    PrivacyCrashLogs = "settings.privacy.crash_logs",
     /// The Telemetry section of the Privacy page.
     PrivacyTelemetry = "settings.privacy.telemetry",
     /// The telemetry consent switch, and its accessible name.
     PrivacyTelemetryConsent = "settings.privacy.telemetry_consent",
-    /// What the telemetry consent does: what is sent and when.
-    PrivacyTelemetryHelp = "settings.privacy.telemetry_help",
     /// The telemetry answer was not saved; `{reason}` says why.
     PrivacyTelemetryNotSaved = "settings.privacy.telemetry_not_saved",
     /// The performance statistics' section, of a consent of its own
@@ -1808,8 +1762,6 @@ keys! {
     PrivacyStatistics = "settings.privacy.statistics",
     /// Its switch, and its accessible name.
     PrivacyStatisticsConsent = "settings.privacy.statistics_consent",
-    /// What is measured and sent, and what is not.
-    PrivacyStatisticsHelp = "settings.privacy.statistics_help",
     /// The answer was not saved; `{reason}` says why.
     PrivacyStatisticsNotSaved = "settings.privacy.statistics_not_saved",
     /// How much the performance statistics measure (ADR-0369).
@@ -1824,15 +1776,11 @@ keys! {
     PrivacySummaryShow = "settings.privacy.summary_show",
     PrivacySummaryHide = "settings.privacy.summary_hide",
     PrivacySummaryCopy = "settings.privacy.summary_copy",
-    /// Opens the page that describes every field.
-    PrivacySummaryFields = "settings.privacy.summary_fields",
     PrivacySummaryNone = "settings.privacy.summary_none",
     /// The usage statistics' section, of a consent of its own (ADR-0369).
     PrivacyUsage = "settings.privacy.usage",
     /// Its switch, and its accessible name.
     PrivacyUsageConsent = "settings.privacy.usage_consent",
-    /// What is counted and sent, and when.
-    PrivacyUsageHelp = "settings.privacy.usage_help",
     // The safe mode notice above every tab (ADR-0265).
     /// Its title.
     SafeModeTitle = "shell.safe_mode.title",
@@ -4804,6 +4752,8 @@ keys! {
     /// Terms: the reports and statistics (ADR-0377).
     SetupTermsSentTitle = "setup.terms.sent_title",
     /// That the app asks at its first start.
+    /// The same in an alpha or a beta, which need them.
+    SetupTermsSentTest = "setup.terms.sent.test",
     SetupTermsSent = "setup.terms.sent",
     /// Terms: what the data hold.
     SetupTermsDataTitle = "setup.terms.data_title",
@@ -4901,6 +4851,22 @@ keys! {
     WelcomeAskUsage = "welcome.ask.usage",
     /// Where to change the answer.
     WelcomeAskChange = "welcome.ask.change",
+    /// What it says under its title in an alpha or a beta.
+    WelcomeAskNeeded = "welcome.ask.needed",
+    /// How to stop sending in an alpha or a beta, and what follows.
+    WelcomeAskNeededChange = "welcome.ask.needed.change",
+    /// The title of the page that keeps an alpha or a beta closed.
+    ClosedTitle = "closed.title",
+    /// What to do there.
+    ClosedHelp = "closed.help",
+    /// Which versions leave the choice.
+    ClosedStable = "closed.stable",
+    /// The button that quits the app.
+    ClosedQuit = "closed.quit",
+    /// The panel of the Privacy page with the three switches.
+    PrivacySending = "settings.privacy.sending",
+    /// The button that opens the site's privacy page.
+    PrivacyMore = "settings.privacy.more",
     /// The button that allows all three.
     WelcomeAskYes = "welcome.ask.yes",
     /// The button that allows none.

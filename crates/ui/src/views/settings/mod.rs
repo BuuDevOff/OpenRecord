@@ -69,7 +69,7 @@ mod service_status;
 pub(crate) mod statistics_choices;
 mod status_pages;
 mod system_report;
-mod telemetry_consent;
+pub(in crate::views) mod telemetry_consent;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;

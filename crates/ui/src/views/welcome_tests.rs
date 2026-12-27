@@ -1,15 +1,21 @@
 //! The first steps in the shell, in GPUI's test window (nothing on screen).
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
 use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::recorder::{
+    RecordedFile, Recorder, RecorderError, RecorderStatus,
+};
 use openrecord_application::ports::start_history::StartRecord;
 use openrecord_application::ports::telemetry_consent::TelemetryConsentStore;
 use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
 
+use super::super::settings::telemetry_consent::Question;
 use super::*;
 use crate::locale::Locale;
 
@@ -51,10 +57,22 @@ impl Opened {
         (width, height): (f32, f32),
         language: &str,
     ) -> Self {
+        Self::start_with(seen, mode, (width, height), language, |services| {
+            services.startup.ask_telemetry = ask;
+        })
+    }
+
+    fn start_with(
+        seen: bool,
+        mode: StartupMode,
+        (width, height): (f32, f32),
+        language: &str,
+        set: impl FnOnce(&mut UiServices),
+    ) -> Self {
         let kept = Arc::new(Kept(AtomicBool::new(seen)));
         let mut services = UiServices::in_memory();
         services.startup.mode = mode;
-        services.startup.ask_telemetry = ask;
+        set(&mut services);
         let consents = [
             Arc::clone(&services.startup.consent_store),
             Arc::clone(&services.startup.statistics_store),
@@ -111,6 +129,17 @@ impl Opened {
 
     fn answers(&self) -> [TelemetryConsent; 3] {
         [0, 1, 2].map(|at| self.consents[at].consent().unwrap())
+    }
+
+    /// Press the switch of the usage statistics, as Settings > Privacy does.
+    fn turn_off_usage(&mut self) {
+        let settings = self.shell.read_with(&self.cx, |shell, cx| {
+            shell.welcome().read(cx).settings.clone()
+        });
+        settings.update(&mut self.cx, |settings, cx| {
+            settings.answer_telemetry(Question::Usage, TelemetryConsent::Off, cx);
+        });
+        self.settle();
     }
 
     fn tree(&mut self) -> String {
@@ -282,4 +311,143 @@ fn a_safe_start_goes_straight_to_the_studio() {
     let mut opened = Opened::new(false, mode, 1280.0, 800.0, "en-US");
     assert!(!opened.draws("welcome"));
     assert!(!opened.kept.seen(), "the next normal start shows it");
+}
+
+/// A start of an alpha: its question was answered with `kept`, or not.
+fn alpha(seen: bool, kept: Option<TelemetryConsent>, mode: StartupMode) -> Opened {
+    let answer = kept.unwrap_or_default();
+    Opened::start_with(seen, mode, (960.0, 600.0), "en-US", |services| {
+        let startup = &mut services.startup;
+        startup.needs_telemetry = true;
+        startup.ask_telemetry = kept.is_none();
+        (startup.consent, startup.statistics, startup.usage) = (answer, answer, answer);
+    })
+}
+
+#[test]
+fn an_alpha_stays_closed_after_a_no_until_a_yes() {
+    let mut opened = alpha(false, None, StartupMode::NORMAL);
+    assert!(opened.tree().contains("the app stays closed"));
+    opened.click("welcome-no");
+    assert_eq!(opened.answers(), [TelemetryConsent::Off; 3]);
+    // Nothing goes past it: not its keys, nor what opens another page.
+    opened.keys("enter");
+    opened.keys("escape");
+    let shell = opened.shell.clone();
+    shell.update(&mut opened.cx, |shell, cx| {
+        shell.welcome_to_settings(cx);
+        shell.show_welcome(cx);
+    });
+    opened.settle();
+    assert!(opened.draws("welcome-quit") && !opened.draws("welcome-no"));
+    assert!(opened.tree().contains("needs your reports"));
+    assert!(!opened.draws("welcome-skip") && !opened.draws("welcome-dark"));
+
+    opened.click("welcome-yes");
+    assert_eq!(opened.answers(), [TelemetryConsent::On; 3]);
+    assert!(opened.draws("welcome-dark"), "the steps go on");
+}
+
+#[test]
+fn an_alpha_that_was_refused_starts_closed_on_a_safe_start_too() {
+    let safe = StartupMode::decide(true, StartRecord::default());
+    for (mode, kept) in [
+        (StartupMode::NORMAL, Some(TelemetryConsent::Off)),
+        (safe, Some(TelemetryConsent::Off)),
+        (safe, None),
+    ] {
+        let mut opened = alpha(true, kept, mode);
+        assert!(opened.draws("welcome-quit"), "{mode:?} {kept:?}");
+        opened.click("welcome-yes");
+        assert!(!opened.draws("welcome"), "{mode:?} {kept:?}");
+    }
+    let mut opened = alpha(true, Some(TelemetryConsent::On), StartupMode::NORMAL);
+    assert!(!opened.draws("welcome"));
+}
+
+#[test]
+fn turning_one_off_in_settings_closes_an_alpha_and_no_other_version() {
+    for needs in [true, false] {
+        let mut opened = alpha(true, Some(TelemetryConsent::On), StartupMode::NORMAL);
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<UiServices>().startup.needs_telemetry = needs;
+        });
+        opened.turn_off_usage();
+        assert_eq!(opened.draws("welcome-quit"), needs);
+        let closed = opened.cx.update(|_, cx| access_closed(cx));
+        assert_eq!(closed, needs, "what the shortcuts and the panels ask");
+    }
+}
+
+/// A recorder whose status is what the test says.
+struct Recording(AtomicBool);
+
+impl Recorder for Recording {
+    fn status(&self) -> RecorderStatus {
+        if self.0.load(Ordering::SeqCst) {
+            RecorderStatus::Starting
+        } else {
+            RecorderStatus::Ready {
+                setup: String::new(),
+                last: None,
+                problem: None,
+            }
+        }
+    }
+    fn start(&self) -> Result<PathBuf, RecorderError> {
+        Err(RecorderError::NotRecording)
+    }
+    fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        Err(RecorderError::NotRecording)
+    }
+}
+
+#[test]
+fn an_alpha_closes_only_once_the_recording_ends() {
+    let recorder = Arc::new(Recording(AtomicBool::new(true)));
+    let mut opened = Opened::start_with(
+        true,
+        StartupMode::NORMAL,
+        (960.0, 600.0),
+        "en-US",
+        |services| {
+            services.recorder = Arc::clone(&recorder) as Arc<_>;
+            let startup = &mut services.startup;
+            startup.needs_telemetry = true;
+            let on = TelemetryConsent::On;
+            (startup.consent, startup.statistics, startup.usage) = (on, on, on);
+        },
+    );
+    opened.turn_off_usage();
+    assert_eq!(opened.answers()[2], TelemetryConsent::Off, "kept at once");
+    assert!(!opened.draws("welcome"), "it can still be stopped");
+
+    recorder.0.store(false, Ordering::SeqCst);
+    opened.cx.executor().advance_clock(Duration::from_secs(1));
+    opened.settle();
+    assert!(opened.draws("welcome-quit"));
+}
+
+#[test]
+fn the_closed_page_fits_the_smallest_window() {
+    for language in ["en-US", "fr-FR"] {
+        for kept in [None, Some(TelemetryConsent::Off)] {
+            let mut opened = alpha(true, kept, StartupMode::NORMAL);
+            opened
+                .cx
+                .update(|_, cx| cx.set_global(Locale::from_system_tags([language])));
+            opened.settle();
+            let mut at = |name| opened.cx.debug_bounds(name).expect(name);
+            let first = if kept.is_none() {
+                "welcome-no"
+            } else {
+                "welcome-quit"
+            };
+            let (yes, first) = (at("welcome-yes"), at(first));
+            let (asked, whole) = (at("welcome-question"), at("welcome"));
+            assert_eq!((yes.size, yes.top()), (first.size, first.top()));
+            assert!(asked.bottom() < yes.top(), "{language}: {asked:?} {yes:?}");
+            assert!(at("welcome-more").bottom() <= whole.bottom(), "{language}");
+        }
+    }
 }

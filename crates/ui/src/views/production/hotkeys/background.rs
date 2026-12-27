@@ -43,6 +43,7 @@ use crate::views::production::actions::{
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
 use crate::views::production::{scene_shortcuts, ProductionView};
+use crate::views::settings::telemetry_consent::access_closed;
 
 /// How often the presses are read while shortcuts are registered.
 const POLL: Duration = Duration::from_millis(40);
@@ -109,6 +110,9 @@ fn clip_length(id: &str) -> Option<ClipLength> {
 
 /// Run the action `id`, pressed in the background.
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
+    if access_closed(cx) {
+        return;
+    }
     if id == ToggleRecord::name_for_type() {
         toggle_record(view, cx);
     } else if let Some(length) = clip_length(id) {

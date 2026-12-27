@@ -26,7 +26,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - On Windows 11, the window has rounded corners when it is not maximized.
 - Add your Twitch, YouTube or Kick channel by signing in, in Settings >
   Accounts: the server and stream key come with it. On YouTube, Go Live opens
-  the broadcast. TikTok and Instagram give no key to other apps: their row
+  the broadcast. Signing in needs openrecord.studio to be reachable: it names
+  the app to the platform and keeps nothing. TikTok and Instagram give no key to other apps: their row
   opens the page where it is.
 - Clips while you play: **Keep clips ready** in Settings > Recording keeps the
   last moments of the scene with no recording and no stream. A dot on the
@@ -34,7 +35,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   card, and is off until you turn it on.
 - **Crash and error reports, performance statistics and usage statistics.**
   Nothing is sent before you say yes: Open Record asks when it first opens,
-  with a Yes and a No, and Settings > Privacy has a switch for each. They never
+  with a Yes and a No, and Settings > Privacy has a switch for each. Alpha and
+  beta versions need them: without your yes, the app stays closed. They never
   hold what you record, a key, a name or a file name;
   [what they hold](docs/telemetry.md) is listed field by
   field.
@@ -64,6 +66,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - Open Record is now an alpha, no longer a pre-alpha.
+- Settings > Privacy is shorter: three switches, and a link to the website for
+  the rest.
 - Previews and projectors are no longer held to 30 pictures a second: each
   runs at the frame rate its canvas is recorded at, up to what the display
   its window is on can show, and follows a change of either at once.

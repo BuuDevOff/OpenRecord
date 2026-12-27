@@ -42,6 +42,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SetupTermsUse, "You answer for what you record and stream: people’s consent, copyright and the platforms’ rules."),
     (Key::SetupTermsSentTitle, "Reports and statistics"),
     (Key::SetupTermsSent, "When it first opens, Open Record asks whether it may send crash reports and statistics. Nothing is sent without your yes."),
+    (Key::SetupTermsSentTest, "This test version needs your crash reports and statistics. It asks when it first opens: without your yes, nothing is sent and it stays closed."),
     (Key::SetupTermsDataTitle, "Your data"),
     (Key::SetupTermsData, "Never your name, your keys, your files or what you record. Your IP address is not kept. Reports are deleted after 90 days, statistics after 25 months."),
     (Key::SetupTermsMore, "See all that is sent"),
