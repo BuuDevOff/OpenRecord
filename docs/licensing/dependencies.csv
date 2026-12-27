@@ -557,7 +557,7 @@ slotmap,1.1.1,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_pl
 smallvec,1.16.6,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg srt-protocol tracing-subscriber wasmtime,yes
 smol,2.0.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 smol_str,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
-socket2,0.6.7,MIT OR Apache-2.0,linked,dev,dev,linked,linked,dev,dev,gpui_platform socket2,yes
+socket2,0.6.7,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,socket2,no
 spin,0.10.1,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 spin,0.9.9,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
 spirv,0.4.0+sdk-1.4.341.0,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
@@ -761,12 +761,12 @@ yeslogic-fontconfig-sys,6.0.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 yoke,0.8.4,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform srt-protocol,yes
 yoke-derive,0.8.4,Unicode-3.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform srt-protocol,yes
 zbus,5.19.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
-zbus,6.6.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zbus,6.9.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 zbus-lockstep,0.5.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 zbus-lockstep-macros,0.5.2,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
 zbus-secret-service-keyring-store,1.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,zbus-secret-service-keyring-store,yes
 zbus_macros,5.19.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
-zbus_macros,6.6.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+zbus_macros,6.9.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
 zbus_names,4.3.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 zbus_utils,6.2.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 zbus_xml,5.2.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
@@ -791,6 +791,7 @@ zgvariant_derive,2.0.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platfor
 zlib-rs,0.6.9,Zlib,not-built,not-built,not-built,not-built,not-built,not-built,not-built,flate2,no
 zmij,1.0.23,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
 zocket,0.2.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zoter,0.3.0,MIT,not-built,-,-,not-built,not-built,-,-,zbus,no
 zruntime,0.2.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 zune-core,0.5.4,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
 zune-inflate,0.2.54,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes

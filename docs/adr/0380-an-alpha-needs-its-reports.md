@@ -44,7 +44,7 @@ allows it has the app, who does not has not.
 - **Legal risk, open.** Under the GDPR a consent that access depends on may not
   count as freely given (article 7(4)). No lawyer
   has looked at it yet. The site's privacy page must say the same as the app
-  before a version is published.
+  as soon as a version is published.
 - The Privacy page no longer lists what the app sends and keeps: its three
   switches say what each sends, and a button opens the site. The full list
   stays in `docs/security/privacy.md`.
