@@ -80,6 +80,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- Looking for an update works when GitHub refuses with "http status: 403",
+  because too many programs on the same internet connection asked it.
 - In a small window, the buttons of the Production bar no longer move away from
   the pointer after a clip was saved, and the bar no longer runs out of the window.
 - An encoder that refused a setting is tried again once the setting changes,

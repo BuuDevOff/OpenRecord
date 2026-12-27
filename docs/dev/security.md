@@ -77,7 +77,8 @@ The app connects only when the user asks, or for the update check:
 
 - **Streams**: RTMPS to destinations that offer it, RTMP otherwise
   (which sends the key in clear; the threat model lists it as a gap).
-- **Update check**: GitHub's releases API over HTTPS, with no identifier;
+- **Update check**: GitHub's releases API over HTTPS, or its releases page
+  when the API asks to wait (ADR-0378), with no identifier;
   never in a development build or at version `0.0.0`. A downloaded
   installer must match the release's `SHA256SUMS.txt`
   ([ADR-0036](../adr/0036-update-check-against-github-releases.md)).
