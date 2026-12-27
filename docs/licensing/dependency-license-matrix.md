@@ -32,7 +32,7 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `1ae9ad73c938245e…` (line ends as LF).
+- Made from the `Cargo.lock` whose SHA-256 is `f86439d9d8b81c6f…` (line ends as LF).
 - It holds 883 packages: 26 workspace crates and 857 third-party crates, 712 of them built for at least one of the six targets.
 - **585 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 515 on linux-x64, 512 on linux-arm64, 410 on mac-x64, 407 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.

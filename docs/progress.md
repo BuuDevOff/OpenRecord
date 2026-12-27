@@ -19,7 +19,7 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State at `bcc56c22` (2026-12-23). **Alpha; `0.1.0-alpha.3` is the current release.** The
+State at `bcc56c22` (2026-12-23). **Alpha; `0.8.3-alpha.3` is the current release.** The
 app runs on Windows 11, in English and French; Linux and macOS build and
 test on CI only.
 

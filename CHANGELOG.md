@@ -11,6 +11,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.8.3-alpha.3] - 2026-12-28
+
+The third alpha again, with a new number so that every earlier version can
+update to it. Like the one before, it was run on one computer (Windows 11,
+NVIDIA RTX 3090 Ti) and much of it was only tested by programs: do not rely on
+it for a recording you cannot afford to lose. Nothing is code-signed. Version
+0.1.0-alpha.2 cannot read the settings this one saves.
+
 ### Changed
 
 - Usage statistics are sent as you use the app, once a minute at most, instead
