@@ -455,13 +455,15 @@ fn scenarios(
     table.push(renders("(d) Production -> Settings (+1 s)", &switch));
 
     // (e) One step of the window opacity slider by keyboard. Setup: open
-    // Appearance from the rail, which takes the focus, then Tab past the
-    // two theme cards to the first slider.
+    // Appearance from the rail, then click the slider where its thumb is,
+    // which gives it the focus and changes nothing.
     cx.simulate_click(settings_row_centre(1), Modifiers::none());
     frames(cx, 60);
-    cx.simulate_keystrokes("tab tab tab");
-    frames(cx, 60);
     let before = opacity(cx, shell);
+    let at = opacity_point(cx, f32::from(before.get()));
+    cx.simulate_click(at, Modifiers::none());
+    frames(cx, 60);
+    assert_eq!(opacity(cx, shell), before, "the click left the opacity");
     let mut step = Snapshot::default();
     appearance.key_step = allocations(cx, |cx| {
         step = measure(cx, |cx| {
@@ -525,6 +527,20 @@ fn appearance_page(
     frames(cx, 60);
 }
 
+/// Where the thumb of the opacity slider is at `percent`.
+fn opacity_point(cx: &mut VisualTestContext, percent: f32) -> Point<Pixels> {
+    let band = cx
+        .debug_bounds("opacity")
+        .expect("the opacity slider is on screen");
+    // The rail is inset by half the 18 px thumb at each end of the band.
+    let half_thumb = 9.0;
+    let rail = f32::from(band.size.width) - 2.0 * half_thumb;
+    point(
+        band.origin.x + px(half_thumb + rail * percent / 100.0),
+        band.center().y,
+    )
+}
+
 /// Drag the opacity slider down [`DRAG_STEPS`] percents, one frame per
 /// move, and count the renders of the moves. The frame callbacks of the
 /// drag and of the second after it are added to `callbacks`.
@@ -533,33 +549,25 @@ fn drag_opacity(
     shell: &Entity<Shell>,
     callbacks: &mut usize,
 ) -> Snapshot {
-    let band = cx
-        .debug_bounds("opacity")
-        .expect("the opacity slider is on screen");
-    // The rail is inset by half the 18 px thumb at each end of the band.
-    let half_thumb = 9.0;
-    let rail = f32::from(band.size.width) - 2.0 * half_thumb;
-    let at = |percent: f32| {
-        point(
-            band.origin.x + px(half_thumb + rail * percent / 100.0),
-            band.center().y,
-        )
-    };
     let start = opacity(cx, shell).get();
     let left = gpui::MouseButton::Left;
-    cx.simulate_mouse_down(at(f32::from(start)), left, Modifiers::none());
+    let at = opacity_point(cx, f32::from(start));
+    cx.simulate_mouse_down(at, left, Modifiers::none());
     // The first move, one percent up, starts the drag.
-    cx.simulate_mouse_move(at(f32::from(start) + 1.0), left, Modifiers::none());
+    let at = opacity_point(cx, f32::from(start) + 1.0);
+    cx.simulate_mouse_move(at, left, Modifiers::none());
     frames(cx, 60);
     let end = f32::from(start) + 1.0 - f32::from(DRAG_STEPS);
     let drag = measure(cx, |cx| {
         for step in 1..=DRAG_STEPS {
             let percent = f32::from(start) + 1.0 - f32::from(step);
-            cx.simulate_mouse_move(at(percent), left, Modifiers::none());
+            let at = opacity_point(cx, percent);
+            cx.simulate_mouse_move(at, left, Modifiers::none());
             *callbacks += frames(cx, 1);
         }
     });
-    cx.simulate_mouse_up(at(end), left, Modifiers::none());
+    let at = opacity_point(cx, end);
+    cx.simulate_mouse_up(at, left, Modifiers::none());
     *callbacks += frames(cx, 60);
     let expected = u8::try_from(DRAG_STEPS)
         .ok()
