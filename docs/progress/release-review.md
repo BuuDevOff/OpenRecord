@@ -56,8 +56,8 @@ release criteria:
 - [`../testing/support-matrix.md`](../testing/support-matrix.md): the
   systems and backends nobody has run, and the release each one blocks.
 
-GitHub's private vulnerability reporting is off, so the link of
-`SECURITY.md` does not work until the owner turns it on.
+GitHub's private vulnerability reporting is off. `SECURITY.md` gives an
+email address instead since 2026-12-27.
 
 ## CI
 

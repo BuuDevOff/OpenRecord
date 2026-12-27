@@ -35,12 +35,9 @@ is Ctrl+Shift+J.
   on the licence: it names the account `BuuDevOff` today, and a licence is
   easier to enforce for a person or a company.
   ([who owns what](licensing/ownership-and-contributions.md#what-the-owner-decides))
-- [ ] **Turn on private vulnerability reporting**: GitHub > Settings >
-  Advanced Security (or `gh api -X PUT
-  repos/BuuDevOff/OpenRecord/private-vulnerability-reporting`). It is off
-  (read on 2026-12-23), so the link `SECURITY.md` gives does not work.
-  Then choose the contact address and confirm the response times that
-  page still marks as drafts.
+- [ ] **Confirm the response times** `SECURITY.md` still marks as drafts.
+  Reports go to admin@openrecord.studio since 2026-12-27; GitHub's private
+  vulnerability reporting is off and nothing links to it.
 - [ ] **Accept or change the gates** of the alpha, the beta and the
   stable release: [release gates](progress/release-review.md#release-gates).
 

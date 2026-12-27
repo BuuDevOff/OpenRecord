@@ -24,21 +24,7 @@ patched.
 **Please do not open a public issue or pull request for suspected
 vulnerabilities.**
 
-Use one of the following private channels:
-
-1. **GitHub Security Advisories** — preferred.
-   Go to the repository's "Security" tab and choose "Report a vulnerability".
-   This creates a private advisory visible only to repository maintainers.
-   <https://github.com/BuuDevOff/OpenRecord/security/advisories/new>
-
-   > **Owner to check:** this link works only while private vulnerability
-   > reporting is turned on in the repository's settings.
-
-2. **Direct email** to the owner.
-
-   > **Draft, for the owner to fill in:** `Security contact: <address to
-   > be chosen by the owner>`. No address is published yet; until one is,
-   > use the GitHub Security Advisories flow.
+Write to **<admin@openrecord.studio>** with "Security" in the subject.
 
 Please include, to the extent possible:
 

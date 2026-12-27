@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Open Record" width="100%" />
+  <a href="https://openrecord.studio"><img src="docs/assets/banner.png" alt="Open Record: go to the website" width="100%" /></a>
 </p>
 
 <h3 align="center">Free, open-source recording and streaming software for Windows, written in Rust.</h3>
@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://openrecord.studio"><strong>Website</strong></a> |
   <a href="https://github.com/BuuDevOff/OpenRecord/releases"><strong>Download</strong></a> |
   <a href="docs/guide/user-guide.md">User guide</a> |
   <a href="docs/benchmarks.md">Benchmarks</a> |
