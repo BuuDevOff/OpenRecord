@@ -37,6 +37,13 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    # A vulnerability, accepted by the owner on 2026-12-27. Linux only: another
+    # program of the same session can cut Open Record off from D-Bus (screen
+    # reader, portal and saved keys stop answering until a restart); nothing
+    # is read or changed. Fixed in zbus 6.9.0, which our own calls use; the
+    # zbus 5 left comes from GPUI (accesskit_unix, ashpd) and from the
+    # credential store. Remove it, here and in deny.yml, when both move on.
+    { id = "RUSTSEC-2026-0724", reason = "local denial of service in zbus 5, Linux only, transitive via GPUI and the Secret Service credential store, no compatible upgrade; tracked at https://github.com/AccessKit/accesskit/issues/881" },
     # Unmaintained, not vulnerable. A proc-macro used by rav1e at compile
     # time; none of its code ships in the binary. No upgrade exists.
     { id = "RUSTSEC-2024-0436", reason = "paste unmaintained, compile-time proc-macro of rav1e (ADR-0009), no code shipped, no upgrade available; tracked at https://github.com/dtolnay/paste" },
