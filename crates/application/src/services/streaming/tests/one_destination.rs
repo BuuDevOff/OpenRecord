@@ -264,7 +264,10 @@ fn a_destination_stopped_while_its_send_is_blocked_ends_after_the_drain_time() {
         .unwrap();
     let mut feed = Feed::default();
     feed.until(&session, |session| {
-        is_live(&session.statuses()[0].status) && frames_sent(session, 1) > 0
+        // Live comes before the first send, and a stop then waits for nothing.
+        mock.held.load(Ordering::Acquire)
+            && is_live(&session.statuses()[0].status)
+            && frames_sent(session, 1) > 0
     });
 
     let started = Instant::now();

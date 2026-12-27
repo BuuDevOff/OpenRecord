@@ -1,6 +1,7 @@
 //! Service tests with a scripted transport: no sockets, exact delays.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use bytes::Bytes;
@@ -66,6 +67,8 @@ struct Mock {
     scripts: Mutex<HashMap<u64, VecDeque<Step>>>,
     connects: Mutex<HashMap<u64, usize>>,
     events: Arc<Mutex<HashMap<u64, Vec<Event>>>>,
+    /// A send of a blocked connection is under way.
+    held: Arc<AtomicBool>,
 }
 
 impl Mock {
@@ -144,6 +147,7 @@ impl PublishTransport for Mock {
                 sends: 0,
                 bytes: 0,
                 events: Arc::clone(&self.events),
+                held: Arc::clone(&self.held),
             })),
         }
     }
@@ -158,6 +162,7 @@ struct MockConnection {
     sends: usize,
     bytes: u64,
     events: Arc<Mutex<HashMap<u64, Vec<Event>>>>,
+    held: Arc<AtomicBool>,
 }
 
 impl MockConnection {
@@ -176,6 +181,7 @@ impl PublishConnection for MockConnection {
         let index = self.sends;
         self.sends += 1;
         if self.script.block {
+            self.held.store(true, Ordering::Release);
             let _ = self.abort.token().receiver().recv();
             return Err(PublishError::fatal(StreamFailure::ConnectionLost));
         }
