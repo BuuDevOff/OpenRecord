@@ -69,6 +69,9 @@ class Notes(unittest.TestCase):
         text = release.downloads("0.1.0")
         for part in (
             "OpenRecord-0.1.0-windows-x64-setup.exe",
+            "OpenRecord-0.1.0-linux-x64.tar.gz",
+            "OpenRecord-0.1.0-macos-arm64.dmg",
+            "cannot capture or record there yet",
             ".cdx.json",
             "SHA256SUMS.txt",
             "THIRD-PARTY-NOTICES.html",
@@ -80,8 +83,7 @@ class Notes(unittest.TestCase):
 
     def test_the_notes_offer_no_file_that_is_not_published(self):
         text = release.downloads("0.1.0")
-        for part in (".dmg", ".AppImage", ".tar.gz", "macos-arm64", "linux-x64"):
-            self.assertNotIn(part, text)
+        self.assertNotIn(".AppImage", text)
 
     def test_the_files_come_between_the_opening_words_and_the_lists(self):
         with tempfile.TemporaryDirectory() as folder:

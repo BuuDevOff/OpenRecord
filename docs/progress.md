@@ -54,6 +54,17 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — Linux and macOS files in the releases
+
+- Task / milestone: the owner's choice, in place of the one of 2026-12-24
+  (Windows files only).
+- What it does: a release now holds the Linux archive, the macOS disk image and
+  their bills of materials beside the Windows files. The notes say that the app
+  cannot capture or record there yet.
+- Limitations: built and checked by the workflow, never run on a real Linux or
+  macOS computer. The AppImage stays out of releases until the owner accepts
+  the LGPL part of its runtime (ADR-0035). No Apple signature.
+
 ### 2026-12-28 — First real streams: YouTube, Twitch and Kick
 
 - Task / milestone: `TASK.md` 9 (streaming) and 17 (Instant Delay), section 3

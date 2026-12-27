@@ -101,7 +101,7 @@ it has been checked.
 | Arranging sources separately on the Mobile canvas | In development | |
 | Plugins for audio effects and destinations | In development | |
 | Public plugin registry | In development | |
-| Linux and macOS | Planned after 1.0 | Builds and tests pass in CI |
+| Linux and macOS | Interface only, to try | Builds and tests pass in CI; capture and recording are planned after 1.0 |
 
 The [roadmap](TASK.md) has the full list, and the
 [support matrix](docs/testing/support-matrix.md) says what ran on which
@@ -130,7 +130,7 @@ version is out.
 |---|---|
 | Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows, but have not been tried. |
 | Windows 10 | Not tested |
-| Linux, macOS | The code builds, but there is no capture, audio or recording yet |
+| Linux, macOS | Files to try the interface; there is no capture, audio or recording yet |
 
 ## Build
 

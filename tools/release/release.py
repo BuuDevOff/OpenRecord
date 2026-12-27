@@ -153,17 +153,27 @@ def downloads(label: str, windows_signed: bool = False) -> str:
     return f"""
 ## Downloads
 
-For Windows 10 and 11, x64. Run on Windows 11 only.
+For Windows 10 and 11, x64. Run on Windows 11 only. The Linux and macOS files
+are there to try the interface: the app cannot capture or record there yet.
 
 | File | What it is |
 |---|---|
 | `OpenRecord-{label}-windows-x64-setup.exe` | The installer: Open Record, its virtual camera and an uninstaller. Windows asks for permission once. |
 | `OpenRecord-{label}-windows-x64.zip` | The same program, to run from any folder without installing. |
-| `OpenRecord-{label}-windows-x64.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6): every Rust crate in the program, with its version, license and checksum. |
+| `OpenRecord-{label}-linux-x64.tar.gz` | Linux, x86-64: the program, to run from any folder. |
+| `OpenRecord-{label}-macos-arm64.dmg` | macOS, Apple silicon: the app, to drag to Applications. |
+| `OpenRecord-{label}-<system>.cdx.json` | The bill of materials (SBOM, CycloneDX 1.6) of each system: every Rust crate in the program, with its version, license and checksum. |
 | `SHA256SUMS.txt` | SHA-256 of every file above. |
 
-Linux and macOS come later: the app is built and tested there, but cannot
-capture or record yet.
+On Linux and macOS:
+
+- Tested by programs only: nobody has run these files on a real computer.
+- Linux: extract the archive, then start `openrecord`. It needs Vulkan,
+  fontconfig, xkbcommon, and Wayland or X11.
+- macOS: the app has no Apple signature, so macOS refuses it at first. After
+  dragging it to Applications:
+  `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`.
+- Updates are to be downloaded from this page.
 
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 `THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
