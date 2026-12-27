@@ -297,6 +297,19 @@ impl NotificationInbox {
         self.push(Waiting::Event(event));
     }
 
+    /// [`Self::post_event`], unless the same event waits already: several
+    /// files of the settings may have one thing to say.
+    pub fn post_event_once(&self, event: BackgroundEvent) {
+        let waits = self
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&Waiting::Event(event));
+        if !waits {
+            self.post_event(event);
+        }
+    }
+
     /// Post that the title of a channel was not set (ADR-0348), as
     /// [`Self::post_event`] posts an event: the window names the channel,
     /// the system does not.
@@ -531,6 +544,7 @@ impl Notifications {
     /// window is not in front.
     pub(crate) fn add(&mut self, notification: Notification, cx: &mut Context<'_, Self>) -> u64 {
         if let Some(event) = notification.outside {
+            cx.emit(event);
             let told = self.outside.tell(event, locale::language(cx));
             if told == Told::Posted {
                 tracing::debug!(topic = event.topic().tag(), "background event told outside");
@@ -661,6 +675,17 @@ impl Notifications {
             });
         }));
     }
+}
+
+/// Each background event the window is told, once its notification is
+/// shown: a view that lists files reads them again.
+impl EventEmitter<BackgroundEvent> for Notifications {}
+
+/// The window's notifications, once they exist: what a view follows for
+/// the events told there.
+pub(crate) fn of_window(cx: &App) -> Option<Entity<Notifications>> {
+    cx.try_global::<NotificationsHandle>()
+        .map(|handle| handle.0.clone())
 }
 
 /// Show `notification` in the window's toasts and centre. Does nothing

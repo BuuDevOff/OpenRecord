@@ -33,6 +33,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_output::TABLE,
     super::french_plugins::TABLE,
     super::french_startup::TABLE,
+    super::french_upkeep::TABLE,
     super::french_adaptive::TABLE,
     super::french_processing::TABLE,
     super::french_rail::TABLE,
@@ -59,7 +60,6 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
 pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_indicators::SAME_AS_ENGLISH,
     super::french_panels::SAME_AS_ENGLISH,
-    super::french_library::SAME_AS_ENGLISH,
     super::french_scenes::SAME_AS_ENGLISH,
     super::french_inspector::SAME_AS_ENGLISH,
     super::french_transform::SAME_AS_ENGLISH,
@@ -361,7 +361,7 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::OutputWebmHelp,
         "WebM prend une image AV1 ou VP9 et un son Opus. Un enregistrement avec une image \
-         H.264 ou un son AAC est refusé avant de démarrer\u{a0}: choisissez AV1 ou VP9 s’il est \
+         H.264 ou un son AAC est refusé avant de démarrer\u{a0}: choisissez VP9 s’il est \
          proposé, et Opus pour ses pistes dans Paramètres, Audio.",
     ),
     (Key::OutputSaved, "Enregistré."),

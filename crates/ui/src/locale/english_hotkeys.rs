@@ -73,6 +73,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Emergency protection: hold back what is captured from now on",
     ),
     (Key::HotkeysDelayReturn, "Return to live from Instant Delay"),
+    (Key::HotkeysReplay, "Save the replay"),
     (Key::HotkeysScene1, "Show scene 1 of the list"),
     (Key::HotkeysScene2, "Show scene 2 of the list"),
     (Key::HotkeysScene3, "Show scene 3 of the list"),
@@ -142,6 +143,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::HotkeysMovesInLists, "{keys} moves through the lists. Hold Ctrl or Alt with it."),
     (Key::HotkeysMovesInListsMac, "{keys} moves through the lists. Hold Cmd, Control or Option with it."),
     (Key::HotkeysMixerKeys, "The mixer, the patchbay and the routing matrix keep their own keys."),
+    (Key::HotkeysHeldByMixer, "{keys} stays with the mixer, the patchbay and the routing matrix. Choose other keys."),
     // Why keys were refused.
     (
         Key::HotkeysUnreadable,

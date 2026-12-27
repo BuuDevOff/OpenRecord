@@ -559,6 +559,9 @@ pub struct UiServices {
     /// (ADR-0265). The in-memory services start normally, write no crash
     /// log and keep the consent, off, in memory.
     pub startup: crate::startup::StartupServices,
+    /// The folder of repaired copies and the files Open Record writes for
+    /// itself (ADR-0344).
+    pub upkeep: crate::upkeep::UpkeepServices,
 }
 
 impl UiServices {
@@ -646,6 +649,7 @@ impl UiServices {
             adaptive: None,
             upload: None,
             startup: crate::startup::StartupServices::in_memory(),
+            upkeep: crate::upkeep::UpkeepServices::none(),
         }
     }
 

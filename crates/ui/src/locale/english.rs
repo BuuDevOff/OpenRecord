@@ -31,6 +31,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_output::TABLE,
     super::english_plugins::TABLE,
     super::english_startup::TABLE,
+    super::english_upkeep::TABLE,
     super::english_adaptive::TABLE,
     super::english_processing::TABLE,
     super::english_rail::TABLE,
@@ -304,7 +305,7 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::OutputWebmHelp,
         "WebM takes an AV1 or VP9 picture and Opus sound. A recording with an H.264 picture \
-         or AAC sound is refused before it starts: choose AV1 or VP9 where it is offered, and Opus \
+         or AAC sound is refused before it starts: choose VP9 where it is offered, and Opus \
          for its tracks in Settings, Audio.",
     ),
     (Key::OutputSaved, "Saved."),

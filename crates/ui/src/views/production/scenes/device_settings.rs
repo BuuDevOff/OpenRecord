@@ -5,11 +5,13 @@
 //! The devices are listed on the background executor each time the menu
 //! of a video device source opens, from their attributes only. The modes
 //! are read for the chosen device only, since reading them activates the
-//! device (Windows may count that as camera access): once per device while
-//! the rail lives, and again after a failed read. The menu offers
-//! Automatic and one entry per size and frame rate; the pixel format is
-//! negotiated (ADR-0108) and shown in a caption. Device names are user
-//! content: shown in the menu, never logged (ADR-0026).
+//! device (Windows may count that as camera access): once per device, again
+//! after a failed read, after a listing without the device, and when the
+//! user asks. While a view has the device open, each opening of the menu
+//! shows the modes that view read, which activates nothing (ADR-0350). The
+//! menu offers Automatic and one entry per size and frame rate; the pixel
+//! format is negotiated (ADR-0108) and shown in a caption. Device names are
+//! user content: shown in the menu, never logged (ADR-0026).
 
 use std::sync::Arc;
 
@@ -60,6 +62,14 @@ impl DeviceModes {
         match self {
             Self::NotRead | Self::Failed { .. } => false,
             Self::Reading(read) | Self::Listed { key: read, .. } => read == key,
+        }
+    }
+
+    /// Forget the modes of a device `list` does not hold: it may come back
+    /// with others, on another port say.
+    fn forget_absent(&mut self, list: &[CaptureTarget]) {
+        if !list.iter().any(|device| self.covers(&device.key)) {
+            *self = Self::NotRead;
         }
     }
 }
@@ -187,6 +197,11 @@ fn format_lines(
             ("format", &runs.format.to_string()),
         ],
     )));
+    lines.push(entry(
+        text(Key::DeviceReadFormats, language),
+        &[],
+        Command::ReadFormats(source),
+    ));
     lines
 }
 
@@ -241,19 +256,31 @@ impl ScenesRail {
             return;
         }
         let catalog = Arc::clone(&cx.global::<UiServices>().video_devices);
+        let asked = chosen.clone().map(VideoDeviceId::new);
         let spawned = cx.spawn(async move |this, cx| {
-            let listed = cx
+            let (listed, known) = cx
                 .background_executor()
-                .spawn(async move { catalog.devices() })
+                .spawn(async move {
+                    let known = asked.and_then(|id| catalog.known_modes(&id));
+                    (catalog.devices(), known)
+                })
                 .await;
             this.update(cx, |rail, cx| {
                 rail.devices_task = None;
                 rail.captures.devices = match listed {
-                    Ok(list) => Targets::Listed(list.into_iter().map(target_of).collect()),
+                    Ok(list) => {
+                        let list: Vec<_> = list.into_iter().map(target_of).collect();
+                        rail.captures.modes.forget_absent(&list);
+                        Targets::Listed(list)
+                    }
                     Err(error) => Targets::Failed(error_text(&error)),
                 };
                 if let Some(key) = chosen {
-                    rail.read_modes(key, cx);
+                    if let Some(modes) = known {
+                        rail.captures.modes = DeviceModes::Listed { key, modes };
+                    } else {
+                        rail.read_modes(key, cx);
+                    }
                 }
                 rail.rehighlight();
                 cx.notify();
@@ -299,6 +326,21 @@ impl ScenesRail {
             .ok();
         });
         self.modes_task = Some(spawned);
+    }
+
+    /// Read the modes of the device `source` uses again, as the user asked.
+    pub(super) fn read_formats_again(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
+        if let Some(SourceKind::VideoDevice {
+            device: Some(device),
+            ..
+        }) = self.source_kind(source)
+        {
+            if self.captures.modes != DeviceModes::Reading(device.key.clone()) {
+                self.captures.modes = DeviceModes::NotRead;
+                self.read_modes(device.key, cx);
+                cx.notify();
+            }
+        }
     }
 
     /// Entries moved: a menu opened from the keyboard starts on the first

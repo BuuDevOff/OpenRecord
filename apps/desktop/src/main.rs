@@ -106,6 +106,9 @@
 //!   start is a safe one, which opens no saved scene, layout, audio
 //!   routing or plugin, and end the run in four phases within one budget
 //!   ([`lifecycle`], ADR-0219, ADR-0265).
+//! - Wire the folder of repaired copies, the size of the emergency
+//!   reserve and how long crash logs and update installers are kept
+//!   (ADR-0344, [`upkeep`]).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! See `docs/adr/0002-hexagonal-architecture.md`.
@@ -145,6 +148,7 @@ mod sound_notices;
 mod stats;
 mod stream_titles;
 mod studio_wiring;
+mod upkeep;
 mod widgets;
 
 use std::path::Path;
@@ -182,7 +186,7 @@ use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::{ImageFileLoader, ImageSequenceLoader};
-use openrecord_compositor::FolderStingerLoader;
+use openrecord_compositor::{CpuPreviewRenderer, CpuSceneFilterer, FolderStingerLoader};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
@@ -196,10 +200,10 @@ use openrecord_storage::paths::{
 use openrecord_storage::scenes::JsonSceneLibrary;
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
-    FileRemovedDestinations, JsonAudioPresetCodec, JsonAudioRoutingRepository,
-    JsonDestinationRepository, JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles,
-    JsonUploadSettingsStore, OsCredentialStore, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE,
-    UPLOAD_SETTINGS_FILE,
+    AudioRoutingFileError, DestinationFileError, FileRemovedDestinations, JsonAudioPresetCodec,
+    JsonAudioRoutingRepository, JsonDestinationRepository, JsonEffectPresetFiles,
+    JsonPreferencesStore, JsonSceneFiles, JsonUploadSettingsStore, OsCredentialStore,
+    PreferencesFileError, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE, UPLOAD_SETTINGS_FILE,
 };
 use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
@@ -323,6 +327,7 @@ fn main() {
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
+    run.end_at_exit("own files", upkeep::compose(&mut services, &first));
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
@@ -688,6 +693,8 @@ fn open_audio_routing(path: &Path, services: &mut UiServices) -> Option<Arc<Audi
         Ok(opened) => opened,
         Err(error) => {
             warn!(%error, "the audio routing is not loaded for this session");
+            let newer = matches!(error, AudioRoutingFileError::NewerSchema { .. });
+            notices::tell_not_kept(services, newer);
             return None;
         }
     };
@@ -828,9 +835,8 @@ fn update_services() -> UpdateServices {
         UpdatePlatform::DownloadPage
     };
     let installer = installed_here.then(|| {
-        Arc::new(DownloadingInstaller::windows_setup(
-            std::env::temp_dir().join("OpenRecord-update"),
-        )) as Arc<dyn UpdateInstaller>
+        Arc::new(DownloadingInstaller::windows_setup(upkeep::update_folder()))
+            as Arc<dyn UpdateInstaller>
     });
     UpdateServices {
         check: Some(Arc::new(UpdateCheck::new(
@@ -1038,8 +1044,13 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
 fn destinations_in(
     services: &mut UiServices,
     dir: &Path,
-) -> Result<JsonDestinationRepository, impl std::fmt::Display> {
-    JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)).map(|opened| {
+) -> Result<JsonDestinationRepository, DestinationFileError> {
+    let opened =
+        JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)).inspect_err(|error| {
+            let newer = matches!(error, DestinationFileError::NewerSchema { .. });
+            notices::tell_not_kept(services, newer);
+        });
+    opened.map(|opened| {
         if let Some(aside) = &opened.set_aside {
             warn!(
                 moved_to = %file_name(aside),
@@ -1119,6 +1130,8 @@ fn with_preferences_in(mut services: UiServices, dir: &Path) -> UiServices {
         }
         Err(error) => {
             warn!(%error, "preferences are kept in memory for this session");
+            let newer = matches!(error, PreferencesFileError::NewerSchema { .. });
+            notices::tell_not_kept(&mut services, newer);
             services
         }
     }
@@ -1224,11 +1237,15 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             "the scene collection of scenes.json was copied into the library; scenes.json is left as it was"
         ),
         Ok(None) => {}
-        Err(error) => warn!(
-            %error,
-            "scenes.json could not be read and was left as it was; it is not in the library"
-        ),
+        Err(error) => {
+            warn!(
+                %error,
+                "scenes.json could not be read and was left as it was; it is not in the library"
+            );
+            notices::tell_scenes_unread(&mut services);
+        }
     }
+    let open_last = library.read_current().ok().flatten();
     let opened = match SceneCollections::open(Arc::new(library)) {
         Ok(opened) => opened,
         Err(error) => {
@@ -1241,6 +1258,9 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
             key = key.as_str(),
             "a scene collection cannot be read; it is listed and left untouched"
         );
+    }
+    if open_last.is_some_and(|key| opened.unreadable.contains(&key)) {
+        notices::tell_scenes_unread(&mut services);
     }
     if opened.created {
         info!("no scene collection could be opened: an empty one was made");
@@ -1336,8 +1356,8 @@ fn with_studio(
     let program = Arc::new(
         program_preview(scenes, ports, media)
             .with_program(Arc::clone(&studio), StudioCanvas::Pc, Arc::clone(&clock))
-            .with_sound_clock(Arc::clone(&clock))
-            .with_transitions(preview::transitions(clock)),
+            .with_sound_clock(clock)
+            .with_transitions(Arc::new(CpuPreviewRenderer::new())),
     );
     let stingers = Arc::new(StudioStingers::new(
         Arc::clone(&studio),
@@ -1434,24 +1454,17 @@ fn program_preview(
 ) -> ProgramPreviewService {
     media.apply(
         ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
-            .with_filters(preview::filters())
-            .with_gpu_frames(),
+            .with_filters(Arc::new(CpuSceneFilterer::new())),
     )
 }
 
 /// Display and window capture through Windows.Graphics.Capture, or DXGI
 /// Desktop Duplication (displays only, the pointer drawn in) where this
-/// Windows build lacks WGC (ADR-0140); stamped on `clock`. WGC's frames
-/// stay on the previews' device (ADR-0355), the other's are on the CPU.
+/// Windows build lacks WGC (ADR-0140); frames on the CPU, stamped on
+/// `clock`.
 #[cfg(windows)]
 fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    use openrecord_capture::windows::{duplication, WindowsCapturePort};
-    let clock = Arc::clone(clock);
-    let port: Arc<dyn VideoCapturePort> = if WindowsCapturePort::is_supported() {
-        Arc::new(WindowsCapturePort::on_shared_device(clock, preview::CARD))
-    } else {
-        duplication::display_capture_port(clock)
-    };
+    let port = openrecord_capture::windows::duplication::display_capture_port(Arc::clone(clock));
     (Some(port), String::new())
 }
 

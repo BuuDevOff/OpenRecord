@@ -157,13 +157,9 @@ pub enum AudioRoutingError {
     /// of range.
     #[error("the effect preset has no effect, too many, or a value out of range")]
     InvalidEffectPreset,
-    /// The routing cannot hold another input, output or monitoring
-    /// device; nothing changed.
-    #[error("the routing has no room for another input or output")]
+    /// The routing cannot hold another input; nothing changed.
+    #[error("the routing has no room for another input")]
     NoRoom(Vec<RoutingIssue>),
-    /// Another input captures this already; nothing changed.
-    #[error("{0} captures this already")]
-    AlreadyCaptured(String),
     /// No factory effect preset has this index.
     #[error("factory effect preset {0} does not exist")]
     UnknownFactoryPreset(usize),
@@ -450,7 +446,9 @@ impl AudioRoutingService {
     /// other, make one undo step, as [`set_strip`](Self::set_strip) does.
     /// A gain outside `0..=MAX_GAIN`, or no such connection in the draft,
     /// is refused before anything changes; the same gain again changes
-    /// nothing.
+    /// nothing. Of several connections that read `from` at different
+    /// points, it is the first one's; [`set_link_gain`](Self::set_link_gain)
+    /// names one.
     pub fn set_connection_gain(
         &self,
         from: NodeRef,
@@ -471,6 +469,29 @@ impl AudioRoutingService {
         else {
             return Err(AudioRoutingError::NoConnection(from, to));
         };
+        self.set_link_gain(connection, gain, gesture)
+    }
+
+    /// Set the linear gain of `connection`, as
+    /// [`set_connection_gain`](Self::set_connection_gain) does of the one
+    /// between two nodes.
+    pub fn set_link_gain(
+        &self,
+        connection: ConnectionId,
+        gain: f32,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        if !is_valid_gain(gain) {
+            let ends = self
+                .lock()
+                .draft
+                .connection(connection)
+                .map(|c| (c.from, c.to));
+            return Err(ends.map_or(
+                CommandError::UnknownConnection(connection).into(),
+                |(from, to)| AudioRoutingError::InvalidConnectionGain(from, to),
+            ));
+        }
         let target = gesture.map(|g| (g, Gestured::Connection(connection)));
         let mut missing = false;
         let outcome = self.edit_in(target, |draft| {

@@ -183,6 +183,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The notifications of a channel that dropped (ADR-0206).
     (Key::NotifyDroppedOne, "A channel dropped: {reason}."),
     (
+        Key::NotifyDroppedNamed,
+        "{channel} dropped: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedNamed,
+        "{channel} stopped streaming: {reason}.",
+    ),
+    (
         Key::NotifyDroppedMany,
         "{count} channels dropped: {reason}.",
     ),
@@ -212,8 +220,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::GoLiveUploadWarning,
         "The stream needs about {need} kb/s of upload, more than the {usable} kb/s it should \
-         use of {capacity} kb/s ({margin} % kept free for peaks and other traffic). Press Go Live \
-         again to start anyway.",
+         use of {capacity} kb/s ({margin} % kept free for peaks and other traffic). Turn a channel \
+         off or lower the bitrate, or press Go Live again to start anyway.",
     ),
     (
         Key::GoLiveTermsTitle,

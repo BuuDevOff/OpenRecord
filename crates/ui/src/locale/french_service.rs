@@ -248,18 +248,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Aucun encodeur VP9 ne marche ici.",
     ),
     (
-        Key::ServiceRecordingInAv1OnAnEncoder,
-        "Enregistrement en AV1 sur son propre encodeur.",
-    ),
-    (
-        Key::ServiceAv1HasNoWorkingEncoderOn,
-        "Aucun encodeur AV1 ne fonctionne sur cet ordinateur\u{a0}: enregistrement dans le codec habituel.",
-    ),
-    (
-        Key::ServiceNoAv1EncoderWorksHere,
-        "Aucun encodeur AV1 ne marche ici.",
-    ),
-    (
         Key::ServiceNoSceneIsOnAirOn,
         "Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une source à sa scène.",
     ),
@@ -1582,7 +1570,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAlreadyJoinsTheseNodes,
-        "{link} relie déjà ces nœuds",
+        "{link} relie déjà ces nœuds\u{a0}; dupliquez-le pour lire la source à un autre endroit",
+    ),
+    (
+        Key::ServiceAlreadyReadsThatPoint,
+        "{link} lit déjà la source à cet endroit",
+    ),
+    (
+        Key::ServiceEveryPointIsRead,
+        "les liens entre ces nœuds lisent déjà la source à tous les endroits",
     ),
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
@@ -1721,6 +1717,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceTheSystemRandomSourceFailed,
         "la source de hasard du système n’a pas répondu",
+    ),
+    // Files of scenes.
+    (
+        Key::ServiceTheFileIsAnObsCollection,
+        "le fichier est une collection de scènes d’OBS Studio, qu’Open Record ne sait pas importer\u{a0}; ajoutez plutôt vos scènes et leurs sources ici",
     ),
     // Updates and plugins.
     (
@@ -2035,37 +2036,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceThisWindowsAccountCannotBeGiven,
         "Ce compte Windows ne peut pas recevoir la caméra.",
-    ),
-    (
-        Key::ServiceTheListeningDeviceDidNotStart,
-        "Le périphérique d’écoute n’a pas démarré.",
-    ),
-    (
-        Key::ServiceNoListeningDeviceWasFound,
-        "Aucun périphérique d’écoute n’a été trouvé.",
-    ),
-    (
-        Key::ServiceTheListeningDeviceCouldNotBeOpened,
-        "Le périphérique d’écoute n’a pas pu être ouvert.",
-    ),
-    (
-        Key::ServiceTheSoundOfThisVideoStopped,
-        "Le son de cette vidéo s’est arrêté.",
-    ),
-    (
-        Key::ServiceOpenRecordCannotPlaySoundOn,
-        "Open Record ne sait pas encore lire le son sur ce système.",
-    ),
-    (
-        Key::ServiceAPictureOfThisVideoCould,
-        "Une image de cette vidéo n’a pas pu être lue.",
-    ),
-    (
-        Key::ServiceThisPictureCouldNotBeRead,
-        "Cette image n’a pas pu être lue.",
-    ),
-    (
-        Key::ServiceOpenRecordCannotPlayVideosOn,
-        "Open Record ne sait pas encore lire les vidéos sur ce système.",
     ),
 ];

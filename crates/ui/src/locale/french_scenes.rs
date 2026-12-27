@@ -303,6 +303,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le format choisi n’est pas proposé\u{a0}: le plus proche est utilisé.",
     ),
     (Key::DeviceRunsIn, "Fonctionne en {mode}, {format}."),
+    (Key::DeviceReadFormats, "Relire les formats"),
     (Key::DeviceOtherFormat, "Autre format"),
     (
         Key::DeviceOtherFormatSentence,

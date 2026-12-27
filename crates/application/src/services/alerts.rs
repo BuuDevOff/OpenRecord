@@ -7,6 +7,11 @@
 //! tests, whatever its filters, and nowhere else: the service has no way
 //! out to a platform, and a test alert names no viewer.
 //!
+//! Source identifiers are per collection (ADR-0129): a widget is named
+//! with the collection it is of ([`WidgetKey`]), so that the alerts of one
+//! never go on in the widget that has its number once another collection
+//! is opened, whichever view follows the switch first (ADR-0350).
+//!
 //! An alert, a test alert included, is queued only for a widget someone
 //! draws ([`AlertService::watch`]), and the ones it holds go with its last
 //! drawer: a scene does not come on with alerts long gone.
@@ -47,6 +52,29 @@ use openrecord_media_core::VideoFrame;
 
 use crate::ports::alert::AlertWidgetRenderer;
 
+/// An alert widget source: its number, and the collection it is of by the
+/// scene service's `opened()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WidgetKey {
+    opened: u64,
+    source: SourceId,
+}
+
+impl From<(u64, SourceId)> for WidgetKey {
+    /// The source of the collection opened as `opened`.
+    fn from((opened, source): (u64, SourceId)) -> Self {
+        Self { opened, source }
+    }
+}
+
+impl From<SourceId> for WidgetKey {
+    /// The source of the first collection, for a scene service that never
+    /// opens another one.
+    fn from(source: SourceId) -> Self {
+        Self { opened: 0, source }
+    }
+}
+
 /// One alert widget and its alerts.
 struct Lane {
     widget: AlertWidget,
@@ -79,7 +107,7 @@ impl Lane {
 }
 
 struct State {
-    lanes: BTreeMap<SourceId, Lane>,
+    lanes: BTreeMap<WidgetKey, Lane>,
     /// The number of the next watch.
     next_drawer: u64,
     phrases: AlertPhrases,
@@ -177,11 +205,15 @@ impl AlertService {
     /// The alert widgets of the scenes, with their settings. A widget that
     /// stays keeps its alerts, paced by its new settings; a widget gone
     /// takes its alerts with it, once nothing draws it any more.
-    pub fn set_widgets(&self, widgets: impl IntoIterator<Item = (SourceId, AlertWidget)>) {
+    pub fn set_widgets<K: Into<WidgetKey>>(
+        &self,
+        widgets: impl IntoIterator<Item = (K, AlertWidget)>,
+    ) {
         let mut state = self.lock();
         let mut lanes = std::mem::take(&mut state.lanes);
         let mut changed = false;
         for (source, widget) in widgets {
+            let source = source.into();
             let mut lane = if let Some(mut lane) = lanes.remove(&source) {
                 changed |= lane.take_settings(widget);
                 lane
@@ -210,7 +242,12 @@ impl AlertService {
     /// widget at once (the preview, each canvas), and they show the same
     /// alert, each as its own settings say.
     #[must_use]
-    pub fn watch(self: &Arc<Self>, source: SourceId, widget: &AlertWidget) -> AlertWatch {
+    pub fn watch(
+        self: &Arc<Self>,
+        source: impl Into<WidgetKey>,
+        widget: &AlertWidget,
+    ) -> AlertWatch {
+        let source = source.into();
         let mut state = self.lock();
         let drawer = state.next_drawer;
         state.next_drawer += 1;
@@ -231,7 +268,7 @@ impl AlertService {
 
     /// The watch `drawer` of `source` ended. The alerts of a widget nothing
     /// draws any more are forgotten.
-    fn unwatch(&self, source: SourceId, drawer: u64) {
+    fn unwatch(&self, source: WidgetKey, drawer: u64) {
         let mut state = self.lock();
         let Some(lane) = state.lanes.get_mut(&source) else {
             return;
@@ -326,7 +363,7 @@ impl AlertService {
     /// is full.
     pub fn test(
         &self,
-        source: SourceId,
+        source: impl Into<WidgetKey>,
         tag: AlertKindTag,
         platform: PlatformId,
         at: UnixMillis,
@@ -334,7 +371,7 @@ impl AlertService {
         let mut state = self.lock();
         let lane = state
             .lanes
-            .get_mut(&source)
+            .get_mut(&source.into())
             .ok_or(TestAlertRefused::NoWidget)?;
         if lane.drawers.is_empty() {
             return Err(TestAlertRefused::NotDrawn);
@@ -352,15 +389,19 @@ impl AlertService {
     /// the alert whose time is over and starting the next one; `None`
     /// when no alert is shown or the widget is unknown. Drawn with the
     /// settings given last; a drawer asks [`AlertWatch::shown`].
-    pub fn shown(&self, source: SourceId, now: Duration) -> Option<(AlertCard, AlertLook)> {
-        self.shown_to(source, None, now)
+    pub fn shown(
+        &self,
+        source: impl Into<WidgetKey>,
+        now: Duration,
+    ) -> Option<(AlertCard, AlertLook)> {
+        self.shown_to(source.into(), None, now)
     }
 
     /// The same for the watch `drawer`, with its own settings: `None` too
     /// for a platform's alert those leave out.
     fn shown_to(
         &self,
-        source: SourceId,
+        source: WidgetKey,
         drawer: Option<u64>,
         now: Duration,
     ) -> Option<(AlertCard, AlertLook)> {
@@ -401,9 +442,10 @@ impl AlertService {
     pub fn draw(
         &self,
         renderer: &dyn AlertWidgetRenderer,
-        source: SourceId,
+        source: impl Into<WidgetKey>,
         now: Duration,
     ) -> Result<VideoFrame, String> {
+        let source = source.into();
         let widget = self
             .lock()
             .lanes
@@ -429,18 +471,18 @@ impl AlertService {
 
     /// End the alert the widget `source` shows; the next waits for the
     /// gap.
-    pub fn skip(&self, source: SourceId, now: Duration) {
+    pub fn skip(&self, source: impl Into<WidgetKey>, now: Duration) {
         let mut state = self.lock();
-        if let Some(lane) = state.lanes.get_mut(&source) {
+        if let Some(lane) = state.lanes.get_mut(&source.into()) {
             lane.queue.skip(now);
             state.revision = state.revision.wrapping_add(1);
         }
     }
 
     /// Forget every alert of the widget `source`, shown or waiting.
-    pub fn clear(&self, source: SourceId) {
+    pub fn clear(&self, source: impl Into<WidgetKey>) {
         let mut state = self.lock();
-        if let Some(lane) = state.lanes.get_mut(&source) {
+        if let Some(lane) = state.lanes.get_mut(&source.into()) {
             lane.queue.clear();
             state.revision = state.revision.wrapping_add(1);
         }
@@ -449,10 +491,10 @@ impl AlertService {
     /// How many alerts wait for the widget `source`, and how many it
     /// dropped because too many waited.
     #[must_use]
-    pub fn backlog(&self, source: SourceId) -> Option<(usize, u64)> {
+    pub fn backlog(&self, source: impl Into<WidgetKey>) -> Option<(usize, u64)> {
         self.lock()
             .lanes
-            .get(&source)
+            .get(&source.into())
             .map(|lane| (lane.queue.waiting(), lane.queue.dropped()))
     }
 }
@@ -461,7 +503,7 @@ impl AlertService {
 /// the service that this drawer stopped.
 pub struct AlertWatch {
     service: Arc<AlertService>,
-    source: SourceId,
+    source: WidgetKey,
     /// Which drawer of the widget this is.
     drawer: u64,
 }

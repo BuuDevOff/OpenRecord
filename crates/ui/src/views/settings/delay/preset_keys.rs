@@ -57,6 +57,7 @@ fn refusal_text(refusal: &Refusal, keys: &str, language: Language) -> String {
             language,
             &[("keys", keys), ("name", name)],
         ),
+        Refusal::Mixer => fill(Key::HotkeysHeldByMixer, language, &[("keys", keys)]),
         Refusal::Notifications => fill(Key::HotkeyOpensNotifications, language, &[("keys", keys)]),
         Refusal::Unreadable
         | Refusal::ControlKey

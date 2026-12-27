@@ -31,6 +31,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeReplaySavedBody,
         "It is in the recordings folder.",
     ),
+    (Key::SystemNoticeReplayFailed, "Replay not saved"),
+    (
+        Key::SystemNoticeReplayFailedBody,
+        "Open Record says why in its window.",
+    ),
     (Key::SystemNoticeRemuxDone, "Recording converted"),
     (
         Key::SystemNoticeRemuxDoneBody,
@@ -39,7 +44,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SystemNoticeRemuxFailed, "Recording not converted"),
     (
         Key::SystemNoticeRemuxFailedBody,
-        "The recording is kept as it was made. Convert it in the recordings library to see why.",
+        "The recording is kept as it was made. Convert it in the recordings library to see why; if \
+         it has no Convert button there, an MP4 cannot hold its codec, such as VP9.",
     ),
     (Key::SystemNoticeTitleNotSet, "Stream title not set"),
     (
@@ -122,6 +128,67 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::SystemNoticeAudioAsideBody,
         "The default tracks and inputs apply. Set yours again in Settings, Audio. The old file is kept aside.",
+    ),
+    // What became of the settings at a start.
+    (
+        Key::SettingsNewsNewer,
+        "Your settings are from a newer version",
+    ),
+    (
+        Key::SettingsNewsNewerBody,
+        "What you change now is lost when you quit. Update Open Record to get your settings back.",
+    ),
+    (
+        Key::SettingsNewsNotOpened,
+        "Your settings could not be opened",
+    ),
+    (
+        Key::SettingsNewsNotOpenedBody,
+        "What you change now is lost when you quit. Quit, wait a moment, then start Open Record again.",
+    ),
+    (
+        Key::SettingsNewsScenes,
+        "Your scenes could not be opened",
+    ),
+    (
+        Key::SettingsNewsScenesBody,
+        "They are kept, listed in the collections menu. If a newer Open Record saved them, update to get them back.",
+    ),
+    (
+        Key::SettingsNewsImported,
+        "Settings imported",
+    ),
+    (
+        Key::SettingsNewsImportedBody,
+        "Check the folders, the devices and the stream keys. The files they replaced are kept.",
+    ),
+    (
+        Key::SettingsNewsReset,
+        "Settings reset",
+    ),
+    (
+        Key::SettingsNewsResetBody,
+        "The defaults apply again. The files they replaced are kept.",
+    ),
+    (
+        Key::SettingsNewsKeysLeftBody,
+        "Some stream keys could not be deleted. Delete them in the system's credential store.",
+    ),
+    (
+        Key::SettingsNewsUnchanged,
+        "Your settings did not change",
+    ),
+    (
+        Key::SettingsNewsUnreadableBody,
+        "The import or reset that waited is damaged. Do it again in Settings, Advanced.",
+    ),
+    (
+        Key::SettingsNewsPreparedNewerBody,
+        "A newer version prepared the import or reset that waits. Update Open Record to apply it.",
+    ),
+    (
+        Key::SettingsNewsWaitsBody,
+        "The import or reset could not be applied. Open Record tries again at the next start.",
     ),
     // The Hotkeys page, for the keys of the notifications (ADR-0314).
     (

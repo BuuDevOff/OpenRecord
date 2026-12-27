@@ -175,12 +175,10 @@ fn a_screenshot_in_studio_mode_is_the_program_on_air_and_never_the_preview() {
     use openrecord_capture::ImageSequenceLoader;
 
     /// The grey of the first pixel of a saved PNG: its rows are stored as
-    /// they are, after the data chunk's name, 2 bytes of zlib, 5 of the
-    /// block and the row's filter.
+    /// they are, after the 8-byte signature, the 25-byte header chunk, the
+    /// data chunk's 8 bytes, 2 of zlib, 5 of the block and the row's filter.
     fn grey(shot: &Screenshot) -> u8 {
-        let png = std::fs::read(&shot.path).unwrap();
-        let data = png.windows(4).position(|name| name == b"IDAT").unwrap();
-        png[data + 4 + 2 + 5 + 1]
+        std::fs::read(&shot.path).unwrap()[8 + 25 + 8 + 2 + 5 + 1]
     }
 
     let scratch = Scratch::new("screenshot-studio");
@@ -434,6 +432,12 @@ fn the_outputs_are_watched_with_the_levels_of_the_disk_space_settings() {
     assert_eq!(reserves.held(), DEFAULT_RESERVE_BYTES);
     assert!(!save.finish().ran_out);
     assert_eq!(reserves.held(), 0);
+
+    // The next save holds the size chosen since (ADR-0344).
+    preferences.save_emergency_reserve_mib(Some(512)).unwrap();
+    let save = watch.finish(Path::new("Videos"), 1);
+    assert_eq!(reserves.held(), GIB / 2);
+    assert!(!save.finish().ran_out);
 }
 
 /// The app's stem export under a watch that finds free space under the
@@ -675,6 +679,35 @@ impl RecordingStemExporter for UntilCancelled {
         self.work(cancel);
         Err(StemFailure::Stems(StemError::Cancelled))
     }
+}
+
+/// The user presses Cancel once a real export has begun to write: the
+/// recording is all that stays, as it was.
+#[test]
+fn a_stem_export_cancelled_while_it_writes_leaves_only_its_recording() {
+    let scratch = Scratch::new("stems-cancelled");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let source = scratch.0.join("clip.mkv");
+    pcm_recording(&source);
+    let before = std::fs::read(&source).unwrap();
+    let (user, cancel) = cancellation_pair();
+    let mut user = Some(user);
+    let mut written = Vec::new();
+    let ended = stems(0, None).export(
+        &source,
+        &mut |step| {
+            written.push(step.percent());
+            if let Some(user) = user.take() {
+                user.cancel();
+            }
+        },
+        &cancel,
+    );
+    assert_eq!(ended, Err(StemFailure::Stems(StemError::Cancelled)));
+    assert!(user.is_none(), "it had begun to write");
+    assert_ne!(written.last(), Some(&100), "it did not go on to the end");
+    assert_eq!(scratch.names(), ["clip.mkv"]);
+    assert_eq!(std::fs::read(&source).unwrap(), before);
 }
 
 #[test]

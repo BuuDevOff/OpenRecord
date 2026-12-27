@@ -198,6 +198,10 @@ impl GoLive for Live {
     fn retry(&self, _destination: DestinationId) -> Result<(), LiveError> {
         Err(LiveError::NotLive)
     }
+
+    fn set_title(&self, _destination: DestinationId) -> Result<(), LiveError> {
+        Ok(())
+    }
 }
 
 /// Wait for the watch's thread to make `done` true.
@@ -250,6 +254,9 @@ fn nothing_is_read_before_a_start_and_a_recording_that_ends_on_its_own_is_follow
     assert_eq!(next(&heard), (RoutingCondition::Live, false));
     golive.start().unwrap();
     assert_eq!(next(&heard), (RoutingCondition::Live, true));
+    // The control the views hold is this one: it hides nothing of the
+    // stream behind it.
+    assert_eq!(golive.set_title(DestinationId::from_raw(1)), Ok(()));
     // The system is held awake for each, the hold taken just after the
     // engine is told.
     wait_until(|| awake.held(AwakeReason::Streaming) == 1);

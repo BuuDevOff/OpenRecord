@@ -157,6 +157,16 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             NoticeTopic::Storage,
             NoticeTopic::Storage,
             NoticeTopic::Storage,
+            // What became of the settings at a start, nine ways.
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
+            NoticeTopic::Storage,
         ]
     );
 }

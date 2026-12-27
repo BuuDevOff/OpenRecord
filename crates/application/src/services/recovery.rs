@@ -101,6 +101,33 @@ impl RecoveryService {
             .collect()
     }
 
+    /// Repair `session` into `folder` instead of next to it, and validate
+    /// the copy written (ADR-0344).
+    pub fn repair_into(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        folder: &Path,
+        cancel: &CancellationToken,
+    ) -> RepairResult {
+        let repair = self.port.repair_into(session, extent, folder, cancel);
+        let validation = repair
+            .as_ref()
+            .ok()
+            .map(|output| self.port.validate(session, &output.output, cancel));
+        RepairResult {
+            media: session.media.clone(),
+            repair,
+            validation,
+        }
+    }
+
+    /// The files of `folder` named as repaired copies of `session`.
+    #[must_use]
+    pub fn copies_in(&self, session: &SessionScan, folder: &Path) -> Vec<PathBuf> {
+        self.port.copies_in(session, folder)
+    }
+
     /// Check `output`, a repaired copy of `session`, against the
     /// recording.
     pub fn validate(

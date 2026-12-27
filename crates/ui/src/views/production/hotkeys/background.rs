@@ -3,7 +3,8 @@
 //!
 //! The Hotkeys page has a switch for each shortcut the tab can run with
 //! its window behind others: Record, the studio commands, the Instant
-//! Delay shortcuts (TASK.md 17.10d) and those that show a scene. A shortcut
+//! Delay shortcuts (TASK.md 17.10d), those that show a scene and the one
+//! that saves a replay. A shortcut
 //! switched on is registered with the system through the
 //! [`GlobalHotkeys`] port, on its current keys, and its presses reach the
 //! Production view as [`BackgroundPress`] events. When the keys cannot
@@ -38,16 +39,17 @@ use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
     DelayReturnToLive, StudioCanvas, StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
 };
+use crate::views::production::controls::Capture;
 use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
-use crate::views::production::{scene_shortcuts, ProductionView};
+use crate::views::production::{capture_shortcuts, scene_shortcuts, ProductionView};
 
 /// How often the presses are read while shortcuts are registered.
 const POLL: Duration = Duration::from_millis(40);
 
 /// The shortcuts the tab can run in the background: they act without
-/// the window (Record, the studio commands, the Instant Delay shortcuts
-/// and the scenes). The panels and the preview-only layout change the window,
+/// the window (Record, the studio commands, the Instant Delay shortcuts,
+/// the scenes and the replay). The panels and the preview-only layout change the window,
 /// which is behind.
 pub fn offered(id: &str) -> bool {
     [
@@ -60,6 +62,7 @@ pub fn offered(id: &str) -> bool {
     .contains(&id)
         || delay_shortcut(id).is_some()
         || scene_shortcuts::place(id).is_some()
+        || capture_shortcuts::is(id)
 }
 
 /// The Instant Delay shortcut of the action `id`, if it is one.
@@ -106,6 +109,8 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
             .update(cx, |control, cx| control.background_shortcut(shortcut, cx));
     } else if let Some(place) = scene_shortcuts::place(id) {
         scene_shortcuts::show(&view.scenes, place, cx);
+    } else if capture_shortcuts::is(id) {
+        view.run_capture(Capture::Replay, cx);
     }
 }
 

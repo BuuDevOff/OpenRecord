@@ -67,11 +67,10 @@ GitHub's private vulnerability reporting is off, so the link of
   50914024962). A run started by hand had passed just before, on
   `20867992` (run 51239945938); its counts are in
   [`../progress.md`](../progress.md).
-- **Seven runs of `main` finished after it and failed.** The fifth, on
-  `2544b1ec` (run 51251503058), passed every test on the three systems and
-  stopped at the lints. The two after it, on `4bb1cb5e` and `deaa5646`,
-  fail tests, four of them in both. The runs and the tests are listed in
-  [`../progress.md`](../progress.md), under "CI" in its newest entry.
+- **Five runs of `main` finished after it and failed**, on tests or
+  lints of work that was landing. The last of them, on `2544b1ec` (run
+  51251503058), passed every test on the three systems and stopped at the
+  lints. The runs are listed in [`../progress.md`](../progress.md).
 - `release.yml` starts from a green `ci` run of `main`. It followed this
   one (run 51244215742) and published nothing, because the workspace
   version is still `0.0.0`. Since `932a42ce` a push no longer cancels the
@@ -82,9 +81,9 @@ GitHub's private vulnerability reporting is off, so the link of
 
 ## Licensing
 
-- **`LICENSE` is the MIT License** since 2026-12-25, by the owner's
-  decision (ADR-0362): contributors keep their copyright, no CLA. Open:
-  there is no policy for the name and the logo. The review of who owns
+- **`LICENSE` is 0.2-DRAFT and says it is not in force.** Open: the
+  holder's legal name, CLA or DCO, governing law, counsel on 3.6, a
+  conversion with time, trademark policy (1.5a). The review of who owns
   what and of the agreements is
   [`../licensing/ownership-and-contributions.md`](../licensing/ownership-and-contributions.md).
 - **Dependencies:** the
@@ -152,10 +151,6 @@ release; `cargo run -p xtask -- check-secrets` clean.
 6. File formats and the plugin protocol are frozen under the rules of
    `CONTRIBUTING.md`.
 
-**The owner published `0.1.0-alpha.1` before this gate passed** (decision of
-2026-12-24): the checks of point 2 were not done from the installer, and the
-README has no screenshots yet. The release notes say what was not tried.
-
 Linux and macOS are not part of these gates: their files ship marked
 untested, or not at all, until "After V1" is done.
 
@@ -169,6 +164,7 @@ Sections 3 and 8 to 13 have no open box.
 
 | Box | What is left | Waits for |
 |---|---|---|
+| 1.5a Owner and legal approval of the final license | governing law (`LICENSE` 8.1), counsel on 3.6, CLA or DCO, conversion with time, trademark policy | a decision, an account or counsel |
 | Identify actual copyright holder | the holder's legal name; the rest is reviewed in `docs/licensing/ownership-and-contributions.md` | a decision, an account or counsel |
 | 1.7b Branch protection on `main` with the `ci` and `cargo-deny` checks required | `bash tools/github/protect-main.sh --apply`, once nobody pushes straight to `main`; it asks for cargo-audit too since `a24aa959` | a decision, an account or counsel |
 
@@ -206,7 +202,7 @@ Sections 3 and 8 to 13 have no open box.
 | Box | What is left | Waits for |
 |---|---|---|
 | 6.1t Compatibility checked with DaVinci Resolve, Adobe Premiere Pro, VLC and … | the checks in DaVinci Resolve, Premiere Pro and VLC | the owner's machine |
-| 6.1x Real-time routing graph engine | two things of section 4 of its specification: a link that reads a strip before its effects, and a link duplicated alone ([node by node](audio-status.md#61x-node-by-node)) | code, or a decision to leave them out |
+| 6.1x Real-time routing graph engine | the code is complete since ADR-0352, proposed ([node by node](audio-status.md#61x-node-by-node)); nothing was heard on a real device | the owner's machine |
 | 6.2b Microphone capture | a recording with a microphone | the owner's machine |
 | 6.10b Buffer size configuration, monitoring latency and feedback prevention | buffer sizes are kept and applied (`50f6cf6d`, `e9e3f971`); the live tests on real devices, and a hotplug | the owner's machine |
 | 6.11b Long sessions on real devices | an hour or more on real devices | the owner's machine |

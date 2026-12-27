@@ -78,7 +78,8 @@
 //! platforms once the stream runs, on a thread of their own (ADR-0348): a
 //! slow platform holds nothing up, and a start that fails changes no
 //! title. A failure is kept ([`LiveService::metadata_outcomes`]) and never
-//! stops the stream.
+//! stops the stream. A title changed while the stream runs is set again
+//! ([`GoLive::set_title`]), as is the one of a channel started alone.
 //!
 //! # A stream that ends on its own
 //!
@@ -401,7 +402,7 @@ impl LiveService {
                     all_failed_since: None,
                 };
                 drop(state);
-                self.titles.send(&self.state);
+                self.titles.send(&self.state, None);
                 if !started.relayed {
                     self.stop_switched_off(&started.channels);
                 }
@@ -1028,6 +1029,10 @@ impl GoLive for LiveService {
             })
     }
 
+    fn set_title(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.title_again(destination)
+    }
+
     fn start_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
         let (resolved, profiles) = self.target_again(destination)?;
         let gate = |target: &PublishTarget, layout: &StreamLayout| {
@@ -1036,6 +1041,8 @@ impl GoLive for LiveService {
         };
         self.outputs_of(destination)
             .start_stream_destination(destination, resolved, &gate)
+            // Its title may have changed while it was off.
+            .inspect(|()| self.titles.send(&self.state, Some(destination)))
             .map_err(|error| match error {
                 OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
                     LiveError::NotLive

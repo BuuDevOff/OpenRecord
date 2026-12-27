@@ -32,6 +32,7 @@ mod startup;
 mod test_keys;
 mod theme;
 mod tokens;
+mod upkeep;
 mod views;
 
 pub use app::run;
@@ -39,7 +40,7 @@ pub use locale::service_sentence;
 pub use media::MediaServices;
 pub use native::{
     BackgroundEvent, InputNews, Notification, NotificationInbox, NotificationTone, SavedFile,
-    TitleNotSet, TitleProblem,
+    SettingsNews, TitleNotSet, TitleProblem,
 };
 pub use preview_quality::PreviewQuality;
 pub use services::{
@@ -50,6 +51,7 @@ pub use theme::{
     Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA,
     MIN_TEXT_PANEL_ALPHA,
 };
+pub use upkeep::UpkeepServices;
 pub use views::{
     CloseCause, FeedFactory, OnClose, ProductionView, ProjectorHost, ProjectorView,
     RoutingMatrixView, SettingsView, Shell, Tab,

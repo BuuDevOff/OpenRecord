@@ -73,6 +73,32 @@ fn the_dry_run_is_said_in_plain_lines() {
     );
 }
 
+/// Who moves to another computer reads here what to bring along by hand.
+#[test]
+fn the_page_says_what_an_export_never_holds() {
+    let said = |language| crate::locale::text(crate::locale::Key::BackupSecrets, language);
+    let english = said(crate::locale::Language::English);
+    let french = said(crate::locale::Language::French);
+    for left_out in [
+        "Stream keys",
+        "sign-in tokens",
+        "SRT passphrases",
+        "Plugins",
+        "sign-in registrations",
+    ] {
+        assert!(english.contains(left_out), "{left_out}: {english}");
+    }
+    for left_out in [
+        "clés de stream",
+        "jetons de connexion",
+        "phrases secrètes SRT",
+        "plugins",
+        "inscriptions de connexion",
+    ] {
+        assert!(french.contains(left_out), "{left_out}: {french}");
+    }
+}
+
 #[test]
 fn every_outcome_is_a_sentence_that_names_what_happened() {
     let exported = Notice::Exported(ExportReport {

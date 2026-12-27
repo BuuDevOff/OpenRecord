@@ -19,9 +19,7 @@
 //!   name of a conversion while it is written.
 //!
 //! A classic file's duration and tracks are read from its `moov`
-//! ([`crate::classic`]), which the scan does not look into. Each entry
-//! says whether Open Record made its file (ADR-0354): it has a journal,
-//! or it holds the mark its muxers leave ([`crate::origin`]).
+//! ([`crate::classic`]), which the scan does not look into.
 //!
 //! Interrupted recordings are listed from their headers alone, like the
 //! others: the checksums of their journals, which take a read of the
@@ -38,6 +36,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -48,14 +47,13 @@ use openrecord_application::ports::recording_library::{
     Library, LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
 };
 use openrecord_application::ports::recovery::{
-    display_name, Content, FileFingerprint, SessionScan, SessionStatus, TrackKind,
+    display_name, Content, FileFingerprint, RecoveryError, SessionScan, SessionStatus, TrackKind,
     UnrecoverableReason,
 };
 use tracing::{info, warn};
 
 use crate::adapter::{FileRecovery, RecoveryConfig};
 use crate::classic::{read_classic, ClassicMovie};
-use crate::origin::made_here;
 use crate::scanner::{fingerprint_of, is_recent, probe_file};
 
 /// The extension a conversion adds to its file's name while it writes it
@@ -98,6 +96,26 @@ impl FileRecordingLibrary {
     }
 }
 
+/// Why `folder`, which the scan refused with `error`, is not listed.
+fn not_listed(folder: &Path, error: &RecoveryError) -> LibraryError {
+    let RecoveryError::DirectoryUnreadable { kind, .. } = error else {
+        return LibraryError::Scan(error.to_string());
+    };
+    let gone = matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory);
+    match kind {
+        io::ErrorKind::PermissionDenied => LibraryError::Denied,
+        // A drive or a share that is away has no folder above either.
+        _ if folder.ancestors().skip(1).any(is_folder) && gone => LibraryError::Missing,
+        _ if gone || !is_folder(folder) => LibraryError::Unreachable,
+        _ => LibraryError::Scan(error.to_string()),
+    }
+}
+
+/// Whether `folder` names a folder that is there.
+fn is_folder(folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && folder.is_dir()
+}
+
 /// What the index keeps, by path.
 type Kept = HashMap<PathBuf, IndexedRecording>;
 
@@ -133,7 +151,7 @@ impl Listing {
     /// List a recording the scan read.
     fn session(&mut self, session: &SessionScan) {
         let classic = classic_of(session);
-        let Some(entry) = recording_entry(session, classic.as_ref()) else {
+        let Some(entry) = recording_entry(session, classic) else {
             return;
         };
         let journal = session.fingerprints.journal;
@@ -169,8 +187,9 @@ impl RecordingLibrary for FileRecordingLibrary {
             .recovery
             .scan_unknown(folder, in_progress, now, &known)
             .map_err(|error| {
+                let error = not_listed(folder, &error);
                 warn!("the recordings folder could not be listed");
-                LibraryError::Scan(error.to_string())
+                error
             })?;
         let mut listing = Listing::default();
         for recording in &unchanged {
@@ -265,9 +284,9 @@ fn classic_of(session: &SessionScan) -> Option<ClassicMovie> {
 /// if it is one, or `None` when it is not one to list: a file neither the
 /// scan nor its movie takes for a recording, a journal without its file,
 /// the name a conversion took.
-fn recording_entry(session: &SessionScan, classic: Option<&ClassicMovie>) -> Option<LibraryEntry> {
+fn recording_entry(session: &SessionScan, classic: Option<ClassicMovie>) -> Option<LibraryEntry> {
     let state = match session.status {
-        SessionStatus::NotARecording if classic.is_some_and(|movie| movie.ours) => {
+        SessionStatus::NotARecording if classic.as_ref().is_some_and(|movie| movie.ours) => {
             LibraryState::Complete
         }
         SessionStatus::NotARecording
@@ -292,15 +311,10 @@ fn recording_entry(session: &SessionScan, classic: Option<&ClassicMovie>) -> Opt
         session
             .recoverable
             .as_ref()
-            .or(classic.map(|movie| &movie.content)),
+            .or(classic.as_ref().map(|movie| &movie.content)),
     );
     entry.bytes = media.map(|media| media.len);
     entry.modified = media.and_then(|media| media.modified);
-    // Only Open Record writes journals, and only its own outputs are named
-    // as being written; for any other file, what is in it says.
-    entry.made_here = session.journal.is_some()
-        || state == LibraryState::Recording
-        || classic.map_or_else(|| made_here(&session.media), |movie| movie.ours);
     // Complete without fragments to describe: a recording finished in
     // place as classic MP4 (ADR-0264), even when its moov is not read.
     if state == LibraryState::Complete
@@ -375,7 +389,6 @@ fn copy_entry(
     entry.bytes = file.map(|file| file.len);
     entry.modified = file.and_then(|file| file.modified);
     entry.copy_of = Some(source.to_path_buf());
-    entry.made_here = made_here(copy);
     entry
 }
 
@@ -414,8 +427,6 @@ fn described(
         }),
         state,
         copy_of: None,
-        made_here: false,
-        pixels: None,
     }
 }
 

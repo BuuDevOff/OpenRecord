@@ -2,8 +2,8 @@
 //! folder's files in the right rail's dock, newest first, each with its
 //! name, when it was written, how long it lasts, its size and its
 //! container, and what can be done with it: Show in folder, Convert to
-//! MP4 for a finished fragmented MP4 (a copy next to it; the recording
-//! stays), Export stems for a finished recording with sound (each audio
+//! MP4 for a finished recording a classic MP4 can hold (a copy next to it;
+//! the recording stays), Export stems for a finished recording with sound (each audio
 //! track to a WAV file named after it, in a folder next to the recording,
 //! with its progress and a Cancel; ADR-0204), and Delete after a question
 //! that names the file. Delete moves the file, with its recovery journal,
@@ -16,12 +16,15 @@
 //! on the clipboard (ADR-0206). Below them, Sort cycles the order of the
 //! list (newest, oldest, name, largest, longest) and Show which files it
 //! shows (all, finished, repaired copies, those that need a look, those
-//! being recorded), without reading the folder again. A conversion's result is also kept in
-//! the notification centre, as it may end while the user looks
-//! elsewhere. The list is read when the dock opens
-//! and after each conversion, export or deletion, one read at a time
-//! (asked for again meanwhile, the folder is read once more after); the
-//! files being recorded are listed without being read, and cannot be deleted.
+//! being recorded), without reading the folder again. The result of a
+//! conversion or an export is also kept in the notification centre, as it
+//! may end while the user looks elsewhere. The list is read when the dock
+//! opens, after each conversion, export or deletion, and while it is shown
+//! each time Open Record writes or finishes a file there ([`follow`]), one
+//! read at a time (asked for again meanwhile, the folder is read once more
+//! after); the files being recorded are listed without being read, and
+//! cannot be deleted. A subfolder that could not be read is said above the
+//! list.
 //!
 //! Every action works only with its port in
 //! [`crate::media::MediaServices`]: without one the button is drawn
@@ -31,37 +34,37 @@
 //! row's Delete. Every port call runs on the background executor; the
 //! folder opener hands its request to the platform. Nothing here logs a
 //! path.
-//!
-//! The Library tab ([`crate::views::library`]) lists with the same view,
-//! one kind of file at a time ([`tab_list`]).
 
+mod follow;
 mod model;
-pub(in crate::views) mod tab_list;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Role,
-    SharedString, Stateful, Window,
+    div, prelude::*, App, Context, Div, ElementId, FocusHandle, FontWeight, Role, SharedString,
+    Stateful, Window,
 };
 use openrecord_application::cancellation::{cancellation_pair, Canceller};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::RecorderStatus;
-use openrecord_application::ports::recording_library::LibraryKind;
+use openrecord_application::ports::recording_library::{Library, LibraryError};
+use openrecord_application::ports::recordings_folder::FolderSource;
+use openrecord_application::ports::remux::stems::StemsExported;
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::recording_library::{LibraryFilter, LibraryOrder};
+use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
 
 use self::model::{
     name_of, stems_message, Abilities, Allowed, Deletion, LibraryModel, Outcome, ReadAnswer, Row,
     CONVERT_HINT, DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
 };
-use self::tab_list::TabList;
 use super::actions::CloseDrawer;
 use crate::components::{focus_ring, ghost_button, tooltip};
 use crate::locale::{fill, text, Key, Language};
@@ -112,6 +115,50 @@ fn conversion_said(
     }
 }
 
+/// What the library and the notification centre say of a stem export of
+/// `path`, as [`conversion_said`] says it of a conversion: tracks left out
+/// are said in the notification too.
+fn stems_said(
+    path: &Path,
+    result: &Result<StemsExported, StemFailure>,
+    language: Language,
+) -> (Outcome, Option<Notification>) {
+    let outcome = stems_message(path, result);
+    let notification = match (&outcome, result) {
+        (Outcome::StemsExported { skipped, .. }, _) => {
+            let tone = if skipped.is_empty() {
+                NotificationTone::Done
+            } else {
+                NotificationTone::Warning
+            };
+            Some(
+                Notification::new(tone, outcome.say(language))
+                    .with_body(text(Key::LibraryStemsExportedBody, language)),
+            )
+        }
+        (Outcome::StemsNotExported { .. }, Err(failure)) => Some(
+            Notification::new(NotificationTone::Failure, outcome.say(language))
+                .with_body(text(Key::LibraryNotConvertedBody, language))
+                .with_details(failure.to_string()),
+        ),
+        _ => None,
+    };
+    (outcome, notification)
+}
+
+/// What a read of `folder`, named by `source`, says when it `failed`. The
+/// default folder is made by the first recording: before it, it holds
+/// nothing, which is no failure.
+fn not_listed(folder: PathBuf, source: FolderSource, failed: &LibraryError) -> ReadAnswer {
+    if source == FolderSource::Default && *failed == LibraryError::Missing {
+        return ReadAnswer::Listed(Library {
+            folder,
+            ..Library::default()
+        });
+    }
+    ReadAnswer::Problem(failed.to_string())
+}
+
 /// The Tab stops of one row.
 struct RowStops {
     show: FocusHandle,
@@ -144,6 +191,8 @@ struct Stops {
     filter: FocusHandle,
     /// One set per row, by the row's place in the list.
     rows: Vec<RowStops>,
+    /// The file of each set, in the same order.
+    files: Vec<PathBuf>,
     /// The question's Keep, then Delete.
     keep: FocusHandle,
     confirm: FocusHandle,
@@ -159,6 +208,7 @@ impl Stops {
             order: stop(),
             filter: stop(),
             rows: Vec::new(),
+            files: Vec::new(),
             keep: stop(),
             confirm: stop(),
         }
@@ -181,8 +231,6 @@ pub struct LibraryView {
     /// for since it started.
     reading: bool,
     read_again: bool,
-    /// What the list adds in the Library tab; none in the dock.
-    tab: Option<TabList>,
     /// How often it was drawn.
     #[cfg(test)]
     draws: usize,
@@ -208,7 +256,6 @@ impl LibraryView {
             focus_next: None,
             reading: false,
             read_again: false,
-            tab: None,
             #[cfg(test)]
             draws: 0,
         }
@@ -223,11 +270,7 @@ impl LibraryView {
             cx.notify();
             return;
         };
-        let lister = match self.model.kind {
-            Some(LibraryKind::Screenshot) => services.media.screenshots.clone(),
-            _ => services.media.library.clone(),
-        };
-        let Some(lister) = lister else {
+        let Some(lister) = services.media.library.clone() else {
             self.model.unavailable();
             cx.notify();
             return;
@@ -270,7 +313,7 @@ impl LibraryView {
                                 }
                                 match lister.list(&folder, &writing) {
                                     Ok(library) => ReadAnswer::Listed(library),
-                                    Err(error) => ReadAnswer::Problem(error.to_string()),
+                                    Err(error) => not_listed(folder, state.source, &error),
                                 }
                             }
                         },
@@ -295,7 +338,6 @@ impl LibraryView {
                     .apply_read(read, answer, abilities, SystemTime::now())
                 {
                     view.sync_stops(cx);
-                    view.keep_selection(cx);
                     cx.notify();
                 }
             })
@@ -304,22 +346,46 @@ impl LibraryView {
         .detach();
     }
 
-    /// One set of Tab stops per row.
+    /// One set of Tab stops per row. A file keeps its set as the list
+    /// changes, so that the focus stays on it and Enter never acts on the
+    /// file that took its place.
     fn sync_stops(&mut self, cx: &App) {
-        let rows = self.model.rows.len();
-        self.stops.rows.truncate(rows);
-        while self.stops.rows.len() < rows {
-            self.stops.rows.push(RowStops::new(cx));
+        let files = std::mem::take(&mut self.stops.files).into_iter();
+        let mut kept: HashMap<PathBuf, RowStops> = files.zip(self.stops.rows.drain(..)).collect();
+        for row in &self.model.rows {
+            let stops = kept.remove(&row.path);
+            let stops = stops.unwrap_or_else(|| RowStops::new(cx));
+            self.stops.rows.push(stops);
+            self.stops.files.push(row.path.clone());
         }
     }
 
-    /// Open the folder listed.
-    fn open_folder(&self, cx: &App) {
-        let Some(folder) = &self.model.folder else {
+    /// Open the folder listed, once a look on the background executor found
+    /// it there; one that is gone, or that nothing made yet, is said.
+    fn open_folder(&self, cx: &mut Context<'_, Self>) {
+        let Some(folder) = self.model.folder.clone() else {
             return;
         };
         let opener = Arc::clone(&cx.global::<UiServices>().media.opener);
-        opener.open_folder(folder, cx);
+        cx.spawn(async move |this, cx| {
+            let (folder, there, opener) = cx
+                .background_executor()
+                .spawn(async move {
+                    let there = opener.is_there(&folder);
+                    (folder, there, opener)
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if there {
+                    opener.open_folder(&folder, cx);
+                } else {
+                    view.model.message = Some(Outcome::FolderMissing);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Put the name of the folder listed on the clipboard (ADR-0206).
@@ -359,6 +425,7 @@ impl LibraryView {
     /// Show the rows in the next order.
     fn next_order(&mut self, cx: &mut Context<'_, Self>) {
         self.model.next_order();
+        self.sync_stops(cx);
         cx.notify();
     }
 
@@ -366,7 +433,6 @@ impl LibraryView {
     fn next_filter(&mut self, cx: &mut Context<'_, Self>) {
         self.model.next_filter();
         self.sync_stops(cx);
-        self.keep_selection(cx);
         cx.notify();
     }
 
@@ -420,8 +486,9 @@ impl LibraryView {
         let percent = Arc::new(AtomicU8::new(0));
         self.watch_stems(Arc::clone(&percent), cx);
         cx.notify();
+        let language = crate::locale::language(cx);
         cx.spawn(async move |this, cx| {
-            let message = cx
+            let (message, notification) = cx
                 .background_executor()
                 .spawn(async move {
                     let result = stems.export(
@@ -429,10 +496,13 @@ impl LibraryView {
                         &mut |step| percent.store(step.percent(), Ordering::Relaxed),
                         &token,
                     );
-                    stems_message(&path, &result)
+                    stems_said(&path, &result, language)
                 })
                 .await;
             this.update(cx, |view, cx| {
+                if let Some(notification) = notification {
+                    notifications::post(notification, cx);
+                }
                 view.canceller = None;
                 view.stem_percent = None;
                 view.model.finish(message);
@@ -507,16 +577,12 @@ impl LibraryView {
         };
         // The row goes: the focus waits on Refresh.
         self.stops.refresh.focus(window, cx);
-        let release = self.release_for_deletion(&path, cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let message = cx
                 .background_executor()
                 .spawn(async move {
                     let name = name_of(&path);
-                    if let Some(release) = release {
-                        release();
-                    }
                     match files.delete(&path) {
                         Ok(()) => Outcome::Deleted { name },
                         Err(reason) => Outcome::NotDeleted { name, reason },
@@ -753,20 +819,18 @@ impl LibraryView {
             |view, _, cx| view.next_filter(cx),
         )
         .debug_selector(|| "library-filter".to_owned());
-        // Every screenshot is finished: there is nothing to choose from.
-        let filtered = self.model.kind != Some(LibraryKind::Screenshot);
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(spacing::XS))
             .child(order)
-            .children(filtered.then_some(filter))
+            .child(filter)
     }
 
-    /// What can be done with `row`'s file: the buttons, the progress of a
-    /// stem export, and the question when it is asked about it.
-    fn file_actions(
+    /// One recording: its name, its details, where it stands, its
+    /// actions, and the question when it is asked about it.
+    fn row(
         &self,
         index: usize,
         row: &Row,
@@ -774,7 +838,7 @@ impl LibraryView {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Stateful<Div> {
         let stops = &self.stops.rows[index];
         let path = row.path.clone();
         let show = Self::action(
@@ -800,10 +864,7 @@ impl LibraryView {
         let stems = row
             .exportable
             .then(|| self.stems_button(index, row, language, palette, window, cx));
-        let progress = self
-            .model
-            .is_exporting_stems(&row.path)
-            .then(|| self.stems_progress(index, language, palette));
+        let progress = self.progress_of(row, language);
         let path = row.path.clone();
         let delete = Self::action(
             Action {
@@ -824,33 +885,6 @@ impl LibraryView {
         .debug_selector(|| format!("library-delete-{index}"));
         let asked = self.model.question.as_deref() == Some(row.path.as_path());
         let question = asked.then(|| self.question(row, language, palette, window, cx));
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(spacing::XS))
-            .child(show)
-            .children(convert)
-            .children(stems)
-            .child(delete);
-        let mut drawn = vec![buttons.into_any_element()];
-        drawn.extend(progress.map(IntoElement::into_any_element));
-        drawn.extend(question.map(IntoElement::into_any_element));
-        drawn
-    }
-
-    /// One recording: its name, its details, where it stands, its
-    /// actions, and the question when it is asked about it.
-    fn row(
-        &self,
-        index: usize,
-        row: &Row,
-        language: Language,
-        palette: &Palette,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let actions = self.file_actions(index, row, language, palette, window, cx);
         div()
             .id(ElementId::NamedInteger("library-row".into(), index as u64))
             .role(Role::Group)
@@ -884,7 +918,19 @@ impl LibraryView {
                     .text_color(palette.text_muted)
                     .child(text(state, language))
             }))
-            .children(actions)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(show)
+                    .children(convert)
+                    .children(stems)
+                    .child(delete),
+            )
+            .children(progress.map(|said| Self::progress_line(index, said, palette)))
+            .children(question)
     }
 
     /// Convert to MP4, or Cancel while `row` is being converted.
@@ -932,17 +978,28 @@ impl LibraryView {
         .debug_selector(|| format!("library-convert-{index}"))
     }
 
-    /// How far the stem export of row `index` is.
-    fn stems_progress(&self, index: usize, language: Language, palette: &Palette) -> Stateful<Div> {
-        let text: SharedString = fill(
-            Key::LibraryStemsProgress,
-            language,
-            &[("percent", &self.model.progress.unwrap_or(0).to_string())],
-        )
-        .into();
+    /// What runs on `row`: how far its stem export is, or that it is being
+    /// converted.
+    fn progress_of(&self, row: &Row, language: Language) -> Option<SharedString> {
+        if self.model.is_exporting_stems(&row.path) {
+            let percent = self.model.progress.unwrap_or(0).to_string();
+            let said = fill(
+                Key::LibraryStemsProgress,
+                language,
+                &[("percent", &percent)],
+            );
+            return Some(said.into());
+        }
+        self.model
+            .is_converting(&row.path)
+            .then(|| text(Key::LibraryConverting, language).into())
+    }
+
+    /// The line of row `index` that says `text` while a step runs on it.
+    fn progress_line(index: usize, text: SharedString, palette: &Palette) -> Stateful<Div> {
         div()
             .id(ElementId::NamedInteger(
-                "library-stems-progress".into(),
+                "library-progress".into(),
                 index as u64,
             ))
             .role(Role::Status)
@@ -950,7 +1007,7 @@ impl LibraryView {
             .text_size(px(font_size::CAPTION))
             .text_color(palette.text_muted)
             .child(text)
-            .debug_selector(move || format!("library-stems-progress-{index}"))
+            .debug_selector(move || format!("library-progress-{index}"))
     }
 
     /// Export stems, or Cancel while `row`'s stems are being exported.
@@ -1056,52 +1113,6 @@ impl LibraryView {
     }
 }
 
-impl LibraryView {
-    /// What the list says in place of files, if anything.
-    fn placeholder(&self, language: Language, palette: &Palette) -> Option<Stateful<Div>> {
-        self.model.placeholder(language).map(|text| {
-            div()
-                .id("library-placeholder")
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .text_size(px(font_size::CAPTION))
-                .text_color(palette.text_muted)
-                .child(text)
-                .debug_selector(|| "library-placeholder".to_owned())
-        })
-    }
-
-    /// The dock's list: every file with its actions.
-    fn dock_rows(
-        &self,
-        language: Language,
-        palette: &Palette,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let rows: Vec<Stateful<Div>> = self
-            .model
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(index, row, language, palette, window, cx))
-            .collect();
-        div()
-            .id("library-list")
-            .role(Role::List)
-            .aria_label(text(Key::LibraryRecordings, language))
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .children(self.placeholder(language, palette))
-            .children(rows)
-            .into_any_element()
-    }
-}
-
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -1116,11 +1127,6 @@ impl Render for LibraryView {
         let palette = cx.global::<Appearance>().settings.palette();
         let toolbar = self.toolbar(language, &palette, window, cx);
         let arrangement = self.arrangement(language, &palette, window, cx);
-        let list = if self.tab.is_some() {
-            self.tab_rows(language, &palette, window, cx)
-        } else {
-            self.dock_rows(language, &palette, window, cx)
-        };
         let message = self.model.message(language).map(|message| {
             div()
                 .id("library-message")
@@ -1130,6 +1136,33 @@ impl Render for LibraryView {
                 .text_color(palette.text_muted)
                 .child(message)
                 .debug_selector(|| "library-message".to_owned())
+        });
+        let unread = self.model.unread(language).map(|unread| {
+            div()
+                .id("library-unread")
+                .role(Role::Status)
+                .aria_label(unread.clone())
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(unread)
+                .debug_selector(|| "library-unread".to_owned())
+        });
+        let rows: Vec<Stateful<Div>> = self
+            .model
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.row(index, row, language, &palette, window, cx))
+            .collect();
+        let placeholder = self.model.placeholder(language).map(|text| {
+            div()
+                .id("library-placeholder")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(text)
+                .debug_selector(|| "library-placeholder".to_owned())
         });
         div()
             .id("library")
@@ -1141,7 +1174,21 @@ impl Render for LibraryView {
             .child(toolbar)
             .child(arrangement)
             .children(message)
-            .child(list)
+            .children(unread)
+            .child(
+                div()
+                    .id("library-list")
+                    .role(Role::List)
+                    .aria_label(text(Key::LibraryRecordings, language))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .children(placeholder)
+                    .children(rows),
+            )
     }
 }
 

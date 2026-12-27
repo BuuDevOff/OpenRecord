@@ -139,23 +139,27 @@ fn scan_now_waits_for_a_look_and_is_off_where_nothing_can_be_checked() {
 #[test]
 fn the_page_says_where_copies_go_and_that_nothing_expires() {
     for language in Language::ALL {
-        let facts = safety_facts(language);
-        assert_eq!(facts.len(), 5);
+        for chosen in [false, true] {
+            assert_eq!(safety_facts(chosen, 256, language).len(), 5);
+        }
+        let facts = safety_facts(true, 256, language);
         for fact in &facts {
             sentence(fact);
         }
     }
-    let facts = safety_facts(EN);
+    let facts = safety_facts(false, 512, EN);
     assert!(facts
         .iter()
         .any(|fact| fact.contains("next to its recording")));
     assert!(facts.iter().any(|fact| fact.contains("clip.recovered.mp4")));
     assert!(facts.iter().any(|fact| fact.contains("Nothing is removed")));
     assert!(facts.iter().any(|fact| fact.contains("listed again")));
-    assert!(facts.last().is_some_and(|fact| fact.contains("256 MiB")));
-    assert!(safety_facts(FR)
+    assert!(facts.last().is_some_and(|fact| fact.contains("512 MiB")));
+    assert!(safety_facts(false, 512, FR)
         .last()
-        .is_some_and(|fact| fact.contains("256 Mio")));
+        .is_some_and(|fact| fact.contains("512 Mio")));
+    let chosen = safety_facts(true, 512, EN).join(" ");
+    assert!(chosen.contains("the folder you chose") && !chosen.contains("next to"));
 }
 
 /// A recovery port that answers from memory: nothing found before its

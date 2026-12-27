@@ -239,10 +239,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Les journaux vont uniquement sur la sortie standard\u{a0}: Open Record n’écrit \
          aucun fichier journal.",
     ),
-    (
-        Key::PrivacyLater,
-        "Des rapports de plantage sur demande et la conservation des données.",
-    ),
     // Settings > Advanced.
     (
         Key::AdvancedFolderWindows,
@@ -557,12 +553,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          Enregistrement.",
     ),
     (
-        Key::StatusRecoveryLater,
-        "Un dossier à part pour les copies réparées, la durée pendant laquelle les \
-         enregistrements écartés restent hors de la liste, et le choix de la réserve \
-         disque.",
-    ),
-    (
         Key::RecoverySettingsScanSection,
         "Enregistrements inachevés",
     ),
@@ -774,24 +764,47 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Masquer jusqu’au prochain démarrage d’Open Record",
     ),
     (Key::UpdateHide, "Masquer"),
-    // The question at startup.
+    // Why a check or an update failed, and what to do.
     (
-        Key::UpdateAskTitle,
-        "Open Record {version} est disponible",
+        Key::UpdateProblemUnreachable,
+        "GitHub ne répond pas. Vérifiez votre connexion internet, puis réessayez.",
     ),
     (
-        Key::UpdateAskInstall,
-        "Vous avez la {current}. Installer la nouvelle version maintenant\u{a0}? Open Record \
-         la télécharge, se ferme, puis se rouvre tout seul.",
+        Key::UpdateProblemBusy,
+        "GitHub demande de patienter. Réessayez dans une heure.",
     ),
     (
-        Key::UpdateAskDownload,
-        "Vous avez la {current}. Cette copie ne peut pas se remplacer elle-même\u{a0}: Oui \
-         ouvre la page où télécharger la nouvelle version.",
+        Key::UpdateProblemUnavailable,
+        "GitHub n’a pas donné ce qui était demandé. Réessayez plus tard.",
     ),
-    (Key::UpdateYesInstall, "Oui, installer"),
-    (Key::UpdateYesDownload, "Oui, ouvrir la page"),
-    (Key::UpdateNo, "Non"),
+    (
+        Key::UpdateProblemCut,
+        "le téléchargement s’est interrompu. Vérifiez votre connexion internet, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemMismatch,
+        "le programme d’installation n’est pas celui qui a été publié, il a donc été supprimé. Réessayez, ou téléchargez-le depuis Nouveautés.",
+    ),
+    (
+        Key::UpdateProblemNoChecksum,
+        "cette version a été publiée sans de quoi vérifier son programme d’installation, rien n’a donc été téléchargé. Attendez la version suivante.",
+    ),
+    (
+        Key::UpdateProblemDiskFull,
+        "le disque est plein. Libérez de la place, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemNotSaved,
+        "le programme d’installation n’a pas pu être enregistré dans le dossier temporaire. Un antivirus le retient peut-être\u{a0}: attendez un moment, puis réessayez.",
+    ),
+    (
+        Key::UpdateProblemNotStarted,
+        "le programme d’installation n’a pas démarré. Un antivirus l’a peut-être arrêté\u{a0}: réessayez, ou téléchargez-le depuis Nouveautés.",
+    ),
+    (
+        Key::UpdateProblemOther,
+        "quelque chose d’inattendu s’est produit. Réessayez plus tard.",
+    ),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,
@@ -920,7 +933,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          et les plateformes\u{a0}; n’en choisissez une autre que pour un outil qui la demande.",
     ),
     (Key::VideoColourChoice, "Couleur"),
-    (Key::VideoShapeChoice, "Format"),
     (Key::VideoColourName, "Couleur de {name}"),
     (Key::VideoRec709, "Rec. 709"),
     (Key::VideoRec709Full, "Rec. 709, plage complète"),

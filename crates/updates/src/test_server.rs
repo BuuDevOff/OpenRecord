@@ -14,6 +14,9 @@ pub(crate) struct Reply {
     status: u16,
     location: Option<String>,
     body: Vec<u8>,
+    /// How much of the body is sent before the connection is closed; all
+    /// of it, and the connection kept, when `None`.
+    sent: Option<usize>,
 }
 
 impl Reply {
@@ -23,6 +26,16 @@ impl Reply {
             status: 200,
             location: None,
             body: body.to_vec(),
+            sent: None,
+        }
+    }
+
+    /// The whole length is announced, and the connection closed after
+    /// `sent` bytes.
+    pub(crate) fn cut(path: &str, body: &[u8], sent: usize) -> Self {
+        Self {
+            sent: Some(sent),
+            ..Self::ok(path, body)
         }
     }
 
@@ -32,6 +45,7 @@ impl Reply {
             status,
             location: None,
             body: Vec::new(),
+            sent: None,
         }
     }
 
@@ -42,6 +56,7 @@ impl Reply {
             status: 302,
             location: Some(location.to_owned()),
             body: Vec::new(),
+            sent: None,
         }
     }
 }
@@ -112,7 +127,11 @@ fn serve(stream: TcpStream, replies: &[Reply], port: u16, seen: &Mutex<Vec<Strin
         }
         answer.push_str("\r\n");
         let stream = reader.get_mut();
-        if stream.write_all(answer.as_bytes()).is_err() || stream.write_all(&reply.body).is_err() {
+        let sent = reply.sent.unwrap_or(reply.body.len());
+        if stream.write_all(answer.as_bytes()).is_err()
+            || stream.write_all(&reply.body[..sent]).is_err()
+            || reply.sent.is_some()
+        {
             return;
         }
         // The client may send its next request on the same connection.

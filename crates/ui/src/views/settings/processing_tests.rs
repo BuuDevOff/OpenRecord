@@ -141,6 +141,62 @@ fn the_cards_are_listed_when_the_page_opens_and_a_choice_is_saved() {
     assert_eq!(store.processing().unwrap().graphics_card, Some(first));
 }
 
+/// Of two quick changes only the newest is saved: it still has the card of
+/// the first one followed.
+#[test]
+fn threads_chosen_right_after_a_card_do_not_leave_the_card_behind() {
+    let cards = FakeCards::of(&TWO);
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = window(Some(&cards), &store);
+    open(&view, &mut cx, SettingsCategory::Advanced);
+    let card = ProcessingPreferences {
+        graphics_card: Some(cards.cards.lock().unwrap()[1].id),
+        software_threads: None,
+    };
+    let both = ProcessingPreferences {
+        software_threads: NonZeroU8::new(1),
+        ..card
+    };
+    view.update(&mut cx, |view, cx| {
+        view.choose_processing(card, cx);
+        view.choose_processing(both, cx);
+    });
+    draw(&mut cx);
+    assert_eq!(store.processing().unwrap(), both);
+    assert_eq!(cards.chosen.load(Ordering::SeqCst), 1, "followed once");
+}
+
+/// A laptop with a card in a box, and one more that is gone, in the
+/// smallest window: every option can be read and clicked.
+#[test]
+fn the_names_of_several_cards_stay_inside_the_section() {
+    let cards = FakeCards::of(&[
+        (0x8086, 1, "Intel(R) Iris(R) Xe Graphics"),
+        (0x10DE, 2, "NVIDIA GeForce RTX 4070 Laptop GPU"),
+        (0x10DE, 3, "NVIDIA GeForce RTX 3080 Ti"),
+    ]);
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let gone = GraphicsCardId {
+        vendor_id: 0x1002,
+        device_id: 9,
+        copy: 0,
+    };
+    store
+        .save_processing(ProcessingPreferences {
+            graphics_card: Some(gone),
+            software_threads: None,
+        })
+        .unwrap();
+    let (view, mut cx) = window(Some(&cards), &store);
+    cx.simulate_resize(size(px(960.0), px(600.0)));
+    open(&view, &mut cx, SettingsCategory::Advanced);
+    let section = cx.debug_bounds("processing-section").expect("the section");
+    let choice = cx.debug_bounds("processing-card").expect("the choice");
+    assert!(choice.right() <= section.right(), "{choice:?} {section:?}");
+    let row = px(crate::tokens::control::LG);
+    assert!(choice.size.height > row, "on several rows: {choice:?}");
+}
+
 #[test]
 fn a_build_that_does_not_choose_lists_and_saves_nothing() {
     let store = Arc::new(InMemoryPreferencesStore::default());

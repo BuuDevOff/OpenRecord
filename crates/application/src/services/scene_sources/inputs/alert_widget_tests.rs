@@ -306,3 +306,53 @@ fn without_the_alerts_an_alert_widget_is_not_drawn() {
     );
     assert_eq!(rig.renderer.drawings().len(), 0);
 }
+
+/// The preview and a recording follow a collection switch one after the
+/// other, so the widget is drawn all along (ADR-0350).
+#[test]
+fn an_alert_under_way_does_not_go_on_in_the_widget_of_another_collection() {
+    let widget = AlertWidget {
+        shown_secs: 60,
+        ..still()
+    };
+    let mut preview = rig(widget.clone(), true);
+    let mut recording = rig(widget, true);
+    assert_eq!(recording.source, preview.source);
+    // Both draw from one service.
+    recording.alerts = Arc::clone(&preview.alerts);
+    recording.inputs.close_all();
+    recording.inputs = Inputs::new(InputPorts {
+        capture: None,
+        capture_unavailable: "No capture here.".into(),
+        images: Arc::new(NoImages),
+        frame_rate: FrameRate { num: 30, den: 1 },
+    })
+    .with_alerts(Some(AlertPorts {
+        alerts: Arc::clone(&preview.alerts),
+        renderer: Arc::clone(&recording.renderer) as Arc<dyn AlertWidgetRenderer>,
+    }));
+    let needed = HashSet::from([recording.source]);
+    recording
+        .inputs
+        .reconcile(&recording.scenes.snapshot(), &needed);
+    assert_eq!(preview.alerts.receive(&raid("nova")), 1);
+    for view in [&mut preview, &mut recording] {
+        until(view, "the alert", |rig| frame_width(rig) == Some(20));
+    }
+    // The other collection holds the same widget under the same number.
+    for view in [&mut preview, &mut recording] {
+        view.inputs.follow_collection(1);
+        view.inputs.reconcile(&view.scenes.snapshot(), &needed);
+        until(view, "the widget without the alert", |rig| {
+            frame_width(rig) == Some(10)
+        });
+    }
+    let drawn = [&preview, &recording].map(|view| view.renderer.drawings().len());
+    for view in [&mut preview, &mut recording] {
+        for _ in 0..20 {
+            view.inputs.poll();
+        }
+    }
+    let after = [&preview, &recording].map(|view| view.renderer.drawings().len());
+    assert_eq!(after, drawn);
+}

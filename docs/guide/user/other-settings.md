@@ -102,6 +102,13 @@ on it:
   use the network, one in the sandbox cannot.
 - The update check asks GitHub for the list of releases, with no
   account, token or identifier.
+- **Crash logs**: where they are and how many, with **Open folder** and
+  **Delete…**.
+- **How long files are kept**: off unless you turn it on. **Turn on…**
+  first says how many old crash logs and update installers would go, then
+  asks. From then on those older than the days you chose are removed each
+  time Open Record closes. Recordings, copies and settings are never
+  removed.
 - Where each kind of data is kept: destinations, sign-ins, the relay,
   preferences, scenes, the layout, the audio routing, recordings and the
   file of a running Instant Delay.
@@ -111,13 +118,18 @@ on it:
 - **Check now** asks GitHub whether a newer version exists.
 - **Look for updates when Open Record starts**: once per start, in the
   background; a check that gets no answer shows nothing.
-- When a newer version exists, Open Record asks as it starts whether to
-  install it. **No** keeps your version until the next start, which asks
-  again. **Yes**, like **Update** on this page, downloads the installer,
-  checks its SHA-256 against the release's checksum list and starts it;
-  Open Record closes and the installer opens the new version. Nothing is
-  installed while a recording or a stream runs. A portable copy, which no
-  installer put there, opens the download page instead. Releases are not
-  signed yet: the checksum shows the file is the one the release lists,
-  not who published it.
-- A development build never looks for updates, and the page says so.
+- When a newer version exists, a notice says so. **Update** downloads the
+  installer, checks its SHA-256 against the release's checksum list and
+  starts it; Open Record closes and the installer opens it again. Nothing
+  is installed while a recording runs. Releases are not signed yet: the
+  checksum shows the file is the one the release lists, not who
+  published it.
+- **Going back to an older version**: install it from the release page.
+  Settings saved by the newer version are left as they are; the older one
+  says so and starts without them. The first save after an update keeps
+  the file of the version before beside the new one, with its format in
+  its name (`preferences.json.last-v30`): close Open Record and give it its
+  first name back to use it again.
+- A development build, or one whose version is not a release (every
+  build today is `0.0.0`), never looks for updates, and the page says
+  so.

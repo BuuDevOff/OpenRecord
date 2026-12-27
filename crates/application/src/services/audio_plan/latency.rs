@@ -18,8 +18,8 @@
 //! - a node's **arrival** latency is the largest **output** latency among
 //!   the nodes that feed it (0 for a node fed by none), and its output
 //!   latency is its arrival plus its own (its effect chain's);
-//! - each connection is delayed by its target's arrival minus its
-//!   source's output, so every path into a node arrives together.
+//! - each connection is delayed by its target's arrival minus the
+//!   latency of what it reads, so every path into a node arrives together.
 //!
 //! Every path from a node with no input to a node then has the same
 //! latency, that node's output latency; the tests check this against an
@@ -32,9 +32,11 @@
 //!   delays of its neighbours while they play. The monitoring latency of
 //!   ADR-0113 leaves muted connections out because it reports what is
 //!   heard now; this plans what may be heard without a new graph.
-//! - **The tap point does not matter.** A chain runs on the node's
-//!   pre-fader signal once its connections are summed, so its pre-fader
-//!   and post-fader sends both carry its latency.
+//! - **Only a pre-effects tap leaves the node's latency out** (ADR-0352).
+//!   A chain runs on the node's pre-fader signal once its connections are
+//!   summed, so its pre-fader and post-fader sends both carry its latency;
+//!   a connection that reads the node before its effects carries what
+//!   arrived, and waits for the processed one where the two meet.
 //! - **Outputs read side by side** (the tracks of one recording, the
 //!   tracks of one stream) are aligned by [`LatencyPlan::align`], which
 //!   pads each to the slowest of them and reports that common latency;
@@ -52,6 +54,7 @@
 
 use std::collections::HashMap;
 
+use openrecord_domain::audio_routing::TapPoint;
 use thiserror::Error;
 
 use crate::ports::audio_engine::{GraphPlan, NodeKey, ENGINE_SAMPLE_RATE};
@@ -79,6 +82,9 @@ pub struct ConnectionDelay {
     pub from: NodeKey,
     /// Target node.
     pub to: NodeKey,
+    /// The point of the source it reads: two connections may join two
+    /// nodes, one per point.
+    pub tap: TapPoint,
     /// Delay to add on the connection; 0 on the slowest path into `to`.
     pub frames: usize,
 }
@@ -168,9 +174,9 @@ pub fn plan_latency_compensation(
         .iter()
         .map(|c| (index[&c.from], index[&c.to]))
         .collect();
-    let mut feeders: Vec<Vec<usize>> = vec![Vec::new(); graph.nodes.len()];
-    for &(from, to) in &ends {
-        feeders[to].push(from);
+    let mut feeders: Vec<Vec<(usize, TapPoint)>> = vec![Vec::new(); graph.nodes.len()];
+    for (connection, &(from, to)) in graph.connections.iter().zip(&ends) {
+        feeders[to].push((from, connection.tap));
     }
     let mut arrival = vec![0_usize; graph.nodes.len()];
     let mut output = vec![0_usize; graph.nodes.len()];
@@ -178,14 +184,14 @@ pub fn plan_latency_compensation(
         // In topological order every feeder's output is already known.
         arrival[node] = feeders[node]
             .iter()
-            .map(|&from| output[from])
+            .map(|&(from, tap)| tapped(tap, arrival[from], output[from]))
             .max()
             .unwrap_or(0);
         output[node] = arrival[node].saturating_add(node_frames(graph.nodes[node].key));
     }
     let mut connections = Vec::with_capacity(graph.connections.len());
     for (connection, &(from, to)) in graph.connections.iter().zip(&ends) {
-        let frames = arrival[to] - output[from];
+        let frames = arrival[to] - tapped(connection.tap, arrival[from], output[from]);
         if frames > MAX_COMPENSATION_FRAMES {
             return Err(LatencyPlanError::DelayTooLong {
                 from: connection.from,
@@ -196,6 +202,7 @@ pub fn plan_latency_compensation(
         connections.push(ConnectionDelay {
             from: connection.from,
             to: connection.to,
+            tap: connection.tap,
             frames,
         });
     }
@@ -212,6 +219,15 @@ pub fn plan_latency_compensation(
     Ok(LatencyPlan { nodes, connections })
 }
 
+/// The latency of what a connection reads at `tap` of a node whose signal
+/// arrives with latency `arrival` and leaves with `output`.
+fn tapped(tap: TapPoint, arrival: usize, output: usize) -> usize {
+    match tap {
+        TapPoint::PreEffects => arrival,
+        TapPoint::PreFader | TapPoint::PostFader => output,
+    }
+}
+
 impl LatencyPlan {
     /// The latency of node `key`, if it is in the graph.
     #[must_use]
@@ -219,7 +235,18 @@ impl LatencyPlan {
         self.nodes.iter().copied().find(|n| n.key == key)
     }
 
-    /// The delay of the connection from `from` to `to`, if there is one.
+    /// The delay of the connection from `from` to `to` that reads `from`
+    /// at `tap`, if there is one.
+    #[must_use]
+    pub fn link_delay(&self, from: NodeKey, to: NodeKey, tap: TapPoint) -> Option<usize> {
+        self.connections
+            .iter()
+            .find(|c| (c.from, c.to, c.tap) == (from, to, tap))
+            .map(|c| c.frames)
+    }
+
+    /// The delay of the connection from `from` to `to`, if there is one;
+    /// of the first when several join them.
     #[must_use]
     pub fn delay(&self, from: NodeKey, to: NodeKey) -> Option<usize> {
         self.connections

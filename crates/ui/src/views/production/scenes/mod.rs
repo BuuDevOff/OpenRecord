@@ -446,6 +446,7 @@ impl ScenesRail {
         }
         let changed = self.revision != Some(revision);
         self.revision = Some(revision);
+        self.collection.opened = service.opened();
         self.snapshot = service.snapshot();
         self.active = service.active();
         self.undo = service.undo_label();
@@ -1217,6 +1218,11 @@ impl ScenesRail {
 
     /// Run a menu command, closing the menu first.
     fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Command::ReadFormats(source) = command {
+            // The menu stays open to show them.
+            self.read_formats_again(source, cx);
+            return;
+        }
         if let Some(open) = self.menu.take() {
             let canvas = matches!(open.anchor, MenuAnchor::Canvas(_));
             if canvas && command.goes_on_in_the_rail() {

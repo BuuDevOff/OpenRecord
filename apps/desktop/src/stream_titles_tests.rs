@@ -7,10 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_application::ports::destinations::{CredentialKey, CredentialKind};
 use openrecord_application::ports::oauth::{
-    OAuthError, OAuthProviderConfig, OAuthTransport, RedirectConfig, TokenGrant, TokenHint,
+    OAuthProviderConfig, OAuthTransport, RedirectConfig, TokenGrant, TokenHint,
 };
 use openrecord_application::services::destinations::{DestinationDraft, MetadataOutcome};
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -84,6 +83,11 @@ impl HttpExchange for Twitch {
 
 /// The app's services with a sign-in for Twitch.
 pub(crate) fn services() -> UiServices {
+    services_renewing(Arc::new(Tokens))
+}
+
+/// [`services`], whose tokens `transport` renews.
+fn services_renewing(transport: Arc<dyn OAuthTransport>) -> UiServices {
     let provider = OAuthProviderConfig {
         authorization_endpoint: "https://id.example.test/authorize".into(),
         token_endpoint: "https://id.example.test/token".into(),
@@ -98,7 +102,7 @@ pub(crate) fn services() -> UiServices {
         UiServices::in_memory().with_destination_service(),
         BTreeMap::from([(PlatformId::new("twitch"), provider)]),
         SignInPorts {
-            transport: Arc::new(Tokens),
+            transport,
             listener: Arc::new(LoopbackRedirectListener),
             entropy: Arc::new(RingOAuthEntropy::new()),
         },
@@ -214,4 +218,119 @@ fn services_without_a_sign_in_publish_nothing() {
     });
     let services = UiServices::in_memory();
     assert!(publisher_over(&services, unasked, ApiBases::official()).is_none());
+}
+
+/// A token endpoint that gives `token-1`, `token-2` and so on, then
+/// answers `last` once `good` of them were given.
+struct Renewals {
+    good: usize,
+    last: OAuthError,
+    given: Mutex<usize>,
+}
+
+impl OAuthTransport for Renewals {
+    fn exchange_code(
+        &self,
+        _: &OAuthProviderConfig,
+        _: &Secret,
+        _: &Secret,
+        _: &str,
+    ) -> Result<TokenGrant, OAuthError> {
+        Err(OAuthError::Network)
+    }
+
+    fn refresh(&self, _: &OAuthProviderConfig, _: &Secret) -> Result<TokenGrant, OAuthError> {
+        let mut given = self.given.lock().unwrap();
+        if *given == self.good {
+            return Err(self.last.clone());
+        }
+        *given += 1;
+        Ok(TokenGrant {
+            access_token: Secret::new(format!("token-{given}")),
+            refresh_token: None,
+            expires_in: Some(Duration::from_secs(4 * 3600)),
+            scope: None,
+        })
+    }
+
+    fn revoke(&self, _: &OAuthProviderConfig, _: &Secret, _: TokenHint) -> Result<(), OAuthError> {
+        Ok(())
+    }
+}
+
+/// A Twitch that ended the first token before its time.
+#[derive(Default)]
+struct FirstTokenEnded(Mutex<Vec<String>>);
+
+impl HttpExchange for FirstTokenEnded {
+    fn send(&self, _: &MetadataRequest, token: &Secret) -> Result<HttpReply, ExchangeFailed> {
+        self.0.lock().unwrap().push(token.expose().to_owned());
+        Ok(HttpReply {
+            status: if token.expose() == "token-1" {
+                401
+            } else {
+                200
+            },
+            body: br#"{"data":[{"id":"42"}]}"#.to_vec(),
+        })
+    }
+}
+
+#[test]
+fn a_token_the_platform_ended_early_is_renewed_and_what_cannot_be_is_said_as_it_is() {
+    let invalid = || OAuthError::Rejected(ProviderErrorCode::InvalidGrant);
+    for (good, last, comes_to, tokens, told) in [
+        // Renewed once: the title is set and nothing is told.
+        (2, OAuthError::Network, Ok(()), 3, None),
+        // The app's access was revoked on the platform: sign in again.
+        (
+            1,
+            invalid(),
+            Err(MetadataError::SignInExpired),
+            1,
+            Some("problem: Account"),
+        ),
+        // Or it was revoked before the stream.
+        (
+            0,
+            invalid(),
+            Err(MetadataError::SignInExpired),
+            0,
+            Some("problem: Account"),
+        ),
+        // The network is down: signing in again would not help.
+        (
+            0,
+            OAuthError::Network,
+            Err(MetadataError::Unreachable),
+            0,
+            Some("problem: Unreachable"),
+        ),
+    ] {
+        let mut services = services_renewing(Arc::new(Renewals {
+            good,
+            last: last.clone(),
+            given: Mutex::default(),
+        }));
+        let inbox = hand_inbox(&mut services);
+        let id = channel(&services, true);
+        let twitch = Arc::new(FirstTokenEnded::default());
+        let titles = publisher_over(
+            &services,
+            Arc::clone(&twitch) as _,
+            ApiBases::all_at("https://api.example.test"),
+        )
+        .unwrap();
+        assert_eq!(published(&titles), [(id, comes_to)], "{good} {last:?}");
+        assert_eq!(twitch.0.lock().unwrap().len(), tokens, "{good} {last:?}");
+        let waiting = format!("{inbox:?}");
+        match told {
+            Some(told) => assert!(waiting.contains(told), "{waiting}"),
+            None => assert!(!waiting.contains("TitleNotSet"), "{waiting}"),
+        }
+        // An account the platform revoked is no longer shown as connected.
+        let linked = services.accounts.as_ref().unwrap().is_linked(id);
+        assert_eq!(linked, Ok(last != invalid()), "{good} {last:?}");
+        assert!(!waiting.contains("token-"), "{waiting}");
+    }
 }

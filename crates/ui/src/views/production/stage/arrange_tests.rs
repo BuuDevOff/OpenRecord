@@ -15,6 +15,7 @@ use gpui::{
     Window,
 };
 use openrecord_application::in_memory::InMemorySceneRepository;
+use openrecord_application::ports::preferences::HotkeyOverrides;
 use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::canvas::Size;
@@ -161,11 +162,20 @@ fn document() -> SceneDocument {
 /// Production at 1440 x 900 over in-memory services holding one scene
 /// with two colours, the undo history empty.
 pub(super) fn open() -> Opened {
+    open_with(&HotkeyOverrides::new())
+}
+
+/// As [`open`], in an app started with the shortcuts of `saved`.
+pub(super) fn open_with(saved: &HotkeyOverrides) -> Opened {
     let mut app = TestAppContext::single();
     let repository = Arc::new(InMemorySceneRepository::with(document()));
     let service = Arc::new(SceneService::new(repository).expect("the scenes load"));
     let mut services = UiServices::in_memory();
     services.scenes.service = Arc::clone(&service);
+    services
+        .preferences
+        .save_hotkey_overrides(saved)
+        .expect("the shortcuts are saved");
     app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),

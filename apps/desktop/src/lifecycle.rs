@@ -77,6 +77,14 @@ impl FirstSteps {
         self.config_dir.as_deref()
     }
 
+    /// The folder this run writes its crash logs to, `None` when it
+    /// writes none.
+    #[must_use]
+    pub fn crash_log_folder(&self) -> Option<CrashLogFolder> {
+        let dir = self.config_dir.as_deref().filter(|_| self.crash_logs)?;
+        Some(CrashLogFolder::new(dir.join(CRASH_LOG_DIR)))
+    }
+
     /// [`Run::begin`] in the config directory, with this process's
     /// arguments.
     pub fn begin_run(&self) -> Run {

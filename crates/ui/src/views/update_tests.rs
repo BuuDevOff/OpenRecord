@@ -17,11 +17,11 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::ports::updates::{
     CheckedInstaller, PublishedRelease, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
 };
-use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
+use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform, UpdateProblem};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::version::Version;
 
-use super::{UpdateState, UpdateView};
+use super::{problem_key, reason, UpdateState, UpdateView};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -173,19 +173,8 @@ fn services(
     services
 }
 
-/// The notice in its own window, after the check at startup settled, with
-/// its question put aside.
-fn notice(services: UiServices) -> (Entity<UpdateView>, VisualTestContext) {
-    let (view, mut cx) = asked(services);
-    view.update(&mut cx, |view, cx| {
-        view.asking = false;
-        cx.notify();
-    });
-    (view, cx)
-}
-
 /// The notice in its own window, after the check at startup settled.
-fn asked(services: UiServices) -> (Entity<UpdateView>, VisualTestContext) {
+fn notice(services: UiServices) -> (Entity<UpdateView>, VisualTestContext) {
     let mut app = TestAppContext::single();
     app.set_global(services);
     app.set_global(Appearance {
@@ -250,11 +239,15 @@ fn check_now_reports_up_to_date_an_update_or_why_it_failed() {
     let failed = state(&view, &cx);
     assert_eq!(
         failed,
-        UpdateState::CheckFailed("cannot list the releases on GitHub: offline.".to_owned())
+        UpdateState::CheckFailed(
+            "GitHub could not be reached. Check your internet connection, then try again."
+                .to_owned()
+        )
     );
     assert_eq!(
         failed.summary(crate::locale::Language::English),
-        "The check failed: cannot list the releases on GitHub: offline."
+        "The check failed: GitHub could not be reached. Check your internet connection, then \
+         try again."
     );
     assert!(!drawn(&mut cx), "a failed check shows no notice");
 
@@ -398,51 +391,24 @@ fn without_an_installer_update_opens_the_release_page() {
     );
 }
 
+/// Every problem says what to do next, in the language of the interface,
+/// and never in the words of the network or of the system.
 #[test]
-fn yes_installs_the_update_found_at_startup_and_no_keeps_this_version() {
-    let feed = Feed::new(Answer::Releases(vec![release()]));
-    let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let installer = Arc::new(Installer::default());
-    let (view, mut cx) = asked(services(&feed, &preferences, Some(Arc::clone(&installer))));
-    assert!(view.read_with(&cx, |view, _| view.asking()));
-    assert!(!drawn(&mut cx), "the question stands for the notice");
-
-    view.update(&mut cx, |view, cx| view.answer(false, cx));
-    cx.run_until_parked();
-    assert!(!view.read_with(&cx, |view, _| view.asking()));
-    assert!(!drawn(&mut cx), "nothing more is said until the next start");
-    assert_eq!(installer.prepared.load(Ordering::SeqCst), 0, "no download");
-    assert!(
-        matches!(state(&view, &cx), UpdateState::Available(_)),
-        "still offered on the Updates page"
-    );
-
-    let (view, mut cx) = asked(services(&feed, &preferences, Some(Arc::clone(&installer))));
-    assert!(view.read_with(&cx, |view, _| view.asking()), "asked again");
-    view.update(&mut cx, |view, cx| view.answer(true, cx));
-    cx.run_until_parked();
-    assert_eq!(installer.prepared.load(Ordering::SeqCst), 1);
-    assert_eq!(installer.launched.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn the_question_is_for_the_start_and_never_over_a_recording_or_a_stream() {
-    let feed = Feed::new(Answer::Releases(Vec::new()));
-    let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let (view, mut cx) = asked(services(&feed, &preferences, None));
-    feed.answer(Answer::Releases(vec![release()]));
-    view.update(&mut cx, UpdateView::check_now);
-    cx.run_until_parked();
-    assert!(!view.read_with(&cx, |view, _| view.asking()), "asked for");
-    assert!(drawn(&mut cx), "the notice");
-
-    let mut busy = services(&feed, &preferences, None);
-    busy.recorder = Arc::new(Recording);
-    let mut on_air = services(&feed, &preferences, None);
-    on_air.live = Arc::new(OnAir);
-    for services in [busy, on_air] {
-        let (view, mut cx) = asked(services);
-        assert!(!view.read_with(&cx, |view, _| view.asking()));
-        assert!(drawn(&mut cx), "the notice instead");
+fn a_failed_update_says_what_to_do_in_each_language() {
+    use crate::locale::{text, Language};
+    let mut said = std::collections::HashSet::new();
+    for problem in UpdateProblem::ALL {
+        for language in Language::ALL {
+            let sentence = text(problem_key(problem), language);
+            assert!(sentence.ends_with('.'), "{sentence}");
+            // What happened, then what to do.
+            assert!(sentence.matches(". ").count() >= 1, "{sentence}");
+            assert!(said.insert(sentence), "{problem:?} in {language:?}");
+        }
     }
+    let error = ApplicationError::Adapter("the download was cut: io: unexpected end".to_owned());
+    assert_eq!(
+        reason(&error, Language::French),
+        "le téléchargement s’est interrompu. Vérifiez votre connexion internet, puis réessayez."
+    );
 }

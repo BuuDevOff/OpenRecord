@@ -136,7 +136,8 @@ pub(super) fn notification_of(
             .with_body(say(Key::PanelReplayBody))
             .told_outside(BackgroundEvent::ReplaySaved),
         Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason).said())
-            .with_details(reason.clone()),
+            .with_details(reason.clone())
+            .told_outside(BackgroundEvent::ReplayFailed),
     })
 }
 
@@ -357,7 +358,7 @@ mod tests {
             "Could not save the replay: The replay buffer holds nothing to save yet."
         );
         assert_eq!(failed.details, Some(reason));
-        assert_eq!(failed.outside, None);
+        assert_eq!(failed.outside, Some(BackgroundEvent::ReplayFailed));
 
         assert_eq!(
             notification_of(Capture::Screenshot, &Ok(clip("Shot.png"))),

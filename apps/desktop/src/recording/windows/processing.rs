@@ -32,7 +32,7 @@ use openrecord_media_core::{FrameStorage, VideoFrame};
 use tracing::{info, warn};
 
 use super::super::plan::VideoPath;
-use super::prepared::{InUse, PreparedSlot};
+use super::prepared::PreparedSlot;
 use super::{
     media_foundation, prepare, software_scene, Assembly, EncoderChoice, Prepared, WgcVideo,
     WindowsProgram,
@@ -206,6 +206,12 @@ impl WindowsProgram {
         self.follow_card_in(&self.prepared);
     }
 
+    /// Whether the next start is prepared again for the card chosen since,
+    /// nothing running on the one kept.
+    pub(super) fn leaves_its_card(&self) -> bool {
+        self.prepared.is_left_for(self.processing().graphics_card)
+    }
+
     fn follow_card_in(&self, slot: &PreparedSlot) {
         let chosen = self.processing().graphics_card;
         slot.leave_other_card(chosen, || matches!(now(chosen), CardChoice::Card(_)));
@@ -256,7 +262,7 @@ pub(super) fn on_threads(
 #[derive(Debug)]
 pub(super) struct Running {
     converter: Box<dyn FrameConverter>,
-    _on: InUse,
+    _on: Arc<()>,
 }
 
 impl Running {

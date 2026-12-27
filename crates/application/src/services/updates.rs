@@ -1,5 +1,7 @@
 //! Whether a newer Open Record is offered to this build (ADR-0036).
 
+mod problem;
+
 use std::sync::Arc;
 
 use openrecord_domain::version::{offered_update, Version};
@@ -12,6 +14,8 @@ use crate::ports::recorder::{Recorder, RecorderStatus};
 use crate::ports::updates::{
     AvailableUpdate, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
 };
+
+pub use problem::UpdateProblem;
 
 /// The file of every release that holds the SHA-256 of its other files
 /// (ADR-0035).

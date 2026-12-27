@@ -21,6 +21,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeReplaySavedBody,
         "Il est dans le dossier des enregistrements.",
     ),
+    (Key::SystemNoticeReplayFailed, "Replay non enregistré"),
+    (
+        Key::SystemNoticeReplayFailedBody,
+        "Open Record dit pourquoi dans sa fenêtre.",
+    ),
     (Key::SystemNoticeRemuxDone, "Enregistrement converti"),
     (
         Key::SystemNoticeRemuxDoneBody,
@@ -29,7 +34,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SystemNoticeRemuxFailed, "Enregistrement non converti"),
     (
         Key::SystemNoticeRemuxFailedBody,
-        "L’enregistrement est gardé tel quel. Convertissez-le dans la bibliothèque pour savoir pourquoi.",
+        "L’enregistrement est gardé tel quel. Convertissez-le dans la bibliothèque pour savoir \
+         pourquoi\u{a0}; s’il n’y a pas de bouton Convertir, un MP4 ne peut pas contenir son \
+         codec, comme VP9.",
     ),
     (Key::SystemNoticeTitleNotSet, "Titre du direct non défini"),
     (
@@ -114,6 +121,67 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::SystemNoticeAudioAsideBody,
         "Ceux par défaut s’appliquent. Refaites-les dans Paramètres, Audio. L’ancien fichier est gardé.",
+    ),
+    // What became of the settings at a start.
+    (
+        Key::SettingsNewsNewer,
+        "Vos paramètres viennent d’une version plus récente",
+    ),
+    (
+        Key::SettingsNewsNewerBody,
+        "Vos changements seront perdus à la fermeture. Mettez Open Record à jour pour les retrouver.",
+    ),
+    (
+        Key::SettingsNewsNotOpened,
+        "Impossible d’ouvrir vos paramètres",
+    ),
+    (
+        Key::SettingsNewsNotOpenedBody,
+        "Vos changements seront perdus à la fermeture. Quittez Open Record, puis relancez-le.",
+    ),
+    (
+        Key::SettingsNewsScenes,
+        "Impossible d’ouvrir vos scènes",
+    ),
+    (
+        Key::SettingsNewsScenesBody,
+        "Elles sont gardées. Si une version plus récente les a enregistrées, mettez Open Record à jour.",
+    ),
+    (
+        Key::SettingsNewsImported,
+        "Paramètres importés",
+    ),
+    (
+        Key::SettingsNewsImportedBody,
+        "Vérifiez les dossiers, les périphériques et les clés de stream. Les anciens fichiers sont gardés.",
+    ),
+    (
+        Key::SettingsNewsReset,
+        "Paramètres réinitialisés",
+    ),
+    (
+        Key::SettingsNewsResetBody,
+        "Ceux par défaut s’appliquent. Les anciens fichiers sont gardés.",
+    ),
+    (
+        Key::SettingsNewsKeysLeftBody,
+        "Des clés de stream n’ont pas pu être supprimées. Supprimez-les du coffre d’identifiants.",
+    ),
+    (
+        Key::SettingsNewsUnchanged,
+        "Vos paramètres n’ont pas changé",
+    ),
+    (
+        Key::SettingsNewsUnreadableBody,
+        "L’import ou la réinitialisation prévus sont endommagés. Refaites-les dans Paramètres, Avancé.",
+    ),
+    (
+        Key::SettingsNewsPreparedNewerBody,
+        "Une version plus récente a préparé ce changement. Mettez Open Record à jour pour l’appliquer.",
+    ),
+    (
+        Key::SettingsNewsWaitsBody,
+        "Le changement prévu n’a pas pu être appliqué. Open Record réessaie au prochain démarrage.",
     ),
     (
         Key::HotkeyOpensNotifications,

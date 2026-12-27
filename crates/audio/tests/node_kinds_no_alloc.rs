@@ -176,6 +176,12 @@ fn graph(grow: bool) -> GraphPlan {
             link(B, processor(4), None),
             link(A, processor(5), None),
             link(processor(5), track(4), None),
+            // Before the limiter of the processor (ADR-0352), beside the
+            // link after it: a copy of its sound, and a delay line.
+            ConnectionPlan {
+                tap: TapPoint::PreEffects,
+                ..link(processor(1), MASTER, None)
+            },
         ],
     };
     if grow {

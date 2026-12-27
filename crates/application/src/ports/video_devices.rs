@@ -12,6 +12,9 @@
 //!   the backend creates that source, reads its media types and shuts it
 //!   down again without starting a stream.
 //!
+//! [`VideoDeviceCatalog::known_modes`] costs neither: it tells the modes
+//! something that has the device open read already.
+//!
 //! Choosing a mode for a request, and following a device that is unplugged
 //! and plugged back, are pure logic in
 //! [`crate::services::video_devices`]. Capturing a device's frames is the
@@ -199,6 +202,13 @@ pub trait VideoDeviceCatalog: Send + Sync + fmt::Debug {
     /// backend may create the device's source to read them, but never
     /// starts a stream.
     fn modes(&self, id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError>;
+
+    /// The modes of the device `id` as whoever has it open now read them,
+    /// and `None` when nobody has. No device is ever activated for it, so
+    /// it can be asked each time the modes are shown.
+    fn known_modes(&self, _id: &VideoDeviceId) -> Option<Vec<VideoDeviceMode>> {
+        None
+    }
 }
 
 /// The catalog of a build or platform without a video device backend:

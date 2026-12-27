@@ -1227,6 +1227,57 @@ fn a_channel_that_finished_during_an_emergency_is_held_back_when_started_again()
     }
 }
 
+/// The hold ended while the channel was stopped: it takes the delay in
+/// force when it starts, and does not stay held back for good.
+#[test]
+fn a_channel_stopped_during_an_emergency_that_ended_since_plays_when_started_again() {
+    for stop in [DelayedStop::Finish, DelayedStop::SaveRemaining] {
+        for (command, plays) in [
+            (
+                DelayCommand::Target(StreamDelay::from_seconds(1).unwrap()),
+                OutputState::Delayed,
+            ),
+            (DelayCommand::ReturnToLive, OutputState::Disabled),
+        ] {
+            let rig = rig(MemoryStorage::default());
+            let public = rig.add_public();
+            rig.set_delay(1);
+            assert_eq!(rig.live.start(), Ok(2));
+            rig.wait_live();
+            rig.build(1);
+            let output = || {
+                let shown = rig.delay.destinations();
+                shown
+                    .iter()
+                    .find(|d| d.destination == public)
+                    .unwrap()
+                    .output
+            };
+            assert_eq!(
+                rig.delay.command(DelayCommand::EmergencyProtection, false),
+                Ok(())
+            );
+            rig.feed_until("the channel to hold", || {
+                output() == OutputState::ProtectedFallback
+            });
+            assert_eq!(rig.live.stop_delayed(stop, Some(public)), Ok(()));
+            wait_until("the channel to stop", || {
+                let _ = rig.live.status();
+                let statuses = rig.streaming.statuses();
+                statuses
+                    .iter()
+                    .any(|s| s.destination == public && s.status == LinkStatus::Stopped)
+            });
+            assert_eq!(rig.delay.command(command, true), Ok(()));
+            assert!(!rig.delay.holds_back());
+            assert_eq!(rig.live.start_destination(public), Ok(()));
+            rig.wait_live();
+            rig.feed_until("the channel to play", || output() == plays);
+            assert_eq!(rig.live.stop(), Ok(()));
+        }
+    }
+}
+
 #[test]
 fn emergency_protection_ends_at_once_a_stream_that_plays_out() {
     let rig = rig(MemoryStorage::default());

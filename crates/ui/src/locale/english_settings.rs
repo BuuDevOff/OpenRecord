@@ -213,10 +213,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PrivacyNoLogFile,
         "Logs go to standard output only: Open Record writes no log file.",
     ),
-    (
-        Key::PrivacyLater,
-        "Opt-in crash reports and data retention.",
-    ),
     // Settings > Advanced.
     (
         Key::AdvancedFolderWindows,
@@ -496,11 +492,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "While recording, {mib} MiB of the drive is held in reserve and given back before a \
          low-space stop; the levels are on the Recording page.",
     ),
-    (
-        Key::StatusRecoveryLater,
-        "A folder of their own for repaired copies, how long dismissed recordings stay out \
-         of the list, and a choice of the disk reserve.",
-    ),
     (Key::RecoverySettingsScanSection, "Unfinished recordings"),
     (Key::RecoverySettingsScanNow, "Scan now"),
     (
@@ -690,21 +681,47 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateWhatsNew, "What's new"),
     (Key::UpdateHideName, "Hide until Open Record starts again"),
     (Key::UpdateHide, "Hide"),
-    // The question at startup.
-    (Key::UpdateAskTitle, "Open Record {version} is available"),
+    // Why a check or an update failed, and what to do.
     (
-        Key::UpdateAskInstall,
-        "You have {current}. Install the new version now? Open Record downloads it, closes, \
-         and opens again by itself.",
+        Key::UpdateProblemUnreachable,
+        "GitHub could not be reached. Check your internet connection, then try again.",
     ),
     (
-        Key::UpdateAskDownload,
-        "You have {current}. This copy cannot replace itself: Yes opens the page to download \
-         the new version from.",
+        Key::UpdateProblemBusy,
+        "GitHub asks to wait. Try again in an hour.",
     ),
-    (Key::UpdateYesInstall, "Yes, install"),
-    (Key::UpdateYesDownload, "Yes, open the page"),
-    (Key::UpdateNo, "No"),
+    (
+        Key::UpdateProblemUnavailable,
+        "GitHub did not give what was asked. Try again later.",
+    ),
+    (
+        Key::UpdateProblemCut,
+        "the download was cut short. Check your internet connection, then try again.",
+    ),
+    (
+        Key::UpdateProblemMismatch,
+        "the installer is not the one that was published, so it was deleted. Try again, or download it from What's new.",
+    ),
+    (
+        Key::UpdateProblemNoChecksum,
+        "this version was published without what is needed to check its installer, so nothing was downloaded. Wait for the next version.",
+    ),
+    (
+        Key::UpdateProblemDiskFull,
+        "the disk is full. Free some space, then try again.",
+    ),
+    (
+        Key::UpdateProblemNotSaved,
+        "the installer could not be saved in the temporary folder. An antivirus may hold it: wait a moment, then try again.",
+    ),
+    (
+        Key::UpdateProblemNotStarted,
+        "the installer did not start. An antivirus may have stopped it: try again, or download it from What's new.",
+    ),
+    (
+        Key::UpdateProblemOther,
+        "something unexpected happened. Try again later.",
+    ),
     // Settings > Virtual camera.
     (
         Key::CameraNameHelp,
@@ -821,7 +838,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          choose another only for a tool that asks for it.",
     ),
     (Key::VideoColourChoice, "Colour"),
-    (Key::VideoShapeChoice, "Shape"),
     (Key::VideoColourName, "{name} colour"),
     (Key::VideoRec709, "Rec. 709"),
     (Key::VideoRec709Full, "Rec. 709, full range"),

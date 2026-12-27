@@ -258,6 +258,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The chosen format is not offered: the closest one is used.",
     ),
     (Key::DeviceRunsIn, "Runs in {mode}, {format}."),
+    (Key::DeviceReadFormats, "Read the formats again"),
     (Key::DeviceOtherFormat, "Other format"),
     (
         Key::DeviceOtherFormatSentence,

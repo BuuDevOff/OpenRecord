@@ -20,7 +20,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryNoFolderYet,
-        "Aucun dossier d’enregistrement n’a encore été lu.",
+        "Il n’y a pas encore de dossier d’enregistrement à ouvrir.",
     ),
     (
         Key::LibraryEmpty,
@@ -103,7 +103,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDeleteName, "Supprimer {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Mettre {name} dans la Corbeille\u{a0}? Vous pourrez l’en restaurer.",
+        "Mettre {name} dans la Corbeille\u{a0}? Vous pourrez l’en restaurer. Ses copies converties \
+         et ses pistes exportées restent.",
     ),
     (Key::LibraryKeep, "Conserver"),
     (Key::LibraryRecordings, "Enregistrements"),
@@ -174,34 +175,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNoMatch,
         "Aucun enregistrement ici ne correspond au filtre.",
     ),
-    // L’onglet Bibliothèque.
-    (Key::LibraryNoRecordings, "Open Record n’a encore enregistré aucune vidéo dans ce dossier. Appuyez sur Enregistrer dans Production et elle apparaît ici."),
-    (Key::LibraryNoReplays, "Aucun replay dans ce dossier pour l’instant. Enregistrez-en un avec Replay dans Production et il apparaît ici."),
-    (Key::LibraryNoScreenshots, "Aucune capture d’écran dans ce dossier pour l’instant. Prenez-en une avec Capture d’écran dans Production et elle apparaît ici."),
-    (Key::LibraryReplays, "Replays"),
-    (Key::LibraryScreenshots, "Captures d’écran"),
-    (Key::LibraryKinds, "Ce que montre la bibliothèque"),
-    (Key::LibraryPlace, "{index} sur {count}"),
-    (Key::LibraryPrevious, "Précédent"),
-    (Key::LibraryNext, "Suivant"),
-    (Key::LibraryChooseVideo, "Choisissez une vidéo"),
-    (Key::LibraryChooseVideoBody, "Sélectionnez-en une dans la liste pour la regarder ici. Un double-clic la lance aussitôt."),
-    (Key::LibraryChoosePhoto, "Choisissez une capture d’écran"),
-    (Key::LibraryChoosePhotoBody, "Sélectionnez-en une dans la liste pour la voir ici."),
-    (Key::LibraryPlayLater, "Ce fichier est en cours d’enregistrement. Il pourra être lu une fois l’enregistrement terminé."),
-    (Key::LibraryPlayer, "Lecteur vidéo"),
-    (Key::LibraryPlayerUnavailable, "Open Record ne sait pas encore lire les vidéos sur ce système. Afficher dans le dossier permet de l’ouvrir avec un autre programme."),
-    (Key::LibraryOpening, "Ouverture de la vidéo…"),
-    (Key::LibraryPlay, "Lire"),
-    (Key::LibraryPause, "Mettre en pause"),
-    (Key::LibraryPosition, "Position dans la vidéo"),
-    (Key::LibraryMute, "Couper le son du lecteur"),
-    (Key::LibraryUnmute, "Rétablir le son du lecteur"),
-    (Key::LibraryVolume, "Volume du lecteur"),
-    (Key::LibraryPhoto, "Capture d’écran"),
-    (Key::LibraryPhotoUnavailable, "Les images ne peuvent pas être affichées dans cette version."),
-    (Key::LibraryZoom, "Zoom"),
-    (Key::LibraryZoomFit, "Entière"),
     (
         Key::LibraryTrashUnavailable,
         "La suppression met les fichiers à la corbeille, qu’Open Record n’atteint pas encore sur ce système.",
@@ -220,8 +193,41 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryFilterRepaired, "Copies réparées"),
     (Key::LibraryFilterAttention, "À vérifier"),
     (Key::LibraryFilterInProgress, "En cours d’enregistrement"),
+    // The folder and what it does not list.
+    (
+        Key::LibraryFolderMissing,
+        "Le dossier des enregistrements n’est pas là. Le prochain enregistrement le crée\u{a0}; \
+         s’il est sur un autre disque, branchez ce disque.",
+    ),
+    (
+        Key::LibraryUnreadFolder,
+        "{count} sous-dossier n’a pas pu être ouvert\u{a0}: vérifiez ses autorisations. Ses \
+         enregistrements ne sont pas listés.",
+    ),
+    (
+        Key::LibraryUnreadFolders,
+        "{count} sous-dossiers n’ont pas pu être ouverts\u{a0}: vérifiez leurs autorisations. Leurs \
+         enregistrements ne sont pas listés.",
+    ),
+    (Key::LibraryConverting, "Conversion en MP4…"),
+    (
+        Key::LibraryStemsExportedBody,
+        "Le dossier des pistes est à côté de l’enregistrement, qui reste tel quel.",
+    ),
+    (
+        Key::ServiceLibraryFolderMissing,
+        "Le dossier des enregistrements n’est plus là\u{a0}: il a été déplacé, renommé ou supprimé. \
+         Choisissez-le de nouveau dans Paramètres, Enregistrement\u{a0}; sinon, le prochain \
+         enregistrement le recrée, vide.",
+    ),
+    (
+        Key::ServiceLibraryFolderUnreachable,
+        "Le dossier des enregistrements est inaccessible. Branchez son disque ou connectez-vous \
+         à son réseau, puis appuyez sur Actualiser.",
+    ),
+    (
+        Key::ServiceLibraryFolderDenied,
+        "Vous n’avez pas l’autorisation de lire le dossier des enregistrements. Modifiez ses \
+         autorisations, ou choisissez-en un autre dans Paramètres, Enregistrement.",
+    ),
 ];
-
-/// Words French spells as English does.
-#[cfg(test)]
-pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::LibraryReplays, Key::LibraryZoom];

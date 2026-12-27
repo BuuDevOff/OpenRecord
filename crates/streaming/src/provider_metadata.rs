@@ -11,7 +11,8 @@
 //! [`HttpExchange`], which sends it with the access token. A sign-in that
 //! does not name what the request changes is asked first: Twitch for the
 //! signed-in user, YouTube and X for the broadcast waiting to start or
-//! live.
+//! live. A platform that no longer accepts the access token (401) has it
+//! renewed once, and is asked again.
 //!
 //! The endpoints, fields, headers and status codes here are those of the
 //! API references listed in
@@ -146,10 +147,26 @@ impl fmt::Debug for ProviderSession {
 
 /// The sign-ins of the destinations.
 pub trait ProviderSessions: Send + Sync {
-    /// The sign-in of `destination` to `platform`, or `None` when it has
-    /// none.
-    fn session(&self, destination: DestinationId, platform: &PlatformId)
-        -> Option<ProviderSession>;
+    /// The sign-in of `destination` to `platform`.
+    ///
+    /// # Errors
+    ///
+    /// [`MetadataError::NotSignedIn`] when it has none,
+    /// [`MetadataError::SignInExpired`] when the platform no longer renews
+    /// it, and [`MetadataError::Unreachable`] when it could not be renewed
+    /// for now.
+    fn session(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+    ) -> Result<ProviderSession, MetadataError>;
+
+    /// The platform answered 401 to a request signed with the session of
+    /// `destination`: the next [`Self::session`] gives a renewed one, or
+    /// says why there is none.
+    fn refused(&self, destination: DestinationId, platform: &PlatformId) {
+        let _ = (destination, platform);
+    }
 }
 
 /// Where each API is, without a trailing slash.
@@ -278,6 +295,43 @@ impl HttpProviderMetadata {
         }
         Ok(session)
     }
+
+    /// Set `metadata` on `platform`, one of [`PLATFORMS`], signed with
+    /// `session`.
+    fn set(
+        &self,
+        platform: &PlatformId,
+        session: ProviderSession,
+        metadata: &StreamMetadata,
+    ) -> Result<(), MetadataError> {
+        match platform.as_str() {
+            twitch::PLATFORM => {
+                let session = self.on_twitch(session)?;
+                let request = twitch::update(&self.bases.twitch, &session, metadata)?;
+                self.send(&request, &session).map(drop)
+            }
+            kick::PLATFORM => {
+                let request = kick::update(&self.bases.kick, metadata)?;
+                self.send(&request, &session).map(drop)
+            }
+            x::PLATFORM => {
+                let session = self.on_x(session)?;
+                let request = x::update(&self.bases.x, &session, metadata)?;
+                self.send(&request, &session).map(drop)
+            }
+            _ => {
+                // Checked before the read, so a title YouTube would refuse
+                // costs no request.
+                youtube::check(metadata)?;
+                let session = self.on_youtube(session)?;
+                let read = youtube::read(&self.bases.youtube, &session)?;
+                let reply = self.send(&read, &session)?;
+                let kept = youtube::kept_snippet(&reply.body)?;
+                let request = youtube::update(&self.bases.youtube, &session, metadata, &kept)?;
+                self.send(&request, &session).map(drop)
+            }
+        }
+    }
 }
 
 /// What a status code means for the request.
@@ -309,36 +363,21 @@ impl ProviderMetadata for HttpProviderMetadata {
         if metadata.is_empty() {
             return Ok(());
         }
-        let session = self
-            .sessions
-            .session(destination, platform)
-            .ok_or(MetadataError::NotSignedIn)?;
-        match platform.as_str() {
-            twitch::PLATFORM => {
-                let session = self.on_twitch(session)?;
-                let request = twitch::update(&self.bases.twitch, &session, metadata)?;
-                self.send(&request, &session).map(drop)
+        let session = self.sessions.session(destination, platform)?;
+        let refused = session.access_token.clone();
+        match self.set(platform, session, metadata) {
+            Err(MetadataError::SignInExpired) => {}
+            answered => return answered,
+        }
+        // A platform may end a token before its time: a changed password,
+        // a sign-in on another computer. Renewed once, and asked again.
+        self.sessions.refused(destination, platform);
+        match self.sessions.session(destination, platform) {
+            Ok(renewed) if renewed.access_token.expose() != refused.expose() => {
+                self.set(platform, renewed, metadata)
             }
-            kick::PLATFORM => {
-                let request = kick::update(&self.bases.kick, metadata)?;
-                self.send(&request, &session).map(drop)
-            }
-            x::PLATFORM => {
-                let session = self.on_x(session)?;
-                let request = x::update(&self.bases.x, &session, metadata)?;
-                self.send(&request, &session).map(drop)
-            }
-            _ => {
-                // Checked before the read, so a title YouTube would refuse
-                // costs no request.
-                youtube::check(metadata)?;
-                let session = self.on_youtube(session)?;
-                let read = youtube::read(&self.bases.youtube, &session)?;
-                let reply = self.send(&read, &session)?;
-                let kept = youtube::kept_snippet(&reply.body)?;
-                let request = youtube::update(&self.bases.youtube, &session, metadata, &kept)?;
-                self.send(&request, &session).map(drop)
-            }
+            Err(MetadataError::Unreachable) => Err(MetadataError::Unreachable),
+            _ => Err(MetadataError::SignInExpired),
         }
     }
 }

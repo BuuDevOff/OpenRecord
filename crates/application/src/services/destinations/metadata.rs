@@ -426,9 +426,27 @@ impl MetadataPublisher {
     pub fn publish_enabled(
         &self,
         on_air: &dyn Fn() -> bool,
+        done: impl FnMut(MetadataOutcome),
+    ) -> Result<(), DestinationError> {
+        self.publish_those(None, on_air, done)
+    }
+
+    /// [`Self::publish_enabled`] for the destination `only` alone, when one
+    /// is given.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure reading the destinations; nothing is sent then.
+    pub fn publish_those(
+        &self,
+        only: Option<DestinationId>,
+        on_air: &dyn Fn() -> bool,
         mut done: impl FnMut(MetadataOutcome),
     ) -> Result<(), DestinationError> {
         for entry in self.destinations.enabled_metadata()? {
+            if only.is_some_and(|only| only != entry.destination) {
+                continue;
+            }
             if !on_air() {
                 break;
             }

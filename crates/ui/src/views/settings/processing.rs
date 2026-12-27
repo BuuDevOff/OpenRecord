@@ -10,6 +10,7 @@
 
 use std::num::NonZeroU8;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, SharedString};
@@ -24,7 +25,7 @@ use openrecord_application::ApplicationError;
 
 use super::page::{error_note, note};
 use super::SettingsView;
-use crate::components::{choice, glass_panel, section_header, OnChange};
+use crate::components::{glass_panel, section_header, segmented, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -53,6 +54,9 @@ pub(super) struct ProcessingSection {
     pub(super) read: Option<Read>,
     /// Saves the choices in the order they were made.
     saves: SaveOrder,
+    /// Another card was chosen and not followed yet: a newer choice may
+    /// take the place of the save that would have.
+    to_follow: Arc<AtomicBool>,
     /// Why the last choice was not saved.
     pub(super) error: Option<String>,
 }
@@ -284,8 +288,12 @@ impl SettingsView {
         });
         let focus = self.focus.get(id, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
-        choice(id, &labels, selected, &focus, ringed, palette, &on_select)
+        segmented(id, &labels, selected, &focus, ringed, palette, &on_select)
             .aria_label(text(title, locale::language(cx)))
+            // The names of two or three cards do not fit on one row.
+            .flex_wrap()
+            .max_w_full()
+            .debug_selector(move || id.to_owned())
             .into_any_element()
     }
 
@@ -343,6 +351,10 @@ impl SettingsView {
         read.chosen = Ok(next);
         section.error = None;
         let save = section.saves.begin();
+        if another_card {
+            section.to_follow.store(true, Ordering::Release);
+        }
+        let to_follow = Arc::clone(&section.to_follow);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let ordered = save.clone();
@@ -351,7 +363,8 @@ impl SettingsView {
                 .spawn(async move {
                     let result = ordered.run(|| {
                         store.save_processing(next)?;
-                        if another_card {
+                        let left_over = to_follow.swap(false, Ordering::AcqRel);
+                        if another_card || left_over {
                             cards.choice_saved();
                         }
                         Ok::<(), ApplicationError>(())

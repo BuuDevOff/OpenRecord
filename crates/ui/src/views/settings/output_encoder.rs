@@ -13,6 +13,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedString,
@@ -28,7 +29,7 @@ use super::page::{column, error_note, note};
 use super::status_pages::render_status_page;
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    button, choice, field, glass_panel, section_header, toggle, ButtonKind, FieldMessage,
+    button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
     FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
@@ -175,6 +176,11 @@ struct EncoderFields {
     _events: Vec<Subscription>,
 }
 
+/// How often the page asks for an encoder that is not known yet, and how
+/// many times: a minute in all.
+const ENCODER_POLL: Duration = Duration::from_millis(250);
+const ENCODER_POLLS: u32 = 240;
+
 /// The section's state.
 #[derive(Debug, Default)]
 pub(super) struct EncoderSection {
@@ -188,6 +194,9 @@ pub(super) struct EncoderSection {
     reading: bool,
     /// A save is in flight.
     saving: bool,
+    /// The encoder was not known when the page was drawn, and it is asked
+    /// for again.
+    awaited: bool,
     /// The fields, made once the settings are read.
     fields: Option<EncoderFields>,
     /// The line under the section.
@@ -236,9 +245,6 @@ impl EncoderSection {
         }
     }
 }
-
-/// Narrowest one setting of the encoder is drawn beside another.
-const FIELD_MIN: f32 = 220.0;
 
 impl SettingsView {
     /// Read the saved settings on the background executor. Settings that
@@ -408,6 +414,31 @@ impl SettingsView {
         .detach();
     }
 
+    /// Draw the page again once its encoder is known: a graphics card
+    /// chosen just before takes seconds to prepare (ADR-0345), and nothing
+    /// else redraws the page then. A build that names none stops asking.
+    fn await_encoder(&mut self, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.encoder.awaited, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for _ in 0..ENCODER_POLLS {
+                cx.background_executor().timer(ENCODER_POLL).await;
+                let asked_again = this.update(cx, |view, cx| {
+                    let waits = view.encoder.awaited && output_encoder(cx).is_none();
+                    if !waits {
+                        cx.notify();
+                    }
+                    waits
+                });
+                if !asked_again.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// The Output page: what the ports report, then the video encoder
     /// section.
     pub(super) fn render_output(
@@ -432,8 +463,10 @@ impl SettingsView {
             palette,
         ));
         let Some(encoder) = output_encoder(cx) else {
+            self.await_encoder(cx);
             return panel.child(note(text(Key::OutputEncoderUnknown, language), palette));
         };
+        self.encoder.awaited = false;
         if self.encoder.needs_read() {
             self.read_encoder_settings(&encoder, cx);
         }
@@ -466,25 +499,17 @@ impl SettingsView {
             ),
             palette,
         ));
-        // Side by side while each has room.
-        let cell = |shown: Div| shown.flex_1().flex_basis(px(0.0)).min_w(px(FIELD_MIN));
-        let rate = self.rate_choice(&encoder, picked, problems, &view, language, palette, cx);
-        let texts = text_fields(&encoder, picked, &inputs, problems, language, palette);
-        let preset = self.preset_choice(&encoder, picked, &view, language, palette, cx);
-        column = column.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(spacing::L))
-                .child(cell(rate))
-                .child(cell(preset))
-                .children(texts.into_iter().map(cell)),
-        );
+        column = column
+            .child(self.rate_choice(&encoder, picked, problems, &view, language, palette, cx));
+        for shown in text_fields(&encoder, picked, &inputs, problems, language, palette) {
+            column = column.child(shown);
+        }
         if controls.b_frames() == 0 {
             column = column.child(note(text(Key::OutputEncoderNoBFrames, language), palette));
         }
-        column = column.child(self.latency_switch(picked.low_latency, language, palette, cx));
+        column = column
+            .child(self.preset_choice(&encoder, picked, &view, language, palette, cx))
+            .child(self.latency_switch(picked.low_latency, language, palette, cx));
         let buttons = self.encoder_buttons(&encoder, checked.as_ref(), language, palette, cx);
         let notice = self.encoder.notice.as_ref().map(|notice| {
             let said = notice.text(language);
@@ -572,7 +597,7 @@ impl SettingsView {
         let focus = self.focus.get(RATE_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputEncoderRate, language);
-        let choices = choice(
+        let choices = segmented(
             "output-encoder-rate",
             &labels,
             selected,
@@ -623,7 +648,7 @@ impl SettingsView {
         let focus = self.focus.get(PRESET_FOCUS, 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::OutputEncoderPreset, language);
-        let choices = choice(
+        let choices = segmented(
             "output-encoder-preset",
             &labels,
             selected,
@@ -772,7 +797,7 @@ fn picker(
 }
 
 /// `control` under its title.
-fn labelled(title: &'static str, control: impl IntoElement) -> Div {
+fn labelled(title: &'static str, control: Stateful<Div>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1038,5 +1063,49 @@ mod tests {
             let named = output_encoder(cx).expect("named once known");
             assert_eq!(named.controls.descriptor.display_name, "Test encoder");
         });
+    }
+
+    /// A card chosen on the Advanced page is prepared for some seconds: an
+    /// Output page opened meanwhile shows the encoder without a click.
+    #[test]
+    fn a_page_opened_before_the_encoder_is_known_shows_it_by_itself() {
+        use std::sync::Mutex;
+
+        use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity};
+        use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
+
+        use crate::theme::{Appearance, ThemeSettings};
+
+        struct Later(Mutex<Option<OutputEncoder>>);
+
+        impl OutputEncoderSource for Later {
+            fn output_encoder(&self) -> Option<OutputEncoder> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+
+        let later = Arc::new(Later(Mutex::new(None)));
+        let mut services = UiServices::in_memory();
+        services.output_encoder = Arc::clone(&later) as _;
+        let mut app = TestAppContext::single();
+        app.set_global(services);
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        let window = app.open_window(size(px(1200.0), px(900.0)), |_, cx| {
+            SettingsView::new(WeakEntity::new_invalid(), cx)
+        });
+        let view = window.root(&mut app).expect("the view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        view.update(&mut cx, |view, cx| view.select(SettingsCategory::Output, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(ENCODER_POLL * 3);
+        cx.run_until_parked();
+        view.read_with(&cx, |view, _| assert!(view.encoder.fields.is_none()));
+
+        *later.0.lock().unwrap() = Some(test_encoder(false));
+        cx.executor().advance_clock(ENCODER_POLL);
+        cx.run_until_parked();
+        view.read_with(&cx, |view, _| assert!(view.encoder.fields.is_some()));
     }
 }

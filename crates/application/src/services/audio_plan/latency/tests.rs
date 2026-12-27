@@ -84,8 +84,12 @@ fn path_latencies(
             found.push(here);
         }
         for c in graph.connections.iter().filter(|c| c.from == at) {
-            let delay = plan.delay(c.from, c.to).unwrap();
-            walk(graph, plan, own, c.to, here + delay, target, found);
+            let delay = plan.link_delay(c.from, c.to, c.tap).unwrap();
+            let read = match c.tap {
+                TapPoint::PreEffects => so_far,
+                TapPoint::PreFader | TapPoint::PostFader => here,
+            };
+            walk(graph, plan, own, c.to, read + delay, target, found);
         }
     }
     let mut found = Vec::new();
@@ -169,6 +173,39 @@ fn inputs_with_their_own_chains_meet_aligned_at_a_bus() {
     assert_eq!(plan.delay(MIC, MASTER), Some(0));
     assert_eq!(plan.delay(DESKTOP, MASTER), Some(416));
     assert_eq!(plan.node(TRACK_1).unwrap().output, 512);
+    assert_aligned(&g, &plan, &own);
+}
+
+#[test]
+fn a_link_before_the_effects_waits_for_the_one_after_them() {
+    let mut g = graph(
+        &[MIC, DESKTOP, MASTER, TRACK_1],
+        &[
+            (MIC, MASTER),
+            (MIC, MASTER),
+            (DESKTOP, MASTER),
+            (MIC, TRACK_1),
+            (MASTER, TRACK_1),
+        ],
+    );
+    g.connections[0].tap = TapPoint::PreEffects;
+    g.connections[3].tap = TapPoint::PreEffects;
+    let table = [(MIC, 240), (MASTER, 96)];
+    let own = chains(&table);
+    let plan = plan_latency_compensation(&g, &own).unwrap();
+    let delay = |from, to, tap| plan.link_delay(from, to, tap);
+    assert_eq!(delay(MIC, MASTER, TapPoint::PreEffects), Some(240));
+    assert_eq!(delay(MIC, MASTER, TapPoint::PostFader), Some(0));
+    assert_eq!(delay(MIC, MASTER, TapPoint::PreFader), None);
+    assert_eq!(delay(DESKTOP, MASTER, TapPoint::PostFader), Some(240));
+    assert_eq!(delay(MIC, TRACK_1, TapPoint::PreEffects), Some(336));
+    assert_aligned(&g, &plan, &own);
+    // Alone, it waits for nothing: the strip's effects are not on its way.
+    g.connections.retain(|c| c.tap == TapPoint::PreEffects);
+    let plan = plan_latency_compensation(&g, &own).unwrap();
+    assert_eq!(plan.total_delay_frames(), 0);
+    assert_eq!(plan.node(MASTER).unwrap().arrival, 0);
+    assert_eq!(plan.node(MIC).unwrap().output, 240);
     assert_aligned(&g, &plan, &own);
 }
 

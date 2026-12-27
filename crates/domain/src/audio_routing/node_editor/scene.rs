@@ -11,7 +11,8 @@ use super::geometry::{point, LinkCurve, Rect};
 use super::layout::{auto_layout, ROW_GAP};
 use crate::audio_routing::ids::{ConnectionId, GroupId};
 use crate::audio_routing::model::{
-    Bus, BusKind, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, TapPoint,
+    Bus, BusKind, Connection, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument,
+    TapPoint,
 };
 
 /// Width of a node box.
@@ -59,6 +60,27 @@ pub enum PortSide {
     Input,
     /// The right port, where links leave.
     Output,
+}
+
+/// Between two links that join the same nodes, where their curves bend.
+const TWIN_SPACING: f32 = 28.0;
+
+/// How far the curve of `connection` bends down from the straight way: 0
+/// for the only link between its nodes; links that read the source at
+/// several points (ADR-0352) part around it, in the order of the signal.
+fn bend(document: &RoutingDocument, connection: &Connection) -> f32 {
+    document
+        .connections
+        .iter()
+        .filter(|c| c.id != connection.id && c.from == connection.from && c.to == connection.to)
+        .map(|twin| {
+            if twin.tap < connection.tap {
+                TWIN_SPACING / 2.0
+            } else {
+                -TWIN_SPACING / 2.0
+            }
+        })
+        .sum()
 }
 
 /// A box of the editor.
@@ -269,7 +291,7 @@ impl Scene {
             let end = target
                 .input_port()
                 .unwrap_or(point(target.rect.min.x, start.y));
-            let curve = LinkCurve::between(start, end);
+            let curve = LinkCurve::between(start, end).bent(bend(document, connection));
             links.push(SceneLink {
                 connection: connection.id,
                 from: connection.from,
@@ -625,6 +647,36 @@ mod tests {
             assert!(matches!(scene.hit(middle, 3.0), Some(Hit::Link(_))));
         }
         assert_eq!(scene.hit(point(-10_000.0, -10_000.0), 3.0), None);
+    }
+
+    #[test]
+    fn links_between_the_same_boxes_part_and_each_is_hit() {
+        let mut document = placed();
+        let link = document.connections[0].id;
+        let alone = Scene::build(&document, &[]).link(link).unwrap().curve;
+        for _ in 0..2 {
+            crate::audio_routing::node_editor::duplicate_links_command(&mut document, &[link])
+                .unwrap()
+                .unwrap()
+                .apply(&mut document)
+                .unwrap();
+        }
+        let scene = Scene::build(&document, &[]);
+        let mut twins: Vec<&SceneLink> = scene
+            .links()
+            .iter()
+            .filter(|l| l.from == document.connections[0].from)
+            .collect();
+        twins.sort_by_key(|l| l.tap);
+        assert_eq!(twins.len(), 3);
+        let middles: Vec<Point> = twins.iter().map(|l| l.curve.at(0.5)).collect();
+        for (twin, middle) in twins.iter().zip(&middles) {
+            assert_eq!(scene.hit(*middle, 4.0), Some(Hit::Link(twin.connection)));
+            assert!(twin.bounds.contains(*middle));
+            assert_eq!((twin.curve.from, twin.curve.to), (alone.from, alone.to));
+        }
+        assert!(middles[1].y - middles[0].y > 16.0 && middles[2].y - middles[1].y > 16.0);
+        assert_eq!(twins[1].curve, alone, "the middle one keeps the way");
     }
 
     #[test]

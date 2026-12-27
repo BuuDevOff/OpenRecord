@@ -331,6 +331,17 @@ pub(super) const ENTRIES: &[Entry] = &[
         Key::SearchWordsBackground,
         ("hotkey-background", super::hotkeys::FIRST_BACKGROUND_ROW),
     ),
+    // Recovery.
+    section(
+        C::Recovery,
+        Text::Key(Key::CopiesSection),
+        Some(Key::SearchWordsCopies),
+    ),
+    section(
+        C::Recovery,
+        Text::Key(Key::ReserveSection),
+        Some(Key::SearchWordsReserve),
+    ),
     // Plugins.
     section(
         C::Plugins,
@@ -348,6 +359,16 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Privacy.
     section(C::Privacy, Text::Key(Key::PrivacySent), None),
     section(C::Privacy, Text::Key(Key::PrivacyKept), None),
+    section(
+        C::Privacy,
+        Text::Key(Key::CrashSection),
+        Some(Key::SearchWordsCrash),
+    ),
+    section(
+        C::Privacy,
+        Text::Key(Key::KeepSection),
+        Some(Key::SearchWordsKeep),
+    ),
     // Updates.
     section(C::Updates, Text::Key(Key::UpdatesHow), None),
 ];

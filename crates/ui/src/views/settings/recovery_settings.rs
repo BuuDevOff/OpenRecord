@@ -9,16 +9,15 @@
 //! window reads the status again ([`crate::views::recovery::scanned_elsewhere`]).
 //! The switch is read by the composition root as Open Record starts
 //! ([`scans_at_start`](openrecord_application::services::startup_recovery::scans_at_start)),
-//! so a change applies at the next start. Repaired copies are written
-//! next to their recording and nothing expires on its own: the recovery
-//! port offers no other place and no retention, so the page says so
-//! instead of offering a control.
+//! so a change applies at the next start. The folder for repaired copies
+//! and the size of the emergency reserve are set below (`upkeep/`,
+//! ADR-0344); recordings, copies and dismissals never expire, and the
+//! page says so.
 
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Toggled};
-use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
-use openrecord_application::ports::preferences::RecoveryPreferences;
+use openrecord_application::ports::preferences::{default_reserve_mib, RecoveryPreferences};
 use openrecord_application::ports::startup_recovery::{
     RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
@@ -150,11 +149,17 @@ pub(super) fn can_scan(scan: &ScanNow, status: &RecoveryStatus) -> bool {
         )
 }
 
-/// How recordings are kept safe, one sentence each.
-pub(super) fn safety_facts(language: Language) -> Vec<String> {
+/// How recordings are kept safe, one sentence each: with copies in the
+/// folder `chosen` or next to their recording, and `reserve_mib` held
+/// while recording.
+pub(super) fn safety_facts(chosen: bool, reserve_mib: u32, language: Language) -> Vec<String> {
     let mut facts: Vec<String> = [
         Key::StatusRepairCopy,
-        Key::RecoverySettingsCopyPlace,
+        if chosen {
+            Key::CopiesPlaceChosen
+        } else {
+            Key::RecoverySettingsCopyPlace
+        },
         Key::RecoverySettingsNothingRemoved,
         Key::RecoverySettingsDismissed,
     ]
@@ -164,7 +169,7 @@ pub(super) fn safety_facts(language: Language) -> Vec<String> {
     facts.push(fill(
         Key::StatusReserve,
         language,
-        &[("mib", &(DEFAULT_RESERVE_BYTES / (1024 * 1024)).to_string())],
+        &[("mib", &reserve_mib.to_string())],
     ));
     facts
 }
@@ -204,14 +209,14 @@ impl SettingsView {
         if let Some(error) = self.recovery.error_text(language) {
             scan = scan.child(error_note("recovery-error", error, palette));
         }
-        let facts: Vec<SharedString> = safety_facts(language)
+        let kept = &services.preferences;
+        let chosen = kept.repaired_copies_folder().ok().flatten().is_some();
+        let reserve = kept.emergency_reserve_mib().ok().flatten();
+        let reserve = reserve.unwrap_or_else(default_reserve_mib);
+        let facts: Vec<SharedString> = safety_facts(chosen, reserve, language)
             .into_iter()
             .map(SharedString::from)
             .collect();
-        let later = [SharedString::new_static(text(
-            Key::StatusRecoveryLater,
-            language,
-        ))];
         column()
             .child(page_header(
                 category.label_in(language),
@@ -219,14 +224,11 @@ impl SettingsView {
                 palette,
             ))
             .child(scan)
+            .children(self.copies_section(palette, cx))
+            .child(self.reserve_section(palette, cx))
             .child(facts_panel(
                 text(Key::RecoverySettingsKeptSafe, language),
                 &facts,
-                palette,
-            ))
-            .child(facts_panel(
-                text(Key::PageComingLater, language),
-                &later,
                 palette,
             ))
             .into_any_element()

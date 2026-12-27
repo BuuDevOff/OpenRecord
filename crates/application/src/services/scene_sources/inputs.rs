@@ -66,7 +66,6 @@ use self::slideshow::Player;
 use self::sounds::{Playing, Sounds};
 use self::video_file::{Resume, VideoPlayer};
 
-use super::frame_interval;
 use super::layers::FrameInfo;
 use crate::ports::browser_page::PageProblem;
 use crate::ports::capture::{
@@ -117,11 +116,10 @@ struct Live {
 }
 
 impl Live {
-    /// `opened`, read once every `tick`.
-    fn new(opened: VideoCaptureOpenResult, tick: std::time::Duration) -> Self {
+    fn new(opened: VideoCaptureOpenResult) -> Self {
         Self {
             session: opened.session,
-            frames: Newest::follow(opened.frames, tick),
+            frames: Newest::follow(opened.frames),
             events: opened.events,
             signal: true,
         }
@@ -431,6 +429,7 @@ impl Inputs {
             if input.recovery_due(now) {
                 let opening = Opening {
                     source: *id,
+                    opened: self.reconciled,
                     region: input.region,
                     text: None,
                     chat: None,
@@ -541,6 +540,7 @@ impl Inputs {
             };
             let opening = Opening {
                 source: *id,
+                opened: self.opened,
                 region: source.region,
                 text: self.text.as_ref(),
                 chat: self.chat.as_ref(),
@@ -664,6 +664,8 @@ impl Drop for Inputs {
 /// What an input opens with, besides its settings and the ports.
 struct Opening<'a> {
     source: SourceId,
+    /// The collection it is of, by the scene service's `opened()`.
+    opened: u64,
     /// The part of the display a display source keeps.
     region: Option<SourceRegion>,
     text: Option<&'a Arc<dyn TextRasterizer>>,
@@ -760,7 +762,8 @@ impl Input {
             },
             SourceKind::AlertWidget(widget) => match opening.alerts {
                 Some(alerts) => {
-                    State::Alert(Box::new(AlertFeed::open(opening.source, widget, alerts)))
+                    let key = (opening.opened, opening.source).into();
+                    State::Alert(Box::new(AlertFeed::open(key, widget, alerts)))
                 }
                 None => State::Problem("The alert widget is not drawn on the canvas yet.".into()),
             },
@@ -896,7 +899,7 @@ impl Input {
             self.state = State::Problem(lost.into());
             return true;
         }
-        if device_lost || (gpu_frames && live.session.is_device_lost()) {
+        if device_lost {
             self.lose_device(now);
             return true;
         }
@@ -904,7 +907,7 @@ impl Input {
         if signal == Some(false) {
             // Nothing is left to show, and the last picture would
             // stay on air: a game that was closed.
-            while live.frames.take().is_some() {}
+            let _ = live.frames.take();
             self.captured = None;
             return self.frame.take().is_some();
         }
@@ -1070,10 +1073,9 @@ fn open_capture(
         frame_queue_capacity: 2,
         event_queue_capacity: 8,
     };
-    let tick = frame_interval(ports.frame_rate);
     helper("openrecord-preview-capture", move || {
         start_capture(capture.as_ref(), what, &target, config, crop.as_ref())
-            .map(|opened| Opened::Capture(Box::new(Live::new(opened, tick))))
+            .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
     })
 }
 

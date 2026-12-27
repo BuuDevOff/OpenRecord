@@ -904,6 +904,93 @@ fn a_drag_begun_before_a_switch_does_not_land_in_the_new_collection() {
     assert_eq!(rig.service.undo_depth(), 0);
 }
 
+/// The display picker and the file dialogs name a source by its number,
+/// which another collection has too.
+#[test]
+fn what_was_open_on_a_source_does_not_edit_another_collection() {
+    use openrecord_domain::source::SourceKind;
+
+    let source = openrecord_domain::ids::SourceId::from_raw(2);
+    let image = |file: Option<&str>| SourceKind::Image {
+        file: file.map(str::to_owned),
+    };
+    let display = SourceKind::Display {
+        target: None,
+        cursor: true,
+    };
+    let mut rig = open();
+    let becomes = |rig: &Rig, kind: &SourceKind| {
+        rig.service
+            .set_source_kind(source, kind.clone(), None)
+            .unwrap();
+    };
+    let shown = |rig: &Rig| rig.service.snapshot().source(source).unwrap().kind.clone();
+
+    becomes(&rig, &display);
+    frames(&mut rig.cx, 2);
+    rig.rail
+        .update(&mut rig.cx, |rail, cx| rail.open_picker(source, cx));
+    frames(&mut rig.cx, 2);
+    let picker = |rig: &Rig| rig.rail.read_with(&rig.cx, |rail, _| rail.picker.is_some());
+    assert!(picker(&rig));
+    rig.collections.switch(&rig.game).unwrap();
+    becomes(&rig, &display);
+    frames(&mut rig.cx, 3);
+    assert!(!picker(&rig), "it was of the other collection");
+
+    // A dialog open on an image, answered in the same collection, then
+    // after a switch.
+    for switched in [false, true] {
+        becomes(&rig, &image(None));
+        frames(&mut rig.cx, 2);
+        rig.rail
+            .update(&mut rig.cx, |rail, cx| rail.choose_image(source, cx));
+        rig.cx.run_until_parked();
+        assert!(rig.cx.did_prompt_for_paths());
+        if switched {
+            rig.collections.switch(&rig.talk).unwrap();
+            becomes(&rig, &image(None));
+        }
+        rig.cx
+            .simulate_path_prompt_response(|_| Some(vec!["logo.png".into()]));
+        frames(&mut rig.cx, 2);
+        let expected = if switched { None } else { Some("logo.png") };
+        assert_eq!(shown(&rig), image(expected));
+    }
+}
+
+/// The queue of an alert widget is its collection's (ADR-0350).
+#[test]
+fn a_test_alert_goes_to_the_widget_of_the_collection_shown() {
+    use openrecord_domain::source::{AlertKindTag, SourceKindTag};
+
+    let mut rig = open();
+    let alerts = rig
+        .cx
+        .update(|_, cx| Arc::clone(&cx.global::<UiServices>().alerts));
+    let widget = |rig: &Rig| {
+        let kind = SourceKindTag::AlertWidget.default_kind();
+        let (source, _) = rig.service.add_source(MAIN_CAMERA, kind, None).unwrap();
+        source
+    };
+    let former = widget(&rig);
+    frames(&mut rig.cx, 2);
+    let test = |rig: &mut Rig, source| {
+        rig.rail.update(&mut rig.cx, |rail, cx| {
+            rail.test_alert(source, AlertKindTag::Follow, cx);
+        });
+    };
+    test(&mut rig, former);
+    test(&mut rig, former);
+    assert_eq!(alerts.backlog((0, former)), Some((2, 0)));
+
+    rig.collections.switch(&rig.game).unwrap();
+    assert_eq!(widget(&rig), former, "the same number");
+    frames(&mut rig.cx, 2);
+    test(&mut rig, former);
+    assert_eq!(alerts.backlog((1, former)), Some((1, 0)));
+}
+
 #[test]
 fn the_tree_draws_nested_scenes_and_groups_and_edits_them_from_menus() {
     let mut rig = open();

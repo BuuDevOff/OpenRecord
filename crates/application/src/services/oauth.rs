@@ -120,10 +120,13 @@ pub struct OAuthService {
     credentials: Arc<dyn CredentialStore>,
     clock: Arc<dyn OAuthClock>,
     refresh_margin: Duration,
-    /// Access tokens by destination. Also held across a refresh and an
-    /// unlink, so a refresh token is never used twice at once: a platform
-    /// that rotates refresh tokens would refuse the second use.
+    /// Access tokens by destination, never held while a platform is asked.
     access: Mutex<HashMap<DestinationId, CachedAccess>>,
+    /// Held by destination across a refresh and an unlink, so a refresh
+    /// token is never used twice at once: a platform that rotates refresh
+    /// tokens would refuse the second use. A platform that does not answer
+    /// holds up the accounts of no other destination.
+    turns: Mutex<HashMap<DestinationId, Arc<Mutex<()>>>>,
 }
 
 impl fmt::Debug for OAuthService {
@@ -132,6 +135,13 @@ impl fmt::Debug for OAuthService {
             .field("refresh_margin", &self.refresh_margin)
             .finish_non_exhaustive()
     }
+}
+
+/// `mutex`, whose content every writer leaves whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl OAuthService {
@@ -153,6 +163,7 @@ impl OAuthService {
             clock,
             refresh_margin: DEFAULT_REFRESH_MARGIN,
             access: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
         }
     }
 
@@ -204,7 +215,8 @@ impl OAuthService {
             self.transport
                 .exchange_code(provider, &code, &pending.verifier, &redirect_uri)?;
         let destination = pending.destination;
-        let mut access = self.lock();
+        let turn = self.turn(destination);
+        let _held = lock(&turn);
         let refresh_token_stored = if let Some(refresh) = &grant.refresh_token {
             if let Err(error) = self.store(destination, refresh) {
                 // Nothing keeps a token that cannot be stored: revoke it
@@ -218,7 +230,7 @@ impl OAuthService {
             self.delete(destination)?;
             false
         };
-        access.insert(destination, self.cache(&grant));
+        self.keep(destination, self.cache(&grant));
         tracing::info!(destination = destination.get(), "account linked");
         Ok(LinkedAccount {
             granted_scope: grant.scope,
@@ -237,22 +249,23 @@ impl OAuthService {
         destination: DestinationId,
         provider: &OAuthProviderConfig,
     ) -> Result<Secret, OAuthError> {
-        let mut access = self.lock();
+        let turn = self.turn(destination);
+        let _held = lock(&turn);
         let now = self.clock.now();
-        if let Some(cached) = access.get(&destination) {
+        if let Some(cached) = lock(&self.access).get(&destination) {
             if cached.refresh_at.is_none_or(|at| now < at) {
                 return Ok(cached.token.clone());
             }
         }
         let Some(refresh_token) = self.load(destination)? else {
             // No refresh token: the cached token serves until it expires.
-            return Self::held(&mut access, destination, now);
+            return self.held(destination, now);
         };
-        match self.renew(&mut access, destination, provider, &refresh_token) {
+        match self.renew(destination, provider, &refresh_token) {
             Err(error) if error != OAuthError::RelinkRequired => {
                 // The refresh is early: a token that has not expired yet
                 // still serves, and the next call tries again.
-                match access.get(&destination) {
+                match lock(&self.access).get(&destination) {
                     Some(cached) if cached.expires_at.is_some_and(|at| now < at) => {
                         Ok(cached.token.clone())
                     }
@@ -274,23 +287,20 @@ impl OAuthService {
         destination: DestinationId,
         provider: &OAuthProviderConfig,
     ) -> Result<(), OAuthError> {
-        let mut access = self.lock();
+        let turn = self.turn(destination);
+        let _held = lock(&turn);
         match self.load(destination)? {
-            Some(refresh_token) => self
-                .renew(&mut access, destination, provider, &refresh_token)
-                .map(drop),
-            None => Self::held(&mut access, destination, self.clock.now())
+            Some(refresh_token) => self.renew(destination, provider, &refresh_token).map(drop),
+            None => self
+                .held(destination, self.clock.now())
                 .and(Err(OAuthError::NotRenewable)),
         }
     }
 
     /// The cached token of `destination`, which has no refresh token,
     /// while it has not expired.
-    fn held(
-        access: &mut HashMap<DestinationId, CachedAccess>,
-        destination: DestinationId,
-        now: Instant,
-    ) -> Result<Secret, OAuthError> {
+    fn held(&self, destination: DestinationId, now: Instant) -> Result<Secret, OAuthError> {
+        let mut access = lock(&self.access);
         match access.get(&destination) {
             Some(cached) if cached.expires_at.is_none_or(|at| now < at) => Ok(cached.token.clone()),
             Some(_) => {
@@ -301,12 +311,12 @@ impl OAuthService {
         }
     }
 
-    /// Exchange `refresh_token` for a fresh access token, cached in
-    /// `access`. One the platform refuses as `invalid_grant` is forgotten
-    /// with the cached token; any other failure keeps both.
+    /// Exchange `refresh_token` for a fresh access token, kept from then
+    /// on. One the platform refuses as `invalid_grant` is forgotten with
+    /// the cached token; any other failure keeps both. The caller has the
+    /// destination's turn.
     fn renew(
         &self,
-        access: &mut HashMap<DestinationId, CachedAccess>,
         destination: DestinationId,
         provider: &OAuthProviderConfig,
         refresh_token: &Secret,
@@ -316,7 +326,7 @@ impl OAuthService {
             Ok(grant) => {
                 let cached = self.cache(&grant);
                 let token = cached.token.clone();
-                access.insert(destination, cached);
+                self.keep(destination, cached);
                 // A rotated refresh token replaces the old one; none
                 // means the old one stays valid.
                 if let Some(rotated) = &grant.refresh_token {
@@ -326,7 +336,7 @@ impl OAuthService {
                 Ok(token)
             }
             Err(OAuthError::Rejected(ProviderErrorCode::InvalidGrant)) => {
-                access.remove(&destination);
+                lock(&self.access).remove(&destination);
                 self.delete(destination)?;
                 tracing::warn!(
                     destination = destination.get(),
@@ -346,7 +356,7 @@ impl OAuthService {
     /// cached or the platform gave no lifetime.
     #[must_use]
     pub fn refresh_due(&self, destination: DestinationId) -> Option<Instant> {
-        self.lock()
+        lock(&self.access)
             .get(&destination)
             .and_then(|cached| cached.refresh_at)
     }
@@ -355,14 +365,14 @@ impl OAuthService {
     /// a platform API refused it: the next [`Self::access_token`]
     /// refreshes.
     pub fn forget_access_token(&self, destination: DestinationId) {
-        self.lock().remove(&destination);
+        lock(&self.access).remove(&destination);
     }
 
     /// Whether a refresh token is stored for `destination`, or an access
     /// token is held for it.
     pub fn is_linked(&self, destination: DestinationId) -> Result<bool, OAuthError> {
-        let access = self.lock();
-        Ok(access.contains_key(&destination) || self.load(destination)?.is_some())
+        let held = lock(&self.access).contains_key(&destination);
+        Ok(held || self.load(destination)?.is_some())
     }
 
     /// Unlink `destination`: revoke its tokens at the platform when the
@@ -374,8 +384,9 @@ impl OAuthService {
         destination: DestinationId,
         provider: &OAuthProviderConfig,
     ) -> Result<Revocation, OAuthError> {
-        let mut access = self.lock();
-        let cached = access.remove(&destination);
+        let turn = self.turn(destination);
+        let _held = lock(&turn);
+        let cached = lock(&self.access).remove(&destination);
         let stored = self.load(destination);
         let revocation = if provider.revocation_endpoint.is_none() {
             Revocation::NotSupported
@@ -407,7 +418,6 @@ impl OAuthService {
             }
         };
         self.delete(destination)?;
-        drop(access);
         if let Revocation::Failed(error) = &revocation {
             tracing::warn!(
                 destination = destination.get(),
@@ -420,10 +430,13 @@ impl OAuthService {
         Ok(revocation)
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<DestinationId, CachedAccess>> {
-        self.access
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// What is held while the platform is asked about `destination`.
+    fn turn(&self, destination: DestinationId) -> Arc<Mutex<()>> {
+        Arc::clone(lock(&self.turns).entry(destination).or_default())
+    }
+
+    fn keep(&self, destination: DestinationId, cached: CachedAccess) {
+        lock(&self.access).insert(destination, cached);
     }
 
     fn cache(&self, grant: &TokenGrant) -> CachedAccess {

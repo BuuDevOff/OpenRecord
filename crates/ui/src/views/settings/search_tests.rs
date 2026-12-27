@@ -40,6 +40,7 @@ fn with_audio() -> UiServices {
     audio.routing = Some(Arc::new(routing));
     UiServices {
         audio,
+        upkeep: super::upkeep::tests::services(),
         ..UiServices::in_memory()
     }
 }

@@ -141,6 +141,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The destination is removed. {error}",
     ),
     (
+        Key::DestEditedOnAir,
+        "The destination is saved. The stream still reaches it with its former key and server: turn it off, then on again, to use the new ones. Its canvas and its quality change at the next Go Live.",
+    ),
+    (
         Key::DestJoinsNextStream,
         "The destination is saved. It joins at the next Go Live: the stream running now started without it.",
     ),
@@ -168,11 +172,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelRecordings, "Recordings"),
     (Key::PanelCloseRecordings, "Close the recordings"),
     (Key::PanelGpu, "GPU, busiest engine"),
-    (Key::PanelGpuDrawing, "GPU, drawing"),
-    (Key::PanelGpuCopy, "GPU, copies"),
-    (Key::PanelGpuEncoder, "GPU, video encoder"),
-    (Key::PanelGpuDecoder, "GPU, video decoder"),
-    (Key::PanelMemoryReserved, "Memory reserved"),
+    (Key::PanelMemory, "Memory"),
     (Key::PanelVideoMemory, "Video memory"),
     (Key::PanelSystem, "System"),
     (Key::PanelMemoryInUse, "Memory in use"),

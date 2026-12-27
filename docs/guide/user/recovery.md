@@ -19,11 +19,11 @@ opens the report, **Hide** hides the notice until the next start.
 The report, **Earlier recordings**, lists each one with what was found,
 and offers, one step at a time:
 
-- **Repair to a copy**: writes a new copy next to the recording, with
-  `recovered` added to its name (as in `clip.recovered.mp4`), and checks
-  it. The original is never changed. MP4, MKV and WebM recordings can be
-  repaired, and recordings that were to be finished as classic MP4 or
-  MOV.
+- **Repair to a copy**: writes a new copy next to the recording, or in
+  [the folder you chose](#settings--recovery), with `recovered` added to
+  its name (as in `clip.recovered.mp4`), and checks it. The original
+  is never changed. MP4, MKV and WebM recordings can be repaired, and
+  recordings that were to be finished as classic MP4 or MOV.
 - **Copy the confirmed part**: when the journal confirms only part of the
   recording as saved to disk, copies that part. The report says how much
   the copy keeps and how much is missing.
@@ -50,6 +50,13 @@ never touched. The report works from the keyboard.
   looks again at once.
 - **Look for unfinished recordings at startup** turns the check at
   startup off or on; a change applies at the next start.
+- **Folder for repaired copies.** **Choose folder** sends the next copies
+  there; **Next to each recording** goes back. A copy never replaces a
+  file. When the folder is missing or full at the repair, the copy goes
+  next to its recording and the report says so.
+- **Emergency reserve.** The space held on the drive while recording, 64
+  to 4096 MiB, 256 unless you change it, given back when the drive is
+  full so the file can be finished. The next recording uses the new size.
 - **How recordings are kept safe** explains that nothing is removed on
   its own: originals, copies and dismissed recordings stay until you
   remove them.
@@ -63,7 +70,8 @@ the recovery report can repair it") and lists repaired copies
 - **Crash logs.** When Open Record crashes, it writes a crash log in the
   `crash-logs` folder of your settings folder, with keys, paths and
   quoted names removed. The last ten are kept, and none is ever sent
-  (Settings > Privacy says the same).
+  (Settings > Privacy says the same). **Crash logs** on that page shows
+  the folder, opens it, and deletes the logs after a question.
 - **Safe mode.** When the last two starts did not finish, Open Record
   starts in **Safe mode**: it opens none of the saved scenes and their
   sources, the saved layout, the audio routing or plugins, and saves

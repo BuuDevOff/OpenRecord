@@ -23,8 +23,8 @@
 //!
 //! Its switches are followed while it plays ([`VideoPlayer::follow`],
 //! ADR-0295): only another file starts it again. Looping switched off lets
-//! the pass under way end, or the next one when its first pictures were
-//! read already; switched on after the end, the video starts again.
+//! the pass under way end, and drops what was read of the next one
+//! (ADR-0350); switched on after the end, the video starts again.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -259,14 +259,14 @@ impl VideoPlayer {
         }
         self.set_paused(new.paused, now);
         self.settings = new.clone();
-        let left = self.ending.set_looping(new.looping);
+        let played = self.played_ns(now);
+        let left = self.ending.set_looping(new.looping, played);
+        if let Some(end) = left.filter(|_| !new.looping) {
+            self.passes.end_at(end);
+        }
         if let Some(end) = left.filter(|_| new.looping) {
             // Its last pictures may still be to come.
-            let from_ns = if self.played_ns(now) < end {
-                self.place_ns(now)
-            } else {
-                0
-            };
+            let from_ns = if played < end { self.place_ns(now) } else { 0 };
             *self = Self::open(new, now, from_ns, reader);
         }
         true
@@ -290,6 +290,9 @@ impl VideoPlayer {
         self.behind.tell(played);
         let mut changed = false;
         loop {
+            // Read ahead before looping was switched off.
+            self.pending
+                .take_if(|(_, started_ns, _)| self.ending.is_past(*started_ns));
             if self.pending.is_none() {
                 match self.deliveries.try_recv() {
                     Ok(Delivery::Picture {
@@ -298,6 +301,7 @@ impl VideoPlayer {
                         frame,
                     }) => {
                         self.pending = Some((played_ns, started_ns, frame));
+                        continue;
                     }
                     Ok(Delivery::Failed(reason)) => {
                         changed |= self.problem.as_deref() != Some(reason.as_str());
@@ -413,9 +417,18 @@ fn play(
         if let Some(length) = info.duration_ns.filter(|_| video.looping) {
             passes.expect(path, loop_base + length);
         }
+        if ending.is_past(loop_base) {
+            // After what is told above, so that whoever comes last of the
+            // input and this thread takes it back.
+            passes.end_at(loop_base);
+            return Ok(());
+        }
         let mut end_ns = 0_u64;
         let mut pictures = 0_u64;
         while let Some(picture) = stream.next_picture()? {
+            if ending.is_past(loop_base) {
+                return Ok(());
+            }
             pictures += 1;
             behind.catch_up(stream.as_mut(), &picture, loop_base);
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));

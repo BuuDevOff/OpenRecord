@@ -20,10 +20,10 @@
 //! - middle button, or Alt with the left one on the background: pan;
 //! - keys: Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Ctrl+Z,
 //!   Ctrl+Y (or Ctrl+Shift+Z), Ctrl+G (group), M (mute the selected
-//!   links), P (they read their source before or after its fader),
-//!   `[` and `]` (their gain down or up by 1 dB, from silence
-//!   to +24 dB), 0 (their gain back to 0 dB), F (fit to view), period (focus on the selection), L
-//!   (automatic layout), plus and minus (zoom), arrows (pan), N
+//!   links), P (they read their source after its fader, before it or
+//!   before its effects), `[` and `]` (their gain down or up by 1 dB, from
+//!   silence to +24 dB), 0 (their gain back to 0 dB), F (fit to view),
+//!   period (focus on the selection), L (automatic layout), plus and minus (zoom), arrows (pan), N
 //!   (minimap);
 //! - groups: Ctrl+Shift+G ungroups the selection's groups, C collapses
 //!   or expands them, F2 renames the selected group, and a double click
@@ -57,6 +57,9 @@ mod meters;
 mod paint;
 mod playback;
 mod prompt;
+mod taps;
+#[cfg(test)]
+mod taps_tests;
 #[cfg(test)]
 mod tests;
 
@@ -87,7 +90,7 @@ use openrecord_domain::audio_routing::{
 use self::jobs::{Job, Notice, Reply, Request};
 use self::prompt::Prompt;
 use super::panel::METER_PERIOD;
-use crate::locale::service_words;
+use crate::locale::{service_words, Key};
 use crate::theme::Appearance;
 
 /// How near the pointer must be to a link or a port, in screen pixels.
@@ -181,6 +184,9 @@ pub(crate) struct PatchbayView {
     /// The level drawn per node, in dBFS.
     levels: meters::LinkLevels,
     notice: Option<String>,
+    /// What is said of the last edit that went through, when it needs
+    /// saying: the copies of links just added.
+    hint: Option<Key>,
     minimap: bool,
     /// The find, add or rename field, when open.
     prompt: Option<Prompt>,
@@ -233,6 +239,7 @@ impl PatchbayView {
             metering: None,
             levels: meters::LinkLevels::default(),
             notice: None,
+            hint: None,
             minimap: true,
             prompt: None,
             menu: None,
@@ -310,6 +317,9 @@ impl PatchbayView {
 
     /// Show what the service answered.
     fn receive(&mut self, reply: Reply, select_new: bool, cx: &mut Context<'_, Self>) {
+        if reply.notice != Notice::Keep {
+            self.hint = None;
+        }
         match reply.notice {
             Notice::Keep => {}
             Notice::Clear => self.notice = None,
@@ -337,6 +347,9 @@ impl PatchbayView {
             self.rebuild();
             self.retain_menu();
             if let Some((nodes, links)) = added {
+                if nodes.is_empty() {
+                    self.hint = taps::said_of_copies(&self.document, &links);
+                }
                 let items: Vec<Item> = nodes
                     .iter()
                     .filter_map(|node| self.scene.owner(*node))
@@ -469,6 +482,11 @@ impl PatchbayView {
     }
 
     #[cfg(test)]
+    pub(crate) fn hint(&self) -> Option<Key> {
+        self.hint
+    }
+
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> PaintStats {
         self.stats.get()
     }
@@ -581,8 +599,9 @@ impl PatchbayView {
     }
 
     fn duplicate(&mut self, cx: &mut Context<'_, Self>) {
-        // Nothing to copy: the clipboard would be pasted instead.
+        // No box to copy: the clipboard would be pasted instead.
         if self.selection.nodes(&self.scene).is_empty() {
+            self.duplicate_links(cx);
             return;
         }
         let saved = (self.clipboard.clone(), self.pastes);
@@ -1059,7 +1078,7 @@ impl PatchbayView {
             (false, "f10") if modifiers.shift => self.open_menu_from_keys(cx),
             (false, "menu") => self.open_menu_from_keys(cx),
             (false, "m") => self.toggle_link_mute(cx),
-            (false, "p") => self.toggle_links_tap(cx),
+            (false, "p") => self.cycle_links_tap(cx),
             (false, "[") => self.link_gain_key(Some(-GAIN_STEP_DB), event.is_held, cx),
             (false, "]") => self.link_gain_key(Some(GAIN_STEP_DB), event.is_held, cx),
             (false, "0") => self.step_link_gain(None, cx),
@@ -1184,6 +1203,17 @@ impl Render for PatchbayView {
                     .text_xs()
                     .text_color(palette.error_text)
                     .child(service_words(notice)),
+            );
+        } else if let Some(hint) = self.hint {
+            root = root.child(
+                div()
+                    .debug_selector(|| "patchbay-hint".to_owned())
+                    .absolute()
+                    .left(px(12.0))
+                    .bottom(px(8.0))
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child(crate::locale::text(hint, crate::locale::language(cx))),
             );
         }
         root

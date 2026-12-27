@@ -542,7 +542,16 @@ impl ChannelList {
             ],
         )
         .into();
-        self.terms = if self.live.is_empty() {
+        // The statuses of the last stream stay after it, so they alone do
+        // not say that one runs.
+        let on_air = self.retry_offered
+            || self.live.iter().any(|status| {
+                !matches!(
+                    status.status,
+                    LinkStatus::Idle | LinkStatus::Stopped | LinkStatus::Failed { .. }
+                )
+            });
+        self.terms = if !on_air {
             let on = self.destinations.iter().filter(|d| d.enabled);
             let platforms: Vec<_> = on.map(|d| d.platform.clone()).collect();
             terms_lines(&simultaneous::notes(&platforms), self.language)
@@ -1035,6 +1044,14 @@ mod tests {
         // On air, the panel is for the channels' status.
         list.apply_live(vec![live_status(1, 0, false, 1)], true);
         assert_eq!(list.terms().len(), 0);
+        // The next evening, in the same session: the last stream's statuses
+        // are still there, and what the platforms say is told again.
+        let ended = DestinationStatus {
+            status: LinkStatus::Stopped,
+            ..live_status(1, 0, false, 1)
+        };
+        list.apply_live(vec![ended], false);
+        assert_eq!(list.terms().len(), 5);
 
         // Alone, or with platforms that allow it, there is nothing to say.
         assert_eq!(loaded(vec![on(1, "douyu")]).terms().len(), 0);

@@ -177,6 +177,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "La destination est retirée. {error}",
     ),
     (
+        Key::DestEditedOnAir,
+        "La destination est enregistrée. Le stream l’atteint encore avec son ancienne clé et son ancien serveur\u{a0}: désactivez-la, puis réactivez-la, pour utiliser les nouveaux. Son canevas et sa qualité changeront à la prochaine mise en direct.",
+    ),
+    (
         Key::DestJoinsNextStream,
         "La destination est enregistrée. Elle rejoindra la prochaine mise en direct\u{a0}: le stream en cours a commencé sans elle.",
     ),
@@ -210,11 +214,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelRecordings, "Enregistrements"),
     (Key::PanelCloseRecordings, "Fermer les enregistrements"),
     (Key::PanelGpu, "GPU, moteur le plus occupé"),
-    (Key::PanelGpuDrawing, "GPU, dessin"),
-    (Key::PanelGpuCopy, "GPU, transferts"),
-    (Key::PanelGpuEncoder, "GPU, encodeur vidéo"),
-    (Key::PanelGpuDecoder, "GPU, décodeur vidéo"),
-    (Key::PanelMemoryReserved, "Mémoire réservée"),
+    (Key::PanelMemory, "Mémoire"),
     (Key::PanelVideoMemory, "Mémoire vidéo"),
     (Key::PanelSystem, "Système"),
     (Key::PanelMemoryInUse, "Mémoire utilisée"),

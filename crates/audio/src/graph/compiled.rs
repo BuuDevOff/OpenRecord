@@ -19,6 +19,11 @@
 //! swaps; the graph only records which chain each node runs
 //! ([`CompiledGraph::link_inserts`]).
 //!
+//! A node that a connection reads before its effects (ADR-0352) owns a
+//! third region after the two, where its pre-fader signal is copied
+//! before the chain runs on it. No other node has one: the tap costs one
+//! copy per block where it is used, and nothing elsewhere.
+//!
 //! Latency compensation (ADR-0156, ADR-0200) runs as delay lines: a
 //! connection with a delay reads its source through its own line, and an
 //! output padded to line up with the others delivers a delayed copy of
@@ -145,6 +150,10 @@ pub struct NodeRt {
     pub pre: u32,
     /// Arena offset of the post-fader signal.
     pub post: u32,
+    /// Arena offset of the copy of the pre-fader signal taken before the
+    /// effects, with the same channels; `None` when no connection reads
+    /// it.
+    pub dry: Option<u32>,
     /// Parameter slot of the fader.
     pub fader: u32,
     /// Parameter slot of the pan of a stereo input, bus or track, applied
@@ -163,11 +172,23 @@ pub struct NodeRt {
     pub sidechain: Option<SidechainRt>,
 }
 
+impl NodeRt {
+    /// Arena offset of the first sample after the node's signals.
+    #[must_use]
+    pub fn end(&self) -> usize {
+        let (last, channels) = match self.dry {
+            Some(dry) => (dry, self.in_channels),
+            None => (self.post, self.out_channels),
+        };
+        last as usize + usize::from(channels) * B
+    }
+}
+
 /// One connection, stored with the node it feeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnRt {
-    /// Arena offset of the signal read (pre- or post-fader of a node
-    /// earlier in the order).
+    /// Arena offset of the signal read (before the effects, pre- or
+    /// post-fader of a node earlier in the order).
     pub source: u32,
     /// Channels of that signal.
     pub source_channels: u8,
@@ -727,7 +748,7 @@ impl CompiledGraph {
             let in_len = usize::from(node.in_channels) * B;
             let out_len = usize::from(node.out_channels) * B;
             let (pre, rest) = rest.split_at_mut(in_len);
-            let post = &mut rest[..out_len];
+            let (post, rest) = rest.split_at_mut(out_len);
 
             take_source(pre, node.op, sources);
             let feeding = range(node.connections);
@@ -749,6 +770,9 @@ impl CompiledGraph {
                 mix_connection(pre, source, routes, line.as_mut(), g0, g1);
             }
 
+            if node.dry.is_some() {
+                rest[..in_len].copy_from_slice(pre);
+            }
             key_insert(inserts, link, node.sidechain, before);
             run_insert(inserts, link, pre, node.in_channels);
 

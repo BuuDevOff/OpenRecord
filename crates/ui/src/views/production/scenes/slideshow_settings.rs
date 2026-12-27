@@ -234,6 +234,7 @@ impl ScenesRail {
             OpenRequest::files(text(Key::SlideshowChoosePrompt, current()))
         };
         let picked = pick_paths(request, cx);
+        let opened = self.collection.opened;
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
                 Picked::Chosen(paths) => paths,
@@ -251,6 +252,9 @@ impl ScenesRail {
                 }
             };
             this.update(cx, |rail, cx| {
+                if !rail.still_edits(opened) {
+                    return;
+                }
                 let slides = match chosen_slides(paths, folder) {
                     Ok(Some(slides)) => slides,
                     Ok(None) => return,

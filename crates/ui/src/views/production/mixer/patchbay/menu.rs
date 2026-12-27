@@ -11,7 +11,8 @@
 //! - **Group** (a collapsed box or a frame's title band): rename,
 //!   collapse or expand, ungroup, and its colour.
 //! - **Link:** its gain back to 0 dB, mute or unmute, read the source
-//!   before or after its fader, remove; on every selected link.
+//!   after its fader, before it or before its effects, duplicate
+//!   it, remove; on every selected link.
 //! - **Background:** add a node there, paste, fit the graph to the view.
 //!
 //! A right click on something not selected selects it alone first, so
@@ -41,8 +42,9 @@ use openrecord_domain::audio_routing::{
 };
 
 use super::super::label::{NO_COLOR, SWATCHES};
-use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
+use super::arrange::{arranged_boxes, boxes_needed, Arrange, ARRANGEMENTS};
 use super::playback::{device_lines, Playback};
+use super::taps::{duplicate_line, tap_lines};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{
     floating_room, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -118,6 +120,7 @@ pub(super) enum Command {
     ResetLinkGain,
     MuteLinks(bool),
     LinkTap(TapPoint),
+    DuplicateLinks,
     Arrange(Arrange),
     AddNode(Point),
     Paste,
@@ -209,7 +212,8 @@ const UNGROUP_KEYS: Keys = Keys::secondary("G", true);
 const COLLAPSE_KEYS: Keys = Keys::plain("C", "C");
 const REMOVE_KEYS: Keys = Keys::plain("Delete", "Delete");
 const UNITY_KEYS: Keys = Keys::plain("0", "0");
-const TAP_KEYS: Keys = Keys::plain("P", "P");
+pub(super) const TAP_KEYS: Keys = Keys::plain("P", "P");
+pub(super) const DUPLICATE_KEYS: Keys = Keys::secondary("D", false);
 const ADD_KEYS: Keys = Keys {
     secondary: false,
     shift: true,
@@ -515,30 +519,12 @@ fn link_lines(
         .iter()
         .filter_map(|id| document.connection(*id))
         .all(|c| c.gain.to_bits() == 1.0_f32.to_bits());
-    let faded = tappable(document, &links);
-    let tap = faded
-        .first()
-        .map_or(TapPoint::PreFader, |first| next_tap(document, *first));
-    let tap_label = match tap {
-        TapPoint::PreFader => counted(
-            Key::PatchMakePre,
-            Key::PatchMakePreMany,
-            faded.len(),
-            language,
-        ),
-        TapPoint::PostFader => counted(
-            Key::PatchMakePost,
-            Key::PatchMakePostMany,
-            faded.len(),
-            language,
-        ),
-    };
     let (mute_one, mute_many) = if muted {
         (Key::PatchUnmute, Key::PatchUnmuteLinks)
     } else {
         (Key::SimpleMute, Key::PatchMuteLinks)
     };
-    vec![
+    let mut lines = vec![
         blocked(
             entry(
                 said(Key::PatchResetGain),
@@ -552,22 +538,21 @@ fn link_lines(
             Some(MUTE_KEYS),
             Command::MuteLinks(!muted),
         ),
-        blocked(
-            entry(tap_label, Some(TAP_KEYS), Command::LinkTap(tap)),
-            faded.is_empty().then(|| said(Key::PatchNoFader).to_owned()),
+    ];
+    lines.extend(tap_lines(document, &links, language));
+    lines.push(duplicate_line(document, &links, language));
+    lines.push(Line::Separator);
+    lines.push(entry(
+        counted(
+            Key::PatchRemove,
+            Key::PatchRemoveLinks,
+            links.len(),
+            language,
         ),
-        Line::Separator,
-        entry(
-            counted(
-                Key::PatchRemove,
-                Key::PatchRemoveLinks,
-                links.len(),
-                language,
-            ),
-            Some(REMOVE_KEYS),
-            Command::RemoveSelection,
-        ),
-    ]
+        Some(REMOVE_KEYS),
+        Command::RemoveSelection,
+    ));
+    lines
 }
 
 /// The line of entry `index`, counting the separators and the titles: its
@@ -844,6 +829,7 @@ impl PatchbayView {
             Command::ResetLinkGain => self.step_link_gain(None, cx),
             Command::MuteLinks(muted) => self.set_links_muted(muted, cx),
             Command::LinkTap(tap) => self.set_links_tap(tap, cx),
+            Command::DuplicateLinks => self.duplicate_links(cx),
             Command::Arrange(arrange) => self.arrange(arrange, cx),
             Command::AddNode(at) => self.open_add(at, window, cx),
             Command::Paste => self.paste(cx),

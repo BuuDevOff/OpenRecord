@@ -128,15 +128,17 @@ struct ConnIdent {
 /// The latency compensation of a graph, in samples at 48 kHz.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Delays {
-    /// The delay of each connection, by its two nodes; absent is 0.
-    pub connections: HashMap<(NodeKey, NodeKey), usize>,
+    /// The delay of each connection, by its two nodes and its tap point;
+    /// absent is 0.
+    pub connections: HashMap<(NodeKey, NodeKey, TapPoint), usize>,
     /// The padding of each output lined up with the others; absent is 0.
     pub outputs: HashMap<NodeKey, usize>,
 }
 
 impl Delays {
-    fn connection(&self, from: NodeKey, to: NodeKey) -> u32 {
-        frames_u32(self.connections.get(&(from, to)).copied().unwrap_or(0))
+    fn connection(&self, connection: &ConnectionPlan) -> u32 {
+        let key = (connection.from, connection.to, connection.tap);
+        frames_u32(self.connections.get(&key).copied().unwrap_or(0))
     }
 
     fn output(&self, key: NodeKey) -> u32 {
@@ -465,6 +467,17 @@ impl GraphCompiler {
             .sidechain_edges()
             .map(|(sidechain, target)| (target, sidechain))
             .collect();
+        // The nodes a connection reads before their effects, those that
+        // may still ramp out included.
+        let ghosts = self.previous.connections.keys().map(|c| (c.from, c.tap));
+        let read_dry: HashSet<NodeKey> = plan
+            .connections
+            .iter()
+            .map(|c| (c.from, c.tap))
+            .chain(ghosts)
+            .filter(|(_, tap)| *tap == TapPoint::PreEffects)
+            .map(|(from, _)| from)
+            .collect();
         let mut position: HashMap<NodeKey, usize> = HashMap::with_capacity(order.len());
         let mut nodes: Vec<NodeRt> = Vec::with_capacity(order.len());
         let mut connections: Vec<ConnRt> = Vec::new();
@@ -576,14 +589,18 @@ impl GraphCompiler {
             let pre = offset;
             let post = pre + usize::from(own.in_channels) * BLOCK_FRAMES;
             offset = post + usize::from(own.out_channels) * BLOCK_FRAMES;
+            let dry = if read_dry.contains(&node.key) {
+                let dry = offset_u32(offset)?;
+                offset += usize::from(own.in_channels) * BLOCK_FRAMES;
+                Some(dry)
+            } else {
+                None
+            };
 
             let first = connections.len();
             for connection in incoming.get(&node.key).into_iter().flatten() {
                 let from = &nodes[position[&connection.from]];
-                let (source, from_channels) = match connection.tap {
-                    TapPoint::PreFader => (from.pre, from.in_channels),
-                    TapPoint::PostFader => (from.post, from.out_channels),
-                };
+                let (source, from_channels) = tapped(from, connection.tap)?;
                 let ident = ConnIdent {
                     from: connection.from,
                     to: node.key,
@@ -591,7 +608,7 @@ impl GraphCompiler {
                     from_channels,
                     to_channels: own.in_channels,
                     routes: routes_of(connection, from_channels, own.in_channels),
-                    delay: delays.connection(connection.from, node.key),
+                    delay: delays.connection(connection),
                 };
                 let gain = target(connection.gain, connection.muted);
                 let slot = if let Some(&slot) = self
@@ -631,10 +648,7 @@ impl GraphCompiler {
                     continue;
                 };
                 let from = &nodes[from_index];
-                let (source, from_channels) = match ident.tap {
-                    TapPoint::PreFader => (from.pre, from.in_channels),
-                    TapPoint::PostFader => (from.post, from.out_channels),
-                };
+                let (source, from_channels) = tapped(from, ident.tap)?;
                 if from_channels != ident.from_channels {
                     continue;
                 }
@@ -682,6 +696,7 @@ impl GraphCompiler {
                 out_channels: own.out_channels,
                 pre: offset_u32(pre)?,
                 post: offset_u32(post)?,
+                dry,
                 fader: slots.fader,
                 pan: pan_slot,
                 meter,
@@ -833,6 +848,7 @@ impl GraphCompiler {
         for (index, node) in nodes.iter().enumerate() {
             reader.insert(node.pre, index);
             reader.insert(node.post, index);
+            reader.extend(node.dry.map(|dry| (dry, index)));
         }
         // Whether a node can carry sound: an input, or fed by one. A
         // path from no input is silent and needs no fade.
@@ -893,11 +909,24 @@ impl GraphCompiler {
 }
 
 /// Samples of the arena of a graph with `nodes`: up to the end of the
-/// last node's post-fader signal.
+/// last node's signals.
 fn arena_len(nodes: &[NodeRt]) -> usize {
-    nodes.last().map_or(0, |n| {
-        n.post as usize + usize::from(n.out_channels) * BLOCK_FRAMES
-    })
+    nodes.last().map_or(0, NodeRt::end)
+}
+
+/// Where what a connection reads at `tap` of `node` lies in the arena, and
+/// its channels.
+fn tapped(node: &NodeRt, tap: TapPoint) -> Result<(u32, u8), AudioEngineError> {
+    match tap {
+        TapPoint::PreEffects => node.dry.map(|dry| (dry, node.in_channels)).ok_or_else(|| {
+            AudioEngineError::InvalidPlan(format!(
+                "{} keeps no signal from before its effects",
+                node.key
+            ))
+        }),
+        TapPoint::PreFader => Ok((node.pre, node.in_channels)),
+        TapPoint::PostFader => Ok((node.post, node.out_channels)),
+    }
 }
 
 fn offset_u32(value: usize) -> Result<u32, AudioEngineError> {

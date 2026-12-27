@@ -57,6 +57,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::BackupSecrets,
         "Les clés de stream, les jetons de connexion et les phrases secrètes SRT ne sont \
          jamais inclus\u{a0}: ils restent dans le coffre d’identifiants de cet ordinateur. \
+         Les plugins et les inscriptions de connexion que vous avez ajoutées n’y sont pas non \
+         plus. \
          Les adresses des sources navigateur, des flux réseau et des sons du réseau sont \
          incluses telles qu’elles ont été saisies, avec les jetons privés qu’elles \
          contiennent\u{a0}: partagez le fichier avec prudence.",

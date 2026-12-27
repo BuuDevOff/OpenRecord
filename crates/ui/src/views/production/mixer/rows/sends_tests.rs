@@ -14,6 +14,7 @@ use openrecord_application::in_memory::{
 };
 use openrecord_application::ports::audio_meters::NoMeterLevels;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::node_editor::duplicate_links_command;
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, AuxSend, BusKind, ChannelLayout, NodeRef, RoutingDocument,
     TapPoint,
@@ -229,7 +230,7 @@ fn the_tap_and_mute_buttons_change_the_send_alone() {
     let mut rig = open(with_sends());
     let before = rig.routing.document().inputs[0].strip;
     click(&mut rig, "mixer-send-tap-0-0");
-    assert_eq!(sends(&rig)[0].settings.tap, TapPoint::PostFader);
+    assert_eq!(sends(&rig)[0].settings.tap, TapPoint::PreEffects);
     click(&mut rig, "mixer-send-tap-0-1");
     assert_eq!(sends(&rig)[1].settings.tap, TapPoint::PreFader);
     let taps = rig.panel.read_with(&rig.cx, |panel, _| {
@@ -239,7 +240,7 @@ fn the_tap_and_mute_buttons_change_the_send_alone() {
             .map(|send| send.texts.tap.to_string())
             .collect::<Vec<_>>()
     });
-    assert_eq!(taps, ["Post", "Pre"]);
+    assert_eq!(taps, ["Pre-FX", "Pre"]);
 
     click(&mut rig, "mixer-send-mute-0-1");
     let now = sends(&rig);
@@ -261,6 +262,46 @@ fn the_tap_and_mute_buttons_change_the_send_alone() {
         undone,
         [(TapPoint::PreFader, false), (TapPoint::PostFader, false)]
     );
+}
+
+/// Two sends to one bus, reading the strip at two points (ADR-0352): each
+/// line changes its own, and neither takes the other's point.
+#[test]
+fn two_sends_to_one_bus_are_changed_each_on_its_own_line() {
+    let mut document = with_sends();
+    let cue = document.sends_of(NodeRef::Input(document.inputs[0].id))[1].connection;
+    let copy = duplicate_links_command(&mut document, &[cue]);
+    copy.expect("a point is free")
+        .expect("a copy")
+        .apply(&mut document)
+        .expect("it applies");
+    let mut rig = open(document);
+    let taps = |rig: &Rig| {
+        let sends = sends(rig);
+        [1, 2].map(|at: usize| sends[at].settings.tap)
+    };
+    assert_eq!(taps(&rig), [TapPoint::PostFader, TapPoint::PreFader]);
+    let badge = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[0].routes.sends);
+    assert_eq!(badge, 2, "two buses, three sends");
+
+    let panel = rig.panel.clone();
+    panel.update(&mut rig.cx, |panel, cx| {
+        let copy = panel.strips[0].sends[2].connection;
+        assert!(panel.send_level_key(copy, "end", false, cx));
+    });
+    frames(&mut rig.cx, 2);
+    let now = sends(&rig);
+    assert_eq!(now[1].settings.level.to_bits(), 1.0_f32.to_bits());
+    assert_eq!(now[2].settings.level.to_bits(), 0.0_f32.to_bits());
+
+    // From after the fader straight to before the effects: the other send
+    // reads before the fader.
+    click(&mut rig, "mixer-send-tap-0-1");
+    assert_eq!(taps(&rig), [TapPoint::PreEffects, TapPoint::PreFader]);
+    let error = rig.panel.read_with(&rig.cx, |panel, _| panel.error.clone());
+    assert_eq!(error, None);
 }
 
 #[test]

@@ -77,11 +77,6 @@ const EMPTY_READ_PAUSE: Duration = Duration::from_millis(5);
 /// Reconnect.
 const MAX_FIRST_TRIES: u32 = 5;
 
-/// How long after it gave up on a device that would not open a session
-/// tries again by itself: a camera the program before still held, or one
-/// another application let go, comes back without a Reconnect.
-const DEFAULT_SECOND_WIND: Duration = Duration::from_secs(10);
-
 /// Why a camera or capture card source shows no frame, in words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceProblem {
@@ -166,7 +161,6 @@ pub struct VideoDeviceFeeds {
     capture: Arc<dyn VideoDeviceCapture>,
     poll_interval: Duration,
     silence: Duration,
-    second_wind: Duration,
     sessions: Arc<Mutex<HashMap<FeedKey, Entry>>>,
     /// Which session holds each device.
     holders: Arc<Holders>,
@@ -194,7 +188,6 @@ impl VideoDeviceFeeds {
             capture,
             poll_interval: DEFAULT_POLL_INTERVAL,
             silence: DEFAULT_SILENCE,
-            second_wind: DEFAULT_SECOND_WIND,
             sessions: Arc::default(),
             holders: Arc::default(),
             on_air: false,
@@ -212,7 +205,6 @@ impl VideoDeviceFeeds {
             capture: Arc::clone(&self.capture),
             poll_interval: self.poll_interval,
             silence: self.silence,
-            second_wind: self.second_wind,
             sessions: Arc::clone(&self.sessions),
             holders: Arc::clone(&self.holders),
             on_air: true,
@@ -232,14 +224,6 @@ impl VideoDeviceFeeds {
     #[must_use]
     pub fn with_silence_limit(mut self, silence: Duration) -> Self {
         self.silence = silence;
-        self
-    }
-
-    /// The same feeds, trying again a device that would not open `after`
-    /// they gave up on it.
-    #[must_use]
-    pub fn with_second_wind(mut self, after: Duration) -> Self {
-        self.second_wind = after;
         self
     }
 
@@ -325,8 +309,6 @@ impl VideoDeviceFeeds {
             lender,
             waited: false,
             gave_up: false,
-            gave_up_at: None,
-            second_wind: self.second_wind,
             modes: Arc::from([]),
             link: VideoDeviceLink::new(request_for(key.choice)),
             watch: VideoDeviceWatch::new(),
@@ -383,6 +365,10 @@ impl VideoDeviceCatalog for VideoDeviceFeeds {
             None => self.catalog.modes(id),
         }
     }
+
+    fn known_modes(&self, id: &VideoDeviceId) -> Option<Vec<VideoDeviceMode>> {
+        self.holders.modes(id).map(|modes| modes.to_vec())
+    }
 }
 
 /// A catalog that remembers the modes last read through it: a device may
@@ -426,10 +412,6 @@ struct Runner {
     waited: bool,
     /// Whether this session stopped trying to open the device.
     gave_up: bool,
-    /// Since when, while the device may still open later.
-    gave_up_at: Option<Instant>,
-    /// How long it then waits before it tries again.
-    second_wind: Duration,
     /// The modes last read of the device.
     modes: Arc<[VideoDeviceMode]>,
     link: VideoDeviceLink,
@@ -486,16 +468,6 @@ impl Runner {
                     break;
                 }
                 continue;
-            }
-            if self.gave_up && self.may_open_later() {
-                let since = *self.gave_up_at.get_or_insert_with(Instant::now);
-                if since.elapsed() >= self.second_wind {
-                    self.gave_up_at = None;
-                    self.retry_link();
-                    due = true;
-                }
-            } else {
-                self.gave_up_at = None;
             }
             if !due && self.sleep() {
                 break;
@@ -839,15 +811,6 @@ impl Runner {
             LinkState::Idle => self.first_failures >= MAX_FIRST_TRIES,
             state => matches!(state, LinkState::Stopped { .. }),
         }
-    }
-
-    /// Whether a device given up on may open later with nothing changed
-    /// here: it was busy or failed, not refused or without a format.
-    fn may_open_later(&self) -> bool {
-        matches!(
-            self.problem(),
-            Some(DeviceProblem::Busy | DeviceProblem::TooManyFailures | DeviceProblem::Failed)
-        )
     }
 
     /// Why there is no frame now, if there is a reason.

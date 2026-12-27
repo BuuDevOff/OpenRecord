@@ -5,10 +5,11 @@
 //! else happens at startup, and holds the switch of system notifications
 //! (ADR-0247). Advanced holds the capability report, the settings backup
 //! the graphics card and the threads (`processing.rs`, ADR-0345) and the
-//! adaptive resource policy (`adaptive.rs`, ADR-0266); no port saves a log
-//! level or a retention period. Privacy holds the
+//! adaptive resource policy (`adaptive.rs`, ADR-0266); no port saves a
+//! log level. Privacy holds the
 //! telemetry consent, which sends nothing either way
-//! (`telemetry_consent.rs`, ADR-0265). Each says what is true
+//! (`telemetry_consent.rs`, ADR-0265), the crash logs and how long files
+//! are kept (`upkeep/own_files.rs`, ADR-0344). Each says what is true
 //! of this build, following the adapters the composition root wired
 //! ([`Wiring`]); every statement was checked against the code, so keep
 //! them true when the features land. The statements are catalog keys
@@ -303,9 +304,6 @@ pub(super) const ADVANCED_FACTS: &[Key] = &[
     Key::AdvancedChosen,
 ];
 
-/// What the Privacy page will hold.
-pub(super) const PRIVACY_LATER: &[Key] = &[Key::PrivacyLater];
-
 impl SettingsView {
     /// The General, Advanced or Privacy page; empty for the others.
     pub(super) fn render_info_page(
@@ -326,7 +324,6 @@ impl SettingsView {
             )
         };
         let in_this_build = text(Key::PageInThisBuild, language);
-        let coming_later = text(Key::PageComingLater, language);
         let page = match category {
             SettingsCategory::General => return self.render_general(wiring, palette, cx),
             SettingsCategory::Advanced => column()
@@ -352,13 +349,9 @@ impl SettingsView {
                     &said(&storage_facts(wiring), language),
                     palette,
                 ))
-                .child(self.telemetry_section(palette, cx))
-                .child(fact_list(
-                    coming_later,
-                    &said(PRIVACY_LATER, language),
-                    palette,
-                )),
-            _ => column(),
+                .children(self.own_files_sections(palette, cx))
+                .child(self.telemetry_section(palette, cx)),
+            _ => div(),
         };
         page.into_any_element()
     }

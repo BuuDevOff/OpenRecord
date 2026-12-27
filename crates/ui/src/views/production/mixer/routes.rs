@@ -17,6 +17,8 @@
 //!
 //! [`AudioRoutingService::heard_on_monitor`]: openrecord_application::services::audio_routing::AudioRoutingService::heard_on_monitor
 
+use std::collections::BTreeSet;
+
 use gpui::{div, prelude::*, Div, Role, SharedString, Stateful};
 use openrecord_domain::audio_routing::{BusKind, MonitorMode, NodeRef, RoutingDocument};
 
@@ -61,15 +63,14 @@ impl RouteBadge {
         let sends = if dropped {
             0
         } else {
+            // Two links may join the node to one bus (ADR-0352).
             document
                 .connections
                 .iter()
-                .filter(|c| c.from == node && !c.muted)
-                .filter(|c| match c.to {
-                    NodeRef::Bus(id) => document.bus(id).is_some_and(|b| b.kind == BusKind::Aux),
-                    _ => false,
-                })
-                .count()
+                .filter(|c| c.from == node && !c.muted && document.is_aux(c.to))
+                .map(|c| c.to)
+                .collect::<BTreeSet<_>>()
+                .len()
         };
         let count = sends.to_string();
         let sent = match sends {

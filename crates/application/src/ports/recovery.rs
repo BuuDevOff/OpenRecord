@@ -779,8 +779,9 @@ pub enum RepairExtent {
     ConfirmedOnly,
 }
 
-/// A repaired copy, written next to the recording and published under its
-/// final name. The recording itself is left untouched.
+/// A repaired copy, written next to the recording, or in the folder chosen
+/// for copies, and published under its final name. The recording itself is
+/// left untouched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairOutput {
     /// The recording it was copied from.
@@ -1231,9 +1232,38 @@ pub trait RecoveryPort: Send + Sync {
         cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError>;
 
+    /// [`RecoveryPort::repair`], with the copy written into `folder`, by
+    /// the same names and rules, instead of next to the recording
+    /// (ADR-0344). `folder` is never made: one that is not there is
+    /// refused with [`RecoveryError::DirectoryUnreadable`], which is also
+    /// how an adapter that only writes next to a recording answers.
+    fn repair_into(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        folder: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let _ = (session, extent, cancel);
+        Err(RecoveryError::DirectoryUnreadable {
+            name: display_name(folder),
+            kind: io::ErrorKind::Unsupported,
+        })
+    }
+
+    /// The files of `folder` named as repaired copies of `session`, which
+    /// [`RecoveryPort::validate`] then accepts to check (ADR-0344). A
+    /// recording of the same name elsewhere may have made them: only the
+    /// check tells. Only looks at names; none when `folder` cannot be read.
+    fn copies_in(&self, session: &SessionScan, folder: &Path) -> Vec<PathBuf> {
+        let _ = (session, folder);
+        Vec::new()
+    }
+
     /// Check `output`, a repaired copy of a `Whole` or `Recoverable`
-    /// session next to it, against the recording: it must be whole, end
-    /// where a fragment of the recording ends, hold the same fragments,
+    /// session next to it, or in a folder [`RecoveryPort::repair_into`] or
+    /// [`RecoveryPort::copies_in`] was given, against the recording: it
+    /// must be whole, end where a fragment of the recording ends, hold the same fragments,
     /// samples and durations per track, and equal the recording's first
     /// bytes. Pass the recording itself as `output` to check that a whole
     /// recording can be kept as it is. Refused with

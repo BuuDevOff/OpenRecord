@@ -80,11 +80,12 @@ fn same_capture(one: &SourceKind, other: &SourceKind) -> bool {
 }
 
 impl Input {
-    /// Whether it plays something of its own, from a time it started at.
+    /// Whether it plays something of its own, from a time it started at,
+    /// or the alerts of its widget.
     pub(super) const fn plays(&self) -> bool {
         matches!(
             self.state,
-            State::Video(_) | State::Playlist(_) | State::Slideshow(_)
+            State::Video(_) | State::Playlist(_) | State::Slideshow(_) | State::Alert(_)
         )
     }
 

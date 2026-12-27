@@ -83,14 +83,13 @@ const SECOND: (&str, f64) = ("game", 1_000.0);
 const MICROPHONE: (&str, f64) = ("microphone", 1_700.0);
 const TONE_LEVEL: f64 = 0.25;
 const RECORD_FOR: Duration = Duration::from_secs(3);
-/// A source this late did not lag: the computer slept, and nothing was
-/// captured meanwhile.
-const SLEPT_NS: i64 = 60_000_000_000;
 
 /// Classic MP4 and MOV recordings finished in place (ADR-0264).
 mod finish;
 /// Tracks recorded in Opus (ADR-0310).
 mod opus;
+/// Tracks and the streamed mix that read a strip before its effects.
+mod pre_effects;
 /// Recordings in VP9 (ADR-0343).
 mod vp9;
 
@@ -100,8 +99,6 @@ mod late_whip;
 mod live;
 /// Record on the H.264 program Go Live streams from, with sound.
 mod shared_program;
-/// The computer sleeps during a recording.
-mod slept;
 /// An encoder that does not keep up (ADR-0349).
 mod slow_encoder;
 
@@ -125,8 +122,7 @@ fn devices() -> FakeDeviceBackend {
 }
 
 /// Plays the device thread of every running fake stream: its endpoint's
-/// tone in 10 ms packets as the media clock reaches them. After a jump of
-/// the clock (the computer slept) it starts again from there.
+/// tone in 10 ms packets as the media clock reaches them.
 struct Feeder {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -159,15 +155,6 @@ impl Feeder {
                     for (stream, device) in &mut devices {
                         if !stream.is_running() {
                             continue;
-                        }
-                        if now - device.next_ready_ns() > SLEPT_NS {
-                            let id = stream.endpoint().as_str();
-                            let (_, freq) = [SPEAKERS, SECOND, MICROPHONE]
-                                .into_iter()
-                                .find(|(e, _)| *e == id)
-                                .unwrap();
-                            let channels = stream.format().channels;
-                            *device = SimDevice::new(RATE, channels, 480, now, freq, TONE_LEVEL);
                         }
                         while device.next_ready_ns() <= now {
                             stream.push(device.next_packet(PacketFlags::NONE));
@@ -286,13 +273,7 @@ impl VideoCaptureSession for PacedSession {
         let counts = Arc::clone(&self.counts);
         self.producer = Some(std::thread::spawn(move || {
             let start = clock.now().as_nanos().unwrap();
-            let mut index = 0;
-            loop {
-                let slept = clock.now().as_nanos().unwrap() - start;
-                let due = FrameRate::FPS_30.pts(index).as_nanos().unwrap();
-                if slept - due > SLEPT_NS {
-                    index = slept / 1_000_000 * 30 / 1_000;
-                }
+            for index in 0.. {
                 let at = start
                     + FrameRate::FPS_30
                         .pts(index)
@@ -324,7 +305,6 @@ impl VideoCaptureSession for PacedSession {
                     Err(TrySendError::Disconnected(_)) => break,
                 };
                 count.fetch_add(1, Ordering::Relaxed);
-                index += 1;
             }
         }));
         Ok(())

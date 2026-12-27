@@ -6,9 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::SharedString;
 use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::recording_library::{
-    Library, LibraryEntry, LibraryKind, LibraryState,
-};
+use openrecord_application::ports::recording_library::{Library, LibraryEntry, LibraryState};
 use openrecord_application::ports::recovery::{display_name, plain_bytes, plain_duration};
 use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{arrange, LibraryFilter, LibraryOrder};
@@ -26,12 +24,6 @@ pub const NO_FOLDER: Key = Key::LibraryNoFolder;
 pub const NO_FOLDER_YET: Key = Key::LibraryNoFolderYet;
 /// The folder holds no recording.
 pub const EMPTY: Key = Key::LibraryEmpty;
-/// The folder holds no recording Open Record made.
-pub const NO_RECORDINGS: Key = Key::LibraryNoRecordings;
-/// The folder holds no replay.
-pub const NO_REPLAYS: Key = Key::LibraryNoReplays;
-/// The folder holds no screenshot.
-pub const NO_SCREENSHOTS: Key = Key::LibraryNoScreenshots;
 /// The folder holds recordings, none of them shown by the filter.
 pub const NO_MATCH: Key = Key::LibraryNoMatch;
 /// Why Convert to MP4 is disabled without a remuxer.
@@ -106,6 +98,8 @@ pub enum Outcome {
     },
     /// The stem export was cancelled.
     StemsCancelled,
+    /// Open folder found the recordings folder gone.
+    FolderMissing,
     /// Show in folder found the file `name` gone.
     Missing {
         /// The file's name.
@@ -162,6 +156,7 @@ impl Outcome {
                 said
             }
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
+            Self::FolderMissing => text(Key::LibraryFolderMissing, language).to_owned(),
             Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
             Self::StemsNotExported { name, failure } => fill(
                 Key::LibraryStemsNotExported,
@@ -197,7 +192,9 @@ pub struct Row {
     pub details: SharedString,
     /// Where it stands, when that is not simply finished.
     pub state: Option<Key>,
-    /// Whether Convert to MP4 is offered: a finished fragmented MP4.
+    /// Whether Convert to MP4 is offered: a finished fragmented MP4, or a
+    /// finished Matroska or WebM file whose codecs a classic MP4 holds
+    /// (ADR-0177).
     pub convertible: bool,
     /// Whether Export stems is offered: a finished MP4, QuickTime or
     /// Matroska file with an audio track, or whose tracks the scan does
@@ -206,10 +203,6 @@ pub struct Row {
     pub exportable: bool,
     /// Whether it is being recorded.
     pub recording: bool,
-    /// Width and height of its picture, for a screenshot.
-    pub pixels: Option<(u32, u32)>,
-    /// How long it plays, when its samples were read.
-    pub duration: Option<Duration>,
 }
 
 /// The step that runs on a file.
@@ -269,9 +262,6 @@ pub struct Abilities {
 /// The library's state.
 #[derive(Debug, Clone)]
 pub struct LibraryModel {
-    /// The only files of the list: those Open Record made, of this kind.
-    /// `None` lists every recording of the folder.
-    pub kind: Option<LibraryKind>,
     /// What the list stands on.
     pub listing: Listing,
     /// The recordings the filter shows, in the order chosen.
@@ -282,6 +272,9 @@ pub struct LibraryModel {
     pub filter: LibraryFilter,
     /// The folder listed, for Open folder.
     pub folder: Option<PathBuf>,
+    /// Its subfolders the last read could not look into: what they hold is
+    /// not listed.
+    pub unread_folders: usize,
     /// What the ports can do.
     pub abilities: Abilities,
     /// The step that runs, if any: one at a time.
@@ -306,12 +299,12 @@ pub struct LibraryModel {
 impl Default for LibraryModel {
     fn default() -> Self {
         Self {
-            kind: None,
             listing: Listing::NotRead,
             rows: Vec::new(),
             order: LibraryOrder::default(),
             filter: LibraryFilter::default(),
             folder: None,
+            unread_folders: 0,
             abilities: Abilities::default(),
             busy: None,
             question: None,
@@ -361,18 +354,14 @@ impl LibraryModel {
         match answer {
             ReadAnswer::Listed(library) => {
                 self.entries = library.entries;
-                if let Some(kind) = self.kind {
-                    self.entries
-                        .retain(|entry| entry.made_here && entry.kind() == kind);
-                }
                 self.read_at = now;
                 self.say_rows();
                 self.folder = Some(library.folder);
+                self.unread_folders = library.unreadable_folders;
                 self.listing = Listing::Read;
             }
             ReadAnswer::NoFolder => {
                 self.clear_rows();
-                self.folder = None;
                 self.listing = Listing::Problem(Problem::Said(NO_FOLDER));
             }
             ReadAnswer::Problem(reason) => {
@@ -406,27 +395,6 @@ impl LibraryModel {
         self.drop_stale_question();
     }
 
-    /// List the files of `kind` alone from the next read on; those listed
-    /// go until then.
-    pub fn show_kind(&mut self, kind: LibraryKind) {
-        self.kind = Some(kind);
-        self.listing = Listing::NotRead;
-        self.filter = LibraryFilter::default();
-        self.question = None;
-        self.message = None;
-        self.clear_rows();
-    }
-
-    /// Why the list has no file, once read.
-    fn empty(&self) -> Key {
-        match self.kind {
-            None => EMPTY,
-            Some(LibraryKind::Recording) => NO_RECORDINGS,
-            Some(LibraryKind::Replay) => NO_REPLAYS,
-            Some(LibraryKind::Screenshot) => NO_SCREENSHOTS,
-        }
-    }
-
     /// No lister: the list says so.
     pub fn unavailable(&mut self) {
         self.listing = Listing::Problem(Problem::Said(UNAVAILABLE));
@@ -451,8 +419,11 @@ impl LibraryModel {
             .collect();
     }
 
-    /// Forget the rows and the entries they were made from.
+    /// Forget the rows, the entries they were made from and the folder
+    /// they were in.
     fn clear_rows(&mut self) {
+        self.folder = None;
+        self.unread_folders = 0;
         self.rows.clear();
         self.entries.clear();
     }
@@ -465,7 +436,7 @@ impl LibraryModel {
             Listing::Reading if self.rows.is_empty() => said(READING),
             Listing::Problem(Problem::Said(key)) => said(*key),
             Listing::Problem(Problem::Port(reason)) => Some(service_words(reason).into()),
-            Listing::Read if self.entries.is_empty() => said(self.empty()),
+            Listing::Read if self.entries.is_empty() => said(EMPTY),
             Listing::Read if self.rows.is_empty() => said(NO_MATCH),
             Listing::Reading | Listing::Read => None,
         }
@@ -476,6 +447,18 @@ impl LibraryModel {
         self.message
             .as_ref()
             .map(|outcome| outcome.say(language).into())
+    }
+
+    /// That the list lacks what some subfolders hold, if it does, as a
+    /// sentence in `language`.
+    pub fn unread(&self, language: Language) -> Option<SharedString> {
+        let key = match self.unread_folders {
+            0 => return None,
+            1 => Key::LibraryUnreadFolder,
+            _ => Key::LibraryUnreadFolders,
+        };
+        let count = self.unread_folders.to_string();
+        Some(fill(key, language, &[("count", &count)]).into())
     }
 
     /// Whether Refresh can be pressed.
@@ -618,15 +601,16 @@ impl LibraryModel {
     }
 }
 
+/// The codecs, as the library labels them, that a conversion copies from a
+/// Matroska or WebM recording into a classic MP4 (ADR-0177).
+const CLASSIC_CODECS: [&str; 5] = ["av01", "avc1", "hvc1", "mp4a", "Opus"];
+
 /// The row of `entry`, read at `now`, said in `language`.
 pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
     let mut details = vec![entry.modified.map_or_else(
         || text(Key::LibraryDateUnknown, language).to_owned(),
         |at| age(at, now, language),
     )];
-    if let Some((width, height)) = entry.pixels {
-        details.push(format!("{width} × {height}"));
-    }
     if let Some(duration) = entry.duration {
         details.push(plain_duration(duration));
     }
@@ -642,8 +626,18 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         name: entry.name.clone().into(),
         details: details.join(" · ").into(),
         state: state_label(entry.state),
-        convertible: entry.container == Some(Container::FMp4)
-            && entry.state == LibraryState::Complete,
+        convertible: entry.state == LibraryState::Complete
+            && match entry.container {
+                Some(Container::FMp4) => true,
+                Some(Container::Mkv | Container::WebM) => {
+                    entry.video_tracks > 0
+                        && entry
+                            .codecs
+                            .iter()
+                            .all(|codec| CLASSIC_CODECS.contains(&codec.as_str()))
+                }
+                _ => false,
+            },
         exportable: entry.state == LibraryState::Complete
             && match entry.container {
                 Some(Container::Mp4 | Container::Mov) => entry.audio_tracks > 0 || tracks_unread,
@@ -651,8 +645,6 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
                 _ => false,
             },
         recording: entry.state == LibraryState::Recording,
-        pixels: entry.pixels,
-        duration: entry.duration,
     }
 }
 
@@ -788,8 +780,6 @@ mod tests {
             codecs: vec!["avc1".to_owned(), "Opus".to_owned()],
             state,
             copy_of: None,
-            made_here: true,
-            pixels: None,
         }
     }
 
@@ -827,51 +817,6 @@ mod tests {
         assert_eq!(row.state, None);
         assert!(row.convertible);
         assert!(!row.details.contains("Videos"));
-    }
-
-    #[test]
-    fn a_kind_lists_only_what_open_record_made_of_it() {
-        let recording = entry("Clip.mp4", LibraryState::Complete, Container::FMp4);
-        let mut foreign = entry("Holiday.mp4", LibraryState::Complete, Container::Mp4);
-        foreign.made_here = false;
-        let replay = entry(
-            "Replay 2026-12-22 14-03-05.mp4",
-            LibraryState::Complete,
-            Container::Mp4,
-        );
-        let mut shot = entry("Shot.png", LibraryState::Complete, Container::Mp4);
-        shot.container = None;
-        shot.duration = None;
-        shot.pixels = Some((1920, 1080));
-        let all = vec![recording, foreign, replay, shot];
-        let mut model = LibraryModel::default();
-        read(&mut model, all.clone(), ALL);
-        assert_eq!(model.rows.len(), 4, "the dock lists the folder");
-        for (kind, name, empty) in [
-            (LibraryKind::Recording, "Clip.mp4", NO_RECORDINGS),
-            (
-                LibraryKind::Replay,
-                "Replay 2026-12-22 14-03-05.mp4",
-                NO_REPLAYS,
-            ),
-            (LibraryKind::Screenshot, "Shot.png", NO_SCREENSHOTS),
-        ] {
-            model.show_kind(kind);
-            assert_eq!(model.rows.len(), 0);
-            read(&mut model, all.clone(), ALL);
-            let names: Vec<_> = model.rows.iter().map(|row| row.name.as_ref()).collect();
-            assert_eq!(names, [name]);
-            read(&mut model, Vec::new(), ALL);
-            assert_eq!(
-                model.placeholder(Language::English).as_deref(),
-                Some(text(empty, Language::English))
-            );
-        }
-        read(&mut model, all, ALL);
-        assert_eq!(
-            model.rows[0].details.as_ref(),
-            "2 h ago · 1920 × 1080 · 412 MB"
-        );
     }
 
     #[test]
@@ -925,11 +870,12 @@ mod tests {
     }
 
     #[test]
-    fn only_finished_fragmented_mp4_is_offered_for_conversion() {
+    fn only_what_a_classic_mp4_holds_is_offered_for_conversion() {
         for (state, container, offered) in [
             (LibraryState::Complete, Container::FMp4, true),
             (LibraryState::Complete, Container::Mp4, false),
-            (LibraryState::Complete, Container::Mkv, false),
+            (LibraryState::Complete, Container::Mkv, true),
+            (LibraryState::Complete, Container::WebM, true),
             (LibraryState::Interrupted, Container::FMp4, false),
             (LibraryState::Recording, Container::FMp4, false),
         ] {
@@ -939,6 +885,17 @@ mod tests {
                 "{state:?} {container:?}"
             );
         }
+        // A Matroska recording converts with the codecs a classic MP4
+        // takes, and with no other.
+        let matroska = |codecs: &[&str], state| {
+            let mut entry = entry("Clip.mkv", state, Container::Mkv);
+            entry.codecs = codecs.iter().map(|&codec| codec.to_owned()).collect();
+            row(&entry, now(), Language::English).convertible
+        };
+        assert!(matroska(&["avc1", "mp4a", "mp4a"], LibraryState::Complete));
+        assert!(matroska(&["av01"], LibraryState::Complete));
+        assert!(!matroska(&["vp09", "mp4a"], LibraryState::Complete));
+        assert!(!matroska(&["avc1", "mp4a"], LibraryState::Interrupted));
     }
 
     #[test]
@@ -1039,6 +996,7 @@ mod tests {
             "a port's sentence is shown as it came"
         );
         model.unavailable();
+        assert_eq!(model.folder, None, "nothing to open");
         assert_eq!(
             model.placeholder(Language::English),
             Some(said(UNAVAILABLE))

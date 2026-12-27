@@ -271,9 +271,14 @@ fn can_be_removed(path: &Path) -> io::Result<()> {
     fs::symlink_metadata(path).map(drop)
 }
 
-/// Refuse `checked` unless it is a regular file in the recording's folder,
-/// named as one of its copies.
-fn check_is_copy(session: &SessionScan, checked: &Path) -> Result<(), RecoveryError> {
+/// Refuse `checked` unless it is a regular file named as one of the
+/// recording's copies, in the recording's folder or, when `elsewhere`, in
+/// the folder chosen for copies this adapter wrote it to or found it in.
+fn check_is_copy(
+    session: &SessionScan,
+    checked: &Path,
+    elsewhere: bool,
+) -> Result<(), RecoveryError> {
     let (directory, media_name) = split_media(&session.media)?;
     let parent = match checked.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -285,7 +290,7 @@ fn check_is_copy(session: &SessionScan, checked: &Path) -> Result<(), RecoveryEr
         .and_then(output_of)
         .is_some_and(|(source, _)| source == media_name);
     let regular = fs::symlink_metadata(checked).map_or(true, |metadata| metadata.is_file());
-    if is_copy && regular && same_directory(parent, &directory) {
+    if is_copy && regular && (elsewhere || same_directory(parent, &directory)) {
         Ok(())
     } else {
         Err(RecoveryError::NotAnOutput {
@@ -364,7 +369,7 @@ pub(crate) fn validate(
     reading: &Limits,
     registry: &Registry,
     session: &SessionScan,
-    checked: &Path,
+    (checked, elsewhere): (&Path, bool),
     (cancel, progress): (&CancellationToken, ProgressReport<'_>),
 ) -> Result<Validation, RecoveryError> {
     let name = session.media_name();
@@ -376,7 +381,7 @@ pub(crate) fn validate(
     }
     let in_place = checked == session.media;
     if !in_place {
-        check_is_copy(session, checked)?;
+        check_is_copy(session, checked, elsewhere)?;
     }
     cancelled(cancel)?;
     let limits = &reading.walk;

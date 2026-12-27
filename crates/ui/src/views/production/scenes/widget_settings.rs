@@ -653,14 +653,24 @@ impl ScenesRail {
             .and_then(|(_, widget)| widget.platforms.first().cloned())
             .unwrap_or_else(|| PlatformId::new(TEST_PLATFORM));
         let alerts = &cx.global::<UiServices>().alerts;
+        let opened = self.collection.opened;
         alerts.set_phrases(alert_phrases(current()));
-        alerts.set_widgets(widgets);
+        alerts.set_widgets(
+            widgets
+                .into_iter()
+                .map(|(id, widget)| ((opened, id), widget)),
+        );
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| {
                 i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
             });
-        let key = match alerts.test(source, tag, platform, UnixMillis::from_millis(millis)) {
+        let key = match alerts.test(
+            (opened, source),
+            tag,
+            platform,
+            UnixMillis::from_millis(millis),
+        ) {
             Ok(()) => Key::AlertTestQueued,
             Err(TestAlertRefused::QueueFull) => Key::AlertTestQueueFull,
             Err(TestAlertRefused::NoWidget) => Key::AlertTestNoWidget,
@@ -674,14 +684,16 @@ impl ScenesRail {
     /// End the alert the widget `source` shows.
     pub(super) fn skip_alert(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         let alerts = &cx.global::<UiServices>().alerts;
-        alerts.skip(source, alerts.clock());
+        alerts.skip((self.collection.opened, source), alerts.clock());
         self.pane = Pane::Sources;
         cx.notify();
     }
 
     /// Forget the alerts the widget `source` shows and keeps waiting.
     pub(super) fn clear_alerts(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
-        cx.global::<UiServices>().alerts.clear(source);
+        cx.global::<UiServices>()
+            .alerts
+            .clear((self.collection.opened, source));
         self.pane = Pane::Sources;
         cx.notify();
     }

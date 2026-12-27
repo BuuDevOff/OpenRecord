@@ -121,6 +121,12 @@ impl Grid {
                     continue;
                 };
                 let direct = cell.direct.and_then(|id| document.connection(id));
+                // One per point of the source may join them (ADR-0352):
+                // the crosspoint is silent once they all are.
+                let audible = document
+                    .connections
+                    .iter()
+                    .any(|c| !c.muted && direct.is_some_and(|d| (d.from, d.to) == (c.from, c.to)));
                 let via: Vec<&str> = cell
                     .via
                     .iter()
@@ -130,7 +136,7 @@ impl Grid {
                 cells.push(Crosspoint {
                     on: direct.is_some(),
                     gain: direct.map_or(1.0, |c| c.gain),
-                    muted: direct.is_some_and(|c| c.muted),
+                    muted: direct.is_some() && !audible,
                     via: via.join(", ").into(),
                 });
             }

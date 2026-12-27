@@ -120,6 +120,9 @@ pub(super) enum Command {
     /// Run a video device source in this size and frame rate, or in
     /// Automatic for `None` (ADR-0164).
     VideoMode(SourceId, Option<VideoModeChoice>),
+    /// Read the sizes and rates of a video device source's device again
+    /// (ADR-0350).
+    ReadFormats(SourceId),
     SetCursor(SourceId, bool),
     /// Open the display picker of a display source: its display in the
     /// arrangement and the area it keeps (ADR-0196).

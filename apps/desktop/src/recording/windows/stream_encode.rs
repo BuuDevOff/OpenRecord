@@ -5,9 +5,8 @@
 //! mono.
 //!
 //! HEVC comes from NVENC, or the GPU's Media Foundation encoder, when the
-//! GPU makes it, and AV1 from NVENC on a card that makes it (ADR-0360).
-//! On the others AV1 comes from rav1e, which then composes the canvas on
-//! the same device and reads it back.
+//! GPU makes it. AV1 comes from rav1e, on a computer with those too, which then composes the canvas on the same
+//! device and reads it back.
 
 use std::sync::Arc;
 
@@ -17,7 +16,7 @@ use openrecord_application::services::program_output::{ProgramPlan, ProgramRate}
 use openrecord_domain::canvas::ConfiguredCanvas;
 
 use super::super::plan::VideoPath;
-use super::prepared::{PreparedSlot, SceneDevice};
+use super::prepared::SceneDevice;
 use super::{EncoderChoice, Prepared, SceneShape, WindowsProgram};
 
 /// The codecs a stream can have on `prepared`'s computer, the program's
@@ -50,15 +49,10 @@ impl WindowsProgram {
         let mut stream = self.beside(canvas)?;
         stream.encode = Some(*encode);
         let prepared = self.prepared();
-        if encode.codec == Some(VideoCodec::Av1)
-            && prepared.path != VideoPath::SoftwareAv1
-            && !prepared.encodes_av1()
-        {
+        if encode.codec == Some(VideoCodec::Av1) && prepared.path != VideoPath::SoftwareAv1 {
             // rav1e, the canvas composed where the program's captures are.
             stream.choice = EncoderChoice::Software;
-            stream.prepared = PreparedSlot::default();
-            stream.prepared.serves(self.prepared.card());
-            stream.prepared.keep(Prepared {
+            stream.prepared = self.prepared.beside(Prepared {
                 path: VideoPath::SoftwareAv1,
                 device: None,
                 display: prepared.display,

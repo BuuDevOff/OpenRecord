@@ -89,6 +89,7 @@ keys! {
     HotkeysDelayPreset = "settings.hotkeys.delay_preset",
     HotkeysDelayEmergency = "settings.hotkeys.delay_emergency",
     HotkeysDelayReturn = "settings.hotkeys.delay_return",
+    HotkeysReplay = "settings.hotkeys.replay",
     HotkeysScene1 = "settings.hotkeys.scene_1",
     HotkeysScene2 = "settings.hotkeys.scene_2",
     HotkeysScene3 = "settings.hotkeys.scene_3",
@@ -128,6 +129,7 @@ keys! {
     HotkeysMovesInLists = "settings.hotkeys.moves_in_lists",
     HotkeysMovesInListsMac = "settings.hotkeys.moves_in_lists_mac",
     HotkeysMixerKeys = "settings.hotkeys.mixer_keys",
+    HotkeysHeldByMixer = "settings.hotkeys.held_by_mixer",
     HotkeysStopDrag = "settings.hotkeys.stop_drag",
     HotkeysItemMenu = "settings.hotkeys.item_menu",
     HotkeysItemVisibility = "settings.hotkeys.item_visibility",
@@ -575,7 +577,6 @@ keys! {
     RefusedPasteLimit = "service.refused.paste_limit",
     RefusedNameRules = "service.refused.name_rules",
     RefusedNoRoom = "service.refused.no_room",
-    RefusedAlreadyCaptured = "service.refused.already_captured",
     RefusedNoFactoryPreset = "service.refused.no_factory_preset",
     RefusedEffectPresetLimit = "service.refused.effect_preset_limit",
     RefusedNoEffectToSave = "service.refused.no_effect_to_save",
@@ -729,9 +730,6 @@ keys! {
     ServiceRecordingInVp9OnAnEncoder = "service.recording_in_vp9_on_an_encoder",
     ServiceVp9HasNoWorkingEncoderOn = "service.vp9_has_no_working_encoder_on",
     ServiceNoVp9EncoderWorksHere = "service.no_vp9_encoder_works_here",
-    ServiceRecordingInAv1OnAnEncoder = "service.recording_in_av1_on_an_encoder",
-    ServiceAv1HasNoWorkingEncoderOn = "service.av1_has_no_working_encoder_on",
-    ServiceNoAv1EncoderWorksHere = "service.no_av1_encoder_works_here",
     ServiceNoSceneIsOnAirOn = "service.no_scene_is_on_air_on",
     ServiceTheEncoderRefusesASetting = "service.the_encoder_refuses_a_setting",
     Service1SourceOfTheSceneIs = "service.1_source_of_the_scene_is",
@@ -1069,6 +1067,8 @@ keys! {
     ServiceANodeCannotFeedItself = "service.a_node_cannot_feed_itself",
     ServiceAnInputDoesNotReceiveSignal = "service.an_input_does_not_receive_signal",
     ServiceAlreadyJoinsTheseNodes = "service.already_joins_these_nodes",
+    ServiceAlreadyReadsThatPoint = "service.already_reads_that_point",
+    ServiceEveryPointIsRead = "service.every_point_is_read",
     ServiceThisLinkWouldMakeAFeedback = "service.this_link_would_make_a_feedback",
     ServiceTheGainMustBeFromSilence = "service.the_gain_must_be_from_silence",
     ServiceAlwaysHasAColour = "service.always_has_a_colour",
@@ -1105,6 +1105,7 @@ keys! {
     ServiceThePlatformGaveNoWayTo = "service.the_platform_gave_no_way_to",
     ServiceSecureCredentialStorageFailed = "service.secure_credential_storage_failed",
     ServiceTheSystemRandomSourceFailed = "service.the_system_random_source_failed",
+    ServiceTheFileIsAnObsCollection = "service.the_file_is_an_obs_collection",
     ServiceARecordingIsRunningStopIt = "service.a_recording_is_running_stop_it",
     ServiceAStreamIsRunningEndIt = "service.a_stream_is_running_end_it",
     ServiceCannotListTheReleasesOnGithub = "service.cannot_list_the_releases_on_github",
@@ -1183,14 +1184,6 @@ keys! {
     ServiceOpenRecordCouldNotAskWindows = "service.open_record_could_not_ask_windows",
     ServiceTheCameraComponentOfThisBuild = "service.the_camera_component_of_this_build",
     ServiceThisWindowsAccountCannotBeGiven = "service.this_windows_account_cannot_be_given",
-    ServiceTheListeningDeviceDidNotStart = "service.the_listening_device_did_not_start",
-    ServiceNoListeningDeviceWasFound = "service.no_listening_device_was_found",
-    ServiceTheListeningDeviceCouldNotBeOpened = "service.the_listening_device_could_not_be_opened",
-    ServiceTheSoundOfThisVideoStopped = "service.the_sound_of_this_video_stopped",
-    ServiceOpenRecordCannotPlaySoundOn = "service.open_record_cannot_play_sound_on",
-    ServiceAPictureOfThisVideoCould = "service.a_picture_of_this_video_could",
-    ServiceThisPictureCouldNotBeRead = "service.this_picture_could_not_be_read",
-    ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
     /// The title of a page's list of what is true in this build.
     PageInThisBuild = "settings.page.in_this_build",
     /// The title of a page's list of what will come.
@@ -1373,10 +1366,6 @@ keys! {
     OutputCodecLabel = "settings.recording.output.codec_label",
     /// The codec recordings have without a choice.
     OutputCodecUsual = "settings.recording.output.codec_usual",
-    /// Under the codec, when AV1 is chosen (ADR-0360).
-    OutputCodecAv1Help = "settings.recording.output.codec_av1_help",
-    /// When AV1 is chosen and the graphics card does not encode it.
-    OutputCodecNoAv1 = "settings.recording.output.codec_no_av1",
     /// Under the codec, when VP9 is chosen.
     OutputCodecVp9Help = "settings.recording.output.codec_vp9_help",
     /// Where the format takes VP9 and the computer has no encoder for it.
@@ -1601,14 +1590,6 @@ keys! {
     PluginsNoticeNotStarted = "plugins.notice.not_started",
     /// Why a plugin did not start, `{reason}` the reason; it was turned off.
     PluginsNoticeNotStartedBody = "plugins.notice.not_started_body",
-    /// Why: the package holds no signature.
-    PluginsWhyUnsigned = "settings.plugins.why.unsigned",
-    /// Why: the registry withdrew the version.
-    PluginsWhyRevoked = "settings.plugins.why.revoked",
-    /// The row of an installed plugin, `{id}`, whose files cannot be read.
-    PluginsFilesUnreadable = "settings.plugins.files_unreadable",
-    /// Why: the package's format is newer than this build.
-    PluginsWhyNewerFormat = "settings.plugins.why.newer_format",
     // Settings > Plugins: installing, updating and removing (ADR-0290).
     /// The title of the panel that installs a plugin.
     PluginsInstallTitle = "settings.plugins.install.title",
@@ -1669,6 +1650,14 @@ keys! {
     PluginsWhyPackageDamaged = "settings.plugins.why.package_damaged",
     /// Why a package is refused: not one.
     PluginsWhyPackageInvalid = "settings.plugins.why.package_invalid",
+    /// Why: the package holds no signature.
+    PluginsWhyUnsigned = "settings.plugins.why.unsigned",
+    /// Why: the registry withdrew the version.
+    PluginsWhyRevoked = "settings.plugins.why.revoked",
+    /// The row of an installed plugin, `{id}`, whose files cannot be read.
+    PluginsFilesUnreadable = "settings.plugins.files_unreadable",
+    /// Why: the package's format is newer than this build.
+    PluginsWhyNewerFormat = "settings.plugins.why.newer_format",
     /// The button of a plugin's row that picks the package of another version.
     PluginsUpdateButton = "settings.plugins.update",
     /// The button of a plugin's row that asks to go back to `{version}`.
@@ -1773,7 +1762,6 @@ keys! {
     PrivacyLibraryIndex = "settings.privacy.library_index",
     PrivacyKeysHidden = "settings.privacy.keys_hidden",
     PrivacyNoLogFile = "settings.privacy.no_log_file",
-    PrivacyLater = "settings.privacy.later",
     /// Where crash logs go and what is removed from them (ADR-0265).
     PrivacyCrashLogs = "settings.privacy.crash_logs",
     /// The Telemetry section of the Privacy page.
@@ -1924,7 +1912,6 @@ keys! {
     StatusManyFound = "settings.status.many_found",
     StatusRepairCopy = "settings.status.repair_copy",
     StatusReserve = "settings.status.reserve",
-    StatusRecoveryLater = "settings.status.recovery_later",
     /// The Recovery page's section of the last look and Scan now.
     RecoverySettingsScanSection = "settings.recovery.scan_section",
     /// The button that looks for unfinished recordings now.
@@ -1949,6 +1936,121 @@ keys! {
     RecoverySettingsNothingRemoved = "settings.recovery.nothing_removed",
     /// A fact: what happens to a dismissed recording.
     RecoverySettingsDismissed = "settings.recovery.dismissed",
+    // The folder of repaired copies and the emergency reserve on Settings >
+    // Recovery, the crash logs and how long files are kept on Settings >
+    // Privacy (ADR-0344).
+    /// The section of the folder for repaired copies.
+    CopiesSection = "settings.recovery.copies.section",
+    /// What the folder is for, and what happens when it cannot be used.
+    CopiesHelp = "settings.recovery.copies.help",
+    /// Before the folder is read.
+    CopiesReading = "settings.recovery.copies.reading",
+    /// No folder is chosen.
+    CopiesBeside = "settings.recovery.copies.beside",
+    /// The folder chosen cannot be reached now.
+    CopiesGone = "settings.recovery.copies.gone",
+    /// The button that picks the folder.
+    CopiesChoose = "settings.recovery.copies.choose",
+    /// The button that gives the folder up.
+    CopiesReset = "settings.recovery.copies.reset",
+    /// The choice was not saved; `{reason}` says why.
+    CopiesNotSaved = "settings.recovery.copies.not_saved",
+    /// The choice was not read; `{reason}` says why.
+    CopiesNotRead = "settings.recovery.copies.not_read",
+    /// This build has no folder to choose.
+    CopiesUnavailable = "settings.recovery.copies.unavailable",
+    /// A fact: copies go to the folder chosen.
+    CopiesPlaceChosen = "settings.recovery.copies.place_chosen",
+    /// The section of the emergency reserve.
+    ReserveSection = "settings.recovery.reserve.section",
+    /// The size field of the emergency reserve.
+    ReserveLabel = "settings.recovery.reserve.label",
+    /// What the emergency reserve is, and what its size changes. `{min}` and `{max}` bound it.
+    ReserveHelp = "settings.recovery.reserve.help",
+    /// The size of the reserve was saved.
+    ReserveSaved = "settings.recovery.reserve.saved",
+    /// The size was not saved; `{reason}` says why.
+    ReserveNotSaved = "settings.recovery.reserve.not_saved",
+    /// A field that holds no whole number.
+    NumberWhole = "settings.number.whole",
+    /// A number out of `{min}` to `{max}`.
+    NumberBounds = "settings.number.bounds",
+    /// The section of the crash logs.
+    CrashSection = "settings.privacy.crash.section",
+    /// What becomes of the crash logs.
+    CrashHelp = "settings.privacy.crash.help",
+    /// No crash log is kept.
+    CrashNone = "settings.privacy.crash.none",
+    /// How many crash logs are kept.
+    CrashCount = "settings.privacy.crash.count",
+    /// The button that opens the crash logs folder.
+    CrashOpen = "settings.privacy.crash.open",
+    /// The button that asks before deleting the crash logs.
+    CrashDelete = "settings.privacy.crash.delete",
+    /// The question before the crash logs are deleted.
+    CrashQuestion = "settings.privacy.crash.question",
+    /// The button that deletes the crash logs.
+    CrashConfirm = "settings.privacy.crash.confirm",
+    /// The crash logs were deleted.
+    CrashDeleted = "settings.privacy.crash.deleted",
+    /// The section of how long files are kept.
+    KeepSection = "settings.privacy.keep.section",
+    /// What is removed by age, and what never is.
+    KeepWhat = "settings.privacy.keep.what",
+    /// What is removed whatever the choice, and what is never written.
+    KeepOthers = "settings.privacy.keep.others",
+    /// Nothing is removed by age.
+    KeepOff = "settings.privacy.keep.off",
+    /// Files older than `{days}` days are removed.
+    KeepOn = "settings.privacy.keep.on",
+    /// The days field.
+    KeepLabel = "settings.privacy.keep.label",
+    /// The bounds of the days field.
+    KeepHelp = "settings.privacy.keep.help",
+    /// The button that shows what would be removed before it is turned on.
+    KeepTurnOn = "settings.privacy.keep.turn_on",
+    /// The same button once it is on.
+    KeepChange = "settings.privacy.keep.change",
+    /// The button that turns it off.
+    KeepTurnOff = "settings.privacy.keep.turn_off",
+    /// The question before files are removed by age.
+    KeepQuestion = "settings.privacy.keep.question",
+    /// The crash logs that would go now.
+    KeepCrashNow = "settings.privacy.keep.crash_now",
+    /// The update installers that would go now.
+    KeepInstallersNow = "settings.privacy.keep.installers_now",
+    /// The question says recordings are safe.
+    KeepNever = "settings.privacy.keep.never",
+    /// The button that turns it on.
+    KeepConfirm = "settings.privacy.keep.confirm",
+    /// The choice was saved and old files removed.
+    KeepSaved = "settings.privacy.keep.saved",
+    /// Removing by age was turned off.
+    KeepStopped = "settings.privacy.keep.stopped",
+    /// The button that leaves both questions.
+    OwnFilesCancel = "settings.privacy.own_files.cancel",
+    /// The files were not read; `{reason}` says why.
+    OwnFilesNotRead = "settings.privacy.own_files.not_read",
+    /// Some files stayed.
+    OwnFilesNotDeleted = "settings.privacy.own_files.not_deleted",
+    /// The choice was not saved; `{reason}` says why.
+    OwnFilesNotSaved = "settings.privacy.own_files.not_saved",
+    /// Said after a repair: the copy is in the folder chosen.
+    RecoveryCopyChosen = "recovery.copy_place.chosen",
+    /// Said after a repair: the folder chosen was not there.
+    RecoveryCopyMissing = "recovery.copy_place.missing",
+    /// Said after a repair: the folder chosen had no room.
+    RecoveryCopyFull = "recovery.copy_place.full",
+    /// Said after a repair: the folder chosen could not be written.
+    RecoveryCopyUnusable = "recovery.copy_place.unusable",
+    /// Words that find the folder of repaired copies.
+    SearchWordsCopies = "settings.search.words.copies",
+    /// Words that find the emergency reserve.
+    SearchWordsReserve = "settings.search.words.reserve",
+    /// Words that find the crash logs.
+    SearchWordsCrash = "settings.search.words.crash",
+    /// Words that find how long files are kept.
+    SearchWordsKeep = "settings.search.words.keep",
     // Settings > Audio.
     AudioOutputsRun = "settings.audio.outputs_run",
     AudioTracksCaption = "settings.audio.tracks_caption",
@@ -1990,14 +2092,28 @@ keys! {
     AudioSourcesCaption = "settings.audio.sources.caption",
     /// The button that lists what can be added.
     AudioSourcesAdd = "settings.audio.sources.add",
+    /// The button that lists it again.
+    AudioSourcesLookAgain = "settings.audio.sources.look_again",
+    /// The button that closes the list.
+    AudioSourcesClose = "settings.audio.sources.close",
     /// The devices are being listed.
     AudioSourcesReading = "settings.audio.sources.reading",
     /// They could not be listed, for `{reason}`.
     AudioSourcesNotRead = "settings.audio.sources.not_read",
+    /// The heading of the devices that can be added.
+    AudioSourcesDevices = "settings.audio.sources.devices",
+    /// The heading of the applications that can be added.
+    AudioSourcesApplications = "settings.audio.sources.applications",
     /// Every device is an input already, or there is none.
     AudioSourcesNoDevice = "settings.audio.sources.no_device",
+    /// No other application plays.
+    AudioSourcesNoApplication = "settings.audio.sources.no_application",
     /// No application can be captured here, for `{reason}`.
     AudioSourcesRefused = "settings.audio.sources.refused",
+    /// The heading of the plugins that can be added.
+    AudioSourcesPlugins = "settings.audio.sources.plugins",
+    /// No other installed plugin provides sound.
+    AudioSourcesNoPlugin = "settings.audio.sources.no_plugin",
     /// The button that adds a source.
     AudioSourceAdd = "settings.audio.source.add",
     /// The same for a screen reader, with `{source}`.
@@ -2125,13 +2241,17 @@ keys! {
     UpdateWhatsNew = "update.whats_new",
     UpdateHideName = "update.hide_name",
     UpdateHide = "update.hide",
-    // The question at startup.
-    UpdateAskTitle = "update.ask.title",
-    UpdateAskInstall = "update.ask.install",
-    UpdateAskDownload = "update.ask.download",
-    UpdateYesInstall = "update.ask.yes_install",
-    UpdateYesDownload = "update.ask.yes_download",
-    UpdateNo = "update.ask.no",
+    /// Why a check or an update failed, and what to do.
+    UpdateProblemUnreachable = "update.problem.unreachable",
+    UpdateProblemBusy = "update.problem.busy",
+    UpdateProblemUnavailable = "update.problem.unavailable",
+    UpdateProblemCut = "update.problem.cut",
+    UpdateProblemMismatch = "update.problem.mismatch",
+    UpdateProblemNoChecksum = "update.problem.no_checksum",
+    UpdateProblemDiskFull = "update.problem.disk_full",
+    UpdateProblemNotSaved = "update.problem.not_saved",
+    UpdateProblemNotStarted = "update.problem.not_started",
+    UpdateProblemOther = "update.problem.other",
     // Production: the stream's status, beside Go Live and on each channel's row.
     StreamNoServer = "production.stream.reason.not_configured",
     StreamNoProtocol = "production.stream.reason.unsupported_protocol",
@@ -2275,6 +2395,8 @@ keys! {
     DestRemovedNotFollowed = "settings.destinations.removed_not_followed",
     /// A destination added in Settings while a stream runs.
     DestJoinsNextStream = "settings.destinations.joins_next_stream",
+    /// A destination edited in Settings while the stream reaches it.
+    DestEditedOnAir = "settings.destinations.edited_on_air",
     PanelChannelsOn = "production.panels.channels_on",
     PanelChannels = "production.panels.channels",
     PanelManageName = "production.panels.manage_name",
@@ -2288,11 +2410,7 @@ keys! {
     PanelRecordings = "production.panels.recordings",
     PanelCloseRecordings = "production.panels.close_recordings",
     PanelGpu = "production.panels.gpu",
-    PanelGpuDrawing = "production.panels.gpu_drawing",
-    PanelGpuCopy = "production.panels.gpu_copy",
-    PanelGpuEncoder = "production.panels.gpu_encoder",
-    PanelGpuDecoder = "production.panels.gpu_decoder",
-    PanelMemoryReserved = "production.panels.memory_reserved",
+    PanelMemory = "production.panels.memory",
     PanelVideoMemory = "production.panels.video_memory",
     PanelSystem = "production.panels.system",
     PanelMemoryInUse = "production.panels.memory_in_use",
@@ -2425,8 +2543,6 @@ keys! {
     VideoRateName = "settings.video.rate_name",
     VideoColour = "settings.video.colour",
     VideoColourChoice = "settings.video.colour_choice",
-    /// The caption of a canvas's shape choice.
-    VideoShapeChoice = "settings.video.shape_choice",
     /// The accessible name of a canvas's colour choice: `{name}` is the
     /// canvas.
     VideoColourName = "settings.video.colour_name",
@@ -2472,15 +2588,21 @@ keys! {
     /// (ADR-0206): `{reason}` is a `StreamWhy*` clause.
     NotifyDroppedOne = "notifications.stream.dropped_one",
     NotifyDroppedMany = "notifications.stream.dropped_many",
+    /// The same of one channel whose name is known: `{channel}` as the user
+    /// named it, with its platform.
+    NotifyDroppedNamed = "notifications.stream.dropped_named",
     NotifyDroppedBody = "notifications.stream.dropped_body",
     /// The notification of a channel that gave up (ADR-0206).
     NotifyStoppedOne = "notifications.stream.stopped_one",
     NotifyStoppedMany = "notifications.stream.stopped_many",
+    NotifyStoppedNamed = "notifications.stream.stopped_named",
     /// What the system shows of a saved replay while the window is not in
     /// front (ADR-0247); fixed text, as it can show on the lock screen.
     SystemNoticeReplaySaved = "notifications.system.replay_saved",
     /// Its body.
     SystemNoticeReplaySavedBody = "notifications.system.replay_saved_body",
+    SystemNoticeReplayFailed = "notifications.system.replay_failed",
+    SystemNoticeReplayFailedBody = "notifications.system.replay_failed_body",
     /// What the system shows of a finished remux.
     SystemNoticeRemuxDone = "notifications.system.remux_done",
     /// Its body.
@@ -2544,6 +2666,22 @@ keys! {
     /// The same of the audio routing.
     SystemNoticeAudioAside = "notifications.system.audio_aside",
     SystemNoticeAudioAsideBody = "notifications.system.audio_aside_body",
+    /// What became of the settings at a start.
+    SettingsNewsNewer = "notifications.system.settings_newer",
+    SettingsNewsNewerBody = "notifications.system.settings_newer_body",
+    SettingsNewsNotOpened = "notifications.system.settings_not_opened",
+    SettingsNewsNotOpenedBody = "notifications.system.settings_not_opened_body",
+    SettingsNewsScenes = "notifications.system.scenes_unread",
+    SettingsNewsScenesBody = "notifications.system.scenes_unread_body",
+    SettingsNewsImported = "notifications.system.settings_imported",
+    SettingsNewsImportedBody = "notifications.system.settings_imported_body",
+    SettingsNewsReset = "notifications.system.settings_reset",
+    SettingsNewsResetBody = "notifications.system.settings_reset_body",
+    SettingsNewsKeysLeftBody = "notifications.system.settings_keys_left_body",
+    SettingsNewsUnchanged = "notifications.system.settings_unchanged",
+    SettingsNewsUnreadableBody = "notifications.system.settings_unreadable_body",
+    SettingsNewsPreparedNewerBody = "notifications.system.settings_prepared_newer_body",
+    SettingsNewsWaitsBody = "notifications.system.settings_waits_body",
     /// What the system shows once the content the viewers of a delayed
     /// stream did not see was saved.
     SystemNoticeDelayClip = "notifications.system.delay_clip",
@@ -2704,6 +2842,8 @@ keys! {
     RouteSpoken = "audio.route.spoken",
     SendLevelName = "audio.send.level_name",
     SendTapName = "audio.send.tap_name",
+    SendTapEffectsName = "audio.send.tap_effects_name",
+    SendPreEffects = "audio.send.pre_effects",
     SendMuteName = "audio.send.mute_name",
     SendPre = "audio.send.pre",
     SendPost = "audio.send.post",
@@ -2763,6 +2903,16 @@ keys! {
     PatchUngroup = "audio.patchbay.ungroup",
     PatchMakePre = "audio.patchbay.make_pre",
     PatchMakePreMany = "audio.patchbay.make_pre_many",
+    PatchMakePreEffects = "audio.patchbay.make_pre_effects",
+    PatchMakePreEffectsMany = "audio.patchbay.make_pre_effects_many",
+    PatchTapTaken = "audio.patchbay.tap_taken",
+    PatchDuplicate = "audio.patchbay.duplicate",
+    PatchDuplicateLinks = "audio.patchbay.duplicate_links",
+    PatchEveryTapRead = "audio.patchbay.every_tap_read",
+    PatchCopyPreEffects = "audio.patchbay.copy_pre_effects",
+    PatchCopyPre = "audio.patchbay.copy_pre",
+    PatchCopyPost = "audio.patchbay.copy_post",
+    PatchCopies = "audio.patchbay.copies",
     PatchMakePost = "audio.patchbay.make_post",
     PatchMakePostMany = "audio.patchbay.make_post_many",
     PatchMuteLinks = "audio.patchbay.mute_links",
@@ -2785,6 +2935,7 @@ keys! {
     PatchMatches = "audio.patchbay.matches",
     PatchNothingToAdd = "audio.patchbay.nothing_to_add",
     PatchPreGain = "audio.patchbay.pre_gain",
+    PatchPreEffectsGain = "audio.patchbay.pre_effects_gain",
     PatchSilent = "audio.patchbay.silent",
     // The mixer's effect editor and its presets (ADR-0294).
     FxEq = "mixer.effects.eq",
@@ -3095,34 +3246,6 @@ keys! {
     LibraryStemsCancelled = "library.stems_cancelled",
     LibraryStemsNotExported = "library.stems_not_exported",
     LibraryNoMatch = "library.no_match",
-    // The Library tab (ADR-0354).
-    LibraryNoRecordings = "library.no_recordings",
-    LibraryNoReplays = "library.no_replays",
-    LibraryNoScreenshots = "library.no_screenshots",
-    LibraryReplays = "library.replays",
-    LibraryScreenshots = "library.screenshots",
-    LibraryKinds = "library.kinds",
-    LibraryPlace = "library.place",
-    LibraryPrevious = "library.previous",
-    LibraryNext = "library.next",
-    LibraryChooseVideo = "library.choose_video",
-    LibraryChooseVideoBody = "library.choose_video_body",
-    LibraryChoosePhoto = "library.choose_photo",
-    LibraryChoosePhotoBody = "library.choose_photo_body",
-    LibraryPlayLater = "library.play_later",
-    LibraryPlayer = "library.player",
-    LibraryPlayerUnavailable = "library.player_unavailable",
-    LibraryOpening = "library.opening",
-    LibraryPlay = "library.play",
-    LibraryPause = "library.pause",
-    LibraryPosition = "library.position",
-    LibraryMute = "library.mute",
-    LibraryUnmute = "library.unmute",
-    LibraryVolume = "library.volume",
-    LibraryPhoto = "library.photo",
-    LibraryPhotoUnavailable = "library.photo_unavailable",
-    LibraryZoom = "library.zoom",
-    LibraryZoomFit = "library.zoom_fit",
     LibraryTrashUnavailable = "library.trash_unavailable",
     LibraryMissing = "library.missing",
     LibraryOrderName = "library.order_name",
@@ -3139,6 +3262,14 @@ keys! {
     LibraryFilterRepaired = "library.filter_repaired",
     LibraryFilterAttention = "library.filter_attention",
     LibraryFilterInProgress = "library.filter_in_progress",
+    LibraryFolderMissing = "library.folder_missing",
+    LibraryUnreadFolder = "library.unread_folder",
+    LibraryUnreadFolders = "library.unread_folders",
+    LibraryConverting = "library.converting",
+    LibraryStemsExportedBody = "library.stems_exported_body",
+    ServiceLibraryFolderMissing = "service.library_folder_missing",
+    ServiceLibraryFolderUnreachable = "service.library_folder_unreachable",
+    ServiceLibraryFolderDenied = "service.library_folder_denied",
     // Production: the resource indicators of the transport bar (ADR-0207).
     IndicatorNameEncoder = "production.indicator.name_encoder",
     IndicatorNameMemory = "production.indicator.name_memory",
@@ -3363,6 +3494,7 @@ keys! {
     DeviceMoreNotListed = "production.scenes.device_more_not_listed",
     DeviceClosestFormat = "production.scenes.device_closest_format",
     DeviceRunsIn = "production.scenes.device_runs_in",
+    DeviceReadFormats = "production.scenes.device_read_formats",
     DeviceOtherFormat = "production.scenes.device_other_format",
     DeviceOtherFormatSentence = "production.scenes.device_other_format_sentence",
     SlideshowNoImage = "production.scenes.slideshow_no_image",
@@ -4949,23 +5081,6 @@ keys! {
     MonitorDeviceCaption = "settings.audio.monitor_device.caption",
     /// The choice that follows the default playback device.
     MonitorDeviceDefault = "settings.audio.monitor_device.default",
-    MonitorDeviceDefaultNow = "settings.audio.monitor_device.default_now",
-    MonitorDeviceOnly = "settings.audio.monitor_device.default_only",
-    MonitorDeviceNumber = "settings.audio.monitor_device.default_number",
-    MonitorDeviceAdd = "settings.audio.monitor_device.default_add",
-    MonitorDeviceFull = "settings.audio.monitor_device.default_full",
-    MonitorDeviceNoOther = "settings.audio.monitor_device.default_no_other",
-    AudioOutputsTitle = "settings.audio.monitor_device.default_outputs_title",
-    AudioOutputsCaption = "settings.audio.monitor_device.default_outputs_caption",
-    AudioOutputsAdd = "settings.audio.monitor_device.default_outputs_add",
-    AudioOutputsFull = "settings.audio.monitor_device.default_outputs_full",
-    AudioSourceDeviceName = "settings.audio.monitor_device.default_source_device_name",
-    AudioSourceMonitorName = "settings.audio.monitor_device.default_source_monitor_name",
-    AudioDevicesDialogTitle = "settings.audio.monitor_device.default_dialog_title",
-    AudioDevicesDialogCaption = "settings.audio.monitor_device.default_dialog_caption",
-    AudioDevicesDialogClose = "settings.audio.monitor_device.default_dialog_close",
-    MixerDevices = "settings.audio.monitor_device.default_mixer",
-    MixerDevicesName = "settings.audio.monitor_device.default_mixer_name",
     /// The chosen device `{name}`, which is not connected now.
     MonitorDeviceMissing = "settings.audio.monitor_device.missing",
     /// A chosen device whose name was not kept.
@@ -4974,6 +5089,8 @@ keys! {
     MonitorDeviceReading = "settings.audio.monitor_device.reading",
     /// The playback devices could not be read: `{error}`.
     MonitorDeviceReadFailed = "settings.audio.monitor_device.read_failed",
+    /// The monitoring device was not changed: `{error}`.
+    MonitorDeviceNotChanged = "settings.audio.monitor_device.not_changed",
 
     // Encoding on the processor (ADR-0349).
     /// The canvases need `{needed}` GB of the `{free}` GB free.
@@ -5210,8 +5327,6 @@ keys! {
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",
-    /// The Library tab.
-    ShellTabLibrary = "window.tab.library",
     /// The Settings tab.
     ShellTabSettings = "window.tab.settings",
     /// The Marketplace tab.

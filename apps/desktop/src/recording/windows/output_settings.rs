@@ -245,7 +245,8 @@ impl WindowsProgram {
 /// one.
 pub struct ProgramEncoder {
     program: Arc<WindowsProgram>,
-    probing: AtomicBool,
+    /// A probe runs on its thread.
+    probing: Arc<AtomicBool>,
 }
 
 impl ProgramEncoder {
@@ -254,22 +255,31 @@ impl ProgramEncoder {
     pub fn new(program: Arc<WindowsProgram>) -> Self {
         Self {
             program,
-            probing: AtomicBool::new(false),
+            probing: Arc::default(),
         }
     }
 }
 
 impl OutputEncoderSource for ProgramEncoder {
     fn output_encoder(&self) -> Option<OutputEncoder> {
-        if let Some(encoder) = self.program.output_encoder_now() {
-            return Some(encoder);
+        // A card chosen while an output ran is followed once it stopped
+        // (ADR-0345): what is kept is not what the next start opens.
+        let left = self.program.leaves_its_card();
+        if !left {
+            if let Some(encoder) = self.program.output_encoder_now() {
+                return Some(encoder);
+            }
         }
-        if self.program.prepared.get().is_none() && !self.probing.swap(true, Ordering::AcqRel) {
+        if (left || self.program.prepared.get().is_none())
+            && !self.probing.swap(true, Ordering::AcqRel) {
             let program = Arc::clone(&self.program);
+            let probing = Arc::clone(&self.probing);
             let spawned = std::thread::Builder::new()
                 .name("openrecord-output-encoder".to_owned())
                 .spawn(move || {
+                    program.follow_card();
                     program.prepared();
+                    probing.store(false, Ordering::Release);
                 });
             if let Err(error) = spawned {
                 warn!(%error, "the output encoder was not probed");
@@ -293,14 +303,5 @@ impl OutputEncoderSource for ProgramEncoder {
 
     fn records_vp9(&self) -> Option<bool> {
         self.program.vp9_offered()
-    }
-
-    fn records_av1(&self) -> Option<bool> {
-        let known = self.program.av1_offered();
-        if known.is_none() {
-            // Asks for the probe that says so.
-            self.output_encoder();
-        }
-        known
     }
 }

@@ -10,13 +10,12 @@
 use std::sync::Arc;
 
 use openrecord_domain::alert::AlertCard;
-use openrecord_domain::ids::SourceId;
 use openrecord_domain::source::{AlertLook, AlertWidget};
 use openrecord_media_core::VideoFrame;
 
 use super::drawer::Drawer;
 use crate::ports::alert::AlertWidgetRenderer;
-use crate::services::alerts::{AlertService, AlertWatch};
+use crate::services::alerts::{AlertService, AlertWatch, WidgetKey};
 
 /// What alert widget inputs are drawn with.
 #[derive(Clone)]
@@ -43,7 +42,7 @@ pub(super) struct AlertFeed {
 }
 
 impl AlertFeed {
-    pub(super) fn open(source: SourceId, widget: &AlertWidget, ports: &AlertPorts) -> Self {
+    pub(super) fn open(source: WidgetKey, widget: &AlertWidget, ports: &AlertPorts) -> Self {
         Self {
             ports: ports.clone(),
             widget: widget.clone(),

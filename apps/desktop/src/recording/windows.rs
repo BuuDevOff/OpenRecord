@@ -55,9 +55,6 @@ use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
-mod av1_recording;
-#[cfg(test)]
-mod av1_recording_tests;
 #[cfg(test)]
 mod browser_inputs_tests;
 pub mod camera;
@@ -72,6 +69,7 @@ mod display_backend_tests;
 mod encoder_fallback;
 #[cfg(test)]
 mod encoder_fallback_tests;
+mod encoder_retry;
 mod encoder_textures;
 #[cfg(test)]
 mod encoder_textures_tests;
@@ -730,6 +728,10 @@ impl SceneShape {
     /// rate and colour, a keyframe every [`KEYFRAME_SECONDS`].
     fn apply_to(self, capture: &mut VideoCaptureConfig, encoder: &mut VideoEncoderConfig) {
         capture.frame_rate = self.frame_rate;
+        self.apply_to_encoder(encoder);
+    }
+
+    fn apply_to_encoder(self, encoder: &mut VideoEncoderConfig) {
         (encoder.width, encoder.height) = self.encoded;
         encoder.input_pixel_format = self.canvas.pixel_format;
         encoder.frame_rate = self.frame_rate;
@@ -983,8 +985,11 @@ impl WindowsProgram {
         let (used, (parts, plan)) = encoder_fallback::once_more(
             prepared,
             |refused| {
-                self.prepared
-                    .replace(refused, media_foundation::after_refusal)
+                self.prepared.replace(
+                    refused,
+                    |first| self.asked(first),
+                    media_foundation::after_refusal,
+                )
             },
             |prepared| Ok((Arc::clone(prepared), self.ready(prepared, rate)?)),
         )?;
@@ -1089,11 +1094,16 @@ impl WindowsProgram {
 
     /// What a pipeline starts with now, its encoder tried by the first
     /// start (ADR-0324), on the card chosen now unless one runs already
-    /// (ADR-0345).
+    /// (ADR-0345). One that did not open is tried again when it is asked
+    /// something else (ADR-0350).
     fn for_start(&self) -> Arc<Prepared> {
         self.follow_card();
-        self.prepared
-            .for_start(|| self.probe(), media_foundation::proven)
+        self.prepared.for_ask(
+            || self.probe(),
+            media_foundation::proven,
+            |first| self.asked(first),
+            |first, _| self.tried_again(first),
+        )
     }
 }
 

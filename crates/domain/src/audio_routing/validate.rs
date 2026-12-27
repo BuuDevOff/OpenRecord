@@ -21,7 +21,7 @@ use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
     is_valid_gain, is_valid_name, is_valid_pan, MAX_CONNECTIONS, MAX_DESTINATION_MIXES,
     MAX_DEVICE_OUTPUTS, MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA,
-    MAX_METADATA_VALUE_CHARS, MAX_MONITOR_DEVICES, MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
+    MAX_METADATA_VALUE_CHARS, MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
 };
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
@@ -91,7 +91,8 @@ pub enum RoutingIssue {
         /// The missing node.
         node: NodeRef,
     },
-    /// Two connections join the same two nodes.
+    /// Two connections join the same two nodes and read the first at the
+    /// same point (ADR-0352).
     #[error("{connection} joins the same nodes as {other}")]
     DuplicateConnection {
         /// The later connection.
@@ -325,12 +326,6 @@ fn check_limits(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
         document.routes.device_outputs.len(),
         MAX_DEVICE_OUTPUTS,
     );
-    too_many(
-        issues,
-        "monitoring devices",
-        document.routes.monitoring.devices().count(),
-        MAX_MONITOR_DEVICES,
-    );
     too_many(issues, "groups", document.editor.groups.len(), MAX_GROUPS);
 }
 
@@ -509,7 +504,7 @@ fn check_routes_in(
 }
 
 fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
-    let mut pairs: BTreeMap<(NodeRef, NodeRef), ConnectionId> = BTreeMap::new();
+    let mut joined: BTreeMap<(NodeRef, NodeRef, TapPoint), ConnectionId> = BTreeMap::new();
     for connection in &document.connections {
         let id = connection.id;
         let mut known = true;
@@ -545,7 +540,7 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
                 subject: id.to_string(),
             });
         }
-        if let Some(other) = pairs.insert((connection.from, connection.to), id) {
+        if let Some(other) = joined.insert((connection.from, connection.to, connection.tap), id) {
             issues.push(RoutingIssue::DuplicateConnection {
                 connection: id,
                 other,
@@ -554,11 +549,9 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
         if let (true, Some(map)) = (known, &connection.map) {
             // The engine reads the source node's input layout before its
             // fader and its output layout after.
-            let from = match connection.tap {
-                TapPoint::PreFader => document.input_layout(connection.from),
-                TapPoint::PostFader => document.output_layout(connection.from),
-            }
-            .map_or(0, ChannelLayout::channel_count);
+            let from = document
+                .tap_layout(connection.from, connection.tap)
+                .map_or(0, ChannelLayout::channel_count);
             let to = document
                 .input_layout(connection.to)
                 .map_or(0, ChannelLayout::channel_count);
@@ -691,7 +684,37 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     if let Some(track) = routes.vod {
         check_mix_ref(document, "VOD", MixRef::Track(track), issues);
     }
-    check_devices(document, issues);
+    if let Some(bus) = routes.monitoring.bus {
+        match document.bus(bus) {
+            None => issues.push(RoutingIssue::UnknownBus {
+                route: "monitoring",
+                bus,
+            }),
+            Some(found) if found.kind != BusKind::Monitor => {
+                issues.push(RoutingIssue::NotAMonitorBus(bus));
+            }
+            Some(_) => {}
+        }
+    }
+    let mut played = BTreeSet::new();
+    for output in &routes.device_outputs {
+        match document.bus(output.bus) {
+            None => issues.push(RoutingIssue::UnknownBus {
+                route: "device output",
+                bus: output.bus,
+            }),
+            Some(found) if found.kind != BusKind::Output => {
+                issues.push(RoutingIssue::NotADeviceOutput(output.bus));
+            }
+            Some(_) => {}
+        }
+        if !played.insert(output.bus) {
+            issues.push(RoutingIssue::InvalidValue {
+                subject: output.bus.to_string(),
+                reason: "it is played on two devices",
+            });
+        }
+    }
     let mut destinations = BTreeSet::new();
     for (destination, mix) in &routes.destination_mixes {
         if !destinations.insert(*destination) {
@@ -725,50 +748,6 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
                     }
                 }
             }
-        }
-    }
-}
-
-/// The devices the mix plays on: those of the monitoring and the outputs.
-fn check_devices(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
-    let routes = &document.routes;
-    if let Some(bus) = routes.monitoring.bus {
-        match document.bus(bus) {
-            None => issues.push(RoutingIssue::UnknownBus {
-                route: "monitoring",
-                bus,
-            }),
-            Some(found) if found.kind != BusKind::Monitor => {
-                issues.push(RoutingIssue::NotAMonitorBus(bus));
-            }
-            Some(_) => {}
-        }
-    }
-    let mut heard = BTreeSet::new();
-    let named = routes.monitoring.devices().flatten();
-    if !named.into_iter().all(|d| heard.insert(&d.endpoint_id)) {
-        issues.push(RoutingIssue::InvalidValue {
-            subject: "monitoring".to_owned(),
-            reason: "it plays twice on the same device",
-        });
-    }
-    let mut played = BTreeSet::new();
-    for output in &routes.device_outputs {
-        match document.bus(output.bus) {
-            None => issues.push(RoutingIssue::UnknownBus {
-                route: "device output",
-                bus: output.bus,
-            }),
-            Some(found) if found.kind != BusKind::Output => {
-                issues.push(RoutingIssue::NotADeviceOutput(output.bus));
-            }
-            Some(_) => {}
-        }
-        if !played.insert(output.bus) {
-            issues.push(RoutingIssue::InvalidValue {
-                subject: output.bus.to_string(),
-                reason: "it is played on two devices",
-            });
         }
     }
 }

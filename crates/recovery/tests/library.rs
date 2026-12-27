@@ -19,7 +19,7 @@ use openrecord_muxing::FileRemuxer;
 use openrecord_application::ports::library_index::{IndexedRecording, LibraryIndex};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{
-    LibraryEntry, LibraryState, RecordingLibrary,
+    LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
 };
 use openrecord_application::ports::recovery::UnrecoverableReason;
 use openrecord_recovery::{FileRecordingLibrary, FileRecovery, RecoveryConfig};
@@ -334,9 +334,7 @@ fn recordings_in_subfolders_are_listed_and_a_missing_folder_is_an_error() {
     assert_eq!(listed.entries[0].duration, Some(Duration::from_secs(1)));
 
     let error = library().list(&dir.join("missing"), &[]).unwrap_err();
-    assert!(error
-        .to_string()
-        .starts_with("The recordings could not be listed"));
+    assert_eq!(error, LibraryError::Missing);
 }
 
 #[test]

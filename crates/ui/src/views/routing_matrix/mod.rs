@@ -596,8 +596,8 @@ fn apply(
 }
 
 /// The command that mutes (`muted`) or unmutes the direct connection
-/// from `input` to `track`, or `None` when there is none or it already
-/// is.
+/// from `input` to `track`, every one of them when they read the input at
+/// several points, or `None` when there is none or it already is.
 fn mute_command(
     draft: &RoutingDocument,
     input: InputId,
@@ -605,11 +605,16 @@ fn mute_command(
     muted: bool,
 ) -> Option<RoutingCommand> {
     let (from, to) = (NodeRef::Input(input), NodeRef::Track(track));
-    let connection = draft
+    let mut commands: Vec<RoutingCommand> = draft
         .connections
         .iter()
-        .find(|c| c.from == from && c.to == to && c.muted != muted)?;
-    link_mute_command(draft, connection.id, muted).ok()
+        .filter(|c| c.from == from && c.to == to && c.muted != muted)
+        .filter_map(|c| link_mute_command(draft, c.id, muted).ok())
+        .collect();
+    if commands.len() > 1 {
+        return Some(RoutingCommand::Batch(commands));
+    }
+    commands.pop()
 }
 
 /// That the changes work but were not saved, and why, in `language`;

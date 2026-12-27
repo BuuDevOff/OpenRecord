@@ -30,6 +30,8 @@ use crate::locale::{text, Key, Language};
 pub enum BackgroundEvent {
     /// A replay was saved.
     ReplaySaved,
+    /// A replay the user asked for was not.
+    ReplayFailed,
     /// A recording was remuxed (converted) to its final container.
     RemuxFinished,
     /// The automatic conversion of a recording failed: there is no
@@ -58,6 +60,9 @@ pub enum BackgroundEvent {
     /// A file of the settings could not be read as Open Record started: it
     /// was moved aside, and what it held starts again.
     SetAside(SavedFile),
+    /// What became of the settings as Open Record started, when they are
+    /// not simply the ones it left.
+    Settings(SettingsNews),
 }
 
 /// A file Open Record keeps, whose loss the user would notice.
@@ -69,6 +74,32 @@ pub enum SavedFile {
     Channels,
     /// The audio routing: the default one applies.
     Audio,
+}
+
+/// What the user has to know of the settings a start found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsNews {
+    /// A newer Open Record wrote them: they are left as they are, and what
+    /// changes in this run is not kept.
+    Newer,
+    /// They could not be opened, nor moved aside: what changes in this run
+    /// is not kept.
+    NotOpened,
+    /// The scenes that were open could not be opened again: others, or
+    /// none, are, and the file is left as it was.
+    ScenesUnread,
+    /// The import that waited for this start was applied.
+    Imported,
+    /// The reset that waited for this start was applied.
+    Reset,
+    /// It was too, but some of the stream keys could not be deleted.
+    ResetKeysLeft,
+    /// The change that waited was damaged: nothing was applied.
+    ChangeUnreadable,
+    /// A newer Open Record prepared it: nothing was applied.
+    ChangeNewer,
+    /// It could not be applied, and is tried again at the next start.
+    ChangeWaits,
 }
 
 /// Why a title was not set, as far as the user can act on it (ADR-0341).
@@ -85,10 +116,31 @@ pub enum TitleProblem {
     Unreachable,
 }
 
+impl SettingsNews {
+    /// Its title and body keys.
+    const fn keys(self) -> (Key, Key) {
+        match self {
+            Self::Newer => (Key::SettingsNewsNewer, Key::SettingsNewsNewerBody),
+            Self::NotOpened => (Key::SettingsNewsNotOpened, Key::SettingsNewsNotOpenedBody),
+            Self::ScenesUnread => (Key::SettingsNewsScenes, Key::SettingsNewsScenesBody),
+            Self::Imported => (Key::SettingsNewsImported, Key::SettingsNewsImportedBody),
+            Self::Reset => (Key::SettingsNewsReset, Key::SettingsNewsResetBody),
+            Self::ResetKeysLeft => (Key::SettingsNewsReset, Key::SettingsNewsKeysLeftBody),
+            Self::ChangeUnreadable => (Key::SettingsNewsUnchanged, Key::SettingsNewsUnreadableBody),
+            Self::ChangeNewer => (
+                Key::SettingsNewsUnchanged,
+                Key::SettingsNewsPreparedNewerBody,
+            ),
+            Self::ChangeWaits => (Key::SettingsNewsUnchanged, Key::SettingsNewsWaitsBody),
+        }
+    }
+}
+
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 30] = [
         Self::ReplaySaved,
+        Self::ReplayFailed,
         Self::RemuxFinished,
         Self::RemuxFailed,
         Self::TitleNotSet(TitleProblem::Account),
@@ -108,18 +160,30 @@ impl BackgroundEvent {
         Self::SetAside(SavedFile::Settings),
         Self::SetAside(SavedFile::Channels),
         Self::SetAside(SavedFile::Audio),
+        Self::Settings(SettingsNews::Newer),
+        Self::Settings(SettingsNews::NotOpened),
+        Self::Settings(SettingsNews::ScenesUnread),
+        Self::Settings(SettingsNews::Imported),
+        Self::Settings(SettingsNews::Reset),
+        Self::Settings(SettingsNews::ResetKeysLeft),
+        Self::Settings(SettingsNews::ChangeUnreadable),
+        Self::Settings(SettingsNews::ChangeNewer),
+        Self::Settings(SettingsNews::ChangeWaits),
     ];
 
     /// The topic its notice replaces on.
     pub(crate) const fn topic(self) -> NoticeTopic {
         match self {
-            Self::ReplaySaved | Self::DelayClipSaved | Self::DelayClipFailed => NoticeTopic::Replay,
+            Self::ReplaySaved
+            | Self::ReplayFailed
+            | Self::DelayClipSaved
+            | Self::DelayClipFailed => NoticeTopic::Replay,
             Self::RemuxFinished | Self::RemuxFailed | Self::RecordingEnded(_) => {
                 NoticeTopic::Recording
             }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
             Self::InputMissing | Self::InputBack | Self::NoSound => NoticeTopic::Sound,
-            Self::LowSpaceStop | Self::SetAside(_) => NoticeTopic::Storage,
+            Self::LowSpaceStop | Self::SetAside(_) | Self::Settings(_) => NoticeTopic::Storage,
         }
     }
 
@@ -129,6 +193,10 @@ impl BackgroundEvent {
             Self::ReplaySaved => (
                 Key::SystemNoticeReplaySaved,
                 Key::SystemNoticeReplaySavedBody,
+            ),
+            Self::ReplayFailed => (
+                Key::SystemNoticeReplayFailed,
+                Key::SystemNoticeReplayFailedBody,
             ),
             Self::RemuxFinished => (Key::SystemNoticeRemuxDone, Key::SystemNoticeRemuxDoneBody),
             Self::RemuxFailed => (
@@ -179,6 +247,7 @@ impl BackgroundEvent {
             Self::SetAside(SavedFile::Audio) => {
                 (Key::SystemNoticeAudioAside, Key::SystemNoticeAudioAsideBody)
             }
+            Self::Settings(news) => news.keys(),
         }
     }
 
@@ -200,17 +269,24 @@ impl BackgroundEvent {
     pub(crate) fn notification(self, language: Language) -> Notification {
         let (title, body) = self.keys();
         let tone = match self {
-            Self::ReplaySaved | Self::RemuxFinished | Self::InputBack | Self::DelayClipSaved => {
+            Self::ReplaySaved
+            | Self::RemuxFinished
+            | Self::InputBack
+            | Self::DelayClipSaved
+            | Self::Settings(SettingsNews::Imported | SettingsNews::Reset) => {
                 NotificationTone::Done
             }
-            Self::RemuxFailed | Self::NoSound | Self::DelayClipFailed | Self::RecordingEnded(_) => {
-                NotificationTone::Failure
-            }
+            Self::ReplayFailed
+            | Self::RemuxFailed
+            | Self::NoSound
+            | Self::DelayClipFailed
+            | Self::RecordingEnded(_) => NotificationTone::Failure,
             Self::TitleNotSet(_)
             | Self::ChannelDropped
             | Self::LowSpaceStop
             | Self::InputMissing
-            | Self::SetAside(_) => NotificationTone::Warning,
+            | Self::SetAside(_)
+            | Self::Settings(_) => NotificationTone::Warning,
         };
         Notification::new(tone, text(title, language))
             .with_body(text(body, language))

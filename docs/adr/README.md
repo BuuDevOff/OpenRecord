@@ -256,22 +256,14 @@ supersede an earlier one; we never edit history.
 | [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | accepted |
 | [0342](0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md) | The sound of a plugin as an input of the routing | Proposed |
 | [0343](0343-recordings-in-vp9.md) | Recordings in VP9 | Proposed |
+| [0344](0344-the-folder-of-repaired-copies-the-reserve-and-how-long-files-are-kept.md) | The folder of repaired copies, the size of the reserve and how long files are kept | Proposed |
 | [0345](0345-changeable-keys-of-the-rail-and-preview-and-a-chosen-card-and-threads.md) | Changeable keys of the rail and the preview, and a chosen graphics card and threads | Proposed |
 | [0347](0347-the-ci-workflow-runs-lints-and-groups-of-tests-side-by-side.md) | The ci workflow runs lints and groups of tests side by side | Proposed |
 | [0348](0348-a-streams-titles-are-sent-once-it-runs.md) | A stream's titles are sent once it runs, and the notice names the channel | Proposed |
 | [0349](0349-the-software-encoders-at-their-limits.md) | The software encoders at their limits | Proposed |
+| [0350](0350-what-an-encoder-refused-is-kept-and-four-corrections.md) | What an encoder refused is remembered, not the encoder, and four corrections of earlier decisions | Proposed |
 | [0346](0346-plugins-in-one-file-and-the-registrys-news.md) | Plugins in one file, and the registry's news | Proposed |
 | [0351](0351-one-copy-of-a-settings-file-per-older-version.md) | One copy of a settings file is kept per older format version | Proposed |
-| [0354](0354-the-library-tab-and-its-player.md) | The Library tab, what it lists, and its player | Proposed |
-| [0355](0355-previews-share-one-graphics-device.md) | The previews share one graphics device, and captures stay on it | Proposed |
-| [0356](0356-the-panel-says-which-memory-and-which-engine.md) | The performance panel says which memory and which engine | Proposed |
-| [0357](0357-memory-given-back-and-video-decoded-on-the-card.md) | Memory is given back, and the player decodes on the card | Proposed |
-| [0358](0358-less-processor-time-at-rest-and-while-recording.md) | Less processor time, at rest and while recording | Proposed |
-| [0359](0359-every-picture-of-the-screen-has-its-slot.md) | Every picture of the screen has its slot in the recording | Proposed |
-| [0360](0360-av1-on-nvidia-cards.md) | AV1 on the NVIDIA cards that encode it | Proposed |
-| [0361](0361-several-monitoring-devices-and-devices-in-the-mixer.md) | Several monitoring devices, and the audio devices in the mixer | Proposed |
-| [0362](0362-the-mit-license.md) | The MIT license | Accepted |
-| [0363](0363-ask-to-update-at-startup.md) | Ask to update at startup | Accepted |
 
 ## Writing a new ADR
 

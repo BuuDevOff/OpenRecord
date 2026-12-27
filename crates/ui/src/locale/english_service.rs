@@ -99,6 +99,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceThereIsNothingToPaste,
     Key::ServiceANodeCannotFeedItself,
     Key::ServiceAnInputDoesNotReceiveSignal,
+    Key::ServiceEveryPointIsRead,
     Key::ServiceThisLinkWouldMakeAFeedback,
     Key::ServiceTheGainMustBeFromSilence,
     Key::ServiceNothingIsSelected,
@@ -373,18 +374,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceNoVp9EncoderWorksHere,
         "No VP9 encoder works here.",
-    ),
-    (
-        Key::ServiceRecordingInAv1OnAnEncoder,
-        "Recording in AV1 on an encoder of its own.",
-    ),
-    (
-        Key::ServiceAv1HasNoWorkingEncoderOn,
-        "AV1 has no working encoder on this computer: recording in the usual codec.",
-    ),
-    (
-        Key::ServiceNoAv1EncoderWorksHere,
-        "No AV1 encoder works here.",
     ),
     (
         Key::ServiceNoSceneIsOnAirOn,
@@ -1661,7 +1650,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAlreadyJoinsTheseNodes,
-        "{link} already joins these nodes",
+        "{link} already joins these nodes; duplicate it to read the source at another point",
+    ),
+    (
+        Key::ServiceAlreadyReadsThatPoint,
+        "{link} already reads the source at that point",
+    ),
+    (
+        Key::ServiceEveryPointIsRead,
+        "the links between these nodes already read the source at every point",
     ),
     (
         Key::ServiceThisLinkWouldMakeAFeedback,
@@ -1783,6 +1780,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceTheSystemRandomSourceFailed,
         "the system's random source failed",
+    ),
+    // Files of scenes.
+    (
+        Key::ServiceTheFileIsAnObsCollection,
+        "the file is a scene collection of OBS Studio, which Open Record cannot import; add your scenes and their sources here instead",
     ),
     // Updates and plugins.
     (
@@ -2091,37 +2093,5 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceThisWindowsAccountCannotBeGiven,
         "This Windows account cannot be given the camera.",
-    ),
-    (
-        Key::ServiceTheListeningDeviceDidNotStart,
-        "The listening device did not start.",
-    ),
-    (
-        Key::ServiceNoListeningDeviceWasFound,
-        "No listening device was found.",
-    ),
-    (
-        Key::ServiceTheListeningDeviceCouldNotBeOpened,
-        "The listening device could not be opened.",
-    ),
-    (
-        Key::ServiceTheSoundOfThisVideoStopped,
-        "The sound of this video stopped.",
-    ),
-    (
-        Key::ServiceOpenRecordCannotPlaySoundOn,
-        "Open Record cannot play sound on this system yet.",
-    ),
-    (
-        Key::ServiceAPictureOfThisVideoCould,
-        "A picture of this video could not be read.",
-    ),
-    (
-        Key::ServiceThisPictureCouldNotBeRead,
-        "This picture could not be read.",
-    ),
-    (
-        Key::ServiceOpenRecordCannotPlayVideosOn,
-        "Open Record cannot play videos on this system yet.",
     ),
 ];

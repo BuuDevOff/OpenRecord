@@ -17,6 +17,7 @@ mod anatomy_tests;
 mod arrange;
 mod camera_setup;
 mod capture;
+mod capture_shortcuts;
 #[cfg(test)]
 mod capture_tests;
 mod channels;
@@ -26,18 +27,17 @@ mod delay_control;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
-mod held_shortcut;
 pub(super) mod hotkeys;
 mod indicators;
 mod inspector;
 #[cfg(test)]
 mod keyboard_flow_tests;
 mod layout;
-pub(super) mod library;
+mod library;
 mod light;
 mod live;
 #[cfg(test)]
-pub(super) mod media_fakes;
+mod media_fakes;
 mod mixer;
 mod panels;
 mod readout;
@@ -59,6 +59,8 @@ mod transform;
 mod transport;
 #[cfg(test)]
 mod transport_tests;
+#[cfg(test)]
+mod upload_warning_tests;
 mod workspace;
 
 pub(crate) use self::scenes::alert_phrases;
@@ -68,8 +70,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Action, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, Pixels, Point, Render, Subscription, Task, Window,
+    div, prelude::*, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, Pixels, Point, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
@@ -87,7 +89,6 @@ use self::channels::ChannelList;
 use self::chat::ChatPanel;
 use self::controls::{CameraAction, Hint};
 use self::delay_control::QuickDelay;
-use self::held_shortcut::HeldShortcut;
 use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
 use self::library::LibraryView;
@@ -107,7 +108,6 @@ use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::on_air_switch::switch_alone;
-use super::settings::AudioDevicesDialog;
 use super::shell::Shell;
 use crate::exposure::Exposed;
 use crate::locale::{Key, Locale, Reason, Sentence};
@@ -223,8 +223,6 @@ type HoldsFocus = Box<dyn Fn(&Window, &App) -> bool>;
 /// The Production tab.
 pub struct ProductionView {
     focus: FocusHandle,
-    /// Holds back the repeats of a shortcut kept down.
-    held: HeldShortcut,
     surfaces: Surfaces,
     /// The scenes and sources rail on the left.
     scenes: Entity<ScenesRail>,
@@ -269,8 +267,6 @@ pub struct ProductionView {
     /// The field of the dialog that just closed, until the next draw: if
     /// it still holds the focus, the view takes it back.
     closed_setup_field: Option<FocusHandle>,
-    /// The audio devices over the tab, while the mixer has them open.
-    pub(in crate::views) devices: Option<Entity<AudioDevicesDialog>>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
     /// The Go Live control's stream (ADR-0072).
@@ -384,7 +380,6 @@ impl ProductionView {
         scenes.update(cx, |rail, _| rail.set_detach_button(detach.into()));
         Self {
             focus: cx.focus_handle(),
-            held: HeldShortcut::default(),
             surfaces: Surfaces::default(),
             scenes,
             stage,
@@ -407,7 +402,6 @@ impl ProductionView {
             camera_setup: None,
             camera_setup_opening: false,
             closed_setup_field: None,
-            devices: None,
             record: RecordState::default(),
             live: LiveState::default(),
             capture: CaptureState::default(),
@@ -504,6 +498,7 @@ impl ProductionView {
         });
         self.subscriptions.push(lost);
         self.wire_panels(window, cx);
+        self.follow_recordings(cx);
     }
 
     /// The view became active: start sampling and refresh what the ports
@@ -511,9 +506,13 @@ impl ProductionView {
     fn activate(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         self.sampler = Some(Self::spawn_sampler(window, cx));
         self.reload_channels(cx);
+        // Settings may have changed the channels or their bitrate.
+        self.live.forget_upload_warning();
         self.refresh_camera(cx);
         self.mixer.update(cx, MixerPanel::reload);
         self.delay.update(cx, QuickDelay::load_settings);
+        // So may the recordings folder have changed.
+        self.recordings_changed(cx);
     }
 
     /// The shell shows another tab: stop sampling now, so that coming back
@@ -593,13 +592,6 @@ impl ProductionView {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
             return;
         }
-        if let Some(dialog) = &self.devices {
-            let focus = dialog.focus_handle(cx);
-            if !focus.contains_focused(window, cx) {
-                window.defer(cx, move |window, cx| window.focus(&focus, cx));
-            }
-            return;
-        }
         if let Some(field) = self.closed_setup_field.take() {
             if field.is_focused(window) {
                 let focus = self.focus.clone();
@@ -672,7 +664,7 @@ impl ProductionView {
                     .await;
                 let applied = this.update(cx, |view, cx| {
                     view.apply_snapshot(&snapshot.0, priming, cx);
-                    let record = view.record.apply_refresh(actions, record);
+                    let record = view.apply_record(actions, record, cx);
                     // Read before a start, stop or retry returned: the
                     // read made after it is newer.
                     let current = view.live.is_current(live_actions);
@@ -782,6 +774,7 @@ impl ProductionView {
         let Some(updated) = self.channels.begin_toggle(id) else {
             return;
         };
+        self.live.forget_upload_warning();
         self.request_redraw(cx);
         let service = Arc::clone(&cx.global::<UiServices>().destination_service);
         // While live, the channel also stops or starts alone once its
@@ -944,61 +937,41 @@ impl ProductionView {
 
     /// `root` with the shortcuts of the tab that work in any of its
     /// windows: the panels, Record, the studio commands, Instant Delay and
-    /// the scenes. A command that switches something acts once however
-    /// long its keys are held.
+    /// the scenes.
     pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
-        root.capture_key_up(cx.listener(|view, _, _, _| view.held.release()))
-            .on_modifiers_changed(cx.listener(|view, _, _, _| view.held.release()))
-            .on_action(once(cx, |view, _: &ToggleChat, cx| {
-                view.toggle_drawer(Drawer::Chat, cx);
-            }))
-            .on_action(once(cx, |view, _: &TogglePerformance, cx| {
-                view.toggle_drawer(Drawer::Performance, cx);
-            }))
-            .on_action(once(cx, |view, _: &ToggleLibrary, cx| {
-                view.toggle_drawer(Drawer::Library, cx);
-            }))
-            .on_action(once(cx, |view, _: &ToggleMixer, cx| view.toggle_mixer(cx)))
-            .on_action(once(cx, |view, _: &TogglePreviewOnly, cx| {
-                view.toggle_preview_only(cx);
-            }))
-            .on_action(once(cx, |view, _: &ToggleRecord, cx| {
-                if let Some(action) = view.record.shortcut_action() {
-                    view.run_record(action, cx);
-                }
-            }))
-            .on_action(once(cx, |view, _: &ToggleStudioMode, cx| {
-                view.studio.update(cx, StudioBar::toggle_mode);
-            }))
-            .on_action(once(cx, |view, _: &StudioTransition, cx| {
-                view.studio.update(cx, StudioBar::transition);
-            }))
-            .on_action(once(cx, |view, _: &StudioSwap, cx| {
-                view.studio.update(cx, StudioBar::swap);
-            }))
-            .on_action(once(cx, |view, _: &StudioCanvas, cx| {
-                view.studio.update(cx, StudioBar::cycle_target);
-            }))
-            .map(|root| delay_control::on_actions(root, &self.delay))
-            .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
-    }
-}
-
-/// The handler of a shortcut that acts on its press only, not on the
-/// repeats of its keys held down ([`HeldShortcut`]).
-fn once<A: Action>(
-    cx: &Context<'_, ProductionView>,
-    act: fn(&mut ProductionView, &A, &mut Context<'_, ProductionView>),
-) -> impl Fn(&A, &mut Window, &mut App) + 'static + use<A> {
-    let view = cx.weak_entity();
-    move |action, _, cx| {
-        let now = cx.background_executor().now();
-        view.update(cx, |view, cx| {
-            if view.held.is_new::<A>(now) {
-                act(view, action, cx);
+        root.on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
+            view.toggle_drawer(Drawer::Chat, cx);
+        }))
+        .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
+            view.toggle_drawer(Drawer::Performance, cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleLibrary, _, cx| {
+            view.toggle_drawer(Drawer::Library, cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
+        .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
+            view.toggle_preview_only(cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
+            if let Some(action) = view.record.shortcut_action() {
+                view.run_record(action, cx);
             }
-        })
-        .ok();
+        }))
+        .on_action(cx.listener(|view, _: &ToggleStudioMode, _, cx| {
+            view.studio.update(cx, StudioBar::toggle_mode);
+        }))
+        .on_action(cx.listener(|view, _: &StudioTransition, _, cx| {
+            view.studio.update(cx, StudioBar::transition);
+        }))
+        .on_action(cx.listener(|view, _: &StudioSwap, _, cx| {
+            view.studio.update(cx, StudioBar::swap);
+        }))
+        .on_action(cx.listener(|view, _: &StudioCanvas, _, cx| {
+            view.studio.update(cx, StudioBar::cycle_target);
+        }))
+        .map(|root| delay_control::on_actions(root, &self.delay))
+        .map(|root| scene_shortcuts::on_actions(root, &self.scenes))
+        .map(|root| capture_shortcuts::on_actions(root, cx))
     }
 }
 
@@ -1083,7 +1056,6 @@ impl Render for ProductionView {
             .children(inspector::overlay(&self.inspector, cx))
             .children(transform::overlay(&self.transform, cx))
             .children(canvas_menu)
-            .children(self.devices.clone())
             .child(Exposed::probe(&self.exposed))
     }
 }

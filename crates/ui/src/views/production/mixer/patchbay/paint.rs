@@ -195,8 +195,8 @@ fn paint_links(
 }
 
 /// The gain of each link in view that is not at 0 dB, and "Pre" on each
-/// that reads its source before the fader (a pre-fader send, ADR-0184),
-/// written at the middle of its curve. Returns how many were written.
+/// that reads its source before the fader (a pre-fader send, ADR-0184) or
+/// "Pre-FX" before its effects (ADR-0352), written at the middle of its curve. Returns how many were written.
 fn paint_gains(
     screen: &Screen,
     visible: Rect,
@@ -229,19 +229,21 @@ fn paint_gains(
 
 /// What the patchbay writes on a link, in `language`: its gain when it
 /// is not at 0 dB, after "Pre" when it reads its source before the fader
-/// ("Pre", "Pre -6.0 dB"); nothing on a post-fader link at 0 dB.
+/// ("Pre", "Pre -6.0 dB") or "Pre-FX" before its effects; nothing on a
+/// post-fader link at 0 dB.
 pub(super) fn link_label(gain: f32, tap: TapPoint, language: Language) -> Option<String> {
     let unity = (gain - 1.0).abs() < 1e-6;
-    match (tap, unity) {
-        (TapPoint::PostFader, true) => None,
-        (TapPoint::PostFader, false) => Some(gain_label(gain, language)),
-        (TapPoint::PreFader, true) => Some(text(Key::SendPre, language).to_owned()),
-        (TapPoint::PreFader, false) => Some(locale::fill(
-            Key::PatchPreGain,
-            language,
-            &[("gain", &gain_label(gain, language))],
-        )),
-    }
+    let (alone, with_gain) = match tap {
+        TapPoint::PostFader => return (!unity).then(|| gain_label(gain, language)),
+        TapPoint::PreFader => (Key::SendPre, Key::PatchPreGain),
+        TapPoint::PreEffects => (Key::SendPreEffects, Key::PatchPreEffectsGain),
+    };
+    Some(if unity {
+        text(alone, language).to_owned()
+    } else {
+        let gain = gain_label(gain, language);
+        locale::fill(with_gain, language, &[("gain", &gain)])
+    })
 }
 
 /// A link's gain as the patchbay writes it: "-6.0 dB", "+3.5 dB", or
@@ -504,5 +506,13 @@ mod tests {
             link_label(0.0, TapPoint::PreFader, french).as_deref(),
             Some("Pré Silence")
         );
+        for (language, alone, lowered) in [
+            (english, "Pre-FX", "Pre-FX -6.0 dB"),
+            (french, "Pré-FX", "Pré-FX -6.0 dB"),
+        ] {
+            let label = |gain| link_label(gain, TapPoint::PreEffects, language);
+            assert_eq!(label(1.0).as_deref(), Some(alone));
+            assert_eq!(label(0.5).as_deref(), Some(lowered));
+        }
     }
 }

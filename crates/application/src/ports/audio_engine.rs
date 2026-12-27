@@ -297,7 +297,9 @@ impl fmt::Display for NodeKey {
 /// What a node does.
 ///
 /// Every node sums its connections into its *pre-fader* signal, in its
-/// input layout (an input node takes its source's signal instead). Its
+/// input layout (an input node takes its source's signal instead), which
+/// its effect chain then processes in place; a connection may read the
+/// signal as it was before the chain (*pre-effects*, ADR-0352). Its
 /// *post-fader* signal is the pre-fader signal times the fader
 /// (`gain`, or silence when `muted`), then the node's own processing.
 #[derive(Debug, Clone, PartialEq)]
@@ -416,7 +418,7 @@ pub struct ConnectionPlan {
 pub struct GraphPlan {
     /// Nodes, in any order.
     pub nodes: Vec<NodePlan>,
-    /// Connections, at most one per pair of nodes.
+    /// Connections, at most one per pair of nodes and tap point.
     pub connections: Vec<ConnectionPlan>,
 }
 
@@ -450,9 +452,13 @@ fn check_channel_routes(
 }
 
 /// A connection as messages name it: `connection a -> b`, marked when
-/// it reads the source node before its fader.
+/// it reads the source node before its fader or its effects.
 fn connection_subject(connection: &ConnectionPlan) -> String {
     match connection.tap {
+        TapPoint::PreEffects => format!(
+            "connection {} -> {} (pre-effects)",
+            connection.from, connection.to
+        ),
         TapPoint::PreFader => format!(
             "connection {} -> {} (pre-fader)",
             connection.from, connection.to
@@ -535,7 +541,7 @@ impl GraphPlan {
     /// routes within the signal it taps: the node's input layout before
     /// its fader, its output layout after), connections between existing
     /// nodes (never into an input or a node itself, at most one per
-    /// pair), at most one Master bus, no cycle. A missing node is named,
+    /// pair and tap point), at most one Master bus, no cycle. A missing node is named,
     /// and a cycle is reported as the loop itself, in signal order.
     pub fn validate(&self, sources: &[SourcePlan]) -> Result<Vec<usize>, AudioEngineError> {
         if self.nodes.len() > Self::MAX_NODES || self.connections.len() > Self::MAX_CONNECTIONS {
@@ -569,12 +575,12 @@ impl GraphPlan {
                 )));
             }
         }
-        let mut pairs = HashSet::with_capacity(self.connections.len());
+        let mut joined = HashSet::with_capacity(self.connections.len());
         let mut indegree = vec![0_usize; self.nodes.len()];
         let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
         for connection in &self.connections {
             let (from, to) = self.check_connection(connection, &index)?;
-            if !pairs.insert((from, to)) {
+            if !joined.insert((from, to, connection.tap)) {
                 return Err(invalid(format!(
                     "{} appears twice",
                     connection_subject(connection)
@@ -647,7 +653,7 @@ impl GraphPlan {
             // The engine reads the source node's input layout before its
             // fader and its output layout after.
             let tapped = match connection.tap {
-                TapPoint::PreFader => self.nodes[from].layout,
+                TapPoint::PreEffects | TapPoint::PreFader => self.nodes[from].layout,
                 TapPoint::PostFader => self.nodes[from].output_layout(),
             };
             check_channel_routes(

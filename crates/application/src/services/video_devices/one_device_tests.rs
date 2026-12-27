@@ -200,7 +200,8 @@ fn the_modes_of_a_device_that_runs_are_told_without_opening_it_again() {
     // The device would answer that it is busy.
     *rig.catalog.modes.lock().unwrap() = Err(VideoDeviceError::Busy);
     let reads = rig.catalog.mode_reads.load(Ordering::SeqCst);
-    assert_eq!(rig.feeds.modes(&id), Ok(listed));
+    assert_eq!(rig.feeds.modes(&id), Ok(listed.clone()));
+    assert_eq!(rig.feeds.known_modes(&id), Some(listed));
     assert_eq!(rig.catalog.mode_reads.load(Ordering::SeqCst), reads);
     drop(feed);
     wait_until("the device let go", || {
@@ -256,6 +257,7 @@ fn the_modes_told_are_those_of_the_device_as_it_came_back() {
     wait_for(&mut feed, "the replug", pictured);
     assert_eq!(rig.opened(), [LARGE(), SMALL()]);
     assert_eq!(rig.feeds.modes(&id), Ok(vec![SMALL()]));
+    assert_eq!(rig.feeds.known_modes(&id), Some(vec![SMALL()]));
     // The mode every choice runs in now: nothing to say.
     let mut chosen = rig.view(Some(choice(1920, 1080)));
     wait_for(&mut chosen, "the same picture", pictured);

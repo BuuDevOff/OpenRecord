@@ -52,7 +52,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RecoveryToReview, "{count} à examiner"),
     (
         Key::RecoveryExplain,
-        "Une réparation écrit une nouvelle copie à côté de l’enregistrement et la vérifie. \
+        "Une réparation écrit une nouvelle copie, à côté de l’enregistrement ou dans le \
+         dossier choisi dans les paramètres, et la vérifie. \
          L’original reste jusqu’à ce que vous le supprimiez. Un enregistrement complet peut \
          aussi être conservé tel quel, et celui dont rien ne peut être récupéré peut être \
          écarté\u{a0}: il reste sur le disque, hors de la liste.",

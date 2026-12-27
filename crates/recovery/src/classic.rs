@@ -117,14 +117,14 @@ fn read_track<R: Read + Seek>(
         _ => TrackKind::Other,
     };
     let ours = kind == TrackKind::Video && named_ours(&handler);
-    let content = TrackContent {
+    let track = TrackContent {
         track_id,
         kind,
         codec,
         samples: 0,
         duration,
     };
-    Ok(Some((content, ours)))
+    Ok(Some((track, ours)))
 }
 
 /// Whether the `hdlr` payload `handler` carries [`VIDEO_HANDLER`]: as a C

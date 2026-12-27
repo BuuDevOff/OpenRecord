@@ -24,7 +24,6 @@ mod audio_codecs;
 mod audio_devices;
 mod audio_inputs;
 mod audio_network;
-mod audio_outputs;
 mod audio_plugins;
 mod audio_settings;
 mod backup;
@@ -33,20 +32,15 @@ mod category;
 mod debug_start;
 mod delay;
 mod destinations;
-mod devices_dialog;
 mod encoder_why;
 mod hotkeys;
 mod info_pages;
 mod language;
 #[cfg(test)]
 mod language_tests;
-mod monitor_device;
 mod notice_permission;
 mod output_encoder;
-#[cfg(test)]
-mod overflow_tests;
 mod page;
-mod page_grid;
 mod plugins;
 mod processing;
 mod program_facts;
@@ -73,6 +67,7 @@ mod test_catalog;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
+mod upkeep;
 mod video;
 #[cfg(test)]
 mod video_tests;
@@ -88,7 +83,6 @@ use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
 pub(crate) use delay::DelaySettingsSaved;
-pub(super) use devices_dialog::{AudioDevicesDialog, CloseDevices};
 pub(super) use plugins::news_text;
 
 use self::destinations::DestinationsPage;
@@ -161,6 +155,9 @@ pub struct SettingsView {
     /// The Recovery page: the startup scan switch and Scan now
     /// (ADR-0249).
     recovery: recovery_settings::RecoveryPage,
+    /// The Recovery page's folder and reserve, and the Privacy page's
+    /// crash logs and days (ADR-0344).
+    upkeep: upkeep::UpkeepSections,
     /// The General page: the save of the language choice (ADR-0249).
     language_save: language::LanguageSave,
     /// The General page: the saves of the system notifications' switch.
@@ -218,6 +215,7 @@ impl SettingsView {
             delay: delay::DelayPage::default(),
             plugins: plugins::PluginsPage::default(),
             recovery: recovery_settings::RecoveryPage::default(),
+            upkeep: upkeep::UpkeepSections::default(),
             language_save: language::LanguageSave::default(),
             notice_saves: SaveOrder::default(),
             consent_saves: SaveOrder::default(),
@@ -299,6 +297,8 @@ impl SettingsView {
         if self.category == SettingsCategory::VirtualCamera {
             self.camera.leave();
         }
+        // The disk is read again each time these pages open.
+        self.upkeep.forget();
         self.category = category;
         cx.notify();
     }
@@ -312,6 +312,7 @@ impl SettingsView {
         self.hotkeys.leave();
         self.delay.leave();
         self.recovery.leave();
+        self.upkeep.forget();
         self.accounts.leave();
         self.sync_hotkey_capture(None, cx);
         self.search.forget();
