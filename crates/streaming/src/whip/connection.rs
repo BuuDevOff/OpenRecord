@@ -679,6 +679,7 @@ mod tests {
         assert!(waited <= whole && waited + 2 * PACE_SLACK >= whole);
         // Without a target there is no pace.
         let mut free = Pace::new(None);
+        let start = free.next;
         assert_eq!(free.after(1 << 20, start), Duration::ZERO);
         assert_eq!(free.after(1 << 20, start), Duration::ZERO);
     }
