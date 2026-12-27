@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+const APP: &str = "openrecord-desktop";
 const PACKAGE: &str = "openrecord-virtual-camera-source";
 /// Must match `ids::COMPONENT_FILE_NAME` in `crates/virtual-camera`.
 pub const DLL: &str = "openrecord_virtual_camera_source.dll";
@@ -76,6 +77,42 @@ pub fn run(root: &Path, next_to: Option<&Path>) -> ExitCode {
          (Windows asks for permission once)."
     );
     ExitCode::SUCCESS
+}
+
+/// Build Open Record for release with its camera component, and copy both
+/// into `folder`, which is made if needed: a copy of the program alone has
+/// no virtual camera to install.
+pub fn app(root: &Path, folder: &Path) -> ExitCode {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    match build_app(root, &cargo, folder) {
+        Ok(program) => println!("copied {} into {}", program, folder.display()),
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if cfg!(windows) {
+        run(root, Some(folder))
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn build_app(root: &Path, cargo: &std::ffi::OsStr, folder: &Path) -> Result<String, String> {
+    let program = format!("openrecord{}", std::env::consts::EXE_SUFFIX);
+    let status = Command::new(cargo)
+        .current_dir(root)
+        .args(["build", "--locked", "-p", APP, "--release"])
+        .status()
+        .map_err(|error| format!("cannot run cargo: {error}"))?;
+    if !status.success() {
+        return Err(format!("building {APP} failed ({status})"));
+    }
+    let built = build_folder(root, cargo)?.join("release").join(&program);
+    fs::create_dir_all(folder)
+        .and_then(|()| fs::copy(&built, folder.join(&program)))
+        .map_err(|error| format!("cannot copy {program} into {}: {error}", folder.display()))?;
+    Ok(program)
 }
 
 /// The workspace's build folder, as cargo resolves it.

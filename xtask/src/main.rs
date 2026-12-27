@@ -5,6 +5,7 @@
 //! - `cargo run -p xtask -- check-architecture`
 //! - `cargo run -p xtask -- check-secrets`
 //! - `cargo run -p xtask -- treemap [--check]`
+//! - `cargo run -p xtask -- app <folder>`
 //! - `cargo run -p xtask -- camera-source [--next-to <executable or folder>]`
 //! - `cargo run -p xtask -- sbom <target triple> <output file>`
 //! - `cargo run -p xtask -- check-program <Windows program> ...`
@@ -33,6 +34,8 @@ commands:
                       key or a token (docs/security/fuzzing.md)
   treemap             write docs/progress/treemap.svg from TASK.md
   treemap --check     fail if docs/progress/treemap.svg is out of date
+  app <folder>        build Open Record for release and put it in that folder,
+                      on Windows with its camera component
   camera-source       build the Windows camera component (static C runtime) and
                       copy it into the debug and release build folders, next to
                       the app
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         ["check-secrets"] => check_secrets(),
         ["treemap"] => treemap(false),
         ["treemap", "--check"] => treemap(true),
+        ["app", folder] => camera_source::app(&repository_root(), Path::new(folder)),
         ["camera-source"] => camera_source::run(&repository_root(), None),
         ["camera-source", "--next-to", path] => {
             camera_source::run(&repository_root(), Some(Path::new(path)))

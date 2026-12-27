@@ -80,6 +80,15 @@ which copies it into the `debug` and `release` build folders, next to
 `openrecord.exe`; `--next-to <executable or folder>` copies it elsewhere.
 The app runs without it; only the virtual camera's installation needs it.
 
+To get a build to try or to hand over, use
+
+```sh
+cargo run -p xtask -- app <folder>
+```
+
+which builds the release app and, on Windows, the component, and puts both
+in that folder. Copying `openrecord.exe` alone leaves the component behind.
+
 `xtask` holds the other repository tools:
 
 | Command | What it does |
@@ -88,6 +97,7 @@ The app runs without it; only the virtual camera's installation needs it.
 | `cargo run -p xtask -- check-secrets` | Fails if a tracked file looks like a private key, a stream key or a token ([fuzzing.md](../security/fuzzing.md#secret-scanning)) |
 | `cargo run -p xtask -- treemap --check` | Fails if `docs/progress/treemap.svg` is out of date with `TASK.md` |
 | `cargo run -p xtask -- treemap` | Rewrites `docs/progress/treemap.svg` from `TASK.md` |
+| `cargo run -p xtask -- app <folder>` | Builds the release app, with the camera component on Windows, into a folder (above) |
 | `cargo run -p xtask -- camera-source` | Builds the virtual camera component (above) |
 
 ## The gate
