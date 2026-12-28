@@ -18,6 +18,8 @@ use std::time::Duration;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(all(target_os = "macos", not(target_arch = "x86_64")))]
+pub(crate) use macos::processor_name;
 #[cfg(windows)]
 mod win32;
 

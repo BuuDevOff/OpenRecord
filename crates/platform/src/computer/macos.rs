@@ -64,6 +64,26 @@ fn physical_cores() -> Option<u32> {
         .filter(|count| *count > 0)
 }
 
+/// `machdep.cpu.brand_string`: "Apple M1".
+#[cfg(not(target_arch = "x86_64"))]
+pub(crate) fn processor_name() -> Option<Vec<u8>> {
+    let mut name = vec![0_u8; 128];
+    let mut size = name.len();
+    // SAFETY: the name ends with a NUL; the buffer takes the `size` bytes
+    // the call may write; no new value is set.
+    let read = unsafe {
+        libc::sysctlbyname(
+            c"machdep.cpu.brand_string".as_ptr(),
+            name.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    name.truncate(size);
+    (read == 0).then_some(name)
+}
+
 fn active_displays() -> Vec<u32> {
     let mut displays = [0_u32; MOST_DISPLAYS as usize];
     let mut count = 0_u32;

@@ -38,7 +38,11 @@
 //! (`hotkeys/win32.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher
-//! (`plugin_launcher/win32.rs`) allow it, with
+//! (`plugin_launcher/win32.rs`) allow it, and outside Windows those of the
+//! clock (`clock/unix.rs`), of NVIDIA's library (`resources/nvml.rs`), of
+//! the exposure tracker, the recycle bin and the computer
+//! (`exposure/macos.rs`, `recycle_bin/macos.rs`, `computer/macos.rs`,
+//! ADR-0398), with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
 //! ADR-0032, ADR-0034, ADR-0065, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
 //! ADR-0228, ADR-0241, ADR-0247, ADR-0248, ADR-0269, same policy as ADR-0008 for

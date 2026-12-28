@@ -69,6 +69,11 @@ ring = "0.17"
 # else (no WASI, threads, garbage collector, cache or profiler).
 wasmtime = { version = "48.0.12", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 
+# Ends a plugin with what it started, and limits its memory on Linux,
+# without `unsafe` here (ADR-0398). Already in the build.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+
 [dev-dependencies]
 # Turns the components the tests write as text into binary ones, so that
 # building them needs no WebAssembly tool.

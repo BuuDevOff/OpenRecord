@@ -16,8 +16,17 @@
 //! A [`PluginLauncher`] starts it (ADR-0269): Open Record's launcher on
 //! Windows confines it to its memory limit and processor share, ends it
 //! with Open Record and hands it only its pipes. The
-//! [`UnconfinedLauncher`] here starts it with the standard library, under
-//! no limit, where the system has no launcher.
+//! [`UnconfinedLauncher`] here starts it with the standard library, where
+//! the system has no launcher: on Linux and macOS (ADR-0398).
+//!
+//! What that means there, for a plugin that is a program: it runs with all
+//! the rights of the user, as any program they start, with no share of the
+//! processor set. On Linux it may hold no more memory than its manifest
+//! says; on macOS nothing holds it. Stopping it stops the programs it
+//! started. When Open Record ends without stopping it, a crash included,
+//! its pipes close, which tells it to end but does not force it to.
+//! Plugins that are components are not concerned: the WebAssembly sandbox
+//! holds them the same way on every system (ADR-0311).
 
 use std::ffi::OsString;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -251,8 +260,8 @@ fn start_writer(stdin: Box<dyn Write + Send>) -> io::Result<SyncSender<Outbound>
     Ok(sender)
 }
 
-/// Starts plugin processes with the standard library, under no limit:
-/// the launcher where the system has none of its own, and the tests'.
+/// Starts plugin processes with the standard library, under no limit but,
+/// on Linux, that of their memory: the launcher where the system has none of its own, and the tests'.
 /// Only the pipes the standard library opens reach the process, unless
 /// another part of the program made a handle inheritable.
 #[derive(Debug, Clone, Copy, Default)]
@@ -268,11 +277,15 @@ impl PluginLauncher for UnconfinedLauncher {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        hide_console(&mut command);
+        set_apart(&mut command);
         let mut child = command.spawn()?;
+        #[cfg(target_os = "linux")]
+        if let Err(error) = limit_memory(&child, launch.limits) {
+            end(&mut child);
+            return Err(error);
+        }
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
+            end(&mut child);
             return Err(io::Error::other("the plugin pipes were not created"));
         };
         Ok(PluginPipes {
@@ -283,7 +296,9 @@ impl PluginLauncher for UnconfinedLauncher {
     }
 }
 
-/// A process the standard library started: it never hits a limit.
+/// A process the standard library started: it never tells of a limit. On
+/// Linux an allocation past the plugin's memory is refused, and a plugin
+/// that ends for it is told as one that stopped.
 #[derive(Debug)]
 struct UnconfinedChild(Child);
 
@@ -298,19 +313,117 @@ impl PluginChild for UnconfinedChild {
     }
 
     fn kill(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        end(&mut self.0);
     }
 }
 
+/// End `child` and, on Linux and macOS, the programs it started, which are
+/// in its process group. On Windows they are the job's (ADR-0269).
+fn end(child: &mut Child) {
+    // Before the wait: its number may be another program's after it.
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Refuse the process, and each program it starts, more memory than the
+/// plugin's limit: what it may write to and shares with nobody.
+#[cfg(target_os = "linux")]
+fn limit_memory(child: &Child, limits: ProcessLimits) -> io::Result<()> {
+    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    let most = Some(limits.memory_bytes);
+    let limit = Rlimit {
+        current: most,
+        maximum: most,
+    };
+    match prlimit(pid, Resource::Data, limit) {
+        // One that has ended already is told by its pipes.
+        Ok(_) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `CREATE_NO_WINDOW`: a console program started by Open Record gets no
+/// console window.
 #[cfg(windows)]
-fn hide_console(command: &mut Command) {
+fn set_apart(command: &mut Command) {
     use std::os::windows::process::CommandExt;
-    /// `CREATE_NO_WINDOW`: a console program started by Open Record gets
-    /// no console window.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
-#[cfg(not(windows))]
-fn hide_console(_command: &mut Command) {}
+/// In a process group of its own, so that what it starts ends with it, and
+/// Ctrl+C in Open Record's terminal is not for it.
+#[cfg(unix)]
+fn set_apart(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::path::Path;
+    use std::time::Instant;
+
+    use super::*;
+
+    fn shell(script: &str, memory_bytes: u64) -> PluginPipes {
+        let folder = std::env::temp_dir();
+        UnconfinedLauncher
+            .launch(&PluginLaunch {
+                program: Path::new("/bin/sh"),
+                args: &["-c".into(), script.into()],
+                working_dir: &folder,
+                limits: ProcessLimits {
+                    memory_bytes,
+                    processor_percent: PROCESSOR_PERCENT,
+                },
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn stopping_a_plugin_stops_what_it_started() {
+        // The second one holds the output open: it closes once both ended.
+        let mut pipes = shell("/bin/sleep 600 & echo ready; wait", 256 << 20);
+        let mut ready = [0_u8; 6];
+        pipes.output.read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"ready\n");
+        let began = Instant::now();
+        pipes.child.kill();
+        assert_eq!(pipes.output.read_to_end(&mut Vec::new()).unwrap(), 0);
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_plugin_gets_no_environment_and_nothing_but_its_pipes() {
+        let mut pipes = shell("echo \"[$HOME$USER]\"", 256 << 20);
+        let mut said = String::new();
+        pipes.output.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "[]\n");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_plugin_is_refused_more_memory_than_its_limit() {
+        // Started once the limit is set: it waits for a line first. `tail`
+        // keeps a line without an end whole in memory.
+        let script = "read go; head -c 100000000 /dev/zero | tail -n 1 | wc -c";
+        for (limit, whole) in [(16_u64 << 20, false), (1 << 30, true)] {
+            let mut pipes = shell(script, limit);
+            pipes.input.write_all(b"go\n").unwrap();
+            let mut said = String::new();
+            pipes.output.read_to_string(&mut said).unwrap();
+            assert_eq!(said.trim() == "100000000", whole, "{limit}: {said}");
+            pipes.child.kill();
+        }
+    }
+}

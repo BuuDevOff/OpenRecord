@@ -4875,6 +4875,7 @@ dependencies = [
  "openrecord-domain",
  "openrecord-media-core",
  "ring",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

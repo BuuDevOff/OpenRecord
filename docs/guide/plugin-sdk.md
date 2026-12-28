@@ -99,7 +99,11 @@ than the user: it can read what the user can and use the network, but
 Windows refuses it every write to the user's other files, settings and
 registry, and administrator rights
 ([ADR-0269](../adr/0269-plugin-processes-in-a-job-object.md)). So a
-plugin cannot save to the user's Videos folder, for example. Nothing in
+plugin cannot save to the user's Videos folder, for example. Linux and
+macOS refuse it nothing the user may do, and Linux holds its memory to the
+manifest's limit
+([ADR-0398](../adr/0398-system-features-on-linux-and-macos.md)): keep to the
+folder all the same. Nothing in
 Open Record says so when it happens: check the errors your own calls
 return.
 
