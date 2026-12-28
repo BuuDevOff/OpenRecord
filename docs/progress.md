@@ -118,6 +118,11 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   virtual Mac: the three views were told `DisplayOff`, `Visible` and
   `SessionLocked` (`TASK.md` 13.2e). The preview and its capture stopped each
   time, and came back on their own when the display woke.
+- macOS, the display turned off while recording: the recording stayed black
+  from then to its end, 30.7 s of 39.3 s. Fixed (ADR-0410). The same trial
+  again: black for 9.5 s, as long as the capture was interrupted, then the
+  screen, in one file of 33.5 s. Its 1817 pictures have gaps of up to 83 ms
+  that this machine without a graphics card also makes without a sleep.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in

@@ -163,4 +163,4 @@ Everything ran on GitHub's virtual Macs (Apple silicon, macOS 15 and 26).
 | Virtual camera | none: it needs an extension signed with a paid Apple account | – |
 | Streaming from the app's window | virtual: RTMP to FFmpeg on the same Mac, 758 pictures sent and received, with sound | a physical Mac; a platform |
 | Replays | virtual: 8.2 s saved while recording and 15.1 s from clips kept ready, decoded by FFmpeg | a physical Mac; clips in a game |
-| Display turned off, locked session | virtual: both told, the preview stopped and came back when the display woke | a physical Mac |
+| Display turned off, locked session | virtual: both told, the preview stopped and came back when the display woke; a recording showed the screen again too | a physical Mac, its lid closed |
