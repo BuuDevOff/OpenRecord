@@ -2,8 +2,9 @@
 //! (ADR-0060 section 4, ADR-0106).
 //!
 //! [`RecoveringPreviewRenderer`] draws with a renderer made by a
-//! [`DeviceFactory`] (on Windows, [`D3d11PreviewFactory`]: a Direct3D 11
-//! device and a `D3d11PreviewRenderer` on it) and with a fallback, the CPU
+//! [`DeviceFactory`] (on Windows, `D3d11PreviewFactory`: a Direct3D 11
+//! device and a `D3d11PreviewRenderer` on it; elsewhere,
+//! `WgpuPreviewFactory`) and with a fallback, the CPU
 //! renderer, whenever that renderer cannot:
 //!
 //! - its device is made on the first frame, so neither the device nor the
@@ -240,6 +241,52 @@ where
 
 #[cfg(windows)]
 pub use self::windows::D3d11PreviewFactory;
+
+#[cfg(not(windows))]
+pub use self::portable::WgpuPreviewFactory;
+
+#[cfg(not(windows))]
+mod portable {
+    use std::time::Instant;
+
+    use openrecord_gpu::portable::{AdapterPreference, WgpuDevice};
+    use openrecord_gpu::{DeviceFactory, DeviceHealth, GpuError};
+    use tracing::info;
+
+    use crate::WgpuPreviewRenderer;
+
+    /// Why the renderer's device was lost.
+    impl DeviceHealth for WgpuPreviewRenderer {
+        fn check_health(&self) -> Result<(), GpuError> {
+            self.device().removed_reason()
+        }
+    }
+
+    /// Makes a [`WgpuPreviewRenderer`] on the device the process shares on
+    /// the adapter a preference picks (ADR-0355).
+    #[derive(Debug, Clone, Copy)]
+    pub struct WgpuPreviewFactory {
+        /// Which adapter.
+        pub preference: AdapterPreference,
+    }
+
+    impl DeviceFactory for WgpuPreviewFactory {
+        type Device = WgpuPreviewRenderer;
+
+        fn create(&mut self) -> Result<WgpuPreviewRenderer, GpuError> {
+            let started = Instant::now();
+            let device = WgpuDevice::shared(self.preference)?;
+            let renderer = WgpuPreviewRenderer::new(device)
+                .map_err(|error| GpuError::Invalid(error.to_string()))?;
+            info!(
+                adapter = %renderer.device().adapter().description,
+                elapsed = ?started.elapsed(),
+                "the program preview draws on the GPU"
+            );
+            Ok(renderer)
+        }
+    }
+}
 
 #[cfg(windows)]
 mod windows {

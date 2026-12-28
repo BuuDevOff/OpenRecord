@@ -95,7 +95,7 @@ impl<'a> RgbaImage<'a> {
 }
 
 /// Scene compositor running on the CPU: the reference for
-/// [`D3d11Compositor`](crate::D3d11Compositor) scenes.
+/// `D3d11Compositor` and `WgpuCompositor` scenes.
 #[derive(Debug)]
 pub struct CpuSceneCompositor {
     canvas: CanvasFormat,

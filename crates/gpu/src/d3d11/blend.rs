@@ -27,41 +27,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 use super::device::D3d11Device;
+use crate::params::LayerBlend;
 use crate::GpuError;
-
-/// How a layer is mixed with the canvas under it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum LayerBlend {
-    /// Source over: the layer covers the canvas by its alpha.
-    #[default]
-    Normal,
-    /// The layer's premultiplied color added to the canvas (linear dodge).
-    /// Sums above 255 are kept on the float canvas and clamped when it is
-    /// quantized.
-    Additive,
-    /// The canvas multiplied by the layer's color, mixed by its alpha:
-    /// white leaves the canvas as it is, black makes it black.
-    Multiply,
-    /// The inverse of multiplying the inverses: black leaves the canvas as
-    /// it is, white makes it white.
-    Screen,
-}
-
-impl LayerBlend {
-    /// Every mode, in the order of their shader numbers.
-    pub const ALL: [Self; 4] = [Self::Normal, Self::Additive, Self::Multiply, Self::Screen];
-
-    /// The number layer.hlsl reads in `g_blend`.
-    #[must_use]
-    pub(super) const fn shader_value(self) -> u32 {
-        match self {
-            Self::Normal => 0,
-            Self::Additive => 1,
-            Self::Multiply => 2,
-            Self::Screen => 3,
-        }
-    }
-}
 
 /// The blend state of every [`LayerBlend`], created once per pipeline.
 pub(super) struct BlendStates {

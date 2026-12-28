@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-gpu"
-description = "GPU interop shared by adapters: the Direct3D 11 device, context guard and texture pools (ADR-0017)."
+description = "GPU interop shared by adapters: the Direct3D 11 device and texture pools (ADR-0017), the Vulkan or Metal device (ADR-0393)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -34,6 +34,19 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_WinRT_Direct3D11",
 ] }
+
+# Vulkan and Metal for the compositor (ADR-0393), at the version and with the
+# back ends GPUI already builds. Both are opened at run time: the program
+# starts without them.
+[target.'cfg(not(windows))'.dependencies]
+pollster.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+wgpu = { workspace = true, features = ["vulkan"] }
 
 [lints]
 workspace = true

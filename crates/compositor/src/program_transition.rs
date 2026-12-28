@@ -1,8 +1,8 @@
-//! The [`TransitionComposer`] port on the CPU reference and Direct3D 11
-//! compositors (ADR-0260): a studio fade or wipe drawn into the program
+//! The [`TransitionComposer`] port on the CPU reference, Direct3D 11,
+//! Vulkan and Metal compositors (ADR-0260): a studio fade or wipe drawn into the program
 //! canvas, so Record and Go Live show what the program preview shows.
 //!
-//! Both adapters derive the kind from the studio transition as the
+//! The adapters derive the kind from the studio transition as the
 //! outputs do (`From<studio Transition>`), its progress from media time
 //! ([`Transition::progress`], the frame's timestamp against the
 //! transition's start), and hand them to the existing
@@ -35,6 +35,19 @@ fn kind_and_progress(
 }
 
 impl TransitionComposer for CpuSceneCompositor {
+    fn compose_transition(
+        &mut self,
+        frame: &ProgramTransition<'_>,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let (kind, progress) = kind_and_progress(frame, pts)?;
+        Self::compose_transition(self, kind, progress, frame.from, frame.to, sources, pts)
+    }
+}
+
+#[cfg(not(windows))]
+impl TransitionComposer for crate::WgpuCompositor {
     fn compose_transition(
         &mut self,
         frame: &ProgramTransition<'_>,

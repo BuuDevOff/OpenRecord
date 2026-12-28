@@ -19,12 +19,13 @@ use openrecord_gpu::d3d11::{
 };
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
-use crate::d3d11::{gpu_error, gpu_source, upload};
-use crate::d3d11_uploads::FrameKey;
+use crate::d3d11::{gpu_source, upload};
+use crate::engine_params::gpu_error;
 use crate::filters::{
     image_mask_params, mask_image, ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection,
     ImageMask, MaskChannel, MaskConstants, KEPT_CALLS,
 };
+use crate::kept_uploads::FrameKey;
 
 /// Output textures kept per pixel format and size.
 const POOL_CAPACITY: usize = 2;

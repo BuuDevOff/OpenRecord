@@ -4709,8 +4709,10 @@ name = "openrecord-gpu"
 version = "0.8.3-alpha.3"
 dependencies = [
  "openrecord-media-core",
+ "pollster 0.4.0",
  "thiserror 1.0.69",
  "tracing",
+ "wgpu",
  "windows 0.101.0",
 ]
 

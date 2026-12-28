@@ -54,13 +54,17 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8_UINT,
 };
 
-use super::blend::{BlendStates, LayerBlend};
+use super::blend::BlendStates;
 use super::context::ContextGuard;
 use super::copy::texture_desc;
 use super::device::D3d11Device;
 use super::pool::PooledTexture;
 use super::shader::{compile_all, Compiled, ShaderSource};
 use super::timing::{GpuTimer, TimerSpan};
+use crate::params::{
+    check_downscale, FitPlacement, LayerBlend, LayerFilter, LayerParams, TransitionMix, YuvMatrix,
+    MAX_CLIP_LINES,
+};
 use crate::GpuError;
 
 const FULLSCREEN_HLSL: &str = include_str!("shaders/fullscreen.hlsl");
@@ -69,27 +73,6 @@ const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
 const MIX_HLSL: &str = include_str!("shaders/mix.hlsl");
-
-/// Most source texels one canvas pixel may average (1024 × 1024). Scaling
-/// down averages every texel under a pixel in one shader thread; past this,
-/// a thread could run long enough for Windows to reset the GPU (TDR). Real
-/// sources and canvases stay far below it.
-pub const MAX_TEXELS_PER_PIXEL: f64 = 1_048_576.0;
-
-/// [`GpuError::Invalid`] when averaging `per_pixel` source texels (per
-/// axis) for each canvas pixel exceeds [`MAX_TEXELS_PER_PIXEL`].
-fn check_downscale(per_pixel: [f64; 2], what: &str) -> Result<(), GpuError> {
-    let taps = (per_pixel[0].ceil() + 1.0) * (per_pixel[1].ceil() + 1.0);
-    if taps.is_finite() && taps <= MAX_TEXELS_PER_PIXEL {
-        Ok(())
-    } else {
-        Err(GpuError::Invalid(format!(
-            "{what} scales down by {:.0}x{:.0} source texels per pixel, more than one \
-             shader thread may average",
-            per_pixel[0], per_pixel[1]
-        )))
-    }
-}
 
 /// Index of each shader in [`SHADERS`].
 const VS_FULLSCREEN: usize = 0;
@@ -191,108 +174,6 @@ pub fn compile_compositor_shaders() -> Result<Duration, GpuError> {
     bytecode().map(|compiled| compiled.took)
 }
 
-/// The f32 nearest to 1 / 255, which the layer shader writes as the bits
-/// `0x3B808081` so that both sides use the same constant.
-pub const ALPHA_SCALE: f32 = 1.0 / 255.0;
-
-/// Integer R'G'B' to Y'CbCr coefficients scaled by 65536, as the CPU
-/// converter uses them: `Y = ((luma · rgb + 32768) >> 16) + luma_offset`,
-/// `Cb = ((cb · rgb + 32768) >> 16) + 128`, likewise Cr. Limited range has
-/// a luma offset of 16 and scaled coefficients, full range an offset of 0
-/// (ADR-0238).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct YuvMatrix {
-    /// Luma coefficients for R', G', B'.
-    pub luma: [i32; 3],
-    /// Cb coefficients.
-    pub cb: [i32; 3],
-    /// Cr coefficients.
-    pub cr: [i32; 3],
-    /// Code of black luma: 16 in limited range, 0 in full range.
-    pub luma_offset: i32,
-}
-
-/// Where the fit pipeline puts the scaled source on the canvas, in pixels.
-/// All four values must be even (4:2:0 chroma blocks never straddle an
-/// edge), and the rectangle must lie inside the canvas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FitPlacement {
-    /// Left edge.
-    pub x: u32,
-    /// Top edge.
-    pub y: u32,
-    /// Width of the scaled image.
-    pub width: u32,
-    /// Height of the scaled image.
-    pub height: u32,
-}
-
-/// How a layer samples its source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayerFilter {
-    /// Area average over each pixel's footprint: for axis-aligned layers
-    /// drawn at their source size or smaller, exact at any size. The
-    /// footprint is a square turned with the layer.
-    Area,
-    /// Bilinear interpolation, for rotated layers and upscaling.
-    Bilinear,
-    /// The texel under the pixel's centre.
-    Nearest,
-    /// A Catmull-Rom curve through the sixteen texels around the pixel's
-    /// centre, kept in the range of a premultiplied colour.
-    Bicubic,
-}
-
-/// Most lines one layer can be cut along.
-pub const MAX_CLIP_LINES: usize = 8;
-
-/// The lines a layer is cut along, on the canvas.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct ClipLines {
-    /// `[x, y, offset]`: pixels whose center `p` has `x * p.x + y * p.y >=
-    /// offset` are kept.
-    pub lines: [[f32; 3]; MAX_CLIP_LINES],
-    /// How many of them are used.
-    pub count: usize,
-}
-
-/// One layer's geometry and appearance, as the layer shader reads it.
-/// Values are computed by the caller (the compositor crate), which also
-/// uses them for its CPU reference.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LayerParams {
-    /// Canvas position of the layer's center.
-    pub center: [f32; 2],
-    /// Cosine and sine of the clockwise rotation.
-    pub rotation: [f32; 2],
-    /// Half the layer size, in canvas pixels.
-    pub half_size: [f32; 2],
-    /// Layer size, in canvas pixels.
-    pub size: [f32; 2],
-    /// Source texels per layer pixel, horizontally and vertically;
-    /// negative horizontally when the layer is mirrored left to right.
-    pub to_source: [f32; 2],
-    /// The source texel under the layer's top-left corner: the crop's
-    /// top-left corner, or its top-right corner when mirrored.
-    pub crop_origin: [f32; 2],
-    /// Crop texel bounds: x0, y0, x1, y1 (end exclusive), inside the source.
-    pub crop: [i32; 4],
-    /// Opacity, 0 to 1.
-    pub opacity: f32,
-    /// Sampling filter.
-    pub filter: LayerFilter,
-    /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive),
-    /// inside the canvas. Pixels outside are not evaluated.
-    pub bounds: [u32; 4],
-    /// How the layer is mixed with the canvas under it (ADR-0103).
-    pub blend: LayerBlend,
-    /// How far the layer leans right per pixel below its center, before
-    /// the rotation.
-    pub skew: f32,
-    /// The lines the layer is cut along.
-    pub clip: ClipLines,
-}
-
 /// A layer to draw: its source texture and its parameters.
 #[derive(Debug, Clone, Copy)]
 pub struct LayerDraw<'a> {
@@ -320,31 +201,6 @@ pub struct GpuPassTimes {
 struct FitConstants {
     placement: [u32; 4],
     source: [u32; 4],
-}
-
-/// The incoming scene's weight at each pixel of a transition (ADR-0079),
-/// computed once per frame on the CPU, as the CPU reference computes it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TransitionMix {
-    /// The same weight everywhere: a fade.
-    Uniform(f32),
-    /// A wipe: with `s` the pixel center's coordinate on `axis` (0 for x,
-    /// 1 for y), measured from the far side (`extent − coordinate`) when
-    /// `reversed`, the weight is `clamp((front − s) · inverse_band, 0,
-    /// 1)`, or for a hard edge (`inverse_band == 0`) 1 where `s < front`
-    /// and 0 elsewhere.
-    Wipe {
-        /// 0 for x, 1 for y.
-        axis: u32,
-        /// Measured from the far side.
-        reversed: bool,
-        /// The canvas's size along the axis, in pixels.
-        extent: f32,
-        /// Where the front is, in pixels.
-        front: f32,
-        /// One over the soft band's width; 0 for a hard edge.
-        inverse_band: f32,
-    },
 }
 
 /// `cbuffer MixConstants` of mix.hlsl.
@@ -861,24 +717,7 @@ impl ComposeEngine {
     ) -> Result<(), GpuError> {
         self.pipeline.check_guard(guard)?;
         let (width, height) = (self.width, self.height);
-        if [placement.x, placement.y, placement.width, placement.height]
-            .iter()
-            .any(|value| !value.is_multiple_of(2))
-            || placement.width == 0
-            || placement.height == 0
-            || placement
-                .x
-                .checked_add(placement.width)
-                .is_none_or(|right| right > width)
-            || placement
-                .y
-                .checked_add(placement.height)
-                .is_none_or(|bottom| bottom > height)
-        {
-            return Err(GpuError::Invalid(format!(
-                "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
-            )));
-        }
+        placement.check((width, height))?;
         let (source_width, source_height) = source.size();
         check_downscale(
             [
@@ -1211,12 +1050,7 @@ fn layer_constants(params: &LayerParams) -> LayerConstants {
         crop_origin: params.crop_origin,
         crop: params.crop,
         opacity: params.opacity,
-        filter: match params.filter {
-            LayerFilter::Area => 0,
-            LayerFilter::Bilinear => 1,
-            LayerFilter::Nearest => 2,
-            LayerFilter::Bicubic => 3,
-        },
+        filter: params.filter.shader_value(),
         blend: params.blend.shader_value(),
         skew: params.skew,
         clip,
@@ -1450,19 +1284,7 @@ fn missing(call: &str) -> GpuError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extreme_downscales_are_refused_before_drawing() {
-        // A 16384-texel source on 64 pixels, the largest texture on a small
-        // canvas, stays allowed.
-        assert!(check_downscale([256.0, 256.0], "the fit").is_ok());
-        assert!(check_downscale([16384.0 / 18.0, 1.0], "a layer").is_ok());
-        // A whole 16384x16384 texture on 8x8 pixels is not.
-        let error = check_downscale([2048.0, 2048.0], "the fit").unwrap_err();
-        assert!(matches!(error, GpuError::Invalid(_)), "{error:?}");
-        assert!(check_downscale([f64::NAN, 1.0], "a layer").is_err());
-        assert!(check_downscale([f64::INFINITY, 1.0], "a layer").is_err());
-    }
+    use crate::params::ALPHA_SCALE;
 
     #[test]
     fn the_alpha_scale_matches_the_bits_the_shader_uses() {

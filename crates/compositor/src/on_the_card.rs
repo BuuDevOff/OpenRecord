@@ -17,7 +17,8 @@ use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device};
 use openrecord_media_core::{ColorSpace, PixelFormat, VideoFrame};
 use tracing::debug;
 
-use crate::d3d11::{gpu_error, gpu_source};
+use crate::d3d11::gpu_source;
+use crate::engine_params::gpu_error;
 use crate::{CpuPreviewRenderer, CpuSceneFilterer, D3d11Compositor};
 
 /// The canvas of the compositor the filters run in. It composes nothing.

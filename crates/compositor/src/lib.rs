@@ -13,6 +13,9 @@
 //! - `D3d11Compositor` (Windows, ADR-0017): the same fit conversion and
 //!   scenes on the shared Direct3D 11 device, producing NV12 textures for
 //!   the hardware encoder without leaving the GPU.
+//! - `WgpuCompositor` and `WgpuPreviewRenderer` (Linux and macOS,
+//!   ADR-0393): the same scenes on Vulkan and Metal, from CPU frames and
+//!   back to them.
 //! - [`CpuPreviewRenderer`] (ADR-0028): the program preview drawn on the
 //!   CPU, and [`TimedPreviewRenderer`], which measures any preview
 //!   renderer (ADR-0030).
@@ -41,8 +44,6 @@
 //!   the same way (ADR-0232).
 //! - [`SystemFontAlertWidget`]: alert widget sources drawn into RGBA
 //!   frames the same way, one alert at a time (ADR-0239).
-//!
-//! GPU compositing on Linux and macOS is later work (`TASK.md` section 4).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -62,8 +63,10 @@ mod d3d11_hdr;
 mod d3d11_preview;
 #[cfg(windows)]
 mod d3d11_uploads;
+mod engine_params;
 pub mod filters;
 pub mod hdr;
+mod kept_uploads;
 #[cfg(windows)]
 mod on_the_card;
 mod preview;
@@ -78,6 +81,12 @@ mod stinger;
 mod stinger_loader;
 mod text;
 mod transition;
+#[cfg(not(windows))]
+mod wgpu_compositor;
+#[cfg(not(windows))]
+mod wgpu_preview;
+#[cfg(not(windows))]
+mod wgpu_uploads;
 mod wrap;
 
 pub use alert_widget::SystemFontAlertWidget;
@@ -106,9 +115,15 @@ pub use preview_throttle::{
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 #[cfg(windows)]
 pub use recovering_preview::D3d11PreviewFactory;
+#[cfg(not(windows))]
+pub use recovering_preview::WgpuPreviewFactory;
 pub use recovering_preview::{PreviewFallback, RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, ClipEdge, Crop, Layer, LayerClip, Rect, Scene};
 pub use stinger::{Stinger, StingerStep};
 pub use stinger_loader::FolderStingerLoader;
 pub use text::{SystemFontText, MAX_TEXT_PIXELS, MAX_TEXT_SIDE};
 pub use transition::{Transition, TransitionKind, WipeDirection, STUDIO_WIPE_SOFTNESS};
+#[cfg(not(windows))]
+pub use wgpu_compositor::WgpuCompositor;
+#[cfg(not(windows))]
+pub use wgpu_preview::{WgpuPreviewRenderer, WgpuPreviewStats};

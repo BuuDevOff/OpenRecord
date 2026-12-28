@@ -8,20 +8,26 @@
 //! behind [`openrecord_media_core::GpuTextureHandle`] for the `"d3d11"`
 //! backend.
 //!
+//! On Linux and macOS the `portable` module holds the device and the
+//! compositor's passes on Vulkan and Metal, through `wgpu` (ADR-0393).
+//!
 //! Only the `d3d11` module (Windows) may use `unsafe`, for COM and
-//! Direct3D 11 calls; every block states why it is sound. On Linux and
-//! macOS only the error types and the device loss recovery
-//! ([`DeviceSupervisor`], ADR-0106) compile.
+//! Direct3D 11 calls; every block states why it is sound. The error types
+//! and the device loss recovery ([`DeviceSupervisor`], ADR-0106) compile
+//! everywhere.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 mod device_loss;
 mod error;
+pub mod params;
 mod transfer;
 
 #[cfg(windows)]
 pub mod d3d11;
+#[cfg(not(windows))]
+pub mod portable;
 
 #[cfg(windows)]
 pub use device_loss::D3d11DeviceFactory;

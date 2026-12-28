@@ -297,6 +297,28 @@ impl CpuSceneCompositor {
     }
 }
 
+#[cfg(not(windows))]
+impl crate::WgpuCompositor {
+    /// [`compose`](Self::compose) of the frame stamped `now` of a stinger,
+    /// as [`CpuSceneCompositor::compose_stinger`] draws it: one more layer,
+    /// uploaded for each canvas frame.
+    pub fn compose_stinger(
+        &mut self,
+        stinger: &Stinger,
+        start: Timestamp,
+        now: Timestamp,
+        from: &Scene,
+        to: &Scene,
+        sources: &[VideoFrame],
+    ) -> Result<VideoFrame, CompositorError> {
+        use openrecord_application::ports::compositor::SceneComposer;
+        let canvas = self.canvas();
+        let size = (canvas.width, canvas.height);
+        let (scene, all) = stinger.frame_scene(start, now, (from, to), sources, size)?;
+        self.compose(&scene, &all, now)
+    }
+}
+
 #[cfg(windows)]
 impl crate::D3d11Compositor {
     /// [`compose`](Self::compose) of the frame stamped `now` of a
