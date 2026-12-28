@@ -93,9 +93,9 @@ fn the_start_opens_no_notifier_and_registers_no_hotkey() {
 #[test]
 fn the_app_hands_the_system_adapters_without_opening_or_registering_anything() {
     // The real adapters: building them shows nothing, registers nothing
-    // and asks Windows nothing; only a notice or a switch would.
+    // and asks the system nothing; only a notice or a switch would.
     let services = with_system_notices(UiServices::in_memory());
-    assert_eq!(services.system_notifier.is_some(), cfg!(windows));
+    assert!(services.system_notifier.is_some());
     // The permissions are the system's: only its adapter names the page.
     assert_eq!(
         services

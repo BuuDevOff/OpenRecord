@@ -60,8 +60,25 @@ pub(crate) fn is_absent(error: &zbus::Error) -> bool {
 pub(crate) mod test_bus {
     use std::io::{BufRead, BufReader};
     use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::Bus;
+
+    /// Everyone of this user may own any name and call anyone; nothing is
+    /// started.
+    const CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC
+ "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#;
 
     /// A `dbus-daemon` of the test's own, ended with it.
     pub(crate) struct TestBus {
@@ -71,8 +88,18 @@ pub(crate) mod test_bus {
 
     impl TestBus {
         pub(crate) fn start() -> Self {
+            // Not the session's configuration: it would start the
+            // computer's services when they are called.
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let config = std::env::temp_dir().join(format!(
+                "openrecord-test-bus-{}-{}.conf",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::write(&config, CONFIG).unwrap();
             let mut daemon = Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address=1"])
+                .arg(format!("--config-file={}", config.display()))
+                .args(["--nofork", "--print-address=1"])
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("dbus-daemon is installed");
@@ -80,6 +107,8 @@ pub(crate) mod test_bus {
             BufReader::new(daemon.stdout.take().unwrap())
                 .read_line(&mut address)
                 .unwrap();
+            // Read by now.
+            let _ = std::fs::remove_file(&config);
             Self {
                 daemon,
                 address: address.trim().to_owned(),

@@ -27,7 +27,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_application::ports::second_start::SecondStarts;
+use openrecord_application::ports::second_start::{SecondStart, SecondStartSender, SecondStarts};
 
 #[cfg(all(test, any(windows, unix)))]
 mod tests;
@@ -65,6 +65,7 @@ pub struct Instance {
     held: Option<win32::Held>,
     #[cfg(unix)]
     held: Option<unix::Held>,
+    sender: SecondStartSender,
     starts: Arc<SecondStarts>,
 }
 
@@ -73,6 +74,13 @@ impl Instance {
     #[must_use]
     pub fn second_starts(&self) -> Arc<SecondStarts> {
         Arc::clone(&self.starts)
+    }
+
+    /// What brings this instance's own window forward, as another start
+    /// does: for a click on one of its notifications.
+    pub fn bring_forward(&self) -> impl Fn() + Send + Sync + 'static {
+        let sender = self.sender.clone();
+        move || sender.post(SecondStart::new(false, || {}))
     }
 
     /// The window closed: from now on a new start waits for the end of
@@ -86,10 +94,11 @@ impl Instance {
 
     /// An instance that holds no name: it goes on without being found.
     fn unnamed() -> Self {
-        let (_, starts) = SecondStarts::channel();
+        let (sender, starts) = SecondStarts::channel();
         Self {
             #[cfg(any(windows, unix))]
             held: None,
+            sender,
             starts: Arc::new(starts),
         }
     }

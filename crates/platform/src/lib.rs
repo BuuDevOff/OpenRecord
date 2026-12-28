@@ -33,8 +33,9 @@
 //! transparency settings (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
-//! the toasts' app id (`toast/win32.rs`), of the clip notice
-//! (`clip_notice/win32.rs`), of the global hotkeys
+//! the toasts' app id (`toast/win32.rs`) and of Notification Center
+//! (`toast/macos.rs`), of the clip notice
+//! (`clip_notice/win32.rs`, `clip_notice/macos.rs`), of the global hotkeys
 //! (`hotkeys/win32.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`, `keep_awake/macos.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher

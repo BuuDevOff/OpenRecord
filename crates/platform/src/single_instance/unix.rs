@@ -67,9 +67,10 @@ pub(super) fn claim(name: &str, safe_mode: bool, waits: Waits) -> Claim {
     for slot in 0..SLOTS {
         let names = Names::new(&folder, name, slot);
         match names.claim(safe_mode, waits) {
-            Ok(Taken::Ours(held, starts)) => {
+            Ok(Taken::Ours(held, sender, starts)) => {
                 return Claim::Ours(Instance {
                     held: Some(held),
+                    sender,
                     starts: Arc::new(starts),
                 })
             }
@@ -88,7 +89,7 @@ pub(super) fn claim(name: &str, safe_mode: bool, waits: Waits) -> Claim {
 
 /// What became of a claim on one name.
 enum Taken {
-    Ours(Held, SecondStarts),
+    Ours(Held, SecondStartSender, SecondStarts),
     HandedOver,
     NoAnswer,
 }
@@ -229,7 +230,7 @@ impl Names {
             hears,
             lock: Some(lock),
         };
-        Taken::Ours(held, starts)
+        Taken::Ours(held, sender, starts)
     }
 
     /// Listen on the socket, on a thread of its own.

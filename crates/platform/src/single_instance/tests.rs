@@ -138,6 +138,18 @@ fn an_instance_that_is_still_opening_answers_for_its_window() {
 }
 
 #[test]
+fn an_instance_brings_its_own_window_forward() {
+    let name = name();
+    let first = Running::start(&name, PATIENT);
+    let mut queue = first.order(|i| i.second_starts().take()).unwrap();
+    first.order(|i| i.bring_forward()());
+    let asked = block_on(queue.next()).expect("its own request");
+    assert!(!asked.asked_for_safe_mode());
+    asked.answer();
+    first.end();
+}
+
+#[test]
 fn an_instance_that_hangs_does_not_keep_the_user_out() {
     let name = name();
     let hung = Running::start(&name, PATIENT);

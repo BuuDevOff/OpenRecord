@@ -85,8 +85,11 @@ pub struct Alone(Option<Instance>);
 
 impl Alone {
     /// Let the window of `services` answer the starts that come after
-    /// this one.
+    /// this one, and the clicks on its notifications.
     pub fn hand_to(&self, services: &mut UiServices) {
+        if let Some(instance) = &self.0 {
+            openrecord_platform::toast::on_click(instance.bring_forward());
+        }
         services.startup.second_starts = self.0.as_ref().map(Instance::second_starts);
     }
 

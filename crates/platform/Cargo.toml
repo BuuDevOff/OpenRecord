@@ -106,9 +106,13 @@ rustix = { version = "1.1", features = ["event", "process"] }
 # notifications and the shortcuts' portal (ADR-0397), with zbus's own
 # runtime as the callers' threads have none.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The PulseAudio protocol in Rust (MIT), which PipeWire speaks too, for the
+# sound of a saved clip: only its messages are used, as in ADR-0384.
+pulseaudio = "0.3.2"
 # Timers for the waits on D-Bus (Apache-2.0 OR MIT), already in the build.
 async-io = "2.6"
 futures.workspace = true
+serde.workspace = true
 zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
 # Core Foundation strings (Zlib OR Apache-2.0 OR MIT), already in the build,
@@ -117,6 +121,39 @@ zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 version = "0.3.2"
 default-features = false
 features = ["std", "CFString"]
+
+# Notification Center (Zlib OR Apache-2.0 OR MIT), as GPUI has it, for the
+# notifications of an app bundle (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6.2"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6.5"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "NSArray", "NSBundle", "NSData", "NSError", "NSString"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-user-notifications]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSettings",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+    "bitflags",
+    "block2",
+]
+
+# The sound of a saved clip (Zlib OR Apache-2.0 OR MIT), of the same family.
+[target.'cfg(target_os = "macos")'.dependencies.objc2-avf-audio]
+version = "0.3.2"
+default-features = false
+features = ["std", "AVAudioPlayer"]
 
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live
