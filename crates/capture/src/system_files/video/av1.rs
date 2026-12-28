@@ -34,8 +34,8 @@ const MOST_THREADS: usize = 16;
 /// Largest picture taken, in pixels: 8K and its room.
 const MOST_PIXELS: u32 = 8_192 * 8_192;
 
-/// dav1d's answers: more must be done first, or an error.
-const AGAIN: i32 = -11;
+/// dav1d's answer when more must be done first: the system's `EAGAIN`.
+const AGAIN: i32 = if cfg!(target_os = "macos") { -35 } else { -11 };
 
 /// An open decoder.
 pub(super) struct Av1 {

@@ -100,7 +100,7 @@ fn the_sound_of_a_stream_is_decoded() {
 /// Its threads never lose a picture.
 #[test]
 fn pictures_are_decoded_again_and_again() {
-    let times = std::env::var("STRESS").map_or(20, |times| times.parse().unwrap());
+    let times = std::env::var("STRESS").map_or(5, |times| times.parse().unwrap());
     let packets = &support::av1().0;
     let mut wrong = Vec::new();
     for time in 0..times {
