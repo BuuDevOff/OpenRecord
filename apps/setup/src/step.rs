@@ -451,6 +451,28 @@ mod tests {
         assert!(pc.listed.is_none() && pc.shortcuts.is_empty() && !pc.has_camera());
     }
 
+    /// The setup of an earlier version takes the place of a later one, as
+    /// an update does (TASK.md 14.8b).
+    #[test]
+    fn an_earlier_version_takes_the_place_of_a_later_one() {
+        let folder = Folder::new("back");
+        let mut pc = Pc::default();
+        let mut two = version("two");
+        two.push(File {
+            name: "added-in-two.dll".into(),
+            bytes: "two".into(),
+        });
+        let later = asking(&two, "2.0.0", Choice::On, Choice::On);
+        assert_eq!(install(&mut pc, &folder.0, &later), Outcome::Done);
+        let one = version("one");
+        let earlier = asking(&one, "1.0.0", Choice::Keep, Choice::Keep);
+        assert_eq!(install(&mut pc, &folder.0, &earlier), Outcome::Done);
+        assert_eq!(folder.program().as_deref(), Some("one"));
+        assert!(!folder.0.join("added-in-two.dll").exists());
+        assert_eq!(pc.listed.as_ref().unwrap().version, "1.0.0");
+        assert!(pc.has_camera() && pc.has_shortcut(Place::Desktop));
+    }
+
     #[test]
     fn an_update_adds_neither_the_camera_nor_a_desktop_shortcut() {
         let folder = Folder::new("keep");

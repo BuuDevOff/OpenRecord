@@ -11,6 +11,10 @@
 #    command of crates/updates/src/installer.rs, while the old program still
 #    runs: the installer waits for it, puts the new one in its place, takes
 #    the old copy away, keeps the settings and opens the new program.
+# 3. Go back: the installer in -Previous over the new version gives exactly
+#    the files it gives alone, keeps the settings and opens, and the new one
+#    then updates it again. Only from a version that installs in the same
+#    folder (0.1.0-alpha.3 and later).
 #
 # The runner's account is an administrator without prompts, so Windows'
 # permission question itself is not seen here.
@@ -160,6 +164,44 @@ Assert-Settings 'on the update'
 Uninstall-Program
 Assert-Settings 'on the uninstall'
 "Update over the older copy in $old, then uninstall: passed, settings kept."
+
+# --- 3 ----------------------------------------------------------------------
+
+function Get-Installed {
+    $found = [ordered]@{ version = (Get-ItemProperty $entry).DisplayVersion }
+    foreach ($file in Get-ChildItem $dir -File | Sort-Object Name) { $found[$file.Name] = Get-Digest $file.FullName }
+    $found | ConvertTo-Json -Compress
+}
+
+$old = Install-Previous
+if ($old -eq $ownDir) {
+    'Going back: NOT CHECKED, the older setup installs in another folder.'
+} else {
+    $alone = Get-Installed
+    $code = Invoke-Program $Setup '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    Assert ($code -eq 0) "before going back, the update exited with $code"
+    Assert-Installed $false $false
+    Assert ((Get-Installed) -cne $alone) 'the two setups install the same thing'
+    $old = Install-Previous
+    Assert ($old -eq $dir) "going back installed in '$old'"
+    $back = Get-Installed
+    Assert ($back -ceq $alone) "going back left $back instead of $alone"
+    Assert-Settings 'on the way back'
+    $open = Start-Process "$dir\openrecord.exe" -PassThru
+    Start-Sleep -Seconds 3
+    Assert (-not $open.HasExited) 'the older Open Record did not stay open after going back'
+    Stop-Process -Id $open.Id -Force
+    $open.WaitForExit()
+    [IO.File]::WriteAllText($settings, $kept)
+    $code = Invoke-Program $Setup '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    Assert ($code -eq 0) "after going back, the update exited with $code"
+    Assert-Installed $false $false
+    Assert-Settings 'on the update after going back'
+    Uninstall-Program
+    'Back to the older version, then updated again: passed, settings kept.'
+}
+
+# --- 2, as Open Record does it ----------------------------------------------
 
 # As crates/updates/src/installer.rs does it, from the older program.
 $old = Install-Previous

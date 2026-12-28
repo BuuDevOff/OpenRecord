@@ -47,9 +47,16 @@ the release notes say whether they are.
 
 To check the build and the archives without publishing, run the workflow
 by hand (Actions > release > Run workflow); the files are kept as the
-run's artifacts. Either way the Windows installer is installed, upgraded
-from an older one, rolled back and uninstalled on the runner, and each
-platform gets a bill of materials (ADR-0325).
+run's artifacts. Either way `tools/release/windows/check-installer.ps1`
+installs, changes and uninstalls the Windows program on the runner, updates
+it from the latest published release, then goes back to that release and
+updates again, with the settings kept. Each platform gets a bill of
+materials (ADR-0325).
+
+To go back to an earlier version on a computer, close Open Record and run
+that version's setup: it takes the place of the installed one. This holds
+from `0.1.0-alpha.3` on; an earlier setup installs a second copy in the
+person's own folder. An older version may not read what a newer one saved.
 
 Nothing is code-signed today. To sign the Windows files, add the
 repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file in base64) and
