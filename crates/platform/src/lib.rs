@@ -36,7 +36,7 @@
 //! the toasts' app id (`toast/win32.rs`), of the clip notice
 //! (`clip_notice/win32.rs`), of the global hotkeys
 //! (`hotkeys/win32.rs`), of the keep-awake power request
-//! (`keep_awake/win32.rs`), of the instance guard
+//! (`keep_awake/win32.rs`, `keep_awake/macos.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher
 //! (`plugin_launcher/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
@@ -55,6 +55,8 @@ pub mod clip_notice;
 pub mod clock;
 pub mod computer;
 pub mod contrast;
+#[cfg(target_os = "linux")]
+mod dbus;
 pub mod exposure;
 pub mod hotkeys;
 pub mod keep_awake;
