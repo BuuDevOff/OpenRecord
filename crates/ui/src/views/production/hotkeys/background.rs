@@ -33,7 +33,7 @@ use super::custom::parse;
 use super::keymap::{on_change, table};
 use super::parts::Part;
 use super::shortcut_label;
-use crate::locale::{say, say_with, Key, Sentence};
+use crate::locale::{say_with, Key, Sentence};
 use crate::services::UiServices;
 use crate::views::production::actions::{
     DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
@@ -160,7 +160,8 @@ fn toggle_record(view: &ProductionView, cx: &mut Context<'_, ProductionView>) {
 pub enum Unfit {
     /// Not a letter, a digit or F1 to F24, or with no Ctrl or Alt.
     Keys,
-    /// With the Windows key, which the system keeps.
+    /// With the Windows key, which Windows keeps. The keys of a Mac and of
+    /// Linux with Command or Super work in the background.
     WindowsKey,
     /// F12, which Windows keeps for its debugger.
     F12,
@@ -195,9 +196,9 @@ pub fn chord(keys: &str) -> Result<Chord, Unfit> {
         },
     };
     let chord = Chord { modifiers, key };
-    if modifiers.platform {
+    if cfg!(windows) && modifiers.platform {
         Err(Unfit::WindowsKey)
-    } else if key == ChordKey::Function(12) {
+    } else if cfg!(windows) && key == ChordKey::Function(12) {
         Err(Unfit::F12)
     } else if chord.is_allowed() {
         Ok(chord)
@@ -241,14 +242,9 @@ impl Standing {
             Self::Failed(HotkeyError::Busy) => Key::HotkeysBusy,
             Self::Failed(HotkeyError::Failed) => Key::HotkeysNotRegistered,
         };
-        let system = if cfg!(target_os = "macos") {
-            say(Key::KeyNameCommand)
-        } else {
-            "Windows"
-        };
         Some(say_with(
             key,
-            &[("keys", &shortcut_label(keys)), ("key", system)],
+            &[("keys", &shortcut_label(keys)), ("key", "Windows")],
         ))
     }
 }

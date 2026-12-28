@@ -209,8 +209,13 @@ fn keys_become_the_chords_the_system_registers_or_say_why_not() {
     );
     let f9 = chord("f9").expect("a function key alone");
     assert_eq!(f9.key, ChordKey::Function(9));
-    assert_eq!(chord("alt-f12"), Err(Unfit::F12));
-    assert_eq!(chord("cmd-shift-r"), Err(Unfit::WindowsKey));
+    if cfg!(windows) {
+        assert_eq!(chord("alt-f12"), Err(Unfit::F12));
+        assert_eq!(chord("cmd-shift-r"), Err(Unfit::WindowsKey));
+    } else {
+        assert_eq!(chord("alt-f12").unwrap().key, ChordKey::Function(12));
+        assert!(chord("cmd-shift-r").unwrap().modifiers.platform);
+    }
     for unfit in [
         "ctrl-shift-,",
         "escape",
@@ -224,13 +229,18 @@ fn keys_become_the_chords_the_system_registers_or_say_why_not() {
 }
 
 #[test]
-fn the_default_keys_work_in_the_background_except_with_command() {
-    let expected = if cfg!(target_os = "macos") {
-        Err(Unfit::WindowsKey)
-    } else {
-        Ok(control_shift(ChordKey::Letter(b'R')))
+fn the_default_keys_work_in_the_background() {
+    let mac = cfg!(target_os = "macos");
+    let expected = Chord {
+        modifiers: Modifiers {
+            control: !mac,
+            alt: false,
+            shift: true,
+            platform: mac,
+        },
+        key: ChordKey::Letter(b'R'),
     };
-    assert_eq!(chord(RECORD.keys), expected);
+    assert_eq!(chord(RECORD.keys), Ok(expected));
 }
 
 #[test]
@@ -414,12 +424,12 @@ fn a_change_of_keys_registers_the_new_keys_and_unfit_keys_release_them() {
     assert_eq!(opened.hotkeys.registrations(), 2);
 
     let mut unfit = HotkeyOverrides::new();
-    assert!(unfit.set(record_id(), "alt-f12"));
+    assert!(unfit.set(record_id(), "ctrl-shift-,"));
     opened.cx.update(|_, cx| set_shortcuts(cx, &unfit));
     frames(&mut opened.cx, 2);
     assert_eq!(
         opened.standing(record_id()),
-        Some(Standing::Unfit(Unfit::F12))
+        Some(Standing::Unfit(Unfit::Keys))
     );
     assert!(!opened.hotkeys.is_registered(), "nothing left to register");
 }
