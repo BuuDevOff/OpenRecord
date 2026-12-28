@@ -216,6 +216,8 @@ impl RecordingLibrary for FakeLister {
 #[derive(Default)]
 pub struct FakeRemux {
     pub calls: Mutex<Vec<(PathBuf, Container)>>,
+    /// The parts asked for.
+    pub cuts: Mutex<Vec<(Duration, Duration)>>,
 }
 
 impl FakeRemux {
@@ -247,6 +249,20 @@ impl RecordingRemuxer for FakeRemux {
             source: source.to_path_buf(),
             output,
             bytes: 1_000,
+        })
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        _: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.cuts.lock().expect("the cuts").push(part);
+        Ok(Remuxed {
+            source: source.to_path_buf(),
+            output: source.with_extension("cut.mp4"),
+            bytes: 500,
         })
     }
 }

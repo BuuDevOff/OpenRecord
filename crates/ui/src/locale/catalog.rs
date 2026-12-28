@@ -3386,6 +3386,26 @@ keys! {
     LibraryFavouriteName = "library.favourite.name",
     /// The mark was not kept.
     LibraryNotMarked = "library.not_marked",
+    /// Takes the position of the player as the start of the part to keep.
+    LibraryTrimStart = "library.trim.start",
+    /// Takes the position of the player as the end of the part to keep.
+    LibraryTrimEnd = "library.trim.end",
+    /// The part to keep.
+    LibraryTrimPart = "library.trim.part",
+    /// Saves the part as a new file.
+    LibraryTrimSave = "library.trim.save",
+    /// What the button does.
+    LibraryTrimSaveHint = "library.trim.save.hint",
+    /// Why Save this part is off.
+    LibraryTrimNothing = "library.trim.nothing",
+    /// Why Save this part is off.
+    LibraryTrimBackwards = "library.trim.backwards",
+    /// A part was saved.
+    LibraryTrimSaved = "library.trim.saved",
+    /// The saving was cancelled.
+    LibraryTrimCancelled = "library.trim.cancelled",
+    /// The part was not saved.
+    LibraryTrimNotSaved = "library.trim.not_saved",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

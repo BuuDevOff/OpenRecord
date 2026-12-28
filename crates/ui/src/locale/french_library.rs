@@ -230,6 +230,46 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotMarked,
         "Impossible d’enregistrer les favoris pour {name}.",
     ),
+    (
+        Key::LibraryTrimStart,
+        "Début ici",
+    ),
+    (
+        Key::LibraryTrimEnd,
+        "Fin ici",
+    ),
+    (
+        Key::LibraryTrimPart,
+        "De {start} à {end}",
+    ),
+    (
+        Key::LibraryTrimSave,
+        "Enregistrer cette partie",
+    ),
+    (
+        Key::LibraryTrimSaveHint,
+        "Écrit un nouveau fichier et garde celui-ci. Sans réencodage, il peut commencer quelques secondes plus tôt.",
+    ),
+    (
+        Key::LibraryTrimNothing,
+        "Choisissez d’abord où la partie commence ou finit.",
+    ),
+    (
+        Key::LibraryTrimBackwards,
+        "La fin n’est pas après le début.",
+    ),
+    (
+        Key::LibraryTrimSaved,
+        "Partie enregistrée dans {name}.",
+    ),
+    (
+        Key::LibraryTrimCancelled,
+        "La partie n’a pas été enregistrée\u{a0}: annulé.",
+    ),
+    (
+        Key::LibraryTrimNotSaved,
+        "Aucune partie de {name} n’a été enregistrée. {reason}",
+    ),
     (Key::LibraryCloseFile, "Fermer"),
     (Key::LibraryPlayLater, "Ce fichier est en cours d’enregistrement. Il pourra être lu une fois l’enregistrement terminé."),
     (Key::LibraryPlayer, "Lecteur vidéo"),

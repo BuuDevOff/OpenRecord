@@ -29,6 +29,7 @@ pub mod stems;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use thiserror::Error;
 use tracing::{info, warn};
@@ -148,6 +149,52 @@ impl RemuxService {
             warn!(%error, "remux refused");
             RemuxFailure::Remux(error)
         })?;
+        let remuxed = self.write(source, plan.output_len, cancel, |token| {
+            self.remuxer.remux(&plan, token)
+        })?;
+        info!(
+            bytes = remuxed.bytes,
+            tracks = plan.tracks,
+            samples = plan.samples,
+            "recording remuxed"
+        );
+        Ok(remuxed)
+    }
+
+    /// Keep only the part of `source` from `start` to `end`, in a new file
+    /// next to it, after the same checks as [`Self::remux`]. Nothing is
+    /// encoded again: the part starts at the keyframe before `start`
+    /// (ADR-0390).
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    pub fn cut(
+        &self,
+        source: &Path,
+        (start, end): (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        let plan = self.remuxer.plan_cut(source, start, end).map_err(|error| {
+            warn!(%error, "cut refused");
+            RemuxFailure::Remux(error)
+        })?;
+        let cut = self.write(source, plan.output_len, cancel, |token| {
+            self.remuxer.cut(&plan, token)
+        })?;
+        info!(bytes = cut.bytes, "part of a file kept");
+        Ok(cut)
+    }
+
+    /// Have `write` make a file of `output_len` bytes next to `source`, once
+    /// it fits with the headroom, watched while it is written.
+    fn write(
+        &self,
+        source: &Path,
+        output_len: u64,
+        cancel: &CancellationToken,
+        write: impl FnOnce(&CancellationToken) -> Result<Remuxed, RemuxError>,
+    ) -> Result<Remuxed, RemuxFailure> {
         let folder = source
             .parent()
             .filter(|folder| !folder.as_os_str().is_empty())
@@ -157,7 +204,7 @@ impl RemuxService {
             .space(folder)
             .map_err(RemuxFailure::Space)?
             .available;
-        let needed = plan.output_len.saturating_add(self.headroom);
+        let needed = output_len.saturating_add(self.headroom);
         if available < needed {
             warn!(available, needed, "remux refused: not enough free space");
             return Err(RemuxFailure::NotEnoughSpace { available, needed });
@@ -165,13 +212,13 @@ impl RemuxService {
         let watched = self
             .watch
             .as_ref()
-            .map(|watch| watch.abandon(folder, plan.output_len, cancel));
+            .map(|watch| watch.abandon(folder, output_len, cancel));
         let token = watched.as_ref().map_or(cancel, WatchedOutput::cancel);
-        let remuxed = self.remuxer.remux(&plan, token);
+        let remuxed = write(token);
         let ran_out = watched
             .map(WatchedOutput::finish)
             .is_some_and(|end| end.ran_out);
-        let remuxed = remuxed.map_err(|error| {
+        remuxed.map_err(|error| {
             let stopped = matches!(error, RemuxError::Cancelled | RemuxError::Full);
             if ran_out && stopped && !cancel.is_cancelled() {
                 warn!("remux stopped: free space fell under the stop level");
@@ -179,14 +226,7 @@ impl RemuxService {
             }
             warn!(%error, "remux failed");
             RemuxFailure::Remux(error)
-        })?;
-        info!(
-            bytes = remuxed.bytes,
-            tracks = plan.tracks,
-            samples = plan.samples,
-            "recording remuxed"
-        );
-        Ok(remuxed)
+        })
     }
 
     /// What `policy` does with a recording that just finished: nothing
@@ -213,11 +253,10 @@ impl RemuxService {
 mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::time::Duration;
 
     use super::*;
     use crate::cancellation::cancellation_pair;
-    use crate::ports::remux::RemuxPlan;
+    use crate::ports::remux::{CutPlan, RemuxPlan};
     use crate::ports::volume_space::VolumeSpace;
     use crate::stand_ins::InMemoryVolumeSpace;
 
@@ -274,6 +313,29 @@ mod tests {
                 bytes: plan.output_len,
             })
         }
+        fn plan_cut(
+            &self,
+            source: &Path,
+            start: Duration,
+            end: Duration,
+        ) -> Result<CutPlan, RemuxError> {
+            self.calls.lock().unwrap().push("plan cut");
+            Ok(CutPlan {
+                source: source.to_path_buf(),
+                asked: (start, end),
+                start,
+                end,
+                output_len: self.len,
+            })
+        }
+        fn cut(&self, plan: &CutPlan, _: &CancellationToken) -> Result<Remuxed, RemuxError> {
+            self.calls.lock().unwrap().push("cut");
+            Ok(Remuxed {
+                source: plan.source.clone(),
+                output: plan.source.with_extension("cut.mp4"),
+                bytes: plan.output_len,
+            })
+        }
     }
 
     fn space(available: u64) -> Arc<InMemoryVolumeSpace> {
@@ -322,6 +384,31 @@ mod tests {
             Err(RemuxFailure::Space(VolumeSpaceError::Unavailable))
         );
         assert_eq!(fake.calls(), ["plan", "plan"]);
+    }
+
+    #[test]
+    fn a_part_is_kept_when_it_fits_and_a_remuxer_may_not_cut() {
+        let part = (Duration::from_secs(1), Duration::from_secs(2));
+        let (_keep, cancel) = cancellation_pair();
+        let fake = Fake::new(500);
+        let service = RemuxService::new(fake.clone(), space(1_500)).with_headroom(1_000);
+        let done = service.cut(&source(), part, &cancel).unwrap();
+        assert_eq!(done.output, source().with_extension("cut.mp4"));
+        assert_eq!(fake.calls(), ["plan cut", "cut"]);
+
+        let service = RemuxService::new(fake.clone(), space(1_499)).with_headroom(1_000);
+        assert!(matches!(
+            service.cut(&source(), part, &cancel),
+            Err(RemuxFailure::NotEnoughSpace { .. })
+        ));
+        assert_eq!(fake.calls(), ["plan cut", "cut", "plan cut"]);
+
+        let (began, _) = crossbeam_channel::unbounded();
+        let service = RemuxService::new(Arc::new(Slow { began }), space(u64::MAX));
+        assert_eq!(
+            service.cut(&source(), part, &cancel),
+            Err(RemuxFailure::Remux(RemuxError::TargetUnsupported))
+        );
     }
 
     #[test]

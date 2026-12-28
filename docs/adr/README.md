@@ -294,6 +294,7 @@ supersede an earlier one; we never edit history.
 | [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
 | [0389](0389-games-favourites-and-space-of-clips.md) | Games, favourites and the space of clips | Proposed |
+| [0390](0390-cut-without-encoding-again.md) | Cut a video without encoding it again | Proposed |
 
 ## Writing a new ADR
 

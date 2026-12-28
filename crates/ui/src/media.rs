@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
@@ -88,6 +89,20 @@ pub trait RecordingRemuxer: Send + Sync {
         target: Container,
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure>;
+
+    /// Keep only the part of `source` between the two times, in a new file
+    /// next to it, without encoding it again (ADR-0390). Blocks as
+    /// [`Self::remux`] does.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure>;
 }
 
 impl RecordingRemuxer for RemuxService {
@@ -102,6 +117,15 @@ impl RecordingRemuxer for RemuxService {
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure> {
         RemuxService::remux(self, source, target, cancel)
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        RemuxService::cut(self, source, part, cancel)
     }
 }
 
@@ -254,7 +278,7 @@ pub struct MediaServices {
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
-    /// The library's Convert to MP4.
+    /// The library's Convert to MP4 and Save this part.
     pub remux: Option<Arc<dyn RecordingRemuxer>>,
     /// The library's Export stems.
     pub stems: Option<Arc<dyn RecordingStemExporter>>,

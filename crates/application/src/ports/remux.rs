@@ -53,6 +53,23 @@ pub struct Remuxed {
     pub bytes: u64,
 }
 
+/// The part of a finished file a cut keeps, read from the file before
+/// anything is written (`TASK.md` 18.4b, ADR-0390).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutPlan {
+    /// The file.
+    pub source: PathBuf,
+    /// The start and the end asked for.
+    pub asked: (Duration, Duration),
+    /// Where the part starts: at a keyframe, at or before the start asked
+    /// for, as nothing is encoded again.
+    pub start: Duration,
+    /// Where it ends.
+    pub end: Duration,
+    /// Exact length of the new file, in bytes.
+    pub output_len: u64,
+}
+
 /// Why a remux did not happen. Each sentence is for the user's screen and
 /// holds no path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
@@ -121,6 +138,33 @@ pub trait Remuxer: Send + Sync {
     ///
     /// Why the new file was not written.
     fn remux(&self, plan: &RemuxPlan, cancel: &CancellationToken) -> Result<Remuxed, RemuxError>;
+
+    /// Read `source` and say what keeping only its part from `start` to
+    /// `end` writes. Reads only. A remuxer that cannot cut refuses.
+    ///
+    /// # Errors
+    ///
+    /// Why `source` cannot be cut there.
+    fn plan_cut(
+        &self,
+        source: &Path,
+        start: Duration,
+        end: Duration,
+    ) -> Result<CutPlan, RemuxError> {
+        let _ = (source, start, end);
+        Err(RemuxError::TargetUnsupported)
+    }
+
+    /// Write the part of `plan` as a new file next to its source, as
+    /// [`Self::remux`] does.
+    ///
+    /// # Errors
+    ///
+    /// Why the new file was not written.
+    fn cut(&self, plan: &CutPlan, cancel: &CancellationToken) -> Result<Remuxed, RemuxError> {
+        let _ = (plan, cancel);
+        Err(RemuxError::TargetUnsupported)
+    }
 }
 
 #[cfg(test)]

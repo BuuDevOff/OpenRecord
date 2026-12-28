@@ -229,6 +229,11 @@ out, whatever its name.
   Up, Page Down, Home and End move in the video. The sound goes to the default
   listening device and enters no mix; if you also capture the desktop
   sound, it is captured like that of any program.
+- To keep a part of a video, go to its start and press **Start here**, then to
+  its end and press **End here**, and press **Save this part**. The part is a
+  new file with `.cut` in its name, and the first one stays as it is. Nothing
+  is encoded again, so the part may start a few seconds before the place
+  chosen.
 - Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
   turn the wheel to move over it.
 - A replay you renamed is listed with the recordings.

@@ -2,6 +2,7 @@
 //! files in a scratch folder.
 
 use std::path::Path;
+use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
@@ -672,6 +673,15 @@ impl RecordingRemuxer for UntilCancelled {
     ) -> Result<Remuxed, RemuxFailure> {
         self.work(cancel);
         Err(RemuxFailure::Remux(RemuxError::Cancelled))
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        _: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.remux(source, Container::Mp4, cancel)
     }
 }
 

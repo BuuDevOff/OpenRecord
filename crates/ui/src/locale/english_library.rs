@@ -206,6 +206,46 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotMarked,
         "The favorites could not be saved for {name}.",
     ),
+    (
+        Key::LibraryTrimStart,
+        "Start here",
+    ),
+    (
+        Key::LibraryTrimEnd,
+        "End here",
+    ),
+    (
+        Key::LibraryTrimPart,
+        "From {start} to {end}",
+    ),
+    (
+        Key::LibraryTrimSave,
+        "Save this part",
+    ),
+    (
+        Key::LibraryTrimSaveHint,
+        "Writes a new file and keeps this one. Without encoding again, it may start a few seconds earlier.",
+    ),
+    (
+        Key::LibraryTrimNothing,
+        "Choose where the part starts or ends first.",
+    ),
+    (
+        Key::LibraryTrimBackwards,
+        "The end is not after the start.",
+    ),
+    (
+        Key::LibraryTrimSaved,
+        "Part saved as {name}.",
+    ),
+    (
+        Key::LibraryTrimCancelled,
+        "The part was not saved: cancelled.",
+    ),
+    (
+        Key::LibraryTrimNotSaved,
+        "No part of {name} was saved. {reason}",
+    ),
     (Key::LibraryCloseFile, "Close"),
     (Key::LibraryPlayLater, "This file is being recorded. It can be played once the recording ends."),
     (Key::LibraryPlayer, "Video player"),

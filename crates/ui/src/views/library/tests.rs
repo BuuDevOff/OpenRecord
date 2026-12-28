@@ -26,7 +26,7 @@ use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::library::glance::{LONGEST, REST};
 use crate::views::production::media_fakes::{
-    entry, file, frames, press, FakeFiles, FakeFolder, FakeLister, FakeOpener, FRAME,
+    entry, file, frames, press, FakeFiles, FakeFolder, FakeLister, FakeOpener, FakeRemux, FRAME,
 };
 
 /// What was asked of the fakes, in order.
@@ -176,6 +176,7 @@ struct Opened {
     glances: Log,
     videos: Arc<FakeLister>,
     book: Arc<InMemoryClipBook>,
+    remux: Arc<FakeRemux>,
 }
 
 fn video(name: &str) -> LibraryEntry {
@@ -223,6 +224,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
     let glances = Log::default();
     let videos = FakeLister::with(newest_first(entries));
     let book = Arc::new(InMemoryClipBook::default());
+    let remux = Arc::new(FakeRemux::default());
     let shots = newest_first(vec![shot("Shot.png"), shot("Other.png")]);
     let media = MediaServices {
         library: Some(Arc::clone(&videos) as _),
@@ -248,6 +250,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
         }) as _),
         opener: Arc::new(FakeOpener::default()) as _,
         book: Some(Arc::clone(&book) as _),
+        remux: Some(Arc::clone(&remux) as _),
         ..MediaServices::none()
     };
     let mut app = TestAppContext::single();
@@ -272,6 +275,7 @@ fn open_sized(entries: Vec<LibraryEntry>, opens: ClipPhase, first: (u32, u32)) -
         glances,
         videos,
         book,
+        remux,
     }
 }
 
@@ -280,6 +284,11 @@ fn opened() -> Opened {
 }
 
 impl Opened {
+    /// The parts saved.
+    fn cuts(&self) -> Vec<(Duration, Duration)> {
+        self.remux.cuts.lock().unwrap().clone()
+    }
+
     /// What was asked since the last call, thumbnails left out.
     fn asked(&self) -> Vec<String> {
         let mut said = std::mem::take(&mut *self.log.lock().unwrap());
@@ -772,5 +781,49 @@ fn a_clip_is_marked_from_its_panel_and_forgotten_with_its_file() {
         opened.book.clips().len(),
         0,
         "nothing marks what comes next"
+    );
+}
+
+#[test]
+fn a_part_is_saved_between_the_two_places_chosen() {
+    let mut opened = opened();
+    assert!(!opened.is_drawn("library-trim-save"));
+    opened.click("library-line-0");
+    opened.click("library-trim-save");
+    assert_eq!(opened.cuts().len(), 0, "nothing is chosen yet");
+
+    // From where the player is to the end, then to an end chosen.
+    let seek = |opened: &mut Opened, seconds| {
+        let clip = opened.tab.read_with(&opened.cx, |tab, _| tab.clip.clone());
+        opened.cx.update(|window, cx| {
+            clip.update(cx, |clip, cx| {
+                clip.seek(Duration::from_secs(seconds), window, cx);
+            });
+        });
+        frames(&mut opened.cx, 2);
+    };
+    seek(&mut opened, 40);
+    opened.click("library-trim-start");
+    opened.click("library-trim-save");
+    seek(&mut opened, 70);
+    opened.click("library-trim-end");
+    opened.click("library-trim-save");
+    let part = |from, to| (Duration::from_secs(from), Duration::from_secs(to));
+    assert_eq!(opened.cuts(), [part(40, 600), part(40, 70)]);
+    assert!(opened.is_drawn("library-message"));
+
+    // An end before the start is no part, and another file starts anew.
+    seek(&mut opened, 10);
+    opened.click("library-trim-end");
+    opened.click("library-trim-save");
+    opened.click("library-line-1");
+    opened.click("library-trim-save");
+    assert_eq!(opened.cuts().len(), 2);
+
+    opened.show(LibraryKind::Screenshot);
+    opened.click("library-line-0");
+    assert!(
+        !opened.is_drawn("library-trim-save"),
+        "a photo has no parts"
     );
 }

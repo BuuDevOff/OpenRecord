@@ -21,6 +21,7 @@ mod photo;
 mod scrub;
 #[cfg(test)]
 mod tests;
+mod trim;
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,6 +34,7 @@ use openrecord_application::ports::recording_library::LibraryKind;
 
 use self::clip::ClipView;
 use self::photo::PhotoView;
+use self::trim::Trim;
 use crate::components::{
     focus_ring, ghost_button, glass_panel, icon_button, segmented, tooltip, IconName, OnChange,
 };
@@ -66,6 +68,8 @@ pub(super) struct LibraryTab {
     previous: FocusHandle,
     next: FocusHandle,
     close: FocusHandle,
+    /// The part to keep of the file shown.
+    trim: Trim,
     window: AnyWindowHandle,
 }
 
@@ -123,6 +127,7 @@ impl LibraryTab {
             previous: stop(),
             next: stop(),
             close: stop(),
+            trim: Trim::new(stop),
             window: window.window_handle(),
         }
     }
@@ -166,6 +171,7 @@ impl LibraryTab {
             }
             (_, Some(file)) => (Some((file.path, file.duration)), None),
         };
+        self.trim.forget();
         self.clip.update(cx, |view, cx| view.show(clip, window, cx));
         self.photo
             .update(cx, |view, cx| view.show(photo, window, cx));
@@ -353,6 +359,7 @@ impl LibraryTab {
         let actions = self.list.update(cx, |list, cx| {
             list.chosen_actions(language, palette, window, cx)
         });
+        let trim = self.trim_row(&file.path, language, palette, window, cx);
         let shown = if file.recording {
             let said = text(Key::LibraryPlayLater, language);
             div()
@@ -376,6 +383,7 @@ impl LibraryTab {
             panel
                 .child(self.title(&file, language, palette, window, cx))
                 .child(div().flex_1().min_h(px(0.0)).w_full().child(shown))
+                .children(trim)
                 .children(actions),
         )
     }

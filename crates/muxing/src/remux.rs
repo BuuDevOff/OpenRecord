@@ -464,8 +464,6 @@ struct Movie {
 
 fn read_movie(payload: Vec<u8>) -> Result<Movie> {
     let boxes = children(&payload)?;
-    let mvhd = find(&boxes, *b"mvhd").ok_or(DefragmentError::Malformed("no mvhd"))?;
-    let movie_timescale = timescale(mvhd.payload)?;
     let mvex =
         find(&boxes, *b"mvex").ok_or(DefragmentError::Unsupported("a file without fragments"))?;
     let trex: Vec<(u32, Defaults)> = children(mvex.payload)?
@@ -482,9 +480,19 @@ fn read_movie(payload: Vec<u8>) -> Result<Movie> {
             ))
         })
         .collect::<Result<_>>()?;
+    movie_of(payload, Some(&trex))
+}
+
+/// The movie of a `moov` payload: a fragmented file's, whose tracks have
+/// their defaults in `trex`, or without it a classic file's, whose samples
+/// and edit lists are left to read.
+fn movie_of(payload: Vec<u8>, trex: Option<&[(u32, Defaults)]>) -> Result<Movie> {
+    let boxes = children(&payload)?;
+    let mvhd = find(&boxes, *b"mvhd").ok_or(DefragmentError::Malformed("no mvhd"))?;
+    let movie_timescale = timescale(mvhd.payload)?;
     let mut tracks = Vec::new();
     for trak in boxes.iter().filter(|child| &child.kind == b"trak") {
-        tracks.push(read_track(trak.payload, &trex)?);
+        tracks.push(read_track(trak.payload, trex)?);
     }
     if tracks.is_empty() {
         return Err(DefragmentError::Malformed("no track"));
@@ -496,7 +504,7 @@ fn read_movie(payload: Vec<u8>) -> Result<Movie> {
     })
 }
 
-fn read_track(trak: &[u8], trex: &[(u32, Defaults)]) -> Result<Track> {
+fn read_track(trak: &[u8], trex: Option<&[(u32, Defaults)]>) -> Result<Track> {
     let boxes = children(trak)?;
     let tkhd = find(&boxes, *b"tkhd").ok_or(DefragmentError::Malformed("no tkhd"))?;
     let id = u32_at(
@@ -529,12 +537,12 @@ fn read_track(trak: &[u8], trex: &[(u32, Defaults)]) -> Result<Track> {
             "a track with more than one sample description",
         ));
     }
-    if let Some(stsz) = find(&stbl, *b"stsz") {
+    if let (Some(stsz), Some(_)) = (find(&stbl, *b"stsz"), trex) {
         if u32_at(stsz.payload, 8)? != 0 {
             return Err(DefragmentError::Unsupported("samples in the moov"));
         }
     }
-    let edit = match find(&boxes, *b"edts") {
+    let edit = match find(&boxes, *b"edts").filter(|_| trex.is_some()) {
         None => 0,
         Some(edts) => {
             let edts = children(edts.payload)?;
@@ -544,11 +552,14 @@ fn read_track(trak: &[u8], trex: &[(u32, Defaults)]) -> Result<Track> {
             }
         }
     };
-    let defaults = trex
-        .iter()
-        .find(|(track, _)| *track == id)
-        .map(|(_, defaults)| *defaults)
-        .ok_or(DefragmentError::Malformed("a track without trex"))?;
+    let defaults = match trex {
+        None => Defaults::default(),
+        Some(trex) => trex
+            .iter()
+            .find(|(track, _)| *track == id)
+            .map(|(_, defaults)| *defaults)
+            .ok_or(DefragmentError::Malformed("a track without trex"))?,
+    };
     let opus = stsd.payload.get(12..16) == Some(&b"Opus"[..]);
     Ok(Track {
         opus,
@@ -771,6 +782,32 @@ fn read_run(
 ///
 /// Why it cannot be remuxed; see the module documentation.
 pub fn plan_defragment<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
+    fragmented_parts(input)?.plan()
+}
+
+/// What a file holds, read without its samples.
+struct Parts {
+    /// The payload of its `ftyp`.
+    ftyp: Vec<u8>,
+    movie: Movie,
+    runs: Vec<Run>,
+    source_len: u64,
+}
+
+impl Parts {
+    /// The classic MP4 of all of it.
+    fn plan(self) -> Result<Defragmented> {
+        build(
+            new_ftyp(&self.ftyp),
+            &self.movie,
+            self.runs,
+            self.source_len,
+        )
+    }
+}
+
+/// Read `input`, a finished fragmented MP4.
+fn fragmented_parts<R: Read + Seek>(input: &mut R) -> Result<Parts> {
     let file_len = input.seek(SeekFrom::End(0))?;
     let mut ftyp = None;
     let mut movie: Option<Movie> = None;
@@ -806,7 +843,12 @@ pub fn plan_defragment<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
         return Err(DefragmentError::Unsupported("a file without fragments"));
     }
     check_in_mdats(&runs, &mdats)?;
-    build(&ftyp, &movie, runs, file_len)
+    Ok(Parts {
+        ftyp,
+        movie,
+        runs,
+        source_len: file_len,
+    })
 }
 
 /// The new `ftyp`: `isom`, then the recording's brands without those of
@@ -834,8 +876,9 @@ fn new_ftyp(source: &[u8]) -> Vec<u8> {
     out
 }
 
-fn build(ftyp: &[u8], movie: &Movie, runs: Vec<Run>, source_len: u64) -> Result<Defragmented> {
-    let ftyp = new_ftyp(ftyp);
+/// The file of `movie`, whose samples are in `runs`, after `ftyp`, a whole
+/// box.
+fn build(ftyp: Vec<u8>, movie: &Movie, runs: Vec<Run>, source_len: u64) -> Result<Defragmented> {
     let payload_len: u64 = runs.iter().map(|run| run.len).sum();
     let mut mdat_header = Vec::new();
     put_mdat_header(&mut mdat_header, payload_len);
@@ -1187,6 +1230,11 @@ pub fn write_defragmented<R: Read + Seek, W: Write>(
 
 #[path = "remux_matroska.rs"]
 mod matroska;
+
+#[path = "remux_cut.rs"]
+mod cut;
+
+pub use cut::{plan_cut, CutParts};
 
 #[path = "finish.rs"]
 mod finish;

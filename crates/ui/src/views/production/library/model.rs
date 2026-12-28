@@ -162,6 +162,20 @@ pub enum Outcome {
         /// The file's name.
         name: String,
     },
+    /// A part of a file was saved as `name`.
+    PartSaved {
+        /// The new file's name.
+        name: String,
+    },
+    /// The saving of a part was cancelled.
+    PartCancelled,
+    /// No part of the file `name` was saved.
+    PartNotSaved {
+        /// The file's name.
+        name: String,
+        /// Why, in the port's words.
+        failure: String,
+    },
     /// The mark of the clip `name` could not be kept.
     NotMarked {
         /// The clip's name.
@@ -220,6 +234,13 @@ impl Outcome {
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
             Self::FolderMissing => text(Key::LibraryFolderMissing, language).to_owned(),
             Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
+            Self::PartSaved { name } => fill(Key::LibraryTrimSaved, language, &[("name", name)]),
+            Self::PartCancelled => text(Key::LibraryTrimCancelled, language).to_owned(),
+            Self::PartNotSaved { name, failure } => fill(
+                Key::LibraryTrimNotSaved,
+                language,
+                &[("name", name), ("reason", failure)],
+            ),
             Self::NotMarked { name } => fill(Key::LibraryNotMarked, language, &[("name", name)]),
             Self::StemsNotExported { name, failure } => fill(
                 Key::LibraryStemsNotExported,
@@ -265,6 +286,8 @@ pub struct Row {
     /// finished Matroska or WebM file whose codecs a classic MP4 holds
     /// (ADR-0177).
     pub convertible: bool,
+    /// Whether a part of it can be saved: a finished video.
+    pub cuttable: bool,
     /// Whether Export stems is offered: a finished MP4, QuickTime or
     /// Matroska file with an audio track, or whose tracks the scan does
     /// not read (classic MP4 and QuickTime, ADR-0264): the export reads
@@ -285,6 +308,8 @@ pub struct Row {
 pub enum Busy {
     /// Converting this recording.
     Converting(PathBuf),
+    /// A part of a file is being saved.
+    Cutting(PathBuf),
     /// Exporting the audio tracks of this recording.
     ExportingStems(PathBuf),
     /// Deleting this file.
@@ -727,6 +752,34 @@ impl LibraryModel {
         true
     }
 
+    /// Whether a part of the file at `path` can be saved now (ADR-0390);
+    /// `None` when it is not a finished video, or nothing here cuts one.
+    pub fn cut(&self, path: &Path) -> Option<Allowed> {
+        let cuttable = self.abilities.convert && self.row(path)?.cuttable;
+        cuttable.then(|| {
+            if self.busy.is_some() {
+                Allowed::No(BUSY)
+            } else {
+                Allowed::Yes
+            }
+        })
+    }
+
+    /// Begin saving a part of `path`. Returns `false` when it cannot be.
+    pub fn begin_cut(&mut self, path: &Path) -> bool {
+        if self.cut(path) != Some(Allowed::Yes) {
+            return false;
+        }
+        self.busy = Some(Busy::Cutting(path.to_path_buf()));
+        self.message = None;
+        true
+    }
+
+    /// Whether a part of `path` is being saved.
+    pub fn is_cutting(&self, path: &Path) -> bool {
+        matches!(&self.busy, Some(Busy::Cutting(busy)) if busy == path)
+    }
+
     /// Whether Export stems can be pressed on a row that offers it
     /// ([`Row::exportable`]).
     pub fn stems(&self) -> Allowed {
@@ -820,6 +873,9 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         summary: summary.join(" · ").into(),
         badge: badge.map(Into::into),
         state: state_label(entry.state),
+        cuttable: entry.state == LibraryState::Complete
+            && entry.pixels.is_none()
+            && entry.video_tracks > 0,
         convertible: entry.state == LibraryState::Complete
             && match entry.container {
                 Some(Container::FMp4) => true,

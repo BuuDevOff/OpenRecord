@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::clip_player::{ClipPlayer, ClipSounds};
@@ -401,6 +402,17 @@ impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {
     ) -> Result<Remuxed, RemuxFailure> {
         self.jobs
             .run(cancel, |cancel| self.inner.remux(source, target, cancel))
+            .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.cut(source, part, cancel))
             .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
     }
 }

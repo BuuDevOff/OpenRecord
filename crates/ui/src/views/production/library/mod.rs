@@ -39,6 +39,7 @@
 //! one kind of file at a time ([`tab_list`]).
 
 mod clips;
+mod cut;
 mod follow;
 pub(in crate::views) mod glance;
 mod grid;
@@ -562,7 +563,7 @@ impl LibraryView {
     }
 
     /// Stop the conversion or stem export that runs.
-    fn cancel_step(&mut self, cx: &mut Context<'_, Self>) {
+    pub(in crate::views) fn cancel_step(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(canceller) = self.canceller.take() {
             canceller.cancel();
             cx.notify();
