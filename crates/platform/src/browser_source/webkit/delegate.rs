@@ -16,7 +16,8 @@ use objc2::{
 use objc2_foundation::{
     ns_string, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol,
     NSString, NSURLAuthenticationChallenge, NSURLAuthenticationMethodServerTrust, NSURLCredential,
-    NSURLErrorCancelled, NSURLErrorDomain, NSURLRequest, NSURLSessionAuthChallengeDisposition,
+    NSURLErrorCancelled, NSURLErrorDomain, NSURLErrorFileDoesNotExist, NSURLRequest,
+    NSURLSessionAuthChallengeDisposition,
 };
 use objc2_web_kit::{
     WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
@@ -297,11 +298,16 @@ impl Delegate {
                 .as_ref()
                 .filter(|_| self.answers(task, &address))
                 .and_then(|folder| folder.read(path_of(&address), range.as_deref()));
-            let (status, mime, bytes, part) = match file {
-                Some(file) => (file.status(), file.mime, file.bytes, file.range),
-                None => (404, "text/plain", Vec::new(), None),
+            // What is refused and what is not there look the same.
+            let Some(file) = file else {
+                task.didFailWithError(&NSError::errorWithDomain_code_userInfo(
+                    NSURLErrorDomain,
+                    NSURLErrorFileDoesNotExist,
+                    None,
+                ));
+                return;
             };
-            let length = bytes.len().to_string();
+            let length = file.bytes.len().to_string();
             let mut names = vec![
                 ns_string!("Content-Type"),
                 ns_string!("Content-Length"),
@@ -309,26 +315,26 @@ impl Delegate {
                 ns_string!("Cache-Control"),
             ];
             let mut values = vec![
-                NSString::from_str(mime),
+                NSString::from_str(file.mime),
                 NSString::from_str(&length),
                 NSString::from_str("bytes"),
                 NSString::from_str("no-store"),
             ];
-            if let Some(part) = part {
+            if let Some(part) = &file.range {
                 names.push(ns_string!("Content-Range"));
-                values.push(NSString::from_str(&part));
+                values.push(NSString::from_str(part));
             }
             let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
                 NSHTTPURLResponse::alloc(),
                 &url,
-                isize::try_from(status).unwrap_or(404),
+                isize::try_from(file.status()).unwrap_or(200),
                 Some(ns_string!("HTTP/1.1")),
                 Some(&NSDictionary::from_retained_objects(&names, &values)),
             );
             if let Some(response) = response {
                 task.didReceiveResponse(&response);
             }
-            task.didReceiveData(&NSData::with_bytes(&bytes));
+            task.didReceiveData(&NSData::with_bytes(&file.bytes));
             task.didFinish();
         }
     }
