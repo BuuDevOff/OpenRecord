@@ -106,7 +106,7 @@ fn read_back(device: &Arc<Device>, format: CanvasFormat) -> Result<ReadBack, Str
 }
 
 impl DisplayVideo {
-    /// Record the scene `program` composes, once it holds a source, on
+    /// Record the scene `program` composes, once there is one, on
     /// this launcher's own pipeline: the program's canvas, its captures
     /// shared with it.
     #[must_use]

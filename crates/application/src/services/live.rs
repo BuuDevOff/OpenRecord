@@ -137,6 +137,7 @@ use crate::ports::instant_delay::DelayedStop;
 use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::packet_store::DelaySizing;
+use crate::ports::recorder::SceneOnAir;
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_multistream::Exposure;
@@ -275,6 +276,8 @@ pub struct LiveService {
     delay: Option<Arc<InstantDelay>>,
     /// The streams of the canvases other than the program's (ADR-0276).
     canvases: Option<Arc<CanvasStreams>>,
+    /// What says whether a scene is on air (ADR-0411).
+    scene: Option<Arc<dyn SceneOnAir>>,
     setup: OnceLock<Result<String, String>>,
     /// How long every channel may read failed before the stream ends.
     all_failed_grace: Duration,
@@ -308,6 +311,7 @@ impl LiveService {
             titles: Titles::default(),
             delay: None,
             canvases: None,
+            scene: None,
             setup: OnceLock::new(),
             all_failed_grace: ALL_FAILED_GRACE,
             state: Arc::new(Mutex::new(State::Idle { problem: None })),
@@ -319,6 +323,14 @@ impl LiveService {
     #[must_use]
     pub fn with_upload(mut self, upload: Arc<UploadService>) -> Self {
         self.upload = Some(upload);
+        self
+    }
+
+    /// Refuse to go live while `scene` says that no scene is on air
+    /// (ADR-0411): the stream would show the display instead.
+    #[must_use]
+    pub fn with_scene(mut self, scene: Arc<dyn SceneOnAir>) -> Self {
+        self.scene = Some(scene);
         self
     }
 
@@ -444,6 +456,12 @@ impl LiveService {
     }
 
     fn go_live(&self) -> Result<Started, LiveError> {
+        // Before the relay too: neither way streams without a scene.
+        if let Some(scene) = &self.scene {
+            if scene.scene_on_air().is_none() {
+                return Err(LiveError::NoScene);
+            }
+        }
         // Every enabled channel, resolved or not: one that fails to
         // resolve now may be retried into the stream later.
         Self::log_terms(&self.enabled()?);

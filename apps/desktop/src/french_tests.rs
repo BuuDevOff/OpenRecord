@@ -195,6 +195,7 @@ fn the_steps_a_service_refuses_are_said_in_french() {
         LiveError::Busy.to_string(),
         LiveError::NotLive.to_string(),
         LiveError::NoDestination.to_string(),
+        LiveError::NoScene.to_string(),
         LiveError::NotFailed.to_string(),
         RecoveryActionError::Busy.to_string(),
         RecoveryActionError::UnknownRecording.to_string(),

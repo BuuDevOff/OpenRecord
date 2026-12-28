@@ -319,6 +319,8 @@ supersede an earlier one; we never edit history.
 | [0408](0408-screenshots-at-the-size-of-the-canvas.md) | Screenshots at the size of the canvas | Proposed |
 | [0409](0409-locked-sessions-and-displays-off-on-linux-and-macos.md) | Locked sessions and displays off on Linux and macOS | Proposed |
 | [0410](0410-screen-capture-comes-back-with-the-display-on-macos.md) | Screen capture comes back with the display on macOS | Proposed |
+| [0411](0411-no-stream-without-a-scene-and-an-empty-scene-is-black.md) | No stream without a scene, and an empty scene is black | Proposed |
+| [0412](0412-the-virtual-camera-shows-the-open-record-picture.md) | The virtual camera shows the Open Record picture | Proposed |
 
 ## Writing a new ADR
 

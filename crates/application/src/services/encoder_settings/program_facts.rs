@@ -10,7 +10,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProgramFacts {
     /// They compose the scene on air on the canvases of Settings > Video,
-    /// read at each start (ADR-0130, ADR-0276), once it holds a source.
+    /// read at each start (ADR-0130, ADR-0276), once there is one.
     /// `false`: they capture the primary display, whatever the scenes and
     /// the canvases are.
     pub draws_canvases: bool,

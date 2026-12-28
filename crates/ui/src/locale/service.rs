@@ -369,14 +369,14 @@ mod tests {
         // What a canvas that does not start says to do is kept whole.
         assert_eq!(
             french(
-                "Could not go live: The Mobile canvas cannot stream: Nothing is on air on this \
-                 canvas: add a source to its scene first."
+                "Could not go live: The Mobile canvas cannot stream: No scene is on air on this \
+                 canvas: add a scene first."
             )
             .as_deref(),
             Some(
                 "Impossible de passer en direct\u{a0}: Le canevas Mobile ne peut pas être \
-                 diffusé\u{a0}: Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une \
-                 source à sa scène."
+                 diffusé\u{a0}: Aucune scène n’est à l’antenne sur ce canevas\u{a0}: ajoutez \
+                 d’abord une scène."
             )
         );
         let refused = "The Mobile canvas is not recorded: The encoder could not start: close \

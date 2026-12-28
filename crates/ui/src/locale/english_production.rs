@@ -213,6 +213,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::GoLiveEndingLabel, "Ending…"),
     (Key::GoLiveChecking, "Checking the stream…"),
     (Key::GoLiveNoChannel, "Turn on a channel first."),
+    (Key::GoLiveNoScene, "Add a scene first."),
     (Key::GoLiveStart, "Go live on the channels that are on."),
     (Key::GoLiveStop, "End the stream on every channel."),
     (Key::GoLiveStarting, "Going live…"),

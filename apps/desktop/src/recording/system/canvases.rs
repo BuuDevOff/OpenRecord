@@ -48,8 +48,7 @@ use crate::recording::graphics::{Device, DeviceId};
 
 /// Why a canvas beside the program does not start: it never captures
 /// the display instead.
-pub const NO_SCENE_BESIDE: &str =
-    "Nothing is on air on this canvas: add a source to its scene first.";
+pub const NO_SCENE_BESIDE: &str = "No scene is on air on this canvas: add a scene first.";
 
 /// What a canvas captures its displays and windows through.
 #[derive(Clone)]

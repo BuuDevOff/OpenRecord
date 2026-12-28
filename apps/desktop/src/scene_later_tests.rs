@@ -1,5 +1,5 @@
-//! A recording started before the scene had a source says under Record,
-//! once it has one, that it still shows the display.
+//! A recording started without a scene says under Record, once there is
+//! one, that it still shows the display (ADR-0411).
 
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedCanvas, RecordedFile, RecordedTracks, RecorderStatus,
@@ -8,10 +8,8 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramPipeline, ProgramRate,
 };
-use openrecord_domain::canvas::{CanvasMode, Size};
-use openrecord_domain::ids::{CanvasId, SceneId};
-use openrecord_domain::source::SourceKind;
-use openrecord_domain::studio::CanvasTarget;
+use openrecord_domain::canvas::CanvasMode;
+use openrecord_domain::ids::CanvasId;
 
 use super::*;
 
@@ -78,20 +76,9 @@ impl ProgramLauncher for NoProgram {
     }
 }
 
-fn add_color(scenes: &SceneService, scene: SceneId) {
-    let color = SourceKind::Color {
-        rgba: 0x2080_C0FF,
-        size: Size::new(1920, 1080),
-    };
-    scenes.add_source(scene, color, None).unwrap();
-}
-
-/// The services of the app with its studio, and a scene on air without a
-/// source.
-fn services_with_an_empty_scene() -> (UiServices, Arc<SceneService>, SceneId) {
+/// The services of the app with its studio, and no scene.
+fn services_without_a_scene() -> (UiServices, Arc<SceneService>) {
     let scenes = Arc::new(SceneService::in_memory());
-    let scene = scenes.add_scene(Some("Main")).unwrap();
-    scenes.set_active(scene).unwrap();
     let mut services = UiServices::in_memory();
     services.scenes.service = Arc::clone(&scenes);
     let services = with_studio(
@@ -105,7 +92,7 @@ fn services_with_an_empty_scene() -> (UiServices, Arc<SceneService>, SceneId) {
         Arc::new(SystemMediaClock::new()),
         &media(),
     );
-    (services, scenes, scene)
+    (services, scenes)
 }
 
 /// The Record control of the app over [`Silent`], for `services`.
@@ -134,37 +121,20 @@ fn note(recorder: &Arc<dyn Recorder>) -> Option<String> {
 }
 
 #[test]
-fn a_recording_of_the_display_says_when_the_scene_gets_its_first_source() {
+fn a_recording_of_the_display_says_when_there_is_a_scene() {
     let scratch = Scratch::new("scene-later");
-    let (services, scenes, scene) = services_with_an_empty_scene();
+    let (services, scenes) = services_without_a_scene();
     let recorder = control(&scratch, &services);
     recorder.start().expect("the recording starts");
     assert_eq!(note(&recorder).as_deref(), Some("No sound."));
-    add_color(&scenes, scene);
+    scenes.add_scene(Some("Main")).unwrap();
     assert_eq!(note(&recorder).as_deref(), Some(SCENE_NOT_RECORDED));
     let french = openrecord_ui::service_sentence(SCENE_NOT_RECORDED, "fr");
     assert!(french.is_some_and(|said| said != SCENE_NOT_RECORDED));
     recorder.stop().expect("the user stops it");
-    // The next one records the scene.
+    // The next one records the scene, though it has no source.
     recorder.start().expect("the next one starts");
     assert_eq!(note(&recorder).as_deref(), Some("No sound."));
-    recorder.stop().expect("the user stops it");
-}
-
-/// In studio mode the source is in the Preview: nothing changed on air
-/// until it is sent there.
-#[test]
-fn a_source_still_in_the_preview_is_not_told() {
-    let scratch = Scratch::new("scene-later-studio");
-    let (services, scenes, scene) = services_with_an_empty_scene();
-    let studio = Arc::clone(services.studio.service.as_ref().unwrap());
-    studio.enter();
-    let recorder = control(&scratch, &services);
-    recorder.start().expect("the recording starts");
-    add_color(&scenes, scene);
-    assert_eq!(note(&recorder).as_deref(), Some("No sound."));
-    studio.transition(CanvasTarget::Both).unwrap();
-    assert_eq!(note(&recorder).as_deref(), Some(SCENE_NOT_RECORDED));
     recorder.stop().expect("the user stops it");
 }
 

@@ -222,6 +222,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::GoLiveEndingLabel, "Arrêt…"),
     (Key::GoLiveChecking, "Vérification de la diffusion…"),
     (Key::GoLiveNoChannel, "Allumez d’abord une chaîne."),
+    (Key::GoLiveNoScene, "Ajoutez d’abord une scène."),
     (
         Key::GoLiveStart,
         "Passer en direct sur les chaînes allumées.",

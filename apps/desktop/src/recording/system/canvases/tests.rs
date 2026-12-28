@@ -207,13 +207,20 @@ fn a_canvas_beside_the_program_with_no_scene_on_air_does_not_fall_back_to_the_di
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let program = program(&s, &preferences);
     probed_with_nvenc(&program);
-    // The Mobile canvas puts an empty scene on air.
+    // The Mobile canvas puts an empty scene on air: it is black.
     let empty = s.scenes.add_scene(Some("Empty")).unwrap();
     s.studio
         .pick_scene(CanvasTarget::One(StudioCanvas::Mobile), empty)
         .unwrap();
     let set = CanvasSet::standard();
     let beside = program.beside(mobile(&set)).unwrap();
+    let said = ProgramLauncher::setup(&beside).unwrap();
+    assert!(said.starts_with("The active scene"), "{said}");
+    // No scene is left.
+    s.studio.leave();
+    for scene in s.scenes.snapshot().scenes().iter().map(|scene| scene.id) {
+        s.scenes.remove_scene(scene).unwrap();
+    }
     assert_eq!(
         ProgramLauncher::setup(&beside).unwrap_err(),
         NO_SCENE_BESIDE
@@ -221,8 +228,9 @@ fn a_canvas_beside_the_program_with_no_scene_on_air_does_not_fall_back_to_the_di
     let launched =
         beside.launch(openrecord_application::services::program_output::ProgramRate::Recording);
     assert_eq!(launched.unwrap_err(), NO_SCENE_BESIDE);
-    // The program itself still composes its scene.
-    assert!(ProgramLauncher::setup(&program).is_ok());
+    // The program itself records the display then.
+    let said = ProgramLauncher::setup(&program).unwrap();
+    assert!(said.starts_with("Primary display"), "{said}");
 }
 
 #[test]

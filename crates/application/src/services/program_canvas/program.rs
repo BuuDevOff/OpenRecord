@@ -89,7 +89,7 @@ impl FollowedProgram {
     /// The scene on air on the canvas now.
     #[must_use]
     pub fn scene(&self) -> Option<SceneId> {
-        self.studio.program(self.canvas)
+        self.studio.scene_now(self.canvas)
     }
 
     /// The collection this canvas's Program is composed from in studio

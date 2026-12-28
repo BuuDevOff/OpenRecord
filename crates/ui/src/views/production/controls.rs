@@ -237,6 +237,17 @@ impl GoLiveControl {
         }
     }
 
+    /// The control while there is no scene to stream (ADR-0411): it does
+    /// not start, and says to add one. A stream that runs can still end.
+    #[must_use]
+    pub fn without_a_scene(mut self) -> Self {
+        if self.action == Some(LiveAction::Start) {
+            self.action = None;
+            self.availability = Availability::blocked(text(Key::GoLiveNoScene, self.language));
+        }
+        self
+    }
+
     /// Whether the control is disabled.
     #[cfg(test)]
     pub fn is_blocked(&self) -> bool {
@@ -1013,6 +1024,31 @@ mod tests {
         assert_eq!(start.label, "Go Live");
         assert_eq!(start.hint(), en(Key::GoLiveStart));
         assert!(!start.is_blocked());
+    }
+
+    #[test]
+    fn go_live_waits_for_a_scene_but_still_ends_a_stream() {
+        let shown = |status: &LiveStatus, channels, language| {
+            GoLiveControl::from_status_in(Some(status), None, channels, language).without_a_scene()
+        };
+        let ready = live_ready(None);
+        let blocked = shown(&ready, 2, Language::English);
+        assert!(blocked.is_blocked());
+        assert_eq!(blocked.hint(), "Add a scene first.");
+        assert_eq!(
+            shown(&ready, 2, Language::French).hint(),
+            "Ajoutez d’abord une scène."
+        );
+        // Every channel off is still said first, and a stream still ends.
+        assert_eq!(
+            shown(&ready, 0, Language::English).hint(),
+            en(Key::GoLiveNoChannel)
+        );
+        let live = LiveStatus::Live { destinations: 1 };
+        assert_eq!(
+            shown(&live, 1, Language::English).action,
+            Some(LiveAction::Stop)
+        );
     }
 
     #[test]

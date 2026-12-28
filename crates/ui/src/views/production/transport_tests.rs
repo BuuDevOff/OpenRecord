@@ -785,6 +785,7 @@ fn open_channels(
         recorder: Arc::clone(recorder) as Arc<dyn Recorder>,
         ..UiServices::in_memory()
     };
+    services.scenes.service.add_scene(None).unwrap();
     let ids = enabled
         .iter()
         .enumerate()
@@ -860,6 +861,33 @@ fn go_live_does_nothing_with_every_channel_off() {
             .clone()
     });
     assert_eq!(reason.as_deref(), Some("Turn on a channel first."));
+}
+
+#[test]
+fn go_live_waits_for_a_scene_and_follows_its_removal() {
+    let live = FakeLive::ready();
+    let Opened { mut cx, view } = open_live(&live, true);
+    let scenes = cx.update(|_, cx| Arc::clone(&cx.global::<UiServices>().scenes.service));
+    let press_go_live = |cx: &mut VisualTestContext| {
+        let button = cx.debug_bounds("go-live").expect("Go Live is drawn");
+        cx.simulate_click(button.center(), Modifiers::none());
+        frames(cx, 2);
+    };
+    let scene = scenes.active().expect("the scene of the rig");
+    scenes.remove_scene(scene).unwrap();
+    cx.run_until_parked();
+    frames(&mut cx, 2);
+    press_go_live(&mut cx);
+    assert_eq!(live.starts.load(Ordering::SeqCst), 0);
+    let reason = view.read_with(&cx, |view, _| {
+        view.live.shown(1).availability.reason.clone()
+    });
+    assert_eq!(reason.as_deref(), Some("Add a scene first."));
+    scenes.add_scene(None).unwrap();
+    cx.run_until_parked();
+    frames(&mut cx, 2);
+    press_go_live(&mut cx);
+    assert_eq!(live.starts.load(Ordering::SeqCst), 1);
 }
 
 // ----- the stream's status per channel (TASK.md 9.5a) ------------------------

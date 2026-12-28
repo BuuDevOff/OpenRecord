@@ -63,6 +63,8 @@ pub(super) struct LiveState {
     /// status read remembers this count, so a read made before or during a
     /// start or stop never replaces the status read after it.
     pub actions: u64,
+    /// Whether there is a scene to stream (ADR-0411).
+    scene: bool,
     /// The control with some channel on.
     shown_on: GoLiveControl,
     /// The control with every channel off.
@@ -94,6 +96,7 @@ impl Default for LiveState {
             status: None,
             pending: None,
             actions: 0,
+            scene: true,
             shown_on: GoLiveControl::from_status(None, None, 1),
             shown_off: GoLiveControl::from_status(None, None, 0),
             summary: None,
@@ -387,8 +390,26 @@ impl LiveState {
 
     fn reshow(&mut self) {
         let (status, pending) = (self.status.as_ref(), self.pending);
-        self.shown_on = GoLiveControl::from_status_in(status, pending, 1, self.language);
-        self.shown_off = GoLiveControl::from_status_in(status, pending, 0, self.language);
+        let shown = |channels| {
+            let control = GoLiveControl::from_status_in(status, pending, channels, self.language);
+            if self.scene {
+                control
+            } else {
+                control.without_a_scene()
+            }
+        };
+        let (on, off) = (shown(1), shown(0));
+        (self.shown_on, self.shown_off) = (on, off);
+    }
+
+    /// Whether there is a `scene` to stream. Returns whether that changed.
+    pub fn set_scene(&mut self, scene: bool) -> bool {
+        let changed = self.scene != scene;
+        if changed {
+            self.scene = scene;
+            self.reshow();
+        }
+        changed
     }
 }
 

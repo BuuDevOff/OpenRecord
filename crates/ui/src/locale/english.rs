@@ -123,13 +123,12 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "On Windows, Record captures the scene on air once it holds a source; \
-         otherwise it captures the primary display.",
+        "On Windows, Record captures the scene on air; without a scene, it captures \
+         the primary display.",
     ),
     (
         Key::RecordingFactScene,
-        "Record captures the scene on air once it holds a source; until then, the \
-         primary display.",
+        "Record captures the scene on air; without a scene, the primary display.",
     ),
     (
         Key::RecordingFactDisplay,

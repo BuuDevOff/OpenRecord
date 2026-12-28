@@ -139,13 +139,13 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "Sous Windows, l’enregistrement capture la scène à l’antenne dès qu’elle \
-         contient une source\u{a0}; sinon, il capture l’écran principal.",
+        "Sous Windows, l’enregistrement capture la scène à l’antenne\u{a0}; sans \
+         scène, il capture l’écran principal.",
     ),
     (
         Key::RecordingFactScene,
-        "L’enregistrement capture la scène à l’antenne dès qu’elle contient une \
-         source\u{a0}; avant cela, l’écran principal.",
+        "L’enregistrement capture la scène à l’antenne\u{a0}; sans scène, l’écran \
+         principal.",
     ),
     (
         Key::RecordingFactDisplay,

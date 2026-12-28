@@ -525,6 +525,16 @@ impl SceneOnAir for StudioService {
     }
 
     fn scene_on_air_on(&self, mode: CanvasMode) -> Option<String> {
+        let (_, name) = self.resolved(StudioCanvas::of_mode(mode))?;
+        Some(name)
+    }
+}
+
+impl StudioService {
+    /// The scene on air on `canvas` and its name, as the studio will have
+    /// it once it follows the scenes as they are now: right after the
+    /// first scene is added or the one on air is removed too.
+    fn resolved(&self, canvas: StudioCanvas) -> Option<(SceneId, String)> {
         let opened = self.scenes.opened();
         let collection = self.scenes.snapshot();
         let fallback = self.scenes.active();
@@ -533,8 +543,15 @@ impl SceneOnAir for StudioService {
             (state.studio, state.opened != opened)
         };
         studio.reconcile(kept(&collection, switched, fallback), fallback);
-        let program = studio.program(StudioCanvas::of_mode(mode))?;
-        collection.scene(program).map(|scene| scene.name.clone())
+        let program = studio.program(canvas)?;
+        let scene = collection.scene(program)?;
+        Some((program, scene.name.clone()))
+    }
+
+    /// The scene on air on `canvas`, for a program that starts now.
+    #[must_use]
+    pub fn scene_now(&self, canvas: StudioCanvas) -> Option<SceneId> {
+        self.resolved(canvas).map(|(scene, _)| scene)
     }
 }
 

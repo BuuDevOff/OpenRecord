@@ -163,6 +163,7 @@ fn open(fake: &Arc<Fake>, width: f32, height: f32) -> (VisualTestContext, Entity
         recorder: Arc::clone(fake) as Arc<dyn Recorder>,
         ..UiServices::in_memory()
     };
+    services.scenes.service.add_scene(None).unwrap();
     services
         .destination_service
         .add(

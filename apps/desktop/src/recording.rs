@@ -2,7 +2,7 @@
 //! (ADR-0027, ADR-0072, ADR-0074).
 //!
 //! - On Windows, [`program`] composes the scene on air, or captures the
-//!   primary display until it holds a source: H.264 from NVENC or a
+//!   primary display while there is no scene: H.264 from NVENC or a
 //!   Media Foundation encoder (ADR-0324), rav1e AV1 made smaller on a
 //!   computer with neither (ADR-0321). Record
 //!   writes it with the tracks the audio routing records in AAC next to it into a fragmented MP4 with its
@@ -104,7 +104,7 @@ use openrecord_media_core::MediaClock;
 use openrecord_muxing::FileRemuxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 pub use replay::{ReplaySaveError, ReplaySaver};
-pub use scene_later::{scene_holds_a_source, SceneLater};
+pub use scene_later::{a_scene_is_on_air, SceneLater};
 
 pub use auto_remux::RemuxJobs;
 #[cfg(test)]
@@ -310,7 +310,7 @@ pub struct Program {
 /// the GPU (ADR-0061 section 14) at the first enabled canvas of Settings >
 /// Video, kept in `preferences` and read at each start (ADR-0130), and
 /// made smaller for the software AV1 encoder (ADR-0321); the
-/// primary display until a scene holds an item. With `followed`, the
+/// primary display while there is no scene. With `followed`, the
 /// scene composed is that studio canvas's Program, its stinger played
 /// over its stinger transitions (ADR-0141), instead of the active scene.
 /// A source asked for through the Reconnect of `links` is opened again

@@ -18,7 +18,9 @@ use openrecord_application::ports::recorder::{
 };
 use openrecord_application::services::multi_canvas::{CanvasPipelines, CanvasRefusal};
 use openrecord_application::services::program_canvas::FollowedProgram;
-use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramOutputs, ProgramRate,
+};
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_capture::ImageFileLoader;
@@ -190,6 +192,91 @@ fn a_scene_is_laid_out_on_its_canvas_and_encoded_small() {
 
 /// The stage shows the same picture whatever the size of the canvas: a
 /// smaller one records all of it, and not its top left part.
+/// An active scene without a source, and its service.
+fn empty_scene() -> (SceneSource, Arc<SceneService>) {
+    let scenes = Arc::new(SceneService::in_memory());
+    scenes.add_scene(Some("Empty")).unwrap();
+    let source = SceneSource {
+        scenes: Arc::clone(&scenes),
+        images: Arc::new(ImageFileLoader::new()),
+        reconnects: None,
+        widgets: None,
+    };
+    (source, scenes)
+}
+
+/// A scene without a source is black, never the display, and its first
+/// source is drawn while the program runs (ADR-0411).
+#[test]
+fn a_scene_without_a_source_is_black_until_its_first_source() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let (source, scenes) = empty_scene();
+    let scene = scenes.active().expect("the first scene is active");
+    let program = program(source, &clock, &CanvasSet::standard());
+    let said = ProgramLauncher::setup(program.as_ref()).unwrap();
+    assert!(said.starts_with("The active scene"), "{said}");
+    let prepared = program.prepared.get().unwrap();
+    let (mut parts, canvas, shape) = program.compose(&prepared).expect("the scene is composed");
+    let config = VideoCaptureConfig {
+        frame_rate: shape.frame_rate,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(parts.capture.open(&parts.source, config)).unwrap();
+    opened.session.start().unwrap();
+    // The darkest and the brightest luma of the next frame.
+    let mut luma = || {
+        let captured = opened.frames.recv_timeout(Duration::from_secs(30)).unwrap();
+        let frame = parts.converter.convert(&captured.frame).unwrap();
+        let VideoFrame::Cpu {
+            width,
+            height,
+            stride,
+            data,
+            ..
+        } = &frame
+        else {
+            panic!("rav1e reads frames on the CPU");
+        };
+        let rows = (0..*height).flat_map(|y| {
+            let start = (y * stride) as usize;
+            data[start..start + *width as usize].iter().copied()
+        });
+        rows.fold((u8::MAX, u8::MIN), |(low, high), luma| {
+            (low.min(luma), high.max(luma))
+        })
+    };
+    for _ in 0..3 {
+        assert_eq!(luma(), (16, 16), "black in limited range");
+    }
+    assert_eq!(
+        super::picture_note(&canvas).as_deref(),
+        Some(super::SCENE_EMPTY)
+    );
+    let white = SourceKind::Color {
+        rgba: 0xffff_ffff,
+        size: Size::new(1920, 1080),
+    };
+    scenes.add_source(scene, white, None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while luma().1 < 234 {
+        assert!(Instant::now() < deadline, "the source is never drawn");
+    }
+    opened.session.stop().unwrap();
+}
+
+/// Without any scene the display is recorded and never streamed.
+#[test]
+fn no_stream_starts_without_a_scene() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let (source, scenes) = empty_scene();
+    scenes.remove_scene(scenes.active().unwrap()).unwrap();
+    let program = program(source, &clock, &CanvasSet::standard());
+    let said = ProgramLauncher::setup(program.as_ref()).unwrap();
+    assert!(said.starts_with("Primary display"), "{said}");
+    let launched = program.launch(ProgramRate::Stream { max_kbps: None });
+    assert_eq!(launched.unwrap_err(), "Add a scene first.");
+}
+
 #[test]
 fn a_canvas_of_another_size_records_the_whole_layout_of_the_stage() {
     let mut set = CanvasSet::standard();

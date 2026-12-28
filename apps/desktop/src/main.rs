@@ -499,8 +499,8 @@ fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
     Some(followed)
 }
 
-/// `launcher`, whose recordings of the display say when the scene of
-/// `services` got its first source after they started; not one that joins
+/// `launcher`, whose recordings of the display say when `services` got a
+/// first scene after they started; not one that joins
 /// the picture `outputs` streams already.
 fn with_later_scene(
     launcher: Arc<dyn RecordingLauncher>,
@@ -510,7 +510,7 @@ fn with_later_scene(
     let outputs = Arc::clone(outputs);
     Arc::new(recording::SceneLater::new(
         launcher,
-        recording::scene_holds_a_source(services),
+        recording::a_scene_is_on_air(services),
         Arc::new(move || outputs.is_streaming()),
     ))
 }
@@ -666,7 +666,9 @@ fn go_live(
         Arc::clone(&services.destination_service),
     )
     .with_upload(upload)
-    .with_delay(delay);
+    .with_delay(delay)
+    // No stream without a scene (ADR-0411).
+    .with_scene(studio_wiring::scene_on_air(services));
     // The channels' titles, set on their platforms once the stream runs,
     // with the accounts connected in Settings (ADR-0190, ADR-0348).
     let live = stream_titles::with_titles(live, services);

@@ -261,7 +261,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceNoSceneIsOnAirOn,
-        "Rien n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une source à sa scène.",
+        "Aucune scène n’est à l’antenne sur ce canevas\u{a0}: ajoutez d’abord une scène.",
     ),
     (
         Key::ServiceTheEncoderRefusesASetting,
@@ -430,6 +430,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTurnOnAChannelFirst,
         "Allumez d’abord une chaîne.",
     ),
+    (Key::ServiceAddASceneFirst, "Ajoutez d’abord une scène."),
     (
         Key::ServiceThatChannelHasNotFailed,
         "Cette chaîne n’est pas en échec.",

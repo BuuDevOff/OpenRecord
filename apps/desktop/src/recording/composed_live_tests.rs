@@ -169,6 +169,8 @@ fn on_air(test: &str) -> Option<OnAir> {
     let mut services = UiServices::in_memory();
     services.preferences = preferences;
     let mut services = services.with_destination_service();
+    // Go Live asks for a scene (ADR-0411); the program has one of its own.
+    services.scenes.service.add_scene(Some("On air")).unwrap();
     let draft = DestinationDraft {
         platform: PlatformId::custom(),
         channel: "test".to_owned(),

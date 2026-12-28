@@ -1,9 +1,9 @@
-//! A recording started before the scene had a source records the primary
-//! display to its end: its picture is chosen at the start. A new user
-//! often presses Record first and adds a source after, sees it in the
-//! preview, and would find out from the file alone that it is not there.
-//! [`SceneLater`] says so under Record as soon as the scene holds a
-//! source, with what to do.
+//! A recording started without a scene records the primary display to its
+//! end: its picture is chosen at the start. A new user often presses
+//! Record first and adds a scene after, sees it in the preview, and would
+//! find out from the file alone that it is not there. [`SceneLater`] says
+//! so under Record as soon as there is a scene, with what to do. A scene
+//! without a source is recorded as it is: black (ADR-0411).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,8 +17,8 @@ use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_ui::UiServices;
 
-/// Under Record while the display is recorded and the scene has a source
-/// since.
+/// Under Record while the display is recorded and there is a scene since;
+/// and why a stream does not join that recording (ADR-0411).
 pub const SCENE_NOT_RECORDED: &str =
     "This recording shows the display, not the scene: stop and record again.";
 
@@ -26,11 +26,11 @@ pub const SCENE_NOT_RECORDED: &str =
 /// held.
 pub type Asked = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Whether the scene Record composes holds a source now: the PC canvas's
+/// Whether there is a scene for Record to compose now: the PC canvas's
 /// Program of the studio of `services`, or the active scene without a
 /// shared studio.
 #[must_use]
-pub fn scene_holds_a_source(services: &UiServices) -> Asked {
+pub fn a_scene_is_on_air(services: &UiServices) -> Asked {
     let scenes = Arc::clone(&services.scenes.service);
     let followed = services
         .studio
@@ -45,14 +45,12 @@ pub fn scene_holds_a_source(services: &UiServices) -> Asked {
             .as_ref()
             .and_then(FollowedProgram::scenes)
             .unwrap_or_else(|| scenes.snapshot());
-        on_air
-            .and_then(|scene| collection.scene(scene))
-            .is_some_and(|scene| !scene.items.is_empty())
+        on_air.and_then(|scene| collection.scene(scene)).is_some()
     })
 }
 
-/// The recordings of a launcher, each saying when the scene got its first
-/// source after its start.
+/// The recordings of a launcher, each saying when a scene came after its
+/// start.
 pub struct SceneLater {
     inner: Arc<dyn RecordingLauncher>,
     holds: Asked,
@@ -68,8 +66,8 @@ impl std::fmt::Debug for SceneLater {
 }
 
 impl SceneLater {
-    /// The recordings of `inner`; `holds` says whether the scene holds a
-    /// source, `streaming` whether the program streams.
+    /// The recordings of `inner`; `holds` says whether a scene is on
+    /// air, `streaming` whether the program streams.
     #[must_use]
     pub fn new(inner: Arc<dyn RecordingLauncher>, holds: Asked, streaming: Asked) -> Self {
         Self {
@@ -79,14 +77,14 @@ impl SceneLater {
         }
     }
 
-    /// Launch with `launch`, watching the scene when it is still empty.
+    /// Launch with `launch`, watching for a scene when there is none.
     fn watching(
         &self,
         launch: impl FnOnce() -> Result<Box<dyn LaunchedRecording>, LaunchError>,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        let empty = !(self.holds)() && !(self.streaming)();
+        let none = !(self.holds)() && !(self.streaming)();
         let run = launch()?;
-        Ok(if empty {
+        Ok(if none {
             Box::new(OfTheDisplay {
                 inner: run,
                 holds: Arc::clone(&self.holds),
@@ -143,8 +141,7 @@ impl RecordingLauncher for SceneLater {
     }
 }
 
-/// A recording of the primary display, started with no source in the
-/// scene.
+/// A recording of the primary display, started without a scene.
 struct OfTheDisplay {
     inner: Box<dyn LaunchedRecording>,
     holds: Asked,

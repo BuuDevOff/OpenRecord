@@ -114,7 +114,7 @@ fn the_canvas_composes_the_program_and_not_the_active_scene() {
 }
 
 #[test]
-fn the_scene_is_composed_once_the_program_holds_an_item() {
+fn the_scene_is_composed_as_soon_as_the_program_shows_one() {
     let s = on_air();
     let device = Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     let prepared = Prepared {
@@ -137,20 +137,20 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
         .with_scene(source.clone())
         .with_program(s.program.clone());
     let active_only = SystemProgram::new(EncoderChoice::Auto, None, clock).with_scene(source);
-    // The Program holds two colours; the active scene nothing.
+    // The Program holds two colours; the active scene nothing, which is
+    // black and not the display (ADR-0411).
     assert!(following.scene_in_use(&prepared).is_some());
-    assert!(active_only.scene_in_use(&prepared).is_none());
+    assert!(active_only.scene_in_use(&prepared).is_some());
     s.studio.transition(CanvasTarget::Both).unwrap();
     assert_eq!(s.program.scene(), Some(s.second));
-    assert!(following.scene_in_use(&prepared).is_none());
-    // An item added in the Preview is not on air until the next
-    // Transition, so the scene is not composed for it yet (ADR-0273).
-    s.scenes
-        .add_source(s.second, SourceKindTag::Color.default_kind(), None)
-        .unwrap();
-    assert!(following.scene_in_use(&prepared).is_none());
-    s.studio.transition(CanvasTarget::Both).unwrap();
     assert!(following.scene_in_use(&prepared).is_some());
+    // Without a scene there is nothing to compose.
+    s.studio.leave();
+    for scene in s.scenes.snapshot().scenes().iter().map(|scene| scene.id) {
+        s.scenes.remove_scene(scene).unwrap();
+    }
+    assert!(following.scene_in_use(&prepared).is_none());
+    assert!(active_only.scene_in_use(&prepared).is_none());
 }
 
 /// Media time set by the test.

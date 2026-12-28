@@ -884,3 +884,36 @@ fn a_recording_started_over_a_lost_stream_does_not_make_it_read_live() {
     assert_eq!(recording.ended(), None);
     rig.outputs.stop_recording().expect("the recording stops");
 }
+
+/// The scene on air, as a test sets it.
+#[derive(Default)]
+struct OnAir(Mutex<Option<String>>);
+
+impl SceneOnAir for OnAir {
+    fn scene_on_air(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn going_live_without_a_scene_is_refused_until_there_is_one() {
+    let mut rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let scene = Arc::new(OnAir::default());
+    rig.live = rig.live.with_scene(Arc::clone(&scene) as _);
+    rig.destinations
+        .add(&draft("custom", Some("rtmp://127.0.0.1/live")), None)
+        .unwrap();
+    assert_eq!(rig.live.start(), Err(LiveError::NoScene));
+    assert_eq!(
+        rig.live.status(),
+        LiveStatus::Ready {
+            problem: Some("Could not go live: Add a scene first.".into())
+        }
+    );
+    assert_eq!(rig.launcher.launches(), Vec::<ProgramRate>::new());
+    *scene.0.lock().unwrap() = Some("Main".to_owned());
+    assert_eq!(rig.live.start(), Ok(1));
+    // A scene removed meanwhile does not hold the stream.
+    *scene.0.lock().unwrap() = None;
+    rig.live.stop().unwrap();
+}

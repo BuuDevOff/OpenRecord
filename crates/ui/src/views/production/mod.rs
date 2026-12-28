@@ -333,6 +333,12 @@ impl fmt::Debug for ProductionView {
 
 impl EventEmitter<ProductionEvent> for ProductionView {}
 
+/// Whether a scene is active in [`UiServices`]: one is, as soon as the
+/// collection holds one.
+fn has_scene(cx: &App) -> bool {
+    cx.global::<UiServices>().scenes.service.active().is_some()
+}
+
 impl ProductionView {
     /// A Production view that redraws when the appearance changes. Window
     /// observers are installed by the first render.
@@ -370,6 +376,14 @@ impl ProductionView {
         let asks = cx.subscribe(&scenes, |view: &mut Self, _, asked: &GoesOnInRail, cx| {
             view.go_on_in_rail(*asked, cx);
         });
+        // Go Live waits for a scene (ADR-0411), which the rail follows.
+        let first_scene = cx.observe(&scenes, |view: &mut Self, _, cx| {
+            if view.live.set_scene(has_scene(cx)) {
+                view.request_redraw(cx);
+            }
+        });
+        let mut live = LiveState::default();
+        live.set_scene(has_scene(cx));
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
@@ -422,7 +436,7 @@ impl ProductionView {
             closed_setup_field: None,
             devices: None,
             record: RecordState::default(),
-            live: LiveState::default(),
+            live,
             capture: CaptureState::default(),
             delay,
             library,
@@ -433,7 +447,7 @@ impl ProductionView {
             replay_menu: None,
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance, language, exposure, picks, asks],
+            subscriptions: vec![appearance, language, exposure, picks, asks, first_scene],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]

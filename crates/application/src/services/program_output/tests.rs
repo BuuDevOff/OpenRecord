@@ -363,6 +363,27 @@ fn a_stream_cannot_join_a_recording_at_constant_quality() {
     assert!(report.pipeline.expect("stopped with it").healthy());
 }
 
+/// A recording of the display is not what a stream may show (ADR-0411).
+#[test]
+fn a_stream_does_not_join_a_recording_its_launcher_keeps_it_from() {
+    let rig = Rig::new(LaneTransport::default());
+    *rig.launcher.refusal.lock().unwrap() = Some("Not this picture.".to_owned());
+    rig.record();
+    rig.feed(10);
+    let resolved = vec![target(HEALTHY)];
+    let refused = rig
+        .outputs
+        .start_stream(Some(4_500), |layout| rig.service.start(resolved, layout));
+    assert!(
+        matches!(&refused, Err(OutputError::Launch(reason)) if reason == "Not this picture."),
+        "{refused:?}"
+    );
+    assert!(!rig.outputs.is_streaming());
+    assert!(rig.outputs.is_recording(), "the recording goes on");
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert!(report.pipeline.expect("stopped with it").healthy());
+}
+
 #[test]
 fn a_recording_left_by_its_stream_goes_back_to_constant_quality() {
     // The stream starts the pipeline at its bitrate and the recording

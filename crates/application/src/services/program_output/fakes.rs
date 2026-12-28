@@ -821,6 +821,8 @@ pub(crate) struct FakeLauncher {
     /// Whether the picture and the sound of a pipeline launched now would
     /// differ from the last one's; `None`: not known.
     pub(crate) changed: Mutex<Option<(bool, bool)>>,
+    /// Why a stream may not join what was launched.
+    pub(crate) refusal: Mutex<Option<String>>,
     /// What tells its pipelines to show the game.
     pub(crate) game: Option<Arc<GamePicture>>,
 }
@@ -853,6 +855,7 @@ impl FakeLauncher {
             kept: Vec::new(),
             hub: OnceLock::new(),
             changed: Mutex::default(),
+            refusal: Mutex::default(),
             game: None,
         }
     }
@@ -911,6 +914,10 @@ impl ProgramLauncher for FakeLauncher {
 
     fn picture_changed(&self) -> Option<bool> {
         self.changed.lock().unwrap().map(|(picture, _)| picture)
+    }
+
+    fn stream_refusal(&self) -> Option<String> {
+        self.refusal.lock().unwrap().clone()
     }
 
     fn game_picture(&self) -> Option<Arc<GamePicture>> {

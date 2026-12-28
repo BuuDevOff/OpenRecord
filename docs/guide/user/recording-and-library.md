@@ -17,9 +17,10 @@ What gets recorded:
   the size of the first canvas of Settings > Video (the PC canvas by
   default). With an H.264 encoder ([which one](#which-encoder)) it is
   encoded at that size and the canvas's frame rate; without one in software AV1, made smaller (640×360 for
-  a 1920×1080 canvas) at 30 fps at most. A new installation with no scene, or a
-  scene with no item, records the primary display to its end: once the
-  scene has a source, Record says to stop and record again. Sources that
+  a 1920×1080 canvas) at 30 fps at most. A scene
+  without a source is recorded in black. With no scene at all, the primary
+  display is recorded to the end: once there is a scene, Record says to
+  stop and record again. Going live needs a scene. Sources that
   are not drawn are counted next to Record.
 - **Sound:** the tracks the audio routing records, in AAC unless another
   codec is chosen for them in Settings > Audio; Desktop Audio

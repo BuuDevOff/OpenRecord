@@ -1714,6 +1714,13 @@ pub trait ProgramLauncher: Send + Sync {
         None
     }
 
+    /// Why a stream may not join the pipeline launched last, in one
+    /// sentence for the user: it shows the display, not a scene
+    /// (ADR-0411). `None` when it may, which is the default.
+    fn stream_refusal(&self) -> Option<String> {
+        None
+    }
+
     /// What tells the pipelines launched when to show the full-screen game
     /// for the clips (ADR-0364); `None` when they never can, which is the
     /// default.
@@ -2761,6 +2768,11 @@ impl ProgramOutputs {
             return Err(OutputError::Paused);
         }
         self.join_clips(&mut outputs);
+        if outputs.pipeline.is_some() {
+            if let Some(refusal) = self.launcher.stream_refusal() {
+                return Err(OutputError::Launch(refusal));
+            }
+        }
         let attached = self.attach_stream(&mut outputs, max_kbps, start);
         if attached.is_err() {
             if let Some(report) = self.stop_idle_pipeline(&mut outputs) {

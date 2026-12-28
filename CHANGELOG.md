@@ -60,9 +60,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A canvas that is captured several times opens one capture of a display.
+- Go Live needs a scene: without one, its button is off and says to add a
+  scene first.
+- A scene without a source is black, in a recording and in a stream, instead of
+  showing the primary display.
+- The virtual camera shows the Open Record logo while there is no picture yet,
+  instead of a grey bar.
 
 ### Fixed
 
+- An application that opens the virtual camera no longer sees the last picture
+  of its previous use first.
 - On macOS, a recording or a stream shows the screen again once the display
   that was turned off wakes, instead of staying black.
 - The preview no longer loses the reason why a source is not drawn when it

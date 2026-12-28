@@ -44,7 +44,9 @@ use openrecord_recovery::{journal_path_for, read_journal};
 use super::folder_service;
 use super::launch::AvLauncher;
 use super::program_record::{ProgramRecorder, NO_PAUSE_LIVE};
-use super::system::{DisplayVideo, EncoderChoice, SceneSource, SystemProgram, SCENE_NOT_DRAWN};
+use super::system::{
+    DisplayVideo, EncoderChoice, SceneSource, SystemProgram, SCENE_EMPTY, SCENE_NOT_DRAWN,
+};
 
 /// The stream's rate cap, below the program's own.
 const STREAM_KBPS: u32 = 2_500;
@@ -470,7 +472,7 @@ fn records_the_active_scene_on_the_program() {
 
 #[test]
 #[ignore = "records two short clips with NVENC: an empty scene and a scene of a closed window; run by hand"]
-fn an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so() {
+fn an_empty_scene_and_an_undrawn_one_record_black_and_say_so() {
     let scratch = Scratch::new("openrecord-scene-cases");
     for shows in [Shows::Nothing, Shows::ClosedWindow] {
         let Some((recorder, _outputs)) =
@@ -493,12 +495,12 @@ fn an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so
             file.frames
         );
         assert!(file.complete && file.frames > 60, "{file:?}");
-        if shows == Shows::Nothing {
-            assert!(setup.starts_with("Primary display"), "{setup}");
-            assert_eq!(note, None);
+        assert!(setup.starts_with("The active scene"), "{setup}");
+        let said = if shows == Shows::Nothing {
+            SCENE_EMPTY
         } else {
-            assert!(setup.starts_with("The active scene"), "{setup}");
-            assert_eq!(note.as_deref(), Some(SCENE_NOT_DRAWN));
-        }
+            SCENE_NOT_DRAWN
+        };
+        assert_eq!(note.as_deref(), Some(said));
     }
 }

@@ -26,6 +26,7 @@ use openrecord_application::ports::encoding::{
     AudioCodec, EncodingPort, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::graphics_cards::CardChoice;
+use openrecord_application::ports::live::LiveError;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
@@ -135,6 +136,7 @@ use super::plan::{
     failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, FRAME_RATE,
     NO_CANVAS, NO_DISPLAY,
 };
+use super::scene_later::SCENE_NOT_RECORDED;
 use crate::preview_media::devices;
 use crate::scene_inputs::SceneInputs;
 use crate::sound::{AppAudio, NoSound};
@@ -702,7 +704,7 @@ pub struct SystemProgram {
     /// What the emergency slate of the pipeline last started is encoded
     /// with (ADR-0300).
     slate: Mutex<Option<slate::SlatePlan>>,
-    /// The scene composed; the primary display until it holds a source.
+    /// The scene composed; the primary display while there is none.
     scene: Option<SceneSource>,
     /// The canvas of the pipeline last started, for the note under Record.
     canvas: Mutex<Option<Arc<ProgramCanvas>>>,
@@ -771,7 +773,7 @@ impl SystemProgram {
     /// Compose the Program of `program` instead of the active scene, with
     /// its stinger played over its stinger transitions (ADR-0141): what
     /// studio mode puts on air is what Record and Go Live get. The scene is
-    /// composed once that Program holds an item, as the active scene is
+    /// composed once that Program shows a scene, as the active scene is
     /// without it.
     #[must_use]
     pub fn with_program(mut self, program: FollowedProgram) -> Self {
@@ -800,8 +802,9 @@ impl SystemProgram {
 
     /// Compose the active scene of `scene` instead of capturing the
     /// primary display (ADR-0061 section 14; for rav1e ADR-0321), once
-    /// there is an active scene with at least one item: a new
-    /// installation, which has no scene, keeps recording the display.
+    /// there is an active scene: one without a source is black
+    /// (ADR-0411). A new installation, which has no scene, keeps recording
+    /// the display, and does not stream it.
     #[must_use]
     pub fn with_scene(mut self, scene: SceneSource) -> Self {
         self.scene = Some(scene);
@@ -818,8 +821,8 @@ impl SystemProgram {
     }
 
     /// The scene to compose when the program starts now: an active scene,
-    /// or the Program followed, that holds an item, on a path that
-    /// composes.
+    /// or the Program followed, on a path that composes. A scene without
+    /// a source is composed too: black, never the display (ADR-0411).
     fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
         if !prepared.composes() {
             return None;
@@ -836,10 +839,22 @@ impl SystemProgram {
             .as_ref()
             .and_then(FollowedProgram::scenes)
             .unwrap_or_else(|| scene.scenes.snapshot());
-        let holds_items = collection
-            .scene(active)
-            .is_some_and(|scene| !scene.items.is_empty());
-        holds_items.then_some(scene)
+        collection.scene(active).is_some().then_some(scene)
+    }
+
+    /// A stream never shows the display (ADR-0411): it does not start
+    /// while no scene is on air. Where no scene is composed at all, the
+    /// display is what the program shows, as its setup says.
+    fn refuses_stream(&self, prepared: &Prepared, rate: ProgramRate) -> Result<(), String> {
+        let streams = matches!(rate, ProgramRate::Stream { .. });
+        if streams
+            && self.scene.is_some()
+            && prepared.composes()
+            && self.scene_in_use(prepared).is_none()
+        {
+            return Err(LiveError::NoScene.to_string());
+        }
+        Ok(())
     }
 
     /// What Record should say of the picture: that the scene shows
@@ -1038,6 +1053,7 @@ impl ProgramLauncher for SystemProgram {
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         let prepared = self.for_start();
         self.refuses_display(&prepared)?;
+        self.refuses_stream(&prepared, rate)?;
         // A program Record runs on encodes the recorded tracks too; one
         // Go Live alone streams from encodes the streamed mix alone. With
         // rav1e, Record runs on the canvases beside the program.
@@ -1100,6 +1116,18 @@ impl ProgramLauncher for SystemProgram {
 
     fn sound_changed(&self) -> Option<bool> {
         self.opened.sound_differs(self.sound_now())
+    }
+
+    /// What was launched shows the display while a scene could be composed:
+    /// a recording started without a scene.
+    fn stream_refusal(&self) -> Option<String> {
+        let display = self
+            .canvas
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none();
+        (display && self.scene.is_some() && self.prepared().composes())
+            .then(|| SCENE_NOT_RECORDED.to_owned())
     }
 
     fn game_picture(&self) -> Option<Arc<GamePicture>> {

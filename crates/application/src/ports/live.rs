@@ -94,6 +94,9 @@ pub enum LiveError {
     /// No destination is switched on.
     #[error("Turn on a channel first.")]
     NoDestination,
+    /// There is no scene to stream.
+    #[error("Add a scene first.")]
+    NoScene,
     /// The stream could not start, in one sentence for the user.
     #[error("{0}")]
     Failed(String),

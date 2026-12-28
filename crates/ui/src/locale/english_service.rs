@@ -393,7 +393,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceNoSceneIsOnAirOn,
-        "Nothing is on air on this canvas: add a source to its scene first.",
+        "No scene is on air on this canvas: add a scene first.",
     ),
     (
         Key::ServiceTheEncoderRefusesASetting,
@@ -554,6 +554,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::ServiceNoStreamIsRunning, "no stream is running"),
     (Key::ServiceTurnOnAChannelFirst, "Turn on a channel first."),
+    (Key::ServiceAddASceneFirst, "Add a scene first."),
     (
         Key::ServiceThatChannelHasNotFailed,
         "That channel has not failed.",
