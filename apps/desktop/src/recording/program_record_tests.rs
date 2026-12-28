@@ -263,7 +263,7 @@ struct TestProgram {
     /// The sound's codecs it says a recording writes.
     audio: Vec<AudioCodec>,
     /// The app's program, which says them instead when there is one.
-    app: Option<super::windows::WindowsProgram>,
+    app: Option<super::system::SystemProgram>,
     /// Frames before the capture ends; `None`: it never does.
     frames: Option<i64>,
     /// Whether its source is still opening: no frame comes.

@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::chat::ChatService;
-#[cfg(windows)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_compositor::{SystemFontAlertWidget, SystemFontChatWidget};
@@ -41,7 +40,6 @@ impl Widgets {
     }
 
     /// `canvas` drawing both kinds of widget with the system fonts.
-    #[cfg(windows)]
     pub fn on_canvas(&self, canvas: ProgramCanvas) -> ProgramCanvas {
         canvas
             .with_chat(

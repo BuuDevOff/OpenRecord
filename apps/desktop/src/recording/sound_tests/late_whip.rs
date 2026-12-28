@@ -30,11 +30,11 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 use openrecord_muxing::Muxer;
 
-use super::super::windows::canvases::launchers_beside;
-use super::super::windows::software_scene_tests::{
+use super::super::system::canvases::launchers_beside;
+use super::super::system::software_scene_tests::{
     program_with_sound, small_canvases, white_corner,
 };
-use super::super::windows::stream_launchers;
+use super::super::system::stream_launchers;
 use super::*;
 use crate::opus_outputs::OpusOutputs;
 

@@ -3,7 +3,7 @@
 //! holds the services the views use (ADR-0331). Drawn on the CPU; no
 //! chat is joined, and no window, capture, encoder or camera is opened.
 //! What the canvases themselves draw is in
-//! `recording/windows/widget_tests.rs`.
+//! `recording/system/widget_tests.rs`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

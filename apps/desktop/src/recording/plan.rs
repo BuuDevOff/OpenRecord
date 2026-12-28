@@ -24,10 +24,12 @@ use openrecord_application::services::recording::{
 };
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::RecordingState;
-use openrecord_encoding::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, RAV1E_BACKEND_ID};
+use openrecord_encoding::RAV1E_BACKEND_ID;
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
 use openrecord_nvenc::NVENC_BACKEND_ID;
 use tracing::warn;
+
+use super::graphics::{HARDWARE_ENCODER_ID, SOFTWARE_ENCODER_ID};
 
 /// Frame rate of every recording's canvas.
 pub const FRAME_RATE: FrameRate = FrameRate::FPS_30;
@@ -119,7 +121,7 @@ pub enum VideoPath {
     /// `hardware`, the GPU's own (AMD AMF, Intel Quick Sync and any other
     /// vendor's), which reads the textures on its card (ADR-0330);
     /// Microsoft's software one otherwise, each frame read back to the CPU.
-    MediaFoundationH264 {
+    SystemH264 {
         /// Whether the GPU's encoder runs.
         hardware: bool,
     },
@@ -133,8 +135,8 @@ impl VideoPath {
     #[cfg(test)]
     pub const ALL: [Self; 4] = [
         Self::NvencH264,
-        Self::MediaFoundationH264 { hardware: true },
-        Self::MediaFoundationH264 { hardware: false },
+        Self::SystemH264 { hardware: true },
+        Self::SystemH264 { hardware: false },
         Self::SoftwareAv1,
     ];
 
@@ -143,7 +145,7 @@ impl VideoPath {
     /// place or through a second session (ADR-0324), rav1e not.
     #[must_use]
     pub const fn switches_rate(self) -> bool {
-        matches!(self, Self::NvencH264 | Self::MediaFoundationH264 { .. })
+        matches!(self, Self::NvencH264 | Self::SystemH264 { .. })
     }
 
     /// Whether the encoder takes a canvas smaller and slower than it is
@@ -158,7 +160,7 @@ impl VideoPath {
     /// NAL units: its OBUs carry their own sizes and the value is not read.
     const fn nal_framing(self) -> NalFraming {
         match self {
-            Self::MediaFoundationH264 { .. } => NalFraming::AnnexB,
+            Self::SystemH264 { .. } => NalFraming::AnnexB,
             Self::NvencH264 | Self::SoftwareAv1 => NalFraming::LengthPrefixed,
         }
     }
@@ -169,8 +171,8 @@ impl VideoPath {
     #[must_use]
     pub const fn size(self) -> (u32, u32) {
         match self {
-            Self::NvencH264 | Self::MediaFoundationH264 { hardware: true } => (1920, 1080),
-            Self::MediaFoundationH264 { hardware: false } => (1280, 720),
+            Self::NvencH264 | Self::SystemH264 { hardware: true } => (1920, 1080),
+            Self::SystemH264 { hardware: false } => (1280, 720),
             Self::SoftwareAv1 => (640, 360),
         }
     }
@@ -180,10 +182,10 @@ impl VideoPath {
     pub const fn setup(self) -> &'static str {
         match self {
             Self::NvencH264 => "Primary display, 1920×1080 at 30 fps, H.264 (NVENC).",
-            Self::MediaFoundationH264 { hardware: true } => {
+            Self::SystemH264 { hardware: true } => {
                 "Primary display, 1920×1080 at 30 fps, H.264 (GPU)."
             }
-            Self::MediaFoundationH264 { hardware: false } => {
+            Self::SystemH264 { hardware: false } => {
                 "Primary display, 1280×720 at 30 fps, H.264 (software)."
             }
             Self::SoftwareAv1 => "Primary display, 640×360 at 30 fps, AV1 (software).",
@@ -195,8 +197,8 @@ impl VideoPath {
     pub const fn encoder_name(self) -> &'static str {
         match self {
             Self::NvencH264 => "H.264 (NVENC)",
-            Self::MediaFoundationH264 { hardware: true } => "H.264 (GPU)",
-            Self::MediaFoundationH264 { hardware: false } => "H.264 (software)",
+            Self::SystemH264 { hardware: true } => "H.264 (GPU)",
+            Self::SystemH264 { hardware: false } => "H.264 (software)",
             Self::SoftwareAv1 => "AV1 (software)",
         }
     }
@@ -206,8 +208,8 @@ impl VideoPath {
     pub const fn name(self) -> &'static str {
         match self {
             Self::NvencH264 => "nvenc-h264",
-            Self::MediaFoundationH264 { hardware: true } => "media-foundation-h264-hardware",
-            Self::MediaFoundationH264 { hardware: false } => "media-foundation-h264-software",
+            Self::SystemH264 { hardware: true } => "media-foundation-h264-hardware",
+            Self::SystemH264 { hardware: false } => "media-foundation-h264-software",
             Self::SoftwareAv1 => "rav1e-av1",
         }
     }
@@ -226,7 +228,7 @@ impl VideoPath {
 
     const fn pixel_format(self) -> PixelFormat {
         match self {
-            Self::NvencH264 | Self::MediaFoundationH264 { .. } => PixelFormat::Nv12,
+            Self::NvencH264 | Self::SystemH264 { .. } => PixelFormat::Nv12,
             Self::SoftwareAv1 => PixelFormat::I420,
         }
     }
@@ -273,7 +275,7 @@ impl VideoPath {
     #[must_use]
     pub fn rate_control(self, rate: ProgramRate) -> RateControlMode {
         match (self, rate) {
-            (Self::NvencH264 | Self::MediaFoundationH264 { .. }, ProgramRate::Recording) => {
+            (Self::NvencH264 | Self::SystemH264 { .. }, ProgramRate::Recording) => {
                 RateControlMode::ConstantQuality {
                     quality: H264_QUALITY,
                 }
@@ -281,13 +283,13 @@ impl VideoPath {
             (Self::SoftwareAv1, ProgramRate::Recording) => RateControlMode::ConstantQuality {
                 quality: RAV1E_QUALITY,
             },
-            (
-                Self::NvencH264 | Self::MediaFoundationH264 { .. },
-                ProgramRate::Stream { max_kbps },
-            ) => RateControlMode::ConstantBitrate {
-                bitrate_kbps: max_kbps.map_or(H264_STREAM_KBPS, |max| max.min(H264_STREAM_KBPS)),
-                buffer_ms: STREAM_BUFFER_MS,
-            },
+            (Self::NvencH264 | Self::SystemH264 { .. }, ProgramRate::Stream { max_kbps }) => {
+                RateControlMode::ConstantBitrate {
+                    bitrate_kbps: max_kbps
+                        .map_or(H264_STREAM_KBPS, |max| max.min(H264_STREAM_KBPS)),
+                    buffer_ms: STREAM_BUFFER_MS,
+                }
+            }
             (Self::SoftwareAv1, ProgramRate::Stream { max_kbps }) => {
                 let kbps = max_kbps.map_or(RAV1E_STREAM_KBPS, |max| max.min(RAV1E_STREAM_KBPS));
                 RateControlMode::VariableBitrate {
@@ -304,11 +306,11 @@ impl VideoPath {
         let rate_control = self.rate_control(rate);
         let (backend, codec, preset) = match self {
             Self::NvencH264 => (NVENC_BACKEND_ID, VideoCodec::H264, QualityPreset::Balanced),
-            Self::MediaFoundationH264 { hardware } => (
+            Self::SystemH264 { hardware } => (
                 if hardware {
-                    MF_HARDWARE_BACKEND_ID
+                    HARDWARE_ENCODER_ID
                 } else {
-                    MF_SOFTWARE_BACKEND_ID
+                    SOFTWARE_ENCODER_ID
                 },
                 VideoCodec::H264,
                 QualityPreset::Balanced,
@@ -664,11 +666,8 @@ mod tests {
         assert_eq!(nvenc.codec, VideoCodec::H264);
         assert_eq!((nvenc.width, nvenc.height), (1920, 1080));
         assert_eq!(nvenc.input_pixel_format, PixelFormat::Nv12);
-        for (hardware, id) in [
-            (true, MF_HARDWARE_BACKEND_ID),
-            (false, MF_SOFTWARE_BACKEND_ID),
-        ] {
-            let path = VideoPath::MediaFoundationH264 { hardware };
+        for (hardware, id) in [(true, HARDWARE_ENCODER_ID), (false, SOFTWARE_ENCODER_ID)] {
+            let path = VideoPath::SystemH264 { hardware };
             let (backend, encoder) = path.encoder(ProgramRate::Recording);
             assert_eq!(backend.as_str(), id);
             assert_eq!(encoder.codec, VideoCodec::H264);

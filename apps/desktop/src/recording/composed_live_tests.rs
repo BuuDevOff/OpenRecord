@@ -38,9 +38,7 @@ use openrecord_encoding::media_foundation::MediaFoundationDecoding;
 use openrecord_media_core::{ColorSpace, MediaClock, SystemMediaClock, VideoFrame};
 use openrecord_ui::UiServices;
 
-use super::windows::media_foundation_tests::{
-    corners, program_with, wait_for, Scratch, SCENE_LUMA,
-};
+use super::system::system_encoder_tests::{corners, program_with, wait_for, Scratch, SCENE_LUMA};
 use super::{folder_service, Program};
 use crate::sound::{AppAudio, AudioEncoders, NoSound};
 

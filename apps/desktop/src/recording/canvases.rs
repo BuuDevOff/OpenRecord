@@ -21,17 +21,13 @@ use openrecord_application::services::live::LiveService;
 use openrecord_application::services::multi_canvas::{
     CanvasOutputs, CanvasStatuses, CanvasStreams,
 };
-#[cfg(windows)]
 use openrecord_application::services::multi_canvas::{CanvasPipelines, LauncherFactory};
-#[cfg(windows)]
 use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
 use openrecord_application::services::streaming::StreamingService;
 
 /// The canvases beside the program, as Record and Go Live use them.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Canvases {
     outputs: Arc<dyn CanvasOutputs>,
-    #[cfg(windows)]
     recording: Arc<dyn super::program_record::canvases::CanvasRecording>,
 }
 
@@ -49,7 +45,6 @@ impl Canvases {
     }
 
     /// What Record records a canvas beside the program on.
-    #[cfg(windows)]
     pub(super) fn recording(&self) -> Arc<dyn super::program_record::canvases::CanvasRecording> {
         Arc::clone(&self.recording)
     }
@@ -57,7 +52,6 @@ impl Canvases {
 
 /// The canvases beside `program`, read from the canvas set `preferences`
 /// keep (Windows).
-#[cfg(windows)]
 #[must_use]
 // `None` on the systems that compose no canvas beside the program.
 #[allow(clippy::unnecessary_wraps)]
@@ -67,13 +61,11 @@ pub fn canvases(
 ) -> Option<Arc<Canvases>> {
     let pipelines = pipelines_beside(
         preferences,
-        Arc::clone(&program.windows),
+        Arc::clone(&program.system),
         Arc::clone(&program.outputs),
-        super::windows::canvases::launchers_beside(Arc::clone(&program.windows)),
+        super::system::canvases::launchers_beside(Arc::clone(&program.system)),
     )
-    .with_stream_launchers(super::windows::stream_launchers(Arc::clone(
-        &program.windows,
-    )));
+    .with_stream_launchers(super::system::stream_launchers(Arc::clone(&program.system)));
     let pipelines = Arc::new(pipelines);
     Some(Arc::new(Canvases {
         outputs: Arc::clone(&pipelines) as Arc<dyn CanvasOutputs>,
@@ -84,7 +76,6 @@ pub fn canvases(
 /// The pipelines of the canvases beside `program`, whose launchers `make`
 /// makes: their files carry the time they were opened, as the program's
 /// do (ADR-0227).
-#[cfg(windows)]
 pub(super) fn pipelines_beside<L: ProgramLauncher + 'static>(
     preferences: Arc<dyn PreferencesStore>,
     program: Arc<L>,
@@ -93,16 +84,6 @@ pub(super) fn pipelines_beside<L: ProgramLauncher + 'static>(
 ) -> CanvasPipelines<L> {
     let muxing = Arc::new(super::stamp::stamped_muxer());
     CanvasPipelines::new(preferences, program, outputs, muxing, make)
-}
-
-/// No canvas is composed beside the program on this system yet.
-#[cfg(not(windows))]
-#[must_use]
-pub fn canvases(
-    _program: &super::Program,
-    _preferences: Arc<dyn PreferencesStore>,
-) -> Option<Arc<Canvases>> {
-    None
 }
 
 /// Go Live on every canvas: the streams of the canvases beside the

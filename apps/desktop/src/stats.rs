@@ -3,7 +3,7 @@
 //! producers, and the reader the panel samples.
 //!
 //! - The program canvas records its frame time and capture to output
-//!   into it as it delivers frames (`recording::windows`), and the
+//!   into it as it delivers frames (`recording::system`), and the
 //!   Production preview the time from capture to each frame published
 //!   (`previews_on`). Each is a fixed-size atomic update.
 //! - Every program pipeline that stops hands its report to it once,

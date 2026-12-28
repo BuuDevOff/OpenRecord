@@ -57,7 +57,7 @@ use super::launch::{create_output, create_output_in, name_taken, without_an_empt
 use super::plan::{
     check_codecs, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
-use super::windows::WindowsProgram;
+use super::system::SystemProgram;
 use crate::sound::NoSound;
 use encoder_place::{on_stream_note, ProgramEncode};
 
@@ -132,9 +132,9 @@ pub trait ProgramSide: Send + Sync {
     }
 }
 
-impl ProgramSide for WindowsProgram {
+impl ProgramSide for SystemProgram {
     fn records(&self) -> bool {
-        WindowsProgram::records(self)
+        SystemProgram::records(self)
     }
 
     fn setup(&self) -> Result<String, String> {
@@ -154,15 +154,15 @@ impl ProgramSide for WindowsProgram {
     /// Those of the routing's recorded tracks, when the program has an
     /// audio engine to take its sound from.
     fn audio_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
-        WindowsProgram::recorded_codecs(self, tracks)
+        SystemProgram::recorded_codecs(self, tracks)
     }
 
     fn no_sound(&self) -> Option<NoSound> {
-        WindowsProgram::no_sound(self)
+        SystemProgram::no_sound(self)
     }
 
     fn canvas_note(&self) -> Option<String> {
-        WindowsProgram::canvas_note(self)
+        SystemProgram::canvas_note(self)
     }
 
     fn encoder_note(&self) -> Option<String> {
@@ -185,7 +185,7 @@ impl ProgramSide for WindowsProgram {
         match codec {
             RecordingCodec::Usual => None,
             RecordingCodec::Av1 => self.av1_setup(),
-            RecordingCodec::Vp9 => (!self.lacks_vp9()).then(|| WindowsProgram::vp9_setup(self)),
+            RecordingCodec::Vp9 => (!self.lacks_vp9()).then(|| SystemProgram::vp9_setup(self)),
         }
     }
 }

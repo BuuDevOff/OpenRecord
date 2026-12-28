@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(windows)]
 use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
-#[cfg(all(test, windows))]
+#[cfg(test)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
 
@@ -20,7 +20,7 @@ use openrecord_application::services::video_devices::VideoDeviceFeeds;
 /// camera capture.
 pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
     static FEEDS: OnceLock<Option<Arc<VideoDeviceFeeds>>> = OnceLock::new();
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     if let Some(feeds) = crate::scene_inputs::stand_ins::devices() {
         return Some(feeds);
     }
@@ -51,7 +51,7 @@ pub(crate) fn video_device_catalog() -> Arc<dyn VideoDeviceCatalog> {
 
 /// `canvas` drawing cameras and capture cards from `feeds` instead of the
 /// app's, through the inputs every canvas of the app is given.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) fn on_canvas(
     canvas: ProgramCanvas,
     feeds: Option<Arc<VideoDeviceFeeds>>,
@@ -72,14 +72,14 @@ fn system_feeds() -> VideoDeviceFeeds {
     )
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[path = "devices_tests.rs"]
 mod tests;
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[path = "on_air_camera_tests.rs"]
 mod on_air_camera_tests;
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[path = "one_camera_tests.rs"]
 mod one_camera_tests;

@@ -21,9 +21,9 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_recovery::{journal_path_for, read_journal};
 
-use super::windows::media_foundation_tests::{program_with, wait_for, Scratch};
-use super::windows::software_scene_tests::{program_with_sound, small_canvases, white_corner};
-use super::windows::WindowsProgram;
+use super::system::software_scene_tests::{program_with_sound, small_canvases, white_corner};
+use super::system::system_encoder_tests::{program_with, wait_for, Scratch};
+use super::system::SystemProgram;
 use super::{folder_service, Program};
 use crate::sound::{AppAudio, AudioEncoders, NoSound};
 
@@ -112,7 +112,7 @@ impl SyncWrite for OnVolume {
 
 /// Record with the app's own launcher on `windows`, fill the volume up,
 /// and check that the reserve made room to finish the file.
-fn records_to_a_full_volume(name: &str, windows: Arc<WindowsProgram>, clock: Arc<dyn MediaClock>) {
+fn records_to_a_full_volume(name: &str, windows: Arc<SystemProgram>, clock: Arc<dyn MediaClock>) {
     let scratch = Scratch::new(name);
     let volume = Volume {
         dir: scratch.0.join("Open Record"),

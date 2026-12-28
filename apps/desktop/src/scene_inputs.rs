@@ -21,7 +21,6 @@ use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
 use openrecord_application::services::browser_pages::BrowserPages;
-#[cfg(windows)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_application::services::source_status::SourceReconnects;
@@ -187,8 +186,6 @@ macro_rules! scene_view {
 }
 
 scene_view!(ProgramPreviewService, on_preview);
-// Nothing composes a canvas outside Windows yet.
-#[cfg(windows)]
 scene_view!(ProgramCanvas, on_canvas);
 
 /// The video file reader of this system: Media Foundation.
@@ -207,6 +204,10 @@ pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
 /// No video file reader outside Windows yet: such a source says so.
 #[cfg(not(windows))]
 pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
+    #[cfg(test)]
+    if let Some(videos) = stand_ins::videos() {
+        return Some(videos);
+    }
     None
 }
 
@@ -228,7 +229,7 @@ fn network_videos() -> Option<Arc<dyn NetworkVideoReader>> {
 
 /// Fakes for what a test must not open or must hold back, given to the
 /// canvases built on the test's own thread by the app's own functions.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) mod stand_ins {
     use std::cell::RefCell;
 

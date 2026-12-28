@@ -42,11 +42,11 @@ use openrecord_storage::FsVolumeSpace;
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
 
 use super::super::replay::ReplaySaver;
-use super::super::windows::canvases::launchers_beside;
-use super::super::windows::software_scene_tests::{
+use super::super::system::canvases::launchers_beside;
+use super::super::system::software_scene_tests::{
     program_with_sound, small_canvases, white_corner,
 };
-use super::super::windows::{stream_launchers, WindowsProgram};
+use super::super::system::{stream_launchers, SystemProgram};
 use super::*;
 
 /// Whether `ffmpeg` and `ffprobe` both run; a failure when they must.
@@ -188,7 +188,7 @@ struct Wired {
     destinations: Arc<DestinationService>,
 }
 
-fn wired(program: &Arc<WindowsProgram>) -> Wired {
+fn wired(program: &Arc<SystemProgram>) -> Wired {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(program) as _,
         Arc::new(Muxer::default()),

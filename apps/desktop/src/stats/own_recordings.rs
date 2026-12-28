@@ -15,7 +15,6 @@ pub struct OwnRecordings(Mutex<Vec<RecordingMeter>>);
 
 impl OwnRecordings {
     /// Count the frames of the recording `meter` reads until it ends.
-    #[cfg(windows)]
     pub fn add(&self, meter: RecordingMeter) {
         let mut meters = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         meters.retain(|meter| !meter.is_over());

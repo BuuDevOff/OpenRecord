@@ -28,7 +28,7 @@ use openrecord_recovery::{journal_path_for, read_journal};
 
 use super::folder_service;
 use super::launch::AvLauncher;
-use super::windows::{EncoderChoice, WgcVideo};
+use super::system::{DisplayVideo, EncoderChoice};
 
 const RECORD_FOR: Duration = Duration::from_secs(5);
 
@@ -56,7 +56,7 @@ fn record(choice: EncoderChoice, name: &str) {
     let recorder = RecorderService::new(
         // The picture only: this test opens no audio endpoint.
         Arc::new(AvLauncher::new(
-            WgcVideo::new(choice),
+            DisplayVideo::new(choice),
             None,
             Arc::new(SystemMediaClock::new()) as Arc<dyn MediaClock>,
         )),

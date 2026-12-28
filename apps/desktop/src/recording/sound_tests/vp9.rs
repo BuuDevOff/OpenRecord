@@ -19,13 +19,14 @@ use openrecord_application::ports::recovery::{RecoveryPort, RepairExtent, Sessio
 use openrecord_application::services::program_output::ProgramLauncher;
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, Size};
-use openrecord_encoding::{MediaFoundationBackend, MF_SOFTWARE_BACKEND_ID};
+use openrecord_encoding::MediaFoundationBackend;
 use openrecord_recovery::{FileRecovery, RecoveryConfig};
 
 use super::opus::{choose_opus, encoders, tools_present};
 use super::*;
 use crate::recording::finish::FinishingLauncher;
-use crate::recording::windows::software_scene_tests::{program_with_sound, white_corner};
+use crate::recording::graphics::SOFTWARE_ENCODER_ID;
+use crate::recording::system::software_scene_tests::{program_with_sound, white_corner};
 use crate::recording::{launcher, output_encoder, Program};
 
 /// Whether Microsoft's software encoder encodes VP9 here.
@@ -33,7 +34,7 @@ fn vp9_available() -> bool {
     let listed = futures::executor::block_on(MediaFoundationBackend::new().describe_backends())
         .expect("Media Foundation lists its encoders");
     let found = listed.iter().any(|found| {
-        found.id.as_str() == MF_SOFTWARE_BACKEND_ID && found.supports_video_codec(VideoCodec::Vp9)
+        found.id.as_str() == SOFTWARE_ENCODER_ID && found.supports_video_codec(VideoCodec::Vp9)
     });
     if !found {
         println!("SKIPPED: this Windows has no VP9 encoder");
@@ -209,7 +210,7 @@ fn vp9_is_recorded_with_opus_in_webm_and_matroska_through_the_apps_launcher() {
         }
         assert_eq!(offered.records_vp9(), Some(true));
         // A stream is offered what it was: never VP9.
-        let streamed = app.program.windows.stream_codecs();
+        let streamed = app.program.system.stream_codecs();
         assert!(!streamed.contains(&VideoCodec::Vp9), "{streamed:?}");
         let file = app.record(Duration::from_millis(1_500));
         let scratch = app.exit();

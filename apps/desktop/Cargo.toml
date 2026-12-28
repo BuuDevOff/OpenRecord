@@ -28,8 +28,11 @@ openrecord-capture.workspace = true
 openrecord-compositor.workspace = true
 openrecord-domain.workspace = true
 openrecord-encoding.workspace = true
+openrecord-gpu.workspace = true
 openrecord-media-core.workspace = true
 openrecord-muxing.workspace = true
+# NVENC, tried first where there is an NVIDIA card (ADR-0027).
+openrecord-nvenc.workspace = true
 openrecord-platform.workspace = true
 openrecord-plugins.workspace = true
 openrecord-recovery.workspace = true
@@ -44,12 +47,6 @@ tracing-subscriber.workspace = true
 # A block-on executor for the async pipeline start and the scenes' audio,
 # which run on background threads.
 futures.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-# The Record control's launcher (ADR-0027): the shared Direct3D 11 device
-# and NVENC for the GPU path.
-openrecord-gpu.workspace = true
-openrecord-nvenc.workspace = true
 
 [dev-dependencies]
 # Builds the example component plugin from its text (ADR-0311).

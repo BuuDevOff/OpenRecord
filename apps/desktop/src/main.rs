@@ -126,6 +126,8 @@ mod browser_pages;
 mod chat_wiring;
 mod clip_feedback;
 mod delay_clips;
+#[cfg(not(windows))]
+mod display_capture;
 mod instant_delay;
 mod kept_live;
 mod lifecycle;
@@ -616,7 +618,6 @@ fn go_live(
     services.output_encoder = recording::output_encoder(program);
     // The previews draw as often as it is given a picture (ADR-0372).
     preview::rate::program_encoding().follow(&services.output_encoder);
-    #[cfg(windows)]
     recording::offer_graphics_cards(services, program);
     let outputs = Arc::clone(&program.outputs);
     // Instant Delay on the capture's clock, dormant until a stream
@@ -1516,11 +1517,18 @@ fn with_display_pictures(services: UiServices, clock: &Arc<dyn MediaClock>) -> U
     }
 }
 
-/// No display capture outside Windows yet: the picker keeps the reason
-/// of [`UiServices::in_memory`].
+/// The same through the capture of this system.
 #[cfg(not(windows))]
-fn with_display_pictures(services: UiServices, _clock: &Arc<dyn MediaClock>) -> UiServices {
-    services
+fn with_display_pictures(services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServices {
+    use openrecord_application::services::display_pictures::CaptureDisplayPictures;
+    let pictures = CaptureDisplayPictures::new(
+        Arc::from(display_capture::port(clock)),
+        display_capture::regions(clock),
+    );
+    UiServices {
+        display_pictures: Arc::new(pictures),
+        ..services
+    }
 }
 
 /// How the system shows a window to capture, so the source tree and the
@@ -1602,13 +1610,10 @@ fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCaptureP
     (Some(port), String::new())
 }
 
-/// Display capture is wired on Windows only so far.
+/// The display and window capture of this system (ADR-0382).
 #[cfg(not(windows))]
-fn display_capture(_clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    (
-        None,
-        "Display capture is not available on this system yet.".to_owned(),
-    )
+fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
+    (Some(Arc::from(display_capture::port(clock))), String::new())
 }
 
 /// Save the scene collection once more after the window closed: the UI

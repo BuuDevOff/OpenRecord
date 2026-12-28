@@ -41,22 +41,21 @@ mod auto_remux;
 pub mod canvases;
 #[cfg(all(test, windows))]
 mod composed_live_tests;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod composed_record_tests;
 mod conditions;
+mod display;
 mod finish;
-#[cfg(windows)]
+mod graphics;
 mod launch;
 mod links;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod live;
-#[cfg(windows)]
 mod plan;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod program_live;
-#[cfg(windows)]
 mod program_record;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod program_record_tests;
 // The save is reached once the composition root hands the saver to the UI.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -66,8 +65,7 @@ mod silent_stream;
 #[cfg(all(test, windows))]
 mod sound_tests;
 mod stamp;
-#[cfg(windows)]
-mod windows;
+mod system;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -80,8 +78,6 @@ use openrecord_application::ports::live::{GoLive, LiveError};
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, DiskSpaceLimits, PreferencesStore,
 };
-#[cfg(not(windows))]
-use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{
     Recorder, RecorderError, RecordingFolder, RecordingLauncher,
 };
@@ -92,10 +88,6 @@ use openrecord_application::ports::volume_space::VolumeSpaceProbe;
 use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
 use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::ProgramOutputs;
-#[cfg(not(windows))]
-use openrecord_application::services::program_output::{
-    ProgramLauncher, ProgramPipeline, ProgramRate,
-};
 use openrecord_application::services::recorder_space::{
     SpaceStopHook, SpaceValve, SpaceWatchedRecorder,
 };
@@ -188,7 +180,6 @@ fn folder_service(
 /// `valve`, the one [`watch_space`] gives the recorder (ADR-0084). A
 /// canvas composed beside the program is recorded on its own pipeline
 /// through `canvases` (ADR-0276).
-#[cfg(windows)]
 #[must_use]
 pub fn launcher(
     clock: Arc<dyn MediaClock>,
@@ -198,9 +189,9 @@ pub fn launcher(
     canvases: Option<&canvases::Canvases>,
 ) -> Arc<dyn RecordingLauncher> {
     let own = launch::AvLauncher::new(
-        windows::WgcVideo::new(windows::EncoderChoice::Auto)
-            .with_output_settings(program.windows.preferences())
-            .recording_scene_of(Arc::clone(&program.windows)),
+        system::DisplayVideo::new(system::EncoderChoice::Auto)
+            .with_output_settings(program.system.preferences())
+            .recording_scene_of(Arc::clone(&program.system)),
         Some(sound),
         clock,
     )
@@ -211,12 +202,12 @@ pub fn launcher(
         None => own,
     };
     let recorder = program_record::ProgramRecorder::new(
-        Arc::clone(&program.windows),
+        Arc::clone(&program.system),
         Arc::clone(&program.outputs),
         Arc::new(own),
     )
     .with_valve(valve)
-    .with_codec_choice(program.windows.preferences());
+    .with_codec_choice(program.system.preferences());
     #[cfg(test)]
     let recorder = match &program.volume {
         Some(volume) => recorder.with_volume(volume()),
@@ -303,10 +294,9 @@ pub struct Program {
     /// The shared capture and encoder, and the outputs on it.
     pub outputs: Arc<ProgramOutputs>,
     /// The launcher of its pipeline, which says whether Record runs on it.
-    #[cfg(windows)]
-    windows: Arc<windows::WindowsProgram>,
+    system: Arc<system::SystemProgram>,
     /// Tests: makes the volume its recordings are written on.
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     volume: Option<Box<dyn Fn() -> launch::TestVolume>>,
 }
 
@@ -364,7 +354,6 @@ pub fn program(
 /// The program, at the canvases `canvases` keep when there are some,
 /// composing the Program `followed` when there is one, its sources
 /// linked to the views by `links`.
-#[cfg(windows)]
 fn build_program(
     clock: Arc<dyn MediaClock>,
     sound: Arc<crate::sound::AppAudio>,
@@ -374,15 +363,13 @@ fn build_program(
     followed: Option<FollowedProgram>,
     links: SceneLinks,
 ) -> Program {
-    let mut program =
-        windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock).with_scene(
-            windows::SceneSource {
-                scenes,
-                images,
-                reconnects: links.reconnects,
-                widgets: links.widgets,
-            },
-        );
+    let mut program = system::SystemProgram::new(system::EncoderChoice::Auto, Some(sound), clock)
+        .with_scene(system::SceneSource {
+            scenes,
+            images,
+            reconnects: links.reconnects,
+            widgets: links.widgets,
+        });
     if let Some(canvases) = canvases {
         // A source shown on several canvases is captured once (ADR-0276).
         program = program
@@ -395,19 +382,18 @@ fn build_program(
     Program::over(Arc::new(program))
 }
 
-#[cfg(windows)]
 impl Program {
-    /// The outputs on the pipeline of `windows`, which feed a replay
+    /// The outputs on the pipeline of `system`, which feed a replay
     /// buffer.
-    fn over(windows: Arc<windows::WindowsProgram>) -> Self {
+    fn over(system: Arc<system::SystemProgram>) -> Self {
         let outputs = Arc::new(ProgramOutputs::new(
-            Arc::clone(&windows) as _,
+            Arc::clone(&system) as _,
             Arc::new(stamp::stamped_muxer()),
         ));
         outputs.set_replay(Some(replay::replay_buffer()));
         Self {
             outputs,
-            windows,
+            system,
             #[cfg(test)]
             volume: None,
         }
@@ -422,7 +408,6 @@ impl Program {
 /// again (ADR-0197), and its chat and alert widgets are drawn (ADR-0331).
 /// With `followed`, the camera shows the studio's Program rather than
 /// the active scene, as Record and Go Live do (ADR-0273).
-#[cfg(windows)]
 #[must_use]
 pub fn fed_camera(
     camera: Arc<dyn VirtualCameraPort>,
@@ -432,57 +417,31 @@ pub fn fed_camera(
     links: SceneLinks,
     followed: Option<FollowedProgram>,
 ) -> Arc<dyn VirtualCameraPort> {
-    let scene = windows::SceneSource {
+    let scene = system::SceneSource {
         scenes,
         images,
         reconnects: links.reconnects,
         widgets: links.widgets,
     };
-    windows::camera::fed_camera(camera, scene, clock, followed)
-}
-
-/// No program canvas for the camera on this system yet: `camera` as it
-/// is.
-#[cfg(not(windows))]
-#[must_use]
-pub fn fed_camera(
-    camera: Arc<dyn VirtualCameraPort>,
-    _scenes: Arc<openrecord_application::services::scene::SceneService>,
-    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
-    _clock: Arc<dyn MediaClock>,
-    _links: SceneLinks,
-    _followed: Option<FollowedProgram>,
-) -> Arc<dyn VirtualCameraPort> {
-    camera
+    system::camera::fed_camera(camera, scene, clock, followed)
 }
 
 /// The encoder Settings > Output sets (ADR-0263): the one `program`
 /// opens, named once the program has chosen it. Nothing is probed at
 /// startup.
-#[cfg(windows)]
 #[must_use]
 pub fn output_encoder(
     program: &Program,
 ) -> Arc<dyn openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource> {
-    Arc::new(windows::ProgramEncoder::new(Arc::clone(&program.windows)))
-}
-
-/// No encoder is named on this system: it records nothing yet.
-#[cfg(not(windows))]
-#[must_use]
-pub fn output_encoder(
-    _program: &Program,
-) -> Arc<dyn openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource> {
-    Arc::new(openrecord_application::services::encoder_settings::output_plan::NoOutputEncoder)
+    Arc::new(system::ProgramEncoder::new(Arc::clone(&program.system)))
 }
 
 /// Give Settings > Advanced the graphics cards `program` may run on
 /// (ADR-0345). Nothing is listed before that page asks. No card is chosen
 /// on the other systems, which record nothing yet.
-#[cfg(windows)]
 pub fn offer_graphics_cards(services: &mut openrecord_ui::UiServices, program: &Program) {
-    services.graphics_cards = Some(Arc::new(windows::SystemCards::new(Arc::clone(
-        &program.windows,
+    services.graphics_cards = Some(Arc::new(system::SystemCards::new(Arc::clone(
+        &program.system,
     ))));
 }
 
@@ -491,39 +450,28 @@ pub fn offer_graphics_cards(services: &mut openrecord_ui::UiServices, program: &
 /// the first NVIDIA adapter when it offers it, the Media Foundation
 /// encoders and the software AV1 encoder. Until then, and when the probe fails, profiles are checked
 /// against the catalog and the canvas set only.
-#[cfg(windows)]
 pub fn hand_encoders(
     destinations: Arc<openrecord_application::services::destinations::DestinationService>,
 ) {
     let spawned = std::thread::Builder::new()
         .name("openrecord-encoder-probe".to_owned())
-        .spawn(move || hand_over_encoders(&destinations, windows_encoders()));
+        .spawn(move || hand_over_encoders(&destinations, system_encoders()));
     if let Err(error) = spawned {
         tracing::warn!(%error, "the encoders were not probed; stream profiles are not checked against them");
     }
-}
-
-/// No encoder of this system is known yet: profiles are checked against
-/// the catalog and the canvas set only.
-#[cfg(not(windows))]
-pub fn hand_encoders(
-    _destinations: Arc<openrecord_application::services::destinations::DestinationService>,
-) {
 }
 
 /// The video encoder ports of this computer, each looked for when it is
 /// reached: NVENC on the first NVIDIA adapter, when there is one, the
 /// software AV1 encoder, and the Media Foundation encoders the program
 /// opens without NVENC, listed and not opened.
-#[cfg(windows)]
-fn windows_encoders(
+fn system_encoders(
 ) -> impl Iterator<Item = Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
     use openrecord_application::ports::encoding::EncodingPort;
-    use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-    let nvenc = || match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
-        Ok(device) => {
-            Some(Box::new(openrecord_nvenc::NvencBackend::new(device)) as Box<dyn EncodingPort>)
-        }
+    let nvenc = || match graphics::Device::create(graphics::AdapterPreference::Vendor(
+        graphics::NVIDIA_VENDOR_ID,
+    )) {
+        Ok(device) => Some(graphics::nvenc(&device)),
         Err(error) => {
             tracing::info!(%error, "no NVIDIA device: NVENC is not offered for streams");
             None
@@ -535,14 +483,13 @@ fn windows_encoders(
             Box::new(openrecord_encoding::Rav1eBackend) as Box<dyn EncodingPort>
         }))
         .chain(std::iter::once_with(|| {
-            Box::new(windows::listed_backend()) as Box<dyn EncodingPort>
+            Box::new(system::listed_backend()) as Box<dyn EncodingPort>
         }))
 }
 
 /// Give `destinations` what `ports` describe. A port that cannot say, or
 /// ports that describe nothing, hand nothing: an empty list would refuse
 /// every profile. Returns how many encoders were handed over.
-#[cfg(windows)]
 fn hand_over_encoders(
     destinations: &openrecord_application::services::destinations::DestinationService,
     ports: impl IntoIterator<Item = Box<dyn openrecord_application::ports::encoding::EncodingPort>>,
@@ -552,7 +499,7 @@ fn hand_over_encoders(
     for port in ports {
         match futures::executor::block_on(port.describe_backends()) {
             Ok(found) => {
-                encoders.extend(windows::launched(found));
+                encoders.extend(system::launched(found));
                 // Record and Go Live open one H.264 encoder, the first
                 // there is, and the AV1 one: with both, no other is opened,
                 // nor looked for.
@@ -768,69 +715,6 @@ fn auto_remux_with(
     let launcher = auto_remux::AutoRemuxLauncher::new(inner, Arc::new(service), Arc::new(policy));
     let jobs = launcher.jobs();
     (Arc::new(launcher), jobs)
-}
-
-/// The launcher of this system, which says recording is not available.
-#[cfg(not(windows))]
-#[must_use]
-pub fn launcher(
-    _clock: Arc<dyn MediaClock>,
-    _sound: Arc<crate::sound::AppAudio>,
-    _program: &Program,
-    _valve: SpaceValve,
-    _canvases: Option<&canvases::Canvases>,
-) -> Arc<dyn RecordingLauncher> {
-    Arc::new(Unavailable)
-}
-
-/// The program of this system, which records nothing yet.
-#[cfg(not(windows))]
-fn build_program(
-    _clock: Arc<dyn MediaClock>,
-    _sound: Arc<crate::sound::AppAudio>,
-    _scenes: Arc<openrecord_application::services::scene::SceneService>,
-    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
-    _canvases: Option<Arc<dyn PreferencesStore>>,
-    _followed: Option<FollowedProgram>,
-    _links: SceneLinks,
-) -> Program {
-    let outputs = Arc::new(ProgramOutputs::new(
-        Arc::new(Unavailable),
-        Arc::new(stamp::stamped_muxer()),
-    ));
-    outputs.set_replay(Some(replay::replay_buffer()));
-    Program { outputs }
-}
-
-/// Why nothing is recorded on this system.
-#[cfg(not(windows))]
-pub const NOT_ON_THIS_SYSTEM: &str = "Recording is not available on this system yet.";
-
-/// Recording is wired on Windows only so far.
-#[cfg(not(windows))]
-#[derive(Debug)]
-struct Unavailable;
-
-#[cfg(not(windows))]
-impl ProgramLauncher for Unavailable {
-    fn setup(&self) -> Result<String, String> {
-        Err(NOT_ON_THIS_SYSTEM.to_owned())
-    }
-
-    fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
-        Err(NOT_ON_THIS_SYSTEM.to_owned())
-    }
-}
-
-#[cfg(not(windows))]
-impl RecordingLauncher for Unavailable {
-    fn setup(&self) -> Result<String, String> {
-        Err(NOT_ON_THIS_SYSTEM.to_owned())
-    }
-
-    fn launch(&self, _path: &std::path::Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        Err(LaunchError::Failed(NOT_ON_THIS_SYSTEM.to_owned()))
-    }
 }
 
 /// Stop the recording still running after the window closed, so its file
@@ -1119,30 +1003,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, FolderProblem::NotAFolder.to_string());
         assert!(!error.contains("openrecord-"), "{error}");
-    }
-
-    /// On Windows the setup probes the GPU; the live test covers it.
-    #[cfg(not(windows))]
-    #[test]
-    fn elsewhere_the_launcher_says_recording_is_not_available() {
-        use crate::sound::{AppAudio, AudioEncoders, NoSound};
-        let clock: Arc<dyn MediaClock> = Arc::new(openrecord_media_core::SystemMediaClock::new());
-        let sound = Arc::new(AppAudio::unavailable(
-            NoSound::NoDevices,
-            AudioEncoders::platform(),
-        ));
-        let program = program(
-            Arc::clone(&clock),
-            Arc::clone(&sound),
-            Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
-            Arc::new(openrecord_capture::ImageFileLoader::new()),
-        );
-        let launcher = launcher(clock, sound, &program, SpaceValve::new(), None);
-        assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
-        assert!(matches!(
-            launcher.launch(std::path::Path::new("clip.mp4")),
-            Err(LaunchError::Failed(reason)) if reason == NOT_ON_THIS_SYSTEM
-        ));
     }
 
     /// The program of this system, built without probing anything.
@@ -1474,10 +1334,8 @@ mod tests {
     }
 
     /// An encoder port that cannot say what it has.
-    #[cfg(windows)]
     struct Unanswering;
 
-    #[cfg(windows)]
     #[async_trait::async_trait]
     impl openrecord_application::ports::encoding::EncodingPort for Unanswering {
         async fn describe_backends(
@@ -1522,7 +1380,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     fn destination_service() -> openrecord_application::services::destinations::DestinationService {
         openrecord_application::services::destinations::DestinationService::new(
             Arc::new(openrecord_application::in_memory::InMemoryDestinationRepository::default()),
@@ -1530,7 +1387,6 @@ mod tests {
         )
     }
 
-    #[cfg(windows)]
     #[test]
     fn the_encoders_described_are_handed_to_the_destinations_and_a_failed_probe_hands_none() {
         use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
@@ -1590,9 +1446,9 @@ mod tests {
             SceneLinks::default(),
         );
         // Read at each start: the program and the canvases beside it hold
-        // them, and the studio whose Programs they compose, on Windows.
-        assert_eq!(Arc::strong_count(&preferences) > 1, cfg!(windows));
-        assert_eq!(Arc::strong_count(&studio) > 1, cfg!(windows));
+        // them, and the studio whose Programs they compose.
+        assert!(Arc::strong_count(&preferences) > 1);
+        assert!(Arc::strong_count(&studio) > 1);
         drop(program);
         assert_eq!(Arc::strong_count(&preferences), 1);
         assert_eq!(Arc::strong_count(&studio), 1);

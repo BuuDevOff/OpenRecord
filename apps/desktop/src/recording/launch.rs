@@ -287,7 +287,7 @@ impl<V: VideoSide> AvLauncher<V> {
 
     /// Tests: count the frames lost in `counted`, not with every other
     /// recording of the process.
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     #[must_use]
     pub fn counted_in(mut self, counted: Arc<OwnRecordings>) -> Self {
         self.counted = counted;
@@ -304,7 +304,7 @@ impl<V: VideoSide> AvLauncher<V> {
 
     /// Tests: send the audio report of each stopped recording to
     /// `reports`.
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     #[must_use]
     pub fn with_audio_reports(
         mut self,
@@ -576,7 +576,7 @@ impl LaunchedRecording for LiveRecording {
         // A black picture matters more than missing sound.
         self.canvas
             .as_deref()
-            .and_then(super::windows::picture_note)
+            .and_then(super::system::picture_note)
             .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
     }
 

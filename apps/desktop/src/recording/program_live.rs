@@ -43,7 +43,7 @@ use openrecord_recovery::{journal_path_for, read_journal};
 use super::folder_service;
 use super::launch::AvLauncher;
 use super::program_record::{ProgramRecorder, NO_PAUSE_LIVE};
-use super::windows::{EncoderChoice, SceneSource, WgcVideo, WindowsProgram, SCENE_NOT_DRAWN};
+use super::system::{DisplayVideo, EncoderChoice, SceneSource, SystemProgram, SCENE_NOT_DRAWN};
 
 /// The stream's rate cap, below the program's own.
 const STREAM_KBPS: u32 = 2_500;
@@ -179,7 +179,7 @@ fn recorder_on_the_program(
 ) -> Option<(RecorderService, Arc<ProgramOutputs>)> {
     let clock = Arc::new(SystemMediaClock::new()) as Arc<dyn MediaClock>;
     // The picture only: this test opens no audio endpoint.
-    let program = WindowsProgram::new(EncoderChoice::Auto, None, Arc::clone(&clock));
+    let program = SystemProgram::new(EncoderChoice::Auto, None, Arc::clone(&clock));
     let program = Arc::new(match scene {
         Some(scene) => program.with_scene(scene),
         None => program,
@@ -192,7 +192,7 @@ fn recorder_on_the_program(
         Arc::new(Muxer::default()),
     ));
     let own = Arc::new(AvLauncher::new(
-        WgcVideo::new(EncoderChoice::Auto),
+        DisplayVideo::new(EncoderChoice::Auto),
         None,
         Arc::clone(&clock),
     ));
@@ -339,9 +339,8 @@ enum Shows {
 
 /// The scenes of a scene test: one active scene showing `shows`.
 fn scene_source(shows: Shows) -> SceneSource {
-    use openrecord_application::ports::capture::{VideoCapturePort, VideoSourceKind};
+    use openrecord_application::ports::capture::VideoSourceKind;
     use openrecord_application::services::scene::SceneService;
-    use openrecord_capture::windows::WindowsCapturePort;
     use openrecord_domain::source::{CaptureTarget, SourceKind};
 
     let scenes = Arc::new(SceneService::in_memory());
@@ -363,7 +362,8 @@ fn scene_source(shows: Shows) -> SceneSource {
             .unwrap();
     }
     if shows == Shows::DisplayAndColor {
-        let capture = WindowsCapturePort::new(Arc::new(SystemMediaClock::new()));
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let capture = super::display::DisplayBackend::of_system().port(&clock, None);
         let display = futures::executor::block_on(capture.enumerate())
             .expect("the displays are listed")
             .into_iter()

@@ -29,8 +29,7 @@ pub(crate) mod devices;
 
 /// What both previews are given besides their ports.
 pub(crate) struct PreviewMedia {
-    /// Captures the region of a display source; `None` where this build
-    /// has no display capture.
+    /// Captures the region of a display source; `None` in tests without one.
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// Where Reconnect is asked.
     reconnects: Arc<SourceReconnects>,
@@ -46,15 +45,8 @@ impl PreviewMedia {
     /// The media of this system, region captures stamped on `clock`, the
     /// sources asked through `reconnects` opened again.
     pub(crate) fn new(clock: &Arc<dyn MediaClock>, reconnects: Arc<SourceReconnects>) -> Self {
-        #[cfg(windows)]
-        let regions = Some(region_capture(clock));
-        #[cfg(not(windows))]
-        let regions = {
-            let _ = clock;
-            None
-        };
         Self {
-            regions,
+            regions: Some(region_capture(clock)),
             reconnects,
             devices: devices::video_device_feeds(),
             widgets: None,
@@ -97,6 +89,13 @@ fn region_capture(clock: &Arc<dyn MediaClock>) -> Arc<dyn RegionCapturePort> {
     } else {
         Arc::new(DxgiDuplicationPort::new(Arc::clone(clock)))
     }
+}
+
+/// The region capture of this system. Its displays carry the same ids as
+/// the preview's capture port.
+#[cfg(not(windows))]
+fn region_capture(clock: &Arc<dyn MediaClock>) -> Arc<dyn RegionCapturePort> {
+    crate::display_capture::regions(clock)
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use openrecord_domain::audio_routing::{
 };
 use openrecord_storage::JsonAudioPresetCodec;
 
-use super::super::windows::{EncoderChoice, WindowsProgram};
+use super::super::system::{EncoderChoice, SystemProgram};
 use super::*;
 use crate::sound::{AppAudio, AudioEncoders, EngineParts};
 
@@ -71,7 +71,7 @@ fn a_container_is_refused_by_the_codec_of_the_routings_tracks() {
         .map(|route| route.track)
         .collect();
     let sound = audio(document, &clock);
-    let app = WindowsProgram::new(
+    let app = SystemProgram::new(
         EncoderChoice::Auto,
         Some(Arc::clone(&sound)),
         Arc::clone(&clock),

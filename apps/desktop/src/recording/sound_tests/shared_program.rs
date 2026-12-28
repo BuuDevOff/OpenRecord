@@ -1,5 +1,5 @@
 //! Record with sound on the program Go Live streams from (ADR-0090), as on
-//! any computer with an H.264 encoder: the app's own `WindowsProgram` and
+//! any computer with an H.264 encoder: the app's own `SystemProgram` and
 //! Record launcher, its scene composed by WARP and encoded by Microsoft's
 //! software encoder, over simulated audio devices.
 
@@ -7,7 +7,7 @@ use openrecord_application::services::program_output::ProgramOutputs;
 
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
-use super::super::windows::media_foundation_tests::{program_with, wait_for, Never};
+use super::super::system::system_encoder_tests::{program_with, wait_for, Never};
 use super::*;
 
 /// The file holds the picture and the six recorded tracks, each with what
