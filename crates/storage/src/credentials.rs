@@ -155,19 +155,15 @@ const UNREADABLE: &str = "the stored secret is unreadable";
 const TOO_LONG: &str = "the secret exceeds the credential store limit";
 const AMBIGUOUS: &str = "several stored credentials match this destination";
 const UNAVAILABLE: &str = "secure credential storage is unavailable";
-/// The store itself could not be opened. On Linux that is a session in
-/// which nothing offers the Secret Service: the user can start one.
-const NO_STORE: &str = if cfg!(target_os = "linux") {
-    "secure credential storage is unavailable: no Secret Service, such as GNOME Keyring or \
-     KWallet, answers in this session"
-} else {
-    UNAVAILABLE
-};
+/// A Linux session in which nothing offers the Secret Service: the user can
+/// start one.
+const NO_SECRET_SERVICE: &str = "secure credential storage is unavailable: no Secret Service, \
+                                 such as GNOME Keyring or KWallet, answers in this session";
 
 /// Why a call on a secret failed.
 enum Failure {
-    /// The store could not be opened.
-    NoStore,
+    /// The Secret Service could not be reached.
+    NoSecretService,
     /// The store refused the call or failed.
     Call(KeyringError),
 }
@@ -175,7 +171,7 @@ enum Failure {
 impl From<Failure> for ApplicationError {
     fn from(failure: Failure) -> Self {
         match failure {
-            Failure::NoStore => Self::Adapter(NO_STORE.to_owned()),
+            Failure::NoSecretService => Self::Adapter(NO_SECRET_SERVICE.to_owned()),
             Failure::Call(error) => map_error(error),
         }
     }
@@ -254,8 +250,10 @@ impl OsCredentialStore {
             }
             *backend = None;
         }
-        // The error is not told: it may name the user's session.
-        let store = (self.factory)().map_err(|_| Failure::NoStore)?;
+        let store = (self.factory)().map_err(|error| match self.naming {
+            Naming::SecretService => Failure::NoSecretService,
+            _ => Failure::Call(error),
+        })?;
         let done = self.on_entry(&store, key, &operation);
         *backend = Some(store);
         done.map_err(Failure::Call)
@@ -504,14 +502,22 @@ mod tests {
 
     #[test]
     fn an_unavailable_store_fails_cleanly_and_is_retried() {
-        let store = OsCredentialStore {
+        let of = |naming| OsCredentialStore {
             profile: "0123456789abcdef".to_owned(),
-            naming: Naming::Plain,
+            naming,
             factory: counting_unavailable_backend,
             backend: Mutex::new(None),
         };
+        let linux = of(Naming::SecretService);
+        let error = linux.load(stream_key(1)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("adapter failure: {NO_SECRET_SERVICE}")
+        );
+        FACTORY_CALLS.store(0, Ordering::SeqCst);
+        let store = of(Naming::Plain);
         let error = store.load(stream_key(1)).unwrap_err();
-        assert_eq!(error.to_string(), format!("adapter failure: {NO_STORE}"));
+        assert_eq!(error.to_string(), format!("adapter failure: {FAILED}"));
         assert!(store.store(stream_key(1), &Secret::new(SECRET)).is_err());
         assert!(store.delete(stream_key(1)).is_err());
         assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), 3, "retried each call");

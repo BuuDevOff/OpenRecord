@@ -66,7 +66,10 @@ fn a_session_without_a_secret_service_says_so_and_keeps_nothing_live() {
         store.load(key(kind)).unwrap_err(),
         store.delete(key(kind)).unwrap_err(),
     ] {
-        assert_eq!(error.to_string(), format!("adapter failure: {NO_STORE}"));
+        assert_eq!(
+            error.to_string(),
+            format!("adapter failure: {NO_SECRET_SERVICE}")
+        );
     }
 }
 
