@@ -16,7 +16,7 @@
 //! A fade or a wipe (ADR-0195) draws both scenes into float canvases and
 //! mixes them with the compositor's transition pass (`mix.hlsl`, ADR-0079)
 //! before the BGRA rows are made, from the weights the CPU computes
-//! ([`MixParams`]). A frame whose weight is 0 or 1 everywhere draws one
+//! (`MixParams`). A frame whose weight is 0 or 1 everywhere draws one
 //! scene only.
 
 use std::fmt;
@@ -27,16 +27,14 @@ use openrecord_application::ports::compositor::{
 };
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_gpu::d3d11::{
-    D3d11Device, GpuPassTimes, PreviewEngine, PreviewStats, PreviewTicket, ReadWait, TransitionMix,
+    D3d11Device, GpuPassTimes, PreviewEngine, PreviewStats, PreviewTicket, ReadWait, UploadSlot,
     DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
 };
 use openrecord_media_core::VideoFrame;
 
-use crate::d3d11::{check_source_format, gpu_error};
-use crate::d3d11_uploads::KeptUploads;
+use crate::engine_params::{gpu_error, visible_layers};
+use crate::kept_uploads::KeptUploads;
 use crate::preview::preview_mix;
-use crate::scene::{layer_geometry, LayerGeometry};
-use crate::transition::MixParams;
 
 /// Timestamp-query sets in flight when GPU timing is on.
 const TIMING_DEPTH: usize = 16;
@@ -73,7 +71,7 @@ pub struct D3d11PreviewStats {
 
 struct State {
     engine: PreviewEngine,
-    uploads: KeptUploads,
+    uploads: KeptUploads<UploadSlot>,
 }
 
 impl fmt::Debug for D3d11PreviewRenderer {
@@ -157,7 +155,7 @@ impl D3d11PreviewRenderer {
         height: u32,
     ) -> Result<PreviewTicket, CompositorError> {
         check_size(width, height)?;
-        let geometries = visible_layers(scene, sources, (width, height))?;
+        let geometries = visible_layers(scene, &[], sources, (width, height))?;
         let mut state = self.state();
         let State { engine, uploads } = &mut *state;
         let guard = self.device.lock_context();
@@ -187,31 +185,17 @@ impl D3d11PreviewRenderer {
         width: u32,
         height: u32,
     ) -> Result<PreviewTicket, CompositorError> {
-        let mix = match preview_mix(frame)? {
-            MixParams::Uniform(weight) if weight <= 0.0 => {
+        let mix = preview_mix(frame)?;
+        match mix.uniform() {
+            Some(weight) if weight <= 0.0 => {
                 return self.submit(frame.from, sources, width, height)
             }
-            MixParams::Uniform(weight) if weight >= 1.0 => {
-                return self.submit(frame.to, sources, width, height)
-            }
-            MixParams::Uniform(weight) => TransitionMix::Uniform(weight),
-            MixParams::Wipe {
-                axis,
-                reversed,
-                extent,
-                front,
-                inverse_band,
-            } => TransitionMix::Wipe {
-                axis: u32::from(axis == 1),
-                reversed,
-                extent,
-                front,
-                inverse_band,
-            },
-        };
+            Some(weight) if weight >= 1.0 => return self.submit(frame.to, sources, width, height),
+            _ => {}
+        }
         check_size(width, height)?;
-        let outgoing = visible_layers(frame.from, sources, (width, height))?;
-        let incoming = visible_layers(frame.to, sources, (width, height))?;
+        let outgoing = visible_layers(frame.from, &[], sources, (width, height))?;
+        let incoming = visible_layers(frame.to, &[], sources, (width, height))?;
         let mut state = self.state();
         let State { engine, uploads } = &mut *state;
         let guard = self.device.lock_context();
@@ -227,7 +211,7 @@ impl D3d11PreviewRenderer {
                     (width, height),
                     (frame.from.background, &from),
                     (frame.to.background, &to),
-                    mix,
+                    mix.into(),
                 )
                 .map_err(gpu_error)?
         };
@@ -300,29 +284,4 @@ fn check_size(width: u32, height: u32) -> Result<(), CompositorError> {
         )));
     }
     Ok(())
-}
-
-/// The layers of `scene` that cover a pixel of the canvas, with the index
-/// of their source.
-fn visible_layers(
-    scene: &Scene,
-    sources: &[VideoFrame],
-    canvas: (u32, u32),
-) -> Result<Vec<(usize, LayerGeometry)>, CompositorError> {
-    let mut visible = Vec::with_capacity(scene.layers.len());
-    for (index, layer) in scene.layers.iter().enumerate() {
-        let source = sources.get(layer.source).ok_or_else(|| {
-            CompositorError::Unsupported(format!(
-                "layer {index}: source {} of {}",
-                layer.source,
-                sources.len()
-            ))
-        })?;
-        check_source_format(source)?;
-        let geometry = layer_geometry(index, layer, source.size(), canvas)?;
-        if !geometry.is_empty() {
-            visible.push((layer.source, geometry));
-        }
-    }
-    Ok(visible)
 }

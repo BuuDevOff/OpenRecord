@@ -8,7 +8,7 @@ use openrecord_application::ports::compositor::CompositorError;
 use openrecord_gpu::d3d11::{D3d11Device, HdrCurve, P010Engine, P010Params, PooledTexture};
 use openrecord_media_core::ColorSpace;
 
-use crate::d3d11::gpu_error;
+use crate::engine_params::gpu_error;
 use crate::hdr::{hlg_system_gamma, Curve, HdrConversion, HdrOptions};
 
 /// P010 to and from 8-bit BGRA or RGBA on the Direct3D 11 device.

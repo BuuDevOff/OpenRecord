@@ -62,8 +62,10 @@ mod d3d11_hdr;
 mod d3d11_preview;
 #[cfg(windows)]
 mod d3d11_uploads;
+mod engine_params;
 pub mod filters;
 pub mod hdr;
+mod kept_uploads;
 #[cfg(windows)]
 mod on_the_card;
 mod preview;

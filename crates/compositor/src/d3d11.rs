@@ -13,22 +13,20 @@ use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, LayerFilter as SourceFilter, SceneComposer,
 };
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
-use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
-    ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerFilter, LayerParams, PoolStats,
-    PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix, BACKEND,
-    MAX_TEXELS_PER_PIXEL,
+    ComposeEngine, D3d11Device, GpuPassTimes, PoolStats, PooledTexture, TexturePool,
+    TexturePoolConfig, UploadSlot, BACKEND,
 };
-use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
 
-use crate::blend::{check_blends, LayerBlend};
-use crate::cpu::{canvas_coefficients, place};
-use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
+use crate::blend::LayerBlend;
+use crate::cpu::canvas_coefficients;
+use crate::cpu_scene::RgbaImage;
 use crate::d3d11_filters::D3d11SourceFilters;
-use crate::d3d11_uploads::KeptUploads;
+use crate::engine_params::{check_source_format, fit_placement, gpu_error, visible_layers};
 use crate::filters::{mask_image, FilterCache};
-use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
+use crate::kept_uploads::KeptUploads;
+use crate::scene::{LayerGeometry, Scene};
 use crate::transition::{MixParams, TransitionKind};
 
 /// NV12 output textures kept for reuse: the canvas-to-encoder queue, the
@@ -42,8 +40,6 @@ pub const MAX_OUTPUT_TEXTURES: usize = 16;
 
 /// Timestamp-query sets in flight when GPU timing is on.
 const TIMING_DEPTH: usize = 16;
-
-const _: () = assert!(ALPHA_SCALE.to_bits() == openrecord_gpu::d3d11::ALPHA_SCALE.to_bits());
 
 /// [`FrameConverter`] and scene compositor on a shared Direct3D 11 device.
 ///
@@ -64,7 +60,7 @@ pub struct D3d11Compositor {
     output: TexturePool,
     /// Upload textures of the CPU sources of the last scene: a frame drawn
     /// again is not uploaded again.
-    uploads: KeptUploads,
+    uploads: KeptUploads<UploadSlot>,
     /// The upload texture of a CPU frame converted.
     fit_upload: UploadSlot,
     /// Source filters on the device, created when a GPU source is first
@@ -97,19 +93,13 @@ impl D3d11Compositor {
                 canvas.pixel_format
             )));
         }
-        let matrix = YuvMatrix {
-            luma: coefficients.y,
-            cb: coefficients.cb,
-            cr: coefficients.cr,
-            luma_offset: coefficients.luma_offset,
-        };
         let output = TexturePool::new(
             Arc::clone(&device),
             TexturePoolConfig::nv12_render_target(capacity, max),
         )
         .map_err(gpu_error)?;
-        let engine =
-            ComposeEngine::new(device, canvas.width, canvas.height, matrix).map_err(gpu_error)?;
+        let engine = ComposeEngine::new(device, canvas.width, canvas.height, coefficients.into())
+            .map_err(gpu_error)?;
         Ok(Self {
             canvas,
             engine,
@@ -308,24 +298,11 @@ impl D3d11Compositor {
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
         let params = MixParams::new(kind, progress, (self.canvas.width, self.canvas.height))?;
-        let mix = match params {
-            MixParams::Uniform(weight) if weight <= 0.0 => return self.compose(from, sources, pts),
-            MixParams::Uniform(weight) if weight >= 1.0 => return self.compose(to, sources, pts),
-            MixParams::Uniform(weight) => TransitionMix::Uniform(weight),
-            MixParams::Wipe {
-                axis,
-                reversed,
-                extent,
-                front,
-                inverse_band,
-            } => TransitionMix::Wipe {
-                axis: u32::from(axis == 1),
-                reversed,
-                extent,
-                front,
-                inverse_band,
-            },
-        };
+        match params.uniform() {
+            Some(weight) if weight <= 0.0 => return self.compose(from, sources, pts),
+            Some(weight) if weight >= 1.0 => return self.compose(to, sources, pts),
+            _ => {}
+        }
         let outgoing = self.geometries(from, sources)?;
         let incoming = self.geometries(to, sources)?;
         let output = self.acquire_output()?;
@@ -341,7 +318,7 @@ impl D3d11Compositor {
                 &guard,
                 (from.background, &outgoing),
                 (to.background, &incoming),
-                mix,
+                params.into(),
                 &output,
             )
             .map_err(gpu_error)?;
@@ -367,27 +344,8 @@ impl D3d11Compositor {
         blends: &[LayerBlend],
         sources: &[VideoFrame],
     ) -> Result<Vec<(usize, LayerGeometry)>, CompositorError> {
-        check_blends(blends, scene.layers.len())?;
-        let canvas_size = (self.canvas.width, self.canvas.height);
-        let mut geometries: Vec<(usize, LayerGeometry)> = Vec::with_capacity(scene.layers.len());
-        for (index, layer) in scene.layers.iter().enumerate() {
-            let source = sources.get(layer.source).ok_or_else(|| {
-                CompositorError::Unsupported(format!(
-                    "layer {index}: source {} of {}",
-                    layer.source,
-                    sources.len()
-                ))
-            })?;
-            check_source_format(source)?;
-            let mut geometry = layer_geometry(index, layer, source.size(), canvas_size)?;
-            if let Some(mode) = blends.get(index) {
-                geometry.blend = *mode;
-            }
-            if !geometry.is_empty() {
-                geometries.push((layer.source, geometry));
-            }
-        }
-        Ok(geometries)
+        let canvas = (self.canvas.width, self.canvas.height);
+        visible_layers(scene, blends, sources, canvas)
     }
 
     fn acquire_output(&self) -> Result<PooledTexture, CompositorError> {
@@ -440,18 +398,7 @@ impl FrameConverter for D3d11Compositor {
                 "a {width}x{height} frame has no pixels"
             )));
         }
-        let fit = place(
-            width as usize,
-            height as usize,
-            self.canvas.width as usize,
-            self.canvas.height as usize,
-        );
-        let placement = FitPlacement {
-            x: to_u32(fit.x),
-            y: to_u32(fit.y),
-            width: to_u32(fit.width),
-            height: to_u32(fit.height),
-        };
+        let placement = fit_placement((width, height), &self.canvas);
         let output = self.acquire_output()?;
         let device = Arc::clone(self.engine.device());
         let guard = device.lock_context();
@@ -468,16 +415,6 @@ impl FrameConverter for D3d11Compositor {
 
     fn output_storage(&self) -> FrameStorage {
         FrameStorage::Gpu { backend: BACKEND }
-    }
-}
-
-/// Sources are BGRA8 or RGBA8, on the CPU or the GPU.
-pub(crate) fn check_source_format(frame: &VideoFrame) -> Result<(), CompositorError> {
-    match frame.format() {
-        PixelFormat::Bgra8 | PixelFormat::Rgba8 => Ok(()),
-        other => Err(CompositorError::Unsupported(format!(
-            "the Direct3D 11 compositor reads BGRA or RGBA, not {other:?}"
-        ))),
     }
 }
 
@@ -526,102 +463,4 @@ pub(crate) fn upload<'a>(
         image.stride,
     )
     .map_err(gpu_error)
-}
-
-/// How the engine draws a layer of geometry `g`. A layer shrunk so far
-/// that the area filter would pass the engine's limit is sampled bilinear:
-/// the engine refuses the whole frame otherwise, not that layer alone.
-pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
-    LayerParams {
-        center: g.center,
-        rotation: g.rotation,
-        half_size: g.half_size,
-        size: g.size,
-        to_source: g.to_source,
-        crop_origin: g.crop_origin,
-        crop: g.crop,
-        opacity: g.opacity,
-        filter: match g.filter {
-            Filter::Area if !too_small_for_area(g.to_source) => LayerFilter::Area,
-            Filter::Area | Filter::Bilinear => LayerFilter::Bilinear,
-            Filter::Nearest => LayerFilter::Nearest,
-            Filter::Bicubic => LayerFilter::Bicubic,
-        },
-        bounds: g.bounds,
-        blend: match g.blend {
-            LayerBlend::Normal => GpuBlend::Normal,
-            LayerBlend::Additive => GpuBlend::Additive,
-            LayerBlend::Multiply => GpuBlend::Multiply,
-            LayerBlend::Screen => GpuBlend::Screen,
-        },
-        skew: g.skew,
-        clip: clip_lines(g),
-    }
-}
-
-/// The lines `g` is cut along, as the engine takes them.
-fn clip_lines(g: &LayerGeometry) -> openrecord_gpu::d3d11::ClipLines {
-    let mut lines = openrecord_gpu::d3d11::ClipLines::default();
-    for (line, edge) in lines.lines.iter_mut().zip(g.clip.edges()) {
-        *line = [edge.normal[0], edge.normal[1], edge.offset];
-        lines.count += 1;
-    }
-    lines
-}
-
-// Every edge the port takes has its line.
-const _: () = {
-    use crate::scene::LayerClip;
-    use openrecord_gpu::d3d11::MAX_CLIP_LINES;
-    assert!(LayerClip::MAX_EDGES <= MAX_CLIP_LINES);
-};
-
-/// Whether the area filter would average more source texels for each pixel
-/// of the layer than one GPU thread may, `to_source` texels lying under a
-/// pixel along each axis.
-fn too_small_for_area(to_source: [f32; 2]) -> bool {
-    let taps = |per_pixel: f32| f64::from(per_pixel.abs()).ceil() + 1.0;
-    taps(to_source[0]) * taps(to_source[1]) > MAX_TEXELS_PER_PIXEL
-}
-
-/// GPU errors as compositor errors: a texture of another device or backend
-/// is an invalid frame; everything else, device loss included ("GPU device
-/// removed …"), is reported as unsupported, which ends the recording.
-pub(crate) fn gpu_error(error: GpuError) -> CompositorError {
-    match error {
-        GpuError::WrongDevice(message) => CompositorError::InvalidFrame(message),
-        other => CompositorError::Unsupported(other.to_string()),
-    }
-}
-
-fn to_u32(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_loss_and_foreign_textures_map_to_compositor_errors() {
-        let lost = gpu_error(GpuError::DeviceRemoved {
-            call: "Draw",
-            hresult: openrecord_gpu::DXGI_ERROR_DEVICE_REMOVED,
-        });
-        assert!(
-            matches!(&lost, CompositorError::Unsupported(message) if message.contains("GPU device removed")),
-            "{lost:?}"
-        );
-        assert!(matches!(
-            gpu_error(GpuError::WrongDevice("other device".into())),
-            CompositorError::InvalidFrame(_)
-        ));
-        assert!(matches!(
-            gpu_error(GpuError::PoolExhausted {
-                in_use: 16,
-                max: 16
-            }),
-            CompositorError::Unsupported(_)
-        ));
-    }
 }
