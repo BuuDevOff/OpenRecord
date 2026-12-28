@@ -181,6 +181,10 @@ pub struct PreviewThrottle {
     stride: u32,
     /// Smoothed render time.
     smoothed: Option<Duration>,
+    /// What the render before took.
+    before: Option<Duration>,
+    /// Renders measured.
+    renders: u32,
     /// Renders in a row over `high_load`.
     over: u32,
     /// Since when the render stays under `low_load`.
@@ -201,6 +205,8 @@ impl PreviewThrottle {
             },
             stride: 1,
             smoothed: None,
+            before: None,
+            renders: 0,
             over: 0,
             calm_since: None,
             last_draw: None,
@@ -272,11 +278,17 @@ impl PreviewThrottle {
         }
     }
 
-    /// A drawn request took `render`, measured at `now`.
+    /// A drawn request took `render`, measured at `now`. One that is long
+    /// alone is not the load: the first makes the graphics device and its
+    /// programs, up to a second (seen on macOS).
     pub fn record_render(&mut self, render: Duration, now: Duration) {
+        let sample = self.before.map_or(render, |before| render.min(before));
+        self.before = Some(render);
+        self.renders = self.renders.saturating_add(1);
         let smoothed = match self.smoothed {
-            None => render,
-            Some(previous) => (previous.saturating_mul(3) + render) / 4,
+            Some(previous) if self.renders > 2 => (previous.saturating_mul(3) + sample) / 4,
+            // The second takes the place of the first.
+            _ => sample,
         };
         self.smoothed = Some(smoothed);
         let interval = self.config.frame_interval.as_secs_f64();
@@ -636,6 +648,19 @@ mod tests {
         run(&mut throttle, 0, 600, ms(200));
         assert_eq!(throttle.stride(PreviewPressure::Normal), 4);
         assert_eq!(throttle.stats().raised, 3);
+    }
+
+    #[test]
+    fn one_long_render_alone_slows_nothing() {
+        let mut throttle =
+            PreviewThrottle::new(ThrottleConfig::for_interval(Duration::from_millis(16)));
+        let ms = Duration::from_millis;
+        // The first makes the graphics device; another is late later on.
+        for (at, render) in [650, 5, 5, 5, 5, 400, 5, 5, 5, 5].into_iter().enumerate() {
+            throttle.record_render(ms(render), ms(16) * u32::try_from(at).unwrap());
+            assert_eq!(throttle.stride(PreviewPressure::Normal), 1, "render {at}");
+        }
+        assert_eq!(throttle.smoothed_render(), Some(ms(5)));
     }
 
     #[test]
