@@ -12,16 +12,29 @@
 //! as one for good, never as a move there. A file another program is
 //! still writing (a second Open Record that records it) is refused too:
 //! the files of a recording are opened so that others may delete them,
-//! and the shell would take them from under their writer. The macOS Trash and the Linux trash are not reached
-//! yet: there the port refuses by naming the system and nothing is
-//! removed.
+//! and the shell would take them from under their writer.
+//!
+//! On Linux the files are renamed into the trash of their volume, as the
+//! freedesktop.org specification says, and on macOS `NSFileManager` moves
+//! them (ADR-0398). The same rules hold: a file whose volume takes no trash
+//! stays, one being written is refused, and when one of several cannot go,
+//! all stay.
 
 use std::path::PathBuf;
 
 use openrecord_application::ports::recycle_bin::{RecycleBin, RecycleError};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod win32;
+
+#[cfg(target_os = "linux")]
+use linux::has_a_writer;
+#[cfg(target_os = "macos")]
+use macos::has_a_writer;
 
 /// The recycle bin of this system.
 #[derive(Debug, Clone, Copy, Default)]
@@ -30,12 +43,8 @@ pub struct SystemRecycleBin;
 /// The system Open Record cannot reach a recycle bin on, if it is this
 /// one.
 const fn unsupported_system() -> Option<&'static str> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         None
-    } else if cfg!(target_os = "macos") {
-        Some("macOS")
-    } else if cfg!(target_os = "linux") {
-        Some("Linux")
     } else {
         Some("this system")
     }
@@ -82,15 +91,26 @@ impl RecycleBin for SystemRecycleBin {
         if files.is_empty() {
             return Err(RecycleError::Gone);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             if files.iter().any(|file| has_a_writer(file)) {
                 tracing::warn!("a file still being written was not moved to the recycle bin");
                 return Err(RecycleError::Refused);
             }
-            win32::recycle(files)
+            #[cfg(windows)]
+            {
+                win32::recycle(files)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                linux::recycle(&files)
+            }
+            #[cfg(target_os = "macos")]
+            {
+                macos::recycle(&files)
+            }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             // `unsupported_system` answered above on every other system.
             Err(RecycleError::Refused)
@@ -100,10 +120,11 @@ impl RecycleBin for SystemRecycleBin {
 
 #[cfg(test)]
 mod tests {
-    //! No test sends a file to the real recycle bin: the files asked for
-    //! here do not exist, so the shell is never called. The move itself
-    //! is tested through the in-memory recycle bin of the application
-    //! crate (`InMemoryRecycleBin`).
+    //! No test here sends a file to the real recycle bin: the files asked
+    //! for do not exist, so the system is never called. The move itself is
+    //! tested through the in-memory recycle bin of the application crate
+    //! (`InMemoryRecycleBin`), on Linux with a trash of the test's own, and
+    //! on macOS with files taken back out of the Trash.
 
     use super::*;
 
@@ -120,7 +141,7 @@ mod tests {
         assert_eq!(present(&missing()), Vec::<PathBuf>::new());
         let bin = SystemRecycleBin;
         let answer = bin.recycle(&missing());
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
             assert_eq!(bin.unsupported_on(), None);
             assert_eq!(answer, Err(RecycleError::Gone));
         } else {
@@ -129,7 +150,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_file_another_program_writes_is_told_from_one_it_reads() {
         // Not through `recycle`, which would send the file to the bin if

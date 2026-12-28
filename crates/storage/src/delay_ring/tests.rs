@@ -355,8 +355,8 @@ fn a_volume_that_refuses_unbuffered_writes_gets_a_cached_ring() {
     drop(ring);
     assert_eq!(names(dir.path()), Vec::<String>::new(), "deleted at stop");
     // Any other refusal is the disk's: nothing is left. The probe runs
-    // where unbuffered I/O exists, Windows only so far.
-    if cfg!(windows) {
+    // where the volume takes unbuffered I/O, which some do not on Linux.
+    if cfg!(any(windows, target_os = "macos")) {
         let full = FsDelayRing::with_probe(|_, _| Err(disk_full()));
         assert_eq!(
             full.create(dir.path(), small_layout(), 1).unwrap_err(),

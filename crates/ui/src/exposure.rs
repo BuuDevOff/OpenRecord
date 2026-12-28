@@ -10,7 +10,7 @@
 //! them, and every change of the answer notifies the entity.
 //!
 //! Until the probe is laid out, and wherever the platform cannot tell
-//! (Linux, macOS, a window without a native handle), the answer is
+//! (Wayland, a window without a native handle), the answer is
 //! [`Exposure::Unknown`] and [`Exposed::shows`] follows GPUI alone. When the
 //! tracker is unsure it answers visible: a hidden preview the user is
 //! looking at is worse than one drawn for nobody.
@@ -244,13 +244,19 @@ fn test_window(_cx: &gpui::App) -> Option<NativeWindow> {
 }
 
 /// The native handle of `window`, for the trackers that use one: the
-/// `HWND` on Windows. `None` elsewhere, where the tracker cannot tell
-/// anyway.
+/// `HWND` on Windows, the window's number on X11, its `NSView` on macOS.
+/// `None` on Wayland, where the tracker cannot tell anyway.
 fn native_window(window: &Window) -> Option<NativeWindow> {
     // `Window` has an inherent `window_handle` too: call the trait's.
     let handle = HasWindowHandle::window_handle(window).ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Some(NativeWindow::from_raw(handle.hwnd.get())),
+        RawWindowHandle::Xcb(handle) => isize::try_from(handle.window.get())
+            .ok()
+            .map(NativeWindow::from_raw),
+        RawWindowHandle::AppKit(handle) => {
+            Some(NativeWindow::from_raw(handle.ns_view.as_ptr() as isize))
+        }
         _ => None,
     }
 }

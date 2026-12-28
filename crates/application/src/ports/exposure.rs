@@ -37,7 +37,8 @@ use futures::StreamExt;
 pub use openrecord_media_core::FrameRate;
 
 /// A native top-level window, opaque to the application layer: the `HWND`
-/// on Windows.
+/// on Windows, the window's number on X11, the address of the `NSView` it
+/// draws in on macOS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NativeWindow(isize);
 

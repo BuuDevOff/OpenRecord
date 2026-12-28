@@ -32,22 +32,42 @@
 //!   `WM_DISPLAYCHANGE` (a mode changed, a display plugged or unplugged),
 //!   which the hidden window receives (ADR-0372).
 //!
-//! When unsure, the answer is "visible". Linux and macOS answer
-//! [`Exposure::Unknown`], and callers rely on GPUI's own visibility there.
+//! On an X11 desktop (ADR-0398) the window is minimised when its manager
+//! says so (`_NET_WM_STATE_HIDDEN`), hidden when it is not shown, covered
+//! when the server says that nothing of it shows (`VisibilityNotify`,
+//! which a compositor silences: the window then counts as visible), and
+//! the region off screen when it is on no monitor. On macOS the window
+//! server tells whether anything of the window shows (`occlusionState`).
+//! Neither tells a display turned off or a locked session. Both tell the
+//! refresh rate of the display that holds most of the window.
+//!
+//! When unsure, the answer is "visible". Wayland tells a program nothing of
+//! where its window is or what covers it: the answer there is
+//! [`Exposure::Unknown`], and callers rely on GPUI's own visibility.
 //!
 //! The rectangle arithmetic ([`region`]), the decisions ([`occlusion`]) and
 //! the schedule ([`schedule`]) are pure and tested on every platform.
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(any(windows, test))]
 mod occlusion;
 #[cfg(any(windows, test))]
 mod region;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod schedule;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use self::macos as system;
+#[cfg(windows)]
+use self::windows as system;
+#[cfg(target_os = "linux")]
+use self::x11 as system;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use openrecord_application::ports::exposure::UnknownExposure;
 use openrecord_application::ports::exposure::{
     ClientRect, Exposure, ExposureTracker, ExposureWatch, NativeWindow,
@@ -56,11 +76,12 @@ use openrecord_application::ports::exposure::{
 /// The operating system's exposure tracker. See the module documentation.
 ///
 /// Creating one is cheap: the thread and its hooks start with the first
-/// watch and end with the last one.
+/// watch and end with the last one. On macOS there is no thread: AppKit
+/// tells the main one, on which regions must be watched.
 #[derive(Debug)]
 pub struct SystemExposureTracker {
-    #[cfg(windows)]
-    inner: windows::Tracker,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    inner: system::Tracker,
 }
 
 impl SystemExposureTracker {
@@ -68,8 +89,8 @@ impl SystemExposureTracker {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            #[cfg(windows)]
-            inner: windows::Tracker::new(),
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            inner: system::Tracker::new(),
         }
     }
 
@@ -79,11 +100,11 @@ impl SystemExposureTracker {
     /// diagnostics and measurements; views use [`ExposureTracker::watch`].
     #[must_use]
     pub fn check_now(window: NativeWindow, region: ClientRect) -> Exposure {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            windows::check_now(window, region)
+            system::check_now(window, region)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = (window, region);
             Exposure::Unknown
@@ -99,11 +120,11 @@ impl Default for SystemExposureTracker {
 
 impl ExposureTracker for SystemExposureTracker {
     fn watch(&self, window: NativeWindow, region: ClientRect) -> ExposureWatch {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             self.inner.watch(window, region)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             UnknownExposure.watch(window, region)
         }

@@ -1,6 +1,5 @@
-//! Every macOS call of the resource monitor. This is the only macOS
-//! module of the crate that may use `unsafe`; each block states why it is
-//! sound (ADR-0015).
+//! Every macOS call of the resource monitor. This module may
+//! use `unsafe`; each block states why it is sound (ADR-0015).
 //!
 //! Mach ports and task information come from `mach2`, because `libc`
 //! deprecates its own Mach bindings (since 0.2.55) in favour of it; the
@@ -9,8 +8,9 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
-use std::ffi::CStr;
+use std::ffi::{c_char, c_void, CStr};
 use std::mem::{offset_of, size_of};
+use std::ptr::NonNull;
 
 use mach2::kern_return::KERN_SUCCESS;
 use mach2::mach_init::mach_host_self;
@@ -21,6 +21,7 @@ use mach2::task::task_info;
 use mach2::task_info::{task_vm_info, TASK_VM_INFO};
 use mach2::traps::mach_task_self;
 use mach2::vm_types::{integer_t, natural_t};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
 
 /// A send right to this machine's host port, released on drop.
 pub(super) struct HostPort(mach_port_t);
@@ -119,15 +120,26 @@ pub(super) struct VmPages {
 
 /// User plus system CPU time of this process, in microseconds.
 pub(super) fn process_cpu_micros() -> Option<u64> {
+    let usage = usage()?;
+    micros(usage.ru_utime)?.checked_add(micros(usage.ru_stime)?)
+}
+
+/// Page faults of this process, with and without a read from the disk.
+pub(super) fn page_faults() -> Option<u64> {
+    let usage = usage()?;
+    u64::try_from(usage.ru_minflt)
+        .ok()?
+        .checked_add(u64::try_from(usage.ru_majflt).ok()?)
+}
+
+fn usage() -> Option<libc::rusage> {
     // SAFETY: `rusage` only holds integers and `timeval`s, for which all
     // zero bits are a valid value.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: the pointer refers to a local `rusage` that outlives the
     // call.
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) } != 0 {
-        return None;
-    }
-    micros(usage.ru_utime)?.checked_add(micros(usage.ru_stime)?)
+    let read = unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+    (read == 0).then_some(usage)
 }
 
 fn micros(time: libc::timeval) -> Option<u64> {
@@ -136,9 +148,17 @@ fn micros(time: libc::timeval) -> Option<u64> {
     seconds.checked_mul(1_000_000)?.checked_add(microseconds)
 }
 
-/// `phys_footprint` of this task: the memory charged to it, including
-/// compressed and IOKit memory, in bytes.
-pub(super) fn phys_footprint() -> Option<u64> {
+/// The memory of this task, in bytes.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TaskMemory {
+    /// `phys_footprint`: the memory charged to it, including compressed and
+    /// IOKit memory.
+    pub footprint: u64,
+    /// `resident_size`: its pages in physical memory, shared ones included.
+    pub resident: u64,
+}
+
+pub(super) fn task_memory() -> Option<TaskMemory> {
     let mut info = task_vm_info::default();
     let full = size_of::<task_vm_info>() / size_of::<natural_t>();
     let mut count = mach_msg_type_number_t::try_from(full).ok()?;
@@ -163,9 +183,89 @@ pub(super) fn phys_footprint() -> Option<u64> {
     if usize::try_from(count).ok()? < needed {
         return None;
     }
-    // A copy out of the packed structure; the field is not borrowed.
-    let footprint = info.phys_footprint;
-    Some(footprint)
+    // Copies out of the packed structure; no field is borrowed.
+    let (footprint, resident) = (info.phys_footprint, info.resident_size);
+    Some(TaskMemory {
+        footprint,
+        resident,
+    })
+}
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceGetMatchingServices(
+        main_port: mach_port_t,
+        matching: *mut c_void,
+        existing: *mut mach_port_t,
+    ) -> i32;
+    fn IOIteratorNext(iterator: mach_port_t) -> mach_port_t;
+    fn IOObjectRelease(object: mach_port_t) -> i32;
+    fn IORegistryEntryCreateCFProperty(
+        entry: mach_port_t,
+        key: *const c_void,
+        allocator: *const c_void,
+        options: u32,
+    ) -> *mut c_void;
+}
+
+/// An object of the I/O registry, released when dropped.
+struct RegistryObject(mach_port_t);
+
+impl Drop for RegistryObject {
+    fn drop(&mut self) {
+        // SAFETY: the object was handed over by the call that gave it, and
+        // is released once, here.
+        unsafe { IOObjectRelease(self.0) };
+    }
+}
+
+/// How busy the busiest graphics card is, by every program, in percent: the
+/// "Device Utilization %" its driver publishes, which Activity Monitor
+/// shows. `None` where no driver does, as in most virtual machines.
+pub(super) fn gpu_percent() -> Option<f64> {
+    let mut iterator: mach_port_t = MACH_PORT_NULL;
+    // SAFETY: the name ends with a NUL. The dictionary made of it, null or
+    // not, is taken over by the second call, which writes `iterator`; port
+    // 0 is the default main port.
+    let found = unsafe {
+        let matching = IOServiceMatching(c"IOAccelerator".as_ptr());
+        if matching.is_null() {
+            return None;
+        }
+        IOServiceGetMatchingServices(MACH_PORT_NULL, matching, &raw mut iterator)
+    };
+    if found != KERN_SUCCESS || iterator == MACH_PORT_NULL {
+        return None;
+    }
+    let iterator = RegistryObject(iterator);
+    std::iter::from_fn(|| {
+        // SAFETY: `iterator` lives; the object it gives is handed over.
+        let card = unsafe { IOIteratorNext(iterator.0) };
+        (card != MACH_PORT_NULL).then(|| RegistryObject(card))
+    })
+    .filter_map(|card| device_utilization(&card))
+    .reduce(f64::max)
+}
+
+fn device_utilization(card: &RegistryObject) -> Option<f64> {
+    let key = CFString::from_static_str("PerformanceStatistics");
+    // SAFETY: `card` and `key` live during the call; no allocator is the
+    // default one. The answer is null or an object handed over, released
+    // when dropped.
+    let statistics: CFRetained<CFType> = unsafe {
+        let key: *const CFString = &raw const *key;
+        let read = IORegistryEntryCreateCFProperty(card.0, key.cast(), std::ptr::null(), 0);
+        CFRetained::from_raw(NonNull::new(read.cast())?)
+    };
+    let statistics = statistics.downcast::<CFDictionary>().ok()?;
+    let key = CFString::from_static_str("Device Utilization %");
+    let key: *const CFString = &raw const *key;
+    // SAFETY: a property list's dictionary: its keys and values are Core
+    // Foundation objects. The value is null or one the dictionary keeps
+    // while it lives, which outlives the reference.
+    let value = unsafe { statistics.value(key.cast()).cast::<CFType>().as_ref()? };
+    value.downcast_ref::<CFNumber>()?.as_f64()
 }
 
 /// `hw.memsize`: installed physical memory, in bytes.

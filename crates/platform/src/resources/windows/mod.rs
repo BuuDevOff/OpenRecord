@@ -32,7 +32,8 @@ use openrecord_application::ports::resources::ResourceSnapshot;
 use tracing::debug;
 
 use super::cpu::{process_share, ratio_step, Previous, Step};
-use super::gpu_engines::{parse_process_memory, GpuAggregator, GpuBusy, ProcessEngines};
+use super::engines::ProcessEngines;
+use super::gpu_engines::{parse_process_memory, GpuAggregator, GpuBusy};
 pub(in crate::resources) use ffi::Target;
 use ffi::{DxgiVram, PdhQuery, SystemTimes, GPU_ENGINE_UTILIZATION, GPU_PROCESS_DEDICATED};
 

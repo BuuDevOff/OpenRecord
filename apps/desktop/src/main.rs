@@ -935,16 +935,29 @@ fn update_services() -> UpdateServices {
 
 /// How this copy is updated: by the release's setup program when that
 /// installed it, by itself when it is a portable copy in a folder it can
-/// write to (ADR-0365), and by the user elsewhere.
+/// write to (ADR-0365), from the disk image opened for the user on macOS
+/// (ADR-0398), and by the user elsewhere.
 fn update_installer() -> (UpdatePlatform, Option<Arc<dyn UpdateInstaller>>) {
     let by_hand = (UpdatePlatform::DownloadPage, None);
-    if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    let downloads = upkeep::update_folder();
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let image = DownloadingInstaller::mac_disk_image(downloads);
+        return (UpdatePlatform::MacDiskImage, Some(Arc::new(image)));
+    }
+    let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    if !linux && !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         return by_hand;
     }
     let Ok(program) = std::env::current_exe() else {
         return by_hand;
     };
-    let downloads = upkeep::update_folder();
+    if linux {
+        if !portable::is_unpacked_release(&program) || !portable::can_replace(&program) {
+            return by_hand;
+        }
+        let archive = DownloadingInstaller::linux_portable(downloads, program);
+        return (UpdatePlatform::LinuxPortable, Some(Arc::new(archive)));
+    }
     if installed_by_setup(&program) {
         let setup = DownloadingInstaller::windows_setup(downloads);
         (UpdatePlatform::WindowsX64, Some(Arc::new(setup)))

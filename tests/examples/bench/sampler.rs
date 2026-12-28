@@ -1,5 +1,5 @@
 //! Resource samples of this process, taken on their own thread at a fixed
-//! interval from the start of a trial: CPU, memory, and on Windows the
+//! interval from the start of a trial: CPU, memory, and where the system tells them the
 //! busiest GPU engine of this process and of the machine and this
 //! process's video memory (ADR-0281).
 //!
@@ -51,7 +51,6 @@ impl Sampler {
 
 /// The process's busiest engine of each type at the last sample, in
 /// percent; `null` when it was not measured.
-#[cfg(windows)]
 fn gpu_engines(monitor: &SystemResourceMonitor) -> Value {
     monitor.gpu_engines().map_or(Value::Null, |engines| {
         json!({
@@ -62,11 +61,6 @@ fn gpu_engines(monitor: &SystemResourceMonitor) -> Value {
             "other": engines.other,
         })
     })
-}
-
-#[cfg(not(windows))]
-fn gpu_engines(_monitor: &SystemResourceMonitor) -> Value {
-    Value::Null
 }
 
 fn sample_until(

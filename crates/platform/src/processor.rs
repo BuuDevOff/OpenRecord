@@ -1,6 +1,6 @@
 //! The processor's name, for the benchmark figures the user allows
-//! (ADR-0368): what the processor says of itself on x86-64, and nothing
-//! elsewhere.
+//! (ADR-0368): what the processor says of itself on x86-64, macOS on
+//! Apple silicon (ADR-0398), and nothing elsewhere.
 
 /// The processor's name, such as "Intel(R) Core(TM) i9-14900K"; `None`
 /// where it does not say.
@@ -21,14 +21,21 @@ pub fn processor_name() -> Option<String> {
             .collect();
         read(&bytes)
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_os = "macos", not(target_arch = "x86_64")))]
+    {
+        read(&crate::computer::processor_name()?)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_os = "macos")))]
     {
         None
     }
 }
 
 /// The text of a name padded with zeros and spaces.
-#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_arch = "x86_64", target_os = "macos")),
+    allow(dead_code)
+)]
 fn read(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
     let name = text
@@ -54,7 +61,7 @@ mod tests {
         assert_eq!(read(b"    "), None);
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
     #[test]
     fn this_processor_says_its_name() {
         assert!(processor_name().is_some_and(|name| name.len() > 3));

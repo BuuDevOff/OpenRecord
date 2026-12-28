@@ -145,7 +145,6 @@ impl Readings for AppReadings {
         let monitor = self.monitor.get_or_insert_with(SystemResourceMonitor::new);
         let read = monitor.sample();
         let mebibytes = |bytes: Option<u64>| bytes.map(|bytes| bytes as f64 / MIB);
-        #[cfg_attr(not(windows), allow(unused_mut))] // the engines are added on Windows
         let mut figures = vec![
             (Figure::Cpu, read.process_cpu_percent.map(f64::from)),
             (Figure::SystemCpu, read.system_cpu_percent.map(f64::from)),
@@ -169,7 +168,6 @@ impl Readings for AppReadings {
                 mebibytes(read.process_gpu_memory_bytes),
             ),
         ];
-        #[cfg(windows)]
         if let Some(engines) = monitor.gpu_engines() {
             figures.extend([
                 (Figure::GpuThreeD, Some(f64::from(engines.three_d))),
@@ -195,13 +193,10 @@ impl Readings for AppReadings {
         for (capture, pacing) in self.pipelines.counters() {
             running.add_counters(capture.frames_dropped, &pacing);
         }
-        #[cfg(windows)]
         let page_faults = self
             .monitor
             .get_or_insert_with(SystemResourceMonitor::new)
             .page_faults();
-        #[cfg(not(windows))]
-        let page_faults = None;
         Totals {
             run: self.metrics.counts_with(&running),
             // A recording on a pipeline of its own tells at its end only.

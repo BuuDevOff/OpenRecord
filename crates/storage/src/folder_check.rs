@@ -19,6 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openrecord_application::ports::recordings_folder::{FolderCheck, FolderProblem};
 use tracing::warn;
 
+use crate::volume_space::root_exists;
+
 /// Start of the probe file's name.
 const PROBE_PREFIX: &str = ".openrecord-write-check-";
 /// End of the probe file's name.
@@ -50,6 +52,12 @@ fn make(folder: &Path) -> Result<(), FolderProblem> {
             warn!(kind = ?error.kind(), "the recordings folder could not be read");
             return Err(problem(folder, &error, FolderProblem::Unavailable));
         }
+    }
+    // The folder of a drive that is not mounted could be made on the system
+    // disk in its place, and the recordings would go there.
+    if !root_exists(folder) {
+        warn!("the drive of the recordings folder is not there");
+        return Err(FolderProblem::Unavailable);
     }
     fs::create_dir_all(folder).map_err(|error| {
         warn!(kind = ?error.kind(), "the recordings folder could not be made");
@@ -110,11 +118,6 @@ fn problem(folder: &Path, error: &io::Error, otherwise: FolderProblem) -> Folder
         io::ErrorKind::NotFound => FolderProblem::Unavailable,
         _ => otherwise,
     }
-}
-
-/// Whether the root of `folder` (`D:\`, `\\server\share\`, `/`) exists.
-fn root_exists(folder: &Path) -> bool {
-    folder.ancestors().last().is_some_and(Path::exists)
 }
 
 #[cfg(test)]
@@ -211,6 +214,22 @@ mod tests {
         assert!(!root.exists());
     }
 
+    /// Run as root this one would make the folder if it were not refused.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_folder_on_a_drive_that_is_not_mounted_is_unavailable_and_not_made() {
+        let drive = Path::new(if cfg!(target_os = "macos") {
+            "/Volumes/No such drive"
+        } else {
+            "/mnt/no-such-drive"
+        });
+        assert_eq!(
+            FsFolderCheck.prepare(&drive.join("Open Record")),
+            Err(FolderProblem::Unavailable)
+        );
+        assert!(!drive.exists());
+    }
+
     /// Unix only: on Windows a directory's read-only attribute does not
     /// stop files being created in it, and taking the right away needs an
     /// access control list, which the standard library cannot set.
@@ -243,12 +262,5 @@ mod tests {
             assert!(name.ends_with(PROBE_SUFFIX), "{name}");
             assert!(!name.contains(".mp4") && !name.contains(".orjournal"));
         }
-    }
-
-    #[test]
-    fn the_root_of_an_existing_folder_exists() {
-        let dir = TempDir::new("check-root");
-        assert!(root_exists(dir.path()));
-        assert!(!root_exists(Path::new("")));
     }
 }

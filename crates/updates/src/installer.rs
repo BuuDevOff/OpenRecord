@@ -31,6 +31,9 @@ const INSTALLER_LIMIT: u64 = 1024 * 1024 * 1024;
 /// still there, and the program still the old one, when it ended early.
 pub(crate) const STARTED_FILE: &str = "started.txt";
 
+/// The end of a macOS release's file name.
+const DISK_IMAGE: &str = "-macos-arm64.dmg";
+
 /// How an installer is started once it is checked.
 type Launch = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
@@ -61,6 +64,25 @@ impl DownloadingInstaller {
     /// replaces the portable copy at `program` with what they hold.
     #[must_use]
     pub fn windows_portable(folder: PathBuf, program: PathBuf) -> Self {
+        Self::portable(folder, program)
+    }
+
+    /// As [`Self::windows_portable`], for a folder unpacked from a Linux
+    /// release ([`is_unpacked_release`](crate::portable::is_unpacked_release)).
+    #[must_use]
+    pub fn linux_portable(folder: PathBuf, program: PathBuf) -> Self {
+        Self::portable(folder, program)
+    }
+
+    /// Downloads the disk images of macOS into `folder`, over HTTPS only,
+    /// and opens them: the user drags the new version over the old one,
+    /// which macOS lets no program do to itself unseen.
+    #[must_use]
+    pub fn mac_disk_image(folder: PathBuf) -> Self {
+        Self::with(folder, true, Box::new(open_disk_image))
+    }
+
+    fn portable(folder: PathBuf, program: PathBuf) -> Self {
         let launch = move |archive: &Path| replace_and_start(archive, &program);
         Self::with(folder, true, Box::new(launch))
     }
@@ -202,7 +224,10 @@ impl UpdateInstaller for DownloadingInstaller {
     fn launch(&self, installer: &CheckedInstaller) -> Result<(), ApplicationError> {
         info!("starting the update's installer");
         let started = self.folder.join(STARTED_FILE);
-        if let Some(name) = installer.path.file_name().and_then(|name| name.to_str()) {
+        let name = installer.path.file_name().and_then(|name| name.to_str());
+        // Opening a disk image replaces nothing by itself: the old version
+        // started again is no installer that ended early.
+        if let Some(name) = name.filter(|name| !name.ends_with(DISK_IMAGE)) {
             // Without the note the update still installs; only the reason
             // of an early end would not be said.
             if let Err(error) = fs::write(&started, name) {
@@ -259,7 +284,14 @@ fn sha256_of_file(path: &Path) -> io::Result<[u8; 32]> {
 pub(crate) fn is_release_file(name: &str) -> bool {
     let whole = name.strip_suffix(".part").unwrap_or(name);
     whole.starts_with("OpenRecord-")
-        && (whole.ends_with("-setup.exe") || whole.ends_with("-windows-x64.zip"))
+        && [
+            "-setup.exe",
+            "-windows-x64.zip",
+            "-linux-x64.tar.gz",
+            DISK_IMAGE,
+        ]
+        .iter()
+        .any(|end| whole.ends_with(end))
 }
 
 /// A name the release workflow gives its files: letters, digits, `.`, `-`
@@ -285,6 +317,26 @@ fn start_windows_setup(installer: &Path) -> io::Result<()> {
         &std::env::current_exe()?,
     )
     .map(drop)
+}
+
+/// Show the disk image in the Finder, by the full path of the system's
+/// `open`.
+#[cfg(target_os = "macos")]
+fn open_disk_image(image: &Path) -> io::Result<()> {
+    let opened = std::process::Command::new("/usr/bin/open")
+        .arg(image)
+        .status()?;
+    if opened.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("the disk image could not be opened"))
+    }
+}
+
+/// Disk images are opened on macOS only.
+#[cfg(not(target_os = "macos"))]
+fn open_disk_image(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// The Windows setup runs on Windows only.
@@ -445,6 +497,23 @@ mod tests {
         assert_eq!(*f.started.lock().unwrap(), Vec::<PathBuf>::new());
         f.installer.launch(&checked).unwrap();
         assert_eq!(*f.started.lock().unwrap(), vec![f.folder.join(NAME)]);
+    }
+
+    #[test]
+    fn a_disk_image_opened_is_not_an_installer_that_ended_early() {
+        let f = fixture("dmg", Vec::new());
+        fs::create_dir_all(&f.folder).unwrap();
+        for (name, early) in [
+            ("OpenRecord-0.2.0-macos-arm64.dmg", false),
+            ("OpenRecord-0.2.0-linux-x64.tar.gz", true),
+        ] {
+            assert!(is_release_file(name));
+            let path = f.folder.join(name);
+            f.installer.launch(&CheckedInstaller { path }).unwrap();
+            let mut package = package(&f.server, "/x");
+            package.installer.name = name.to_owned();
+            assert_eq!(f.installer.ended_early(&package), early, "{name}");
+        }
     }
 
     /// The installer the app is given, not the one of the other tests:
