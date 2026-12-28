@@ -162,20 +162,21 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
     // One port for both, made once.
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let shared = program.shared_capture.as_ref().unwrap();
-    let first = shared.port(DisplayBackend::IN_TESTS, &clock, &device);
+    let first = shared.ports(DisplayBackend::IN_TESTS, &clock, &device);
     let again =
         beside
             .shared_capture
             .as_ref()
             .unwrap()
-            .port(DisplayBackend::IN_TESTS, &clock, &device);
-    assert!(Arc::ptr_eq(&first, &again));
+            .ports(DisplayBackend::IN_TESTS, &clock, &device);
+    assert!(Arc::ptr_eq(&first.video, &again.video));
+    assert!(Arc::ptr_eq(&first.regions, &again.regions));
     // Made again for the device that replaces a lost one.
     let replacement = Device::create(AdapterPreference::Warp).unwrap();
-    let port = |device| shared.port(DisplayBackend::IN_TESTS, &clock, device);
-    let remade = port(&replacement);
-    assert!(!Arc::ptr_eq(&first, &remade));
-    assert!(Arc::ptr_eq(&remade, &port(&replacement)));
+    let ports = |device| shared.ports(DisplayBackend::IN_TESTS, &clock, device);
+    let remade = ports(&replacement);
+    assert!(!Arc::ptr_eq(&first.video, &remade.video));
+    assert!(Arc::ptr_eq(&remade.video, &ports(&replacement).video));
 
     // The device that replaces a lost one is the canvas's too.
     program.prepared.keep(Prepared {

@@ -17,6 +17,9 @@
 //! The session's events reach every reader; once the source is closed or
 //! its device lost, the next open of that source opens a new session.
 //!
+//! [`SharedRegionPort`] does the same for the regions of the displays
+//! (ADR-0196): one session for each region read, whoever reads it.
+//!
 //! Opens are made one at a time, so two previews opening the same source
 //! together still open it once. Listing sources and asking permissions
 //! go to the port under it unchanged. Nothing here logs a source's name.
@@ -27,6 +30,7 @@
 mod tests;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -37,9 +41,9 @@ use tracing::warn;
 
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
-    CaptureError, CaptureEvent, CapturedVideoFrame, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor,
+    CaptureError, CaptureEvent, CaptureRegion, CapturedVideoFrame, DisplayLayout, PermissionKind,
+    PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 
 /// How often the thread handing frames out checks that its session is
@@ -53,15 +57,55 @@ struct Key {
     source: String,
     cursor: bool,
     frame_rate: FrameRate,
+    /// The part of the source delivered; `None`: all of it.
+    region: Option<CaptureRegion>,
 }
 
 impl Key {
-    fn of(source: &VideoCaptureSourceDescriptor, config: &VideoCaptureConfig) -> Self {
+    fn of(
+        source: &VideoCaptureSourceDescriptor,
+        config: &VideoCaptureConfig,
+        region: Option<CaptureRegion>,
+    ) -> Self {
         Self {
             source: source.id.as_str().to_owned(),
             cursor: config.capture_cursor,
             frame_rate: config.frame_rate,
+            region,
         }
+    }
+}
+
+/// The sessions open, by what they capture. The lock is held across an
+/// open of the port under them, so opens of one source never race.
+#[derive(Default)]
+struct Hubs(futures::lock::Mutex<HashMap<Key, Weak<Hub>>>);
+
+impl Hubs {
+    /// A reader of the session of `region` of `source`, which `open` opens
+    /// when none is shared yet.
+    async fn read(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+        region: Option<CaptureRegion>,
+        open: impl Future<Output = Result<VideoCaptureOpenResult, CaptureError>> + Send,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let key = Key::of(source, &config, region);
+        let mut hubs = self.0.lock().await;
+        hubs.retain(|_, hub| hub.strong_count() > 0);
+        let joined = hubs
+            .get(&key)
+            .and_then(Weak::upgrade)
+            .and_then(|hub| Hub::join(&hub, source, &config));
+        if let Some(joined) = joined {
+            return Ok(joined);
+        }
+        let hub = Arc::new(Hub::new(open.await?));
+        hubs.insert(key, Arc::downgrade(&hub));
+        Hub::join(&hub, source, &config).ok_or_else(|| {
+            CaptureError::InitializationFailed("the shared capture ended as it opened".into())
+        })
     }
 }
 
@@ -69,9 +113,7 @@ impl Key {
 /// source. See the module documentation.
 pub struct SharedCapturePort {
     inner: Arc<dyn VideoCapturePort>,
-    /// The sessions open, by what they capture. Held across an open of
-    /// the port under it, so opens of one source never race.
-    hubs: futures::lock::Mutex<HashMap<Key, Weak<Hub>>>,
+    hubs: Hubs,
 }
 
 impl std::fmt::Debug for SharedCapturePort {
@@ -86,7 +128,7 @@ impl SharedCapturePort {
     pub fn new(inner: Arc<dyn VideoCapturePort>) -> Self {
         Self {
             inner,
-            hubs: futures::lock::Mutex::new(HashMap::new()),
+            hubs: Hubs::default(),
         }
     }
 }
@@ -109,22 +151,49 @@ impl VideoCapturePort for SharedCapturePort {
         source: &VideoCaptureSourceDescriptor,
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
-        let key = Key::of(source, &config);
-        let mut hubs = self.hubs.lock().await;
-        hubs.retain(|_, hub| hub.strong_count() > 0);
-        let joined = hubs
-            .get(&key)
-            .and_then(Weak::upgrade)
-            .and_then(|hub| Hub::join(&hub, source, &config));
-        if let Some(joined) = joined {
-            return Ok(joined);
+        let open = self.inner.open(source, config.clone());
+        self.hubs.read(source, config, None, open).await
+    }
+}
+
+/// A region capture port whose sessions are shared by every open of the
+/// same region of the same display. See the module documentation.
+pub struct SharedRegionPort {
+    inner: Arc<dyn RegionCapturePort>,
+    hubs: Hubs,
+}
+
+impl std::fmt::Debug for SharedRegionPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedRegionPort").finish_non_exhaustive()
+    }
+}
+
+impl SharedRegionPort {
+    /// Share the sessions of `inner`.
+    #[must_use]
+    pub fn new(inner: Arc<dyn RegionCapturePort>) -> Self {
+        Self {
+            inner,
+            hubs: Hubs::default(),
         }
-        let opened = self.inner.open(source, config.clone()).await?;
-        let hub = Arc::new(Hub::new(opened));
-        hubs.insert(key, Arc::downgrade(&hub));
-        Hub::join(&hub, source, &config).ok_or_else(|| {
-            CaptureError::InitializationFailed("the shared capture ended as it opened".into())
-        })
+    }
+}
+
+#[async_trait]
+impl RegionCapturePort for SharedRegionPort {
+    async fn display_layout(&self) -> Result<Vec<DisplayLayout>, ApplicationError> {
+        self.inner.display_layout().await
+    }
+
+    async fn open_region(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+        region: CaptureRegion,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let open = self.inner.open_region(source, config.clone(), region);
+        self.hubs.read(source, config, Some(region), open).await
     }
 }
 

@@ -106,7 +106,11 @@ fn app_canvas(scenes: Arc<SceneService>, clock: &Arc<dyn MediaClock>) -> Program
         widgets: None,
     };
     let canvas = scene_canvas(scenes, None, ports(), CONFIG, Arc::clone(clock));
-    with_scene_inputs(canvas, &scene, DisplayBackend::of_system(), clock, None)
+    with_scene_inputs(
+        canvas,
+        &scene,
+        DisplayBackend::of_system().region_port(clock, None),
+    )
 }
 
 /// What `canvas` shows once its first frame is sent, from when on the

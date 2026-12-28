@@ -28,7 +28,7 @@
 //!   (ADR-0321), and [`CanvasStatuses`] reads their statuses together;
 //! - [`CanvasCapturePort`] opens a source once for every canvas that
 //!   shows it, at the rate of the fastest one, so a camera both canvases
-//!   show is opened once.
+//!   show is opened once, and [`CanvasRegionPort`] a region of a display.
 
 pub mod canvas_capture;
 mod captures;
@@ -44,7 +44,7 @@ mod streams_tests;
 #[cfg(test)]
 mod tests;
 
-pub use canvas_capture::CanvasCapturePort;
+pub use canvas_capture::{CanvasCapturePort, CanvasRegionPort};
 pub use captures::{
     CaptureChanges, CaptureKey, CaptureKind, FailedCapture, Retimed, SharedCaptures,
 };

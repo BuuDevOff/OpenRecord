@@ -15,7 +15,7 @@
 //! The program and every canvas beside it open their display and window
 //! captures through one [`CanvasCapture`] ([`SystemProgram::sharing_captures`]):
 //! a source both canvases show is captured once, at the rate of the
-//! fastest enabled canvas.
+//! fastest enabled canvas, and so is a region of a display.
 //!
 //! Without an H.264 encoder the canvases are composed the same way, each
 //! encoded by a rav1e of its own at the size that encoder keeps up with (ADR-0321).
@@ -28,11 +28,13 @@ mod tests;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::capture::{RegionCapturePort, VideoCapturePort};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::services::multi_canvas::canvas_capture::fastest_enabled;
 use openrecord_application::services::multi_canvas::canvas_capture::FastestRate;
-use openrecord_application::services::multi_canvas::{CanvasCapturePort, LauncherFactory};
+use openrecord_application::services::multi_canvas::{
+    CanvasCapturePort, CanvasRegionPort, LauncherFactory,
+};
 use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_domain::ids::CanvasId;
@@ -49,12 +51,21 @@ use crate::recording::graphics::{Device, DeviceId};
 pub const NO_SCENE_BESIDE: &str =
     "Nothing is on air on this canvas: add a source to its scene first.";
 
-/// The capture port the program and the canvases beside it share, made
+/// What a canvas captures its displays and windows through.
+#[derive(Clone)]
+pub(super) struct Captures {
+    /// Whole displays, and windows.
+    pub(super) video: Arc<dyn VideoCapturePort>,
+    /// The region a display source keeps (ADR-0196).
+    pub(super) regions: Arc<dyn RegionCapturePort>,
+}
+
+/// The capture ports the program and the canvases beside it share, made
 /// on the program's device at the first start that composes a scene, and
 /// again when a start has a new device (the last one was lost).
 pub struct CanvasCapture {
     fastest: FastestRate,
-    port: Mutex<Option<(DeviceId, Arc<dyn VideoCapturePort>)>>,
+    ports: Mutex<Option<(DeviceId, Captures)>>,
 }
 
 impl std::fmt::Debug for CanvasCapture {
@@ -69,37 +80,42 @@ impl CanvasCapture {
     fn new(fastest: FastestRate) -> Self {
         Self {
             fastest,
-            port: Mutex::new(None),
+            ports: Mutex::new(None),
         }
     }
 
     /// Whether a port was made.
     fn is_made(&self) -> bool {
-        self.port
+        self.ports
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_some()
     }
 
-    /// The shared port: `display`'s port on `device`, every open raised
-    /// to the fastest enabled canvas's rate and shared by every canvas.
-    pub(super) fn port(
+    /// The shared ports: `display`'s on `device`, every open raised to the
+    /// fastest enabled canvas's rate and shared by every canvas.
+    pub(super) fn ports(
         &self,
         display: DisplayBackend,
         clock: &Arc<dyn MediaClock>,
         device: &Arc<Device>,
-    ) -> Arc<dyn VideoCapturePort> {
-        let mut kept = self.port.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((made_on, port)) = kept.as_ref() {
+    ) -> Captures {
+        let mut kept = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((made_on, ports)) = kept.as_ref() {
             if *made_on == device.id() {
-                return Arc::clone(port);
+                return ports.clone();
             }
         }
         let inner: Arc<dyn VideoCapturePort> = Arc::from(display.port(clock, Some(device)));
-        let port: Arc<dyn VideoCapturePort> =
-            Arc::new(CanvasCapturePort::new(inner, Arc::clone(&self.fastest)));
-        *kept = Some((device.id(), Arc::clone(&port)));
-        port
+        let ports = Captures {
+            video: Arc::new(CanvasCapturePort::new(inner, Arc::clone(&self.fastest))),
+            regions: Arc::new(CanvasRegionPort::new(
+                display.region_port(clock, Some(device)),
+                Arc::clone(&self.fastest),
+            )),
+        };
+        *kept = Some((device.id(), ports.clone()));
+        ports
     }
 }
 
@@ -142,17 +158,16 @@ impl SystemProgram {
 }
 
 impl SystemProgram {
-    /// The capture port of a start composing a scene on `device`: the
-    /// one shared with the canvases beside the program when it shares
-    /// them, a port of its own otherwise.
-    pub(super) fn capture_port(
-        &self,
-        display: DisplayBackend,
-        device: &Arc<Device>,
-    ) -> Arc<dyn VideoCapturePort> {
+    /// The capture ports of a start composing a scene on `device`: those
+    /// shared with the canvases beside the program when it shares them,
+    /// ports of its own otherwise.
+    pub(super) fn captures(&self, display: DisplayBackend, device: &Arc<Device>) -> Captures {
         match &self.shared_capture {
-            Some(shared) => shared.port(display, &self.clock, device),
-            None => Arc::from(display.port(&self.clock, Some(device))),
+            Some(shared) => shared.ports(display, &self.clock, device),
+            None => Captures {
+                video: Arc::from(display.port(&self.clock, Some(device))),
+                regions: display.region_port(&self.clock, Some(device)),
+            },
         }
     }
 

@@ -129,10 +129,7 @@ fn corner_on(set: &CanvasSet, at: usize) -> (SceneShape, VideoFrame) {
     let device = prepared.composer().expect("WARP ships with Windows");
     let (mut parts, canvas) = software_scene::assemble(
         device,
-        (
-            prepared.display,
-            program.capture_port(prepared.display, device),
-        ),
+        program.captures(prepared.display, device),
         &clock,
         program.scene.as_ref().unwrap(),
         None,
@@ -396,10 +393,10 @@ fn each_canvas_composes_a_scene_a_colour_and_a_stinger_of_its_own() {
         let followed = FollowedProgram::new(Arc::clone(&studio), canvas);
         followed.set_stinger(Some(Arc::new(half_stinger())));
         let shape = SceneShape::of_canvas(VideoPath::SoftwareAv1, program.canvases.as_deref(), id);
-        let port = program.capture_port(prepared.display, device);
+        let captures = program.captures(prepared.display, device);
         let (parts, _canvas) = software_scene::assemble(
             device,
-            (prepared.display, port),
+            captures,
             &clock,
             program.scene.as_ref().unwrap(),
             Some(&followed),

@@ -68,7 +68,11 @@ fn canvas(scene: &SceneSource) -> ProgramCanvas {
         background: [0, 0, 0],
     };
     let canvas = ProgramCanvas::new(Arc::clone(&scene.scenes), ports, config, Arc::clone(&clock));
-    with_scene_inputs(canvas, scene, DisplayBackend::of_system(), &clock, None)
+    with_scene_inputs(
+        canvas,
+        scene,
+        DisplayBackend::of_system().region_port(&clock, None),
+    )
 }
 
 /// The brightest luma of a CPU NV12 frame.
