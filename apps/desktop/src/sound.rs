@@ -31,6 +31,7 @@
 // recording is refused and the engine is not started.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -188,7 +189,13 @@ struct Shared {
     /// The monitor output's owner while the engine runs a saved routing;
     /// closed before the engine stops.
     monitor: Mutex<Option<MonitorOutputs>>,
+    /// The application ends: a start that waits gives up.
+    ending: AtomicBool,
 }
+
+/// How often a start that waits for [`AppAudio::start_keeping`]'s `open`
+/// asks again.
+const ASK_AGAIN: Duration = Duration::from_millis(200);
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Slot> {
@@ -205,6 +212,23 @@ impl Shared {
             slot: Mutex::new(slot),
             changed: Condvar::new(),
             monitor: Mutex::new(None),
+            ending: AtomicBool::new(false),
+        }
+    }
+
+    /// Wait until `open` says yes; no once the application ends first.
+    fn wait_until(&self, open: &dyn Fn() -> bool) -> bool {
+        loop {
+            if open() {
+                return true;
+            }
+            if self.ending.load(Ordering::SeqCst) {
+                return false;
+            }
+            let _ = self
+                .changed
+                .wait_timeout(self.lock(), ASK_AGAIN)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -340,21 +364,25 @@ impl AppAudio {
         encoders: AudioEncoders,
     ) -> Self {
         let sizes = openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes::default();
-        Self::start_keeping(parts, routing, encoders, Arc::new(sizes))
+        Self::start_keeping(parts, routing, encoders, Arc::new(sizes), || true)
     }
 
     /// Start the engine of `parts` on a thread of its own and give it
     /// `routing`, or the default routing when the saved one did not load.
     /// With `routing`, the inputs' buffer sizes chosen in Settings are
     /// kept in `buffers` and the kept ones asked of the engine before the
-    /// routing opens a stream (ADR-0285). Returns at once;
-    /// [`Self::recording_audio`] waits for the start.
+    /// routing opens a stream (ADR-0285). No device is opened before
+    /// `open` says yes: an alpha listens to nothing, and macOS does not
+    /// ask for the computer's sound, while the first page waits for its
+    /// answer (ADR-0380). Returns at once; [`Self::recording_audio`] waits
+    /// for the start.
     #[must_use]
     pub fn start_keeping(
         mut parts: EngineParts,
         routing: Option<Arc<AudioRoutingService>>,
         encoders: AudioEncoders,
         buffers: Arc<dyn BufferSizeStore>,
+        open: impl Fn() -> bool + Send + 'static,
     ) -> Self {
         let max_taps = parts.config.max_taps;
         parts.config.max_taps = engine_taps(max_taps);
@@ -388,6 +416,9 @@ impl AppAudio {
             std::thread::Builder::new()
                 .name("openrecord-audio-start".into())
                 .spawn(move || {
+                    if !shared.wait_until(&open) {
+                        return;
+                    }
                     let (slot, monitor) =
                         start_engine(parts, routing.as_ref(), settings.as_deref());
                     *shared
@@ -864,6 +895,8 @@ impl AppAudio {
     /// stream, after waiting for a start in flight. Later recordings have
     /// no sound. Returns whether an engine was running.
     pub fn stop(&self) -> bool {
+        self.shared.ending.store(true, Ordering::SeqCst);
+        self.shared.changed.notify_all();
         let starter = self
             .starter
             .lock()
@@ -1282,6 +1315,30 @@ mod tests {
             Some(NoSound::Stopped)
         );
         assert!(!audio.stop(), "stopped once");
+    }
+
+    #[test]
+    fn no_device_is_opened_before_the_application_is() {
+        let backend = devices();
+        let open = Arc::new(AtomicBool::new(false));
+        let start = |open: Arc<AtomicBool>| {
+            AppAudio::start_keeping(
+                parts(&backend, AudioEngineConfig::default()),
+                None,
+                encoders(None),
+                Arc::new(openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes::default()),
+                move || open.load(Ordering::SeqCst),
+            )
+        };
+        let closed = start(Arc::clone(&open));
+        std::thread::sleep(ASK_AGAIN * 2);
+        assert!(opened(&backend).is_empty(), "{:?}", opened(&backend));
+        assert!(!closed.stop(), "it ends without having started");
+
+        let audio = start(Arc::clone(&open));
+        open.store(true, Ordering::SeqCst);
+        wait_for_streams(&backend, 1);
+        assert!(audio.stop());
     }
 
     #[test]

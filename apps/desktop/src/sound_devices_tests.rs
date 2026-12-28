@@ -154,7 +154,7 @@ fn a_kept_buffer_size_opens_the_microphone_once_at_that_size() {
     };
     kept.save(&ChosenBufferSizes::from([(microphone, size)]))
         .unwrap();
-    let audio = AppAudio::start_keeping(parts(&backend), Some(routing), encoders(), kept);
+    let audio = AppAudio::start_keeping(parts(&backend), Some(routing), encoders(), kept, || true);
     assert_eq!(
         microphone_periods(&backend),
         [Duration::from_millis(3)],
@@ -177,6 +177,7 @@ fn a_size_chosen_in_settings_reopens_the_microphone_and_is_kept() {
         Some(routing),
         encoders(),
         Arc::clone(&kept) as Arc<dyn BufferSizeStore>,
+        || true,
     );
     assert_eq!(microphone_periods(&backend), [Duration::from_millis(10)]);
     audio.engine(Duration::from_secs(10)).unwrap();
@@ -207,6 +208,7 @@ fn without_a_saved_routing_or_an_engine_the_devices_cannot_be_read() {
         None,
         encoders(),
         Arc::new(InMemoryBufferSizes::default()),
+        || true,
     );
     assert!(audio.device_settings().report().is_err());
     assert!(audio.stop());

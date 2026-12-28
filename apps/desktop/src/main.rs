@@ -261,7 +261,7 @@ fn main() {
     let (services, studio) = studio_wiring::with_kept_studio(previews_on(services, &media_clock));
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
-    let audio = audio_engine(&services, &media_clock, routing.clone());
+    let audio = audio_engine(&services, &media_clock, routing.clone(), run.open());
     services.audio = mixer_services(&services, routing, &audio, run.mode());
     // The playback devices the Monitor bus may be given (ADR-0254), and
     // each input's device and buffer size in Settings > Audio (ADR-0285).
@@ -803,19 +803,24 @@ fn audio_engine(
     services: &UiServices,
     clock: &Arc<dyn MediaClock>,
     routing: Option<Arc<AudioRoutingService>>,
+    open: impl Fn() -> bool + Send + 'static,
 ) -> Arc<sound::AppAudio> {
     let destinations = Arc::clone(&services.destination_service);
-    Arc::new(start_audio(clock, routing).with_opus(opus_outputs::OpusOutputs::new(destinations)))
+    Arc::new(
+        start_audio(clock, routing, open).with_opus(opus_outputs::OpusOutputs::new(destinations)),
+    )
 }
 
 /// Start the audio engine with `routing`, or the default routing when it
 /// did not load, stamped on `clock` (ADR-0074): WASAPI on Windows, with
 /// its mixer thread in MMCSS "Pro Audio"; PipeWire or PulseAudio on Linux
 /// (ADR-0384), which also works when its server starts after the
-/// application; Core Audio on macOS (ADR-0387).
+/// application; Core Audio on macOS (ADR-0387). It opens no device before
+/// `open` says that this version may be used.
 fn start_audio(
     clock: &Arc<dyn MediaClock>,
     routing: Option<Arc<AudioRoutingService>>,
+    open: impl Fn() -> bool + Send + 'static,
 ) -> sound::AppAudio {
     sound::AppAudio::start_keeping(
         sound::EngineParts {
@@ -828,6 +833,7 @@ fn start_audio(
         sound::AudioEncoders::platform(),
         // The buffer sizes chosen in Settings > Audio (ADR-0285).
         sound::kept_buffer_sizes(),
+        open,
     )
 }
 
