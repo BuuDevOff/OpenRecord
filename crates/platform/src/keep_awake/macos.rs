@@ -62,3 +62,28 @@ impl Drop for Assertion {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    /// What macOS says of the assertions taken.
+    fn taken() -> String {
+        let told = Command::new("pmset").args(["-g", "assertions"]).output();
+        String::from_utf8_lossy(&told.unwrap().stdout).into_owned()
+    }
+
+    #[test]
+    #[ignore = "keeps this Mac awake for a moment"]
+    fn macos_lists_the_assertion_until_it_is_dropped_live() {
+        const REASON: &str = "Open Record test assertion";
+        let assertion = Assertion::system(REASON).unwrap();
+        let held = taken();
+        let ours = held.lines().find(|line| line.contains(REASON));
+        assert!(ours.expect("listed").contains(NO_IDLE_SLEEP), "{held}");
+        drop(assertion);
+        assert!(!taken().contains(REASON));
+    }
+}

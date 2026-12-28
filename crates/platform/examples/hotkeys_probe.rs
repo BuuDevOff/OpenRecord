@@ -1,4 +1,4 @@
-//! Registers Ctrl+Shift+R, Ctrl+Shift+7 and F9 with the system for the
+//! Registers Ctrl+Shift+A, Ctrl+Shift+7 and F9 with the system for the
 //! seconds given (10 by default), and prints what became of each and every
 //! press: `cargo run -p openrecord-platform --example hotkeys_probe -- 20`.
 //!
@@ -14,6 +14,9 @@ use openrecord_application::ports::global_hotkeys::{
 use openrecord_platform::SystemGlobalHotkeys;
 
 fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .init();
     let seconds = std::env::args().nth(1).and_then(|text| text.parse().ok());
     let length = Duration::from_secs(seconds.unwrap_or(10));
     let probe = std::thread::spawn(move || {
@@ -38,7 +41,7 @@ fn probe(length: Duration) {
         ..Modifiers::default()
     };
     let bindings: Vec<HotkeyBinding> = [
-        (guard, ChordKey::Letter(b'R')),
+        (guard, ChordKey::Letter(b'A')),
         (guard, ChordKey::Digit(7)),
         (Modifiers::default(), ChordKey::Function(9)),
     ]
