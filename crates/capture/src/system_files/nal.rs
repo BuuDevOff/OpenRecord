@@ -20,6 +20,8 @@ use openrecord_media_core::bitstream::{remove_emulation_prevention, split_annex_
 
 use super::bits::Bytes;
 use super::media::Layout;
+#[cfg(target_os = "linux")]
+use super::media::{Codec, Track};
 use super::video::Fault;
 
 /// Bytes of a slice its header fits in.
@@ -73,6 +75,24 @@ pub(crate) fn of_hvcc(record: &[u8]) -> Option<Vec<&[u8]>> {
         }
     }
     Some(sets)
+}
+
+/// The settings a container gives with `track`, one unit each.
+#[cfg(target_os = "linux")]
+pub(crate) fn settings(track: &Track) -> Vec<Vec<u8>> {
+    // A stream with start codes may have its settings so too.
+    let units = if track.setup.starts_with(&[0, 0]) {
+        units(&track.setup, Layout::StartCodes).ok()
+    } else if track.codec == Codec::H264 {
+        of_avcc(&track.setup)
+    } else {
+        of_hvcc(&track.setup)
+    };
+    let units = units.unwrap_or_default().into_iter();
+    units
+        .filter(|unit| !unit.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect()
 }
 
 /// Reads the bits of a unit. Past its end they are `None`.

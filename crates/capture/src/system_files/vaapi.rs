@@ -21,7 +21,7 @@ mod tests;
 use std::sync::Arc;
 
 use super::media::{Codec, Colour, Layout, Packet, Track};
-use super::nal::{of_avcc, of_hvcc, units};
+use super::nal::{settings, units};
 use super::refusals;
 use super::video::{Fault, Order, Picture, PictureDecoder};
 use card::{Card, Format, Shown, Slot};
@@ -29,8 +29,8 @@ use card::{Card, Format, Shown, Slot};
 /// Open a decoder of `track`, or say in one sentence why none is.
 pub(super) fn open(track: &Track) -> Result<Box<dyn PictureDecoder>, String> {
     let decoder = match track.codec {
-        Codec::H264 => Decoder::<h264::H264>::open(track, of_avcc),
-        _ => Decoder::<hevc::Hevc>::open(track, of_hvcc),
+        Codec::H264 => Decoder::<h264::H264>::open(track),
+        _ => Decoder::<hevc::Hevc>::open(track),
     };
     decoder.ok_or_else(|| refusals::no_decoder(track.codec.name()))
 }
@@ -108,21 +108,8 @@ struct Decoder<S> {
 }
 
 impl<S: Syntax + 'static> Decoder<S> {
-    fn open(
-        track: &Track,
-        sets: impl Fn(&[u8]) -> Option<Vec<&[u8]>>,
-    ) -> Option<Box<dyn PictureDecoder>> {
-        // A stream with start codes may have its settings so too.
-        let setup: Vec<Vec<u8>> = if track.setup.starts_with(&[0, 0]) {
-            units(&track.setup, Layout::StartCodes).ok()
-        } else {
-            sets(&track.setup)
-        }
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|unit| !unit.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect();
+    fn open(track: &Track) -> Option<Box<dyn PictureDecoder>> {
+        let setup = settings(track);
         let mut syntax = S::new();
         for unit in &setup {
             syntax.set(unit);

@@ -1,6 +1,8 @@
 //! The readers of this module, on files written by this project's own
 //! encoders and muxers (the tests of each part are beside it).
 
+#[cfg(target_os = "linux")]
+pub(super) mod cards;
 pub(super) mod support;
 
 use std::path::Path;

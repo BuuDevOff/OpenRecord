@@ -95,9 +95,9 @@ ashpd = { version = "0.14", default-features = false, features = [
     "screencast",
 ] }
 futures.workspace = true
-# Loads libpipewire when a Wayland capture starts, and libva when a video
-# needs the graphics card's decoder (ADR-0394), so the app also starts where
-# they are not installed.
+# Loads libpipewire when a Wayland capture starts, and libva (ADR-0394) or
+# NVIDIA's libraries (ADR-0407) when a video needs the graphics card's
+# decoder, so the app also starts where they are not installed.
 libloading = "0.8"
 # Shared memory with the X server, and the ioctls of video devices.
 libc = "0.2"
