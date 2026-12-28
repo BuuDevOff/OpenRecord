@@ -1,4 +1,5 @@
-//! NVENC on this machine's GPU (ADR-0018).
+//! NVENC on this machine's GPU (ADR-0018), the same tests on Windows and
+//! Linux (ADR-0401).
 //!
 //! `smoke` is the gate for the hand-written FFI: every structure handed to
 //! the driver is followed by 256 bytes of `0xA5`, and any call that changes
@@ -7,7 +8,7 @@
 //! the preset's GOP and rate control, and the bitstream of a few encoded
 //! pictures. Machines without an NVIDIA GPU or driver skip it.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 use std::sync::Arc;
 
@@ -16,10 +17,7 @@ use openrecord_application::ports::encoding::{
     BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset,
     RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
-use openrecord_gpu::d3d11::{
-    AdapterPreference, D3d11Device, TexturePool, TexturePoolConfig, NVIDIA_VENDOR_ID,
-};
-use openrecord_media_core::{ColorSpace, FrameRate, GpuTextureHandle, PixelFormat, VideoFrame};
+use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
 use openrecord_nvenc::bitstream::{self, h264_nal, hevc_nal};
 use openrecord_nvenc::config::Codec;
 use openrecord_nvenc::{NvencBackend, Probe, BUFFER_FORMAT_NV12, NVENC_BACKEND_ID};
@@ -27,10 +25,106 @@ use openrecord_nvenc::{NvencBackend, Probe, BUFFER_FORMAT_NV12, NVENC_BACKEND_ID
 /// The canary pattern written after each structure.
 const CANARY: u8 = 0xA5;
 
+#[cfg(target_os = "linux")]
+mod system {
+    //! Frames in CPU memory, on the first card CUDA lists.
+
+    use super::{Arc, ColorSpace, FrameRate, PixelFormat, VideoFrame};
+
+    pub use openrecord_nvenc::cuda::CudaDevice as Device;
+
+    pub fn device() -> Result<Arc<Device>, String> {
+        Device::create(None).map_err(|error| error.to_string())
+    }
+
+    /// Two blank pictures.
+    pub struct Pictures {
+        data: [Arc<[u8]>; 2],
+        size: (u32, u32),
+    }
+
+    impl Pictures {
+        pub fn new(_device: &Arc<Device>, width: u32, height: u32) -> Self {
+            let blank: Arc<[u8]> = vec![0; (width * height * 3 / 2) as usize].into();
+            Self {
+                data: [Arc::clone(&blank), blank],
+                size: (width, height),
+            }
+        }
+
+        /// Picture `which` as frame `index`.
+        pub fn frame(&self, which: i64, index: i64) -> VideoFrame {
+            VideoFrame::Cpu {
+                format: PixelFormat::Nv12,
+                width: self.size.0,
+                height: self.size.1,
+                stride: self.size.0,
+                data: Arc::clone(&self.data[usize::try_from(which % 2).unwrap()]),
+                color_space: ColorSpace::BT709_SDR,
+                pts: FrameRate::FPS_30.pts(index),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    //! Direct3D 11 textures, on the first NVIDIA adapter.
+
+    use openrecord_gpu::d3d11::{
+        AdapterPreference, TexturePool, TexturePoolConfig, NVIDIA_VENDOR_ID,
+    };
+    use openrecord_media_core::GpuTextureHandle;
+
+    use super::{Arc, ColorSpace, FrameRate, PixelFormat, VideoFrame};
+
+    pub use openrecord_gpu::d3d11::D3d11Device as Device;
+
+    pub fn device() -> Result<Arc<Device>, String> {
+        Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Two blank pictures.
+    pub struct Pictures {
+        textures: [GpuTextureHandle; 2],
+        size: (u32, u32),
+    }
+
+    impl Pictures {
+        pub fn new(device: &Arc<Device>, width: u32, height: u32) -> Self {
+            let pool = TexturePool::new(
+                Arc::clone(device),
+                TexturePoolConfig::nv12_render_target(2, 2),
+            )
+            .unwrap();
+            let texture = || pool.acquire(width, height).unwrap().into_handle();
+            Self {
+                textures: [texture(), texture()],
+                size: (width, height),
+            }
+        }
+
+        /// Picture `which` as frame `index`.
+        pub fn frame(&self, which: i64, index: i64) -> VideoFrame {
+            VideoFrame::Gpu {
+                format: PixelFormat::Nv12,
+                width: self.size.0,
+                height: self.size.1,
+                handle: self.textures[usize::try_from(which % 2).unwrap()].clone(),
+                color_space: ColorSpace::BT709_SDR,
+                pts: FrameRate::FPS_30.pts(index),
+            }
+        }
+    }
+}
+
+use system::{Device, Pictures};
+
 /// The NVIDIA device and a backend with canaries, or `None` (and a
 /// SKIPPED line) when this machine has no NVENC.
-fn backend() -> Option<(Arc<D3d11Device>, NvencBackend, Probe)> {
-    let device = match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
+fn backend() -> Option<(Arc<Device>, NvencBackend, Probe)> {
+    let device = match system::device() {
         Ok(device) => device,
         Err(error) => {
             println!("SKIPPED: no NVIDIA adapter: {error}");
@@ -74,17 +168,6 @@ fn config(codec: VideoCodec, width: u32, height: u32, b_frames: u8) -> VideoEnco
     }
 }
 
-fn frame(handle: &GpuTextureHandle, width: u32, height: u32, index: i64) -> VideoFrame {
-    VideoFrame::Gpu {
-        format: PixelFormat::Nv12,
-        width,
-        height,
-        handle: handle.clone(),
-        color_space: ColorSpace::BT709_SDR,
-        pts: FrameRate::FPS_30.pts(index),
-    }
-}
-
 fn nal_types(codec: VideoCodec, packet: &EncodedPacket) -> Vec<u8> {
     assert_eq!(packet.framing, PacketFraming::LengthPrefixed4);
     bitstream::split_length_prefixed(&packet.data)
@@ -101,7 +184,7 @@ fn nal_types(codec: VideoCodec, packet: &EncodedPacket) -> Vec<u8> {
 /// picture 3 twice in a row (the second time while the first is still
 /// mapped, which takes the copy path), then flush.
 fn encode(
-    device: &Arc<D3d11Device>,
+    device: &Arc<Device>,
     backend: &NvencBackend,
     codec: VideoCodec,
     b_frames: u8,
@@ -113,24 +196,16 @@ fn encode(
         config(codec, width, height, b_frames),
     ))
     .unwrap_or_else(|error| panic!("opening {codec:?} with {b_frames} B-frames: {error}"));
-    let pool = TexturePool::new(
-        Arc::clone(device),
-        TexturePoolConfig::nv12_render_target(2, 2),
-    )
-    .unwrap();
-    let textures = [
-        pool.acquire(width, height).unwrap().into_handle(),
-        pool.acquire(width, height).unwrap().into_handle(),
-    ];
+    let pictures = Pictures::new(device, width, height);
     let mut packets = Vec::new();
     let mut index = 0;
     while index < count {
-        let texture = &textures[usize::try_from(index % 2).unwrap()];
-        encoder.feed(&frame(texture, width, height, index)).unwrap();
+        let which = index;
+        encoder.feed(&pictures.frame(which, index)).unwrap();
         if index == 3 {
             // Same texture again, before draining.
             index += 1;
-            encoder.feed(&frame(texture, width, height, index)).unwrap();
+            encoder.feed(&pictures.frame(which, index)).unwrap();
         }
         encoder.drain(&mut packets).unwrap();
         index += 1;
@@ -328,12 +403,7 @@ fn av1() {
     let record = encoder.codec_config().expect("av1C");
     println!("av1C {record:02x?}");
     assert_eq!((record.len(), record[0]), (4, 0x81));
-    let pool = TexturePool::new(
-        Arc::clone(&device),
-        TexturePoolConfig::nv12_render_target(2, 2),
-    )
-    .unwrap();
-    let texture = pool.acquire(width, height).unwrap().into_handle();
+    let pictures = Pictures::new(&device, width, height);
     let mut packets = Vec::new();
     for index in 0..20 {
         if index == 10 {
@@ -343,9 +413,7 @@ fn av1() {
             };
             encoder.switch_rate(bitrate, true).unwrap();
         }
-        encoder
-            .feed(&frame(&texture, width, height, index))
-            .unwrap();
+        encoder.feed(&pictures.frame(0, index)).unwrap();
         encoder.drain(&mut packets).unwrap();
     }
     encoder.flush(&mut packets).unwrap();
@@ -661,15 +729,7 @@ fn the_rate_switches_while_the_session_runs() {
         return;
     };
     let (width, height) = (256, 144);
-    let pool = TexturePool::new(
-        Arc::clone(&device),
-        TexturePoolConfig::nv12_render_target(2, 2),
-    )
-    .unwrap();
-    let textures = [
-        pool.acquire(width, height).unwrap().into_handle(),
-        pool.acquire(width, height).unwrap().into_handle(),
-    ];
+    let pictures = Pictures::new(&device, width, height);
     let quality = RateControlMode::ConstantQuality { quality: 23 };
     let bitrate = RateControlMode::ConstantBitrate {
         bitrate_kbps: 1_000,
@@ -693,8 +753,7 @@ fn the_rate_switches_while_the_session_runs() {
         let mut packets = Vec::new();
         let mut feed = |encoder: &mut Box<dyn VideoEncoder + Send>, from: i64, to: i64| {
             for index in from..to {
-                let texture = &textures[usize::try_from(index % 2).unwrap()];
-                encoder.feed(&frame(texture, width, height, index)).unwrap();
+                encoder.feed(&pictures.frame(index, index)).unwrap();
                 encoder.drain(&mut packets).unwrap();
             }
         };

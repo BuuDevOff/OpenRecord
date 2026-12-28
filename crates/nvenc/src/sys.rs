@@ -30,6 +30,12 @@
 //!   asserted size, 1552 bytes, only holds with the pointer. No GPU here
 //!   encodes AV1, so these were never read back from a driver.
 //!
+//! - [`CreateInputBuffer`] and [`LockInputBuffer`] with their versions, the
+//!   signatures of their four entry points and [`DEVICE_TYPE_CUDA`]
+//!   (ADR-0401): `nvenc` 0.1.0 alone, its `structs.rs`, `function_table.rs`
+//!   and `enums.rs`. A driver accepts them under the canary of the live
+//!   tests.
+//!
 //! [`ReconfigureParams`] (ADR-0090) embeds [`InitializeParams`], so its
 //! size shows where the two sources differ: `nvenc` 0.1.0 (API 13.0) gives
 //! `NV_ENC_INITIALIZE_PARAMS` a `reserved1[284]` tail, 1800 bytes in all,
@@ -90,7 +96,7 @@
 use std::ffi::{c_char, c_void};
 use std::mem::{align_of, offset_of, size_of};
 
-use windows::core::GUID;
+use crate::guid::Guid;
 
 /// `NVENCAPI_MAJOR_VERSION`.
 pub const API_MAJOR: u32 = 13;
@@ -131,6 +137,10 @@ pub mod version {
     pub const RECONFIGURE_PARAMS: u32 = struct_version(2) | LAYOUT_V2;
     /// `NV_ENC_CREATE_BITSTREAM_BUFFER_VER`.
     pub const CREATE_BITSTREAM_BUFFER: u32 = struct_version(1);
+    /// `NV_ENC_CREATE_INPUT_BUFFER_VER`.
+    pub const CREATE_INPUT_BUFFER: u32 = struct_version(2);
+    /// `NV_ENC_LOCK_INPUT_BUFFER_VER`.
+    pub const LOCK_INPUT_BUFFER: u32 = struct_version(1);
     /// `NV_ENC_REGISTER_RESOURCE_VER`.
     pub const REGISTER_RESOURCE: u32 = struct_version(5);
     /// `NV_ENC_MAP_INPUT_RESOURCE_VER`.
@@ -145,31 +155,31 @@ pub mod version {
 
 /// Codec, profile and preset GUIDs.
 pub mod guid {
-    use windows::core::GUID;
+    use crate::guid::Guid;
 
     /// `NV_ENC_CODEC_H264_GUID`.
-    pub const CODEC_H264: GUID = GUID::from_u128(0x6bc8_2762_4e63_4ca4_aa85_1e50_f321_f6bf);
+    pub const CODEC_H264: Guid = Guid::from_u128(0x6bc8_2762_4e63_4ca4_aa85_1e50_f321_f6bf);
     /// `NV_ENC_CODEC_HEVC_GUID`.
-    pub const CODEC_HEVC: GUID = GUID::from_u128(0x790c_dc88_4522_4d7b_9425_bda9_975f_7603);
+    pub const CODEC_HEVC: Guid = Guid::from_u128(0x790c_dc88_4522_4d7b_9425_bda9_975f_7603);
     /// `NV_ENC_CODEC_AV1_GUID`.
-    pub const CODEC_AV1: GUID = GUID::from_u128(0x0a35_2289_0aa7_4759_862d_5d15_cd16_d254);
+    pub const CODEC_AV1: Guid = Guid::from_u128(0x0a35_2289_0aa7_4759_862d_5d15_cd16_d254);
     /// `NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID`.
-    pub const PROFILE_AUTOSELECT: GUID = GUID::from_u128(0xbfd6_f8e7_233c_4341_8b3e_4818_5238_03f4);
+    pub const PROFILE_AUTOSELECT: Guid = Guid::from_u128(0xbfd6_f8e7_233c_4341_8b3e_4818_5238_03f4);
     /// `NV_ENC_H264_PROFILE_HIGH_GUID`.
-    pub const H264_PROFILE_HIGH: GUID = GUID::from_u128(0xe7cb_c309_4f7a_4b89_af2a_d537_c92b_e310);
+    pub const H264_PROFILE_HIGH: Guid = Guid::from_u128(0xe7cb_c309_4f7a_4b89_af2a_d537_c92b_e310);
     /// `NV_ENC_HEVC_PROFILE_MAIN_GUID`.
-    pub const HEVC_PROFILE_MAIN: GUID = GUID::from_u128(0xb514_c39a_b55b_40fa_878f_f125_3b4d_fdec);
+    pub const HEVC_PROFILE_MAIN: Guid = Guid::from_u128(0xb514_c39a_b55b_40fa_878f_f125_3b4d_fdec);
     /// `NV_ENC_AV1_PROFILE_MAIN_GUID`.
-    pub const AV1_PROFILE_MAIN: GUID = GUID::from_u128(0x5f2a_39f5_f14e_4f95_9a9e_b76d_568f_cf97);
+    pub const AV1_PROFILE_MAIN: Guid = Guid::from_u128(0x5f2a_39f5_f14e_4f95_9a9e_b76d_568f_cf97);
     /// `NV_ENC_PRESET_P1_GUID` to `NV_ENC_PRESET_P7_GUID`, fastest first.
-    pub const PRESETS: [GUID; 7] = [
-        GUID::from_u128(0xfc0a_8d3e_45f8_4cf8_80c7_2988_7159_0ebf),
-        GUID::from_u128(0xf581_cfb8_88d6_4381_93f0_df13_f9c2_7dab),
-        GUID::from_u128(0x3685_0110_3a07_441f_94d5_3670_631f_91f6),
-        GUID::from_u128(0x90a7_b826_df06_4862_b9d2_cd6d_73a0_8681),
-        GUID::from_u128(0x21c6_e6b4_297a_4cba_998f_b6cb_de72_ade3),
-        GUID::from_u128(0x8e75_c279_6299_4ab6_8302_0b21_5a33_5cf5),
-        GUID::from_u128(0x8484_8c12_6f71_4c13_931b_53e2_83f5_7974),
+    pub const PRESETS: [Guid; 7] = [
+        Guid::from_u128(0xfc0a_8d3e_45f8_4cf8_80c7_2988_7159_0ebf),
+        Guid::from_u128(0xf581_cfb8_88d6_4381_93f0_df13_f9c2_7dab),
+        Guid::from_u128(0x3685_0110_3a07_441f_94d5_3670_631f_91f6),
+        Guid::from_u128(0x90a7_b826_df06_4862_b9d2_cd6d_73a0_8681),
+        Guid::from_u128(0x21c6_e6b4_297a_4cba_998f_b6cb_de72_ade3),
+        Guid::from_u128(0x8e75_c279_6299_4ab6_8302_0b21_5a33_5cf5),
+        Guid::from_u128(0x8484_8c12_6f71_4c13_931b_53e2_83f5_7974),
     ];
 }
 
@@ -292,6 +302,8 @@ pub mod pic_flag {
 pub const BUFFER_FORMAT_NV12: u32 = 1;
 /// `NV_ENC_DEVICE_TYPE_DIRECTX`.
 pub const DEVICE_TYPE_DIRECTX: u32 = 0;
+/// `NV_ENC_DEVICE_TYPE_CUDA`.
+pub const DEVICE_TYPE_CUDA: u32 = 1;
 /// `NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX`.
 pub const INPUT_RESOURCE_TYPE_DIRECTX: u32 = 0;
 /// `NV_ENC_INPUT_IMAGE` (`NV_ENC_BUFFER_USAGE`).
@@ -635,7 +647,7 @@ pub struct EncodeConfig {
     /// `version`.
     pub version: u32,
     /// `profileGUID`.
-    pub profile_guid: GUID,
+    pub profile_guid: Guid,
     /// `gopLength`.
     pub gop_length: u32,
     /// `frameIntervalP`.
@@ -679,9 +691,9 @@ pub struct InitializeParams {
     /// `version`.
     pub version: u32,
     /// `encodeGUID`.
-    pub encode_guid: GUID,
+    pub encode_guid: Guid,
     /// `presetGUID`.
-    pub preset_guid: GUID,
+    pub preset_guid: Guid,
     /// `encodeWidth`.
     pub encode_width: u32,
     /// `encodeHeight`.
@@ -766,6 +778,52 @@ pub struct CreateBitstreamBuffer {
     pub bitstream_buffer_ptr: *mut c_void,
     /// `reserved1[58]`.
     pub reserved1: [u32; 58],
+    /// `reserved2[64]`.
+    pub reserved2: [*mut c_void; 64],
+}
+
+/// `NV_ENC_CREATE_INPUT_BUFFER`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CreateInputBuffer {
+    /// `version`.
+    pub version: u32,
+    /// `width`.
+    pub width: u32,
+    /// `height`.
+    pub height: u32,
+    /// `memoryHeap` (deprecated).
+    pub memory_heap: u32,
+    /// `bufferFmt`.
+    pub buffer_fmt: u32,
+    /// `reserved`.
+    pub reserved: u32,
+    /// `inputBuffer`: written by the driver.
+    pub input_buffer: *mut c_void,
+    /// `pSysMemBuffer`.
+    pub sys_mem_buffer: *mut c_void,
+    /// `reserved1[58]`.
+    pub reserved1: [u32; 58],
+    /// `reserved2[63]`.
+    pub reserved2: [*mut c_void; 63],
+}
+
+/// `NV_ENC_LOCK_INPUT_BUFFER`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct LockInputBuffer {
+    /// `version`.
+    pub version: u32,
+    /// `doNotWait` and reserved bit fields.
+    pub flags: u32,
+    /// `inputBuffer`.
+    pub input_buffer: *mut c_void,
+    /// `bufferDataPtr`: written by the driver.
+    pub buffer_data_ptr: *mut c_void,
+    /// `pitch`: written by the driver.
+    pub pitch: u32,
+    /// `reserved1[251]`.
+    pub reserved1: [u32; 251],
     /// `reserved2[64]`.
     pub reserved2: [*mut c_void; 64],
 }
@@ -943,7 +1001,7 @@ pub struct OpenSessionParams {
     pub version: u32,
     /// `deviceType`.
     pub device_type: u32,
-    /// `device`: the `ID3D11Device`.
+    /// `device`: the `ID3D11Device` or the CUDA context.
     pub device: *mut c_void,
     /// `reserved`.
     pub reserved: *mut c_void,
@@ -978,13 +1036,13 @@ pub struct FunctionList {
         Option<unsafe extern "system" fn(Encoder, count: *mut u32) -> Status>,
     /// `nvEncGetEncodeProfileGUIDCount`.
     pub get_encode_profile_guid_count:
-        Option<unsafe extern "system" fn(Encoder, codec: GUID, count: *mut u32) -> Status>,
+        Option<unsafe extern "system" fn(Encoder, codec: Guid, count: *mut u32) -> Status>,
     /// `nvEncGetEncodeProfileGUIDs`.
     pub get_encode_profile_guids: Option<
         unsafe extern "system" fn(
             Encoder,
-            codec: GUID,
-            guids: *mut GUID,
+            codec: Guid,
+            guids: *mut Guid,
             capacity: u32,
             count: *mut u32,
         ) -> Status,
@@ -993,19 +1051,19 @@ pub struct FunctionList {
     pub get_encode_guids: Option<
         unsafe extern "system" fn(
             Encoder,
-            guids: *mut GUID,
+            guids: *mut Guid,
             capacity: u32,
             count: *mut u32,
         ) -> Status,
     >,
     /// `nvEncGetInputFormatCount`.
     pub get_input_format_count:
-        Option<unsafe extern "system" fn(Encoder, codec: GUID, count: *mut u32) -> Status>,
+        Option<unsafe extern "system" fn(Encoder, codec: Guid, count: *mut u32) -> Status>,
     /// `nvEncGetInputFormats`.
     pub get_input_formats: Option<
         unsafe extern "system" fn(
             Encoder,
-            codec: GUID,
+            codec: Guid,
             formats: *mut u32,
             capacity: u32,
             count: *mut u32,
@@ -1015,20 +1073,20 @@ pub struct FunctionList {
     pub get_encode_caps: Option<
         unsafe extern "system" fn(
             Encoder,
-            codec: GUID,
+            codec: Guid,
             param: *mut CapsParam,
             value: *mut i32,
         ) -> Status,
     >,
     /// `nvEncGetEncodePresetCount`.
     pub get_encode_preset_count:
-        Option<unsafe extern "system" fn(Encoder, codec: GUID, count: *mut u32) -> Status>,
+        Option<unsafe extern "system" fn(Encoder, codec: Guid, count: *mut u32) -> Status>,
     /// `nvEncGetEncodePresetGUIDs`.
     pub get_encode_preset_guids: Option<
         unsafe extern "system" fn(
             Encoder,
-            codec: GUID,
-            guids: *mut GUID,
+            codec: Guid,
+            guids: *mut Guid,
             capacity: u32,
             count: *mut u32,
         ) -> Status,
@@ -1039,9 +1097,11 @@ pub struct FunctionList {
     pub initialize_encoder:
         Option<unsafe extern "system" fn(Encoder, params: *mut InitializeParams) -> Status>,
     /// `nvEncCreateInputBuffer`.
-    pub create_input_buffer: Unused,
+    pub create_input_buffer:
+        Option<unsafe extern "system" fn(Encoder, params: *mut CreateInputBuffer) -> Status>,
     /// `nvEncDestroyInputBuffer`.
-    pub destroy_input_buffer: Unused,
+    pub destroy_input_buffer:
+        Option<unsafe extern "system" fn(Encoder, buffer: *mut c_void) -> Status>,
     /// `nvEncCreateBitstreamBuffer`.
     pub create_bitstream_buffer:
         Option<unsafe extern "system" fn(Encoder, params: *mut CreateBitstreamBuffer) -> Status>,
@@ -1057,9 +1117,11 @@ pub struct FunctionList {
     /// `nvEncUnlockBitstream`.
     pub unlock_bitstream: Option<unsafe extern "system" fn(Encoder, buffer: *mut c_void) -> Status>,
     /// `nvEncLockInputBuffer`.
-    pub lock_input_buffer: Unused,
+    pub lock_input_buffer:
+        Option<unsafe extern "system" fn(Encoder, params: *mut LockInputBuffer) -> Status>,
     /// `nvEncUnlockInputBuffer`.
-    pub unlock_input_buffer: Unused,
+    pub unlock_input_buffer:
+        Option<unsafe extern "system" fn(Encoder, buffer: *mut c_void) -> Status>,
     /// `nvEncGetEncodeStats`.
     pub get_encode_stats: Unused,
     /// `nvEncGetSequenceParams`.
@@ -1108,8 +1170,8 @@ pub struct FunctionList {
     pub get_encode_preset_config_ex: Option<
         unsafe extern "system" fn(
             Encoder,
-            codec: GUID,
-            preset: GUID,
+            codec: Guid,
+            preset: Guid,
             tuning: u32,
             config: *mut PresetConfig,
         ) -> Status,
@@ -1152,6 +1214,8 @@ plain!(
     InitializeParams,
     ReconfigureParams,
     CreateBitstreamBuffer,
+    CreateInputBuffer,
+    LockInputBuffer,
     RegisterResource,
     MapInputResource,
     PicParams,
@@ -1225,7 +1289,7 @@ macro_rules! layout {
     };
 }
 
-layout!(GUID, size 16, align 4);
+layout!(Guid, size 16, align 4);
 layout!(CapsParam, size 256, align 4, caps_to_query @ 4, reserved @ 8);
 layout!(Qp, size 12, align 4);
 layout!(
@@ -1294,6 +1358,16 @@ layout!(
     CreateBitstreamBuffer, size 776, align 8,
     size @ 4, memory_heap @ 8, bitstream_buffer @ 16, bitstream_buffer_ptr @ 24,
     reserved1 @ 32, reserved2 @ 264,
+);
+layout!(
+    CreateInputBuffer, size 776, align 8,
+    width @ 4, height @ 8, memory_heap @ 12, buffer_fmt @ 16, input_buffer @ 24,
+    sys_mem_buffer @ 32, reserved1 @ 40, reserved2 @ 272,
+);
+layout!(
+    LockInputBuffer, size 1544, align 8,
+    flags @ 4, input_buffer @ 8, buffer_data_ptr @ 16, pitch @ 24, reserved1 @ 28,
+    reserved2 @ 1032,
 );
 layout!(
     RegisterResource, size 1536, align 8,
@@ -1369,6 +1443,8 @@ mod tests {
         assert_eq!(version::PRESET_CONFIG, 0xF005_000D);
         assert_eq!(version::PIC_PARAMS, 0xF007_000D);
         assert_eq!(version::LOCK_BITSTREAM, 0xF002_000D);
+        assert_eq!(version::CREATE_INPUT_BUFFER, 0x7002_000D);
+        assert_eq!(version::LOCK_INPUT_BUFFER, 0x7001_000D);
         assert_eq!(version::REGISTER_RESOURCE, 0x7005_000D);
         assert_eq!(version::MAP_INPUT_RESOURCE, 0x7004_000D);
     }

@@ -279,7 +279,7 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
     };
     if config.input_pixel_format != PixelFormat::Nv12 {
         return reject(format!(
-            "NVENC reads NV12 textures here, not {:?}",
+            "NVENC reads NV12 pictures here, not {:?}",
             config.input_pixel_format
         ));
     }

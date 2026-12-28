@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-nvenc"
-description = "NVIDIA NVENC H.264 and HEVC encoder reading Direct3D 11 textures (ADR-0018)."
+description = "NVIDIA NVENC H.264, HEVC and AV1 encoder of Windows (ADR-0018) and Linux (ADR-0401)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -30,9 +30,18 @@ windows = { workspace = true, features = [
     "Win32_System_LibraryLoader",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Loads libnvidia-encode and libcuda of the NVIDIA driver when NVENC is
+# asked for, so the app also starts where they are not installed (ADR-0401).
+libloading = "0.8"
+
 [dev-dependencies]
 # Block-on executor for the async factory methods in tests.
 futures.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The live test writes MP4 files for ffmpeg to decode.
+openrecord-muxing.workspace = true
 
 [lints]
 workspace = true

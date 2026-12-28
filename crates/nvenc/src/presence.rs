@@ -2,9 +2,10 @@
 //! (ADR-0167).
 //!
 //! [`NvencDriverProbe`] asks the library loader ([`crate::library`]): it
-//! loads `nvEncodeAPI64.dll` from System32 and reads the newest API
-//! version the driver supports. It opens no encode session and starts no
-//! encoder; whether a codec is usable on a given adapter stays the
+//! loads the NVENC library of the driver and reads the newest API version it
+//! supports. On Linux the sessions also need the driver's CUDA library, so
+//! NVENC is absent without it (ADR-0401). It opens no encode session and
+//! starts no encoder; whether a codec is usable on a given adapter stays the
 //! encoder probe's question (ADR-0018).
 
 use openrecord_application::ports::system_capabilities::{EncoderCapabilities, NvencPresence};
@@ -17,6 +18,11 @@ pub struct NvencDriverProbe;
 
 impl EncoderCapabilities for NvencDriverProbe {
     fn nvenc(&self) -> NvencPresence {
+        #[cfg(target_os = "linux")]
+        if let Err(error) = crate::cuda::library() {
+            tracing::info!(%error, "NVENC cannot be used");
+            return NvencPresence::Absent;
+        }
         presence(&library().map(Library::max_supported_version))
     }
 }
