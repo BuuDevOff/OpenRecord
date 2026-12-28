@@ -275,6 +275,47 @@ fn a_chord_follows_its_letter_to_another_layout_live() {
 }
 
 #[test]
+#[ignore = "starts an X server of its own; needs xdotool and setxkbmap"]
+fn a_chord_is_heard_in_the_second_of_two_layouts_live() {
+    let server = Server::start();
+    // The keyboard xdotool presses the keys of, and the one of all.
+    for device in ["5", "3"] {
+        server.run("setxkbmap", &["-device", device, "us,ru"]);
+    }
+    let registration = server.register(&[binding(1, CONTROL, ChordKey::Letter(b'A'))]);
+    let (x, _) = x11rb::connect(Some(&server.display)).unwrap();
+    x.xkb_use_extension(1, 0).unwrap().reply().unwrap();
+    let press = || {
+        server.run(
+            "xdotool",
+            &["keydown", "ctrl", "key", "38", "keyup", "ctrl"],
+        )
+    };
+    press();
+    assert_eq!(next(&registration), Some(1));
+    let no_keys = ModMask::from(0_u16);
+    for device in [5, 3] {
+        x.xkb_latch_lock_state(
+            device,
+            no_keys,
+            no_keys,
+            true,
+            xkb::Group::M2,
+            no_keys,
+            false,
+            0,
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    }
+    let state = x.xkb_get_state(5).unwrap().reply().unwrap();
+    assert_eq!(state.group, xkb::Group::M2, "the second layout is on");
+    press();
+    assert_eq!(next(&registration), Some(1));
+}
+
+#[test]
 #[ignore = "starts an X server of its own"]
 fn a_server_that_ends_ends_the_registration_live() {
     let server = Server::start();

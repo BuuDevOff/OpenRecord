@@ -1,6 +1,7 @@
-//! Registers Ctrl+Shift+A, Ctrl+Shift+7 and F9 with the system for the
-//! seconds given (10 by default), and prints what became of each and every
-//! press: `cargo run -p openrecord-platform --example hotkeys_probe -- 20`.
+//! Registers Ctrl+Shift+A, Ctrl+Shift+7, F9 and Ctrl+Shift+F9 with the
+//! system for the seconds given (10 by default), and prints what became of
+//! each and every press:
+//! `cargo run -p openrecord-platform --example hotkeys_probe -- 20`.
 //!
 //! On macOS it runs an application's run loop on the main thread, as the
 //! window does; it shows nothing. A second one running meanwhile finds the
@@ -44,6 +45,7 @@ fn probe(length: Duration) {
         (guard, ChordKey::Letter(b'A')),
         (guard, ChordKey::Digit(7)),
         (Modifiers::default(), ChordKey::Function(9)),
+        (guard, ChordKey::Function(9)),
     ]
     .into_iter()
     .zip(1..)
