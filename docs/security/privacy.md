@@ -81,6 +81,7 @@ atomically, so a crash leaves the old or the new contents.
 | `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed, or reset with the destinations | Yes, with the destinations |
 | `studio.json` | Studio mode: on or off, the scene and the transition of each canvas, by number | None | Changed, or reset with the scene collections | Yes, with the scene collections |
 | `audio-buffers.json` | The buffer size chosen for each audio input, by number | None | Changed, or reset with the audio routing | Yes, with the audio routing |
+| `data/clips.json` | The favourite clips, the clips saved (their size and date) and the programs seen in full screen while clips were on, with the names the user gave them (ADR-0389) | The paths of the clips; the file names of programs, never a window title | A program until **Forget** or 200 newer ones; a clip that is no favourite until it is deleted in the app, or found gone when a space limit is applied | No |
 | `data/library.json` | What the recordings library read of the finished recordings of the 8 folders listed last: size, dates, length, tracks (ADR-0322) | The folders' paths and the recordings' file names | A recording leaves it at the next list after it is gone from its folder; deleting the file loses nothing | No |
 | `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
@@ -111,6 +112,13 @@ window titles, paths, device names and channel names in it. It never
 holds what the credential store keeps. It does hold the addresses of
 browser sources, network streams and network sounds as they were typed,
 and a private token in one with it; so does an exported scene file.
+
+### The Windows registry
+
+**Start with Windows**, off by default, writes the path of the program to the
+value `Open Record` of the user's key
+`Software\Microsoft\Windows\CurrentVersion\Run`, and turning it off removes
+the value (ADR-0391).
 
 ### The operating system's credential store
 
@@ -186,9 +194,11 @@ too:
    files.
 4. Remove the virtual camera from its page before uninstalling, if it
    was installed: this removes its registry keys and its DLL.
-5. Delete what is left of Open Record in the temporary folder: the
+5. Turn off **Start with Windows** in Settings > Recording before
+   uninstalling, if it is on.
+6. Delete what is left of Open Record in the temporary folder: the
    `OpenRecord-update` and `OpenRecord-browser-source` folders, and any
    `openrecord-settings-check-` folder a crash left.
 
-The uninstaller doing steps 1, 2 and 4 itself is a gap listed in the
+The uninstaller doing steps 1, 2, 4 and 5 itself is a gap listed in the
 threat model (section 7).

@@ -39,6 +39,7 @@ mod d3d;
 pub mod device_capture;
 mod displays;
 pub mod duplication;
+mod front_program;
 mod game;
 mod gpu_delivery;
 mod hdr_display;
@@ -79,6 +80,7 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 pub use capabilities::WindowsCaptureCapabilities;
+pub use front_program::WindowsFrontPrograms;
 pub use protection::WindowsContentProtection;
 pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 

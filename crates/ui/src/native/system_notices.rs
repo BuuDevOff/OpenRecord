@@ -57,6 +57,13 @@ pub enum BackgroundEvent {
     DelayClipSaved,
     /// It could not be saved.
     DelayClipFailed,
+    /// The clips saved are near the space the user gave them, or past it:
+    /// the next ones make the oldest go (ADR-0389).
+    ClipsNearLimit,
+    /// The oldest clips went to the recycle bin to make room.
+    ClipsRemoved,
+    /// The clips are past their limit, and none could be moved there.
+    ClipsNotRemoved,
     /// A file of the settings could not be read as Open Record started: it
     /// was moved aside, and what it held starts again.
     SetAside(SavedFile),
@@ -141,7 +148,7 @@ impl SettingsNews {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::ReplaySaved,
         Self::ReplayFailed,
         Self::RemuxFinished,
@@ -161,6 +168,9 @@ impl BackgroundEvent {
         Self::NoSound,
         Self::DelayClipSaved,
         Self::DelayClipFailed,
+        Self::ClipsNearLimit,
+        Self::ClipsRemoved,
+        Self::ClipsNotRemoved,
         Self::SetAside(SavedFile::Settings),
         Self::SetAside(SavedFile::Channels),
         Self::SetAside(SavedFile::Audio),
@@ -187,7 +197,12 @@ impl BackgroundEvent {
             }
             Self::TitleNotSet(_) | Self::ChannelDropped => NoticeTopic::Stream,
             Self::InputMissing | Self::InputBack | Self::NoSound => NoticeTopic::Sound,
-            Self::LowSpaceStop | Self::SetAside(_) | Self::Settings(_) => NoticeTopic::Storage,
+            Self::ClipsNearLimit
+            | Self::ClipsRemoved
+            | Self::ClipsNotRemoved
+            | Self::LowSpaceStop
+            | Self::SetAside(_)
+            | Self::Settings(_) => NoticeTopic::Storage,
         }
     }
 
@@ -246,6 +261,15 @@ impl BackgroundEvent {
                 Key::SystemNoticeDelayClipFailed,
                 Key::SystemNoticeDelayClipFailedBody,
             ),
+            Self::ClipsNearLimit => (Key::SystemNoticeClipsNear, Key::SystemNoticeClipsNearBody),
+            Self::ClipsRemoved => (
+                Key::SystemNoticeClipsRemoved,
+                Key::SystemNoticeClipsRemovedBody,
+            ),
+            Self::ClipsNotRemoved => (
+                Key::SystemNoticeClipsNotRemoved,
+                Key::SystemNoticeClipsNotRemovedBody,
+            ),
             Self::SetAside(SavedFile::Settings) => (
                 Key::SystemNoticeSettingsAside,
                 Key::SystemNoticeSettingsAsideBody,
@@ -283,6 +307,7 @@ impl BackgroundEvent {
             | Self::RemuxFinished
             | Self::InputBack
             | Self::DelayClipSaved
+            | Self::ClipsRemoved
             | Self::Settings(SettingsNews::Imported | SettingsNews::Reset) => {
                 NotificationTone::Done
             }
@@ -294,6 +319,8 @@ impl BackgroundEvent {
             Self::TitleNotSet(_)
             | Self::ChannelDropped
             | Self::LowSpaceStop
+            | Self::ClipsNearLimit
+            | Self::ClipsNotRemoved
             | Self::InputMissing
             | Self::SetAside(_)
             | Self::Settings(_) => NotificationTone::Warning,

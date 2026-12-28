@@ -17,9 +17,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_book::ClipBook;
 use openrecord_application::ports::clip_notice::ClipFeedback;
 use openrecord_application::ports::clip_player::ClipPlayer;
 use openrecord_application::ports::clips::ClipStatus;
@@ -87,6 +89,20 @@ pub trait RecordingRemuxer: Send + Sync {
         target: Container,
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure>;
+
+    /// Keep only the part of `source` between the two times, in a new file
+    /// next to it, without encoding it again (ADR-0390). Blocks as
+    /// [`Self::remux`] does.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure>;
 }
 
 impl RecordingRemuxer for RemuxService {
@@ -101,6 +117,15 @@ impl RecordingRemuxer for RemuxService {
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure> {
         RemuxService::remux(self, source, target, cancel)
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        RemuxService::cut(self, source, part, cancel)
     }
 }
 
@@ -253,12 +278,19 @@ pub struct MediaServices {
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
-    /// The library's Convert to MP4.
+    /// The library's Convert to MP4 and Save this part.
     pub remux: Option<Arc<dyn RecordingRemuxer>>,
     /// The library's Export stems.
     pub stems: Option<Arc<dyn RecordingStemExporter>>,
     /// The library's Delete.
     pub files: Option<Arc<dyn RecordingFiles>>,
+    /// The favourites, the clips and the programs remembered (ADR-0389).
+    pub book: Option<Arc<dyn ClipBook>>,
+    /// Whether the Mobile canvas can be clipped beside the program's
+    /// (ADR-0392).
+    pub clips_mobile: bool,
+    /// Whether this build tells which game is in full screen.
+    pub knows_games: bool,
     /// The library's Open folder and Show in folder.
     pub opener: Arc<dyn FolderOpener>,
 }
@@ -281,6 +313,9 @@ impl MediaServices {
             remux: None,
             stems: None,
             files: None,
+            book: None,
+            clips_mobile: false,
+            knows_games: false,
             opener: Arc::new(SystemFolderOpener),
         }
     }
@@ -307,6 +342,9 @@ impl std::fmt::Debug for MediaServices {
             .field("remux", &self.remux.is_some())
             .field("stems", &self.stems.is_some())
             .field("files", &self.files.is_some())
+            .field("book", &self.book.is_some())
+            .field("clips_mobile", &self.clips_mobile)
+            .field("knows_games", &self.knows_games)
             .finish_non_exhaustive()
     }
 }

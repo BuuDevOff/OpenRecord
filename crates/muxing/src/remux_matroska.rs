@@ -39,7 +39,7 @@ use openrecord_media_core::{
 };
 
 use super::{
-    build, children, find, read_movie, DefragmentError, Defragmented, Result, Run, Sample,
+    children, find, read_movie, DefragmentError, Defragmented, Parts, Result, Run, Sample,
 };
 use crate::fmp4_multitrack::init_segment;
 use crate::matroska_scan::{
@@ -84,6 +84,12 @@ fn read_error(error: MatroskaReadError) -> DefragmentError {
 ///
 /// Why it cannot be remuxed; see the module documentation.
 pub fn plan_matroska_remux<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
+    matroska_parts(input)?.plan()
+}
+
+/// Read `input`, a finished Matroska or WebM file, as the tracks and the
+/// runs of an MP4.
+pub(super) fn matroska_parts<R: Read + Seek>(input: &mut R) -> Result<Parts> {
     let scan = scan_matroska_reader(input, MAX_ELEMENT).map_err(read_error)?;
     let file_len = input.seek(SeekFrom::End(0))?;
     if (scan.readable_len as u64) < file_len {
@@ -149,7 +155,12 @@ pub fn plan_matroska_remux<R: Read + Seek>(input: &mut R) -> Result<Defragmented
             }
         }
     }
-    build(&ftyp, &movie, runs, file_len)
+    Ok(Parts {
+        ftyp,
+        movie,
+        runs,
+        source_len: file_len,
+    })
 }
 
 /// The codec record of `track`: its `CodecPrivate`.

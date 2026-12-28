@@ -168,15 +168,19 @@
 //!   },
 //!   "recording_codec": "vp9",
 //!   "clipping": false,
-//!   "clips": { "tracks": [1, 3], "lengths": [15, 30, 60], "notice": true, "sound": false }
+//!   "clips": { "canvases": "program", "tracks": [1, 3], "lengths": [15, 30, 60], "game": true,
+//!     "notice": true, "sound": false, "with_games": false, "game_folders": true,
+//!     "in_background": false, "max_gib": 50 }
 //! }
 //! ```
 //!
 //! `clips` holds the choices about saved clips (ADR-0364): the recorded
 //! tracks they keep by identifier, increasing (`null` for every one), the
-//! three shorter lengths in seconds, 1 to 1200, and whether a notice shows
-//! and a sound plays. It is `null` while nothing was changed. Version 33 is
-//! the same without it.
+//! three shorter lengths in seconds, 1 to 1200, whether the full-screen
+//! game is shown, whether a notice shows and a sound plays, whether clips are
+//! kept while a game is open, whether each game has its folder, and the most
+//! space they take in GiB, 1 to 100000 (`null` for no limit; ADR-0389). It is `null` while nothing was changed. Version 34 is
+//! the same without the last three, and version 33 without `clips`.
 //!
 //! `clipping` says whether the last moments are kept ready for a clip with
 //! no recording and no stream (ADR-0364); `false` until the user turns it
@@ -444,7 +448,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 34;
+const VERSION: u64 = 35;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -1338,7 +1342,8 @@ struct Envelope {
 /// 27 no `delay_live`, versions 1 to 28 no `upkeep`,
 /// versions 1 to 29 no `processing`, versions 1 to 30 no
 /// `recording_codec`, versions 1 to 32 no `clipping`,
-/// versions 1 to 33 no `clips`.
+/// versions 1 to 33 no `clips`, version 34 none of its last three
+/// fields.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -2218,7 +2223,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 34";
+    const CURRENT_VERSION: &str = "\"version\": 35";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

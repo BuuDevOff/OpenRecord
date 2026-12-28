@@ -8,26 +8,30 @@
 //! or replaced; the new file is written to `<name>.partial` (also made
 //! with `create_new`), synced, and renamed over the empty one. On an
 //! error or a cancellation both are removed. The recording is opened for
-//! reading only.
+//! reading only. A part of it (ADR-0390) is written the same way to
+//! `clip.cut.mp4`, or `clip.cut.mov` for a QuickTime file.
 //!
 //! Logs carry the kind of error only, never a path.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::remux::{RemuxError, RemuxPlan, Remuxed, Remuxer};
+use openrecord_application::ports::remux::{CutPlan, RemuxError, RemuxPlan, Remuxed, Remuxer};
 use tracing::warn;
 
 use crate::remux::{
-    plan_defragment, plan_matroska_remux, write_defragmented, DefragmentError, Defragmented,
-    EBML_MAGIC,
+    plan_cut, plan_defragment, plan_matroska_remux, write_defragmented, CutParts, DefragmentError,
+    Defragmented, EBML_MAGIC,
 };
 
 /// Tag of a remuxed file's name, before its extension.
 const TAG: &str = "remuxed";
+/// Tag of the name of a part of a file.
+const CUT_TAG: &str = "cut";
 /// Names tried per remux: the tag, then `-2` up to this.
 const MAX_NAMES: u32 = 99;
 /// Extension of the file while it is written.
@@ -66,40 +70,82 @@ impl Remuxer for FileRemuxer {
         if defragmented.output_len() != plan.output_len {
             return Err(RemuxError::Changed);
         }
-        let folder = plan
-            .source
-            .parent()
-            .ok_or(RemuxError::Unavailable)?
-            .to_path_buf();
-        let output = take_name(&folder, &plan.source)?;
-        let partial = partial_path(&output);
-        let written =
-            write_partial(&plan.source, &partial, &defragmented, cancel).and_then(|bytes| {
-                fs::rename(&partial, &output).map_err(|error| {
-                    warn!(kind = ?error.kind(), "remuxed file not renamed");
-                    write_error(&error)
-                })?;
-                Ok(bytes)
-            });
-        match written {
-            Ok(bytes) => Ok(Remuxed {
-                source: plan.source.clone(),
-                output,
-                bytes,
-            }),
-            Err(error) => {
-                for leftover in [&partial, &output] {
-                    match fs::remove_file(leftover) {
-                        Err(removal) if removal.kind() != io::ErrorKind::NotFound => {
-                            warn!(kind = ?removal.kind(), "unfinished remux file not removed");
-                        }
-                        _ => {}
+        write_new(&plan.source, (TAG, "mp4"), &defragmented, cancel)
+    }
+
+    fn plan_cut(
+        &self,
+        source: &Path,
+        start: Duration,
+        end: Duration,
+    ) -> Result<CutPlan, RemuxError> {
+        let cut = read_cut(source, start, end)?;
+        Ok(CutPlan {
+            source: source.to_path_buf(),
+            asked: (start, end),
+            start: cut.start,
+            end: cut.end,
+            output_len: cut.file.output_len(),
+        })
+    }
+
+    fn cut(&self, plan: &CutPlan, cancel: &CancellationToken) -> Result<Remuxed, RemuxError> {
+        let cut = read_cut(&plan.source, plan.asked.0, plan.asked.1)?;
+        if cut.file.output_len() != plan.output_len {
+            return Err(RemuxError::Changed);
+        }
+        let extension = if cut.quicktime { "mov" } else { "mp4" };
+        write_new(&plan.source, (CUT_TAG, extension), &cut.file, cancel)
+    }
+}
+
+/// Write `file`, planned from `source`, next to it under the first free
+/// name of `(tag, extension)`.
+fn write_new(
+    source: &Path,
+    name: (&str, &str),
+    file: &Defragmented,
+    cancel: &CancellationToken,
+) -> Result<Remuxed, RemuxError> {
+    let folder = source.parent().ok_or(RemuxError::Unavailable)?;
+    let output = take_name(folder, source, name)?;
+    let partial = partial_path(&output);
+    let written = write_partial(source, &partial, file, cancel).and_then(|bytes| {
+        fs::rename(&partial, &output).map_err(|error| {
+            warn!(kind = ?error.kind(), "remuxed file not renamed");
+            write_error(&error)
+        })?;
+        Ok(bytes)
+    });
+    match written {
+        Ok(bytes) => Ok(Remuxed {
+            source: source.to_path_buf(),
+            output,
+            bytes,
+        }),
+        Err(error) => {
+            for leftover in [&partial, &output] {
+                match fs::remove_file(leftover) {
+                    Err(removal) if removal.kind() != io::ErrorKind::NotFound => {
+                        warn!(kind = ?removal.kind(), "unfinished remux file not removed");
                     }
+                    _ => {}
                 }
-                Err(error)
             }
+            Err(error)
         }
     }
+}
+
+fn read_cut(source: &Path, start: Duration, end: Duration) -> Result<CutParts, RemuxError> {
+    let mut input = File::open(source).map_err(|error| {
+        warn!(kind = ?error.kind(), "file not opened for a cut");
+        RemuxError::Unreadable
+    })?;
+    plan_cut(&mut input, start, end).map_err(|error| {
+        warn!(%error, "file not cut");
+        read_error(&error)
+    })
 }
 
 fn read_plan(source: &Path) -> Result<Defragmented, RemuxError> {
@@ -141,14 +187,14 @@ fn write_error(error: &io::Error) -> RemuxError {
 }
 
 /// `clip.remuxed.mp4` for `clip.mp4`, or `-2` and up.
-fn output_name(source: &Path, index: u32) -> Option<String> {
+fn output_name(source: &Path, (tag, extension): (&str, &str), index: u32) -> Option<String> {
     let stem = source.file_stem()?.to_str()?;
     let tag = if index <= 1 {
-        TAG.to_owned()
+        tag.to_owned()
     } else {
-        format!("{TAG}-{index}")
+        format!("{tag}-{index}")
     };
-    Some(format!("{stem}.{tag}.mp4"))
+    Some(format!("{stem}.{tag}.{extension}"))
 }
 
 fn partial_path(output: &Path) -> PathBuf {
@@ -160,9 +206,9 @@ fn partial_path(output: &Path) -> PathBuf {
 
 /// Take the first free name with an empty file, closed again so that the
 /// finished file can be renamed over it.
-fn take_name(folder: &Path, source: &Path) -> Result<PathBuf, RemuxError> {
+fn take_name(folder: &Path, source: &Path, name: (&str, &str)) -> Result<PathBuf, RemuxError> {
     for index in 1..=MAX_NAMES {
-        let output = folder.join(output_name(source, index).ok_or(RemuxError::Unreadable)?);
+        let output = folder.join(output_name(source, name, index).ok_or(RemuxError::Unreadable)?);
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -223,7 +269,6 @@ fn write_partial(
 mod tests {
     use std::collections::BTreeSet;
     use std::ffi::OsString;
-    use std::time::Duration;
 
     use openrecord_application::cancellation::cancellation_pair;
 
@@ -342,6 +387,47 @@ mod tests {
         assert_eq!(
             FileRemuxer.plan(&dir.join("missing.mp4"), Container::Mp4),
             Err(RemuxError::Unreadable)
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_part_is_written_next_to_its_file_which_is_left_unchanged() {
+        let dir = temp_dir("cut");
+        let source = dir.join("clip.mp4");
+        let bytes = av1_file();
+        fs::write(&source, &bytes).unwrap();
+        let (start, end) = (Duration::from_millis(1_200), Duration::from_secs(2));
+        let plan = FileRemuxer.plan_cut(&source, start, end).unwrap();
+        assert_eq!((plan.start, plan.end), (Duration::from_secs(1), end));
+        let (_keep, cancel) = cancellation_pair();
+        let done = FileRemuxer.cut(&plan, &cancel).unwrap();
+        assert_eq!(done.output, dir.join("clip.cut.mp4"));
+        assert_eq!(fs::metadata(&done.output).unwrap().len(), plan.output_len);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(
+            read(&fs::read(&done.output).unwrap()).tracks[0]
+                .samples
+                .len(),
+            30
+        );
+        // A part is a classic file, and can be cut again.
+        let again = FileRemuxer
+            .plan_cut(&done.output, Duration::ZERO, Duration::from_millis(500))
+            .unwrap();
+        let again = FileRemuxer.cut(&again, &cancel).unwrap();
+        assert_eq!(again.output, dir.join("clip.cut.cut.mp4"));
+
+        let (stop, stopped) = cancellation_pair();
+        stop.cancel();
+        assert_eq!(FileRemuxer.cut(&plan, &stopped), Err(RemuxError::Cancelled));
+        assert_eq!(
+            FileRemuxer.plan_cut(&source, end, start),
+            Err(RemuxError::SourceUnsupported)
+        );
+        assert_eq!(
+            names(&dir),
+            set(&["clip.mp4", "clip.cut.mp4", "clip.cut.cut.mp4"])
         );
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -177,6 +177,10 @@ again every few seconds.
 - When a game or another program fills the screen in front, clips show it
   instead of your scene. Recordings and streams always show your scene, and so
   do clips while one runs. **Show the full-screen game** turns this off.
+- **Canvas of clips** chooses the PC canvas, the Mobile one or both. With both,
+  a clip makes two files, the second ending in `.mobile`, and clips take twice
+  the memory and a second encoder. The Mobile canvas must be on in Settings >
+  Video, and shows its scene, never the full-screen game.
 - **Audio tracks** chooses what a clip holds. Until you save one, every recorded
   track stays in memory.
 - Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. You can
@@ -189,6 +193,33 @@ again every few seconds.
   exclusive full screen may hide the notice, and may not be captured: use its
   borderless mode.
 
+Games, on Windows:
+
+- A clip takes the name of the game that fills the screen, as in
+  `Replay 2026-12-22 14-03-05 Hades II.mp4`. **One folder per game** also puts
+  it in a folder of that name.
+- Open Record tells the game from the file name of its program. **Programs
+  seen in full screen**, in Settings > Recording, lists them: correct a name,
+  or turn off what is no game. The list stays on this computer.
+- **Keep clips ready while a game is open**, off at first, starts clips when a
+  game fills the screen and stops them when it closes. Turning clips off in
+  Production then lasts until that game closes.
+
+On Windows, an icon near the clock shows the window, saves a clip, turns clips
+on or off, and quits. Two choices, off at first, use it:
+
+- **Keep clipping when the window closes** hides the window instead of ending
+  Open Record, while clips are on. During a recording or a stream, closing the
+  window still ends Open Record.
+- **Start with Windows** opens Open Record with your session, hidden if it keeps
+  clipping without its window. If you turned it off in the settings of Windows,
+  turn it back on there. Turn it off before you uninstall Open Record.
+
+**Limit the space clips take**, off at first, moves the oldest clips to the
+Recycle Bin when a new one is saved past the limit, after a warning. It leaves
+out favorites, clips you moved or changed, and clips saved before this
+setting existed. The Recycle Bin still uses the disk until you empty it.
+
 ## The Library tab
 
 **Library**, between Production and Settings, shows what Open Record made
@@ -196,6 +227,9 @@ in the recordings folder and nothing else, in three lists: **Recordings**,
 **Replays** and **Screenshots**. A file that another program made is left
 out, whatever its name.
 
+- In **Replays**, **Game** shows the clips of one game, or your **Favorites**.
+  **Add to favorites**, beside a clip, marks it with a star: a favorite is
+  never removed to make room.
 - The files are cards in a grid. The arrow keys, Page Up, Page Down, Home and
   End move from card to card, and Enter plays the one chosen.
 - **Search by name** finds the files whose name holds every word typed. The
@@ -209,6 +243,11 @@ out, whatever its name.
   Up, Page Down, Home and End move in the video. The sound goes to the default
   listening device and enters no mix; if you also capture the desktop
   sound, it is captured like that of any program.
+- To keep a part of a video, go to its start and press **Start here**, then to
+  its end and press **End here**, and press **Save this part**. The part is a
+  new file with `.cut` in its name, and the first one stays as it is. Nothing
+  is encoded again, so the part may start a few seconds before the place
+  chosen.
 - Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
   turn the wheel to move over it.
 - A replay you renamed is listed with the recordings.

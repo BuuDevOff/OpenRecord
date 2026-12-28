@@ -68,6 +68,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The clips switch could not be saved.",
     ),
     (
+        Key::PanelClipsAreOn,
+        "On",
+    ),
+    (
+        Key::PanelClipsAreOff,
+        "Off",
+    ),
+    (
+        Key::AreaOpen,
+        "Open Open Record",
+    ),
+    (
+        Key::AreaSaveClip,
+        "Save a clip",
+    ),
+    (
+        Key::AreaKeepClips,
+        "Clipping on",
+    ),
+    (
+        Key::AreaQuit,
+        "Quit",
+    ),
+    (
         Key::PanelClipLength,
         "Clip length",
     ),

@@ -9,6 +9,7 @@
 use gpui::{App, Window};
 use openrecord_application::ports::second_start::SecondStart;
 
+use super::background;
 use super::notifications::{self, Notification, NotificationTone};
 use crate::locale::{language, text, Key};
 use crate::services::UiServices;
@@ -39,7 +40,7 @@ pub(crate) fn watch(window: &mut Window, cx: &mut App) {
 /// safe mode is told here how to get it: the application that runs cannot
 /// turn into a safe start.
 fn come_forward(start: SecondStart, window: &mut Window, cx: &mut App) {
-    window.activate_window();
+    background::come_forward(window, cx);
     if start.asked_for_safe_mode() {
         let language = language(cx);
         notifications::post(

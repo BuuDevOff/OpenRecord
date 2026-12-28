@@ -122,9 +122,11 @@
 
 mod accounts;
 mod adaptive;
+mod background;
 mod browser_pages;
 mod chat_wiring;
 mod clip_feedback;
+mod clip_shelf;
 mod delay_clips;
 #[cfg(not(windows))]
 mod display_capture;
@@ -303,20 +305,18 @@ fn main() {
     );
     remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
     remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
-    services.recorder = Arc::clone(&recorder) as _;
-    // The disk space left, in the transport bar while recording (ADR-0162).
-    if let Some(meters) = meters {
-        services.output_meters = meters;
-    }
+    hand_recorder(&mut services, &recorder, meters);
     // The outputs beside a recording (TASK.md 8.7): the replay save, the
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
     // free.
+    let shelf = clip_shelf::ClipShelf::at_run(services.preferences_persistence, &inbox);
     let (media, replays) = media::services(
         &services,
         &recordings,
         &outputs,
         &program,
+        &shelf,
         &remux_jobs,
         canvases.as_deref(),
     );
@@ -354,11 +354,12 @@ fn main() {
         stream_service,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
-    keep_clips(&mut services, &program, &run);
+    let background = keep_clips(&mut services, &program, canvases.as_deref(), &shelf, &run);
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
+    services.startup.background = background;
     send_reports(&run, &first);
     alone.hand_to(&mut services);
     run.window_ran(openrecord_ui::run(services));
@@ -370,6 +371,19 @@ fn main() {
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     info!("openrecord desktop exiting");
+}
+
+/// Give `services` the Record control, and the disk space left, in the
+/// transport bar while recording (ADR-0162), when something reads it.
+fn hand_recorder(
+    services: &mut UiServices,
+    recorder: &Arc<dyn Recorder>,
+    meters: Option<Arc<dyn OutputMeters>>,
+) {
+    services.recorder = Arc::clone(recorder);
+    if let Some(meters) = meters {
+        services.output_meters = meters;
+    }
 }
 
 /// Give `services` the outputs of `media`, their saves counted. Returned is
@@ -1635,21 +1649,33 @@ fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
 }
 
 /// Keep the last moments of `program` ready for a clip while the user's
-/// switch asks for it (ADR-0364), until the exit of `run` stops their
+/// switch asks for it (ADR-0364), or a game `shelf` sees is open and the
+/// user has clips start with games (ADR-0389), until the exit of `run` stops their
 /// capture with the outputs. Not on a safe start, which captures nothing
-/// by itself.
-fn keep_clips(services: &mut UiServices, program: &recording::Program, run: &lifecycle::Run) {
+/// by itself. Returned is what keeps them without the window, while
+/// neither `program` nor one of `canvases` records or streams (ADR-0391).
+fn keep_clips(
+    services: &mut UiServices,
+    program: &recording::Program,
+    canvases: Option<&recording::canvases::Canvases>,
+    shelf: &clip_shelf::ClipShelf,
+    run: &lifecycle::Run,
+) -> Option<openrecord_ui::BackgroundServices> {
+    let background = background::services(media::on_air(program, canvases));
     if run.mode().is_safe() {
-        return;
+        return background;
     }
     let keeper = ClipKeeper::start(
         Arc::clone(&program.outputs),
+        canvases.map(recording::canvases::Canvases::outputs),
         Arc::clone(&services.preferences),
+        shelf.games(),
         run.open(),
         recording::REPLAY_SETTINGS_POLL,
     );
     services.media.clips = Some(Arc::new(keeper.status()));
     run.stop_at_exit("clips", keeper);
+    background
 }
 
 /// Follow the replay settings and the routing conditions no more. The

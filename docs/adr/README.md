@@ -300,6 +300,10 @@ supersede an earlier one; we never edit history.
 | [0386](0386-apples-encoders-through-videotoolbox-and-audiotoolbox.md) | Apple's encoders through VideoToolbox and AudioToolbox | Proposed |
 | [0387](0387-core-audio-devices-and-process-taps.md) | Core Audio devices and process taps | Proposed |
 | [0388](0388-vaapi-encoders-on-linux.md) | The graphics card encodes on Linux through VA-API | Proposed |
+| [0389](0389-games-favourites-and-space-of-clips.md) | Games, favourites and the space of clips | Proposed |
+| [0390](0390-cut-without-encoding-again.md) | Cut a video without encoding it again | Proposed |
+| [0391](0391-open-record-without-its-window.md) | Open Record without its window | Proposed |
+| [0392](0392-clips-of-the-mobile-canvas.md) | Clips of the Mobile canvas | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
 

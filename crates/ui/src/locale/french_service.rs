@@ -2130,6 +2130,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Open Record ne sait pas encore lire les vidéos sur ce système.",
     ),
     (
+        Key::ServiceClipsNeedMobile,
+        "Pour les clips du canevas mobile, activez-le dans Paramètres > Vidéo.",
+    ),
+    (
+        Key::ServiceClipOneCanvas,
+        "Un seul des deux canevas a été enregistré. {reason}",
+    ),
+    (
         Key::ServiceClipsNeedAnEncoder,
         "Les clips sans enregistrement demandent un encodeur H.264 sur la carte graphique.",
     ),

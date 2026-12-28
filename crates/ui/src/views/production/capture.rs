@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::Context;
+use gpui::{App, Context};
 use openrecord_application::ports::clip_notice::ClipNews;
 use openrecord_application::ports::clips::ClipState;
 use openrecord_application::ports::preferences::ClipLength;
@@ -27,6 +27,7 @@ use crate::locale::{say, service_words, Key, Sentence};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::native::BackgroundEvent;
 use crate::services::UiServices;
+use crate::views::settings::telemetry_consent::access_closed;
 
 /// How long the status line keeps what a save said.
 pub(super) const NOTE_FOR: Duration = Duration::from_secs(10);
@@ -281,15 +282,30 @@ impl ProductionView {
         .detach();
     }
 
+    /// Whether clips are kept ready without a recording, `None` where this
+    /// build keeps none.
+    pub(crate) fn clips_kept(&self, cx: &App) -> Option<bool> {
+        cx.try_global::<UiServices>()?.media.clips.as_ref()?;
+        Some(self.capture.clips != ClipState::Off)
+    }
+
     #[allow(clippy::unused_self)] // A listener of the view, as its other switches.
     /// Turn the clips on or off as Settings > Recording does. Their state
     /// follows once the keeper read the choice.
     pub(super) fn switch_clips(&mut self, on: bool, cx: &mut Context<'_, Self>) {
-        let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
+        let services = cx.global::<UiServices>();
+        let preferences = Arc::clone(&services.preferences);
+        let clips = services.media.clips.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { preferences.save_clipping(on) })
+                .spawn(async move {
+                    // Those a game started stop too.
+                    if let Some(clips) = clips.filter(|_| !on) {
+                        clips.skip_game();
+                    }
+                    preferences.save_clipping(on)
+                })
                 .await;
             this.update(cx, |view, cx| match result {
                 Ok(()) => {
@@ -308,6 +324,20 @@ impl ProductionView {
             .ok();
         })
         .detach();
+    }
+
+    /// Save a clip, as the menu of the notification area asks.
+    pub(crate) fn save_clip_from_area(&mut self, cx: &mut Context<'_, Self>) {
+        if !access_closed(cx) {
+            self.run_clip(ClipLength::Whole, cx);
+        }
+    }
+
+    /// Turn the clips on or off, as the menu of the notification area asks.
+    pub(crate) fn keep_clips_from_area(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        if !access_closed(cx) {
+            self.switch_clips(on, cx);
+        }
     }
 
     /// Say `said` on the status line, for as long as what a save said.

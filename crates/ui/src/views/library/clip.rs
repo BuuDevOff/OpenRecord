@@ -337,6 +337,11 @@ impl ClipView {
         cx.stop_propagation();
     }
 
+    /// Where it is.
+    pub(super) fn position(&self) -> Duration {
+        self.state.position
+    }
+
     /// How long the file is: what it says, else what the list read in it (a
     /// fragmented MP4 says nothing at its start), and never less than where
     /// it was played to.

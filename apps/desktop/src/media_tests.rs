@@ -2,6 +2,7 @@
 //! files in a scratch folder.
 
 use std::path::Path;
+use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
@@ -208,6 +209,7 @@ fn a_screenshot_in_studio_mode_is_the_program_on_air_and_never_the_preview() {
         &folder(&preferences(), &scratch.0),
         &Arc::default(),
         &test_program(),
+        &ClipShelf::at_run(Persistence::Memory, &Arc::default()),
         &Arc::default(),
         None,
     );
@@ -586,7 +588,9 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
     ));
     let outputs = Arc::new(crate::recovery::OutputsInUse::default());
     let program = test_program();
-    let (media, _saver) = services(&ui, &folder, &outputs, &program, &Arc::default(), None);
+    let shelf = ClipShelf::at_run(Persistence::Memory, &Arc::default());
+    let jobs = Arc::default();
+    let (media, _saver) = services(&ui, &folder, &outputs, &program, &shelf, &jobs, None);
 
     // Nothing recorded or streamed yet: the replay holds nothing.
     let replay = media.replay.expect("a replay save");
@@ -669,6 +673,15 @@ impl RecordingRemuxer for UntilCancelled {
     ) -> Result<Remuxed, RemuxFailure> {
         self.work(cancel);
         Err(RemuxFailure::Remux(RemuxError::Cancelled))
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        _: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.remux(source, Container::Mp4, cancel)
     }
 }
 

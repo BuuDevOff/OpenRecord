@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::clip_player::{ClipPlayer, ClipSounds};
@@ -73,7 +74,8 @@ use openrecord_ui::{MediaServices, Persistence, UiServices};
 use tracing::warn;
 
 use crate::clip_feedback::ClipTold;
-use crate::recording::RemuxJobs;
+use crate::clip_shelf::ClipShelf;
+use crate::recording::{RemuxJobs, ReplaySaveError};
 
 /// The extension of the marker a dismissal writes next to a recording
 /// (ADR-0126): `clip.mp4.ordismissed`.
@@ -95,13 +97,15 @@ const LARGEST_PICTURE: u64 = 256 * 1024 * 1024;
 /// (`Program::follow_replay_settings`). The replay's saver comes with
 /// them: it also saves what the viewers of a delayed stream did not see
 /// (ADR-0300), and says when only one of `canvases` runs, whose picture
-/// the replay does not keep.
+/// the replay does not keep. `shelf` names a clip after its game,
+/// remembers it and keeps the clips within the user's limit (ADR-0389).
 #[must_use]
 pub fn services(
     services: &UiServices,
     folder: &Arc<RecordingsFolderService>,
     outputs: &Arc<crate::recovery::OutputsInUse>,
     program: &crate::recording::Program,
+    shelf: &ClipShelf,
     jobs: &Arc<RemuxJobs>,
     canvases: Option<&crate::recording::canvases::Canvases>,
 ) -> (MediaServices, Arc<crate::recording::ReplaySaver>) {
@@ -113,15 +117,25 @@ pub fn services(
             .with_space_watch(Arc::clone(&watch))
             .with_outputs_in_use(Arc::clone(outputs))
             .with_clip_choices(Arc::clone(&services.preferences))
+            .with_games(shelf.games())
             .with_canvases(canvases.map(crate::recording::canvases::Canvases::outputs)),
     );
     let replay = Arc::clone(&saver);
+    let trash = Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _));
+    let kept = shelf.kept(Arc::clone(&trash), Arc::clone(&services.preferences));
     let media = MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move |length| {
-            replay
-                .save_length(length)
-                .map(|saved| saved.path)
-                .map_err(|error| error.to_string())
+            let written = replay
+                .save_clips(length)
+                .map_err(|error| error.to_string())?;
+            let mut paths = written.clips.into_iter().map(|clip| kept(clip.path));
+            // The window shows one: the program's when it is there.
+            let first = paths.next();
+            paths.for_each(drop);
+            match (first, written.missed) {
+                (Some(path), None) => Ok(path),
+                (_, missed) => Err(missed.unwrap_or(ReplaySaveError::Empty).to_string()),
+            }
         })) as _),
         feedback: Some(Arc::new(ClipTold::new(
             SystemClipSignals::new(),
@@ -147,14 +161,17 @@ pub fn services(
             inner: stems(headroom, Some(watch)),
             jobs: Arc::clone(jobs),
         }) as _),
-        files: Some(Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _)) as _),
+        files: Some(trash as _),
+        book: Some(shelf.book()),
+        clips_mobile: canvases.is_some(),
+        knows_games: shelf.games().is_some(),
         ..MediaServices::none()
     };
     (media, saver)
 }
 
 /// Whether `program` or one of the `canvases` beside it records or streams.
-fn on_air(
+pub(crate) fn on_air(
     program: &crate::recording::Program,
     canvases: Option<&crate::recording::canvases::Canvases>,
 ) -> impl Fn() -> bool + Send + Sync + 'static {
@@ -393,6 +410,17 @@ impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {
     ) -> Result<Remuxed, RemuxFailure> {
         self.jobs
             .run(cancel, |cancel| self.inner.remux(source, target, cancel))
+            .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
+    }
+
+    fn cut(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.cut(source, part, cancel))
             .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
     }
 }

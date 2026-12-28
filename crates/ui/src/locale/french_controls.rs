@@ -81,6 +81,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’interrupteur des clips n’a pas pu être enregistré.",
     ),
     (
+        Key::PanelClipsAreOn,
+        "Activés",
+    ),
+    (
+        Key::PanelClipsAreOff,
+        "Désactivés",
+    ),
+    (
+        Key::AreaOpen,
+        "Ouvrir Open Record",
+    ),
+    (
+        Key::AreaSaveClip,
+        "Enregistrer un clip",
+    ),
+    (
+        Key::AreaKeepClips,
+        "Clips activés",
+    ),
+    (
+        Key::AreaQuit,
+        "Quitter",
+    ),
+    (
         Key::PanelClipLength,
         "Durée des clips",
     ),

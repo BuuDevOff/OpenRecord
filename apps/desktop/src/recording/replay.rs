@@ -28,6 +28,13 @@
 //! as classic MP4 or MOV is known for a recording. While it is written the
 //! file is listed in progress ([`ReplaySaver::with_outputs_in_use`]).
 //!
+//! [`ReplaySaver::save_clips`] saves each canvas the user has clips kept of
+//! (ADR-0392), the Mobile one in a file whose name ends in `.mobile`.
+//!
+//! With [`ReplaySaver::with_games`] a clip takes the name of the game it
+//! shows after its time (ADR-0389), and goes in a folder of that name when
+//! the user asked for one per game.
+//!
 //! Blocking: call it from a background executor. Logs never carry the
 //! folder or the file name.
 
@@ -42,16 +49,19 @@ use openrecord_application::ports::muxing::{
 };
 use openrecord_application::ports::preferences::{ClipLength, ClipPreferences, PreferencesStore};
 use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
+use openrecord_application::ports::recording_library::MOBILE_CLIP;
 use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
+use openrecord_application::services::clip_canvases::{ClippedCanvases, NO_MOBILE_CANVAS};
+use openrecord_application::services::clip_games::{file_words, GameWatch};
 use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
-    ReplayBuffer, ReplayError, ReplaySettings, PACKET_OVERHEAD,
+    ReplayBuffer, ReplayClip, ReplayError, ReplaySettings, PACKET_OVERHEAD,
 };
 use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
@@ -73,6 +83,15 @@ pub struct SavedReplay {
     pub bytes: u64,
     /// Video time it holds.
     pub duration: Duration,
+}
+
+/// What one press saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedClips {
+    /// The files, one per canvas; never empty.
+    pub clips: Vec<SavedReplay>,
+    /// Why a second canvas is not among them.
+    pub missed: Option<ReplaySaveError>,
 }
 
 /// Why no replay was saved. Each sentence is for the user's screen and
@@ -109,6 +128,10 @@ pub enum ReplaySaveError {
     Full,
     /// The choices about clips could not be read.
     Choices,
+    /// Clips are kept of the Mobile canvas only, which is off.
+    NoMobile,
+    /// One canvas was saved and this one was not.
+    OtherSaved(Box<ReplaySaveError>),
     /// The file could not be created or written.
     Write,
 }
@@ -133,6 +156,10 @@ impl std::fmt::Display for ReplaySaveError {
             Self::Full => f.write_str(
                 "The disk filled up while the replay was saved, so it was not kept: free some space and save again.",
             ),
+            Self::NoMobile => f.write_str(NO_MOBILE_CANVAS),
+            Self::OtherSaved(reason) => {
+                write!(f, "Only one of the two canvases was saved. {reason}")
+            }
             Self::Choices => f.write_str("The clip settings could not be read."),
             Self::Write => f.write_str("The replay could not be written."),
         }
@@ -178,6 +205,8 @@ pub struct ReplaySaver {
     in_use: Arc<OutputsInUse>,
     /// Where the choices about clips are read at each save.
     preferences: Option<Arc<dyn PreferencesStore>>,
+    /// The game a clip shows, for its name.
+    games: Option<Arc<GameWatch>>,
     /// The canvases beside the program, which feed no replay.
     canvases: Option<Arc<dyn CanvasOutputs>>,
     /// Tests: the volume the replay's file is written on.
@@ -213,6 +242,7 @@ impl ReplaySaver {
             watch: None,
             in_use: Arc::default(),
             preferences: None,
+            games: None,
             canvases: None,
             #[cfg(test)]
             volume: None,
@@ -241,6 +271,13 @@ impl ReplaySaver {
     #[must_use]
     pub fn with_clip_choices(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
         self.preferences = Some(preferences);
+        self
+    }
+
+    /// Name each clip after the game `games` saw in it.
+    #[must_use]
+    pub fn with_games(mut self, games: Option<Arc<GameWatch>>) -> Self {
+        self.games = games;
         self
     }
 
@@ -327,18 +364,93 @@ impl ReplaySaver {
     ///
     /// As [`Self::save`].
     pub fn save_length(&self, length: ClipLength) -> Result<SavedReplay, ReplaySaveError> {
-        let replay = self.outputs.replay().ok_or(ReplaySaveError::Off)?;
-        let clip = replay.snapshot().map_err(|error| match error {
-            ReplayError::Empty => self.nothing_held(),
+        let held = self.held_by_program()?;
+        self.write_clip(held, length, &self.clip_choices()?, None)
+    }
+
+    /// Save each canvas the user has clips kept of, as [`Self::save_length`]
+    /// does. A canvas that holds nothing is left out when another holds
+    /// something.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was saved; nothing is left on disk then.
+    pub fn save_clips(&self, length: ClipLength) -> Result<SavedClips, ReplaySaveError> {
+        let choices = self.clip_choices()?;
+        let clipped = ClippedCanvases::of(choices.canvases, self.canvases.as_ref());
+        if !clipped.program && clipped.no_mobile {
+            return Err(ReplaySaveError::NoMobile);
+        }
+        // Both are taken before either is written: the same moment.
+        let mut held = Vec::new();
+        if clipped.program {
+            held.push((self.held_by_program(), None));
+        }
+        if let Some(mobile) = &clipped.mobile {
+            let empty = || ReplaySaveError::Empty;
+            held.push((Self::held_by(mobile, empty), Some(MOBILE_CLIP)));
+        }
+        let mut clips = Vec::new();
+        let mut missed = None;
+        for (held, tag) in held {
+            match held.and_then(|held| self.write_clip(held, length, &choices, tag)) {
+                Ok(saved) => clips.push(saved),
+                // The first canvas, or a precise reason, is what is told.
+                Err(error) if missed.is_none() || missed == Some(ReplaySaveError::Empty) => {
+                    missed = Some(error);
+                }
+                Err(_) => {}
+            }
+        }
+        let nothing_there = |error: &ReplaySaveError| {
+            matches!(
+                error,
+                ReplaySaveError::Empty | ReplaySaveError::OtherCanvas(_)
+            )
+        };
+        match missed {
+            Some(error) if clips.is_empty() => Err(error),
+            missed => Ok(SavedClips {
+                clips,
+                missed: missed
+                    .filter(|error| !nothing_there(error))
+                    .map(|error| ReplaySaveError::OtherSaved(Box::new(error))),
+            }),
+        }
+    }
+
+    fn held_by_program(&self) -> Result<ReplayClip, ReplaySaveError> {
+        Self::held_by(&self.outputs, || self.nothing_held())
+    }
+
+    /// What the buffer of `outputs` holds now; `empty` says why it holds
+    /// nothing.
+    fn held_by(
+        outputs: &ProgramOutputs,
+        empty: impl FnOnce() -> ReplaySaveError,
+    ) -> Result<ReplayClip, ReplaySaveError> {
+        let replay = outputs.replay().ok_or(ReplaySaveError::Off)?;
+        replay.snapshot().map_err(|error| match error {
+            ReplayError::Empty => empty(),
             other => {
                 warn!(error = %other, "the replay could not be taken");
                 ReplaySaveError::Write
             }
-        })?;
-        let choices = self.clip_choices()?;
+        })
+    }
+
+    /// Write what `length` asks of `held`, with `tag` at the end of its
+    /// name.
+    fn write_clip(
+        &self,
+        held: ReplayClip,
+        length: ClipLength,
+        choices: &ClipPreferences,
+        tag: Option<&'static str>,
+    ) -> Result<SavedReplay, ReplaySaveError> {
         let clip = match choices.seconds(length) {
-            Some(seconds) => clip.last(Duration::from_secs(u64::from(seconds))),
-            None => clip,
+            Some(seconds) => held.last(Duration::from_secs(u64::from(seconds))),
+            None => held,
         }
         .keeping(&choices.tracks);
         let container = self.folder.recording_container();
@@ -348,8 +460,17 @@ impl ReplaySaver {
             .iter()
             .map(|(_, packet)| packet.data.len() as u64 + PACKET_OVERHEAD)
             .sum::<u64>();
-        let stem = replay_stem(self.folder.local_time());
-        self.write_new(&stem, container, estimate, |sink| {
+        let named = Named {
+            stem: replay_stem(self.folder.local_time()),
+            game: self
+                .games
+                .as_ref()
+                .and_then(|games| games.game_within(clip.duration()))
+                .and_then(|game| file_words(&game)),
+            own_folder: choices.game_folders,
+            tag,
+        };
+        self.write_new(&named, container, estimate, |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
                 .map(|summary| (summary, clip.duration()))
                 .map_err(|error| Unwritten {
@@ -380,8 +501,13 @@ impl ReplaySaver {
             check_container(RecordingContainer::FragmentedMp4, clip.tracks())?;
             RecordingContainer::FragmentedMp4
         };
-        let stem = delayed_stem(self.folder.local_time());
-        self.write_new(&stem, container, clip.estimate(), |sink| {
+        let named = Named {
+            stem: delayed_stem(self.folder.local_time()),
+            game: None,
+            own_folder: false,
+            tag: None,
+        };
+        self.write_new(&named, container, clip.estimate(), |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
                 .map_err(|error| Unwritten {
                     full: matches!(
@@ -393,12 +519,12 @@ impl ReplaySaver {
         })
     }
 
-    /// A new file `stem` in the recordings folder as `container`, written
+    /// A new file `named` in the recordings folder as `container`, written
     /// by `write`, about `estimate` bytes long: steps 3 and 4 of the
     /// module documentation.
     fn write_new(
         &self,
-        stem: &str,
+        named: &Named,
         container: RecordingContainer,
         estimate: u64,
         write: impl FnOnce(MuxSink) -> Result<(MuxSummary, Duration), Unwritten>,
@@ -414,12 +540,13 @@ impl ReplaySaver {
             warn!(available, needed, "replay refused: not enough free space");
             return Err(ReplaySaveError::NotEnoughSpace { available, needed });
         }
+        let directory = named.folder_in(directory);
         let NewReplay {
             path,
             file,
             journal,
             _in_use,
-        } = create_new(&directory, stem, container, &self.in_use)?;
+        } = create_new(&directory, named, container, &self.in_use)?;
         let synced = file.sync_handle();
         let watched = self
             .watch
@@ -544,6 +671,53 @@ pub fn replay_stem(time: LocalTime) -> String {
     )
 }
 
+/// How a new file is named.
+struct Named {
+    /// What it is and when, as [`replay_stem`].
+    stem: String,
+    /// The game it shows, as file names take it.
+    game: Option<String>,
+    /// Whether it goes in the folder of its game.
+    own_folder: bool,
+    /// What its name ends in, before its extension.
+    tag: Option<&'static str>,
+}
+
+impl Named {
+    /// The name tried at `attempt`, from 1. The number comes before the
+    /// game: a game may end in one.
+    fn file(&self, attempt: u32, extension: &str) -> String {
+        use std::fmt::Write as _;
+
+        let mut name = self.stem.clone();
+        if attempt > 1 {
+            let _ = write!(name, "-{attempt}");
+        }
+        if let Some(game) = &self.game {
+            let _ = write!(name, " {game}");
+        }
+        name.push_str(self.tag.unwrap_or_default());
+        let _ = write!(name, ".{extension}");
+        name
+    }
+
+    /// Where it goes in `directory`, made when it is missing. A folder
+    /// that cannot be made costs no clip: it goes in `directory`.
+    fn folder_in(&self, directory: PathBuf) -> PathBuf {
+        let Some(game) = self.game.as_ref().filter(|_| self.own_folder) else {
+            return directory;
+        };
+        let own = directory.join(game);
+        match fs::create_dir_all(&own) {
+            Ok(()) => own,
+            Err(error) => {
+                warn!(kind = ?error.kind(), "the folder of a game could not be made");
+                directory
+            }
+        }
+    }
+}
+
 /// A replay about to be written.
 struct NewReplay {
     path: PathBuf,
@@ -553,22 +727,18 @@ struct NewReplay {
     _in_use: InUse,
 }
 
-/// A new file `stem.extension` in `directory` and its journal, or
-/// `stem-2` up to `stem-99`: an existing file is never opened, and a
+/// A new file `named` in `directory` and its journal, with `-2` up to
+/// `-99` after its time when there is one already: an existing file is never opened, and a
 /// journal left alone keeps its name taken.
 fn create_new(
     directory: &Path,
-    stem: &str,
+    named: &Named,
     container: RecordingContainer,
     outputs: &Arc<OutputsInUse>,
 ) -> Result<NewReplay, ReplaySaveError> {
     let extension = container.extension();
     for attempt in 1..=MAX_NAMES {
-        let media = if attempt == 1 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem}-{attempt}.{extension}")
-        };
+        let media = named.file(attempt, extension);
         let path = directory.join(&media);
         if path.exists() || journal_path_for(&path).exists() {
             continue;
@@ -1481,6 +1651,12 @@ mod tests {
         }
         assert_eq!(replay_stem(TIME), "Replay 2026-12-22 14-03-05");
     }
+
+    /// Clips of one canvas or of both (ADR-0392).
+    mod canvases;
+
+    /// Clips named and sorted by game (ADR-0389).
+    mod games;
 
     /// A save under its free-space watch (ADR-0261).
     mod space;

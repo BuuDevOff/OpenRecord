@@ -71,7 +71,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
     "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
     "v32.json",
-    "v33.json",
+    "v33.json", "v34.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -491,6 +491,14 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     let v33 = open("preferences/v33.json");
     assert!(v33.clipping().unwrap());
     assert_eq!(v33.clip_preferences().unwrap(), ClipPreferences::default());
+    // Before version 35, no clips started by a game, no folder per game and
+    // no limit on their space.
+    let v34 = open("preferences/v34.json");
+    let clips = v34.clip_preferences().unwrap();
+    assert_eq!(clips.lengths, [10, 45, 90]);
+    assert!(!clips.game && !clips.notice && clips.sound);
+    assert!(!clips.with_games && !clips.game_folders);
+    assert_eq!(clips.max_gib, None);
 }
 
 // --- audio routing, its presets and effect presets ---------------------------

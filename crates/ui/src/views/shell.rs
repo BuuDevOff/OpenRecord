@@ -25,8 +25,8 @@ use super::{ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::locale::{self, fill, text, Key, Language, Reason};
+use crate::native::background;
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
-use crate::native::second_start;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, Palette, ThemeSettings, Transparency};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -229,8 +229,9 @@ impl Shell {
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
-        // Another start of Open Record brings this window forward (ADR-0314).
-        second_start::watch(window, cx);
+        // What brings this window forward: another start (ADR-0314), and
+        // the icon it hides behind (ADR-0391).
+        background::watch(&production, window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).
         crate::adaptive::follow(cx);
         // A software encoder that does not keep up (ADR-0349).
@@ -557,6 +558,8 @@ impl Shell {
 
 #[cfg(test)]
 mod appearance_tests;
+#[cfg(test)]
+mod background_tests;
 #[cfg(test)]
 mod display_tests;
 #[cfg(test)]

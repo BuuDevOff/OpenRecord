@@ -1205,6 +1205,10 @@ keys! {
     ServiceThisPictureCouldNotBeRead = "service.this_picture_could_not_be_read",
     ServiceOpenRecordCannotPlayVideosOn = "service.open_record_cannot_play_videos_on",
     ServiceClipsNeedAnEncoder = "service.clips_need_an_encoder",
+    /// Clips are kept of the Mobile canvas, which is off.
+    ServiceClipsNeedMobile = "service.clips_need_mobile",
+    /// One canvas of a clip was not saved.
+    ServiceClipOneCanvas = "service.clip_one_canvas",
     ServiceClipsCouldNotStart = "service.clips_could_not_start",
 
     /// The language section's header.
@@ -1436,6 +1440,58 @@ keys! {
     ClipSound = "settings.recording.clips.sound",
     /// When the sound plays.
     ClipSoundHelp = "settings.recording.clips.sound_help",
+    /// The part about games.
+    ClipGames = "settings.recording.clips.games",
+    /// The switch that keeps clips while a game is open.
+    ClipWithGames = "settings.recording.clips.with_games",
+    /// Under it.
+    ClipWithGamesHelp = "settings.recording.clips.with_games.help",
+    /// The switch that gives each game its folder.
+    ClipGameFolders = "settings.recording.clips.game_folders",
+    /// Under it.
+    ClipGameFoldersHelp = "settings.recording.clips.game_folders.help",
+    /// The list of the programs seen.
+    ClipPrograms = "settings.recording.clips.programs",
+    /// Under it.
+    ClipProgramsHelp = "settings.recording.clips.programs.help",
+    /// No program was seen.
+    ClipProgramsNone = "settings.recording.clips.programs.none",
+    /// The field of a program's name.
+    ClipProgramName = "settings.recording.clips.programs.name",
+    /// The switch that says a program is a game.
+    ClipProgramGame = "settings.recording.clips.programs.game",
+    /// The button that forgets a program.
+    ClipProgramForget = "settings.recording.clips.programs.forget",
+    /// Its accessible name.
+    ClipProgramForgetName = "settings.recording.clips.programs.forget.name",
+    /// The list could not be written.
+    ClipProgramsNotKept = "settings.recording.clips.programs.not_kept",
+    /// The switch that limits the space of clips.
+    ClipLimit = "settings.recording.clips.limit",
+    /// Under it.
+    ClipLimitHelp = "settings.recording.clips.limit.help",
+    /// The field of the limit.
+    ClipLimitField = "settings.recording.clips.limit.field",
+    /// Under it.
+    ClipLimitFieldHelp = "settings.recording.clips.limit.field.help",
+    /// A limit that cannot be used.
+    ClipLimitRange = "settings.recording.clips.limit.range",
+    /// Which canvases clips are kept of.
+    ClipCanvases = "settings.recording.clips.canvases",
+    /// Under the choice.
+    ClipCanvasesHelp = "settings.recording.clips.canvases.help",
+    /// The switch that keeps clipping once the window is closed.
+    ClipInBackground = "settings.recording.clips.in_background",
+    /// Under it.
+    ClipInBackgroundHelp = "settings.recording.clips.in_background.help",
+    /// The switch that starts Open Record with Windows.
+    ClipWithSystem = "settings.recording.clips.with_system",
+    /// Under it.
+    ClipWithSystemHelp = "settings.recording.clips.with_system.help",
+    /// Under it, when the user turned the start off in Windows.
+    ClipWithSystemRefused = "settings.recording.clips.with_system.refused",
+    /// The start with Windows was not read or changed.
+    ClipWithSystemFailed = "settings.recording.clips.with_system.failed",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.
@@ -2366,6 +2422,18 @@ keys! {
     PanelClipsTurnOff = "production.panels.clips_turn_off",
     /// The switch could not be saved.
     PanelClipsNotSaved = "production.panels.clips_not_saved",
+    /// The switch in the menu: clips are kept ready.
+    PanelClipsAreOn = "production.panels.clips_are_on",
+    /// The switch in the menu: they are not.
+    PanelClipsAreOff = "production.panels.clips_are_off",
+    /// The menu of the icon in the notification area: shows the window.
+    AreaOpen = "notification_area.open",
+    /// It: saves a clip.
+    AreaSaveClip = "notification_area.save_clip",
+    /// It: keeps clips ready, ticked while it does.
+    AreaKeepClips = "notification_area.keep_clips",
+    /// It: ends Open Record.
+    AreaQuit = "notification_area.quit",
     /// The menu of the clips' length: its name and heading.
     PanelClipLength = "production.panels.clip_length",
     /// A length under a minute, or not in whole minutes: `{n}` seconds.
@@ -2752,6 +2820,18 @@ keys! {
     SystemNoticeDelayClipFailed = "notifications.system.delay_clip_failed",
     /// Its body.
     SystemNoticeDelayClipFailedBody = "notifications.system.delay_clip_failed_body",
+    /// The clips are near their limit.
+    SystemNoticeClipsNear = "notifications.system.clips_near",
+    /// What the next clips do.
+    SystemNoticeClipsNearBody = "notifications.system.clips_near_body",
+    /// The oldest clips went to the recycle bin.
+    SystemNoticeClipsRemoved = "notifications.system.clips_removed",
+    /// Why and where.
+    SystemNoticeClipsRemovedBody = "notifications.system.clips_removed_body",
+    /// The clips are past their limit.
+    SystemNoticeClipsNotRemoved = "notifications.system.clips_not_removed",
+    /// Nothing could go.
+    SystemNoticeClipsNotRemovedBody = "notifications.system.clips_not_removed_body",
     /// The General page's Notifications section header.
     GeneralNotifications = "settings.general.notifications",
     /// The Hotkeys page refuses `{keys}`: they open the notifications.
@@ -3326,6 +3406,44 @@ keys! {
     LibraryPeriodDay = "library.period_day",
     LibraryPeriodWeek = "library.period_week",
     LibraryPeriodMonth = "library.period_month",
+    /// The control that chooses clips by game.
+    LibraryShelf = "library.shelf",
+    /// Clips of every game.
+    LibraryShelfEvery = "library.shelf.every",
+    /// The clips marked as favourites.
+    LibraryShelfFavourites = "library.shelf.favourites",
+    /// Clips whose name says no game.
+    LibraryShelfNoGame = "library.shelf.no_game",
+    /// The button that marks a clip as a favourite.
+    LibraryMark = "library.mark",
+    /// The button that takes the mark off.
+    LibraryUnmark = "library.unmark",
+    /// What the mark does.
+    LibraryMarkHint = "library.mark.hint",
+    /// A favourite's card, to a screen reader.
+    LibraryFavouriteName = "library.favourite.name",
+    /// The mark was not kept.
+    LibraryNotMarked = "library.not_marked",
+    /// Takes the position of the player as the start of the part to keep.
+    LibraryTrimStart = "library.trim.start",
+    /// Takes the position of the player as the end of the part to keep.
+    LibraryTrimEnd = "library.trim.end",
+    /// The part to keep.
+    LibraryTrimPart = "library.trim.part",
+    /// Saves the part as a new file.
+    LibraryTrimSave = "library.trim.save",
+    /// What the button does.
+    LibraryTrimSaveHint = "library.trim.save.hint",
+    /// Why Save this part is off.
+    LibraryTrimNothing = "library.trim.nothing",
+    /// Why Save this part is off.
+    LibraryTrimBackwards = "library.trim.backwards",
+    /// A part was saved.
+    LibraryTrimSaved = "library.trim.saved",
+    /// The saving was cancelled.
+    LibraryTrimCancelled = "library.trim.cancelled",
+    /// The part was not saved.
+    LibraryTrimNotSaved = "library.trim.not_saved",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

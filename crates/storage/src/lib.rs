@@ -28,6 +28,8 @@
 //! - [`library_index`]: what the recordings library read of the finished
 //!   recordings, in a versioned JSON file that can always be rebuilt
 //!   (ADR-0063, ADR-0322);
+//! - [`clip_book`]: the favourite clips, the clips saved and the programs
+//!   seen in full screen, in a versioned JSON file (ADR-0389);
 //! - [`png`], [`screenshot`] and [`screenshot_library`]: a minimal PNG
 //!   encoder, the screenshot files written with it (`TASK.md` 8.7) and the
 //!   list of those a folder holds (ADR-0354);
@@ -52,6 +54,7 @@ pub mod audio_buffers;
 pub mod audio_routing;
 pub mod browser_switch;
 mod claim;
+pub mod clip_book;
 pub mod credentials;
 pub mod delay_ring;
 pub mod destinations;
@@ -80,6 +83,7 @@ pub use audio_routing::{
     OpenedAudioRouting, AUDIO_ROUTING_FILE,
 };
 pub use browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
+pub use clip_book::{FsClipBook, FsClipFiles, CLIP_BOOK_FILE};
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use emergency_reserve::FsEmergencyReserve;

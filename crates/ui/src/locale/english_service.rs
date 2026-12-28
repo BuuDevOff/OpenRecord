@@ -2189,6 +2189,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Open Record cannot play videos on this system yet.",
     ),
     (
+        Key::ServiceClipsNeedMobile,
+        "Clips of the Mobile canvas need it turned on in Settings > Video.",
+    ),
+    (
+        Key::ServiceClipOneCanvas,
+        "Only one of the two canvases was saved. {reason}",
+    ),
+    (
         Key::ServiceClipsNeedAnEncoder,
         "Clips without a recording need an H.264 encoder on the graphics card.",
     ),
