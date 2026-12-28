@@ -10,7 +10,10 @@ use std::process::Command;
 use super::super::containers;
 use super::super::media::Container;
 use super::super::source::Seekable;
-use super::super::tests::support::{ffmpeg, fixture, Folder};
+use super::super::tests::{
+    play_damaged,
+    support::{ffmpeg, fixture, Folder},
+};
 use super::*;
 
 fn container(path: &Path) -> Box<dyn Container> {
@@ -229,5 +232,26 @@ fn without_a_card_the_sentence_names_the_format() {
             reason,
             "This computer has no decoder for this video's format (H.264)."
         );
+    }
+}
+
+/// Damaged pictures are left out, or shown damaged: the app goes on.
+#[test]
+#[ignore = "needs a graphics card that decodes H.264 and HEVC through VA-API"]
+fn damaged_pictures_are_survived_live() {
+    let folder = Folder::new("vaapi-damage");
+    for (codec, option, params) in [
+        ("libx264", "-x264-params", "keyint=20:bframes=3"),
+        (
+            "libx265",
+            "-x265-params",
+            "keyint=20:bframes=4:log-level=none",
+        ),
+    ] {
+        let path = folder.0.join("a.mp4");
+        let codec = ["-pix_fmt", "yuv420p", "-c:v", codec, option, params];
+        if ffmpeg(&[&SOURCE[..], &codec].concat(), &path) {
+            play_damaged(&folder, &std::fs::read(&path).unwrap());
+        }
     }
 }

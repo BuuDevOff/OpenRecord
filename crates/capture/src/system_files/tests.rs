@@ -10,7 +10,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::{VideoFileReader, VideoFileStream};
 
 use super::{refusals, sound, OwnVideoFiles};
-use support::{grey, luma, middle, Folder, PICTURES, SIZE};
+use support::{ffmpeg, grey, luma, middle, Folder, PICTURES, SIZE};
 
 fn open(path: &Path) -> Box<dyn VideoFileStream> {
     OwnVideoFiles.open(path).unwrap()
@@ -146,6 +146,16 @@ fn what_is_no_video_is_refused_in_one_sentence() {
 fn damaged_files_are_survived() {
     let folder = Folder::new("damage");
     let sounds = [AudioCodec::Opus, AudioCodec::Flac].map(support::sound);
+    for container in [Container::FMp4, Container::Mp4, Container::Mkv] {
+        let sound = &sounds[usize::from(container == Container::Mkv)];
+        let whole = support::write(container, Some(sound));
+        play_damaged(&folder, &whole);
+    }
+}
+
+/// Play forty damaged copies of the file `whole`: nothing is asked of
+/// them but to end.
+pub(super) fn play_damaged(folder: &Folder, whole: &[u8]) {
     let mut seed = 0x2545_F491_u32;
     let mut random = |below: usize| {
         seed ^= seed << 13;
@@ -153,33 +163,29 @@ fn damaged_files_are_survived() {
         seed ^= seed << 5;
         seed as usize % below
     };
-    for container in [Container::FMp4, Container::Mp4, Container::Mkv] {
-        let sound = &sounds[usize::from(container == Container::Mkv)];
-        let whole = support::write(container, Some(sound));
-        for round in 0..40 {
-            let mut bytes = whole.clone();
-            // The headers are at the start, or at the end.
-            let within = if round % 2 == 0 { 2_048 } else { bytes.len() };
-            for _ in 0..=round / 4 {
-                let place = random(within.min(whole.len()));
-                bytes[place] = random(256).to_le_bytes()[0];
-            }
-            let path = folder.file("file", &bytes);
-            if let Ok(mut stream) = OwnVideoFiles.open(&path) {
-                for _ in 0..200 {
-                    if !matches!(stream.next_picture(), Ok(Some(_))) {
-                        break;
-                    }
+    for round in 0..40 {
+        let mut bytes = whole.to_vec();
+        // The headers are at the start, or at the end.
+        let within = if round % 2 == 0 { 2_048 } else { bytes.len() };
+        for _ in 0..=round / 4 {
+            let place = random(within.min(whole.len()));
+            bytes[place] = random(256).to_le_bytes()[0];
+        }
+        let path = folder.file("file", &bytes);
+        if let Ok(mut stream) = OwnVideoFiles.open(&path) {
+            for _ in 0..200 {
+                if !matches!(stream.next_picture(), Ok(Some(_))) {
+                    break;
                 }
-                let _ = stream.seek(1_000_000_000);
-                let _ = stream.next_picture();
             }
-            if let Ok(mut sound) = super::audio_files().open(&path) {
-                let mut out = vec![0.0; 9_600];
-                for _ in 0..100 {
-                    if !matches!(sound.read(&mut out), Ok(1..)) {
-                        break;
-                    }
+            let _ = stream.seek(1_000_000_000);
+            let _ = stream.next_picture();
+        }
+        if let Ok(mut sound) = super::audio_files().open(&path) {
+            let mut out = vec![0.0; 9_600];
+            for _ in 0..100 {
+                if !matches!(sound.read(&mut out), Ok(1..)) {
+                    break;
                 }
             }
         }
@@ -203,4 +209,38 @@ fn the_sound_of_a_video_alone_has_no_picture() {
     let flac = sound::tests::flac_file(&sound);
     let refused = OwnVideoFiles.open(&folder.file("sound.flac", &flac));
     assert_eq!(refused.err().as_deref(), Some("This file has no video."));
+}
+
+#[test]
+#[ignore = "measures how long 1080p pictures take; run it in release"]
+fn a_1080p_video_takes() {
+    let folder = Folder::new("measure");
+    let source = "testsrc2=s=1920x1080:r=60:d=4";
+    for (name, codec) in [
+        ("AV1", &["-c:v", "libsvtav1", "-preset", "8"][..]),
+        ("H.264", &["-c:v", "libx264", "-preset", "fast"]),
+        ("HEVC", &["-c:v", "libx265", "-preset", "fast"]),
+    ] {
+        let path = folder.0.join("a.mp4");
+        let args = [
+            "-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", "-b:v", "8M",
+        ];
+        if !ffmpeg(&[&args[..], codec].concat(), &path) {
+            continue;
+        }
+        let mut stream = match OwnVideoFiles.open(&path) {
+            Ok(stream) => stream,
+            Err(reason) => {
+                println!("{name}: {reason}");
+                continue;
+            }
+        };
+        let started = std::time::Instant::now();
+        let mut pictures = 0_u32;
+        while stream.next_picture().unwrap().is_some() {
+            pictures += 1;
+        }
+        let each = started.elapsed() / pictures;
+        println!("{name}: {pictures} pictures of 1080p, {each:?} each");
+    }
 }

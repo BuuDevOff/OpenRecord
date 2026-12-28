@@ -8,7 +8,10 @@ use openrecord_application::ports::audio_engine::AudioFileDecoder;
 use openrecord_application::ports::program::{VideoFileReader, VideoFileStream};
 use openrecord_media_core::VideoFrame;
 
-use super::super::tests::support::{ffmpeg, fixture, Folder};
+use super::super::tests::{
+    play_damaged,
+    support::{ffmpeg, fixture, Folder},
+};
 use super::super::video::PictureDecoder;
 use super::super::{containers, media::Track, source::Seekable, OwnVideoFiles};
 use super::files::{AppleSoundFiles, AppleVideoFiles};
@@ -264,4 +267,24 @@ fn a_file_nobody_reads_keeps_its_reason() {
         Some("This computer cannot read this kind of file.")
     );
     assert!(AppleSoundFiles.open(&path).is_err());
+}
+
+/// Damaged pictures are left out, or shown damaged: the app goes on.
+#[test]
+fn damaged_pictures_are_survived() {
+    let folder = Folder::new("apple-damage");
+    for (codec, option, params) in [
+        ("libx264", "-x264-params", "keyint=20:bframes=3"),
+        (
+            "libx265",
+            "-x265-params",
+            "keyint=20:bframes=4:log-level=none",
+        ),
+    ] {
+        let path = folder.0.join("a.mp4");
+        let codec = ["-pix_fmt", "yuv420p", "-c:v", codec, option, params];
+        if ffmpeg(&[&SOURCE[..], &codec].concat(), &path) {
+            play_damaged(&folder, &std::fs::read(&path).unwrap());
+        }
+    }
 }
