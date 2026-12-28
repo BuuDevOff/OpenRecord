@@ -4,12 +4,15 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{
+    define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+};
 use objc2_foundation::{
     ns_string, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol,
     NSString, NSURLAuthenticationChallenge, NSURLAuthenticationMethodServerTrust, NSURLCredential,
@@ -52,6 +55,9 @@ fn may_go(target: &str, own: bool) -> bool {
 pub(super) struct Kept {
     shared: Rc<Shared>,
     folder: Option<LocalFolder>,
+    /// The addresses of the folder a document was allowed to go to, whose
+    /// files WebKit asks for next.
+    going: RefCell<Vec<String>>,
 }
 
 define_class!(
@@ -183,7 +189,11 @@ impl Delegate {
         shared: Rc<Shared>,
         folder: Option<LocalFolder>,
     ) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(Kept { shared, folder });
+        let this = Self::alloc(main).set_ivars(Kept {
+            shared,
+            folder,
+            going: RefCell::default(),
+        });
         // SAFETY: NSObject's own initialiser.
         unsafe { msg_send![super(this), init] }
     }
@@ -207,7 +217,12 @@ impl Delegate {
         // SAFETY: a plain getter of a live object, on the main thread.
         let by_app = from.is_empty() && unsafe { frame.isMainFrame() };
         let own = self.ivars().folder.is_some() && (by_app || from == SCHEME);
-        may_go(&address_of(&request), own)
+        let address = address_of(&request);
+        let goes = may_go(&address, own);
+        if goes && address.starts_with(FOLDER) {
+            self.ivars().going.borrow_mut().push(address);
+        }
+        goes
     }
 
     fn lets_in(&self, response: &WKNavigationResponse) -> bool {
@@ -240,6 +255,31 @@ impl Delegate {
             .push(PageNews::Problem(HostProblem::NotLoaded));
     }
 
+    /// Whether the folder may answer `task`, asked for `address`: to go
+    /// there was allowed, or a document of the folder asks. WebKit hands
+    /// over what any frame asks for, those of other sites included.
+    fn answers(&self, task: &ProtocolObject<dyn WKURLSchemeTask>, address: &str) -> bool {
+        if !address.starts_with(FOLDER) {
+            return false;
+        }
+        let mut going = self.ivars().going.borrow_mut();
+        if let Some(at) = going.iter().position(|going| going == address) {
+            going.swap_remove(at);
+            return true;
+        }
+        // Not published: without it, nobody but the page itself is told
+        // apart, and the folder stays closed.
+        if !task.respondsToSelector(sel!(_frame)) {
+            return false;
+        }
+        // SAFETY: the task has the property, a `WKFrameInfo` or nothing,
+        // read on the main thread.
+        let frame: Option<Retained<WKFrameInfo>> = unsafe { msg_send![task, _frame] };
+        // SAFETY: plain getters of a live object, on the main thread.
+        frame
+            .is_some_and(|frame| unsafe { frame.securityOrigin().protocol() }.to_string() == SCHEME)
+    }
+
     fn serve(&self, task: &ProtocolObject<dyn WKURLSchemeTask>) {
         // SAFETY: a live task, on the main thread, answered in the order
         // WebKit asks for: a response, the data, the end.
@@ -255,7 +295,7 @@ impl Delegate {
                 .ivars()
                 .folder
                 .as_ref()
-                .filter(|_| address.starts_with(FOLDER))
+                .filter(|_| self.answers(task, &address))
                 .and_then(|folder| folder.read(path_of(&address), range.as_deref()));
             let (status, mime, bytes, part) = match file {
                 Some(file) => (file.status(), file.mime, file.bytes, file.range),

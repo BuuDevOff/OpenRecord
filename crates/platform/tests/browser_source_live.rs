@@ -237,10 +237,12 @@ fn a_local_page_is_drawn_with_its_transparency_live() {
     assert_eq!(pixel(&still, 250, 100), [0, 255, 0, 255]);
     assert_eq!(page.problem(), None);
     #[cfg(target_os = "linux")]
-    linux::the_sandbox_is_on(&place.profiles());
+    linux::the_sandbox_is_on();
+    #[cfg(target_os = "linux")]
+    let started = linux::started();
     page.close(&place);
     #[cfg(target_os = "linux")]
-    assert_eq!(linux::processes_with(&place.profiles()), [], "all ended");
+    linux::all_ended(&started);
 }
 
 /// The folder of a local page is read by that page alone: not by a frame
@@ -292,6 +294,13 @@ fn the_folder_of_a_local_page_is_closed_to_other_sites_live() {
     let port = site.port;
     let to = |path: &str| format!("http://localhost:{port}{path}");
     place.file("own.js", "window.secret && window.secret();");
+    place.file("own.json", "{\"to\": \"/own-json\"}");
+    place.file("own-worker.js", "postMessage('/own-worker')");
+    place.file(
+        "own-frame.html",
+        "<script src=own.js></script><script>fetch('own.json').then((answer) => answer.json())\
+         .then(({to}) => parent.said(to + '-in-frame'))</script>",
+    );
     place.file(
         "inner.html",
         &format!("<script>fetch('{}')</script>", to("/leaked-frame")),
@@ -299,17 +308,33 @@ fn the_folder_of_a_local_page_is_closed_to_other_sites_live() {
     let page = place.file(
         "page.html",
         &format!(
-            "{}<script>window.secret = () => fetch('{}');</script><script src=own.js></script>\
+            "{}<script>window.secret = () => fetch('{}');\
+             window.said = (path) => fetch('{}' + path);\
+             fetch('own.json').then((answer) => answer.json()).then(({{to}}) => said(to));\
+             new Worker('own-worker.js').onmessage = ({{data}}) => said(data);</script>\
+             <script src=own.js></script><iframe src=own-frame.html></iframe>\
              <iframe src='{}'></iframe>",
             plain("rgb(0, 0, 255)"),
             to("/own"),
+            to(""),
             to("/frame"),
         ),
     );
-    let page = place.open(page, Size::new(300, 200), 30, "");
-    page.wait("the page", 290, 190, [255, 0, 0, 255]);
-    for path in ["/own", "/refused-fetch", "/refused-worker"] {
-        wait_for(path, || site.was_asked(path).then_some(()));
+    let page = place.open(page, Size::new(700, 400), 30, "");
+    page.wait("the page", 690, 390, [255, 0, 0, 255]);
+    let started = Instant::now();
+    let expected = [
+        "/own",
+        "/own-json",
+        "/own-json-in-frame",
+        "/own-worker",
+        "/refused-fetch",
+        "/refused-worker",
+    ];
+    while !expected.iter().all(|path| site.was_asked(path)) {
+        let asked = site.asked.lock().unwrap().clone();
+        assert!(started.elapsed() < PATIENCE, "{asked:?}");
+        thread::sleep(Duration::from_millis(5));
     }
     wait_for("both scripts refused", || {
         let asked = site.asked.lock().unwrap();
@@ -451,51 +476,69 @@ fn a_busy_page_is_measured_live() {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::path::Path;
-
     use super::*;
 
-    /// The processes that name `folder`, with their command lines.
-    pub fn processes_with(folder: &Path) -> Vec<(u32, String)> {
-        let folder = folder.to_str().unwrap();
-        fs::read_dir("/proc")
+    /// A field of `/proc/<id>/status`.
+    fn field(id: u32, name: &str) -> Option<String> {
+        let status = fs::read_to_string(format!("/proc/{id}/status")).ok()?;
+        let line = status.lines().find(|line| line.starts_with(name))?;
+        Some(line[name.len()..].trim().to_owned())
+    }
+
+    /// The processes the test started, and those they started, with their
+    /// command lines.
+    pub fn started() -> Vec<(u32, String)> {
+        let parents: Vec<(u32, u32)> = fs::read_dir("/proc")
             .unwrap()
             .flatten()
-            .filter_map(|entry| {
-                let id = entry.file_name().to_str()?.parse().ok()?;
-                let line = fs::read(entry.path().join("cmdline")).ok()?;
-                let line = String::from_utf8_lossy(&line).replace('\0', " ");
-                line.contains(folder).then_some((id, line))
-            })
-            .collect()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .filter_map(|id| Some((id, field(id, "PPid:")?.parse().ok()?)))
+            .collect();
+        let mut found = vec![std::process::id()];
+        let mut at = 0;
+        while let Some(parent) = found.get(at).copied() {
+            let children = parents.iter().filter(|(_, of)| *of == parent);
+            found.extend(children.map(|(id, _)| *id));
+            at += 1;
+        }
+        let line = |id: u32| fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
+        let text = |line: Vec<u8>| String::from_utf8_lossy(&line).replace('\0', " ");
+        let children = found.into_iter().skip(1);
+        children.map(|id| (id, text(line(id)))).collect()
+    }
+
+    /// Nothing of `before` runs any more.
+    pub fn all_ended(before: &[(u32, String)]) {
+        assert!(before.len() > 3, "{before:?}");
+        wait_for("every process ended", || {
+            let left = before.iter().filter(|(id, _)| {
+                field(*id, "State:").is_some_and(|state| !state.starts_with('Z'))
+            });
+            (left.count() == 0).then_some(())
+        });
     }
 
     /// The processes of the browser that draw pages.
-    fn renderers(folder: &Path) -> Vec<u32> {
-        processes_with(folder)
+    fn renderers() -> Vec<u32> {
+        started()
             .into_iter()
             .filter(|(_, line)| line.contains("--type=renderer"))
             .map(|(id, _)| id)
             .collect()
     }
 
-    pub fn the_sandbox_is_on(folder: &Path) {
-        let all = processes_with(folder);
-        assert_ne!(all.len(), 0);
+    pub fn the_sandbox_is_on() {
+        let all = started();
         for (_, line) in &all {
             assert!(!line.contains("no-sandbox"), "{line}");
         }
-        let drawing = renderers(folder);
+        let drawing = renderers();
         assert_ne!(drawing.len(), 0, "{all:?}");
         for id in drawing {
-            let status = fs::read_to_string(format!("/proc/{id}/status")).unwrap();
-            assert!(status.contains("Seccomp:\t2"), "{status}");
+            assert_eq!(field(id, "Seccomp:").as_deref(), Some("2"));
             // It lives in process numbers of its own.
-            let numbers = status
-                .lines()
-                .find(|line| line.starts_with("NSpid"))
-                .unwrap();
-            assert!(numbers.split_whitespace().count() > 2, "{numbers}");
+            let numbers = field(id, "NSpid:").unwrap();
+            assert!(numbers.split_whitespace().count() > 1, "{numbers}");
         }
     }
 
@@ -507,7 +550,7 @@ mod linux {
         let page = place.file("page.html", &plain("rgb(0, 255, 0)"));
         let page = place.open(page, Size::new(64, 64), 30, "");
         page.wait("the page", 10, 10, [0, 255, 0, 255]);
-        for id in renderers(&place.profiles()) {
+        for id in renderers() {
             assert!(std::process::Command::new("kill")
                 .args(["-9", &id.to_string()])
                 .status()
