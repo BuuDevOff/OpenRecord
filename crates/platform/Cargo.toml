@@ -94,6 +94,107 @@ windows = { version = "0.101", features = [
 libc = "0.2"
 mach2 = "0.6"
 
+# Browser sources (ADR-0399). rustix (Apache-2.0 WITH LLVM-exception OR
+# Apache-2.0 OR MIT): the process group of a page's process, ended whole.
+[target.'cfg(unix)'.dependencies.rustix]
+version = "1.1"
+features = ["param", "process"]
+
+# Browser sources (ADR-0399): the DevTools messages of the computer's own
+# browser and the PNG pictures in them. serde_json and base64 (MIT OR
+# Apache-2.0), png (MIT OR Apache-2.0), all in Cargo.lock already.
+[target.'cfg(target_os = "linux")'.dependencies.serde_json]
+workspace = true
+[target.'cfg(target_os = "linux")'.dependencies.base64]
+version = "0.23"
+[target.'cfg(target_os = "linux")'.dependencies.png]
+version = "0.18"
+
+# Browser sources (ADR-0399): the system's WebKit, the window its page is in
+# and its pictures. The objc2 family (Zlib OR Apache-2.0 OR MIT), at the
+# versions already in Cargo.lock; objc2-web-kit is the one new crate. WebKit
+# and AppKit are parts of macOS.
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6.2"
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6.5"
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "NSApplication",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+]
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "CFCGTypes", "CFString"]
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-graphics]
+version = "0.3.2"
+default-features = false
+features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"]
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSError",
+    "NSGeometry",
+    "NSKeyValueCoding",
+    "NSObject",
+    "NSProcessInfo",
+    "NSRunLoop",
+    "NSString",
+    "NSURL",
+    "NSURLAuthenticationChallenge",
+    "NSURLCredential",
+    "NSURLError",
+    "NSURLProtectionSpace",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSURLSession",
+    "NSValue",
+    "objc2-core-foundation",
+]
+[target.'cfg(target_os = "macos")'.dependencies.objc2-web-kit]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "WKFrameInfo",
+    "WKNavigation",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKNavigationResponse",
+    "WKPreferences",
+    "WKSecurityOrigin",
+    "WKSnapshotConfiguration",
+    "WKUIDelegate",
+    "WKURLSchemeHandler",
+    "WKURLSchemeTask",
+    "WKUserContentController",
+    "WKUserScript",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataStore",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+]
+
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live
 # test and the probe example.

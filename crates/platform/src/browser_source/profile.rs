@@ -34,7 +34,7 @@ impl ProfileFolder {
     /// A new, empty folder in `parent`, which is made if needed.
     pub fn create(parent: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        fs::create_dir_all(parent)?;
+        make_parent(parent)?;
         let name = format!(
             "{}-{}",
             std::process::id(),
@@ -114,6 +114,16 @@ impl Drop for ProfileFolder {
             }
         }
     }
+}
+
+/// Make the folder that holds the profiles, which no other user of the
+/// computer may enter.
+fn make_parent(parent: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(parent)
 }
 
 /// Whether `folder` is gone, removed now if it was there.

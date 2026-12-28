@@ -7,9 +7,42 @@
 
 use std::path::{Component, Path};
 
+use openrecord_application::ports::browser_page::BrowserPage;
+
 /// The name a local page's folder is served under. `.example` is reserved
 /// (RFC 2606): no site can answer to it.
 pub const LOCAL_HOST: &str = "openrecord-page.example";
+
+/// Where the page is, and the folder served to it for a local file.
+///
+/// Holds the address: never logged, and no [`Debug`](std::fmt::Debug).
+pub(crate) struct Target {
+    /// The page's address.
+    pub address: String,
+    /// The folder of the local file the user chose, served under
+    /// [`LOCAL_HOST`] to this page alone.
+    pub folder: Option<String>,
+}
+
+impl Target {
+    /// The target of `page`; `None` when it may not be opened.
+    #[must_use]
+    pub(crate) fn of(page: &BrowserPage) -> Option<Self> {
+        match page {
+            BrowserPage::Address(address) => may_load(address, false).then(|| Self {
+                address: address.clone(),
+                folder: None,
+            }),
+            BrowserPage::File(file) => {
+                let (folder, address) = local_page(Path::new(file))?;
+                Some(Self {
+                    address,
+                    folder: Some(folder.to_str()?.to_owned()),
+                })
+            }
+        }
+    }
+}
 
 /// Whether the page, or a frame in it, may load `target`. `local`: a
 /// local file was chosen.
@@ -28,6 +61,14 @@ pub fn may_load(target: &str, local: bool) -> bool {
         return false;
     };
     local || !is_local_host(rest)
+}
+
+/// Whether `target`, a web address, is under [`LOCAL_HOST`].
+#[must_use]
+pub fn is_local(target: &str) -> bool {
+    target
+        .split_once("://")
+        .is_some_and(|(_, rest)| is_local_host(rest))
 }
 
 /// Whether `rest`, an address after its scheme, names [`LOCAL_HOST`].
