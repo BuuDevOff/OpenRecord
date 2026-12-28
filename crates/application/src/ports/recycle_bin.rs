@@ -132,8 +132,11 @@ mod tests {
     fn a_refusal_that_keeps_the_file_says_where_to_delete_it() {
         assert_eq!(
             RecycleError::NoRecycleBin.to_string(),
-            "This drive has no Recycle Bin, so Open Record will not delete the file. \
-             Delete it yourself if you want it gone."
+            concat!(
+                "This drive has no ",
+                recycle_bin_name!(),
+                ", so Open Record will not delete the file. Delete it yourself if you want it gone."
+            )
         );
         for kept in [
             RecycleError::NoRecycleBin,
