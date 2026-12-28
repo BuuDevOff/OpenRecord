@@ -1,9 +1,8 @@
 //! The Linux system calls behind [`crate::loopback`]: open, `ioctl` and
 //! `write()` on a v4l2loopback node.
 //!
-//! Only the two `ioctl` calls need `unsafe`. This module is first compiled
-//! by CI: the development machine this was written on has only the Windows
-//! target installed.
+//! Only the two `ioctl` calls need `unsafe`. `tests/loopback_live.rs` runs
+//! them against a real device.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]

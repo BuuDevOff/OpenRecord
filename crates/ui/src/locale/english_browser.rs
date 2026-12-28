@@ -62,6 +62,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          not install it.",
     ),
     (
+        Key::PageBrowserMissing,
+        "No browser that can draw web pages was found. Install Chromium, Google Chrome, \
+         Microsoft Edge, Brave or Vivaldi, then reload the page.",
+    ),
+    (
         Key::PageNotLoaded,
         "The page could not be loaded. It is tried again from time to time.",
     ),

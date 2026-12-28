@@ -56,7 +56,8 @@ pub enum PageProblem {
     NotInThisBuild,
     /// The user turned browser sources off, or this is a safe start.
     TurnedOff,
-    /// The system has no WebView2 runtime, or one too old.
+    /// The computer has nothing that draws web pages: no WebView2 runtime
+    /// on Windows, or one too old, and no browser that can on Linux.
     RuntimeMissing,
     /// The page could not be loaded.
     NotLoaded,
@@ -94,6 +95,10 @@ impl PageProblem {
             Self::NoPage => "Choose a web page or a local file.",
             Self::NotInThisBuild => "This build cannot draw web pages.",
             Self::TurnedOff => "Browser sources are turned off.",
+            Self::RuntimeMissing if cfg!(target_os = "linux") => {
+                "No browser that can draw web pages was found. Install Chromium, Google Chrome, \
+                 Microsoft Edge, Brave or Vivaldi, then reload the page."
+            }
             Self::RuntimeMissing => {
                 "Microsoft Edge WebView2 Runtime is not installed, or is too old. Open Record \
                  does not install it."

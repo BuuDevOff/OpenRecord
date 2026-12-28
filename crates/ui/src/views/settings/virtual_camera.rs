@@ -136,6 +136,11 @@ fn install_state(status: Option<&VirtualCameraStatus>, language: Language) -> Sh
 /// The line under the install state, if any.
 fn availability_line(facts: &Facts) -> Option<Notice> {
     match (&facts.availability, &facts.status) {
+        // The state says it already.
+        (
+            SetupAvailability::NotApplicable { reason },
+            VirtualCameraStatus::Unsupported { reason: said },
+        ) if reason == said => None,
         (SetupAvailability::NotApplicable { reason }, _) => {
             Some(Notice::Calm(Said::Reason(reason.clone().into())))
         }

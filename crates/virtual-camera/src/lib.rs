@@ -40,9 +40,9 @@ pub mod linux;
 pub mod windows;
 
 /// Why macOS has no virtual camera yet.
-pub const MACOS_REASON: &str = "macOS needs a Core Media I/O camera extension inside a signed \
-                                Open Record app bundle installed in /Applications, which does \
-                                not exist yet.";
+pub const MACOS_REASON: &str = "Open Record has no virtual camera on macOS: macOS accepts one \
+                                only from an app signed with a paid Apple developer account, \
+                                which Open Record does not have.";
 
 /// Why other systems have no virtual camera.
 pub const OTHER_OS_REASON: &str = "This operating system has no supported virtual camera.";

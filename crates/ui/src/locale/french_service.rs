@@ -2051,6 +2051,27 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Sous Linux, la caméra est un périphérique v4l2loopback, chargé hors d’Open Record.",
     ),
     (
+        Key::ServiceV4l2loopbackIsNotLoaded,
+        "Le module v4l2loopback n’est pas chargé. Installez v4l2loopback, puis chargez-le avec\u{a0}: \
+         sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"",
+    ),
+    (
+        Key::ServiceV4l2loopbackHasNoDevice,
+        "Le module v4l2loopback est chargé mais n’a aucun périphérique. Déchargez-le avec\u{a0}: sudo modprobe \
+         -r v4l2loopback, puis chargez-le avec\u{a0}: sudo modprobe v4l2loopback exclusive_caps=1 \
+         card_label=\"Open Record\"",
+    ),
+    (
+        Key::ServiceThisAccountMayNotWriteTo,
+        "ce compte ne peut pas écrire dans {name}\u{a0}: l’administrateur de cet \
+         ordinateur peut l’y autoriser",
+    ),
+    (
+        Key::ServiceMacosTakesASignedCamera,
+        "Open Record n’a pas de caméra virtuelle sur macOS\u{a0}: macOS n’en accepte que d’une \
+         application signée avec un compte développeur Apple payant, qu’Open Record n’a pas.",
+    ),
+    (
         Key::ServiceTheVirtualCameraNeedsWindows11,
         "La caméra virtuelle demande Windows 11, version 22000 ou plus récente.",
     ),

@@ -125,6 +125,12 @@ pulseaudio = "0.3.2"
 # Timers for the waits on D-Bus (Apache-2.0 OR MIT), already in the build.
 async-io = "2.6"
 serde.workspace = true
+# Browser sources (ADR-0399): the DevTools messages of the computer's own
+# browser and the PNG pictures in them (MIT OR Apache-2.0), all in Cargo.lock
+# already.
+base64 = "0.23"
+png = "0.18"
+serde_json.workspace = true
 # Global hotkeys (ADR-0397): the desktops' portals (MIT), as the capture
 # crate has them.
 ashpd = { version = "0.14", default-features = false, features = [
@@ -154,16 +160,25 @@ block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
-    "bitflags",
     "NSAccessibility",
+    "NSApplication",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
     "NSResponder",
+    "NSRunningApplication",
     "NSScreen",
     "NSView",
     "NSWindow",
     "NSWorkspace",
+    "bitflags",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CFCGTypes",
     "CFData",
     "CFDictionary",
     "CFNotificationCenter",
@@ -172,25 +187,39 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
     "CGDirectDisplay",
     "CGError",
+    "CGImage",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSBundle",
     "NSData",
+    "NSDate",
+    "NSDictionary",
     "NSEnumerator",
     "NSError",
     "NSFileManager",
+    "NSGeometry",
+    "NSKeyValueCoding",
     "NSLocale",
     "NSNotification",
     "NSObject",
     "NSOperation",
     "NSProcessInfo",
+    "NSRunLoop",
     "NSString",
     "NSURL",
+    "NSURLError",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSValue",
     "block2",
+    "objc2-core-foundation",
 ] }
 # The main queue, for the global hotkeys (ADR-0397).
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
@@ -214,10 +243,38 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 # The lock file and the socket of the running instance (ADR-0397): the
 # user's folders (MIT OR Apache-2.0), and waiting on two descriptors and
 # the user's id as safe calls (Apache-2.0 OR MIT). Both already in the
-# build.
+# build. Also the process group of a page's process, ended whole (ADR-0399).
+# The system's WebKit, the page of a browser source (ADR-0399).
+objc2-web-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "WKFrameInfo",
+    "WKNavigation",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKNavigationResponse",
+    "WKPreferences",
+    "WKSecurityOrigin",
+    "WKSnapshotConfiguration",
+    "WKUIDelegate",
+    "WKURLSchemeHandler",
+    "WKURLSchemeTask",
+    "WKUserContentController",
+    "WKUserScript",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataStore",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+] }
+
 [target.'cfg(unix)'.dependencies]
 dirs = "6"
-rustix = { version = "1.1", features = ["event", "process"] }
+rustix = { version = "1.1", features = [
+    "event",
+    "param",
+    "process",
+] }
 
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live

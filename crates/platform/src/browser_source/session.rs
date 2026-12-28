@@ -5,7 +5,7 @@
 //! the page, and publishes the pictures it sends. A process that ends, or
 //! says nothing for a while, is killed and started again after a pause;
 //! after [`Timings::tries`] in a row it waits for Reload. One that took
-//! more memory than its limit, or found no WebView2 runtime, waits for
+//! more memory than its limit, or found nothing to draw with, waits for
 //! Reload at once. A page that did not load is loaded again from time to
 //! time, since an overlay tool may start after Open Record; so is a local
 //! page whose file is not there, since its drive may be plugged in again.

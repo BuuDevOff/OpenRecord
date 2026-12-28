@@ -18,7 +18,6 @@ mod com;
 mod runtime;
 
 use std::cell::RefCell;
-use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -26,12 +25,11 @@ use ::windows::core::{Result, HRESULT, PCWSTR};
 use ::windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, E_FAIL, E_NOINTERFACE, RECT,
 };
-use openrecord_application::ports::browser_page::BrowserPage;
 
 use self::capture::Visual;
 use self::com::{Called, Color, Handler, Iid, Object, Slot};
 use super::host::{newest_until, PageNews, PageView};
-use super::policy::{local_page, may_load, style_script, LOCAL_HOST};
+use super::policy::{may_load, style_script, Target, LOCAL_HOST};
 use super::protocol::{HostProblem, Opening};
 
 pub(super) use self::runtime::prepare_process;
@@ -60,7 +58,7 @@ const LAST_FATAL_FAILURE: i32 = 2;
 ///
 /// The system has no WebView2 runtime, or nothing can be drawn.
 pub(super) fn open(opening: &Opening) -> std::result::Result<Box<dyn PageView>, HostProblem> {
-    let target = Target::of(opening).ok_or(HostProblem::Failed)?;
+    let target = Target::of(&opening.page).ok_or(HostProblem::Failed)?;
     let library = runtime::library().ok_or(HostProblem::RuntimeMissing)?;
     let visual = Visual::new(opening.width, opening.height).map_err(|_| HostProblem::Failed)?;
     let page = Rc::new(Page {
@@ -97,30 +95,6 @@ fn problem_of(code: HRESULT) -> HostProblem {
         HostProblem::RuntimeMissing
     } else {
         HostProblem::Failed
-    }
-}
-
-/// Where the page is, and the folder served to it for a local file.
-struct Target {
-    address: String,
-    folder: Option<String>,
-}
-
-impl Target {
-    fn of(opening: &Opening) -> Option<Self> {
-        match &opening.page {
-            BrowserPage::Address(address) => may_load(address, false).then(|| Self {
-                address: address.clone(),
-                folder: None,
-            }),
-            BrowserPage::File(file) => {
-                let (folder, address) = local_page(Path::new(file))?;
-                Some(Self {
-                    address,
-                    folder: Some(folder.to_str()?.to_owned()),
-                })
-            }
-        }
     }
 }
 

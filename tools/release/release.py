@@ -237,6 +237,14 @@ def plist(version: str) -> str:
         lines.append(f"\t<string>{value}</string>")
     lines.append("\t<key>NSHighResolutionCapable</key>")
     lines.append("\t<true/>")
+    # A browser source may show a page at a plain `http` address, as on the
+    # other systems. Only the content of web pages is let through; the app's
+    # own connections keep macOS's rule (ADR-0399).
+    lines.append("\t<key>NSAppTransportSecurity</key>")
+    lines.append("\t<dict>")
+    lines.append("\t\t<key>NSAllowsArbitraryLoadsInWebContent</key>")
+    lines.append("\t\t<true/>")
+    lines.append("\t</dict>")
     lines += ["</dict>", "</plist>", ""]
     return "\n".join(lines)
 

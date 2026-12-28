@@ -12,7 +12,7 @@
 //! | `write` | tries to make a file named `written` in its folder, then at the path of its second argument; writes `inside <yes or no> outside <yes or no> privileges <how many>`, then reads until its input closes |
 //! | `linger` | writes `pid <its id>`, then sleeps two minutes without reading |
 //! | `page` | stands in for a browser source's process (ADR-0313): speaks its protocol and paints a page whose left half is red, whose right half is clear |
-//! | `--browser-source-host` | is that process: draws the page through the system's WebView2 runtime |
+//! | `--browser-source-host` | is that process: draws the page with what the system has for it |
 //! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, or why there is none, then reads until its input closes |
 
 #![allow(unsafe_code)]

@@ -88,7 +88,7 @@ pub enum ToHost {
 /// Why a process shows nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostProblem {
-    /// No WebView2 runtime, or one too old.
+    /// Nothing on this computer draws web pages.
     RuntimeMissing,
     /// The page did not load; the process stays.
     NotLoaded,

@@ -171,7 +171,9 @@ through another service are not read.
 ## Virtual camera
 
 The virtual camera lets video-call and other applications see your
-program as a webcam (Windows 11).
+program as a webcam, on Windows 11 and on Linux. macOS takes a camera only
+from an app signed with a paid Apple developer account, which Open Record
+does not have.
 
 - **Virtual camera** in the transport bar installs the camera component
   the first time, through one Windows permission prompt, then starts and
@@ -186,7 +188,19 @@ program as a webcam (Windows 11).
   program cannot be drawn for it, the transport bar's status line says
   why, and Open Record tries again every two seconds.
 
-**Sizes and frame rates.** The camera offers other applications 1920×1080,
+**On Linux** the camera is a device of the v4l2loopback module, which you
+install with your distribution's packages. Then load it:
+
+```text
+sudo modprobe v4l2loopback exclusive_caps=1 card_label="Open Record"
+```
+
+Until it is loaded, the button is off and says so. The camera then has the
+name given there, at 1920×1080 and 30 frames per second. If your account may
+not write to the device, the app says so; many distributions allow the
+group `video` to.
+
+**Sizes and frame rates on Windows.** The camera offers other applications 1920×1080,
 1280×720, 960×540 and 640×360 at 30 frames per second, and 1920×1080 and
 1280×720 at 60 as well. 1920×1080 at 30 comes first, and the application
 picks. The program is drawn at the size it picks, so a larger canvas, such
