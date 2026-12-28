@@ -539,6 +539,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’installer maintenant\u{a0}? Open Record se ferme, puis se rouvre tout seul.",
     ),
     (
+        Key::UpdateAskDiskImage,
+        "La télécharger maintenant\u{a0}? Open Record se ferme et ouvre son image disque\u{a0}: faites glisser la nouvelle version dans Applications, à la place de l’ancienne.",
+    ),
+    (
         Key::UpdateAskDownload,
         "Cette copie ne peut pas se remplacer elle-même\u{a0}: Oui ouvre la page où télécharger la nouvelle version.",
     ),
@@ -548,6 +552,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateStepDownload, "Téléchargement"),
     (Key::UpdateDownloadTitle, "Téléchargement d’Open Record {version}"),
     (Key::UpdateDownloadHelp, "Open Record se ferme ensuite, puis se rouvre tout seul."),
+    (
+        Key::UpdateDownloadDiskImageHelp,
+        "Open Record se ferme ensuite. Faites glisser la nouvelle version dans Applications, puis ouvrez-la.",
+    ),
     (Key::UpdatePercent, "{percent}\u{a0}%"),
     (Key::UpdateFailedTitle, "La mise à jour n’a pas démarré"),
     // Why a check or an update failed, and what to do.

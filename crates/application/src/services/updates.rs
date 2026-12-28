@@ -30,6 +30,13 @@ pub enum UpdatePlatform {
     /// A portable copy on Windows on x64, which replaces itself with the
     /// release's archive (ADR-0365).
     WindowsPortable,
+    /// A folder unpacked from the Linux release on x64, which replaces
+    /// itself with the new one (ADR-0398).
+    LinuxPortable,
+    /// macOS on Apple silicon: the release's disk image is downloaded,
+    /// checked and opened, and the user drags the new version over the old
+    /// one (ADR-0398).
+    MacDiskImage,
     /// A platform that does not install updates from the app, or a copy
     /// in a folder it cannot write to: the user downloads them from the
     /// release page.
@@ -44,6 +51,8 @@ impl UpdatePlatform {
         match self {
             Self::WindowsX64 => Some(format!("OpenRecord-{version}-windows-x64-setup.exe")),
             Self::WindowsPortable => Some(format!("OpenRecord-{version}-windows-x64.zip")),
+            Self::LinuxPortable => Some(format!("OpenRecord-{version}-linux-x64.tar.gz")),
+            Self::MacDiskImage => Some(format!("OpenRecord-{version}-macos-arm64.dmg")),
             Self::DownloadPage => None,
         }
     }
@@ -343,6 +352,18 @@ mod tests {
                 .installer_name(&version)
                 .as_deref(),
             Some("OpenRecord-0.2.0-windows-x64.zip")
+        );
+        assert_eq!(
+            UpdatePlatform::LinuxPortable
+                .installer_name(&version)
+                .as_deref(),
+            Some("OpenRecord-0.2.0-linux-x64.tar.gz")
+        );
+        assert_eq!(
+            UpdatePlatform::MacDiskImage
+                .installer_name(&version)
+                .as_deref(),
+            Some("OpenRecord-0.2.0-macos-arm64.dmg")
         );
         assert_eq!(UpdatePlatform::DownloadPage.installer_name(&version), None);
     }

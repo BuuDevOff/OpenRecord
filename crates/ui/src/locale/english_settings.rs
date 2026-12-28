@@ -471,6 +471,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Install it now? Open Record closes, then opens again by itself.",
     ),
     (
+        Key::UpdateAskDiskImage,
+        "Download it now? Open Record closes and opens its disk image: drag the new version into Applications, over the old one.",
+    ),
+    (
         Key::UpdateAskDownload,
         "This copy cannot replace itself: Yes opens the page to download the new version from.",
     ),
@@ -480,6 +484,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::UpdateStepDownload, "Download"),
     (Key::UpdateDownloadTitle, "Downloading Open Record {version}"),
     (Key::UpdateDownloadHelp, "Open Record then closes and opens again by itself."),
+    (
+        Key::UpdateDownloadDiskImageHelp,
+        "Open Record then closes. Drag the new version into Applications, then open it.",
+    ),
     (Key::UpdatePercent, "{percent}%"),
     (Key::UpdateFailedTitle, "The update did not start"),
     // Why a check or an update failed, and what to do.

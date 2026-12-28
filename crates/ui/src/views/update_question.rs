@@ -200,13 +200,18 @@ impl UpdateQuestion {
             ),
             (Phase::Downloading, _) => (
                 fill(Key::UpdateDownloadTitle, language, &[("version", version)]),
-                say(Key::UpdateDownloadHelp).into(),
+                say(if cfg!(target_os = "macos") {
+                    Key::UpdateDownloadDiskImageHelp
+                } else {
+                    Key::UpdateDownloadHelp
+                })
+                .into(),
             ),
             _ => {
-                let body = if installs {
-                    Key::UpdateAskInstall
-                } else {
-                    Key::UpdateAskDownload
+                let body = match installs {
+                    true if cfg!(target_os = "macos") => Key::UpdateAskDiskImage,
+                    true => Key::UpdateAskInstall,
+                    false => Key::UpdateAskDownload,
                 };
                 let title = fill(Key::UpdateAskTitle, language, &[("version", version)]);
                 (title, say(body).into())

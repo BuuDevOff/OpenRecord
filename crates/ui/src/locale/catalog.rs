@@ -2226,6 +2226,8 @@ keys! {
     // The question at startup.
     UpdateAskTitle = "update.ask.title",
     UpdateAskInstall = "update.ask.install",
+    /// The same on macOS, where the user replaces the program.
+    UpdateAskDiskImage = "update.ask.disk_image",
     UpdateAskDownload = "update.ask.download",
     UpdateYesInstall = "update.ask.yes_install",
     UpdateYesDownload = "update.ask.yes_download",
@@ -2236,6 +2238,8 @@ keys! {
     UpdateDownloadTitle = "update.download.title",
     /// What comes after the download.
     UpdateDownloadHelp = "update.download.help",
+    /// The same on macOS.
+    UpdateDownloadDiskImageHelp = "update.download.disk_image_help",
     /// How much of the update is downloaded.
     UpdatePercent = "update.download.percent",
     /// The heading when an update did not start; the reason follows.
