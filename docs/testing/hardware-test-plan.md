@@ -150,12 +150,14 @@ cargo test -p openrecord-tests --test nvenc_alloc_live
 cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1
 cargo test -p openrecord-tests --test nvenc_clips_live -- --ignored
 cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::program_live
+cargo test -p openrecord-desktop --bin openrecord -- --ignored --nocapture --test-threads=1 recording::canvases_live
 ```
 
 `nvenc_clips_live` writes the committed NVENC clips
 (`tests/fixtures/nvenc`) again and is run only to replace them; the
-tests that read them need no GPU (section 1). `recording::program_live` also needs an interactive desktop
-(section 7).
+tests that read them need no GPU (section 1). `recording::program_live`
+and `recording::canvases_live` also need an interactive desktop
+(section 7), and the second decodes its files with ffmpeg.
 
 **AMD (AMF) and Intel (Quick Sync)**: through Media Foundation's hardware
 encoders (`openrecord-encoding`), which the app takes when NVENC is not
@@ -163,10 +165,13 @@ there (ADR-0324, ADR-0330). One ignored test opens the card's encoder,
 records five seconds of a scene with it and lets a stream join and leave.
 The app takes the default card first, so `OPENRECORD_TEST_CARD=amd` (or
 `intel`) names the one to try, and the test fails unless that encoder
-held. It has run on neither:
+held. A second one encodes HEVC, which a stream may ask for, and lowers
+its bitrate halfway. Both ran on an AMD Radeon integrated in a processor
+on 2026-12-28, neither on an Intel GPU:
 
 ```sh
 OPENRECORD_TEST_CARD=amd cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program
+OPENRECORD_TEST_CARD=amd cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_hevc
 ```
 
 Then one recording in the app on an AMD and one on an Intel GPU, with
@@ -189,7 +194,7 @@ person runs it knowing what plays or records.
 | Every endpoint's details (activates an audio client on each) | `cargo test -p openrecord-audio-devices --test wasapi_details_live -- --ignored` |
 | The default playback device (opens a render stream) | `cargo test -p openrecord-audio-devices --test wasapi_render_live -- --ignored` |
 | The default microphone, and an application playing sound (process loopback) | `cargo test -p openrecord-audio-devices --test wasapi_streams_live -- --ignored` |
-| A render endpoint that is playing (clock drift) | `cargo test -p openrecord-tests --test wasapi_drift_live -- --ignored --nocapture` |
+| A render endpoint, on which it plays silence (clock drift and memory; 60 s, or as long as `OPENRECORD_AUDIO_LIVE_SECS` says, 3700 for the long session) | `cargo test --release -p openrecord-tests --test wasapi_drift_live -- --ignored --nocapture` |
 | An audio endpoint (loopback capture) | `cargo test -p openrecord-tests --test wasapi_loopback_live -- --ignored --nocapture` |
 | The primary display and the default render endpoint together | `cargo test -p openrecord-tests --test av_multitrack_pipeline -- --ignored` |
 
