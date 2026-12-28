@@ -206,6 +206,8 @@ editor and the source inspector were tested without opening a window.
 
 ## Studio mode
 
+![Studio mode: the Preview on the left, the Program on the right](../../assets/screenshots/studio-mode.png)
+
 Studio mode lets you prepare the next scene while another one is on air.
 
 1. Press **Studio mode** in the header of the preview (Ctrl+Shift+S). In a

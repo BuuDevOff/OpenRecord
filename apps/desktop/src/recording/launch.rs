@@ -499,10 +499,14 @@ impl<V: VideoSide> AvLauncher<V> {
 /// only the stage is logged.
 fn log_start_failure(error: &RecordingError, sound: bool) {
     let stage = failed_stage(error);
-    if let RecordingError::Encoder(encoder) = error {
-        error!(stage, sound, error = %encoder, "the recording could not start");
+    let status = match error {
+        RecordingError::Encoder(encoder) => encoder.to_string(),
+        _ => String::new(),
+    };
+    if error.is_expected() {
+        warn!(stage, sound, error = %status, "the recording could not start");
     } else {
-        error!(stage, sound, "the recording could not start");
+        error!(stage, sound, error = %status, "the recording could not start");
     }
 }
 

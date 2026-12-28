@@ -19,7 +19,7 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-State at `bcc56c22` (2026-12-23). **Alpha; `0.8.3-alpha.3` is the current release.** The
+State at `bcc56c22` (2026-12-23). **Alpha; `0.9.0-alpha.4` is the current release.** The
 app runs on Windows 11, in English and French; on Linux and macOS it has
 recorded on virtual machines only.
 
@@ -53,6 +53,19 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 "CI" in the entry on the rounds up to `bcc56c22`.
 
 ## Entries
+
+### 2026-12-28 — 0.9.0-alpha.4, and what counts as an error once more
+
+- **The level follows the cause.** The lines raised to `ERROR` in the entry
+  below were read again, one by one, for what can lead to each. Those that a
+  closed window, an unplugged screen, a card without the encoder, a full or
+  refusing disk or a missing browser can cause are warnings in those cases, and
+  errors otherwise (`RecordingError::is_expected`).
+- **Tests:** 4073 in the crates touched (58 programs, one Windows 11 computer),
+  0 failed. Clippy without a warning on Windows and Linux.
+- **Pictures** of the README and guides taken again on GitHub's Windows machine,
+  with the new preview header and studio mode.
+- **Not done:** nobody has used this exact version on a computer of their own.
 
 ### 2026-12-28 — Error reports that say something is wrong
 

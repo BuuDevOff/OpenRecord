@@ -103,7 +103,7 @@ it has been checked.
 | Arranging sources separately on the Mobile canvas | In development | |
 | Plugins for audio effects and destinations | In development | |
 | Public plugin registry | In development | |
-| Linux and macOS | To try, from the next alpha | Recorded a screen with its sound on virtual machines; no desktop someone uses yet |
+| Linux and macOS | To try | Recorded a screen with its sound on virtual machines; no desktop someone uses yet |
 
 The [roadmap](TASK.md) has the full list, and the
 [support matrix](docs/testing/support-matrix.md) says what ran on which
@@ -132,8 +132,8 @@ version is out.
 |---|---|
 | Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows: H.264 was tried on one AMD chip, Intel was not. |
 | Windows 10 | Not tested |
-| Linux (x86-64) | To try, from the next alpha: the files of 0.8.3-alpha.3 only show the interface. Recorded, played, cut and streamed to a local server on a virtual X11 screen with NVENC; recorded and played with software AV1. No GNOME, KDE or native AMD or Intel driver was used. |
-| macOS (Apple silicon) | To try, from the next alpha too. macOS 13 or later, 14.4 for the computer's sound. Recorded, played, cut and streamed to a local server on a virtual Mac, never on a physical one. No virtual camera. |
+| Linux (x86-64) | To try, since 0.9.0-alpha.4. Recorded, played, cut and streamed to a local server on a virtual X11 screen with NVENC; recorded and played with software AV1. No GNOME, KDE or native AMD or Intel driver was used. |
+| macOS (Apple silicon) | To try, since 0.9.0-alpha.4. macOS 13 or later, 14.4 for the computer's sound. Recorded, played, cut and streamed to a local server on a virtual Mac, never on a physical one. No virtual camera. |
 
 ## Build
 

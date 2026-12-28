@@ -175,7 +175,8 @@ On Linux and macOS:
 - macOS: the app has no Apple signature, so macOS refuses it at first. After
   dragging it to Applications:
   `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`.
-- Updates are to be downloaded from this page.
+- When a newer version is out, an extracted copy updates itself on Linux, and on
+  macOS the app downloads the new disk image and opens it.
 
 Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 `THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
@@ -258,6 +259,9 @@ def notes(section: str, label: str, windows_signed: bool = False, root: Path = R
         fail(f"CHANGELOG.md has no '## [{section}]' section")
     # The files come after the opening words of the section, before its lists,
     # which can be long.
+    # Links of the changelog start at the root of the repository; those of a
+    # release page would start at the page.
+    body = body.replace("](docs/", "](https://github.com/BuuDevOff/OpenRecord/blob/main/docs/")
     opening, heading, lists = body.partition("### ")
     changes = f"\n## Changes\n\n{heading}{lists}\n" if heading else ""
     return f"{opening.rstrip()}\n{downloads(label, windows_signed)}{changes}"

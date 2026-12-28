@@ -74,7 +74,7 @@ use openrecord_domain::stream::delay::state::{
 };
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{FrameRate, MediaClock};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use self::change::Stream;
 use self::clip::{ClipSaver, ClipSpan};
@@ -848,7 +848,7 @@ impl InstantDelay {
             })
         };
         let thread = self.threads.spawn(work).map_err(|error| {
-            warn!(%error, "the delay scheduler did not start");
+            error!(%error, "the delay scheduler did not start");
             "The delay could not start.".to_owned()
         })?;
         self.prepare_slate(&shared);
@@ -992,7 +992,7 @@ fn in_words(error: HookError) -> String {
     match error {
         HookError::Medium(MediumError::Failed(reason)) => reason,
         other => {
-            warn!(error = %other, "the delay store could not wake");
+            error!(error = %other, "the delay store could not wake");
             "The delay could not start.".to_owned()
         }
     }

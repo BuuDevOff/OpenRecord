@@ -11,6 +11,20 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+## [0.9.0-alpha.4] - 2026-12-28
+
+The fourth alpha, and the first one that captures, records and plays on Linux
+and macOS. Do not rely on it for a recording you cannot afford to lose. Parts of
+it were tried on one Windows 11 computer (NVIDIA RTX 3090 Ti) while they were
+being made; this exact version has only been run by automated tests and on
+GitHub's machines. On Linux and macOS it has only run on virtual machines, never
+on a computer someone uses. Nothing is code-signed.
+
+Two fixes below come from error reports and could not be reproduced on the
+computers that sent them: the end of a channel's delay on a busy disk, whose
+cause is the probable one, and the message about Windows' controlled folder
+access.
+
 ### Added
 
 - Right-click **Replay** or **Clips** in Production to set how long a clip is,

@@ -81,6 +81,12 @@ class Notes(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotIn("not code-signed", release.downloads("0.1.0", windows_signed=True))
 
+    def test_a_link_of_the_changelog_leads_somewhere_from_the_release_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "CHANGELOG.md").write_text("## [1.0.0]\n\n### Added\n\n- [Matrix](docs/m.md)\n", encoding="utf-8")
+            text = release.notes("1.0.0", "1.0.0", root=Path(folder))
+        self.assertIn("](https://github.com/BuuDevOff/OpenRecord/blob/main/docs/m.md)", text)
+
     def test_the_notes_offer_no_file_that_is_not_published(self):
         text = release.downloads("0.1.0")
         self.assertNotIn(".AppImage", text)

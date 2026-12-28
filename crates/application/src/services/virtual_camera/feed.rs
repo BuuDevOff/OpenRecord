@@ -367,7 +367,7 @@ impl Runner {
                 self.shared.set(FeedStatus::Feeding { format });
             }
             Err(reason) => {
-                error!(%reason, "the virtual camera's canvas did not open");
+                warn!(%reason, "the virtual camera's canvas did not open");
                 self.fail(format, reason);
             }
         }

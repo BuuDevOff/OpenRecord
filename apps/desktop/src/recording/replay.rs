@@ -58,6 +58,8 @@ use openrecord_application::services::clip_canvases::{ClippedCanvases, NO_MOBILE
 use openrecord_application::services::clip_games::{file_words, GameWatch};
 use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
 use openrecord_application::services::multi_canvas::CanvasOutputs;
+use openrecord_application::services::packet_store::hook::HookError;
+use openrecord_application::services::packet_store::StoreError;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
@@ -434,7 +436,16 @@ impl ReplaySaver {
         replay.take().map_err(|error| match error {
             ReplayError::Empty => empty(),
             other => {
-                error!(error = %other, "the replay could not be taken");
+                if matches!(
+                    other,
+                    ReplayError::Mux(MuxError::Io(_))
+                        | ReplayError::Store(StoreError::Medium(_))
+                        | ReplayError::Shared(HookError::Medium(_))
+                ) {
+                    warn!(error = %other, "the disk refused the replay");
+                } else {
+                    error!(error = %other, "the replay could not be taken");
+                }
                 ReplaySaveError::Write
             }
         })

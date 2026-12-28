@@ -48,7 +48,7 @@ use openrecord_compositor::CpuConverter;
 use openrecord_domain::canvas::{CanvasColor, CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 mod av1_recording;
 #[cfg(test)]
@@ -1192,9 +1192,13 @@ pub(super) fn picture_note(canvas: &ProgramCanvas) -> Option<String> {
 /// the stage is logged.
 fn log_start_failure(error: &RecordingError, sound: bool) {
     let stage = failed_stage(error);
-    if let RecordingError::Encoder(encoder) = error {
-        warn!(stage, sound, error = %encoder, "the program could not start");
+    let status = match error {
+        RecordingError::Encoder(encoder) => encoder.to_string(),
+        _ => String::new(),
+    };
+    if error.is_expected() {
+        warn!(stage, sound, error = %status, "the program could not start");
     } else {
-        warn!(stage, sound, "the program could not start");
+        error!(stage, sound, error = %status, "the program could not start");
     }
 }

@@ -744,7 +744,7 @@ fn run_fanout(
                 }
                 Sent::Stalled => {
                     counters.stalled.store(true, Ordering::Release);
-                    error!("the recording's muxer stalled; cut off so the stream goes on");
+                    warn!("the recording's muxer stalled; cut off so the stream goes on");
                     cut_recording(branches, &counters);
                 }
                 Sent::Cancelled => report.cancelled = true,
@@ -2959,7 +2959,7 @@ mod clips_tests;
 mod destination_control;
 
 mod ended;
-pub use ended::RecordingEnd;
+pub use ended::{RecordingEnd, PIPELINE_FAILED};
 
 mod planned;
 pub use planned::PlannedStream;

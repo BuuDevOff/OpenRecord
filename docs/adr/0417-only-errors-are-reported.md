@@ -27,6 +27,9 @@ those, one cause made up to three, and the real faults were lost among them.
 - `WARN` is for what the app expects and handles, and for the cause of a
   failure said once, higher up. It stays in the log, and the last lines of the
   log come with a report.
+- Where the same line has both kinds of cause, its level follows the cause: a
+  window closed, a permission not given, a card without the encoder or a disk
+  that refused is a `WARN` (`RecordingError::is_expected`).
 - One failure is one `ERROR`, logged where it is known that something was lost.
 - `ERROR` lines name their cause with a word the code chose (`reason`, `kind`,
   `stage`, `problem`), since a report keeps nothing else of an error's text.

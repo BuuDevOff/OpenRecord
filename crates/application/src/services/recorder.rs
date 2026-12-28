@@ -47,6 +47,7 @@ use crate::ports::recorder::{
     RecorderStatus, RecordingChoice, RecordingContainer, RecordingFolder, RecordingLauncher,
     SceneOnAir, SplitRequest,
 };
+use crate::services::program_output::PIPELINE_FAILED;
 use crate::services::recording::SplitLimits;
 
 mod canvases;
@@ -249,7 +250,13 @@ impl RecorderService {
         let State::Recording { path, run } = std::mem::replace(state, placeholder) else {
             unreachable!("only a running recording ends on its own");
         };
-        error!(%reason, "the recording ended on its own; stopping it");
+        // A disk that refused is not the program's fault; the capture or the
+        // encoder failing may be.
+        if reason == PIPELINE_FAILED {
+            error!(%reason, "the recording ended on its own; stopping it");
+        } else {
+            warn!(%reason, "the recording ended on its own; stopping it");
+        }
         let ending = Arc::new(Mutex::new(Some((run, reason))));
         let theirs = Arc::clone(&ending);
         let shared = Arc::clone(&self.state);

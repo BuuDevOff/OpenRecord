@@ -221,6 +221,29 @@ pub enum RecordingError {
     Pause(#[from] PauseError),
 }
 
+impl RecordingError {
+    /// Whether the computer or the user explains it: a window closed, a
+    /// screen unplugged, a permission not given, a card without this
+    /// encoder, a disk that refused. Nothing to repair in the program, so
+    /// it is a warning of the log and no error (ADR-0417).
+    #[must_use]
+    pub fn is_expected(&self) -> bool {
+        matches!(
+            self,
+            Self::Capture(
+                CaptureError::PermissionDenied(_)
+                    | CaptureError::WindowRefused
+                    | CaptureError::DeviceLost { .. }
+                    | CaptureError::SourceClosed
+            ) | Self::Encoder(
+                EncoderError::UnsupportedConfig(_)
+                    | EncoderError::DeviceLost
+                    | EncoderError::EncoderBusy
+            ) | Self::Mux(MuxError::Io(_))
+        )
+    }
+}
+
 /// What a finished recording did.
 #[derive(Debug)]
 pub struct RecordingReport {
@@ -1107,6 +1130,26 @@ mod tests {
             capture_opened: capture.opened.load(Ordering::SeqCst),
             encoder_opened: encoding.opened.load(Ordering::SeqCst),
             muxer_opened: muxing.opened.load(Ordering::SeqCst),
+        }
+    }
+
+    #[test]
+    fn a_failure_of_the_computer_is_expected_and_one_of_the_program_is_not() {
+        let refused = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        for error in [
+            RecordingError::Capture(CaptureError::SourceClosed),
+            RecordingError::Encoder(EncoderError::UnsupportedConfig("HEVC".into())),
+            RecordingError::Mux(MuxError::Io(refused)),
+        ] {
+            assert!(error.is_expected(), "{error}");
+        }
+        for error in [
+            RecordingError::InvalidPlan("no track".into()),
+            RecordingError::Thread("panicked".into()),
+            RecordingError::Encoder(EncoderError::InitializationFailed("status 8".into())),
+            RecordingError::Mux(MuxError::InvalidState("closed".into())),
+        ] {
+            assert!(!error.is_expected(), "{error}");
         }
     }
 

@@ -382,7 +382,17 @@ impl Watch {
         let running = match self.start(life) {
             Ok(running) => running,
             Err(error) => {
-                error!(kind = ?error.kind(), "the process of a browser source did not start");
+                let kind = error.kind();
+                if matches!(
+                    kind,
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::PermissionDenied
+                        | io::ErrorKind::StorageFull
+                ) {
+                    warn!(?kind, "the process of a browser source did not start");
+                } else {
+                    error!(?kind, "the process of a browser source did not start");
+                }
                 return End::GivenUp(PageProblem::Failed);
             }
         };

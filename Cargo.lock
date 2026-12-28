@@ -4785,7 +4785,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-application"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4799,7 +4799,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-audio"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "crossbeam-channel",
@@ -4814,7 +4814,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-audio-codecs"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4830,7 +4830,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-audio-devices"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "block2 0.6.2",
  "crossbeam-channel",
@@ -4852,7 +4852,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-capture"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "ashpd 0.14.3",
  "async-trait",
@@ -4899,7 +4899,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-compositor"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "openrecord-application",
@@ -4912,7 +4912,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-desktop"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "crossbeam-channel",
@@ -4947,7 +4947,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-domain"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "openrecord-media-core",
  "serde",
@@ -4956,7 +4956,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-encoding"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4976,7 +4976,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-gpu"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "openrecord-media-core",
  "pollster 0.4.0",
@@ -4988,14 +4988,14 @@ dependencies = [
 
 [[package]]
 name = "openrecord-media-core"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "openrecord-muxing"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "bytes",
  "futures",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-nvenc"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5025,7 +5025,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-platform"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "ashpd 0.14.3",
  "async-io",
@@ -5061,7 +5061,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-plugins"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "openrecord-application",
@@ -5079,7 +5079,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-recovery"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5096,7 +5096,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-setup"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "flate2",
  "openrecord-application",
@@ -5109,7 +5109,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-storage"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -5131,7 +5131,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-streaming"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5155,7 +5155,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-telemetry"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "openrecord-application",
  "openrecord-domain",
@@ -5165,7 +5165,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-tests"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5195,7 +5195,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-ui"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "crossbeam-channel",
  "gpui",
@@ -5211,7 +5211,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-updates"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "openrecord-application",
  "openrecord-domain",
@@ -5226,7 +5226,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-virtual-camera"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -5238,7 +5238,7 @@ dependencies = [
 
 [[package]]
 name = "openrecord-virtual-camera-source"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "openrecord-virtual-camera",
  "windows 0.101.0",
@@ -9286,7 +9286,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.8.3-alpha.3"
+version = "0.9.0-alpha.4"
 dependencies = [
  "serde",
  "serde_json",

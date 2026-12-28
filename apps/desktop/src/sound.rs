@@ -767,7 +767,7 @@ impl AppAudio {
         }
         let recorded = plan.tracks.len();
         if stream && aac.is_none() {
-            error!("no AAC encoder: the streams of this program have no sound");
+            warn!("no AAC encoder: the streams of this program have no sound");
         }
         let (streamed, routed) = if stream && aac.is_some() {
             // A mix per destination and the VOD track (ADR-0136), each

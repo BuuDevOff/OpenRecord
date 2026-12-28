@@ -648,7 +648,7 @@ impl LiveService {
             .collect();
         instant.encodes_clips_with(self.outputs.clip_encoders());
         if let Err(reason) = instant.start_delayed_with(shape, lanes, undelayed) {
-            error!("the delay could not start: the stream stops");
+            warn!("the delay could not start: the stream stops");
             if let Err(error) = self.outputs.stop_stream() {
                 warn!(%error, "the stream did not stop cleanly");
             }
@@ -928,6 +928,10 @@ fn start_failure(error: &OutputError) -> LiveError {
         OutputError::AlreadyStreaming
         | OutputError::Streaming(StreamingError::AlreadyStreaming) => LiveError::Busy,
         OutputError::Paused => LiveError::Failed(RESUME_FIRST.to_owned()),
+        OutputError::Recording(error) if error.is_expected() => {
+            warn!(%error, "the stream could not start");
+            LiveError::Failed(STREAM_FAILED.to_owned())
+        }
         other => {
             error!(error = %other, "the stream could not start");
             LiveError::Failed(STREAM_FAILED.to_owned())

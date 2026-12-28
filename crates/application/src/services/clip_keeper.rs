@@ -276,6 +276,10 @@ impl Turns {
 fn sentence(error: &OutputError) -> String {
     match error {
         OutputError::Unavailable(reason) | OutputError::Launch(reason) => reason.clone(),
+        OutputError::Recording(error) if error.is_expected() => {
+            warn!(%error, "the clips could not start");
+            CLIPS_FAILED.to_owned()
+        }
         other => {
             error!(error = %other, "the clips could not start");
             CLIPS_FAILED.to_owned()

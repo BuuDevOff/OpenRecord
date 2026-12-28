@@ -35,7 +35,7 @@ use openrecord_application::services::safe_mode::{
     safe_mode_asked, StartGuard, StartupMode, SETTLE_AFTER,
 };
 use openrecord_application::services::scene::SceneService;
-use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
+use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase, StepOutcome};
 use openrecord_domain::version::Version;
 use openrecord_storage::welcome::{FileWelcome, WELCOME_FILE};
 use openrecord_storage::JsonSceneFiles;
@@ -586,7 +586,16 @@ impl Run {
         };
         let report = graceful_exit(parts, EXIT_BUDGET, crate::EXIT_WAIT).run();
         if !report.is_clean() {
-            error!(?report, "the exit did not finish every step");
+            // A step out of time waited for the network or a disk.
+            let failed = report
+                .steps
+                .iter()
+                .any(|step| matches!(step.outcome, StepOutcome::Failed(_) | StepOutcome::Panicked));
+            if failed {
+                error!(?report, "the exit did not finish every step");
+            } else {
+                warn!(?report, "the exit did not finish every step");
+            }
         }
     }
 }
