@@ -2,7 +2,7 @@
 //! PipeWire brings the pictures (ADR-0383).
 //!
 //! [`PortalCapturePort`] lists places for what the user chooses (see
-//! [`slot`]). Opening one that is not chosen yet shows the desktop's own
+//! `slot`). Opening one that is not chosen yet shows the desktop's own
 //! dialog and waits for the answer; opening one that is chosen asks
 //! nothing, thanks to the token kept for it. A source is asked for once
 //! however many captures it has: they share its stream.
