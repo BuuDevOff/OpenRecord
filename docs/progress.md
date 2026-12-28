@@ -107,6 +107,13 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - Found by that run: before the first recording the Screenshots tab showed an
   error of the system, and the choice that keeps clips ready was in another
   section than the one the search opens. Both fixed.
+- macOS, clips kept ready without a recording, turned on in Settings: 15.1 s
+  saved and listed under Replays, 905 pictures of 1080p H.264 with six AAC
+  tracks, decoded by FFmpeg without an error. The screen was nearly still: 25
+  of the pictures differ. No game was open.
+- Found on the way: a search result opened too high when its page was shown
+  for the first time, and the preview could lose the reason why a source is
+  not drawn, told while it starts (a test of `main` failed on it). Both fixed.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in
