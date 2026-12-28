@@ -123,6 +123,9 @@ impl Shared {
         let Some(nanos) = pixels::nanos(time).or_else(pixels::host_nanos) else {
             return;
         };
+        // The moment the display shows the picture, which may be a refresh or
+        // two from now. Kept so: it is as regular as the display, and what
+        // reads it goes by the time between two frames.
         let pts = Timestamp::from_nanos(nanos.saturating_add(self.host_offset_nanos));
         let Some(frame) = pixels::copy(&buffer, region, pts) else {
             self.frames.record_drop();

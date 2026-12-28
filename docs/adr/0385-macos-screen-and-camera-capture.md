@@ -41,7 +41,10 @@ record the screen, one for the camera, each asked for once by the system.
    and its buffer given back at once; a full queue drops the new frame. Only
    the part of the buffer macOS says holds the content is kept.
 6. **The time of a frame is its own**, moved from the host clock to the media
-   clock by an offset read when the source is opened.
+   clock by an offset read when the source is opened. For the screen it is
+   the moment the display shows the picture, up to 27 ms after macOS handed it
+   over on the machines below. It is kept, because it is regular; the capture
+   delays the app measures read shorter by as much.
 7. **The shortest wait asked for ends half a refresh early**, so that a
    display whose rate is not a multiple of the one asked for is not captured
    slower than asked (as ADR-0359).
