@@ -1,6 +1,6 @@
 //! The claims of several starts on one name, each start on a thread of its
-//! own as a mutex belongs to a thread, over real objects of the session
-//! with names of this test process. Nothing is shown.
+//! own as a mutex belongs to a thread, over the system's real objects
+//! or files with names of this test process. Nothing is shown.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -230,6 +230,9 @@ fn an_ending_that_never_ends_does_not_keep_the_user_out() {
     first.end();
 }
 
+/// Windows gives a mutex up with its thread; elsewhere a lock goes with its
+/// process, and `unix/tests.rs` ends one.
+#[cfg(windows)]
 #[test]
 fn an_instance_that_died_leaves_its_name() {
     let name = name();

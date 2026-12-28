@@ -134,7 +134,7 @@ mod tests {
     /// start counts itself and hands the later ones to its window; three
     /// more in a row are handed over without touching the folder, and the
     /// next run is a normal one.
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     #[test]
     fn three_quick_starts_are_handed_over_and_never_make_a_safe_start() {
         use futures::executor::block_on;

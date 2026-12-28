@@ -94,6 +94,30 @@ windows = { version = "0.101", features = [
 libc = "0.2"
 mach2 = "0.6"
 
+# The lock file and the socket of the running instance (ADR-0397): the
+# user's folders (MIT OR Apache-2.0), and waiting on two descriptors and
+# the user's id as safe calls (Apache-2.0 OR MIT). Both already in the
+# build.
+[target.'cfg(unix)'.dependencies]
+dirs = "6"
+rustix = { version = "1.1", features = ["event", "process"] }
+
+# D-Bus in Rust (MIT), the version the capture crate uses: staying awake,
+# notifications and the shortcuts' portal (ADR-0397), with zbus's own
+# runtime as the callers' threads have none.
+[target.'cfg(target_os = "linux")'.dependencies]
+# Timers for the waits on D-Bus (Apache-2.0 OR MIT), already in the build.
+async-io = "2.6"
+futures.workspace = true
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
+
+# Core Foundation strings (Zlib OR Apache-2.0 OR MIT), already in the build,
+# for the power assertion (ADR-0397).
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "CFString"]
+
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live
 # test and the probe example.
@@ -108,6 +132,11 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi_Common",
 ] }
+
+# The other side of the calls: a logind, a portal and a notification
+# service of the tests' own, on a bus of their own.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9", default-features = false, features = ["service"] }
 
 [lints]
 workspace = true

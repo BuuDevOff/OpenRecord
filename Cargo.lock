@@ -4846,14 +4846,19 @@ dependencies = [
 name = "openrecord-platform"
 version = "0.8.3-alpha.3"
 dependencies = [
+ "async-io",
  "async-trait",
+ "dirs",
  "futures",
  "libc",
  "mach2",
+ "objc2-core-foundation",
  "openrecord-application",
+ "rustix",
  "tracing",
  "tracing-subscriber",
  "windows 0.101.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
