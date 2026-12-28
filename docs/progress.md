@@ -54,6 +54,28 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — Encoders and pages tried on the owner's computer
+
+- Task / milestone: `TASK.md` 2.1d, 5.3, and the AMD half of 2.1e.2b and 7.2b.
+- Computer: Windows 11, RTX 3090 Ti, an AMD Radeon integrated GPU. Debug
+  builds, the computer busy with other builds, so no figure here is a
+  benchmark. No app window, microphone or camera was opened.
+- NVENC, `program_live` (three tests, ignored by default): passed. 270
+  pictures of 270 over 9 s with a pause and a stream that joined and left; 149
+  of 149 for a scene of a display and a colour; a scene that draws nothing
+  recorded black and said so.
+- AMD, `a_graphics_card_encodes_the_program` with `OPENRECORD_TEST_CARD=amd`:
+  **failed at first, no file at all.** The driver's encoder announces a
+  sequence header with another colour description than its keyframes carry,
+  and the MP4 writer refused the first keyframe. The header now comes from a
+  keyframe. Passed twice since: 151 pictures of 151.
+- WebView2, `browser_source`: a local page drawn with its transparency, first
+  picture after 875 ms.
+- Sound devices: `wasapi_details_live` and `wasapi_render_live` passed, half a
+  second of silence without an underrun.
+- Limits: H.264 only on AMD; no Intel card; the pictures of the AMD file were
+  read back by our own readers, Media Foundation and ffmpeg.
+
 ### 2026-12-28 — The clip length, from a right click in Production
 
 - Task / milestone: `TASK.md` 18.1d, asked by the owner.

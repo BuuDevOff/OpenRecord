@@ -22,15 +22,17 @@
 </p>
 
 ![The Production tab: scenes on the left, the PC and Mobile canvases in the middle, the mixer below and three channels on the right](docs/assets/screenshots/production.png)
+<sub>Made-up scene and channels. The figures of the bottom bar are typical
+values, not a measurement.</sub>
 
 Open Record does the job of OBS Studio, with features built in that usually
 take a plugin or a second program. It is a native app: no Electron, no web
 interface.
 
 > [!WARNING]
-> This is an alpha. It has been tested on one Windows 11 computer, and
-> streaming only against local servers. Don't use it for anything you
-> can't record twice.
+> This is an alpha. It has been tested on one Windows 11 computer, with real
+> streams to YouTube, Twitch and Kick from there. Don't use it for anything
+> you can't record twice.
 
 ## What's different
 
@@ -128,7 +130,7 @@ version is out.
 
 | System | State |
 |---|---|
-| Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows, but have not been tried. |
+| Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows: H.264 was tried on one AMD chip, Intel was not. |
 | Windows 10 | Not tested |
 | Linux, macOS | Files to try the interface; there is no capture, audio or recording yet |
 

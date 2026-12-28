@@ -17,6 +17,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   from 15 seconds to 20 minutes, without opening Settings. A longer clip gets
   the memory it needs.
 
+### Fixed
+
+- Recordings made with an AMD graphics card failed and left no file. They are
+  whole now: tried on an AMD Radeon integrated GPU, in H.264.
+- A recording made by the software AV1 encoder kept too little detail to read
+  text.
+
 ## [0.8.3-alpha.3] - 2026-12-28
 
 The third alpha again, with a new number so that every earlier version can

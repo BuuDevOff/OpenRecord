@@ -209,7 +209,7 @@ Virtual camera and installer:
 Nothing private should be on screen; close other work first. What each one
 opens is in the [hardware test plan](testing/hardware-test-plan.md).
 
-- [ ] NVENC and the program, with a stream that joins and leaves:
+- [x] (Done on 2026-12-28.) NVENC and the program, with a stream that joins and leaves:
   `cargo test -p openrecord-desktop --release -- --ignored --nocapture --test-threads=1 program_live`
 - [ ] A camera, then a capture card, then the same as a source in a scene,
   unplugged and plugged back:
@@ -219,7 +219,7 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
   `cargo test -p openrecord-audio-devices --test wasapi_details_live -- --ignored`,
   `cargo test -p openrecord-audio-devices --test wasapi_streams_live -- --ignored`,
   `cargo test -p openrecord-audio-devices --test wasapi_render_live -- --ignored`
-- [ ] A web page through the system's WebView2, without a window:
+- [x] (Done on 2026-12-28.) A web page through the system's WebView2, without a window:
   `cargo test -p openrecord-platform --test browser_source -- --ignored --nocapture`
 - [ ] The compositor on the graphics card against its reference:
   `cargo test --release -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_transitions --test d3d11_preview_parity --test scene_composer`.
@@ -235,12 +235,9 @@ opens is in the [hardware test plan](testing/hardware-test-plan.md).
 - [ ] The Recycle Bin, with a file made for it on the system drive, on a
   USB drive and on a network share; only the first goes to the bin:
   `$env:OPENRECORD_RECYCLE_CHECK='<file>'; cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`
-- [ ] **An AMD or Intel encoder** (or say in the release notes that none was
-  tried). `TASK.md` 7.1c.2 and 7.2b wait for this run. The owner's computer
-  has an AMD graphics chip beside its NVIDIA card, so it can be made there;
-  `OPENRECORD_TEST_CARD` keeps the NVIDIA card from being taken instead.
-  Keep what it prints:
-  `$env:OPENRECORD_TEST_CARD='amd'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`
+- [ ] **An Intel encoder** (or say in the release notes that none was tried).
+  AMD's was, on 2026-12-28. Keep what it prints:
+  `$env:OPENRECORD_TEST_CARD='intel'; cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program`
   Then one recording in the app on a computer with an AMD or Intel card
   and no NVIDIA one.
 - [ ] **On Windows 10 22H2** (or take it out of the release notes): one
