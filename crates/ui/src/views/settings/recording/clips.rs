@@ -1,5 +1,5 @@
 //! The Saved clips section of the Recording page (`TASK.md` 18.1,
-//! ADR-0364): the three shorter lengths and their shortcuts, the audio
+//! ADR-0364): whether clips are kept ready, the three shorter lengths and their shortcuts, the audio
 //! tracks a clip holds, and what tells the user a clip was saved. Its
 //! parts about games and about space (ADR-0389) are `clip_games.rs` and
 //! `clip_space.rs`, the one about clips without the window
@@ -322,6 +322,7 @@ impl SettingsView {
         let Some(read) = self.recording.clips.read.clone() else {
             return Some(panel.child(note(say(Key::OutputReading), palette)));
         };
+        let kept = self.clips_choice(palette, cx);
         let canvases = self.clip_canvases(read.clips.canvases, palette, cx);
         let lengths = self.length_fields(&read.clips, palette, cx);
         let disk = self.clip_disk(&read.clips, palette, cx);
@@ -373,6 +374,7 @@ impl SettingsView {
             });
         Some(
             panel
+                .children(kept)
                 .children(canvases)
                 .child(game)
                 .child(note(say(Key::ClipGameHelp), palette))

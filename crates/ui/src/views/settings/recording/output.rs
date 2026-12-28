@@ -497,7 +497,6 @@ impl SettingsView {
         let view = cx.entity().downgrade();
         let container = self.container_choice(shown.container, &view, language, palette, cx);
         let codec = self.recording_codec_choice(shown, &view, language, palette, cx);
-        let clips = self.clips_choice(shown.clips, &view, language, palette, cx);
         let replay = self.replay_fields(palette, cx);
         let remux = self.remux_choice(shown.remux, &view, language, palette, cx);
         let notice = self.recording.output.notice.as_ref().map(|notice| {
@@ -513,7 +512,6 @@ impl SettingsView {
             .child(container)
             .children(codec)
             .child(replay)
-            .children(clips)
             .child(remux)
             .children(notice)
     }
@@ -673,16 +671,17 @@ impl SettingsView {
     }
 
     /// Whether the last moments are kept with no recording and no stream
-    /// (ADR-0364); `None` where this build cannot.
-    fn clips_choice(
+    /// (ADR-0364), first in the Saved clips section; `None` where this
+    /// build cannot, and until the choices were read.
+    pub(super) fn clips_choice(
         &mut self,
-        on: bool,
-        view: &WeakEntity<Self>,
-        language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
         cx.try_global::<UiServices>()?.media.clips.as_ref()?;
+        let on = self.recording.output.shown()?.clips;
+        let language = locale::language(cx);
+        let view = &cx.entity().downgrade();
         let labels =
             [Key::ClipsOff, Key::ClipsOn].map(|key| SharedString::new_static(text(key, language)));
         let on_select = chooser(view, |index| Some(OutputChoice::Clips(index == 1)));

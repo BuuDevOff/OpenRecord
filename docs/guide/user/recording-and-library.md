@@ -75,8 +75,6 @@ covered by tests.
     codec with a note, and WebM is refused when that codec is H.264.
   - **Replay buffer**: **Replay length, in seconds** (1 to 1200) and
     **Replay memory, in MB** (1 to 4096).
-  - **Keep clips ready**: **While recording or live**, or **Always**: see
-    [Clips while you play](#clips-while-you-play).
   - **Convert finished recordings**: **Off** or **Classic MP4**, which
     copies each recording that stopped cleanly into a classic MP4 beside
     it when the disk has room; the recording itself is kept. A
@@ -153,7 +151,8 @@ on NVENC hardware for this guide.
 
 To clip without recording or streaming:
 
-1. In Settings > Recording, set **Keep clips ready** to **Always**, or press
+1. In Settings > Recording > Saved clips, set **Keep clips ready** to
+   **Always**, or press
    **Clips** in the Production bar of a wide window. This also lets the clip
    shortcuts work while Open Record is in the background.
 2. Play in full screen or borderless. Press F8 to save the last moments to

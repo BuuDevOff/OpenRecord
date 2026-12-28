@@ -102,7 +102,11 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - macOS, a replay saved while recording: 8.2 s, 496 pictures of 1080p H.264,
   decoded by FFmpeg without an error and listed under Replays. The screenshot
   taken in the same run was 330×185, the size of the preview: fixed since
-  (ADR-0408), and covered by a test; the fix has not run on a Mac.
+  (ADR-0408), and covered by a test. With the fix, the same Mac saved one of
+  1920×1080, listed in the Library with its size.
+- Found by that run: before the first recording the Screenshots tab showed an
+  error of the system, and the choice that keeps clips ready was in another
+  section than the one the search opens. Both fixed.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in

@@ -552,6 +552,10 @@ fn clips_kept_ready_also_turn_their_shortcut_on_in_the_background() {
         preferences: Arc::clone(&preferences) as _,
         media: MediaServices {
             clips: Some(Arc::new(NoClips)),
+            // Every build that keeps clips saves them.
+            replay: Some(
+                crate::views::production::media_fakes::FakeReplay::answering(Ok("clip.mkv".into())),
+            ),
             ..MediaServices::none()
         },
         ..UiServices::in_memory()
