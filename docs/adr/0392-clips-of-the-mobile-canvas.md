@@ -24,9 +24,11 @@ clips on a phone network wants the Mobile canvas, framed as they set it.
    a stream of that canvas uses, with a replay buffer of its own. It is made
    the first time it is asked for, and its memory is given back when it is no
    longer.
-3. **One press saves both**, taken at the same moment, in two files: the
-   Mobile one ends in `.mobile` before its extension. A canvas that holds
-   nothing is left out; one that fails is told, and the other is kept.
+3. **One press saves both**, in two files, taken one right after the other
+   before either is written: they end together, and each starts on its own
+   keyframe. The Mobile one ends in `.mobile` before its extension. A canvas
+   that holds nothing is left out; one that fails is told, and the other is
+   kept.
 4. **The Mobile canvas shows its scene**, never the full-screen game, which is
    wide.
 5. **When the Mobile canvas is off**, its clips wait and say why. When it is
@@ -41,5 +43,7 @@ clips on a phone network wants the Mobile canvas, framed as they set it.
 ## Consequences
 
 - Both canvases take twice the memory chosen for clips and a second encoder.
+- A save copies the whole window of each canvas into memory before it writes,
+  so saving both takes that memory twice for a moment.
 - Tested over fake encoders. Not run with a real one, so the cost of the
   second encoder during a game is not known.
