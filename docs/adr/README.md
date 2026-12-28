@@ -296,6 +296,7 @@ supersede an earlier one; we never edit history.
 | [0382](0382-one-program-pipeline-on-every-system.md) | One program pipeline on every system | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
+| [0401](0401-nvenc-on-linux.md) | NVENC on Linux, from frames in CPU memory | Proposed |
 
 ## Writing a new ADR
 
