@@ -63,6 +63,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- A result of the search of the Settings opens at its section also the first
+  time its page is shown.
 - The choice that keeps clips ready is at the top of Settings > Recording >
   Saved clips, with the other choices of the clips.
 - The Screenshots tab of the Library is empty before the first recording,

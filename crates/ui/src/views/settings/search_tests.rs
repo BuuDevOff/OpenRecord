@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    px, size, Bounds, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
+    point, px, size, Bounds, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
     TestAppContext, VisualTestContext, WeakEntity, Window,
 };
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
@@ -300,6 +300,44 @@ fn clips_and_replay_find_the_saved_clips() {
             );
         }
     }
+}
+
+#[test]
+fn the_page_follows_the_mark_while_it_grows_until_it_is_scrolled() {
+    let (view, mut cx) = open_with(with_audio());
+    press(&mut cx, find_key());
+    type_text(&mut cx, "clips");
+    press(&mut cx, "enter");
+    for _ in 0..4 {
+        frame(&mut cx);
+    }
+    assert_eq!(category(&view, &mut cx), SettingsCategory::Recording);
+    let bounds = mark(&mut cx).expect("the Saved clips are marked");
+    assert!(in_view(bounds), "scrolled to: {bounds:?}");
+
+    // What is above takes more room, as when the page reads its choices.
+    cx.simulate_resize(size(px(WIDTH * 0.6), px(HEIGHT)));
+    for _ in 0..4 {
+        frame(&mut cx);
+    }
+    let after = mark(&mut cx).expect("still marked");
+    assert_eq!(after.origin.y, bounds.origin.y, "the page followed");
+
+    // Scrolled by the user, the page stays where they left it.
+    let up = view.update(&mut cx, |view, cx| {
+        let up = view.search.scroll.offset() + point(px(0.0), px(120.0));
+        view.search.scroll.set_offset(up);
+        cx.notify();
+        up.y
+    });
+    for _ in 0..3 {
+        frame(&mut cx);
+        view.update(&mut cx, |_, cx| cx.notify());
+    }
+    assert_eq!(
+        view.read_with(&cx, |view, _| view.search.scroll.offset().y),
+        up
+    );
 }
 
 #[test]

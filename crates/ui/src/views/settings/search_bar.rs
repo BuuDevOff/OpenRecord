@@ -7,11 +7,14 @@
 //! setting's control also takes the keyboard focus. The mark stays until
 //! another page is shown or the search is cleared.
 
+use std::cell::Cell;
 use std::fmt;
+use std::rc::Rc;
 
 use gpui::{
     div, point, prelude::*, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
+    KeyDownEvent, Pixels, Point, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful,
+    Subscription, Window,
 };
 
 use super::search::{find, Entry, Kind};
@@ -38,8 +41,11 @@ pub(super) struct SearchState {
     pub(super) active: usize,
     /// The result opened last, marked on its page.
     opened: Option<&'static Entry>,
-    /// Scroll to the mark once the page has drawn it.
+    /// Keep the page on the mark, until it is scrolled away from it.
     reveal: bool,
+    /// Where the page was last scrolled to for the mark. A page that is
+    /// shorter for now, while it reads its choices, stops before it.
+    asked: Rc<Cell<Option<Point<Pixels>>>>,
     /// The scroll state of the page's scroller.
     pub(super) scroll: ScrollHandle,
     /// Where the mark is, for scrolling to it.
@@ -73,6 +79,7 @@ impl SearchState {
             active: 0,
             opened: None,
             reveal: false,
+            asked: Rc::default(),
             anchor: ScrollAnchor::for_handle(scroll.clone()),
             scroll,
         }
@@ -95,6 +102,12 @@ pub(super) fn is_find_key(event: &KeyDownEvent) -> bool {
         modifiers.control && !modifiers.platform
     };
     event.keystroke.key.eq_ignore_ascii_case("f") && command && !modifiers.alt && !modifiers.shift
+}
+
+/// Where a page scrolled to `offset` stops: neither above its top nor below
+/// its end.
+fn within(scroll: &ScrollHandle, offset: Pixels) -> Pixels {
+    offset.max(-scroll.max_offset().y).min(px(0.0))
 }
 
 impl SettingsView {
@@ -152,6 +165,7 @@ impl SettingsView {
             self.search.scroll.set_offset(point(px(0.0), px(0.0)));
         } else {
             self.search.reveal = true;
+            self.search.asked.take();
         }
         if let Some((kind, index)) = entry.focus {
             self.pending_focus = Some(self.focus.get(kind, index, cx));
@@ -171,14 +185,38 @@ impl SettingsView {
         })
     }
 
+    /// Whether the page is where it was scrolled to for the mark, or not
+    /// scrolled for it yet: the user has not moved it since.
+    fn is_on_mark(&self) -> bool {
+        self.search.asked.get().is_none_or(|asked| {
+            let scroll = &self.search.scroll;
+            let now = scroll.offset().y;
+            now == asked.y || now == within(scroll, asked.y)
+        })
+    }
+
     /// The page was built and `marked` says whether it drew the mark:
-    /// scroll to it once, at the next frame, when its place is known.
+    /// scroll to it at the next frame, when its place is known. The page
+    /// may still grow above the mark, so this goes on with each drawing
+    /// until the user scrolls.
     pub(super) fn reveal_mark(&mut self, marked: bool, window: &mut Window, cx: &mut gpui::App) {
         if marked && self.search.reveal {
-            self.search.reveal = false;
+            if !self.is_on_mark() {
+                self.search.reveal = false;
+                return;
+            }
             self.search.anchor.scroll_to(window, cx);
-            // Draw the frame the scroll lands in.
-            window.request_animation_frame();
+            let (asked, scroll) = (Rc::clone(&self.search.asked), self.search.scroll.clone());
+            let before = scroll.offset().y;
+            // Runs right after the scroll above.
+            window.on_next_frame(move |window, _| {
+                let now = scroll.offset();
+                asked.set(Some(now));
+                if within(&scroll, now.y) != within(&scroll, before) {
+                    // Draw the frame the scroll lands in.
+                    window.refresh();
+                }
+            });
         }
     }
 
