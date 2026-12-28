@@ -54,6 +54,18 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — An hour of sound without drift
+
+- Task / milestone: `TASK.md` 6.11b.
+- `wasapi_drift_live`, release build, `OPENRECORD_AUDIO_LIVE_SECS=3700`, on
+  Windows 11 while the computer was also compiling: silence played on the
+  default output and captured back through WASAPI loopback, 48 kHz stereo.
+- 370,003 packets over 3,700.0 s in one contiguous segment; one discontinuity
+  flag, no timestamp error, resync, gap, overrun or underrun. Drift against
+  the system clock: -0.084 ppm, about 0.3 ms an hour (thirds: +0.018, -0.076,
+  -0.208). Private memory: 28.9 MiB at the start, 28.8 MiB at the end.
+- Not covered: a microphone, two devices with clocks of their own, 24 hours.
+
 ### 2026-12-28 — Open Record records on Linux and macOS
 
 - Task / milestone: `TASK.md` "After V1: Linux and macOS", asked by the owner
