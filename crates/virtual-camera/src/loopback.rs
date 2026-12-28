@@ -260,8 +260,8 @@ impl<O: DeviceOpener> LoopbackCamera<O> {
             .open(&device.node)
             .map_err(|error| match error.kind() {
                 io::ErrorKind::PermissionDenied => fail(format!(
-                    "this account may not write to {node}: add it to the group video, then \
-                     sign in again"
+                    "this account may not write to {node}: the administrator of this \
+                     computer can allow it"
                 )),
                 _ => fail(format!("cannot open {node}: {error}")),
             })?;

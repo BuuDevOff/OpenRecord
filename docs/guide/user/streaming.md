@@ -197,7 +197,8 @@ sudo modprobe v4l2loopback exclusive_caps=1 card_label="Open Record"
 
 Until it is loaded, the button is off and says so. The camera then has the
 name given there, at 1920×1080 and 30 frames per second. If your account may
-not use the device, add it to the group `video`.
+not write to the device, the app says so; many distributions allow the
+group `video` to.
 
 **Sizes and frame rates on Windows.** The camera offers other applications 1920×1080,
 1280×720, 960×540 and 640×360 at 30 frames per second, and 1920×1080 and

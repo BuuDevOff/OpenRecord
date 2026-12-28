@@ -2023,8 +2023,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisAccountMayNotWriteTo,
-        "ce compte ne peut pas écrire dans {name}\u{a0}: ajoutez-le au groupe video, puis \
-         rouvrez la session",
+        "ce compte ne peut pas écrire dans {name}\u{a0}: l’administrateur de cet \
+         ordinateur peut l’y autoriser",
     ),
     (
         Key::ServiceMacosTakesASignedCamera,

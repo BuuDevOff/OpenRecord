@@ -105,6 +105,8 @@ often hold a private token.
   Microsoft Edge, Brave or Vivaldi on Linux. If none is there, the source
   says so; Open Record does not install one. A browser installed as a
   Flatpak is not found.
+- On macOS, a page whose address starts with `http://` and is not on your
+  computer is refused by the system; use its `https://` address.
 - Your own browser's history, cookies and passwords are not used.
 - **The page is muted**: its sound is not recorded, streamed or heard.
 - The page cannot open windows, download files, use the camera or the

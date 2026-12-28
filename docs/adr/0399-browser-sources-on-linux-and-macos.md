@@ -77,6 +77,13 @@ sent, and a still page is looked at ten times a second.
   the background. Without the last, no page is drawn; without the first,
   media with sound does not start by itself.
 
+- The system refuses plain `http` to an application in a bundle, this
+  computer's own addresses aside. Seen on macOS 26 with a bundle made for the
+  test: `http://neverssl.com/` did not load, and did once `Info.plist` had
+  `NSAllowsArbitraryLoadsInWebContent` under `NSAppTransportSecurity`. The
+  bundle of Open Record does not have the key; adding it is a choice of the
+  release (`tools/release/release.py`).
+
 ### Processes
 
 On Unix a page's process leads a process group, is given no environment, and
@@ -91,6 +98,19 @@ device for the first time. It now sets a format when it starts, so a device
 that another program feeds is refused then rather than failing in silence.
 macOS takes a camera from a signed extension only; the project has no
 signature, and the app says so.
+
+## Measurements
+
+Pictures a second of a page that draws 300 moving gradients, asked for 60, on
+2026-12-28, in a debug build with light optimisation, without a graphics card:
+
+| Where | 1920×1080 | 800×600 |
+| --- | --- | --- |
+| GitHub's Ubuntu, the first browser found | 13 to 14 | 25 to 36 |
+| GitHub's Ubuntu, Chromium's snap | 14 to 15 | 29 to 35 |
+| GitHub's macOS 26, Arm | 25 to 39 | 33 to 45 |
+
+A real computer was not measured.
 
 ## Consequences
 

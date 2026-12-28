@@ -2083,7 +2083,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceThisAccountMayNotWriteTo,
-        "this account may not write to {name}: add it to the group video, then sign in again",
+        "this account may not write to {name}: the administrator of this computer can allow it",
     ),
     (
         Key::ServiceMacosTakesASignedCamera,
