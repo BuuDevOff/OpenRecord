@@ -141,7 +141,8 @@ impl Worker {
         let pointer = pointer.and_then(|mut pointer| {
             pointer.at.0 -= i32::try_from(area.x).ok()?;
             pointer.at.1 -= i32::try_from(area.y).ok()?;
-            touches(&pointer, (area.width, area.height)).then_some(pointer)
+            pointer::touches(&pointer.shape, pointer.at, (area.width, area.height))
+                .then_some(pointer)
         });
         let Some(bytes) = self.grabber.read(area)? else {
             return Ok(false);
@@ -203,18 +204,6 @@ impl Worker {
         self.output.emit(CaptureEvent::DeviceLost);
         Exit::DeviceLost
     }
-}
-
-/// Whether any pixel of `pointer` falls inside an area of `size`.
-fn touches(pointer: &Pointer, size: (u32, u32)) -> bool {
-    let overlaps = |at: i32, hotspot: i32, length: usize, limit: u32| {
-        let start = i64::from(at) - i64::from(hotspot);
-        let end = start.saturating_add(i64::try_from(length).unwrap_or(i64::MAX));
-        end > 0 && start < i64::from(limit)
-    };
-    let shape = &pointer.shape;
-    overlaps(pointer.at.0, shape.hotspot.0, shape.width, size.0)
-        && overlaps(pointer.at.1, shape.hotspot.1, shape.height, size.1)
 }
 
 /// Wait `delay`, or less if the session ends. `true` when it did.
@@ -305,26 +294,6 @@ impl Drop for X11Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linux::pointer::PointerShape;
-
-    #[test]
-    fn a_pointer_counts_only_where_it_shows() {
-        let pointer = |x, y| Pointer {
-            shape: PointerShape {
-                width: 4,
-                height: 4,
-                pixels: vec![[0; 4]; 16],
-                hotspot: (1, 1),
-            },
-            at: (x, y),
-        };
-        assert!(touches(&pointer(5, 5), (10, 10)));
-        assert!(touches(&pointer(-2, 5), (10, 10)));
-        assert!(!touches(&pointer(-3, 5), (10, 10)));
-        assert!(touches(&pointer(10, 5), (10, 10)));
-        assert!(!touches(&pointer(11, 5), (10, 10)));
-        assert!(!touches(&pointer(5, 40), (10, 10)));
-    }
 
     #[test]
     #[ignore = "needs an X server; run with --ignored"]

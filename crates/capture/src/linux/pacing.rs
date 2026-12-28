@@ -36,11 +36,6 @@ impl Pacer {
         })
     }
 
-    /// Whether the next tick is due.
-    pub(super) fn is_due(&self, now: i64) -> bool {
-        self.wait(now).is_zero()
-    }
-
     /// The tick due at `now` was used.
     pub(super) fn taken(&mut self, now: i64) {
         let regular = self.next.map(|next| next.saturating_add(self.interval));
@@ -67,7 +62,7 @@ mod tests {
     #[test]
     fn the_first_tick_is_due_at_once_and_the_next_ones_keep_their_beat() {
         let mut pacer = pacer();
-        assert!(pacer.is_due(5));
+        assert_eq!(pacer.wait(5), Duration::ZERO);
         pacer.taken(5);
         assert_eq!(pacer.wait(5), Duration::from_millis(10));
         // Taken 1 ms late: the next one is not late too.

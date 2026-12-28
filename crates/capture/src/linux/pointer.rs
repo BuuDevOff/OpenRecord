@@ -46,6 +46,18 @@ pub(super) fn draw(pixels: &mut [u8], size: (u32, u32), shape: &PointerShape, at
     }
 }
 
+/// Whether any pixel of `shape`, its hotspot at `at`, falls inside a
+/// picture of `size`.
+pub(super) fn touches(shape: &PointerShape, at: (i32, i32), size: (u32, u32)) -> bool {
+    let overlaps = |at: i32, hotspot: i32, length: usize, limit: u32| {
+        let start = i64::from(at) - i64::from(hotspot);
+        let end = start.saturating_add(i64::try_from(length).unwrap_or(i64::MAX));
+        length > 0 && end > 0 && start < i64::from(limit)
+    };
+    overlaps(at.0, shape.hotspot.0, shape.width, size.0)
+        && overlaps(at.1, shape.hotspot.1, shape.height, size.1)
+}
+
 /// Premultiplied `source` over an opaque pixel.
 fn blend(pixel: &mut [u8; 4], source: [u8; 4]) {
     let left = 255 - u32::from(source[3]);
@@ -106,5 +118,22 @@ mod tests {
         assert_eq!(drawn, 2);
         assert_eq!(at(&pixels, 0, 0)[0], 9);
         assert_eq!(at(&pixels, 2, 2)[0], 9);
+    }
+
+    #[test]
+    fn a_pointer_counts_only_where_it_shows() {
+        let shape = PointerShape {
+            width: 4,
+            height: 4,
+            pixels: vec![[0; 4]; 16],
+            hotspot: (1, 1),
+        };
+        assert!(touches(&shape, (5, 5), (10, 10)));
+        assert!(touches(&shape, (-2, 5), (10, 10)));
+        assert!(!touches(&shape, (-3, 5), (10, 10)));
+        assert!(touches(&shape, (10, 5), (10, 10)));
+        assert!(!touches(&shape, (11, 5), (10, 10)));
+        assert!(!touches(&shape, (5, 40), (10, 10)));
+        assert!(!touches(&PointerShape::default(), (5, 5), (10, 10)));
     }
 }
