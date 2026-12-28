@@ -23,7 +23,7 @@ use crate::backdrop;
 use crate::components::{focus_ring, icon_button, tooltip, IconName};
 use crate::exposure::Exposed;
 use crate::locale::{self, text, Key};
-use crate::native::opened_size;
+use crate::native::{background, opened_size};
 use crate::theme::Appearance;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::telemetry_consent::access_closed;
@@ -62,6 +62,8 @@ pub(super) fn open(
             traffic_light_position: Some(point(gpui::px(12.0), gpui::px(11.0))),
         }),
         focus: opening.focus,
+        // One opened again at a hidden start stays hidden with the rest.
+        show: !background::is_hidden(cx),
         window_min_size: Some(gpui::size(gpui::px(opening.min.0), gpui::px(opening.min.1))),
         window_background: settings.background_appearance(),
         ..WindowOptions::default()

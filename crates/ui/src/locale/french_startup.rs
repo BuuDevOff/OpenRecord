@@ -33,7 +33,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SafeModeAlreadyOpen, "Open Record est déjà ouvert"),
     (
         Key::SafeModeAlreadyOpenBody,
-        "Pour le démarrer en mode sans échec, fermez-le d’abord, puis relancez-le avec \
+        "Pour le démarrer en mode sans échec, quittez-le d’abord, puis relancez-le avec \
          --safe-mode.",
     ),
     (Key::PrivacyTelemetry, "Rapports de plantage et d’erreur"),

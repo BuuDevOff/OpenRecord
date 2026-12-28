@@ -27,6 +27,7 @@ use crate::locale::{say, service_words, Key, Sentence};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::native::BackgroundEvent;
 use crate::services::UiServices;
+use crate::views::settings::telemetry_consent::access_closed;
 
 /// How long the status line keeps what a save said.
 pub(super) const NOTE_FOR: Duration = Duration::from_secs(10);
@@ -283,7 +284,7 @@ impl ProductionView {
 
     /// Whether clips are kept ready without a recording, `None` where this
     /// build keeps none.
-    pub(super) fn clips_kept(&self, cx: &App) -> Option<bool> {
+    pub(crate) fn clips_kept(&self, cx: &App) -> Option<bool> {
         cx.try_global::<UiServices>()?.media.clips.as_ref()?;
         Some(self.capture.clips != ClipState::Off)
     }
@@ -323,6 +324,20 @@ impl ProductionView {
             .ok();
         })
         .detach();
+    }
+
+    /// Save a clip, as the menu of the notification area asks.
+    pub(crate) fn save_clip_from_area(&mut self, cx: &mut Context<'_, Self>) {
+        if !access_closed(cx) {
+            self.run_clip(ClipLength::Whole, cx);
+        }
+    }
+
+    /// Turn the clips on or off, as the menu of the notification area asks.
+    pub(crate) fn keep_clips_from_area(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        if !access_closed(cx) {
+            self.switch_clips(on, cx);
+        }
     }
 
     /// Say `said` on the status line, for as long as what a save said.

@@ -1462,6 +1462,18 @@ keys! {
     ClipLimitFieldHelp = "settings.recording.clips.limit.field.help",
     /// A limit that cannot be used.
     ClipLimitRange = "settings.recording.clips.limit.range",
+    /// The switch that keeps clipping once the window is closed.
+    ClipInBackground = "settings.recording.clips.in_background",
+    /// Under it.
+    ClipInBackgroundHelp = "settings.recording.clips.in_background.help",
+    /// The switch that starts Open Record with Windows.
+    ClipWithSystem = "settings.recording.clips.with_system",
+    /// Under it.
+    ClipWithSystemHelp = "settings.recording.clips.with_system.help",
+    /// Under it, when the user turned the start off in Windows.
+    ClipWithSystemRefused = "settings.recording.clips.with_system.refused",
+    /// The start with Windows was not read or changed.
+    ClipWithSystemFailed = "settings.recording.clips.with_system.failed",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.
@@ -2396,6 +2408,14 @@ keys! {
     PanelClipsAreOn = "production.panels.clips_are_on",
     /// The switch in the menu: they are not.
     PanelClipsAreOff = "production.panels.clips_are_off",
+    /// The menu of the icon in the notification area: shows the window.
+    AreaOpen = "notification_area.open",
+    /// It: saves a clip.
+    AreaSaveClip = "notification_area.save_clip",
+    /// It: keeps clips ready, ticked while it does.
+    AreaKeepClips = "notification_area.keep_clips",
+    /// It: ends Open Record.
+    AreaQuit = "notification_area.quit",
     /// The menu of the clips' length: its name and heading.
     PanelClipLength = "production.panels.clip_length",
     /// A length under a minute, or not in whole minutes: `{n}` seconds.

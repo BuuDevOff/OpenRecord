@@ -61,6 +61,10 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "sample names of the demo layout, kept as written",
     ),
     (
+        "native/background_fakes.rs",
+        "test doubles of the notification area, never drawn",
+    ),
+    (
         "views/production/media_fakes.rs",
         "test doubles of the media ports, never drawn",
     ),
@@ -161,6 +165,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "exposure.rs",
         "Exposed",
         "a type's name in its Debug output, never shown",
+    ),
+    (
+        "native/background.rs",
+        "Open Record",
+        "the name of the app, the same in every language",
     ),
     (
         "views/title_bar.rs",

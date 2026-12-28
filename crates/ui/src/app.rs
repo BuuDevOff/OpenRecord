@@ -10,7 +10,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::assets::Assets;
-use crate::native::opened_size;
+use crate::native::{background, opened_size};
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
 use crate::views::as_the_system_asks;
@@ -45,6 +45,9 @@ pub fn run(services: UiServices) -> bool {
         // effects are off (ADR-0157).
         let settings = as_the_system_asks(settings, cx);
         let (bounds, display_id) = opening_place(cx);
+        // Hidden when the system started Open Record to clip (ADR-0391).
+        background::begin(cx);
+        let hidden = background::is_hidden(cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             display_id,
@@ -58,6 +61,8 @@ pub fn run(services: UiServices) -> bool {
             }),
             window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             window_background: settings.background_appearance(),
+            show: !hidden,
+            focus: !hidden,
             ..Default::default()
         };
 
@@ -75,7 +80,9 @@ pub fn run(services: UiServices) -> bool {
         });
         await_window(opening, main_window, App::quit, cx);
 
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
     opened.get()
 }

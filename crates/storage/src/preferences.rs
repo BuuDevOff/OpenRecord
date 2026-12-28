@@ -169,7 +169,8 @@
 //!   "recording_codec": "vp9",
 //!   "clipping": false,
 //!   "clips": { "tracks": [1, 3], "lengths": [15, 30, 60], "game": true,
-//!     "notice": true, "sound": false, "with_games": false, "game_folders": true, "max_gib": 50 }
+//!     "notice": true, "sound": false, "with_games": false, "game_folders": true,
+//!     "in_background": false, "max_gib": 50 }
 //! }
 //! ```
 //!

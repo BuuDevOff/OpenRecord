@@ -201,6 +201,16 @@ Games, on Windows:
   game fills the screen and stops them when it closes. Turning clips off in
   Production then lasts until that game closes.
 
+On Windows, an icon near the clock shows the window, saves a clip, turns clips
+on or off, and quits. Two choices, off at first, use it:
+
+- **Keep clipping when the window closes** hides the window instead of ending
+  Open Record, while clips are on. During a recording or a stream, closing the
+  window still ends Open Record.
+- **Start with Windows** opens Open Record with your session, hidden if it keeps
+  clipping without its window. If you turned it off in the settings of Windows,
+  turn it back on there. Turn it off before you uninstall Open Record.
+
 **Limit the space clips take**, off at first, moves the oldest clips to the
 Recycle Bin when a new one is saved past the limit, after a warning. It leaves
 out favorites, clips you moved or changed, and clips saved before this

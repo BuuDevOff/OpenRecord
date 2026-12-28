@@ -76,6 +76,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Off",
     ),
     (
+        Key::AreaOpen,
+        "Open Open Record",
+    ),
+    (
+        Key::AreaSaveClip,
+        "Save a clip",
+    ),
+    (
+        Key::AreaKeepClips,
+        "Clipping on",
+    ),
+    (
+        Key::AreaQuit,
+        "Quit",
+    ),
+    (
         Key::PanelClipLength,
         "Clip length",
     ),

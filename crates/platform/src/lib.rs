@@ -34,7 +34,9 @@
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
 //! the toasts' app id (`toast/win32.rs`), of the clip notice
-//! (`clip_notice/win32.rs`), of the global hotkeys
+//! (`clip_notice/win32.rs`), of the notification area
+//! (`notification_area/win32.rs`), of the start with the system
+//! (`system_start/win32.rs`), of the global hotkeys
 //! (`hotkeys/win32.rs`), of the keep-awake power request
 //! (`keep_awake/win32.rs`), of the instance guard
 //! (`single_instance/win32.rs`) and of the plugin launcher
@@ -60,6 +62,7 @@ pub mod hotkeys;
 pub mod keep_awake;
 pub mod languages;
 pub mod motion;
+pub mod notification_area;
 pub mod permissions;
 #[cfg(windows)]
 pub mod plugin_launcher;
@@ -67,6 +70,7 @@ pub mod processor;
 pub mod recycle_bin;
 pub mod resources;
 pub mod single_instance;
+pub mod system_start;
 pub mod toast;
 
 pub use backdrop::SystemWindowBackdrop;
@@ -79,12 +83,14 @@ pub use hotkeys::SystemGlobalHotkeys;
 pub use keep_awake::SystemKeepAwake;
 pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
+pub use notification_area::SystemNotificationArea;
 pub use permissions::SystemPermissionsAdapter;
 #[cfg(windows)]
 pub use plugin_launcher::SystemPluginLauncher;
 pub use processor::processor_name;
 pub use recycle_bin::SystemRecycleBin;
 pub use resources::SystemResourceMonitor;
+pub use system_start::SystemStartup;
 pub use toast::SystemToasts;
 
 #[cfg(target_os = "windows")]

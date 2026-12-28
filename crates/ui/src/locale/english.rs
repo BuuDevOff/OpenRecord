@@ -429,6 +429,30 @@ const TABLE: &[(Key, &str)] = &[
         "Type a whole number from 1 to 100,000.",
     ),
     (
+        Key::ClipInBackground,
+        "Keep clipping when the window closes",
+    ),
+    (
+        Key::ClipInBackgroundHelp,
+        "While clips are kept ready, closing the window hides it, unless you record or stream. The icon near the clock brings it back or quits.",
+    ),
+    (
+        Key::ClipWithSystem,
+        "Start with Windows",
+    ),
+    (
+        Key::ClipWithSystemHelp,
+        "The window stays hidden if clips are kept without it.",
+    ),
+    (
+        Key::ClipWithSystemRefused,
+        "Turned off in Windows. Turn it back on in Settings > Apps > Startup.",
+    ),
+    (
+        Key::ClipWithSystemFailed,
+        "Windows did not allow the change.",
+    ),
+    (
         Key::ClipsLabel,
         "Keep clips ready",
     ),

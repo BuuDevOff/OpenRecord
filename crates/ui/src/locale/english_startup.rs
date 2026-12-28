@@ -31,7 +31,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SafeModeAlreadyOpen, "Open Record is already open"),
     (
         Key::SafeModeAlreadyOpenBody,
-        "To start it in safe mode, close it first, then start it again with --safe-mode.",
+        "To start it in safe mode, quit it first, then start it again with --safe-mode.",
     ),
     (Key::PrivacyTelemetry, "Crash and error reports"),
     (Key::PrivacyTelemetryConsent, "Send crash and error reports"),

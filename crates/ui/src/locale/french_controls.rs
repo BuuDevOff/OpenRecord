@@ -89,6 +89,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Désactivés",
     ),
     (
+        Key::AreaOpen,
+        "Ouvrir Open Record",
+    ),
+    (
+        Key::AreaSaveClip,
+        "Enregistrer un clip",
+    ),
+    (
+        Key::AreaKeepClips,
+        "Clips activés",
+    ),
+    (
+        Key::AreaQuit,
+        "Quitter",
+    ),
+    (
         Key::PanelClipLength,
         "Durée des clips",
     ),

@@ -14,6 +14,8 @@ use openrecord_application::ports::telemetry_consent::{
 use openrecord_application::ports::welcome::WelcomeStore;
 use openrecord_application::services::safe_mode::StartupMode;
 
+use crate::native::BackgroundServices;
+
 /// This start, as the composition root decided it.
 #[derive(Clone)]
 pub struct StartupServices {
@@ -53,6 +55,9 @@ pub struct StartupServices {
     /// The starts of Open Record that come while this one runs, which the
     /// window answers by coming forward (ADR-0314). `None`: none is heard.
     pub second_starts: Option<Arc<SecondStarts>>,
+    /// What keeps Open Record without its window (ADR-0391). `None` where
+    /// the system has no notification area: closing the window ends it.
+    pub background: Option<BackgroundServices>,
 }
 
 impl StartupServices {
@@ -75,6 +80,7 @@ impl StartupServices {
             needs_telemetry: false,
             welcome: None,
             second_starts: None,
+            background: None,
         }
     }
 }

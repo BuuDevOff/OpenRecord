@@ -275,6 +275,7 @@ impl Run {
             needs_telemetry: needs_telemetry(env!("CARGO_PKG_VERSION"), cfg!(debug_assertions)),
             welcome: self.welcome.clone(),
             second_starts: None,
+            background: None,
         }
     }
 

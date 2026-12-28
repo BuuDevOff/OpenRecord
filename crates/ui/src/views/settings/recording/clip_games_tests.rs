@@ -1,20 +1,24 @@
-//! The parts of the Saved clips section about games and space
-//! (`TASK.md` 18.3 and 18.4d), from the keyboard over in-memory ports.
+//! The parts of the Saved clips section about games, space and Open Record
+//! without its window (`TASK.md` 18.3, 18.4d and 18.5), from the keyboard over in-memory ports.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::{Entity, Focusable, VisualTestContext};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::clip_book::{ClipBook, KnownProgram};
+use openrecord_application::ports::clips::NoClips;
 use openrecord_application::ports::preferences::{ClipPreferences, PreferencesStore};
+use openrecord_application::ports::system_start::{SystemStart, SystemStartError};
 use openrecord_application::stand_ins::InMemoryClipBook;
 
+use super::clip_background::{IN_BACKGROUND, WITH_SYSTEM};
 use super::clip_games::{corrected, FORGET, GAME_FOLDERS, IS_GAME, WITH_GAMES};
 use super::clip_space::{parse_limit, FIRST_LIMIT, LIMIT, LIMIT_SAVE};
 use super::output_tests::{control, open_with, press, tab_to};
 use crate::components::TextInput;
 use crate::media::MediaServices;
+use crate::native::background::fakes::{self, FakeArea, FakeStarts};
 use crate::services::UiServices;
 use crate::views::production::media_fakes::{FakeFiles, FakeLister, FakeReplay};
 use crate::views::settings::SettingsView;
@@ -182,4 +186,61 @@ fn the_limit_is_off_until_asked_and_takes_what_is_typed() {
     assert_eq!(page.saved().max_gib, Some(120));
     page.flip(LIMIT);
     assert_eq!(page.saved().max_gib, None);
+}
+
+/// The page where Open Record may go on without its window, the start with
+/// the system standing at `state`.
+fn open_in_background(state: Result<SystemStart, SystemStartError>) -> (Page, Arc<FakeStarts>) {
+    let starts = Arc::new(FakeStarts(Mutex::new(state)));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mut services = UiServices {
+        preferences: Arc::clone(&preferences) as _,
+        media: MediaServices {
+            replay: Some(FakeReplay::answering(Ok(PathBuf::from("clip.mkv")))),
+            clips: Some(Arc::new(NoClips)),
+            ..MediaServices::none()
+        },
+        ..UiServices::in_memory()
+    };
+    services.startup.background =
+        Some(fakes::services(&FakeArea::new(), Some(Arc::clone(&starts))));
+    let (cx, view) = open_with(services);
+    let page = Page {
+        cx,
+        view,
+        preferences,
+        book: Arc::new(InMemoryClipBook::default()),
+    };
+    (page, starts)
+}
+
+#[test]
+fn the_window_and_the_start_with_the_system_change_only_when_asked() {
+    let page = open(false, &[]);
+    assert!(!page.drawn(IN_BACKGROUND) && !page.drawn(WITH_SYSTEM));
+
+    let (mut page, starts) = open_in_background(Ok(SystemStart::Off));
+    assert!(!page.saved().in_background);
+    page.flip(IN_BACKGROUND);
+    assert!(page.saved().in_background);
+    assert_eq!(*starts.0.lock().unwrap(), Ok(SystemStart::Off));
+    page.flip(WITH_SYSTEM);
+    assert_eq!(*starts.0.lock().unwrap(), Ok(SystemStart::On));
+    page.flip(WITH_SYSTEM);
+    assert_eq!(*starts.0.lock().unwrap(), Ok(SystemStart::Off));
+}
+
+#[test]
+fn a_start_the_user_refused_in_the_system_stays_off_and_a_failure_is_said() {
+    let (mut page, starts) = open_in_background(Ok(SystemStart::Refused));
+    page.flip(WITH_SYSTEM);
+    assert_eq!(*starts.0.lock().unwrap(), Ok(SystemStart::Refused));
+    let failed = |page: &Page| {
+        page.view
+            .read_with(&page.cx, |view, _| view.recording.start.failed())
+    };
+    assert!(!failed(&page));
+
+    let (page, _starts) = open_in_background(Err(SystemStartError::Unavailable));
+    assert!(failed(&page));
 }

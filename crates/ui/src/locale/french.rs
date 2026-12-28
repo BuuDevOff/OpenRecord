@@ -490,6 +490,30 @@ const TABLE: &[(Key, &str)] = &[
         "Saisissez un nombre entier de 1 à 100\u{a0}000.",
     ),
     (
+        Key::ClipInBackground,
+        "Continuer les clips une fois la fenêtre fermée",
+    ),
+    (
+        Key::ClipInBackgroundHelp,
+        "Tant que des clips sont prêts à être enregistrés, fermer la fenêtre la masque, sauf pendant un enregistrement ou un direct. L’icône près de l’horloge la rouvre ou quitte.",
+    ),
+    (
+        Key::ClipWithSystem,
+        "Démarrer avec Windows",
+    ),
+    (
+        Key::ClipWithSystemHelp,
+        "La fenêtre reste masquée si les clips continuent sans elle.",
+    ),
+    (
+        Key::ClipWithSystemRefused,
+        "Désactivé dans Windows. Réactivez-le dans Paramètres > Applications > Démarrage.",
+    ),
+    (
+        Key::ClipWithSystemFailed,
+        "Windows n’a pas permis ce changement.",
+    ),
+    (
         Key::ClipsLabel,
         "Garder des clips prêts",
     ),

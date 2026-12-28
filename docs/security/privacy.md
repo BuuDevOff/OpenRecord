@@ -113,6 +113,13 @@ holds what the credential store keeps. It does hold the addresses of
 browser sources, network streams and network sounds as they were typed,
 and a private token in one with it; so does an exported scene file.
 
+### The Windows registry
+
+**Start with Windows**, off by default, writes the path of the program to the
+value `Open Record` of the user's key
+`Software\Microsoft\Windows\CurrentVersion\Run`, and turning it off removes
+the value (ADR-0391).
+
 ### The operating system's credential store
 
 | Secret | Name in the store | Kept until |
@@ -187,9 +194,11 @@ too:
    files.
 4. Remove the virtual camera from its page before uninstalling, if it
    was installed: this removes its registry keys and its DLL.
-5. Delete what is left of Open Record in the temporary folder: the
+5. Turn off **Start with Windows** in Settings > Recording before
+   uninstalling, if it is on.
+6. Delete what is left of Open Record in the temporary folder: the
    `OpenRecord-update` and `OpenRecord-browser-source` folders, and any
    `openrecord-settings-check-` folder a crash left.
 
-The uninstaller doing steps 1, 2 and 4 itself is a gap listed in the
+The uninstaller doing steps 1, 2, 4 and 5 itself is a gap listed in the
 threat model (section 7).

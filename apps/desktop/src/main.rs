@@ -122,6 +122,7 @@
 
 mod accounts;
 mod adaptive;
+mod background;
 mod browser_pages;
 mod chat_wiring;
 mod clip_feedback;
@@ -352,10 +353,12 @@ fn main() {
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio, &program, &inbox);
     keep_clips(&mut services, &program, &shelf, &run);
+    let background = background::services(media::on_air(&program, canvases.as_deref()));
     let readers = start_readers(&run, &mut services, program.outputs, canvases.as_deref());
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
+    services.startup.background = background;
     send_reports(&run, &first);
     alone.hand_to(&mut services);
     run.window_ran(openrecord_ui::run(services));

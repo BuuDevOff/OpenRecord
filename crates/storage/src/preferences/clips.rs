@@ -1,6 +1,6 @@
 //! What the preferences file keeps about clips (ADR-0364): the field
 //! `clips`, added in version 34. Version 35 added `with_games`,
-//! `game_folders` and `max_gib`, which read as off before it.
+//! `game_folders`, `in_background` and `max_gib`, which read as off before it.
 
 use openrecord_application::ports::preferences::{ClipPreferences, CLIP_LENGTHS};
 use openrecord_application::ports::recorder::RecordedTracks;
@@ -24,6 +24,8 @@ pub(super) struct StoredClips {
     #[serde(default)]
     game_folders: bool,
     #[serde(default)]
+    in_background: bool,
+    #[serde(default)]
     max_gib: Option<u32>,
 }
 
@@ -40,6 +42,7 @@ pub(super) fn encode_clips(clips: &ClipPreferences) -> Option<StoredClips> {
         sound: clips.sound,
         with_games: clips.with_games,
         game_folders: clips.game_folders,
+        in_background: clips.in_background,
         max_gib: clips.max_gib,
     })
 }
@@ -60,6 +63,7 @@ pub(super) fn decode_clips(stored: Option<StoredClips>) -> Result<ClipPreference
         sound: stored.sound,
         with_games: stored.with_games,
         game_folders: stored.game_folders,
+        in_background: stored.in_background,
         max_gib: stored.max_gib,
     };
     if clips.is_valid() {
@@ -112,6 +116,7 @@ mod tests {
             sound: false,
             with_games: true,
             game_folders: true,
+            in_background: true,
             max_gib: Some(20),
         };
         store.save_clip_preferences(&chosen).unwrap();
@@ -147,7 +152,8 @@ mod tests {
             ..ClipPreferences::default()
         };
         assert_eq!(clips, expected);
-        assert!(!clips.with_games && !clips.game_folders && clips.max_gib.is_none());
+        assert!(!clips.with_games && !clips.game_folders && !clips.in_background);
+        assert!(clips.max_gib.is_none());
     }
 
     #[test]

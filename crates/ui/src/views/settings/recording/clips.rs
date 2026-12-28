@@ -2,7 +2,8 @@
 //! ADR-0364): the three shorter lengths and their shortcuts, the audio
 //! tracks a clip holds, and what tells the user a clip was saved. Its
 //! parts about games and about space (ADR-0389) are `clip_games.rs` and
-//! `clip_space.rs`.
+//! `clip_space.rs`, the one about clips without the window
+//! `clip_background.rs`.
 //!
 //! The choices come from the preferences port and are saved through it on
 //! the background executor, one save at a time: a switch as it is flipped,
@@ -351,6 +352,7 @@ impl SettingsView {
             move |view, cx| view.save_clips(move |clips| clips.sound = !sound, cx),
         );
         let games = self.clip_games(&read.clips, palette, cx);
+        let background = self.clip_background(&read.clips, palette, cx);
         let limit = self.clip_limit(&read.clips, palette, cx);
         let outcome = self
             .recording
@@ -378,6 +380,7 @@ impl SettingsView {
                 .child(sound)
                 .child(note(say(Key::ClipSoundHelp), palette))
                 .children(limit)
+                .children(background)
                 .children(outcome),
         )
     }
