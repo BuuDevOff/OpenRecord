@@ -6,7 +6,7 @@ use std::io;
 use tracing::warn;
 
 /// A file of a kind nothing here reads.
-pub(crate) const UNKNOWN_KIND: &str = "This kind of file cannot be read here.";
+pub(crate) const UNKNOWN_KIND: &str = "This computer cannot read this kind of file.";
 
 /// The sentence for a `kind` file ("video", "audio") that does not open.
 pub(crate) fn not_opened(error: &io::Error, kind: &'static str) -> String {

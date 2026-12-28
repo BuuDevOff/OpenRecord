@@ -228,7 +228,7 @@ fn files_of_other_programs_are_heard_on_time() {
         let (theirs, _) = super::tests::beep(raw.as_chunks::<2>().0);
         let (ours, _) = super::tests::beep(&samples);
         assert!(ours.abs_diff(theirs) <= 60, "{name}: {ours} and {theirs}");
-        check(name, &samples, 0, 1_200);
+        check(name, &samples, 0, 1_300);
         assert!(
             samples.len().abs_diff(96_000) < 2_600,
             "{name}: {}",

@@ -261,7 +261,7 @@ fn a_file_nobody_reads_keeps_its_reason() {
     let path = folder.file("a.mov", b"nothing of the kind");
     assert_eq!(
         AppleVideoFiles.open(&path).err().as_deref(),
-        Some("This kind of file cannot be read here.")
+        Some("This computer cannot read this kind of file.")
     );
     assert!(AppleSoundFiles.open(&path).is_err());
 }
