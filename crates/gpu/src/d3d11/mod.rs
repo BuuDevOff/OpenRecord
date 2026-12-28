@@ -28,12 +28,9 @@ mod source_filter;
 mod timing;
 mod upload;
 
-pub use blend::LayerBlend;
 pub use bridge::{BridgeMode, DeviceBridge, DEFAULT_SYNC_TIMEOUT_MS};
 pub use compose::{
-    compile_compositor_shaders, nv12_bind_flags, ClipLines, ComposeEngine, FitPlacement,
-    GpuPassTimes, LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,
-    MAX_CLIP_LINES, MAX_TEXELS_PER_PIXEL,
+    compile_compositor_shaders, nv12_bind_flags, ComposeEngine, GpuPassTimes, LayerDraw,
 };
 pub use context::ContextGuard;
 pub use copy::{copy_region, copy_region_from, copy_texture, texture_bytes};
@@ -56,6 +53,11 @@ pub use source_filter::{
 };
 pub use timing::{GpuTimer, TimerSpan};
 pub use upload::{upload_image, UploadSlot};
+
+pub use crate::params::{
+    ClipLines, FitPlacement, LayerBlend, LayerFilter, LayerParams, TransitionMix, YuvMatrix,
+    ALPHA_SCALE, MAX_CLIP_LINES, MAX_TEXELS_PER_PIXEL,
+};
 
 /// `GpuTextureHandle::backend` of textures made by this module.
 pub const BACKEND: &str = "d3d11";

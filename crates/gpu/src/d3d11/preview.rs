@@ -44,13 +44,14 @@ use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 
 use super::compose::{
     abandon, begin, check_formats, create_target, end, pixel_shader, rect, viewport, GpuPassTimes,
-    LayerDraw, LayerPipeline, MixConstants, Pass, PassTimers, PreparedLayer, Target, TransitionMix,
-    PS_MIX, PS_TO_BGRA,
+    LayerDraw, LayerPipeline, MixConstants, Pass, PassTimers, PreparedLayer, Target, PS_MIX,
+    PS_TO_BGRA,
 };
 use super::context::ContextGuard;
 use super::device::D3d11Device;
 use super::done::{Done, Patience};
 use super::timing::GpuTimer;
+use crate::params::TransitionMix;
 use crate::GpuError;
 
 /// Largest preview side.

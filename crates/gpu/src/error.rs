@@ -43,6 +43,15 @@ pub enum GpuError {
         /// The removal reason.
         hresult: i32,
     },
+    /// The Vulkan or Metal device was lost, as a driver reset or a card
+    /// unplugged leaves it. Every object made from it is lost.
+    #[error("GPU device lost during {call}: {reason}")]
+    DeviceLost {
+        /// The call that failed or detected the loss.
+        call: &'static str,
+        /// The driver's words.
+        reason: String,
+    },
     /// A texture pool reached its cap: every texture is still held
     /// downstream.
     #[error("texture pool exhausted: {in_use} textures in use, cap {max}")]
@@ -59,6 +68,14 @@ pub enum GpuError {
     /// A request the layer cannot honour (zero size, unsupported format).
     #[error("invalid request: {0}")]
     Invalid(String),
+    /// Any other Vulkan or Metal failure.
+    #[error("{call} failed: {message}")]
+    Backend {
+        /// What was being done.
+        call: &'static str,
+        /// The error, as the graphics layer words it.
+        message: String,
+    },
     /// Any other Direct3D or DXGI failure.
     #[error("{call} failed (HRESULT {hresult:#010x}): {message}")]
     Api {
@@ -75,7 +92,7 @@ impl GpuError {
     /// Whether the error means the device is lost.
     #[must_use]
     pub fn is_device_lost(&self) -> bool {
-        matches!(self, Self::DeviceRemoved { .. })
+        matches!(self, Self::DeviceRemoved { .. } | Self::DeviceLost { .. })
     }
 
     /// The error for `call` failing with `hresult`: [`Self::DeviceRemoved`]
