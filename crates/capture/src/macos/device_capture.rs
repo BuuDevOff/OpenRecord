@@ -242,7 +242,9 @@ impl Running {
     }
 }
 
-/// Pictures in BGRA, of the size of `mode`.
+/// Pictures in BGRA, of the size of `mode`. AVFoundation keeps the shape of
+/// what it is given: were a device to send another than its mode says, the
+/// picture would be smaller on one side.
 fn settings(mode: VideoDeviceMode) -> Retained<NSDictionary<NSString, AnyObject>> {
     // SAFETY: constant strings of Core Video.
     let (format, width, height) = unsafe {
@@ -380,9 +382,11 @@ mod tests {
         }
         .expect("the main display");
         let (sender, frames) = bounded(WAITING);
+        // Half the screen, in its own shape.
+        let (width, height) = super::super::displays::enumerate()[0].pixels;
         let mode = VideoDeviceMode {
-            width: 640,
-            height: 480,
+            width: width / 2,
+            height: height / 2,
             ..MODE
         };
         let session = Session::of(&screen, mode, sender).expect("a session");
@@ -403,8 +407,9 @@ mod tests {
         else {
             panic!("a picture on the CPU");
         };
-        assert_eq!((width, height, stride), (640, 480, 2_560));
-        assert_eq!(data.len(), 2_560 * 480);
+        assert_eq!((width, height), (mode.width, mode.height));
+        assert_eq!(stride, width * 4);
+        assert_eq!(data.len(), (stride * height) as usize);
         assert!(data.iter().any(|byte| *byte != data[0]), "a flat picture");
         let late = pixels::host_nanos().unwrap() - pts.ticks;
         assert!((0..20_000_000_000).contains(&late), "{late} ns late");

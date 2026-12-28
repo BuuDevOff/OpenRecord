@@ -24,8 +24,8 @@ record the screen, one for the camera, each asked for once by the system.
    was already in `Cargo.lock`. No C or Swift is compiled.
 2. **macOS 13 is the oldest version meant to run it.** ScreenCaptureKit is
    linked, so nothing older than 12.3 could start the app; 13 is the first
-   with the System Settings our sentences name. No symbol newer than 13 is
-   linked: the type of external cameras, renamed in macOS 14, is looked up
+   with the System Settings our sentences name. Nothing newer than 13 is
+   meant to be linked, by the availability Apple documents: the type of external cameras, renamed in macOS 14, is looked up
    when it is needed, and what 14 adds is used where the system has it.
 3. **Listing never prompts.** Displays and windows are listed by Core
    Graphics. Without the permission macOS hides the titles: a window then has
@@ -47,8 +47,8 @@ record the screen, one for the camera, each asked for once by the system.
    slower than asked (as ADR-0359).
 8. **A thread follows the source's size** ten times a second for a window and
    four for a display, gives the stream the new one, and says that the source
-   is gone. The stream's own end says it too, once in all, including when the
-   user stops the capture from the menu bar: it is not started again behind
+   is gone. An end of the stream that macOS reports says the same, once in
+   all, including when the user stops the capture from the menu bar: it is not started again behind
    their back.
 9. **Cameras and capture cards** are listed with their modes without a
    permission. Opening one asks, waits 15 seconds for the answer, sets the
@@ -64,6 +64,9 @@ record the screen, one for the camera, each asked for once by the system.
   `NSCameraUsageDescription` and `NSScreenCaptureUsageDescription`, and for
   the sound `NSMicrophoneUsageDescription` and
   `NSAudioCaptureUsageDescription`. `tools/release` writes none of them yet.
+  Apple's overview of ScreenCaptureKit asks for the screen's key; which
+  versions read it, and what they do without it, is not documented there and
+  was not tried in a bundle.
 - With an ad-hoc signature macOS ties a permission to the exact build: it may
   ask again after each update, until the app has a Developer ID.
 - Every frame crosses to the CPU and back to the GPU. Keeping the
@@ -85,17 +88,19 @@ record the screen, one for the camera, each asked for once by the system.
 
 ## Verification
 
-On GitHub's hosted Mac (`macos-latest`: macOS 26.7.3, Apple silicon, one
-virtual display of 1024 x 768 at scale 1), which allows recording the screen:
+On GitHub's hosted Macs, which allow recording the screen: macOS 26.7.3 and
+15.8.3 on Apple silicon (a display of 1024 x 768), and 15.8.3 on Intel (1920 x
+1080), each with one virtual display at scale 1. On all three:
 
 - the display is listed, and captured in its own size with rising times on
   the media clock; a region of it is captured in the region's size;
 - a window of another process is captured without shadow, followed when it
   grows and when it shrinks, and its closing is reported;
 - the session and the output of the cameras give pictures of the size asked
-  for, with the screen as their input: that machine has no camera, and its
-  camera permission was never asked for.
+  for, with the screen as their input: these machines have no camera, and
+  their camera permission was never asked for.
 
 Not verified: a real camera or capture card, both prompts and what follows a
 refusal, a Retina display, several displays, one unplugged during a capture,
-a capture stopped from the menu bar, and macOS 13.
+a capture stopped from the menu bar, and macOS 13 and 14 (GitHub no longer
+has a machine with either).
