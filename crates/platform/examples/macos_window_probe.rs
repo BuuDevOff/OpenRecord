@@ -16,17 +16,17 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)] // one initializer AppKit declares unsafe
+#[allow(unsafe_code)] // what AppKit declares unsafe
 mod probe {
     use std::time::{Duration, Instant};
 
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSView, NSWindow,
-        NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask, NSView,
+        NSWindow, NSWindowStyleMask,
     };
-    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
     use openrecord_application::ports::exposure::{
         ClientRect, Exposure, ExposureTracker, ExposureWatch, NativeWindow,
     };
@@ -64,9 +64,22 @@ mod probe {
         window
     }
 
+    /// Handle AppKit's events for `time`, as a program's main loop does: the
+    /// window server tells what covers a window with one.
     fn turn(time: Duration) {
-        NSRunLoop::currentRunLoop()
-            .runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(time.as_secs_f64()));
+        let main = MainThreadMarker::new().expect("the main thread");
+        let app = NSApplication::sharedApplication(main);
+        let until = NSDate::dateWithTimeIntervalSinceNow(time.as_secs_f64());
+        // SAFETY: a name AppKit defines and never changes.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any,
+            Some(&until),
+            mode,
+            true,
+        ) {
+            app.sendEvent(&event);
+        }
     }
 
     fn expect(watch: &ExposureWatch, wanted: Exposure, when: &str) {

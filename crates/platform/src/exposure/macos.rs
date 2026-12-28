@@ -69,6 +69,12 @@ impl Tracker {
             return UnknownExposure.watch(window, region);
         };
         let (exposure, rate) = look(&native);
+        // A window just opened is not told as showing yet: only a notice
+        // says for sure that it is covered.
+        let exposure = match exposure {
+            Exposure::Covered => Exposure::Visible,
+            exposure => exposure,
+        };
         let windows = Arc::downgrade(&self.windows);
         let view = window.raw();
         let (watch, region) = ExposureWatch::new(window, region, exposure, move || {
