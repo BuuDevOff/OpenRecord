@@ -6,15 +6,20 @@
 //! second and gives the stream the new one. It also covers what the
 //! stream's own end may not: a window that closed, a display that was
 //! unplugged. It never reads a title.
+//!
+//! While the display is off nothing is concluded; a stream macOS ended then
+//! is started again once the display is back (ADR-0410).
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, RecvTimeoutError, Sender};
+use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID};
+use openrecord_application::ports::capture::CaptureError;
 
 use super::session::{Shared, Stream};
-use super::{app_windows, displays, Target};
+use super::{app_windows, content, displays, Target};
 
 /// How often a window is looked at.
 const WINDOW_EVERY: Duration = Duration::from_millis(100);
@@ -24,6 +29,8 @@ const DISPLAY_EVERY: Duration = Duration::from_millis(250);
 /// seconds, as on Windows, since displays come and go while macOS arranges
 /// them.
 const DISPLAY_GRACE: u32 = 8;
+/// Time between two tries to start an ended stream again.
+const RESUME_EVERY: Duration = Duration::from_millis(500);
 
 /// What one look found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +42,15 @@ enum Look {
     Unknown,
 }
 
+/// Whether the displays are off: macOS then lists none, or not all.
+fn displays_off() -> bool {
+    CGDisplayIsAsleep(CGMainDisplayID())
+}
+
 fn look(target: &Target) -> Look {
+    if displays_off() {
+        return Look::Unknown;
+    }
     let displays = displays::enumerate();
     match target {
         Target::Display { .. } if displays.is_empty() => Look::Unknown,
@@ -49,6 +64,20 @@ fn look(target: &Target) -> Look {
                 Look::Sized(app_windows::pixel_size(window.bounds, &displays))
             }),
     }
+}
+
+/// Start a new stream of `target`, of `size`, in place of the ended one.
+fn restart(target: &Target, size: (u32, u32), stream: &Stream) -> Result<(), CaptureError> {
+    let number = match target {
+        Target::Display { key } => displays::enumerate()
+            .iter()
+            .find(|display| display.key == *key)
+            .map(|display| display.id)
+            .ok_or(CaptureError::SourceClosed)?,
+        Target::Window { number, .. } => *number,
+    };
+    let filter = content::filter(target, number)?;
+    stream.restart(&filter, size)
 }
 
 /// What to do after a look.
@@ -115,6 +144,7 @@ impl SourceWatch {
             missing: 0,
             grace,
         };
+        let mut tried = None::<Instant>;
         let (stop, stopped) = bounded::<()>(0);
         let thread = std::thread::Builder::new()
             .name("openrecord-screen-watch".into())
@@ -125,13 +155,24 @@ impl SourceWatch {
                     Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
                 }
                 // Core Graphics leaves objects to the thread's pool.
-                match objc2::rc::autoreleasepool(|_| follow.after(look(&target))) {
-                    Next::Nothing => {}
-                    Next::Resize(size) => stream.resize(size),
-                    Next::Gone => {
-                        shared.report_source_closed();
-                        return;
+                let gone = objc2::rc::autoreleasepool(|_| {
+                    let seen = look(&target);
+                    match follow.after(seen) {
+                        Next::Gone => return true,
+                        Next::Resize(size) if !shared.is_interrupted() => stream.resize(size),
+                        Next::Nothing | Next::Resize(_) => {}
                     }
+                    let there = matches!(seen, Look::Sized(_));
+                    let waited = tried.is_none_or(|last| last.elapsed() >= RESUME_EVERY);
+                    if there && waited && shared.is_interrupted() {
+                        shared.resume(|| restart(&target, follow.size, &stream));
+                        tried = Some(Instant::now());
+                    }
+                    false
+                });
+                if gone {
+                    shared.report_source_closed();
+                    return;
                 }
             })?;
         Ok(Self {

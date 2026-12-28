@@ -8,6 +8,10 @@
 //! A picture may be larger than what it shows, after a window shrank and
 //! until the stream has its new size. macOS says with each frame where the
 //! content is; only that part is delivered.
+//!
+//! macOS ends every stream when it turns the display off. The session then
+//! only loses its signal, and its watch starts a new stream once the
+//! display is back (ADR-0410).
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,15 +32,15 @@ use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSError, NSString};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCFrameStatus, SCStream, SCStreamConfiguration, SCStreamDelegate,
-    SCStreamFrameInfoContentRect, SCStreamFrameInfoScaleFactor, SCStreamFrameInfoStatus,
-    SCStreamOutput, SCStreamOutputType,
+    SCStreamErrorCode, SCStreamFrameInfoContentRect, SCStreamFrameInfoScaleFactor,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CaptureRegion, CapturedVideoFrame, VideoCaptureMetricsSnapshot,
     VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 use openrecord_media_core::Timestamp;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::content::{stream_error, ANSWER_WAIT};
 use super::pixels;
@@ -58,6 +62,8 @@ pub(super) struct Shared {
     /// Frames are stamped with the host clock (ADR-0007).
     pub host_offset_nanos: i64,
     pub source_closed_reported: AtomicBool,
+    /// macOS ended the stream though the source may still be there.
+    pub interrupted: AtomicBool,
     /// The region a region capture keeps, clamped to the content's size
     /// (ADR-0107); `None` captures the whole content.
     pub region: Option<Mutex<RegionTracker>>,
@@ -75,6 +81,39 @@ impl Shared {
         if !self.source_closed_reported.swap(true, Ordering::AcqRel) {
             info!(source = %self.descriptor.id, "captured source closed");
             self.emit(CaptureEvent::SourceClosed);
+        }
+    }
+
+    /// macOS ended the stream with the error `code`.
+    fn stream_ended(&self, code: isize) {
+        // A display turned off, unplugged or a window closed: the watch
+        // tells which. Anything else is over, the user's own stop from the
+        // menu bar first of all: never started again without the user.
+        if code != SCStreamErrorCode::NoCaptureSource.0 {
+            self.report_source_closed();
+        } else if !self.interrupted.swap(true, Ordering::AcqRel) {
+            self.signal_losses.fetch_add(1, Ordering::Relaxed);
+            info!(source = %self.descriptor.id, "screen capture interrupted");
+            self.emit(CaptureEvent::SignalLost);
+        }
+    }
+
+    /// Whether the stream ended and none took over yet.
+    pub(super) fn is_interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::Acquire)
+    }
+
+    /// Take over an interrupted stream with `start`, and say so once it
+    /// did.
+    pub(super) fn resume(&self, start: impl FnOnce() -> Result<(), CaptureError>) {
+        // First, since the new stream may be ended as it starts.
+        self.interrupted.store(false, Ordering::Release);
+        if let Err(error) = start() {
+            debug!(source = %self.descriptor.id, %error, "screen capture not resumed yet");
+            self.interrupted.store(true, Ordering::Release);
+        } else if !self.is_interrupted() {
+            info!(source = %self.descriptor.id, "screen capture resumed");
+            self.emit(CaptureEvent::SignalRestored);
         }
     }
 
@@ -243,12 +282,9 @@ define_class!(
     unsafe impl SCStreamDelegate for Output {
         #[unsafe(method(stream:didStopWithError:))]
         fn on_stopped(&self, _: &SCStream, error: &NSError) {
-            // The display or window is gone, the user stopped the capture
-            // from the menu bar, or macOS did: over in every case, and
-            // never started again without the user.
             info!(code = error.code(), "macOS stopped a screen capture");
             if self.ivars().lifecycle.gate().is_none() {
-                self.ivars().report_source_closed();
+                self.ivars().stream_ended(error.code());
             }
         }
     }
@@ -294,9 +330,9 @@ impl Settings {
 }
 
 /// The stream and its output. Shared with the watch, which changes its
-/// size.
+/// size and replaces a stream macOS ended.
 pub(super) struct Stream {
-    running: Retained<SCStream>,
+    running: Mutex<Retained<SCStream>>,
     output: Retained<Output>,
     settings: Settings,
 }
@@ -316,6 +352,20 @@ impl Stream {
         shared: Arc<Shared>,
     ) -> Result<Self, CaptureError> {
         let output = Output::new(shared);
+        Ok(Self {
+            running: Mutex::new(Self::made(&output, filter, settings, size)?),
+            output,
+            settings,
+        })
+    }
+
+    /// A stream of what `filter` shows, not started.
+    fn made(
+        output: &Output,
+        filter: &SCContentFilter,
+        settings: Settings,
+        size: (u32, u32),
+    ) -> Result<Retained<SCStream>, CaptureError> {
         let queue = DispatchQueue::new("fr.buudevoff.openrecord.screen", None);
         // SAFETY: a filter and a configuration made for this stream. The
         // stream does not keep its delegate, which this value does until
@@ -325,23 +375,37 @@ impl Stream {
                 SCStream::alloc(),
                 filter,
                 &settings.configuration(size),
-                Some(ProtocolObject::from_ref(&*output)),
+                Some(ProtocolObject::from_ref(output)),
             )
         };
         // SAFETY: a serial queue, so the output gets one sample at a time.
         unsafe {
             stream.addStreamOutput_type_sampleHandlerQueue_error(
-                ProtocolObject::from_ref(&*output),
+                ProtocolObject::from_ref(output),
                 SCStreamOutputType::Screen,
                 Some(&queue),
             )
         }
         .map_err(|error| stream_error("preparing the capture", error.code()))?;
-        Ok(Self {
-            running: stream,
-            output,
-            settings,
-        })
+        Ok(stream)
+    }
+
+    fn running(&self) -> Retained<SCStream> {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Start a new stream of `size` in place of one macOS ended.
+    pub(super) fn restart(
+        &self,
+        filter: &SCContentFilter,
+        size: (u32, u32),
+    ) -> Result<(), CaptureError> {
+        let made = Self::made(&self.output, filter, self.settings, size)?;
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = made;
+        self.start()
     }
 
     /// Start, and wait for macOS to say whether it did.
@@ -353,7 +417,7 @@ impl Stream {
         });
         // SAFETY: the block only uses a channel, which any thread may.
         unsafe {
-            self.running
+            self.running()
                 .startCaptureWithCompletionHandler(Some(&handler));
         };
         match answered.recv_timeout(ANSWER_WAIT) {
@@ -369,22 +433,22 @@ impl Stream {
     pub(super) fn resize(&self, size: (u32, u32)) {
         // SAFETY: a configuration made for this call.
         unsafe {
-            self.running
+            self.running()
                 .updateConfiguration_completionHandler(&self.settings.configuration(size), None);
         }
     }
 
     /// Stop. The stream and its output live until macOS is done with them.
     fn stop(&self) {
-        let kept = (self.running.clone(), self.output.clone());
+        let kept = (self.running(), self.output.clone());
+        let held = kept.clone();
         let handler = RcBlock::new(move |_: *mut NSError| {
-            let _ = &kept;
+            let _ = &held;
         });
         // SAFETY: the block owns what it keeps; a stream that already
         // stopped answers with an error, which changes nothing.
         unsafe {
-            self.running
-                .stopCaptureWithCompletionHandler(Some(&handler));
+            kept.0.stopCaptureWithCompletionHandler(Some(&handler));
         };
     }
 }
@@ -482,6 +546,7 @@ mod tests {
             events,
             host_offset_nanos: 0,
             source_closed_reported: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
             region: region.map(Mutex::new),
             signal_losses: AtomicU64::new(0),
         };
@@ -496,6 +561,36 @@ mod tests {
             }),
             scale,
         }
+    }
+
+    #[test]
+    fn a_display_turned_off_interrupts_and_the_users_stop_ends() {
+        let (shared, events) = shared_with(None);
+        shared.stream_ended(SCStreamErrorCode::NoCaptureSource.0);
+        shared.stream_ended(SCStreamErrorCode::NoCaptureSource.0);
+        assert!(shared.is_interrupted());
+        // The display still sleeps: nothing more is said.
+        shared.resume(|| Err(CaptureError::SourceClosed));
+        assert!(shared.is_interrupted());
+        // A stream ended as it started did not take over.
+        shared.resume(|| {
+            shared.stream_ended(SCStreamErrorCode::NoCaptureSource.0);
+            Ok(())
+        });
+        assert!(shared.is_interrupted());
+        shared.resume(|| Ok(()));
+        assert!(!shared.is_interrupted());
+        shared.stream_ended(SCStreamErrorCode::UserStopped.0);
+        assert!(!shared.is_interrupted());
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [
+                CaptureEvent::SignalLost,
+                CaptureEvent::SignalLost,
+                CaptureEvent::SignalRestored,
+                CaptureEvent::SourceClosed
+            ]
+        );
     }
 
     #[test]

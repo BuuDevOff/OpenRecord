@@ -63,6 +63,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- On macOS, a recording or a stream shows the screen again once the display
+  that was turned off wakes, instead of staying black.
 - The preview no longer loses the reason why a source is not drawn when it
   finds it as it starts.
 - A result of the search of the Settings opens at its section also the first

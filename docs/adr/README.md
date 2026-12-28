@@ -318,6 +318,7 @@ supersede an earlier one; we never edit history.
 | [0407](0407-nvdec-on-linux.md) | H.264 and HEVC files decoded by NVIDIA cards on Linux | Proposed |
 | [0408](0408-screenshots-at-the-size-of-the-canvas.md) | Screenshots at the size of the canvas | Proposed |
 | [0409](0409-locked-sessions-and-displays-off-on-linux-and-macos.md) | Locked sessions and displays off on Linux and macOS | Proposed |
+| [0410](0410-screen-capture-comes-back-with-the-display-on-macos.md) | Screen capture comes back with the display on macOS | Proposed |
 
 ## Writing a new ADR
 

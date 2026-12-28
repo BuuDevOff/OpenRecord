@@ -210,10 +210,7 @@ impl MacOsCapturePort {
                 PermissionKind::ScreenCapture,
             ));
         }
-        let filter = match found.target {
-            Target::Display { .. } => content::display_filter(found.number)?,
-            Target::Window { .. } => content::window_filter(found.number)?,
-        };
+        let filter = content::filter(&found.target, found.number)?;
         let (frame_tx, frames) = bounded(config.frame_queue_capacity);
         let (event_tx, events) = bounded(config.event_queue_capacity);
         let shared = Arc::new(Shared {
@@ -223,6 +220,7 @@ impl MacOsCapturePort {
             events: event_tx,
             host_offset_nanos: self.host_offset_nanos()?,
             source_closed_reported: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
             region,
             signal_losses: AtomicU64::new(0),
         });

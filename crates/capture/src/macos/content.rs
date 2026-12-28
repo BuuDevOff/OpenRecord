@@ -13,7 +13,7 @@ use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{SCContentFilter, SCShareableContent, SCStreamErrorCode, SCWindow};
 use openrecord_application::ports::capture::{CaptureError, PermissionKind};
 
-use super::MacOsCapturePort;
+use super::{MacOsCapturePort, Target};
 
 /// How long ScreenCaptureKit may take to answer.
 pub(super) const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -53,8 +53,20 @@ fn shareable() -> Result<Retained<SCShareableContent>, CaptureError> {
     content.map_err(|code| stream_error("listing the screen", code.unwrap_or_default()))
 }
 
+/// What the stream of `target`, whose number macOS knows as `number`,
+/// shows.
+pub(super) fn filter(
+    target: &Target,
+    number: u32,
+) -> Result<Retained<SCContentFilter>, CaptureError> {
+    match target {
+        Target::Display { .. } => display_filter(number),
+        Target::Window { .. } => window_filter(number),
+    }
+}
+
 /// The whole of the display `id`, with every window on it.
-pub(super) fn display_filter(id: u32) -> Result<Retained<SCContentFilter>, CaptureError> {
+fn display_filter(id: u32) -> Result<Retained<SCContentFilter>, CaptureError> {
     let content = shareable()?;
     // SAFETY: reads of immutable objects.
     let display = unsafe { content.displays() }
@@ -72,7 +84,7 @@ pub(super) fn display_filter(id: u32) -> Result<Retained<SCContentFilter>, Captu
 }
 
 /// The window `number`, wherever it is and whatever covers it.
-pub(super) fn window_filter(number: u32) -> Result<Retained<SCContentFilter>, CaptureError> {
+fn window_filter(number: u32) -> Result<Retained<SCContentFilter>, CaptureError> {
     let content = shareable()?;
     // SAFETY: reads of immutable objects.
     let window = unsafe { content.windows() }
