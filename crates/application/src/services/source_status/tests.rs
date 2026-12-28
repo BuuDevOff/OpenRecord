@@ -316,6 +316,37 @@ fn a_window_says_when_the_system_draws_it_black_or_leaves_it_out() {
     }
 }
 
+/// Some versions of Windows refuse a capture of a protected window. The
+/// protection is why: there is nothing to reconnect.
+#[test]
+fn a_refused_window_is_said_protected_when_it_is() {
+    for (answer, expected) in [
+        (CaptureProtection::DrawnBlack, Some(SourceStatus::Protected)),
+        (CaptureProtection::Excluded, Some(SourceStatus::Excluded)),
+        (CaptureProtection::Visible, None),
+    ] {
+        let f = Fixture::new();
+        let (refused, _) = f.add(window("w:1"));
+        let (closed, _) = f.add(window("w:2"));
+        f.preview.running(vec![
+            not_drawn(refused, WINDOW_REFUSED),
+            not_drawn(closed, "The window was closed."),
+        ]);
+        let statuses = f
+            .reader()
+            .with_protection(FixedProtection::new(answer) as Arc<dyn ContentProtectionProbe>)
+            .statuses();
+        let protected = |status: &SourceStatus| {
+            matches!(status, SourceStatus::Protected | SourceStatus::Excluded)
+        };
+        match expected {
+            Some(expected) => assert_eq!(statuses[&refused], expected),
+            None => assert!(!protected(&statuses[&refused])),
+        }
+        assert!(!protected(&statuses[&closed]));
+    }
+}
+
 #[test]
 fn reconnect_needs_the_requests_and_reaches_every_cursor_once() {
     let f = Fixture::new();

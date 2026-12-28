@@ -32,7 +32,7 @@ use crate::ports::source_status::{
     SourceStatusPort,
 };
 use crate::services::scene::SceneService;
-use crate::services::scene_sources::inputs::Inputs;
+use crate::services::scene_sources::inputs::{Inputs, WINDOW_REFUSED};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::video_devices::{DeviceProblem, LinkProblem, LinkState};
 
@@ -250,9 +250,13 @@ fn statuses_of(
         statuses.insert(entry.source, status);
     }
     for (id, status) in &mut statuses {
-        // A protected window may deliver no picture at all, so one that
-        // waits for its first is asked about too.
-        if !matches!(status, SourceStatus::Open | SourceStatus::Waiting) {
+        // A protected window may deliver no picture at all, or be refused
+        // to a capture (Windows Server 2025): one that waits for its first
+        // picture and one refused are asked about too.
+        let refused = not_drawn
+            .iter()
+            .any(|entry| entry.source == *id && entry.reason == WINDOW_REFUSED);
+        if !refused && !matches!(status, SourceStatus::Open | SourceStatus::Waiting) {
             continue;
         }
         if let Some(SourceKind::Window {

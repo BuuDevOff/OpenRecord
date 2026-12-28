@@ -117,9 +117,16 @@ fn identifier(told: &wgpu::AdapterInfo, twin: u32) -> i64 {
     (hash >> 1).cast_signed()
 }
 
-/// A connection to the graphics APIs of the system. Making one opens the
-/// Vulkan loader; without one, it lists no adapter.
-fn instance() -> wgpu::Instance {
+/// The connection to the graphics APIs of the system, one for the process.
+/// Making it opens the Vulkan loader; without one, it lists no adapter.
+/// Dropping one unloads the drivers, and the thread that lists adapters
+/// must not do that while another opens a device.
+fn instance() -> &'static wgpu::Instance {
+    static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
+    INSTANCE.get_or_init(connect)
+}
+
+fn connect() -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN | wgpu::Backends::METAL;
     // No validation layer, in debug builds either: a computer that has them
@@ -132,7 +139,7 @@ fn instance() -> wgpu::Instance {
 /// included. Empty when the system has neither.
 #[must_use]
 pub fn enumerate_adapters() -> Vec<AdapterInfo> {
-    adapters(&instance())
+    adapters(instance())
         .into_iter()
         .map(|(info, _)| info)
         .collect()
@@ -140,7 +147,7 @@ pub fn enumerate_adapters() -> Vec<AdapterInfo> {
 
 /// The adapter `preference` names.
 fn pick(preference: AdapterPreference) -> Result<(AdapterInfo, wgpu::Adapter), GpuError> {
-    let listed = adapters(&instance());
+    let listed = adapters(instance());
     let none = listed.is_empty();
     listed
         .into_iter()

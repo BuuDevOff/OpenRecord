@@ -8,8 +8,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
-use openrecord_application::ports::capture::{CaptureEvent, VideoCaptureConfig, VideoCapturePort};
-use openrecord_capture::windows::WindowsCapturePort;
+use openrecord_application::ports::capture::{
+    CaptureError, CaptureEvent, VideoCaptureConfig, VideoCapturePort,
+};
+use openrecord_application::ports::source_status::{CaptureProtection, ContentProtectionProbe};
+use openrecord_capture::windows::{WindowsCapturePort, WindowsContentProtection};
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{SystemMediaClock, VideoFrame};
 use windows::core::{w, PCWSTR};
@@ -183,8 +186,8 @@ impl Picture {
 
 /// The blue, green and red of the centre of the frames Windows delivers for a window drawn with `flags`, once
 /// `prepare` changed it and `probe` was given its key, until `enough` says
-/// so of them and of the time since the start. `None` where Windows
-/// captures no window.
+/// so of them and of the time since the start. None at all where Windows
+/// refuses a window that is protected; `None` where it captures no window.
 pub fn captured(
     flags: DXGI_SWAP_CHAIN_FLAG,
     prepare: impl FnOnce(&TestWindow),
@@ -205,9 +208,16 @@ pub fn captured(
         WindowsCapturePort::describe_window(window.handle).expect("the window is described");
     probe(source.id.as_str());
     let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), Arc::clone(&device));
-    let mut opened = session::open_or_say(window.handle, || {
-        block_on(port.open(&source, VideoCaptureConfig::default()))
-    })?;
+    let open = || block_on(port.open(&source, VideoCaptureConfig::default()));
+    // Windows Server 2025 does not let a capture of it open.
+    let protection = WindowsContentProtection::new().window_protection(source.id.as_str());
+    if protection != CaptureProtection::Visible
+        && matches!(open(), Err(CaptureError::WindowRefused))
+    {
+        let _ = writeln!(std::io::stderr(), "the protected window is refused");
+        return Some(Vec::new());
+    }
+    let mut opened = session::open_or_say(window.handle, open)?;
     opened.session.start().expect("start capture");
     let started = Instant::now();
     let mut seen = Vec::new();
