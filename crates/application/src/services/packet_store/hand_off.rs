@@ -12,10 +12,10 @@
 //!
 //! Memory is bounded by the pool: [`HandOffSettings::max_bytes`] of
 //! payload chunks, each taken whole the first time it is used, and
-//! [`HandOffSettings::slots`] queue entries with room for four chunks.
+//! [`HandOffSettings::slots`] queue entries with room for 32 chunks.
 //! Once every chunk has been used once, offering and pumping allocate
 //! nothing, except an epoch's track list and the first time a slot
-//! carries a packet of more than four chunks. Copying out of the packet
+//! carries a packet of more than 32 chunks. Copying out of the packet
 //! also means the queue never pins an encoder's arena.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,7 +31,7 @@ use crate::ports::muxing::{TrackConfig, TrackIndex};
 
 /// Chunks a slot has room for from the start: a packet of up to 64 KiB
 /// in the default chunks.
-const SLOT_CHUNKS: usize = 4;
+const SLOT_CHUNKS: usize = 32;
 
 /// The size and count of the hand-off's queue and pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,13 +42,15 @@ pub struct HandOffSettings {
 }
 
 impl HandOffSettings {
-    /// Queue entries by default: about 2.5 s of 60 fps video and its
-    /// audio.
-    pub const DEFAULT_SLOTS: usize = 256;
-    /// Payload bytes by default: 2 MiB, the budget of spec § 4.3.
-    pub const DEFAULT_MAX_BYTES: usize = 2 * 1024 * 1024;
-    /// Bytes of one chunk by default.
-    pub const DEFAULT_CHUNK: usize = 16 * 1024;
+    /// Queue entries by default: 2.5 s of 60 fps video and seven tracks
+    /// of 48 kHz AAC, about 390 packets a second.
+    pub const DEFAULT_SLOTS: usize = 1024;
+    /// Payload bytes by default: 4 MiB, the budget of spec § 4.3.
+    pub const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024;
+    /// Bytes of one chunk by default. An audio packet, a few hundred
+    /// bytes, takes a whole one: larger chunks empty the pool long before
+    /// its bytes are used.
+    pub const DEFAULT_CHUNK: usize = 2 * 1024;
 
     /// A queue of `slots` entries and a pool of `max_bytes` (rounded up
     /// to whole chunks) in chunks of `chunk` bytes. `None` when a value

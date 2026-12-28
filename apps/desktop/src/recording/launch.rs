@@ -44,7 +44,7 @@ use openrecord_media_core::MediaClock;
 use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
 };
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::plan::{
     container_refusal, create_failure, failed_stage, lost_frames, recorded_file, start_failure,
@@ -336,7 +336,7 @@ impl<V: VideoSide> AvLauncher<V> {
             .map(|track| track.encoder.codec)
             .collect();
         if let Err(refused) = container.check(parts.plan.encoder.codec, &audio_codecs) {
-            warn!(%refused, "the recording container does not take the codecs");
+            error!(%refused, "the recording container does not take the codecs");
             return Err(Attempt::Launch(LaunchError::Failed(container_refusal(
                 &refused,
             ))));
@@ -500,9 +500,9 @@ impl<V: VideoSide> AvLauncher<V> {
 fn log_start_failure(error: &RecordingError, sound: bool) {
     let stage = failed_stage(error);
     if let RecordingError::Encoder(encoder) = error {
-        warn!(stage, sound, error = %encoder, "the recording could not start");
+        error!(stage, sound, error = %encoder, "the recording could not start");
     } else {
-        warn!(stage, sound, "the recording could not start");
+        error!(stage, sound, "the recording could not start");
     }
 }
 

@@ -238,6 +238,10 @@ const TABLE: &[(Key, &str)] = &[
         "Pas d’autorisation pour ce dossier.",
     ),
     (
+        Key::FolderProblemProtected,
+        "Windows protège ce dossier. Autorisez Open Record dans Sécurité Windows, Dispositif d’accès contrôlé aux dossiers, ou choisissez un autre dossier.",
+    ),
+    (
         Key::FolderProblemReadOnly,
         "Le dossier est en lecture seule.",
     ),

@@ -17,7 +17,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use openrecord_media_core::VideoFrame;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::SchedulerThreads;
 use crate::ports::decoding::{AudioDecoding, VideoDecoding};
@@ -190,7 +190,7 @@ impl Drop for Preparing {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
-                warn!("the thread preparing the delay's clip panicked");
+                error!("the thread preparing the delay's clip panicked");
             }
         }
     }

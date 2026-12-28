@@ -830,6 +830,7 @@ keys! {
     ServiceTheFolderOrItsDriveIs = "service.the_folder_or_its_drive_is",
     ServiceTheFolderIsNotAvailable = "service.the_folder_is_not_available",
     ServiceNoPermissionForTheFolder = "service.no_permission_for_the_folder",
+    ServiceWindowsProtectsThisFolder = "service.windows_protects_this_folder",
     ServiceFreeSpaceCouldNotBeRead = "service.free_space_could_not_be_read",
     ServiceTheRecordingsCouldNotBeListed = "service.the_recordings_could_not_be_listed",
     ServiceThisRecordingIsStillBeingWritten = "service.this_recording_is_still_being_written",
@@ -1326,6 +1327,7 @@ keys! {
     FolderProblemNotAFolder = "settings.recording.folder.problem.not_a_folder",
     /// `FolderProblem::Denied`.
     FolderProblemDenied = "settings.recording.folder.problem.denied",
+    FolderProblemProtected = "settings.recording.folder.problem.protected",
     /// `FolderProblem::ReadOnly`.
     FolderProblemReadOnly = "settings.recording.folder.problem.read_only",
     /// `FolderProblem::Full`.

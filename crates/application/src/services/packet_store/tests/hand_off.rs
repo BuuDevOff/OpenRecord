@@ -52,6 +52,27 @@ fn settings_are_whole_chunks_and_never_zero() {
     assert_eq!(defaults.slots(), HandOffSettings::DEFAULT_SLOTS);
 }
 
+/// A disk busy for a moment made a hole in the delayed content, and its
+/// channel fell back: each packet of the seven audio tracks took 16 KiB.
+#[test]
+fn a_disk_busy_for_two_seconds_leaves_no_gap_with_every_audio_track() {
+    let (mut feed, _intake) = hand_off(HandOffSettings::default());
+    let mut tracks = vec![video_track()];
+    tracks.extend((0..7).map(|_| audio_track()));
+    assert_eq!(feed.begin_epoch(tracks), Offer::Queued);
+    // 6 Mbit/s at 60 fps, with a keyframe each second, and 48 kHz AAC.
+    for index in 0..120 {
+        let bytes = if index % 60 == 0 { 100_000 } else { 11_000 };
+        feed.offer(0, &frame(index, bytes), captured(index));
+    }
+    for index in 0..94 {
+        for track in 1..=7 {
+            feed.offer(track, &aac(index), captured(index));
+        }
+    }
+    assert_eq!(feed.dropped(), 0);
+}
+
 #[test]
 fn packets_and_epochs_reach_the_store_in_order() {
     let (store, mut writer) = store(1024 * 1024, DEFAULT_SEGMENT);

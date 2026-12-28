@@ -24,7 +24,7 @@ use openrecord_application::services::program_canvas::{
 };
 use openrecord_encoding::Rav1eBackend;
 use openrecord_media_core::MediaClock;
-use tracing::warn;
+use tracing::error;
 
 use super::super::launch::VideoParts;
 use super::super::plan::{plan, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS};
@@ -100,7 +100,7 @@ pub(super) fn bound_to<E>(encoding: E, device: &Arc<Device>) -> BoundEncoding<E>
 
 fn read_back(device: &Arc<Device>, format: CanvasFormat) -> Result<ReadBack, String> {
     ReadBack::new(device, format).map_err(|error| {
-        warn!(%error, "the program canvas could not be prepared");
+        error!(%error, "the program canvas could not be prepared");
         NO_CANVAS.to_owned()
     })
 }

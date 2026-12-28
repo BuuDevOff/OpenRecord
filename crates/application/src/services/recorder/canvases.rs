@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use openrecord_domain::scene::SceneCollection;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::ports::recorder::{LaunchedRecording, RecordedFile, SceneOnAir, ENCODER_NOT_STARTED};
 use crate::services::scene::SceneService;
@@ -158,7 +158,7 @@ impl LaunchedRecording for Several {
                     }
                 }
                 Err(reason) => {
-                    warn!(%reason, "a canvas's file did not stop cleanly");
+                    error!(%reason, "a canvas's file did not stop cleanly");
                     complete = false;
                 }
             }

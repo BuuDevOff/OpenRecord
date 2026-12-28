@@ -71,7 +71,7 @@ use openrecord_domain::canvas::MAX_CANVASES;
 use openrecord_domain::stream::profile::{AudioChannels, AudioProfile};
 use openrecord_media_core::{ChannelLayout, MediaClock};
 use openrecord_ui::UiServices;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::kept_live::{self, KeptSources};
 use crate::opus_outputs::OpusOutputs;
@@ -767,7 +767,7 @@ impl AppAudio {
         }
         let recorded = plan.tracks.len();
         if stream && aac.is_none() {
-            warn!("no AAC encoder: the streams of this program have no sound");
+            error!("no AAC encoder: the streams of this program have no sound");
         }
         let (streamed, routed) = if stream && aac.is_some() {
             // A mix per destination and the VOD track (ADR-0136), each
@@ -904,7 +904,7 @@ impl AppAudio {
             .take();
         if let Some(starter) = starter {
             if starter.join().is_err() {
-                warn!("the audio engine's start thread panicked");
+                error!("the audio engine's start thread panicked");
             }
         }
         // The output plays on until it is closed: before the engine.
@@ -1036,7 +1036,7 @@ fn start_engine(
     let engine = match AudioEngine::start(&config, Arc::clone(&devices), clock, realtime) {
         Ok(engine) => Arc::new(engine),
         Err(error) => {
-            warn!(%error, "the audio engine did not start: recordings have no sound");
+            error!(%error, "the audio engine did not start: recordings have no sound");
             return (Slot::Unavailable(NoSound::EngineFailed), None);
         }
     };
@@ -1069,7 +1069,7 @@ fn start_engine(
     let monitor = match applied {
         Ok(monitor) => monitor,
         Err(error) => {
-            warn!(%error, "the audio engine refused the routing: recordings have no sound");
+            error!(%error, "the audio engine refused the routing: recordings have no sound");
             engine.shutdown();
             return (Slot::Unavailable(NoSound::Routing), None);
         }

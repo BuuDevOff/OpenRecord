@@ -28,7 +28,7 @@ use std::thread::JoinHandle;
 
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
-use tracing::{debug, warn};
+use tracing::{debug, error};
 
 use crate::cancellation::{cancellation_pair, Canceller};
 use crate::ports::capture::AudioFrameReceiver;
@@ -411,7 +411,7 @@ fn fan_out(
         debug!(source = %state.key.source, abandoned, ?report, "shared audio encoder stopped");
         *state.report.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
     } else {
-        warn!(source = %state.key.source, "audio encode thread panicked");
+        error!(source = %state.key.source, "audio encode thread panicked");
     }
     state.closed.store(true, Ordering::Release);
     // Dropping the senders ends every subscriber's stream.

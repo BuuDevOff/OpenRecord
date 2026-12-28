@@ -14,7 +14,7 @@ use std::time::Duration;
 use crossbeam_channel::{bounded, RecvTimeoutError, Sender, TrySendError};
 use openrecord_application::ApplicationError;
 use openrecord_media_core::VideoFrame;
-use tracing::warn;
+use tracing::error;
 
 /// How often an idle worker calls [`FrameSink::idle`].
 pub const IDLE_TICK: Duration = Duration::from_millis(100);
@@ -106,7 +106,7 @@ impl FrameWorker {
         self.sender = None;
         if let Some(handle) = self.handle.take() {
             if handle.join().is_err() {
-                warn!("virtual camera worker panicked");
+                error!("virtual camera worker panicked");
             }
         }
     }

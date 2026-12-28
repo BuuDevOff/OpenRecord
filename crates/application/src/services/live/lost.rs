@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tracing::warn;
+use tracing::{error, warn};
 
 use super::{lock, LiveService, State};
 use crate::ports::streaming::{LinkStatus, StreamStatusPort};
@@ -110,7 +110,7 @@ impl LiveService {
             return;
         }
         let whole = !lives.contains(&StreamLife::Running);
-        warn!(whole, "a pipeline ended on its own under the stream");
+        error!(whole, "a pipeline ended on its own under the stream");
         if whole {
             match self.end_whole(STREAM_LOST) {
                 Ok(()) => *state = State::Stopping,

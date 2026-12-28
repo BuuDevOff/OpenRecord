@@ -152,6 +152,26 @@ fn no_control_of_a_strip_covers_another_at_any_mixer_height() {
     }
 }
 
+/// The names of the inputs read "…" in the pictures of the app.
+#[test]
+fn the_name_of_a_strip_has_room_at_any_mixer_height() {
+    let (mut cx, view) = open(document(0));
+    for mixer in [160, 180, 220, 260, 320, 480] {
+        view.update(&mut cx, |view, cx| {
+            view.apply_layout(
+                WorkspaceLayout {
+                    mixer,
+                    ..WorkspaceLayout::default()
+                },
+                cx,
+            );
+        });
+        frames(&mut cx, 40);
+        let name = cx.debug_bounds("mixer-label-0").expect("the name");
+        assert!(name.size.width >= px(60.0), "{mixer} px: {name:?}");
+    }
+}
+
 #[test]
 fn a_low_mixer_stands_the_pan_beside_the_buttons_and_a_high_one_under_them() {
     let (mut cx, view) = open(document(0));

@@ -71,7 +71,7 @@ class Notes(unittest.TestCase):
             "OpenRecord-0.1.0-windows-x64-setup.exe",
             "OpenRecord-0.1.0-linux-x64.tar.gz",
             "OpenRecord-0.1.0-macos-arm64.dmg",
-            "cannot capture or record there yet",
+            "has only run on\nvirtual machines",
             ".cdx.json",
             "SHA256SUMS.txt",
             "THIRD-PARTY-NOTICES.html",

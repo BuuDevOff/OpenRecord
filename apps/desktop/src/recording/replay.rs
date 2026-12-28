@@ -67,7 +67,7 @@ use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
     JournalWriter, RecordingFile,
 };
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::recovery::{InUse, OutputsInUse};
 
@@ -434,7 +434,7 @@ impl ReplaySaver {
         replay.take().map_err(|error| match error {
             ReplayError::Empty => empty(),
             other => {
-                warn!(error = %other, "the replay could not be taken");
+                error!(error = %other, "the replay could not be taken");
                 ReplaySaveError::Write
             }
         })
@@ -629,7 +629,7 @@ fn check_container(
         return Err(ReplaySaveError::Write);
     };
     container.check(video, &audio).map_err(|refused| {
-        warn!(%refused, "the recording container does not take the replay's codecs");
+        error!(%refused, "the recording container does not take the replay's codecs");
         let what = match refused.codec {
             Codec::Video(_) => "video",
             Codec::Audio(_) => "sound",

@@ -62,7 +62,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{LibraryEntry, LibraryState};
 use openrecord_application::ports::recovery::{display_name, FileFingerprint};
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
@@ -159,7 +159,7 @@ impl FsLibraryIndex {
             }
             FileRead::Corrupt => match set_aside(&self.path, unix_seconds()) {
                 Ok(_) => {
-                    warn!("the library index was damaged and was set aside");
+                    error!("the library index was damaged and was set aside");
                     Held {
                         roots: Vec::new(),
                         writable: true,

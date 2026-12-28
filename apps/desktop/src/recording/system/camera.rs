@@ -36,7 +36,7 @@ use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVi
 use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat};
-use tracing::{info, warn};
+use tracing::{error, info};
 
 use super::readback::ReadBack;
 use super::{with_scene_inputs, DisplayBackend, SceneSource};
@@ -176,7 +176,7 @@ fn gpu_ports(
             ReadBack::new(&composer_device, format)
                 .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
                 .map_err(|error| {
-                    warn!(%error, "the camera's canvas could not be prepared");
+                    error!(%error, "the camera's canvas could not be prepared");
                     NO_CANVAS.to_owned()
                 })
         }),
@@ -191,7 +191,7 @@ fn gpu_transitions(device: &Arc<Device>) -> TransitionComposerFactory {
         ReadBack::new(&device, format)
             .map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
             .map_err(|error| {
-                warn!(%error, "the camera's canvas could not be prepared");
+                error!(%error, "the camera's canvas could not be prepared");
                 NO_CANVAS.to_owned()
             })
     })
@@ -203,7 +203,7 @@ fn cpu_transitions() -> TransitionComposerFactory {
         CpuSceneCompositor::new(format)
             .map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
             .map_err(|error| {
-                warn!(%error, "the camera's canvas could not be prepared");
+                error!(%error, "the camera's canvas could not be prepared");
                 NO_CANVAS.to_owned()
             })
     })
@@ -219,7 +219,7 @@ fn cpu_ports(scene: &SceneSource, clock: &Arc<dyn MediaClock>) -> CanvasPorts {
             CpuSceneCompositor::new(format)
                 .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
                 .map_err(|error| {
-                    warn!(%error, "the camera's canvas could not be prepared");
+                    error!(%error, "the camera's canvas could not be prepared");
                     NO_CANVAS.to_owned()
                 })
         }),

@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_domain::naming::FileNameTemplate;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::ports::muxing::Container;
 use crate::ports::preferences::PreferencesStore;
@@ -252,11 +252,21 @@ impl RecordingFolder for RecordingsFolderService {
                 Ok(folder)
             }
             Err(problem) => {
-                warn!(
-                    folder = source,
-                    ?problem,
-                    "the recordings folder cannot take recordings"
-                );
+                // A folder that is gone, full or closed to the program is
+                // for the user, who is told why; the rest is ours.
+                if matches!(problem, FolderProblem::NotMade | FolderProblem::NotWritable) {
+                    error!(
+                        folder = source,
+                        ?problem,
+                        "the recordings folder failed for no known reason"
+                    );
+                } else {
+                    warn!(
+                        folder = source,
+                        ?problem,
+                        "the recordings folder cannot take recordings"
+                    );
+                }
                 Err(problem.to_string())
             }
         }

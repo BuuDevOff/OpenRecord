@@ -39,6 +39,11 @@ pub enum FolderProblem {
     /// The system refused to make the folder or to write in it.
     #[error("No permission for the folder.")]
     Denied,
+    /// Windows' controlled folder access keeps programs it does not know
+    /// out of the folder; the user can let Open Record in, or choose
+    /// another one.
+    #[error("Windows protects this folder.")]
+    Protected,
     /// The folder is on a read-only volume.
     #[error("The folder is read-only.")]
     ReadOnly,

@@ -51,7 +51,7 @@ use openrecord_domain::ids::{DestinationId, RecordingSessionId};
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
 use thiserror::Error;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::audio_engine::TapId;
@@ -744,7 +744,7 @@ fn run_fanout(
                 }
                 Sent::Stalled => {
                     counters.stalled.store(true, Ordering::Release);
-                    warn!("the recording's muxer stalled; cut off so the stream goes on");
+                    error!("the recording's muxer stalled; cut off so the stream goes on");
                     cut_recording(branches, &counters);
                 }
                 Sent::Cancelled => report.cancelled = true,
@@ -1595,14 +1595,14 @@ impl ProgramPipeline {
             && audio_finished(&self.audio))
         {
             if Instant::now() >= deadline {
-                warn!("the program pipeline did not drain in time, cancelling");
+                error!("the program pipeline did not drain in time, cancelling");
                 self.canceller.cancel();
                 cancelled = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let failed = |stage: &str| warn!(stage, "a program pipeline thread panicked");
+        let failed = |stage: &str| error!(stage, "a program pipeline thread panicked");
         let canvas = self.canvas.join().unwrap_or_else(|_| {
             failed("canvas");
             CanvasLoopReport {
@@ -1994,7 +1994,7 @@ impl AttachedRecording {
         let deadline = Instant::now() + self.drain_timeout;
         while !self.mux.is_finished() {
             if Instant::now() >= deadline {
-                warn!("the recording's muxer did not finish in time, cancelling");
+                error!("the recording's muxer did not finish in time, cancelling");
                 self.canceller.cancel();
                 break;
             }

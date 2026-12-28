@@ -115,9 +115,24 @@ fn problem(folder: &Path, error: &io::Error, otherwise: FolderProblem) -> Folder
         io::ErrorKind::ReadOnlyFilesystem => FolderProblem::ReadOnly,
         io::ErrorKind::StorageFull => FolderProblem::Full,
         io::ErrorKind::NotADirectory => FolderProblem::NotAFolder,
+        io::ErrorKind::NotFound if refused_as_missing(folder) => FolderProblem::Protected,
         io::ErrorKind::NotFound => FolderProblem::Unavailable,
         _ => otherwise,
     }
+}
+
+/// Whether "not found", answered while making or writing in `folder`, is
+/// Windows' controlled folder access. It answers so for a folder it
+/// protects, Videos among them, while everything is there: the folder, or
+/// the one it was to be made in.
+fn refused_as_missing(folder: &Path) -> bool {
+    cfg!(windows)
+        && (folder.is_dir()
+            || folder
+                .ancestors()
+                .skip(1)
+                .find(|above| fs::symlink_metadata(above).is_ok())
+                .is_some_and(Path::is_dir))
 }
 
 #[cfg(test)]
@@ -164,6 +179,28 @@ mod tests {
         // A second check finds it.
         assert_eq!(FsFolderCheck.prepare(&folder), Ok(()));
         assert!(names(&folder).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn not_found_where_everything_is_there_is_windows_protection() {
+        let dir = TempDir::new("check-protected");
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        for folder in [
+            dir.path().to_path_buf(),
+            dir.path().join("Open Record"),
+            dir.path().join("Clips").join("Open Record"),
+        ] {
+            assert_eq!(
+                problem(&folder, &missing, FolderProblem::NotMade),
+                FolderProblem::Protected
+            );
+        }
+        let gone = Path::new(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\Videos");
+        assert_eq!(
+            problem(gone, &missing, FolderProblem::NotMade),
+            FolderProblem::Unavailable
+        );
     }
 
     #[test]

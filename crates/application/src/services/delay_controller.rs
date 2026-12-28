@@ -271,6 +271,21 @@ pub enum SourceFault {
     Stalled(u64),
 }
 
+impl SourceFault {
+    /// One word for the log, which a report keeps.
+    #[must_use]
+    pub const fn log_name(self) -> &'static str {
+        match self {
+            Self::Gap(_) => "gap",
+            Self::Overrun(_) => "overrun",
+            Self::Corrupt(_) => "corrupt",
+            Self::Failed => "failed",
+            Self::Epoch(_) => "epoch",
+            Self::Stalled(_) => "stalled",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Protection {
     boundary_ns: i64,

@@ -150,11 +150,12 @@ fn an_error_is_sent_once_with_the_log_and_only_while_allowed() {
         server.messages()
     };
     tracing::subscriber::with_default(log, || {
-        tracing::warn!("while off");
+        tracing::error!("while off");
         assert_eq!(wait(0), [""; 0]);
         consent.save_consent(TelemetryConsent::On).unwrap();
-        tracing::warn!(code = 1, "the disk is full");
-        tracing::warn!(code = 2, "the disk is full");
+        tracing::warn!("a warning is for the log alone");
+        tracing::error!(code = 1, "the disk is full");
+        tracing::error!(code = 2, "the disk is full");
         assert_eq!(wait(1), ["the disk is full"]);
         let first = server.received.lock().unwrap()[0].clone();
         assert_eq!(first.kind, FaultKind::Error);
@@ -165,12 +166,12 @@ fn an_error_is_sent_once_with_the_log_and_only_while_allowed() {
             first.log
         );
         for n in 0..3 * MOST_ERRORS {
-            tracing::warn!("fault {n}");
+            tracing::error!("fault {n}");
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(wait(MOST_ERRORS).len(), MOST_ERRORS);
         consent.save_consent(TelemetryConsent::Off).unwrap();
-        tracing::warn!("off again");
+        tracing::error!("off again");
         assert_eq!(wait(0).len(), MOST_ERRORS);
     });
 }

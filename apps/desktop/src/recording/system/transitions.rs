@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use openrecord_application::ports::compositor::TransitionComposer;
 use openrecord_application::services::program_canvas::TransitionComposerFactory;
-use tracing::warn;
+use tracing::error;
 
 use super::NO_CANVAS;
 use crate::recording::graphics::{Compositor, Device};
@@ -20,7 +20,7 @@ pub(super) fn composers(device: &Arc<Device>) -> TransitionComposerFactory {
         Compositor::new(Arc::clone(&device), format)
             .map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
             .map_err(|error| {
-                warn!(%error, "the program canvas could not be prepared");
+                error!(%error, "the program canvas could not be prepared");
                 NO_CANVAS.to_owned()
             })
     })

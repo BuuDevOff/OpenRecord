@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use futures::executor::block_on;
 use openrecord_media_core::VideoFrame;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
@@ -230,7 +230,7 @@ impl CameraFeed {
         if let Some((stop, thread)) = worker {
             drop(stop);
             if thread.join().is_err() {
-                warn!("the virtual camera feed panicked");
+                error!("the virtual camera feed panicked");
             }
             self.shared.set(FeedStatus::Stopped);
             info!(
@@ -367,7 +367,7 @@ impl Runner {
                 self.shared.set(FeedStatus::Feeding { format });
             }
             Err(reason) => {
-                warn!(%reason, "the virtual camera's canvas did not open");
+                error!(%reason, "the virtual camera's canvas did not open");
                 self.fail(format, reason);
             }
         }

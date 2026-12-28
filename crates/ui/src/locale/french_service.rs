@@ -646,6 +646,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Pas d’autorisation pour ce dossier.",
     ),
     (
+        Key::ServiceWindowsProtectsThisFolder,
+        "Windows protège ce dossier.",
+    ),
+    (
         Key::ServiceFreeSpaceCouldNotBeRead,
         "L’espace libre n’a pas pu être lu.",
     ),

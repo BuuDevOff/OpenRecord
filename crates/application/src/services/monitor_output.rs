@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, never, select, Receiver, Sender};
 use openrecord_domain::audio_routing::BusId;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointId, EndpointSelector,
@@ -503,7 +503,7 @@ impl MonitorOutputs {
         if let Some((stop, handle)) = watcher {
             drop(stop);
             if handle.join().is_err() {
-                warn!("the monitor output's watcher panicked");
+                error!("the monitor output's watcher panicked");
             }
         }
         self.owner.stop();

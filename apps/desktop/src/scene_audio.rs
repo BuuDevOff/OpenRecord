@@ -19,7 +19,7 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_ui::UiServices;
-use tracing::warn;
+use tracing::error;
 
 /// [`follow`] the studio of `services`, or their scenes alone when they
 /// have no studio.
@@ -57,7 +57,7 @@ fn follow(
             }
         });
     if let Err(error) = spawned {
-        warn!(%error, "the sound of the scenes is not heard in this session");
+        error!(%error, "the sound of the scenes is not heard in this session");
     }
     routing
 }
@@ -69,7 +69,7 @@ fn sync(studio: &StudioService, routing: &AudioRoutingService) {
     routing.follow_scene_collection(opened);
     let sounds = studio.scenes().sounds();
     if let Err(error) = routing.follow_scene_audio(&collection, scene, &sounds) {
-        warn!(%error, "the sound of the scenes did not reach the routing");
+        error!(%error, "the sound of the scenes did not reach the routing");
     }
 }
 

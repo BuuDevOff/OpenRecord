@@ -292,6 +292,7 @@ pub(super) fn problem_key(problem: FolderProblem) -> Key {
         FolderProblem::Unavailable => Key::FolderProblemUnavailable,
         FolderProblem::NotAFolder => Key::FolderProblemNotAFolder,
         FolderProblem::Denied => Key::FolderProblemDenied,
+        FolderProblem::Protected => Key::FolderProblemProtected,
         FolderProblem::ReadOnly => Key::FolderProblemReadOnly,
         FolderProblem::Full => Key::FolderProblemFull,
         FolderProblem::NotMade => Key::FolderProblemNotMade,

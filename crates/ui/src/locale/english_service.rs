@@ -764,6 +764,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "No permission for the folder.",
     ),
     (
+        Key::ServiceWindowsProtectsThisFolder,
+        "Windows protects this folder.",
+    ),
+    (
         Key::ServiceFreeSpaceCouldNotBeRead,
         "Free space could not be read.",
     ),

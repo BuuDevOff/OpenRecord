@@ -16,7 +16,7 @@ use openrecord_domain::recording::{RecordingCommand, RecordingSession, Recording
 use openrecord_domain::DomainError;
 use openrecord_media_core::{FrameStorage, MediaClock};
 use thiserror::Error;
-use tracing::{info, warn};
+use tracing::{error, info};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
@@ -695,7 +695,7 @@ impl Recording {
             && audio_finished(&self.audio))
         {
             if Instant::now() >= deadline {
-                warn!("recording pipeline did not drain in time, cancelling");
+                error!("recording pipeline did not drain in time, cancelling");
                 self.canceller.cancel();
                 break;
             }

@@ -54,7 +54,9 @@ covered by tests.
 - **Folder.** **Recordings folder**: `Open Record` in your Videos folder
   by default. **Choose…** picks another one, **Use default** goes back,
   **Open folder** opens it. If the chosen folder cannot be reached,
-  recording does not start and nothing is written elsewhere.
+  recording does not start and nothing is written elsewhere. If it says
+  that **Windows protects this folder**, Windows' controlled folder access
+  is on: allow Open Record in Windows Security, or choose another folder.
 - **Output.**
   - **Recording format**: **MP4**, **Classic MP4**, **MOV**, **MKV** or
     **WebM**. Every format keeps what was written before a crash: Classic

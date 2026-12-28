@@ -57,7 +57,7 @@ use openrecord_domain::audio_routing::{
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::errors::ApplicationError;
 use crate::ports::audio_engine::{
@@ -246,7 +246,7 @@ impl AudioRoutingService {
     ) -> Result<Self, AudioRoutingError> {
         let mut state = repository.load().map_err(AudioRoutingError::Storage)?;
         if let Err(issues) = validate(&state.document) {
-            warn!(
+            error!(
                 issues = issues.len(),
                 "stored audio routing does not validate: default routing used"
             );

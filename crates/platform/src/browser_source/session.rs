@@ -30,7 +30,7 @@ use openrecord_application::ports::browser_page::{
 use openrecord_application::ports::plugin_process::{
     LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
 };
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::profile::ProfileFolder;
 use super::protocol::{picture_bytes, FromHost, HostProblem, Opening, ToHost};
@@ -382,7 +382,7 @@ impl Watch {
         let running = match self.start(life) {
             Ok(running) => running,
             Err(error) => {
-                warn!(kind = ?error.kind(), "the process of a browser source did not start");
+                error!(kind = ?error.kind(), "the process of a browser source did not start");
                 return End::GivenUp(PageProblem::Failed);
             }
         };

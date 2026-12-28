@@ -82,14 +82,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(listed(last, "needs"), list(everything))
 
     def test_the_protected_names_are_reported_by_the_workflows(self):
+        # The last job waits for every other one of `ci`, and an audit that
+        # fails on an advisory published overnight must not stop a push.
         names = [jobs()["result"].split("name: ", 1)[1].split("\n", 1)[0]]
-        check = jobs()["check"]
-        pattern = check.split("name: ", 1)[1].split("\n", 1)[0]
-        names += [pattern.replace("${{ matrix.os }}", os) for os in listed(check, "os")]
         names += [job.split("name: ", 1)[1].split("\n", 1)[0] for job in jobs(AUDITS).values()]
         contexts = PROTECTION.split('"contexts": [', 1)[1].split("]", 1)[0]
         required = re.findall(r'"(.+)"', contexts)
-        self.assertEqual(sorted(required), sorted(names))
+        self.assertIn(names[0], required)
+        self.assertLessEqual(set(required), set(names))
 
 
 class Lints(unittest.TestCase):

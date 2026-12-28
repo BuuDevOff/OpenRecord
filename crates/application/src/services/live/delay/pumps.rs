@@ -24,7 +24,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{MediaClock, Timestamp};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::clip::{ClipEnd, ClipSpan};
 use super::fillers::LaneEffects;
@@ -275,7 +275,10 @@ impl<L: FedLane> DelayPumps<L> {
                         until_ns,
                     } => (from_position, ClipEnd::Captured(until_ns)),
                     DelayEvent::Fault(fault) => {
-                        warn!(?fault, "a delayed channel fell back");
+                        error!(
+                            reason = %fault.log_name(),
+                            "a delayed channel fell back"
+                        );
                         continue;
                     }
                     DelayEvent::Stopped => {

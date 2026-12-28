@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use openrecord_application::ports::graphics_cards::GraphicsCardId;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::encoder_retry::{Asked, Refusals};
 use super::Prepared;
@@ -38,7 +38,7 @@ pub(super) fn device_or_warp(adapter: AdapterPreference) -> Option<Arc<Device>> 
             info!(%error, "no Direct3D 11 adapter: scenes are composed by WARP");
             Device::create(AdapterPreference::Warp)
         })
-        .inspect_err(|error| warn!(%error, "no Direct3D 11 device composes the scene"))
+        .inspect_err(|error| error!(%error, "no Direct3D 11 device composes the scene"))
         .ok()
 }
 

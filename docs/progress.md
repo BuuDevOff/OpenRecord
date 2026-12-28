@@ -54,6 +54,25 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — Error reports that say something is wrong
+
+- **Asked by the owner** after six reports of 0.8.3-alpha.3, most of them about
+  nothing broken: every `WARN` line of the log left as a report.
+- **Reports** ([ADR-0417](adr/0417-only-errors-are-reported.md)): `ERROR` alone.
+  About sixty lines that mean something was lost through the app's fault went
+  from `WARN` to `ERROR`. The report of a delay names its fault.
+- **A delayed channel fell back** 41 minutes into a stream with seven audio
+  tracks. The report did not name the fault. The likely cause: the queue
+  between the encoders and the store of the delay gave each audio packet 16 KiB,
+  so it held 0.35 s and not the 2.5 s it was made for. A test with two seconds
+  of a stopped disk lost 662 packets before, and loses none now.
+- **The recordings folder could not be made**, Windows 10, "not found": what
+  Windows' controlled folder access answers. The app now says so. Not tried on
+  a Windows with that protection on.
+- **Disk almost full** and **sources not ready**: the app did what it must. The
+  warning of low space came and went with each fragment written; the rate it
+  uses is now an average.
+
 ### 2026-12-28 — The owner's answers, and hardware checks kept apart
 
 - Task / milestone: 1.7, 1.7b, 2.1 (first item), 2.1e, 2.1e.2, 2.1e.2b, 6.2

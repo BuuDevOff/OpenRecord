@@ -40,7 +40,7 @@ use std::thread;
 use std::time::Duration;
 
 use openrecord_domain::naming::{FileNameTemplate, NameFields};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::ports::recorder::{
     LaunchError, LaunchedRecording, LocalTime, RecordedFile, Recorder, RecorderError,
@@ -249,7 +249,7 @@ impl RecorderService {
         let State::Recording { path, run } = std::mem::replace(state, placeholder) else {
             unreachable!("only a running recording ends on its own");
         };
-        warn!(%reason, "the recording ended on its own; stopping it");
+        error!(%reason, "the recording ended on its own; stopping it");
         let ending = Arc::new(Mutex::new(Some((run, reason))));
         let theirs = Arc::clone(&ending);
         let shared = Arc::clone(&self.state);
@@ -589,7 +589,7 @@ fn settle(
             Ok(file)
         }
         Err(reason) => {
-            warn!(%reason, "the recording did not stop cleanly");
+            error!(%reason, "the recording did not stop cleanly");
             *state = State::Idle {
                 last: None,
                 problem: Some(format!("Could not stop recording: {reason}")),

@@ -27,7 +27,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::ports::clip_player::{
     ClipPhase, ClipPlayer, ClipSound, ClipSoundState, ClipSounds, ClipState, SoundClock,
@@ -222,7 +222,7 @@ impl ClipPlayer for ClipPlayerService {
         let ending = std::mem::take(&mut lock(&self.held).ending);
         for thread in ending {
             if thread.join().is_err() {
-                warn!("the player's thread panicked");
+                error!("the player's thread panicked");
             }
         }
     }

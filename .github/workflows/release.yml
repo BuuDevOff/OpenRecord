@@ -11,8 +11,8 @@ name: release
 #   programs are built from that commit, made into those files with the
 #   license files, a bill of materials (SBOM) per platform and
 #   SHA256SUMS.txt. They are published as the release v<version> with that
-#   section as its notes; those of Linux and macOS, where the app cannot
-#   capture yet, are there to try the interface. The AppImage is built and
+#   section as its notes; those of Linux and macOS, where the app has
+#   only run on virtual machines, are there to be tried. The AppImage is built and
 #   checked only, until the owner accepts the LGPL part of its runtime. A
 #   0.x version is published as a pre-release.
 # - Run by hand (Actions > release > Run workflow), it builds and packs the

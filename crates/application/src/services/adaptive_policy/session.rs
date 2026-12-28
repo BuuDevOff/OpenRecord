@@ -31,7 +31,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use thiserror::Error;
-use tracing::warn;
+use tracing::{error, warn};
 
 use super::{
     AdaptiveAnnouncer, AdaptiveChange, AdaptivePolicy, AdaptiveRunner, AdaptiveThresholds,
@@ -364,7 +364,7 @@ impl Drop for AdaptiveLoop {
         }
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
-                warn!("the adaptive policy's thread panicked");
+                error!("the adaptive policy's thread panicked");
             }
         }
     }

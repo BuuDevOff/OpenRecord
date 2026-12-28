@@ -78,6 +78,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   showing the primary display.
 - The virtual camera shows the Open Record logo while there is no picture yet,
   instead of a grey bar.
+- Error reports hold only what Open Record got wrong. A disk that is almost
+  full, a folder that is not there or a device unplugged is said on screen, as
+  before, and no longer sends a report.
 - On Windows, the virtual camera stays in the list of other applications once it
   was started, even with Open Record closed. They then see that logo. Removing
   the camera component in Settings takes it out of the list.
@@ -109,7 +112,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - No sound device is opened before the first page is answered.
 - A window protected by its program says so instead of staying black without a
   word.
-
+- With several audio tracks, a disk busy for less than a second could end the
+  delay of a channel. It now has 2.5 seconds, with up to seven tracks.
+- When Windows' controlled folder access keeps Open Record out of the
+  recordings folder, the app says so and what to do, instead of saying that the
+  folder could not be made.
+- The warning that disk space is low no longer comes and goes while recording.
+- The names of the inputs can be read in the audio mixer.
 - Recordings made with an AMD graphics card failed and left no file. They are
   whole now: tried on an AMD Radeon integrated GPU, in H.264.
 - A recording made by the software AV1 encoder kept too little detail to read

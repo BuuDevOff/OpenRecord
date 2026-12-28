@@ -153,8 +153,9 @@ def downloads(label: str, windows_signed: bool = False) -> str:
     return f"""
 ## Downloads
 
-For Windows 10 and 11, x64. Run on Windows 11 only. The Linux and macOS files
-are there to try the interface: the app cannot capture or record there yet.
+For Windows 10 and 11, x64. Used on Windows 11. The Linux and macOS files are
+there to be tried: the app captures, records and streams, but has only run on
+virtual machines.
 
 | File | What it is |
 |---|---|
@@ -167,7 +168,8 @@ are there to try the interface: the app cannot capture or record there yet.
 
 On Linux and macOS:
 
-- Tested by programs only: nobody has run these files on a real computer.
+- Nobody has used the app on a real Linux desktop or Mac yet. Tell us what
+  works and what does not.
 - Linux: extract the archive, then start `openrecord`. It needs Vulkan,
   fontconfig, xkbcommon, and Wayland or X11.
 - macOS: the app has no Apple signature, so macOS refuses it at first. After

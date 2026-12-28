@@ -21,7 +21,7 @@ use openrecord_storage::{
     FileRemovedDestinations, FsSettingsArchive, OsCredentialStore, REMOVED_DESTINATIONS_FILE,
 };
 use openrecord_ui::{SettingsNews, UiServices};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::notices;
 
@@ -94,7 +94,7 @@ fn apply_pending(dir: &Path, secrets: SecretsOf<'_>) -> Option<SettingsNews> {
         }
         Ok(None) => None,
         Err(PendingSettingsError::Corrupt { .. }) => {
-            warn!("the settings change waiting for this start was damaged and was set aside; nothing was applied");
+            error!("the settings change waiting for this start was damaged and was set aside; nothing was applied");
             Some(SettingsNews::ChangeUnreadable)
         }
         Err(PendingSettingsError::Newer { found }) => {

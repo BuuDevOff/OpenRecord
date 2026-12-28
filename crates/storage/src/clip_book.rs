@@ -46,7 +46,7 @@ use openrecord_application::ports::clip_book::{
     ClipBook, ClipFile, ClipFiles, ClipNotes, KnownClip, KnownProgram, SavedClip, MAX_PROGRAMS,
 };
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
@@ -125,7 +125,7 @@ impl FsClipBook {
             }
             None => {
                 let aside = set_aside(&self.path, unix_seconds());
-                warn!(
+                error!(
                     set_aside = aside.is_ok(),
                     "the clip book was damaged: the favourites start again"
                 );

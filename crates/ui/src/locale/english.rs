@@ -208,6 +208,10 @@ const TABLE: &[(Key, &str)] = &[
         "A file has the folder's name.",
     ),
     (Key::FolderProblemDenied, "No permission for the folder."),
+    (
+        Key::FolderProblemProtected,
+        "Windows protects this folder. Allow Open Record in Windows Security, Controlled folder access, or choose another folder.",
+    ),
     (Key::FolderProblemReadOnly, "The folder is read-only."),
     (Key::FolderProblemFull, "The disk is full."),
     (Key::FolderProblemNotMade, "The folder could not be made."),

@@ -54,16 +54,19 @@ const COLUMN: f32 = 52.0;
 /// Width of the column beside the buttons of a low strip: its trim, pan
 /// and sends, under its routing line.
 const SIDE: f32 = 88.0;
+/// What a low strip has more, for its name: the effects, the monitoring
+/// and the routing line stand on the same line.
+const NAME_ROOM: f32 = 16.0;
 /// Space between the lines of a strip.
 const LINE_GAP: f32 = 2.0;
-/// Height of a strip's name, trim and pan and of its readout, buttons and
-/// routing line over one another, with its padding and border: under it a
+/// Height of a strip's name, trim and pan and of its readout, buttons,
+/// routing line and monitoring over one another, with its padding and border: under it a
 /// strip without sends is drawn low.
 const TALL: f32 = 2.0 * (spacing::XS + 1.0)
-    + 3.0 * line_height::CAPTION
+    + 4.0 * line_height::CAPTION
     + 2.0 * control::SM
     + 2.0 * PAN_HEIGHT
-    + 6.0 * LINE_GAP;
+    + 7.0 * LINE_GAP;
 /// Width of one meter bar.
 const BAR: f32 = 5.0;
 /// Thickness of the fader's slot.
@@ -851,7 +854,7 @@ fn strip(
 ) -> Div {
     let swatch = row.color.unwrap_or(palette.shared.accent);
     let width = if low {
-        STRIP_WIDTH + spacing::XS + SIDE
+        STRIP_WIDTH + spacing::XS + SIDE + NAME_ROOM
     } else {
         STRIP_WIDTH
     };
@@ -863,22 +866,29 @@ fn strip(
         pan_row(index, row, keyboard, palette, window, cx),
     ];
     let sends = super::rows::sends::draw(index, row, keyboard, palette, window, cx);
-    // Low, the routing line goes on the name's: beside the buttons there
-    // is room for the trim, the pan and two sends.
+    let monitor = row
+        .monitor
+        .map(|mode| monitor::button(index, row, mode, menu, keyboard, palette, window, cx));
+    // Low, the monitoring and the routing line go on the name's: beside the
+    // buttons there is room for the trim, the pan and two sends. High, they
+    // go under the buttons, and the name has the line.
     let (beside, under, on_top) = if low {
         let side = div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(SIDE))
+            .w(px(SIDE + NAME_ROOM))
             .gap(px(LINE_GAP))
             .children(after)
             .children(sends);
-        let routes = div().flex_none().w(px(SIDE)).child(routes);
-        (Some(side), None, Some(routes))
+        (
+            Some(side),
+            None,
+            monitor.into_iter().chain([routes]).collect(),
+        )
     } else {
-        buttons = buttons.child(routes);
-        (None, Some((after, sends)), None)
+        buttons = buttons.child(routes).children(monitor);
+        (None, Some((after, sends)), Vec::new())
     };
     let strip = div()
         .flex()
@@ -905,9 +915,6 @@ fn strip(
                 .child(effects_button(
                     index, row, open, keyboard, palette, window, cx,
                 ))
-                .children(row.monitor.map(|mode| {
-                    monitor::button(index, row, mode, menu, keyboard, palette, window, cx)
-                }))
                 .children(on_top),
         )
         .child(
@@ -1098,7 +1105,7 @@ mod tests {
 
     #[test]
     fn strips_are_tall_only_where_every_line_has_room() {
-        assert!((TALL - 146.0).abs() < 1e-6, "{TALL}");
+        assert!((TALL - 164.0).abs() < 1e-6, "{TALL}");
         assert!(fits_tall(TALL, 0.0));
         assert!(!fits_tall(TALL - 1.0, 0.0));
         assert!(!fits_tall(TALL, 16.0));

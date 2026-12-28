@@ -89,6 +89,7 @@ on it:
   when it first opens, and each of the three has a switch here.
 - **Crash and error reports** say what failed, your versions of Open Record
   and Windows, and the last lines of the log, without keys, paths or names.
+  A full disk or an unplugged device is not an error and sends nothing.
   The project's server keeps them for 90 days, without your address.
 - **Performance statistics**: for each recording or stream of 30 seconds or more, one summary
   says how it ran: the parts of your computer, the encoder and video settings,

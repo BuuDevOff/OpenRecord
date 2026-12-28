@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_domain::canvas::CanvasSet;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::ports::clips::{ClipState, ClipStatus, ClipStorage};
 use crate::ports::preferences::{ClipCanvases, PreferencesStore};
@@ -277,7 +277,7 @@ fn sentence(error: &OutputError) -> String {
     match error {
         OutputError::Unavailable(reason) | OutputError::Launch(reason) => reason.clone(),
         other => {
-            warn!(error = %other, "the clips could not start");
+            error!(error = %other, "the clips could not start");
             CLIPS_FAILED.to_owned()
         }
     }

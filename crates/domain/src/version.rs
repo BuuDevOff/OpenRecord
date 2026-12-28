@@ -278,17 +278,18 @@ mod tests {
     }
 
     #[test]
-    fn every_earlier_test_version_is_offered_0_8_3() {
+    fn every_earlier_test_version_is_offered_the_newest() {
         let published = [
             v("0.1.0-alpha.1"),
             v("0.1.0-alpha.2"),
             v("0.1.0-alpha.3"),
             v("0.8.3-alpha.3"),
+            v("0.9.0-alpha.4"),
         ];
-        for earlier in &published[..3] {
-            assert_eq!(offered_update(earlier, &published), Some(&published[3]));
+        for earlier in &published[..4] {
+            assert_eq!(offered_update(earlier, &published), Some(&published[4]));
         }
-        assert_eq!(offered_update(&published[3], &published), None);
+        assert_eq!(offered_update(&published[4], &published), None);
     }
 
     #[test]

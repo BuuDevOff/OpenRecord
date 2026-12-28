@@ -62,6 +62,8 @@ function Open-App([int]$mixer = 180, [switch]$studio) {
         # "Starting soon" waits in the Preview, "Gameplay" is in the Program.
         $f = "$cfg\studio.json"
         [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"enabled": false', '"enabled": true').Replace('"preview": null', '"preview": 11'))
+        $f = "$cfg\scene-collections\collection-000001.json"
+        [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"active_scene": 10', '"active_scene": 11'))
     }
     $script:run = Start-Process $Program -PassThru -RedirectStandardOutput "$Pictures\app-$(Get-Random).log" -RedirectStandardError "$Pictures\err-$(Get-Random).log"
     $null = $run.Handle

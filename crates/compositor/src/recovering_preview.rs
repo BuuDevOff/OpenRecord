@@ -34,7 +34,7 @@ use openrecord_gpu::{
     DeviceEvent, DeviceFactory, DeviceLossStats, DeviceSupervisor, RecoveryPolicy,
 };
 use openrecord_media_core::{MediaClock, VideoFrame};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 /// Counters of a [`RecoveringPreviewRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,7 +151,7 @@ fn report(events: Vec<DeviceEvent>) {
                 failed_attempts,
                 "the program preview draws on a new GPU device"
             ),
-            DeviceEvent::GaveUp { attempts } => warn!(
+            DeviceEvent::GaveUp { attempts } => error!(
                 attempts,
                 "no GPU device could be made: the program preview draws on the CPU from now on"
             ),

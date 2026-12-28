@@ -46,7 +46,7 @@ use openrecord_telemetry::{
     Redactor, Told,
 };
 use openrecord_ui::{StartupServices, UiServices};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::performance::Statistics;
 use crate::recording::RemuxJobs;
@@ -586,7 +586,7 @@ impl Run {
         };
         let report = graceful_exit(parts, EXIT_BUDGET, crate::EXIT_WAIT).run();
         if !report.is_clean() {
-            warn!(?report, "the exit did not finish every step");
+            error!(?report, "the exit did not finish every step");
         }
     }
 }

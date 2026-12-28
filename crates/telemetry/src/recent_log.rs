@@ -3,7 +3,7 @@
 //!
 //! [`RecentLog`] is a writer for a subscriber's own layer, under
 //! [`RedactedLog`](crate::RedactedLog) as every log of the app, and a
-//! layer that tells of each warning and error of the app's crates to
+//! layer that tells of each error of the app's crates (ADR-0417) to
 //! whoever [watches](RecentLog::watch). Nothing is written to the disk
 //! here and nothing is sent.
 
@@ -26,7 +26,7 @@ pub const MAX_RECENT_BYTES: usize = 24 * 1024;
 /// How many faults wait to be read; those after are not told of.
 const WAITING: usize = 16;
 
-/// A warning or an error the app logged.
+/// An error the app logged.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LoggedFault {
     /// The module it was logged in.
@@ -72,7 +72,7 @@ impl RecentLog {
         }
     }
 
-    /// Hear of each warning and error from now on. The last to ask is the
+    /// Hear of each error from now on. The last to ask is the
     /// only one told.
     #[must_use]
     pub fn watch(&self) -> Receiver<LoggedFault> {
@@ -122,13 +122,15 @@ impl<'a> MakeWriter<'a> for RecentLog {
 }
 
 /// The fields whose one word the code chose, kept by [`to_send`].
-const CHOSEN_WORDS: [&str; 7] = [
+const CHOSEN_WORDS: [&str; 9] = [
     "backend",
     "codec",
     "container",
     "kind",
     "preset",
+    "problem",
     "reason",
+    "stage",
     "state",
 ];
 
@@ -199,8 +201,9 @@ impl Visit for Words {
 impl<S: Subscriber> Layer<S> for RecentLog {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let from = event.metadata();
-        // `WARN` and `ERROR` are the two lowest.
-        if *from.level() > Level::WARN || !from.target().starts_with("openrecord") {
+        // A warning is for the log: a full disk, a device unplugged, a
+        // network gone. Only what Open Record itself got wrong is told.
+        if *from.level() != Level::ERROR || !from.target().starts_with("openrecord") {
             return;
         }
         let watcher = self
@@ -221,7 +224,7 @@ impl<S: Subscriber> Layer<S> for RecentLog {
 
 #[cfg(test)]
 mod tests {
-    use tracing::{info, warn};
+    use tracing::{error, info, warn};
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
@@ -291,22 +294,23 @@ mod tests {
     }
 
     #[test]
-    fn warnings_of_the_app_are_told_by_their_words_alone() {
+    fn errors_of_the_app_are_told_by_their_words_alone() {
         let redactor = Redactor::from_identity([], ["NADINE-PC".into()]);
         let recent = RecentLog::new(redactor);
-        logged(&recent, || warn!("before anyone listens"));
+        logged(&recent, || error!("before anyone listens"));
         let heard = recent.watch();
         logged(&recent, || {
             info!("nothing wrong");
-            warn!(target: "wgpu", "not ours");
-            warn!(device = "Studio Mic", "a device of NADINE-PC went away");
+            warn!("the disk is almost full");
+            error!(target: "wgpu", "not ours");
+            error!(device = "Studio Mic", "a device of NADINE-PC went away");
         });
         let told: Vec<_> = heard.try_iter().collect();
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0].message, "a device of <redacted> went away");
         assert!(told[0].target.starts_with("openrecord_telemetry"));
         // More than wait are dropped, and nothing blocks.
-        logged(&recent, || (0..100).for_each(|_| warn!("again")));
+        logged(&recent, || (0..100).for_each(|_| error!("again")));
         assert_eq!(heard.try_iter().count(), WAITING);
     }
 }

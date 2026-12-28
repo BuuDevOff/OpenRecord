@@ -31,7 +31,7 @@ use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
 use openrecord_domain::ids::DestinationId;
-use tracing::warn;
+use tracing::{error, warn};
 
 use awake::AwakeConditions;
 use sound_watch::SoundWatch;
@@ -145,7 +145,7 @@ impl Drop for ConditionWatch {
         self.ask_stop();
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
-                warn!("the routing conditions' thread panicked");
+                error!("the routing conditions' thread panicked");
             }
         }
     }

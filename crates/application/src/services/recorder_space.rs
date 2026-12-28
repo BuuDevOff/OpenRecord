@@ -28,7 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, never, select, Sender};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 mod outputs;
 mod valve;
@@ -293,7 +293,7 @@ impl SpaceWatchedRecorder {
                     } else {
                         let now = (Instant::now(), file_len(&path));
                         if let Some(measured) = growth(last, now) {
-                            rate = measured;
+                            rate = steadied(rate, measured);
                         }
                         last = now;
                         let mut monitor = lock(&monitor);
@@ -327,7 +327,7 @@ impl SpaceWatchedRecorder {
                                         true
                                     }
                                     Err(error) => {
-                                        warn!(%error, "the recording did not stop on a full disk");
+                                        error!(%error, "the recording did not stop on a full disk");
                                         false
                                     }
                                 }
@@ -372,7 +372,7 @@ impl SpaceWatchedRecorder {
                 Ok(watched) => watched,
                 Err(refused) => {
                     if let Err(error) = self.inner.stop() {
-                        warn!(%error, "the recording did not stop on a full disk");
+                        error!(%error, "the recording did not stop on a full disk");
                     }
                     return Err(refused);
                 }
@@ -390,7 +390,7 @@ impl SpaceWatchedRecorder {
         if let Some(Watch { stop, thread }) = watch {
             drop(stop);
             if thread.join().is_err() {
-                warn!("the free space watch panicked");
+                error!("the free space watch panicked");
             }
         }
     }
@@ -405,7 +405,14 @@ fn file_len(path: &Path) -> Option<u64> {
 fn growth(before: (Instant, Option<u64>), after: (Instant, Option<u64>)) -> Option<u64> {
     let grown = after.1?.checked_sub(before.1?)?;
     let millis = u64::try_from(after.0.duration_since(before.0).as_millis()).ok()?;
-    (grown > 0 && millis > 0).then(|| grown.saturating_mul(1000) / millis)
+    (millis > 0).then(|| grown.saturating_mul(1000) / millis)
+}
+
+/// `rate` once `measured` was read: one read in sixteen, about half a
+/// minute. A file grows a fragment at a time, so the growth between two
+/// reads says ten times the rate or none, and the warning came and went.
+fn steadied(rate: u64, measured: u64) -> u64 {
+    (rate.saturating_mul(15).saturating_add(measured)) / 16
 }
 
 /// The transport bar's meters of a watched recording (ADR-0162): its free
@@ -1113,6 +1120,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_written_in_bursts_has_a_steady_rate() {
+        // 10 MB every ten seconds is 1 MB/s, read as 5 MB/s once and
+        // as nothing four times.
+        let mut rate = 1_000_000;
+        for read in 0..200 {
+            let measured = if read % 5 == 0 { 5_000_000 } else { 0 };
+            rate = steadied(rate, measured);
+            assert!((700_000..1_300_000).contains(&rate), "{rate}");
+        }
+    }
+
+    #[test]
     fn the_rate_is_what_the_file_grew() {
         let start = Instant::now();
         let later = start + Duration::from_millis(500);
@@ -1121,7 +1140,7 @@ mod tests {
             Some(6_000_000)
         );
         assert_eq!(growth((start, None), (later, Some(10))), None);
-        assert_eq!(growth((start, Some(10)), (later, Some(10))), None);
+        assert_eq!(growth((start, Some(10)), (later, Some(10))), Some(0));
         assert_eq!(growth((start, Some(10)), (start, Some(20))), None);
     }
 }

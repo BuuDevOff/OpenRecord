@@ -5,10 +5,10 @@
 //!   for the reports: turning them on writes down the moment, in
 //!   `reports-sent.txt`, and only crash logs written after it are sent.
 //! - [`start`] runs one thread: first the crash logs of earlier runs, then
-//!   the warnings and errors of this one as they are logged, each once and
+//!   the errors of this one as they are logged (ADR-0417), each once and
 //!   [`MOST_ERRORS`] at most. It asks the consent before each report.
 //!
-//! Nothing here logs a warning: it would be a report about a report.
+//! Nothing here logs an error: it would be a report about a report.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

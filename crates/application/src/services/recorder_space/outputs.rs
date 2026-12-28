@@ -33,7 +33,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossbeam_channel::{bounded, never, select, Receiver, Sender};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::{lock, ReserveSource, SpaceValve, ThresholdSource, POLL_INTERVAL};
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
@@ -417,7 +417,7 @@ impl WatchedOutput {
         let watched = self.watch.take().map(|(stop, thread)| {
             drop(stop);
             thread.join().unwrap_or_else(|_| {
-                warn!("the free space watch of an output panicked");
+                error!("the free space watch of an output panicked");
                 OutputEnd::default()
             })
         });

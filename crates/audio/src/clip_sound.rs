@@ -34,7 +34,7 @@ use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECO
 use openrecord_application::ports::audio_engine::{AudioFileDecoder, DecodedAudio};
 use openrecord_application::ports::clip_player::{ClipSound, ClipSounds, SoundClock};
 use rtrb::{Consumer, Producer, RingBuffer};
-use tracing::warn;
+use tracing::{error, warn};
 
 const CHANNELS: usize = DECODED_CHANNELS as usize;
 /// Samples decoded ahead: half a second.
@@ -284,7 +284,7 @@ impl ClipSound for FileSound {
         if let Ok(audio) = feeder.join() {
             self.audio = Some(audio);
         } else {
-            warn!("the thread of a clip's sound panicked");
+            error!("the thread of a clip's sound panicked");
         }
     }
 

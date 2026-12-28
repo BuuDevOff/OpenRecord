@@ -328,9 +328,9 @@ The 16 MiB competitive budget, checked against bitrates:
 | Read-ahead | 4 MiB | 2 cursors × 2 MiB | one keyframe can be over 1 MiB; still fits |
 | Prefetch for splices | 2 MiB | the next keyframe for a splice | a 50 Mbit/s keyframe may need more |
 | Indexes | 1 MiB | 600 keyframe entries and 7,500 block entries (20 min at 50 Mbit/s) | yes |
-| Hand-off queue | 2 MiB | about 2.5 s at 6 Mbit/s | 0.3 s: a disk stall longer than that makes a gap |
+| Hand-off queue | 4 MiB | about 2.5 s at 6 Mbit/s with seven audio tracks | 0.6 s: a disk stall longer than that makes a gap |
 | Metadata | 1 MiB | epochs, cursor state | yes |
-| Margin | 2 MiB | | |
+| Margin | none left | | |
 
 Conclusion: **16 MiB is plausible for one profile up to about
 20 Mbit/s with one or two distinct cursor positions, in SSD-first

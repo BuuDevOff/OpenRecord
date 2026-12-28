@@ -51,7 +51,7 @@ use openrecord_application::services::program_output::{
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{PartFiles, RecordingOutput};
 use openrecord_domain::recording::RecordingState;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::launch::{create_output, create_output_in, name_taken, without_an_empty_file, Created};
 use super::plan::{
@@ -271,7 +271,7 @@ fn launch_failure(error: &OutputError) -> LaunchError {
         }
         OutputError::Recording(error) => LaunchError::Failed(start_failure(error).into()),
         other => {
-            warn!(error = %other, "the recording could not start on the program");
+            error!(error = %other, "the recording could not start on the program");
             LaunchError::Failed(START_FAILED.into())
         }
     }

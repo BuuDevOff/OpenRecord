@@ -121,7 +121,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::simultaneous;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::MediaClock;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use self::delay::plan::{self as delay_plan, StreamedDestination};
 use self::delay::pumps::PlannedLane;
@@ -648,7 +648,7 @@ impl LiveService {
             .collect();
         instant.encodes_clips_with(self.outputs.clip_encoders());
         if let Err(reason) = instant.start_delayed_with(shape, lanes, undelayed) {
-            warn!("the delay could not start: the stream stops");
+            error!("the delay could not start: the stream stops");
             if let Err(error) = self.outputs.stop_stream() {
                 warn!(%error, "the stream did not stop cleanly");
             }
@@ -929,7 +929,7 @@ fn start_failure(error: &OutputError) -> LiveError {
         | OutputError::Streaming(StreamingError::AlreadyStreaming) => LiveError::Busy,
         OutputError::Paused => LiveError::Failed(RESUME_FIRST.to_owned()),
         other => {
-            warn!(error = %other, "the stream could not start");
+            error!(error = %other, "the stream could not start");
             LiveError::Failed(STREAM_FAILED.to_owned())
         }
     }

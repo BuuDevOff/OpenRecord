@@ -41,7 +41,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use openrecord_media_core::{MediaClock, Timestamp};
-use tracing::warn;
+use tracing::{error, warn};
 
 use super::fillers::PreparedClips;
 use crate::ports::encoding::{AudioCodec, EncodedPacket};
@@ -279,7 +279,7 @@ impl<L: FedLane> StreamLane<L> {
 
     fn stop_for_good(&mut self, why: &str) {
         if !self.broken {
-            warn!("{why}: nothing more is sent to a delayed channel");
+            error!("{why}: nothing more is sent to a delayed channel");
             self.broken = true;
         }
     }
@@ -622,7 +622,7 @@ impl<L: FedLane> StreamLane<L> {
                 .push(made.track, cleared.into_inner(), &timed, made.capture_ns)
                 .is_ok(),
             Err(refused) => {
-                warn!(reason = ?refused.reason, "the leak guard refused replayed content");
+                error!(reason = ?refused.reason, "the leak guard refused replayed content");
                 false
             }
         }
@@ -681,7 +681,7 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
         let packet = match cleared {
             Ok(cleared) => cleared.into_inner(),
             Err(refused) => {
-                warn!(reason = ?refused.reason, "the leak guard refused a delayed packet");
+                error!(reason = ?refused.reason, "the leak guard refused a delayed packet");
                 return Err((refused.packet, LaneRefusal::Refused));
             }
         };

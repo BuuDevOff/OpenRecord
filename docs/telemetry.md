@@ -37,6 +37,12 @@ A value that could not be measured is `null`, never zero.
 | `message`, `trace` | What failed and where in the program, without quoted texts, paths, keys and your account's name |
 | `log` | The last lines of the log: the words written in the program, numbers and a few fixed words. The text of the errors, which can hold a name you typed, is taken out |
 
+An error is something Open Record got wrong. What it expects and tells you
+about is no error and is not sent: a disk that is almost full, a folder that is
+not there, a device unplugged, a network gone, a window that is minimised
+([ADR-0417](adr/0417-only-errors-are-reported.md)). Those are warnings: they
+stay in the log, whose last lines come with a report.
+
 Crashes go at the next start, errors as they come, twenty for each run at
 most. The server keeps them for 90 days without your address.
 

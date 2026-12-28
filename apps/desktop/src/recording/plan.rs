@@ -27,7 +27,7 @@ use openrecord_domain::recording::RecordingState;
 use openrecord_encoding::RAV1E_BACKEND_ID;
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
 use openrecord_nvenc::NVENC_BACKEND_ID;
-use tracing::warn;
+use tracing::error;
 
 use super::graphics::{HARDWARE_ENCODER_ID, SOFTWARE_ENCODER_ID};
 
@@ -486,7 +486,7 @@ pub fn refuse_by_name(
     audio: &[AudioCodec],
 ) -> Result<(), String> {
     container.check(video, audio).map_err(|refused| {
-        warn!(%refused, "the recording container does not take the codecs");
+        error!(%refused, "the recording container does not take the codecs");
         container_refusal(&refused)
     })
 }
@@ -903,6 +903,7 @@ mod tests {
             FolderProblem::Unavailable,
             FolderProblem::NotAFolder,
             FolderProblem::Denied,
+            FolderProblem::Protected,
             FolderProblem::ReadOnly,
             FolderProblem::Full,
             FolderProblem::NotMade,

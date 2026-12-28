@@ -22,7 +22,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::Timestamp;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::retimer::{RetimeError, Retimed, Retimer, Retiming, TrackCodecs};
 use crate::ports::decoding::{AudioDecoding, DecodedVideo, VideoDecoding};
@@ -299,7 +299,7 @@ impl Drop for Cinema {
                 shared.stop.store(true, Ordering::Release);
             }
             if thread.join().is_err() {
-                warn!("a replay's thread panicked");
+                error!("a replay's thread panicked");
             }
         }
     }

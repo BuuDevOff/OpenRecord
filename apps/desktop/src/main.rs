@@ -224,7 +224,7 @@ use openrecord_ui::{
     SceneServices, UiServices, UpdateServices,
 };
 use openrecord_updates::{installed_by_setup, portable, DownloadingInstaller, GithubReleases};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
@@ -716,7 +716,7 @@ fn open_audio_routing(path: &Path, services: &mut UiServices) -> Option<Arc<Audi
         }
     };
     if let Some(aside) = &opened.set_aside {
-        warn!(
+        error!(
             moved_to = %file_name(aside),
             "the audio routing was unreadable and was moved aside; starting with the default routing"
         );
@@ -1185,7 +1185,7 @@ fn destinations_in(
         });
     opened.map(|opened| {
         if let Some(aside) = &opened.set_aside {
-            warn!(
+            error!(
                 moved_to = %file_name(aside),
                 "the destination list was unreadable and was moved aside; starting with an empty list"
             );
@@ -1248,7 +1248,7 @@ fn with_preferences_in(mut services: UiServices, dir: &Path) -> UiServices {
     match JsonPreferencesStore::open(dir.join(PREFERENCES_FILE)) {
         Ok(opened) => {
             if let Some(aside) = &opened.set_aside {
-                warn!(
+                error!(
                     moved_to = %file_name(aside),
                     "the preferences file was unreadable and was moved aside; using the defaults"
                 );
@@ -1387,7 +1387,7 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
         }
     };
     for key in &opened.unreadable {
-        warn!(
+        error!(
             key = key.as_str(),
             "a scene collection cannot be read; it is listed and left untouched"
         );
@@ -1644,7 +1644,7 @@ fn flush_scenes_on_exit(service: &SceneService) {
     }
     match service.flush() {
         Ok(()) => info!(revision = service.revision(), "scene collection saved"),
-        Err(error) => warn!(%error, "the latest scene changes could not be saved"),
+        Err(error) => error!(%error, "the latest scene changes could not be saved"),
     }
 }
 
