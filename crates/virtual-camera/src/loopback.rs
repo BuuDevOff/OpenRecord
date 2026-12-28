@@ -43,6 +43,10 @@ use crate::worker::{FrameSink, FrameWorker};
 pub const INSTALL_HINT: &str = "Install v4l2loopback, then load it with: \
      sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"";
 
+/// What to do when the module is loaded without a device.
+const RELOAD_HINT: &str = "Unload it with: sudo modprobe -r v4l2loopback, then load it with: \
+     sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"";
+
 /// Largest output size.
 const MAX_SIZE: (u32, u32) = (1920, 1080);
 
@@ -101,7 +105,7 @@ pub fn detect(sys_root: &Path) -> Result<LoopbackDevice, String> {
         .find(|device| device.name == LINUX_CARD_LABEL)
         .or_else(|| devices.first())
         .cloned()
-        .ok_or_else(|| format!("v4l2loopback is loaded but has no device. {INSTALL_HINT}"))
+        .ok_or_else(|| format!("v4l2loopback is loaded but has no device. {RELOAD_HINT}"))
 }
 
 /// Output size for a `width`x`height` program: even, at most 1920x1080,
@@ -145,14 +149,17 @@ struct LoopbackSink<D> {
     node: PathBuf,
     converter: Converter,
     buffer: Vec<u8>,
-    /// Size fixed by the first frame.
-    size: Option<(u32, u32)>,
-    failed: bool,
+    /// Size of the pictures written.
+    size: (u32, u32),
+    /// Whether the first frame had its say in the size.
+    fitted: bool,
     write_errors: u64,
 }
 
 impl<D: OutputDevice> LoopbackSink<D> {
-    fn fix_format(&mut self, width: u32, height: u32) -> Result<(u32, u32), String> {
+    /// Ask for pictures of `width` by `height`, or the largest size of
+    /// their shape, and keep the size the driver gives.
+    fn fix_format(&mut self, width: u32, height: u32) -> Result<(), String> {
         let (width, height) = output_size(width, height);
         let mut format = v4l2_abi::yuyv_output_format(width, height);
         self.device
@@ -171,35 +178,26 @@ impl<D: OutputDevice> LoopbackSink<D> {
                 pix.width, pix.height, pix.pixelformat, pix.bytesperline
             ));
         }
-        Ok((pix.width, pix.height))
+        self.size = (pix.width, pix.height);
+        info!(node = %self.node.display(), size = ?self.size, "virtual camera format set");
+        Ok(())
     }
 }
 
 impl<D: OutputDevice> FrameSink for LoopbackSink<D> {
     fn deliver(&mut self, frame: &VideoFrame) {
-        if self.failed {
-            return;
-        }
         let Ok(source) = Source::new(frame) else {
             return;
         };
-        let (width, height) = if let Some(size) = self.size {
-            size
-        } else {
-            let (width, height) = frame.size();
-            match self.fix_format(width, height) {
-                Ok(size) => {
-                    info!(node = %self.node.display(), ?size, "virtual camera format set");
-                    self.size = Some(size);
-                    size
-                }
-                Err(error) => {
-                    warn!(node = %self.node.display(), "virtual camera stopped: {error}");
-                    self.failed = true;
-                    return;
-                }
+        let (width, height) = frame.size();
+        if !std::mem::replace(&mut self.fitted, true) && output_size(width, height) != self.size {
+            // A program that watches the camera already may hold its size:
+            // the frames are then fitted into that one.
+            if let Err(error) = self.fix_format(width, height) {
+                info!(node = %self.node.display(), "virtual camera size kept: {error}");
             }
-        };
+        }
+        let (width, height) = self.size;
         if let Err(error) =
             self.converter
                 .convert(&source, width, height, Fourcc::Yuy2, &mut self.buffer)
@@ -258,7 +256,13 @@ impl<O: DeviceOpener> LoopbackCamera<O> {
         let mut handle = self
             .opener
             .open(&device.node)
-            .map_err(|error| fail(format!("cannot open {node}: {error}")))?;
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::PermissionDenied => fail(format!(
+                    "this account may not write to {node}: add it to the group video, then \
+                     sign in again"
+                )),
+                _ => fail(format!("cannot open {node}: {error}")),
+            })?;
         let capability = handle
             .query_capability()
             .map_err(|error| fail(format!("VIDIOC_QUERYCAP on {node} failed: {error}")))?;
@@ -299,15 +303,24 @@ impl<O: DeviceOpener> VirtualCameraPort for LoopbackCamera<O> {
         let device = detect(&self.sys_root)
             .map_err(|reason| ApplicationError::Adapter(format!("virtual camera: {reason}")))?;
         let handle = self.open(&device)?;
-        let sink = LoopbackSink {
+        let mut sink = LoopbackSink {
             device: handle,
             node: device.node.clone(),
             converter: Converter::default(),
             buffer: Vec::new(),
-            size: None,
-            failed: false,
+            size: MAX_SIZE,
+            fitted: false,
             write_errors: 0,
         };
+        // Setting a format is what takes the device: one that another
+        // program feeds says so here, not at the first frame.
+        sink.fix_format(MAX_SIZE.0, MAX_SIZE.1).map_err(|error| {
+            ApplicationError::Adapter(format!(
+                "virtual camera: {} does not accept output now; another program may be writing \
+                 to it ({error})",
+                device.node.display()
+            ))
+        })?;
         *worker = Some(FrameWorker::spawn("virtual camera writer", sink)?);
         info!(node = %device.node.display(), name = %device.name, "virtual camera started");
         Ok(())
@@ -522,7 +535,7 @@ mod tests {
         assert_eq!(camera.status(), VirtualCameraStatus::Ready);
 
         let log = log.lock().unwrap();
-        assert_eq!(log.formats, [(1920, 960)]);
+        assert_eq!(log.formats, [(1920, 1080), (1920, 960)]);
         assert_eq!(log.writes, [1920 * 960 * 2, 1920 * 960 * 2]);
     }
 
