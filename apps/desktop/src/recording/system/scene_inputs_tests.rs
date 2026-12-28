@@ -153,7 +153,11 @@ fn canvas(
     };
     let canvas = ProgramCanvas::new(Arc::clone(&scene.scenes), ports, CONFIG, Arc::clone(clock));
     if wired {
-        with_scene_inputs(canvas, scene, DisplayBackend::of_system(), clock, None)
+        with_scene_inputs(
+            canvas,
+            scene,
+            DisplayBackend::of_system().region_port(clock, None),
+        )
     } else {
         canvas
     }

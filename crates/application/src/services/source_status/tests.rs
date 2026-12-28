@@ -277,11 +277,23 @@ fn hidden_sources_and_other_scenes_have_no_status() {
 }
 
 #[test]
-fn an_open_window_says_when_the_system_draws_it_black_or_leaves_it_out() {
-    for (answer, expected) in [
-        (CaptureProtection::DrawnBlack, SourceStatus::Protected),
-        (CaptureProtection::Excluded, SourceStatus::Excluded),
-        (CaptureProtection::Visible, SourceStatus::Open),
+fn a_window_says_when_the_system_draws_it_black_or_leaves_it_out() {
+    for (answer, when_open, when_waiting) in [
+        (
+            CaptureProtection::DrawnBlack,
+            SourceStatus::Protected,
+            SourceStatus::Protected,
+        ),
+        (
+            CaptureProtection::Excluded,
+            SourceStatus::Excluded,
+            SourceStatus::Excluded,
+        ),
+        (
+            CaptureProtection::Visible,
+            SourceStatus::Open,
+            SourceStatus::Waiting,
+        ),
     ] {
         let f = Fixture::new();
         let (open, _) = f.add(window("w:1"));
@@ -295,11 +307,12 @@ fn an_open_window_says_when_the_system_draws_it_black_or_leaves_it_out() {
             .reader()
             .with_protection(Arc::clone(&probe) as Arc<dyn ContentProtectionProbe>)
             .statuses();
-        assert_eq!(statuses[&open], expected);
-        assert_eq!(statuses[&waiting], SourceStatus::Waiting);
+        assert_eq!(statuses[&open], when_open);
+        // A protected window may never deliver a first picture.
+        assert_eq!(statuses[&waiting], when_waiting);
         assert_eq!(statuses[&screen], SourceStatus::Open);
-        // Only the open window was asked about.
-        assert_eq!(probe.asked.load(Ordering::Relaxed), 1);
+        // Only the windows were asked about.
+        assert_eq!(probe.asked.load(Ordering::Relaxed), 2);
     }
 }
 

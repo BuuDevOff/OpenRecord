@@ -61,7 +61,9 @@ preview names in `not_drawn` is `Lost` when it is a display or window
 with a target that delivered no picture, and `NotDrawn` otherwise (the
 layout's own reasons, compared with `Skipped::reason`, never make a
 source lost). An open window source asks a `ContentProtectionProbe`
-whether the system draws it black or leaves it out. While the preview is
+whether the system draws it black or leaves it out. **Amended
+2026-12-28:** so does one still `Waiting`, since Windows 11 sends no
+picture at all of a window protected before its capture starts. While the preview is
 stopped or unavailable no source has a status, so a stale "lost" is never
 shown. A hidden item, or a source of another scene, has none.
 

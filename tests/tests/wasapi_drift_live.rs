@@ -1,16 +1,17 @@
 //! Live drift of the default render endpoint's loopback stream against
 //! the media clock (QPC), through the real audio engine (ADR-0020).
 //!
-//! Opens only the default *render* endpoint, in shared-mode loopback: no
-//! microphone is opened, nothing is played, no device setting changes.
+//! Opens only the default *render* endpoint, in shared-mode loopback and
+//! with a render stream that plays silence: no microphone is opened,
+//! nothing is heard, no device setting changes.
 //! Every sample is dropped; only each packet's device position, capture
 //! time and flags are kept, in memory, for the statistics below. No
 //! endpoint name is printed.
 //!
-//! WASAPI loopback delivers packets only while something renders. The
-//! test is passive: it measures whatever the machine is playing and, if
-//! that covers less than 50 s, prints "not measurable: nothing was
-//! rendering" instead of a number.
+//! WASAPI loopback delivers packets only while something renders: the
+//! silence keeps them coming, whatever else the machine plays. If the
+//! packets cover less than 50 s all the same, it prints "not measurable:
+//! nothing was rendering" instead of a number.
 //!
 //! It prints:
 //!
@@ -20,13 +21,22 @@
 //!   slope of each third of the run;
 //! - the engine's own estimate and the phase error it steered, sampled
 //!   every 50 ms;
-//! - resyncs, idle gaps and packet coverage.
+//! - resyncs, idle gaps and packet coverage;
+//! - what the render stream was asked for, and the memory of the process
+//!   twelve times during the run.
 //!
 //! ```text
 //! cargo test --release -p openrecord-tests --test wasapi_drift_live -- --ignored --nocapture
 //! ```
 //!
-//! `OPENRECORD_AUDIO_LIVE_SECS` sets the duration (60 s by default).
+//! `OPENRECORD_AUDIO_LIVE_SECS` sets the duration: 60 s by default, 4 hours
+//! at most. The packet log is allocated for that duration before the run,
+//! 24 bytes a packet (13 MiB for an hour), and the run fails if it was too
+//! small. An hour (TASK.md 6.11b), from a POSIX shell:
+//!
+//! ```text
+//! OPENRECORD_AUDIO_LIVE_SECS=3700 cargo test --release -p openrecord-tests --test wasapi_drift_live -- --ignored --nocapture
+//! ```
 
 #![cfg(windows)]
 
@@ -37,17 +47,27 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
-    EndpointSelector, InputPacket, PacketFlags, PendingAudioStream, RealtimeThreads, StreamEnd,
-    StreamFormat,
+    AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioOutputSource,
+    AudioStreamHandle, EndpointSelector, InputPacket, PacketFlags, PendingAudioStream,
+    RealtimeThreads, RenderBuffer, RenderFormat, StreamEnd, StreamFormat,
 };
 use openrecord_application::ports::audio_engine::{AudioEnginePort, MixPlan};
+use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
 use openrecord_media_core::{MediaClock, SystemMediaClock};
+use openrecord_platform::SystemResourceMonitor;
 
-/// Packets recorded per run, preallocated (over 30 minutes at 10 ms).
-const MAX_PACKETS: usize = 200_000;
+/// The longest run, whose log takes 53 MiB.
+const MAX_SECONDS: u64 = 4 * 3600;
+
+/// Packets a second there is room for: a packet lasts 10 ms on most
+/// devices.
+const PACKETS_A_SECOND: u64 = 160;
+
+/// How much the process may grow over the run. Everything kept for the
+/// figures is allocated before it.
+const MAX_GROWTH_MIB: f64 = 16.0;
 
 /// Least packet coverage, in seconds, for a drift figure.
 const MIN_COVERAGE_S: f64 = 50.0;
@@ -74,19 +94,21 @@ struct Packet {
 }
 
 impl PacketLog {
-    fn new() -> Self {
+    /// Room for a run of `seconds`.
+    fn new(seconds: u64) -> Self {
+        let room = usize::try_from(seconds * PACKETS_A_SECOND).unwrap();
         Self {
             count: AtomicUsize::new(0),
-            position: (0..MAX_PACKETS).map(|_| AtomicU64::new(0)).collect(),
-            capture_ns: (0..MAX_PACKETS).map(|_| AtomicI64::new(0)).collect(),
-            frames: (0..MAX_PACKETS).map(|_| AtomicU32::new(0)).collect(),
-            flags: (0..MAX_PACKETS).map(|_| AtomicU32::new(0)).collect(),
+            position: (0..room).map(|_| AtomicU64::new(0)).collect(),
+            capture_ns: (0..room).map(|_| AtomicI64::new(0)).collect(),
+            frames: (0..room).map(|_| AtomicU32::new(0)).collect(),
+            flags: (0..room).map(|_| AtomicU32::new(0)).collect(),
         }
     }
 
     fn record(&self, packet: &InputPacket<'_>) {
         let index = self.count.fetch_add(1, Ordering::Relaxed);
-        if index < MAX_PACKETS {
+        if index < self.position.len() {
             self.position[index].store(packet.device_position, Ordering::Relaxed);
             self.capture_ns[index].store(packet.capture_time_ns, Ordering::Relaxed);
             self.frames[index].store(packet.frames, Ordering::Relaxed);
@@ -95,7 +117,9 @@ impl PacketLog {
     }
 
     fn packets(&self) -> Vec<Packet> {
-        let count = self.count.load(Ordering::Relaxed).min(MAX_PACKETS);
+        let count = self.count.load(Ordering::Relaxed);
+        let room = self.position.len();
+        assert!(count <= room, "{count} packets, room for {room}");
         (0..count)
             .map(|i| Packet {
                 position: self.position[i].load(Ordering::Relaxed),
@@ -105,6 +129,26 @@ impl PacketLog {
             })
             .collect()
     }
+}
+
+/// Plays silence, so that the loopback stream always delivers.
+#[derive(Debug)]
+struct Silence;
+
+impl AudioOutputSource for Silence {
+    fn on_render(&mut self, buffer: RenderBuffer<'_>) -> u32 {
+        buffer.samples.fill(0.0);
+        buffer.frames
+    }
+
+    fn on_stream_end(&mut self, _end: StreamEnd) {}
+}
+
+/// The private memory of this process, in MiB.
+fn memory_mib(monitor: &SystemResourceMonitor) -> Option<f64> {
+    let bytes = monitor.sample().process_memory_bytes?;
+    #[allow(clippy::cast_precision_loss)]
+    Some(bytes as f64 / f64::from(1 << 20))
 }
 
 /// Records each packet's timing, then forwards it to the engine. The
@@ -307,23 +351,32 @@ fn describe(values: &[f64]) -> String {
 }
 
 #[test]
-#[ignore = "needs a Windows render endpoint that is playing; run with --ignored --nocapture"]
+#[ignore = "opens the default Windows render endpoint and plays silence on it; run with --ignored --nocapture"]
 #[allow(clippy::too_many_lines)]
 fn loopback_drift_against_qpc() {
     let seconds: u64 = std::env::var("OPENRECORD_AUDIO_LIVE_SECS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
+    assert!(seconds <= MAX_SECONDS, "{MAX_SECONDS} s at most");
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let log = Arc::new(PacketLog::new());
+    let log = Arc::new(PacketLog::new(seconds));
     let backend = Arc::new(LoopbackOnly {
         inner: WasapiBackend::new(Arc::clone(&clock), Arc::new(MmcssThreads)),
         log: Arc::clone(&log),
     });
-    if let Err(error) = backend.resolve(&EndpointSelector::Default(AudioFlow::Render)) {
-        println!("no default render endpoint ({error}): not measurable");
-        return;
-    }
+    let endpoint = match backend.resolve(&EndpointSelector::Default(AudioFlow::Render)) {
+        Ok(resolved) => resolved.info.id,
+        Err(error) => {
+            println!("no default render endpoint ({error}): not measurable");
+            return;
+        }
+    };
+    let silence = backend
+        .inner
+        .open_render(&endpoint, RenderFormat::new(48_000, 2))
+        .and_then(|pending| pending.start(Box::new(Silence)))
+        .expect("a render stream on the default endpoint");
 
     let engine = AudioEngine::start(
         &AudioEngineConfig::default(),
@@ -338,8 +391,18 @@ fn loopback_drift_against_qpc() {
     // engine (no tap is opened).
     let started = Instant::now();
     let mut samples = Vec::with_capacity(usize::try_from(seconds * 20 + 100).unwrap_or(0));
+    let monitor = SystemResourceMonitor::new();
+    // The first reading loads what the monitor needs itself.
+    let _ = memory_mib(&monitor);
+    let mut memory = Vec::new();
     while started.elapsed() < Duration::from_secs(seconds) {
         std::thread::sleep(Duration::from_millis(50));
+        // Twelve readings, the first once the engine is warm.
+        if started.elapsed() * 12
+            >= Duration::from_secs(seconds) * u32::try_from(memory.len() + 1).unwrap()
+        {
+            memory.extend(memory_mib(&monitor));
+        }
         let metrics = engine.metrics();
         if let Some(source) = metrics.sources.first() {
             samples.push(Sample {
@@ -353,6 +416,14 @@ fn loopback_drift_against_qpc() {
     let elapsed = started.elapsed().as_secs_f64();
     let metrics = engine.metrics();
     engine.shutdown();
+    let played = silence.metrics();
+    assert!(!silence.has_ended(), "the render stream ended on its own");
+    assert!(silence.stop().is_some(), "the render thread failed");
+    println!("render stream: {played:?}");
+    println!("private memory over the run, in MiB: {memory:.1?}");
+    if let (Some(first), Some(last)) = (memory.first(), memory.last()) {
+        assert!(last - first < MAX_GROWTH_MIB, "{memory:.1?}");
+    }
 
     let source = metrics.sources.first().expect("desktop audio source");
     let Some(format) = source.format else {
@@ -485,5 +556,6 @@ fn loopback_drift_against_qpc() {
     );
 
     assert_eq!(source.overrun_frames, 0);
+    assert_eq!(played.underruns, 0);
     assert!(ppm(slope, nominal).abs() < 2_000.0, "implausible drift");
 }

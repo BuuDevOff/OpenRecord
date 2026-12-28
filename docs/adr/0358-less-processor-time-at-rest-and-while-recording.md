@@ -55,7 +55,17 @@ work that nobody needed:
 - **Previews at fewer pictures a second.** It shows.
 - **One capture for the previews and the recording.** Both capture the
   display today. It costs about half a percent of a core and changes how a
-  recording is paced; left for later.
+  recording is paced; left for later. Looked at again on 2026-12-28 and
+  still left. A captured frame is a texture of one Direct3D device, and
+  the two have a device each on purpose: the previews share theirs
+  (ADR-0355) and a recording does not wait for their work. On a computer
+  with two graphics cards the devices can be on different cards. One
+  capture would need either one device for both, so that a preview holds
+  the lock the encoder needs and a lost device stops both, or textures
+  shared between devices with a keyed mutex, and a copy between cards. A
+  capture is also opened at its reader's frame rate, so a preview would
+  have to read the recording's, and hand over when one starts or stops
+  before the other.
 
 ## Consequences
 

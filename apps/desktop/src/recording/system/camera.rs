@@ -152,7 +152,11 @@ pub(super) fn canvas_on(
     .with_filterer(filterer)
     // A recording or a stream of the same video is heard first (ADR-0333).
     .with_sound_rank(SoundRank::Camera);
-    with_scene_inputs(canvas, scene, DisplayBackend::of_system(), clock, device)
+    with_scene_inputs(
+        canvas,
+        scene,
+        DisplayBackend::of_system().region_port(clock, device),
+    )
 }
 
 /// Captures and a compositor on `device`, read back after each frame.

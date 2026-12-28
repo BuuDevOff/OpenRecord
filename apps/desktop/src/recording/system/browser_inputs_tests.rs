@@ -63,9 +63,7 @@ fn the_recorded_program_shows_a_page_over_the_scene_with_its_transparency() {
     let canvas = with_scene_inputs(
         ProgramCanvas::new(Arc::clone(&scene.scenes), ports, config, Arc::clone(&clock)),
         &scene,
-        DisplayBackend::of_system(),
-        &clock,
-        None,
+        DisplayBackend::of_system().region_port(&clock, None),
     );
     let mut opened = block_on(canvas.open(
         &canvas.descriptor(),

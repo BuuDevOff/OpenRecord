@@ -926,9 +926,9 @@ fn time_left_out_while_the_computer_slept_is_silence() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
-fn aac_is_refused_by_name_off_windows() {
+fn aac_is_refused_by_name_without_a_decoder_of_the_system() {
     let dir = Scratch::new("aac-elsewhere");
     for container in [Container::FMp4, Container::Mkv] {
         let source = write(container, &dir.0, "Clip", false, &[fake_aac(2, "Game")]);
@@ -942,21 +942,25 @@ fn aac_is_refused_by_name_off_windows() {
     }
 }
 
-#[cfg(windows)]
+/// An AAC track encoded by the system.
+#[cfg(any(windows, target_os = "macos"))]
 fn aac(samples: &[f32], channels: u8, first: i64, name: &str) -> Audio {
-    use openrecord_audio_codecs::MfAacEncoder;
+    #[cfg(target_os = "macos")]
+    use openrecord_audio_codecs::AtAacEncoder as SystemEncoder;
+    #[cfg(windows)]
+    use openrecord_audio_codecs::MfAacEncoder as SystemEncoder;
 
-    let encoder = MfAacEncoder::open(AudioEncoderConfig {
+    let encoder = SystemEncoder::open(AudioEncoderConfig {
         codec: AudioCodec::Aac,
         sample_rate: RATE,
         channels,
         bitrate_kbps: if channels == 1 { 96 } else { 160 },
     })
-    .expect("Media Foundation AAC encoder");
+    .expect("the AAC encoder of the system");
     encode(Box::new(encoder), 1024, samples, first, name)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 #[allow(clippy::too_many_lines)]
 fn aac_tracks_decode_to_their_own_tones_in_every_container_that_takes_aac() {

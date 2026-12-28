@@ -10,7 +10,7 @@ use std::pin::Pin;
 
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError, EncodingPort,
-    RateControlMode, VideoEncoder, VideoEncoderConfig,
+    RateControlMode, RateControlModeKind, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ApplicationError;
 pub(in crate::recording) use openrecord_encoding::video_toolbox::controls;
@@ -77,10 +77,18 @@ impl SystemEncoder {
 }
 
 /// The encoders `backend` lists; none when they cannot be listed.
+///
+/// One without a quality setting is left out, as recordings need it: the
+/// encoder that runs on the processor has none, and is all a virtual Mac
+/// has. rav1e records there.
 #[allow(clippy::trivially_copy_pass_by_ref)] // As on Windows.
 pub(in crate::recording) fn listed(backend: &SystemEncoder) -> Vec<BackendDescriptor> {
     match backend.0.inventory() {
-        Ok(entries) => backend.0.descriptors(&entries),
+        Ok(entries) => {
+            let mut found = backend.0.descriptors(&entries);
+            found.retain(|encoder| encoder.supports_rate_control(RateControlModeKind::Cq));
+            found
+        }
         Err(error) => {
             info!(%error, "VideoToolbox does not list its encoders");
             Vec::new()

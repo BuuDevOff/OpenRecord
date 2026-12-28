@@ -15,6 +15,7 @@
 //!
 //! A second test records the active scene instead (ADR-0061 section 14):
 //! the primary display with a colour over a corner, composed on the GPU.
+//! The PC and the Mobile canvas at once are in `canvases_live`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,12 +51,32 @@ const STREAM_KBPS: u32 = 2_500;
 
 /// The scratch folder, removed with everything in it when the test ends,
 /// whether it passed or not.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
+
+impl Scratch {
+    /// The empty folder of the test `name`.
+    pub(super) fn new(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        Self(folder)
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Print the log of a live test, and count in it what
+/// [`log_counts`](super::log_counts) counts.
+pub(super) fn log() {
+    use tracing_subscriber::prelude::*;
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new("info,openrecord=debug"))
+        .with(super::log_counts::LogCounts)
+        .with(tracing_subscriber::fmt::layer().with_test_writer())
+        .try_init();
 }
 
 /// What the in-process sink received.
@@ -159,7 +180,7 @@ pub(super) fn target() -> (
 }
 
 /// The journal next to `path` ends with a durable record of the file.
-fn check_journal(path: &std::path::Path, bytes: u64, frames: u64, fragments: u64) {
+pub(super) fn check_journal(path: &std::path::Path, bytes: u64, frames: u64, fragments: u64) {
     let journal = read_journal(&std::fs::read(journal_path_for(path)).expect("journal"))
         .expect("a readable journal");
     let finalized = journal.finalized.expect("a final journal record");
@@ -214,14 +235,8 @@ fn recorder_on_the_program(
 #[test]
 #[ignore = "records the primary display for about 10 s with NVENC; run by hand, see the module docs"]
 fn records_on_the_program_while_a_stream_joins_and_leaves() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter("info,openrecord=debug")
-        .with_test_writer()
-        .try_init();
-    let scratch = Scratch(
-        std::env::temp_dir().join(format!("openrecord-program-live-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&scratch.0);
+    log();
+    let scratch = Scratch::new("openrecord-program-live");
     let folder = scratch.0.join("Open Record");
     let Some((recorder, outputs)) = recorder_on_the_program(folder.clone(), None) else {
         println!("SKIPPED: no NVENC here, Record keeps a pipeline of its own");
@@ -404,13 +419,8 @@ fn scene_source(shows: Shows) -> SceneSource {
 #[test]
 #[ignore = "records the primary display, composed as a scene, for about 5 s with NVENC; run by hand"]
 fn records_the_active_scene_on_the_program() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter("info,openrecord=debug")
-        .with_test_writer()
-        .try_init();
-    let scratch =
-        Scratch(std::env::temp_dir().join(format!("openrecord-scene-live-{}", std::process::id())));
-    let _ = std::fs::remove_dir_all(&scratch.0);
+    log();
+    let scratch = Scratch::new("openrecord-scene-live");
     let folder = scratch.0.join("Open Record");
     let Some((recorder, _outputs)) =
         recorder_on_the_program(folder.clone(), Some(scene_source(Shows::DisplayAndColor)))
@@ -461,10 +471,7 @@ fn records_the_active_scene_on_the_program() {
 #[test]
 #[ignore = "records two short clips with NVENC: an empty scene and a scene of a closed window; run by hand"]
 fn an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so() {
-    let scratch = Scratch(
-        std::env::temp_dir().join(format!("openrecord-scene-cases-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&scratch.0);
+    let scratch = Scratch::new("openrecord-scene-cases");
     for shows in [Shows::Nothing, Shows::ClosedWindow] {
         let Some((recorder, _outputs)) =
             recorder_on_the_program(scratch.0.join("Open Record"), Some(scene_source(shows)))

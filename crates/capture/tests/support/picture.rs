@@ -1,0 +1,245 @@
+//! A window of the test's own, far outside the desktop, showing one colour
+//! drawn on the WARP software device, and what Windows.Graphics.Capture
+//! delivers of it.
+
+use std::io::Write;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use futures::executor::block_on;
+use openrecord_application::ports::capture::{CaptureEvent, VideoCaptureConfig, VideoCapturePort};
+use openrecord_capture::windows::WindowsCapturePort;
+use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
+use openrecord_media_core::{SystemMediaClock, VideoFrame};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory2, IDXGIFactory2, IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, ShowWindow, TranslateMessage, MSG, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
+    WNDCLASSW, WS_POPUP,
+};
+
+use super::session;
+
+const CLASS: PCWSTR = w!("OpenRecordProtectedTestWindow");
+const WIDTH: u32 = 320;
+const HEIGHT: u32 = 240;
+/// Far outside any desktop, so the window never shows on screen.
+const FAR_AWAY: i32 = -20_000;
+/// What is drawn, blue first: far from black in every channel.
+pub const DRAWN: [u8; 4] = [0x60, 0xC0, 0x40, 0xFF];
+const WAIT: Duration = Duration::from_secs(20);
+
+/// A popup window of this test with its message loop on a thread of its
+/// own. Closed when dropped.
+pub struct TestWindow {
+    pub handle: isize,
+    thread: Option<JoinHandle<()>>,
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_DESTROY {
+        // SAFETY: called on the window's own thread, which runs the loop.
+        unsafe { PostQuitMessage(0) };
+        return LRESULT(0);
+    }
+    // SAFETY: the arguments are the ones Windows passed to this procedure.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+impl TestWindow {
+    fn open() -> Self {
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        let thread = std::thread::spawn(move || {
+            // SAFETY: plain Win32 window creation on this thread, which then
+            // runs the window's message loop until the window is destroyed.
+            unsafe {
+                let instance = GetModuleHandleW(None).expect("module handle");
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(window_proc),
+                    hInstance: instance.into(),
+                    lpszClassName: CLASS,
+                    ..Default::default()
+                };
+                // Fails harmlessly when another test registered it.
+                let _ = RegisterClassW(&raw const class);
+                let hwnd = CreateWindowExW(
+                    session::window_style(),
+                    CLASS,
+                    w!("Open Record protected test window"),
+                    WS_POPUP,
+                    FAR_AWAY,
+                    FAR_AWAY,
+                    WIDTH.cast_signed(),
+                    HEIGHT.cast_signed(),
+                    None,
+                    None,
+                    Some(instance.into()),
+                    None,
+                )
+                .expect("create the test window");
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                sender.send(hwnd.0 as isize).expect("send the handle");
+                let mut message = MSG::default();
+                while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&raw const message);
+                    DispatchMessageW(&raw const message);
+                }
+            }
+        });
+        let handle = receiver.recv_timeout(WAIT).expect("the test window opened");
+        Self {
+            handle,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        HWND(self.handle as *mut std::ffi::c_void)
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        // SAFETY: posting to a window handle is allowed from any thread.
+        let _ = unsafe { PostMessageW(Some(self.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The picture of a window: a swap chain on `device`.
+struct Picture {
+    device: Arc<D3d11Device>,
+    chain: IDXGISwapChain1,
+}
+
+impl Picture {
+    fn new(device: Arc<D3d11Device>, window: &TestWindow, flags: DXGI_SWAP_CHAIN_FLAG) -> Self {
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: WIDTH,
+            Height: HEIGHT,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            Flags: flags.0.cast_unsigned(),
+            ..Default::default()
+        };
+        // SAFETY: the device and the window outlive the calls, and `desc`
+        // is a valid description.
+        let chain = unsafe {
+            CreateDXGIFactory2::<IDXGIFactory2>(DXGI_CREATE_FACTORY_FLAGS(0))
+                .expect("a DXGI factory")
+                .CreateSwapChainForHwnd(device.device(), window.hwnd(), &raw const desc, None, None)
+                .expect("a swap chain on the window")
+        };
+        Self { device, chain }
+    }
+
+    /// Show [`DRAWN`] over the whole window.
+    fn draw(&self) {
+        let [blue, green, red, alpha] = DRAWN.map(|channel| f32::from(channel) / 255.0);
+        let guard = self.device.lock_context();
+        // SAFETY: the buffer and its view belong to the device of the
+        // context, which the guard holds for the draw and the present.
+        unsafe {
+            let buffer: ID3D11Texture2D = self.chain.GetBuffer(0).expect("the back buffer");
+            let mut view = None;
+            self.device
+                .device()
+                .CreateRenderTargetView(&buffer, None, Some(&raw mut view))
+                .expect("a view of the back buffer");
+            let view = view.expect("a view of the back buffer");
+            guard
+                .context()
+                .ClearRenderTargetView(&view, &[red, green, blue, alpha]);
+            self.chain
+                .Present(0, DXGI_PRESENT(0))
+                .ok()
+                .expect("present the picture");
+        }
+    }
+}
+
+/// The blue, green and red of the centre of the frames Windows delivers for a window drawn with `flags`, once
+/// `prepare` changed it and `probe` was given its key, until `enough` says
+/// so of them and of the time since the start. `None` where Windows
+/// captures no window.
+pub fn captured(
+    flags: DXGI_SWAP_CHAIN_FLAG,
+    prepare: impl FnOnce(&TestWindow),
+    probe: impl FnOnce(&str),
+    mut enough: impl FnMut(&[[u8; 3]], Duration) -> bool,
+) -> Option<Vec<[u8; 3]>> {
+    if !WindowsCapturePort::is_supported() {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: WGC is not supported here");
+        return None;
+    }
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("a WARP device");
+    let window = TestWindow::open();
+    prepare(&window);
+    let picture = Picture::new(Arc::clone(&device), &window, flags);
+    // On the window before the first frame is captured.
+    picture.draw();
+    let source =
+        WindowsCapturePort::describe_window(window.handle).expect("the window is described");
+    probe(source.id.as_str());
+    let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), Arc::clone(&device));
+    let mut opened = session::open_or_say(window.handle, || {
+        block_on(port.open(&source, VideoCaptureConfig::default()))
+    })?;
+    opened.session.start().expect("start capture");
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    while !enough(&seen, started.elapsed()) {
+        assert!(started.elapsed() < WAIT, "only {seen:02x?} in {WAIT:?}");
+        // Windows delivers a frame when the window draws.
+        picture.draw();
+        let Ok(captured) = opened.frames.recv_timeout(Duration::from_millis(50)) else {
+            continue;
+        };
+        let VideoFrame::Gpu { handle, .. } = &captured.frame else {
+            panic!("expected a frame on the device");
+        };
+        let texture = PooledTexture::from_handle(handle, &device).expect("a frame of the device");
+        let image = read_texture(&device.lock_context(), texture.texture()).expect("read back");
+        let row = image.row(image.height / 2);
+        let at = image.width as usize / 2 * 4;
+        seen.push([row[at], row[at + 1], row[at + 2]]);
+    }
+    opened.session.stop().expect("stop capture");
+    let events: Vec<_> = opened.events.try_iter().collect();
+    assert_eq!(
+        events,
+        [CaptureEvent::Started, CaptureEvent::Stopped],
+        "a black picture is not a loss"
+    );
+    Some(seen)
+}
+
+/// Whether `bgr` is what was drawn, within 2 per channel.
+pub fn is_drawn(bgr: [u8; 3]) -> bool {
+    bgr.iter()
+        .zip(DRAWN)
+        .all(|(got, want)| got.abs_diff(want) <= 2)
+}

@@ -185,7 +185,11 @@ fn frames_without(kind: SourceKind, edits: Vec<SourceKind>) -> usize {
         background: [0, 0, 0],
     };
     let canvas = scene_canvas(Arc::clone(&scenes), None, ports, config, Arc::clone(&clock));
-    let canvas = with_scene_inputs(canvas, &from, DisplayBackend::of_system(), &clock, None);
+    let canvas = with_scene_inputs(
+        canvas,
+        &from,
+        DisplayBackend::of_system().region_port(&clock, None),
+    );
     let config = VideoCaptureConfig {
         frame_rate: FrameRate::FPS_60,
         frame_queue_capacity: 256,

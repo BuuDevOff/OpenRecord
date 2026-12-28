@@ -190,6 +190,22 @@ impl VideoCapturePort for Port {
     }
 }
 
+#[async_trait]
+impl RegionCapturePort for Port {
+    async fn display_layout(&self) -> Result<Vec<DisplayLayout>, ApplicationError> {
+        Ok(Vec::new())
+    }
+
+    async fn open_region(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+        _region: CaptureRegion,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        self.open(source, config).await
+    }
+}
+
 fn shared() -> (Port, SharedCapturePort) {
     let port = Port::default();
     let shared = SharedCapturePort::new(Arc::new(port.clone()));
@@ -306,6 +322,31 @@ fn other_sources_cursors_and_rates_get_sessions_of_their_own() {
     assert_eq!(port.0.counts()[0], 4);
     let _again = open(&shared, DISPLAY, config());
     assert_eq!(port.0.counts()[0], 4);
+}
+
+#[test]
+fn a_region_read_twice_is_captured_once_and_another_region_apart() {
+    let port = Port::default();
+    let shared = SharedRegionPort::new(Arc::new(port.clone()));
+    let display = descriptor(DISPLAY);
+    let open = |region| {
+        let opening = shared.open_region(&display, config(), region);
+        futures::executor::block_on(opening).unwrap()
+    };
+    let left = CaptureRegion::new(0, 0, 2, 2);
+    let mut readers = [open(left), open(left)];
+    for reader in &mut readers {
+        reader.session.start().unwrap();
+        assert_eq!(width(&next(&reader.frames)), 4);
+    }
+    assert_eq!(port.0.counts(), [1, 1, 0]);
+    let _right = open(CaptureRegion::new(2, 0, 2, 2));
+    assert_eq!(port.0.counts()[0], 2);
+    let [first, second] = &mut readers;
+    first.session.stop().unwrap();
+    assert_eq!(port.0.counts()[2], 0, "still read");
+    second.session.stop().unwrap();
+    assert_eq!(port.0.counts()[2], 1);
 }
 
 #[test]

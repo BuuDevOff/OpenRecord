@@ -18,6 +18,7 @@ use std::sync::Arc;
 use openrecord_application::ports::capture::RegionCapturePort;
 use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_application::services::source_status::SourceReconnects;
+use openrecord_application::services::studio::shared_capture::SharedRegionPort;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
 use openrecord_media_core::MediaClock;
 
@@ -29,7 +30,8 @@ pub(crate) mod devices;
 
 /// What both previews are given besides their ports.
 pub(crate) struct PreviewMedia {
-    /// Captures the region of a display source; `None` in tests without one.
+    /// Captures the region of a display source, once for every view that
+    /// shows it (ADR-0194); `None` in tests without one.
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// Where Reconnect is asked.
     reconnects: Arc<SourceReconnects>,
@@ -46,7 +48,7 @@ impl PreviewMedia {
     /// sources asked through `reconnects` opened again.
     pub(crate) fn new(clock: &Arc<dyn MediaClock>, reconnects: Arc<SourceReconnects>) -> Self {
         Self {
-            regions: Some(region_capture(clock)),
+            regions: Some(Arc::new(SharedRegionPort::new(region_capture(clock)))),
             reconnects,
             devices: devices::video_device_feeds(),
             widgets: None,

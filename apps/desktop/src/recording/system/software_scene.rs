@@ -16,7 +16,6 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer, TransitionComposer};
 use openrecord_application::ports::recorder::LaunchError;
 use openrecord_application::services::bound_encoder::BoundEncoding;
@@ -32,7 +31,7 @@ use super::super::plan::{plan, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS};
 use super::processing::Running;
 use super::readback::{ReadBack, Shrink};
 use super::{
-    filterer, scene_canvas, with_scene_inputs, Assembly, DisplayBackend, DisplayVideo, SceneShape,
+    filterer, scene_canvas, with_scene_inputs, Assembly, Captures, DisplayVideo, SceneShape,
     SceneSource, SystemProgram,
 };
 use crate::recording::graphics::Device;
@@ -41,7 +40,7 @@ use crate::recording::graphics::Device;
 /// to rav1e at the size the shape encodes.
 pub(super) fn assemble(
     device: &Arc<Device>,
-    (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
+    captures: Captures,
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
@@ -49,7 +48,7 @@ pub(super) fn assemble(
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let (composing, mixing) = (Arc::clone(device), Arc::clone(device));
     let ports = CanvasPorts {
-        capture: Some(capture),
+        capture: Some(captures.video),
         capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
         images: Arc::clone(&scene.images),
         composer: Arc::new(move |format| {
@@ -77,13 +76,7 @@ pub(super) fn assemble(
     }))
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _);
-    let canvas = Arc::new(with_scene_inputs(
-        canvas,
-        scene,
-        display,
-        clock,
-        Some(device),
-    ));
+    let canvas = Arc::new(with_scene_inputs(canvas, scene, captures.regions));
     let (width, height) = shape.encoded;
     let assembly = Assembly {
         capture: Box::new(ProgramCanvas::clone(&canvas)),

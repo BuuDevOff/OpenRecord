@@ -124,6 +124,10 @@ works around a protection:
   change to this ADR first; setting the affinity of Open Record's own
   windows, for example, would be a reason to narrow the rule rather than
   remove it.
+  **Amended 2026-12-28:** one file may name `SetWindowDisplayAffinity`,
+  `crates/capture/tests/window_affinity.rs`: a test that protects a window
+  of its own to see what is captured of it. The application still never
+  names it.
 
 ## Options considered
 
@@ -175,8 +179,18 @@ works around a protection:
   Since 2026-12-22 one protection is captured for real on Windows:
   `crates/capture/tests/protected_surface.rs` shows a swap chain created
   with `DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY` in a window of the test's own,
-  and its frames are black without any loss reported. A window with a
-  display affinity and DRM video are still not captured by any test.
+  and its frames are black without any loss reported. DRM video is still
+  not captured by any test.
+  Since 2026-12-28 `crates/capture/tests/window_affinity.rs` does the same
+  with both display affinities, on a window of its own that is far outside
+  the desktop. On Windows 11 build 26300 a window protected before its
+  capture opens delivers no picture at all, not a black one. Protected
+  while it is captured, a `WDA_MONITOR` window turns black and a
+  `WDA_EXCLUDEFROMCAPTURE` one delivers nothing more, so the last picture
+  taken before the protection stays. The source tree says the window is
+  protected in each case; before that date it said the window was waiting
+  when no picture ever came. What a capture of the whole display shows of
+  such a window is not tested: the test's window is never on a display.
 - macOS and Linux capture backends do not exist yet; their part is the
   rule they must follow.
 - `frames_lost_so_far` is not read by the UI or the gauge yet.

@@ -53,6 +53,7 @@ use openrecord_ui::UiServices;
 
 use super::super::plan::VideoPath;
 use super::camera::canvas_on;
+use super::canvases::Captures;
 use super::{assemble_scene, software_scene, DisplayBackend, SceneShape, SceneSource};
 use crate::preview_media::PreviewMedia;
 use crate::recording::graphics::{AdapterPreference, Device};
@@ -488,10 +489,13 @@ fn record_go_live_and_the_canvases_beside_them_show_every_kind_of_source() {
             },
             ..SceneShape::of_path(path)
         };
-        let capture = Arc::from(display.port(&clock, Some(&device)));
+        let captures = Captures {
+            video: Arc::from(display.port(&clock, Some(&device))),
+            regions: display.region_port(&clock, Some(&device)),
+        };
         let (parts, canvas) = stand_ins::with_devices(no_devices(), || {
             let scene = scene_source(&scenes);
-            assemble(&device, (display, capture), &clock, &scene, None, shape)
+            assemble(&device, captures, &clock, &scene, None, shape)
         });
         check_canvas(
             &format!("Record and Go Live {name}"),

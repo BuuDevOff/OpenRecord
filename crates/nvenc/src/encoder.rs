@@ -411,6 +411,19 @@ impl fmt::Debug for NvencEncoder {
     }
 }
 
+impl Drop for NvencEncoder {
+    /// The session closes with it: with the line of its opening, the log
+    /// tells how many run.
+    fn drop(&mut self) {
+        tracing::info!(
+            codec = ?self.settings.codec,
+            width = self.settings.width,
+            height = self.settings.height,
+            "NVENC encoder closed"
+        );
+    }
+}
+
 impl NvencEncoder {
     /// Open an encoder for `config` on `device`.
     ///

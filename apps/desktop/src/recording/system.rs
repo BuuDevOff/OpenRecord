@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
-    VideoCaptureConfig, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
+    RegionCapturePort, VideoCaptureConfig, VideoCapturePort, VideoCaptureSourceDescriptor,
+    VideoSourceKind,
 };
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, SceneComposer};
 use openrecord_application::ports::encoding::{
@@ -138,6 +139,7 @@ use crate::preview_media::devices;
 use crate::scene_inputs::SceneInputs;
 use crate::sound::{AppAudio, NoSound};
 use crate::widgets::Widgets;
+use canvases::Captures;
 use encoder_fallback::NotReady;
 use prepared::{PreparedSlot, SceneDevice};
 
@@ -416,7 +418,7 @@ pub struct SceneSource {
 
 /// `canvas` drawing every kind of source as the previews do, through the
 /// one [`SceneInputs`] of the app (ADR-0332): the region of a display
-/// source captured by `display`'s region port on `device` (ADR-0196),
+/// source captured by `regions` (ADR-0196),
 /// and the sources asked for through the reconnects of `scene` opened
 /// again (ADR-0197). Every canvas recorded, streamed or fed to the
 /// virtual camera passes here, and shows its scenes as they are arranged
@@ -424,12 +426,10 @@ pub struct SceneSource {
 fn with_scene_inputs(
     canvas: ProgramCanvas,
     scene: &SceneSource,
-    display: DisplayBackend,
-    clock: &Arc<dyn MediaClock>,
-    device: Option<&Arc<Device>>,
+    regions: Arc<dyn RegionCapturePort>,
 ) -> ProgramCanvas {
     SceneInputs::of_system(
-        Some(display.region_port(clock, device)),
+        Some(regions),
         devices::video_device_feeds(),
         scene.reconnects.clone(),
         scene.widgets.clone(),
@@ -446,7 +446,7 @@ fn with_scene_inputs(
 #[cfg(test)]
 fn assemble_scene(
     device: &Arc<Device>,
-    (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
+    captures: Captures,
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
@@ -454,7 +454,7 @@ fn assemble_scene(
 ) -> (Assembly, Arc<ProgramCanvas>) {
     assemble_with_game(
         device,
-        (display, capture),
+        captures,
         clock,
         scene,
         program,
@@ -467,7 +467,7 @@ fn assemble_scene(
 /// `game` asks for it (ADR-0364).
 fn assemble_with_game(
     device: &Arc<Device>,
-    (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
+    captures: Captures,
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
@@ -476,13 +476,11 @@ fn assemble_with_game(
 ) -> (Assembly, Arc<ProgramCanvas>) {
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     let canvas = Arc::new(with_scene_inputs(
-        device_canvas(device, scene, program, Some(capture), shape, clock)
+        device_canvas(device, scene, program, Some(captures.video), shape, clock)
             .with_game(game)
             .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _),
         scene,
-        display,
-        clock,
-        Some(device),
+        captures.regions,
     ));
     let converter = canvas.pass_through(FrameStorage::Gpu {
         backend: crate::recording::graphics::BACKEND,
@@ -990,10 +988,7 @@ impl SystemProgram {
         let scene = self.scene_in_use(prepared)?;
         let device = prepared.composer()?;
         let shape = shape();
-        let capture = (
-            prepared.display,
-            self.capture_port(prepared.display, device),
-        );
+        let capture = self.captures(prepared.display, device);
         let followed = self.followed();
         let (clock, followed) = (&self.clock, followed.as_ref());
         let path = prepared.path;

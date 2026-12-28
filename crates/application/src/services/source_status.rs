@@ -8,9 +8,10 @@
 //! a display or window capture with a target (Reconnect opens it again)
 //! and not drawn otherwise. A camera or capture card with a device waits
 //! for its device while it is unplugged, and is lost for the other
-//! problems of its session (ADR-0271). An open window source asks the
-//! [`ContentProtectionProbe`] whether the system draws it black or leaves
-//! it out of capture. While the preview is stopped nothing is known, so no
+//! problems of its session (ADR-0271). A window source that is open or
+//! waits for its first picture asks the [`ContentProtectionProbe`] whether
+//! the system draws it black or leaves it out of capture: a protected
+//! window may never deliver a picture. While the preview is stopped nothing is known, so no
 //! source has a status: an old "lost" is never shown.
 //!
 //! [`SourceReconnects`] carries Reconnect from the views to whatever holds
@@ -249,7 +250,9 @@ fn statuses_of(
         statuses.insert(entry.source, status);
     }
     for (id, status) in &mut statuses {
-        if *status != SourceStatus::Open {
+        // A protected window may deliver no picture at all, so one that
+        // waits for its first is asked about too.
+        if !matches!(status, SourceStatus::Open | SourceStatus::Waiting) {
             continue;
         }
         if let Some(SourceKind::Window {
