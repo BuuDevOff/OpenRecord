@@ -99,10 +99,13 @@ style sheet…** and **Reload the page**. The address is typed on the
 source's row; the lists then show the site only, since such addresses
 often hold a private token.
 
-- The page is drawn by the Microsoft Edge WebView2 Runtime of your
-  computer, in a process of its own that runs only while the source is
-  shown. If the runtime is missing, the source says so; Open Record does
-  not install it.
+- The page is drawn in a process of its own that runs only while the
+  source is shown, by what your computer has: the Microsoft Edge WebView2
+  Runtime on Windows, WebKit on macOS, and Chromium, Google Chrome,
+  Microsoft Edge, Brave or Vivaldi on Linux. If none is there, the source
+  says so; Open Record does not install one. A browser installed as a
+  Flatpak is not found.
+- Your own browser's history, cookies and passwords are not used.
 - **The page is muted**: its sound is not recorded, streamed or heard.
 - The page cannot open windows, download files, use the camera or the
   microphone, or be clicked. It keeps nothing: each time it opens, it

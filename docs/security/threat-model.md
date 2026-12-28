@@ -155,9 +155,11 @@ account is connected (`apps/desktop/src/stream_titles.rs`, ADR-0190).
 
 ### 5.5 Browser sources
 
-A browser source draws a web page through the system's WebView2 runtime,
-in a process of its own that exists only while a view shows the source
-(ADR-0313). No browser ships with Open Record.
+A browser source draws a web page through the system's WebView2 runtime on
+Windows (ADR-0313), its WebKit on macOS, and the user's own browser of the
+Chromium family, with an empty profile, on Linux (ADR-0399), in a process of
+its own that exists only while a view shows the source. No browser ships with
+Open Record. The table is about Windows; the differences follow it.
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
@@ -168,6 +170,22 @@ in a process of its own that exists only while a view shows the source
 | A page tracks the user, or leaves data on the disk. | I | Each process starts with an empty profile under the temporary folder, removed at its end or at the next page (`profile.rs`). | The page sees the computer's network address, and can reach the local network, as in any browser. |
 | An address with a private token leaks. | I | It is in no log and no `Debug` text; the interface shows its site only. | It is saved in the scene file, and leaves with an exported collection. |
 | An imported scene opens a page the user did not choose. | S | Imported addresses pass the same check as typed ones (`BrowserSource::problem`). "All browser sources" turns every page off, and a safe start opens none. | Importing a scene and showing it opens its pages without asking. |
+
+On Linux and macOS:
+
+- The browser's own sandbox is on, and Open Record adds none: outside it, the
+  page's process has the user's rights. It gets no environment variable and no
+  other handle than its pipes.
+- On Linux the browser is driven through two pipes, never a port. Every
+  request of the page, its frames and its workers passes the same rule on
+  addresses, redirects included.
+- On macOS a local page's folder has a scheme of its own, answered to the
+  documents of that folder only.
+- Nothing limits the processor time. On Linux the memory of the page's
+  processes is read once a second and ended past 2 GiB; on macOS it is not
+  limited.
+- On Linux the empty profile is in the user's cache folder, or in the snap's
+  own folder for Chromium's snap, and is removed at the page's end.
 
 ### 5.6 Chat
 
