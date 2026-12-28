@@ -31,11 +31,13 @@ use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
-    CaptureError, CaptureEvent, CaptureRegion, CaptureSourceId, PermissionKind, PermissionState,
-    RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSourceDescriptor, VideoSourceKind,
+    open_with_consent, CaptureError, CaptureEvent, CaptureRegion, CaptureSourceId, PermissionKind,
+    PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use openrecord_application::services::window_keys::find_window_source;
 use openrecord_capture::linux::portal::{MemoryTokens, PortalTokens};
+use openrecord_capture::linux::x11::{X11CapturePort, X11Problem};
 use openrecord_capture::linux::{display_capture_port_with, LinuxCapturePort};
 use openrecord_media_core::{FrameRate, SystemMediaClock, VideoFrame};
 
@@ -267,7 +269,12 @@ fn a_window_is_captured_until_it_closes_live() {
     let port = port(&Arc::default());
     let source = first(&port, VideoSourceKind::Window);
     assert_eq!(source.id, CaptureSourceId::new("linux.portal.window:1"));
-    let mut opened = block_on(port.open(&source, VideoCaptureConfig::default())).unwrap();
+    // As a scene opens it: found by its key alone, then with consent.
+    let listed = block_on(port.enumerate()).unwrap();
+    let found = find_window_source(&listed, source.id.as_str(), "an old title").unwrap();
+    assert_eq!(found.id, source.id);
+    let opening = open_with_consent(&port, found, VideoCaptureConfig::default());
+    let mut opened = block_on(opening).unwrap();
     opened.session.start().unwrap();
     assert_eq!(opened.events.recv().unwrap(), CaptureEvent::Started);
     let size = first(&port, VideoSourceKind::Window).native_resolution;
@@ -301,6 +308,14 @@ fn a_refusal_is_for_those_who_waited_and_not_for_ever_live() {
     println!("asked {} times for two captures", asked());
     choose("Monitor:");
     assert!(block_on(port.open(&source, VideoCaptureConfig::default())).is_ok());
+}
+
+/// The X server a Wayland desktop keeps for X11 programs shows nothing of
+/// the desktop.
+#[test]
+#[ignore = "needs a Wayland desktop with Xwayland; run with --ignored"]
+fn xwayland_is_not_taken_for_an_x11_desktop_live() {
+    assert_eq!(X11CapturePort::check(), Err(X11Problem::Xwayland));
 }
 
 /// Last by its name: it ends PipeWire.
