@@ -47,8 +47,9 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// H.264 constant quality (NVENC's `targetQuality`), the encoders' middle
 /// ground.
 const H264_QUALITY: u8 = 23;
-/// rav1e constant quality, as in the live recording of `TASK.md` 8.1a.
-const RAV1E_QUALITY: u8 = 40;
+/// rav1e constant quality: text on a recorded desktop stays readable at
+/// 640×360, which it was not at 40.
+const RAV1E_QUALITY: u8 = 26;
 /// The H.264 bitrate for a stream at 1920×1080 and 30 fps, when no
 /// destination's platform documents a lower limit (ADR-0072).
 const H264_STREAM_KBPS: u32 = 6_000;
@@ -727,7 +728,7 @@ mod tests {
         );
         assert_eq!(
             quality(VideoPath::SoftwareAv1),
-            RateControlMode::ConstantQuality { quality: 40 }
+            RateControlMode::ConstantQuality { quality: 26 }
         );
         let stream = |path: VideoPath, max_kbps| {
             path.encoder(ProgramRate::Stream { max_kbps })
