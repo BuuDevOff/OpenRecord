@@ -119,8 +119,13 @@ mod tests {
     }
 
     #[test]
-    fn the_status_is_read() {
+    #[ignore = "makes macOS ask for the microphone when nobody has answered yet"]
+    fn the_permission_is_read_live() {
         println!("microphone: {:?}", microphone());
+    }
+
+    #[test]
+    fn a_class_is_asked_for_its_methods() {
         let class = AnyClass::get(c"NSBundle").unwrap();
         assert!(answers(class, sel!(bundleIdentifier)));
         assert!(!answers(class, sel!(initStereoMixdownOfProcesses:)));
