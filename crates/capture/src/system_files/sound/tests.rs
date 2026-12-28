@@ -212,8 +212,9 @@ fn files_of_other_programs_are_heard_on_time() {
         let mut decoded = open(&path);
         let samples = rest(decoded.as_mut());
         println!("{name}: {} frames", samples.len());
-        // Where ffmpeg hears it: an old one writes Matroska a little late,
-        // and ADTS says nothing of what its encoder added.
+        // Where it was put, or where ffmpeg hears it: ADTS says nothing of
+        // what its encoder added. ffmpeg alone is no judge: Ubuntu 24.04's
+        // hears its own AAC in Matroska a packet late.
         let raw = folder.0.join("heard.raw");
         let args = ["-i", path.to_str().unwrap(), "-ar", "48000", "-ac", "2"];
         let args = [&args[..], &["-c:a", "pcm_f32le", "-f", "f32le"]].concat();
@@ -227,7 +228,8 @@ fn files_of_other_programs_are_heard_on_time() {
         let raw: Vec<f32> = raw.collect();
         let (theirs, _) = super::tests::beep(raw.as_chunks::<2>().0);
         let (ours, _) = super::tests::beep(&samples);
-        assert!(ours.abs_diff(theirs) <= 60, "{name}: {ours} and {theirs}");
+        let on_time = [48_000, theirs].iter().any(|at| ours.abs_diff(*at) <= 60);
+        assert!(on_time, "{name}: {ours} and {theirs}");
         check(name, &samples, 0, 1_300);
         assert!(
             samples.len().abs_diff(96_000) < 2_600,
