@@ -69,7 +69,7 @@ fn time_at(x: Pixels, bounds: Bounds<Pixels>, length: Duration) -> Duration {
 struct Scrubbing;
 
 /// What a drag shows under the pointer: nothing, the thumb moves instead.
-struct NoPreview;
+pub(super) struct NoPreview;
 
 impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<'_, Self>) -> impl IntoElement {

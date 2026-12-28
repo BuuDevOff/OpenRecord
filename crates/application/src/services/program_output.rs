@@ -79,6 +79,7 @@ use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
     PacingStats,
 };
+use crate::services::clip_storage::guessed_kbps;
 use crate::services::delay_live_audio::kept_lane::KeptMix;
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::destinations::{DestinationError, PublishTarget};
@@ -87,7 +88,7 @@ use crate::services::encode_loop::{
     EncodeProgress, EncodeSession, LatencyHistogram,
 };
 use crate::services::game_picture::{GamePicture, GAME_FRAME};
-use crate::services::live::delay::SlateSource;
+use crate::services::live::delay::{frames_per_second, SlateSource};
 use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
 use crate::services::mux_loop::timestamp_guard::{
     TimestampGuard, TimestampReport, TimestampReportHandle,
@@ -105,7 +106,7 @@ use crate::services::recording_audio::{
     timeline, AudioRecordingReport, AudioRuntime, OnDemand, OpenedAudio, OriginProbe,
     RecordingAudio,
 };
-use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError};
+use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError, StoredRates};
 use crate::services::streaming::{
     AudioSelection, RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
 };
@@ -1334,6 +1335,13 @@ impl ProgramPipeline {
     /// Costs the fan-out nothing but the references to the audio ahead of
     /// the video while nothing is attached.
     pub fn attach_replay(&self, replay: &Arc<ReplayBuffer>) -> bool {
+        let rates = self.stored_rates();
+        // Off the fan-out's lock: a file on the disk takes a moment to make.
+        // Under it, the store is only held once more.
+        let _awake = {
+            let hook = lock(&self.branches).store.as_ref().map(StoreTap::hook);
+            hook.and_then(|hook| replay.wake(&hook, rates))
+        };
         let mut branches = lock(&self.branches);
         if branches.closed {
             return false;
@@ -1346,7 +1354,7 @@ impl ProgramPipeline {
                 .chain(self.stored_tracks.iter().copied())
                 .collect();
             let hook = store.hook();
-            match replay.begin_shared(&hook, tracks.clone(), stored, self.extra_kbps()) {
+            match replay.begin_shared(&hook, tracks.clone(), stored, rates) {
                 Ok(()) => true,
                 Err(error) => {
                     warn!(%error, "the replay keeps its own memory");
@@ -1376,6 +1384,19 @@ impl ProgramPipeline {
         let mut branches = lock(&self.branches);
         if let Some(replay) = branches.replay.take() {
             replay.detach();
+        }
+    }
+
+    /// What this pipeline writes into the packet store.
+    fn stored_rates(&self) -> StoredRates {
+        let video = &self.video;
+        let frames_per_second = frames_per_second(video.frame_rate);
+        StoredRates {
+            video_kbps: video.bitrate_kbps.unwrap_or_else(|| {
+                guessed_kbps(video.codec, video.width, video.height, frames_per_second)
+            }),
+            frames_per_second,
+            extra_kbps: self.extra_kbps(),
         }
     }
 
@@ -2338,7 +2359,7 @@ impl ProgramOutputs {
         sink: MuxSink,
     ) -> Result<JoinHandle<Result<MuxSummary, ReplayError>>, ReplayError> {
         let replay = self.replay().ok_or(ReplayError::Empty)?;
-        let clip = replay.snapshot()?;
+        let clip = replay.take()?;
         spawn_save(clip, Arc::clone(&self.muxing), container, sink)
             .map_err(|error| ReplayError::Thread(error.to_string()))
     }

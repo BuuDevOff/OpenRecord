@@ -413,6 +413,18 @@ const TABLE: &[(Key, &str)] = &[
         "Limit the space clips take",
     ),
     (
+        Key::ClipOnDisk,
+        "Keep long clips on the disk",
+    ),
+    (
+        Key::ClipOnDiskHelp,
+        "The last moments wait in a file in the folder of Instant Delay instead of memory, so a length of several minutes is kept whole. The disk is written all the while clips are on. The file is removed when Open Record quits.",
+    ),
+    (
+        Key::ClipOnDiskNow,
+        "The file takes {size}\u{a0}GB now.",
+    ),
+    (
         Key::ClipLimitHelp,
         concat!("After a warning, the oldest clips go to the ", openrecord_application::recycle_bin_name!(), ", where they use the disk until you empty it. Favorites stay and do not count."),
     ),

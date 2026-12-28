@@ -3,6 +3,7 @@
 //! deletions, and all of it from the keyboard. Nothing is read from the disk and nothing is heard.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -15,7 +16,10 @@ use openrecord_application::ports::clip_player::{
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::PreviewFrame;
 use openrecord_application::ports::recording_library::{LibraryEntry, LibraryKind, LibraryState};
+use openrecord_application::ports::remux::edit::TallFrame;
+use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::picture_fit::Fitted;
+use openrecord_application::services::remux::RemuxFailure;
 use openrecord_application::stand_ins::InMemoryClipBook;
 
 use super::photo::Zoom;
@@ -103,9 +107,9 @@ impl ClipPlayer for FakePlayer {
     fn picture(&self) -> Option<Arc<PreviewFrame>> {
         (self.state.lock().unwrap().phase == ClipPhase::Ready).then(|| {
             Arc::new(PreviewFrame {
-                width: 4,
-                height: 2,
-                bgra: Arc::from(vec![128; 32]),
+                width: 64,
+                height: 36,
+                bgra: Arc::from(vec![128; 64 * 36 * 4]),
                 sequence: 1,
             })
         })
@@ -826,4 +830,128 @@ fn a_part_is_saved_between_the_two_places_chosen() {
         !opened.is_drawn("library-trim-save"),
         "a photo has no parts"
     );
+}
+
+/// Choose the part from 40 seconds to the end of the first file.
+fn a_part_chosen(opened: &mut Opened) -> (Duration, Duration) {
+    opened.click("library-line-0");
+    let clip = opened.tab.read_with(&opened.cx, |tab, _| tab.clip.clone());
+    opened.cx.update(|window, cx| {
+        clip.update(cx, |clip, cx| {
+            clip.seek(Duration::from_secs(40), window, cx);
+        });
+    });
+    frames(&mut opened.cx, 2);
+    opened.click("library-trim-start");
+    (Duration::from_secs(40), Duration::from_secs(600))
+}
+
+#[test]
+fn an_exact_part_that_cannot_be_is_offered_from_a_keyframe() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.click("library-trim-exact");
+    assert_eq!(opened.remux.exact.lock().unwrap().len(), 0, "no part yet");
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
+    assert_eq!(*opened.remux.exact.lock().unwrap(), [part]);
+    assert!(opened.is_drawn("library-message"));
+    assert!(!opened.is_drawn("library-trim-offer"));
+
+    // The keyframe cut is there for the keyboard too, once.
+    *opened.remux.refuses.lock().unwrap() = Some(RemuxFailure::Remux(RemuxError::Differs));
+    opened.click("library-trim-exact");
+    assert!(opened.is_drawn("library-trim-offer"));
+    opened.click("library-trim-end");
+    assert!(!opened.is_drawn("library-trim-offer"), "of another part");
+    opened.click("library-line-1");
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
+    assert_eq!(opened.cuts().len(), 0, "nothing is written unasked");
+    let offer = opened
+        .tab
+        .read_with(&opened.cx, |tab, _| tab.trim.offer_stop.clone());
+    opened.cx.update(|window, cx| window.focus(&offer, cx));
+    press(&mut opened.cx, "enter");
+    assert_eq!(opened.cuts(), [part]);
+    assert!(!opened.is_drawn("library-trim-offer"));
+
+    // A failure a keyframe does not help with offers nothing.
+    *opened.remux.refuses.lock().unwrap() = Some(RemuxFailure::Remux(RemuxError::Full));
+    opened.click("library-trim-exact");
+    assert!(!opened.is_drawn("library-trim-offer"));
+}
+
+#[test]
+fn a_system_that_encodes_no_picture_again_keeps_the_keyframe_cut() {
+    let mut opened = opened();
+    opened.remux.no_edits.store(true, Ordering::SeqCst);
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
+    assert_eq!(opened.remux.exact.lock().unwrap().len(), 0);
+    opened.click("library-trim-save");
+    assert_eq!(opened.cuts(), [part]);
+}
+
+#[test]
+fn a_vertical_version_is_framed_over_the_picture_and_saved() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.click("library-tall-open");
+    assert!(opened.is_drawn("library-tall-frame"));
+    let place = |opened: &mut Opened, id| opened.cx.debug_bounds(id).expect("it is drawn");
+    let frame = place(&mut opened, "library-tall-frame");
+    let shape = f32::from(frame.size.width) / f32::from(frame.size.height);
+    assert!((shape - 9.0 / 16.0).abs() < 0.01, "{shape}");
+    let picture = place(&mut opened, "library-tall");
+    let middle = |place: gpui::Bounds<gpui::Pixels>| f32::from(place.center().x);
+    assert!((middle(frame) - middle(picture)).abs() < 1.0);
+
+    // The frame has the focus: the keyboard moves it, then saves.
+    press(&mut opened.cx, "end");
+    let right = place(&mut opened, "library-tall-frame");
+    assert!(f32::from((right.right() - picture.right()).abs()) < 1.0);
+    press(&mut opened.cx, "left");
+    opened.asked();
+    opened.click("library-tall-save");
+    assert_eq!(
+        *opened.remux.tall.lock().unwrap(),
+        [(
+            (Duration::ZERO, Duration::from_secs(601)),
+            TallFrame::new(980)
+        )],
+        "the whole video when no part is chosen"
+    );
+    assert!(!opened.is_drawn("library-tall-frame"));
+    assert!(opened.is_drawn("library-message"));
+
+    // Of the part chosen; a press moves the frame and does not play.
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-tall-open");
+    opened.asked();
+    opened.click("library-tall");
+    assert_eq!(opened.asked(), [""; 0]);
+    opened.click("library-tall-save");
+    let last = opened.remux.tall.lock().unwrap().last().copied();
+    assert_eq!(last, Some((part, TallFrame::MIDDLE)));
+
+    // Escape takes the frame away, and only then closes the file.
+    opened.click("library-tall-open");
+    press(&mut opened.cx, "escape");
+    assert!(!opened.is_drawn("library-tall-frame"));
+    assert!(opened.is_drawn("library-panel"));
+    // The first one hides the tooltip of the button that has the focus.
+    press(&mut opened.cx, "escape");
+    press(&mut opened.cx, "escape");
+    assert!(!opened.is_drawn("library-panel"));
+    assert_eq!(opened.remux.tall.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn no_vertical_version_is_framed_where_nothing_encodes_it() {
+    let mut opened = opened();
+    opened.remux.no_edits.store(true, Ordering::SeqCst);
+    opened.click("library-line-0");
+    opened.click("library-tall-open");
+    assert!(!opened.is_drawn("library-tall-frame"));
 }

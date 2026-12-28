@@ -120,7 +120,8 @@ reads those names.
 
 ## Not there yet
 
-- Linux and macOS capture, audio devices, recording and streaming.
+- On Linux and macOS: the clipping features that follow a game, the icon near
+  the clock and starting with the system. A virtual camera on macOS.
 - Arranging sources by hand on the Mobile canvas.
 - Alerts for new followers and donations.
 - An online plugin registry for the Marketplace tab, and plugins that add

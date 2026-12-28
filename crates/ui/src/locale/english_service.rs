@@ -811,6 +811,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The converted file could not be written.",
     ),
     (
+        Key::ServiceEditOtherSettings,
+        "This video was encoded with other settings than those of now.",
+    ),
+    (
+        Key::ServiceEditNotHere,
+        "Pictures cannot be encoded again on this system yet.",
+    ),
+    (
+        Key::ServiceEditNoEncoder,
+        "The encoder could not encode the pictures again.",
+    ),
+    (
+        Key::ServiceEditHdr,
+        "An HDR video can only be cut at a keyframe.",
+    ),
+    (
+        Key::ServiceEditAlreadyTall,
+        "This video is already vertical.",
+    ),
+    (
+        Key::ServiceEditOtherPictures,
+        "The pictures of this video could not be read one by one.",
+    ),
+    (
         Key::ServiceThereIsNotEnoughFreeDiskSpaceTo,
         "There is not enough free disk space to convert the recording.",
     ),
@@ -2223,6 +2247,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceClipOneCanvas,
         "Only one of the two canvases was saved. {reason}",
+    ),
+    (
+        Key::ServiceClipsNoDisk,
+        "Clips cannot be kept on the disk here: they stay in memory.",
+    ),
+    (
+        Key::ServiceClipsDiskFailed,
+        "The file of the clips could not be made: they stay in memory.",
+    ),
+    (
+        Key::ServiceClipsDiskFull,
+        "The disk is full: clips stay in memory.",
+    ),
+    (
+        Key::ServiceClipsNoFolder,
+        "The folder of Instant Delay cannot be used: clips stay in memory. Choose another one on the Instant Delay page of Settings.",
+    ),
+    (
+        Key::ServiceClipsNeedGbOnDisk,
+        "Clips need {needed} GB on disk and {available} GB are free: they stay in memory.",
     ),
     (
         Key::ServiceClipsNeedAnEncoder,

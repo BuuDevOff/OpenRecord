@@ -12,11 +12,17 @@ use super::tests::{audio_track, video_track};
 use super::*;
 use crate::ports::encoding::{PacketFraming, VideoCodec};
 use crate::ports::packet_store::{MediumError, PacketMedium, PacketMediumSource, StoreNeeds};
+use crate::ports::recorder::RecordedTracks;
 use crate::services::packet_store::hook::{Holder, HookSettings, StoreTap};
 use crate::services::packet_store::MemoryMedium;
 
 const DELAY_BYTES: u64 = 32 * MIB;
-const GOP: i64 = 30;
+pub(super) const GOP: i64 = 30;
+pub(super) const RATES: StoredRates = StoredRates {
+    video_kbps: 240,
+    frames_per_second: 30,
+    extra_kbps: 160,
+};
 
 /// Memory of the replay's cap, or a delay's larger storage.
 #[derive(Debug)]
@@ -36,8 +42,8 @@ impl PacketMediumSource for Media {
 
 /// The program's pipeline feeding the shared store: the video, the
 /// stream's mix (track 1) and one track of the recording alone (track 2).
-struct Rig {
-    hook: Arc<StoreHook>,
+pub(super) struct Rig {
+    pub(super) hook: Arc<StoreHook>,
     clock: Arc<ManualMediaClock>,
     tap: StoreTap,
     frame: i64,
@@ -48,7 +54,11 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let hook = Arc::new(StoreHook::new(Arc::new(Media), HookSettings::default()));
+        Self::over(Arc::new(Media))
+    }
+
+    pub(super) fn over(media: Arc<dyn PacketMediumSource>) -> Self {
+        let hook = Arc::new(StoreHook::new(media, HookSettings::default()));
         let clock = Arc::new(ManualMediaClock::new());
         let tap = Self::tap(&hook, &clock);
         Self {
@@ -71,7 +81,7 @@ impl Rig {
 
     /// Encode `frames` frames, a keyframe each second, each stored before
     /// the next.
-    fn run(&mut self, frames: i64) {
+    pub(super) fn run(&mut self, frames: i64) {
         for _ in 0..frames {
             let at = Timestamp::new(self.frame * 3_000, 90_000);
             self.clock.set(at).unwrap();
@@ -128,7 +138,7 @@ fn replay(rig: &Rig, seconds: u32) -> ReplayBuffer {
             &rig.hook,
             vec![video_track(), audio_track(), audio_track()],
             vec![0, 2, 1],
-            160,
+            RATES,
         )
         .expect("on the program's store");
     replay
@@ -217,7 +227,7 @@ fn a_new_pipeline_begins_a_new_window_and_a_detached_replay_keeps_the_old_one() 
             &rig.hook,
             vec![video_track(), audio_track(), audio_track()],
             vec![0, 2, 1],
-            160,
+            RATES,
         )
         .expect("again");
     assert_eq!(rig.hook.status().activations, 1, "the store stayed awake");
@@ -243,7 +253,8 @@ fn tracks_without_a_stored_track_each_are_refused() {
     let rig = Rig::new();
     let replay = ReplayBuffer::default();
     for stored in [vec![0], vec![1, 0], vec![]] {
-        let refused = replay.begin_shared(&rig.hook, vec![video_track(), audio_track()], stored, 0);
+        let refused =
+            replay.begin_shared(&rig.hook, vec![video_track(), audio_track()], stored, RATES);
         assert!(matches!(refused, Err(ReplayError::Tracks)));
     }
     assert!(!rig.hook.status().active);

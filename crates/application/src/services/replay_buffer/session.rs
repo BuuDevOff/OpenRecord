@@ -21,11 +21,14 @@ use bytes::Bytes;
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::Timestamp;
 
-use super::{lock, ReplaySettings};
+use super::clip::InOrder;
+use super::{lock, ReplayError, ReplaySettings};
+use crate::ports::clips::ClipStorage;
 use crate::ports::encoding::EncodedPacket;
-use crate::ports::muxing::{TrackConfig, TrackIndex};
-use crate::ports::packet_store::ReplayNeed;
-use crate::services::packet_store::hook::{HookError, StoreHold, StoreHook};
+use crate::ports::muxing::{ContainerWriter, TrackConfig, TrackIndex};
+use crate::ports::packet_store::{ReplayDisk, ReplayNeed};
+use crate::services::clip_storage::MAX_VIDEO_KBPS;
+use crate::services::packet_store::hook::{HookError, MoveProgress, StoreHold, StoreHook};
 use crate::services::packet_store::{
     Cursor, Epoch, KeyframeEntry, MemoryMedium, PacketStore, Read, StoreError, StoreSettings,
     StoreWriter, StoredPacket, HEADER_LEN,
@@ -224,12 +227,79 @@ impl Session {
     }
 }
 
+/// What the program's pipeline writes into the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StoredRates {
+    /// The video's rate, in kilobits per second: the encoder's own, or a
+    /// guess when it keeps a quality
+    /// ([`guessed_kbps`](crate::services::clip_storage::guessed_kbps)).
+    pub video_kbps: u32,
+    /// Video frames per second, rounded up.
+    pub frames_per_second: u32,
+    /// The tracks stored for the replay alone, in kilobits per second.
+    pub extra_kbps: u32,
+}
+
 /// What the replay buffer asks of the shared store.
-fn need(settings: ReplaySettings, extra_kbps: u32) -> ReplayNeed {
+pub(super) fn need(settings: ReplaySettings, rates: StoredRates) -> ReplayNeed {
     ReplayNeed {
         seconds: settings.seconds(),
         max_bytes: settings.max_bytes(),
-        extra_kbps,
+        extra_kbps: rates.extra_kbps,
+        disk: settings.is_on_disk().then_some(ReplayDisk {
+            video_kbps: rates.video_kbps.clamp(1, MAX_VIDEO_KBPS),
+            frames_per_second: rates.frames_per_second,
+            or_memory: true,
+        }),
+    }
+}
+
+/// How much longer than the replay a save's cursor keeps content, in
+/// seconds: the store goes on writing while the save reads.
+const SAVE_ROOM: u32 = 30;
+
+/// A window left in the store until it is written.
+#[derive(Debug, Clone)]
+pub(super) struct Stored {
+    view: View,
+    /// Keep the store on the medium it has meanwhile.
+    _holds: Arc<[StoreHold]>,
+}
+
+impl Stored {
+    /// How long the window is; `None` when nothing is held.
+    pub(super) fn span(&self) -> Option<Duration> {
+        self.view.window().map(|(_, span)| span)
+    }
+
+    /// The bytes of the store from the window's start.
+    pub(super) fn bytes(&self) -> u64 {
+        self.view
+            .start()
+            .map_or(0, |key| self.view.head.saturating_sub(key.position))
+    }
+
+    /// Keep the last `length` alone.
+    pub(super) fn shorten(&mut self, length: Duration) {
+        self.view.length = self.view.length.min(nanos(length));
+    }
+
+    /// Keep the tracks that have a place in `places`, which are in order.
+    pub(super) fn keep(&mut self, places: &[Option<usize>]) {
+        if let Some(tracks) = &self.view.tracks {
+            self.view.tracks = Some(
+                tracks
+                    .iter()
+                    .zip(places)
+                    .filter_map(|(track, place)| place.map(|_| *track))
+                    .collect(),
+            );
+        }
+    }
+
+    /// Write the window and return its length.
+    pub(super) fn write(&self, writer: &mut dyn ContainerWriter) -> Result<Duration, ReplayError> {
+        self.view.write(writer)
     }
 }
 
@@ -241,7 +311,11 @@ pub(super) struct Shared {
     hook: Arc<StoreHook>,
     /// Keeps the store awake; dropped after the cursor.
     _hold: StoreHold,
-    extra_kbps: u32,
+    rates: StoredRates,
+    /// The bytes the store missed when it was last given more room.
+    short: u64,
+    /// The disk refused more room: it is not asked again.
+    full: bool,
     /// The store's track of each track of the replay.
     tracks: Arc<[TrackIndex]>,
     /// Nothing before this position belongs to the replay: an earlier
@@ -254,41 +328,129 @@ pub(super) struct Shared {
 
 impl Shared {
     /// A cursor of the store of `hook` that keeps `settings.seconds()`,
-    /// for a replay whose tracks are the store's `tracks`; `extra_kbps` is
-    /// what the store takes for the replay alone.
+    /// for a replay whose tracks are the store's `tracks`, written at
+    /// `rates`.
     pub(super) fn new(
         hook: &Arc<StoreHook>,
         settings: ReplaySettings,
         tracks: Vec<TrackIndex>,
-        extra_kbps: u32,
+        rates: StoredRates,
     ) -> Result<Self, HookError> {
-        let hold = hook.hold_replay(need(settings, extra_kbps))?;
+        let hold = hook.hold_replay(need(settings, rates))?;
         let store = hold.store().ok_or_else(|| {
             HookError::Thread("the packet store went to sleep as it was taken".to_owned())
         })?;
         let cursor = store
             .open_cursor(delay_of(settings))
             .map_err(|error| HookError::Thread(error.to_string()))?;
-        let from = store.stats().newest;
+        let stats = store.stats();
         Ok(Self {
             cursor: Arc::new(Mutex::new(cursor)),
             store,
             hook: Arc::clone(hook),
             _hold: hold,
-            extra_kbps,
+            rates,
+            short: stats.short_bytes,
+            full: false,
             tracks: tracks.into(),
-            from,
+            from: stats.newest,
             until: None,
         })
     }
 
     /// Keep what `settings` say from now on. A medium that cannot be made
     /// leaves the one in use.
-    pub(super) fn set_settings(&self, settings: ReplaySettings) {
-        if let Err(error) = self.hook.refit_replay(need(settings, self.extra_kbps)) {
+    pub(super) fn set_settings(&mut self, settings: ReplaySettings) {
+        if let Err(error) = self.hook.refit_replay(need(settings, self.rates)) {
             tracing::warn!(%error, "the replay keeps the memory it had");
         }
+        self.full = false;
         lock(&self.cursor).set_delay(delay_of(settings));
+    }
+
+    /// Give the file on the disk room for the rate the encoder turned out
+    /// to have, once the file was too small for the length. A disk that
+    /// refuses leaves the file there is, which holds less than asked.
+    pub(super) fn grow(&mut self, settings: ReplaySettings) {
+        if self.full
+            || !matches!(self.storage(), ClipStorage::Disk { .. })
+            || self.hook.move_progress() == MoveProgress::Moving
+        {
+            return;
+        }
+        let stats = self.store.stats();
+        if stats.short_bytes <= self.short || stats.span < Duration::from_secs(1) {
+            return;
+        }
+        self.short = stats.short_bytes;
+        let bits = u128::from(stats.held_bytes) * 8;
+        let kbps = u32::try_from(bits / stats.span.as_millis().max(1)).unwrap_or(u32::MAX);
+        // A quarter more, so that a busier scene still fits.
+        let wanted = kbps.max(self.rates.video_kbps);
+        let wanted = wanted.saturating_add(wanted / 4).min(MAX_VIDEO_KBPS);
+        if wanted <= self.rates.video_kbps {
+            return;
+        }
+        let rates = StoredRates {
+            video_kbps: wanted,
+            ..self.rates
+        };
+        let mut larger = need(settings, rates);
+        if let Some(disk) = &mut larger.disk {
+            disk.or_memory = false;
+        }
+        match self.hook.refit_replay(larger) {
+            Ok(()) => {
+                tracing::info!(video_kbps = wanted, "the clips' file is made larger");
+                self.rates = rates;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the clips' file stays as it is and holds less than asked");
+                self.full = true;
+            }
+        }
+    }
+
+    /// What the store is sized for.
+    pub(super) fn rates(&self) -> StoredRates {
+        self.rates
+    }
+
+    /// Where a store wanted on the disk is.
+    pub(super) fn storage(&self) -> ClipStorage {
+        if let Some(why) = self.hook.replay_in_memory() {
+            return ClipStorage::Refused(why);
+        }
+        ClipStorage::Disk {
+            bytes: self.store.stats().capacity,
+        }
+    }
+
+    /// Whether the store may hold more than the memory cap of `settings`.
+    pub(super) fn outgrows(&self, settings: ReplaySettings) -> bool {
+        self.store.stats().capacity > settings.max_bytes()
+    }
+
+    /// The window of `settings` left in the store, read through a cursor of
+    /// its own; `None` while nothing is held.
+    pub(super) fn stored(
+        &self,
+        settings: ReplaySettings,
+        frame: i64,
+    ) -> Result<Option<Stored>, StoreError> {
+        let holds = self.hook.hold_as_held();
+        let room = settings.seconds().saturating_add(SAVE_ROOM);
+        let cursor = self.store.open_cursor(
+            StreamDelay::from_seconds(room.min(StreamDelay::MAX_SECONDS))
+                .unwrap_or(StreamDelay::MAX),
+        )?;
+        Ok(self.view(settings, frame).map(|view| Stored {
+            view: View {
+                cursor: Arc::new(Mutex::new(cursor)),
+                ..view
+            },
+            _holds: holds.into(),
+        }))
     }
 
     /// The pipeline feeds the replay no more: the window ends here.
@@ -408,6 +570,10 @@ impl View {
         mut visit: impl FnMut(&mut T, Visited<'_>),
     ) -> Result<Option<Window<T>>, StoreError> {
         let mut cursor = lock(&self.cursor);
+        let mut visit = |gathered: &mut T, visited: Visited<'_>| {
+            visit(gathered, visited);
+            Ok::<(), StoreError>(())
+        };
         let mut last = None;
         for _ in 0..ATTEMPTS {
             let Some(key) = self.start() else {
@@ -437,16 +603,56 @@ impl View {
         }))
     }
 
+    /// Write the window into `writer` as it is read, in decoding time
+    /// order, and return its length. It starts at a later keyframe when the
+    /// store let the first one go before anything was written.
+    fn write(&self, writer: &mut dyn ContainerWriter) -> Result<Duration, ReplayError> {
+        let mut cursor = lock(&self.cursor);
+        for _ in 0..ATTEMPTS {
+            let Some((key, span)) = self.window() else {
+                break;
+            };
+            let mut order = InOrder::new(&mut *writer, key.dts);
+            let read = self.read_from(
+                &mut cursor,
+                key,
+                true,
+                &mut order,
+                &mut |order: &mut InOrder<'_>, visited: Visited<'_>| match visited.payload {
+                    Some(payload) => Ok(order.push(visited.track, visited.packet.packet(payload))?),
+                    None => Ok(()),
+                },
+            );
+            match read {
+                Ok(true) => {
+                    order.write_until(i64::MAX)?;
+                    return Ok(span);
+                }
+                Ok(false) => {}
+                Err(ReplayError::Store(StoreError::Overrun { .. })) if !order.wrote => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ReplayError::Empty)
+    }
+
+    /// The keyframe the window starts at, and how long it is.
+    fn window(&self) -> Option<(KeyframeEntry, Duration)> {
+        let key = self.start()?;
+        let span = self.end?.saturating_sub(key.capture.ticks);
+        Some((key, Duration::from_nanos(u64::try_from(span).unwrap_or(0))))
+    }
+
     /// One read of the window from `key`; `false` when `key` was let go
     /// before the cursor reached it.
-    fn read_from<T: Default>(
+    fn read_from<T, E: From<StoreError>>(
         &self,
         cursor: &mut Cursor,
         key: KeyframeEntry,
         payloads: bool,
         gathered: &mut T,
-        visit: &mut impl FnMut(&mut T, Visited<'_>),
-    ) -> Result<bool, StoreError> {
+        visit: &mut impl FnMut(&mut T, Visited<'_>) -> Result<(), E>,
+    ) -> Result<bool, E> {
         let Ok(key_dts) = key.dts.as_nanos() else {
             return Ok(false);
         };
@@ -505,7 +711,7 @@ impl View {
                     packet: &packet,
                     payload,
                 },
-            );
+            )?;
         }
         Ok(true)
     }

@@ -694,6 +694,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le fichier converti n’a pas pu être écrit.",
     ),
     (
+        Key::ServiceEditOtherSettings,
+        "Cette vidéo a été encodée avec d’autres réglages que ceux d’aujourd’hui.",
+    ),
+    (
+        Key::ServiceEditNotHere,
+        "Les images ne peuvent pas encore être réencodées sur ce système.",
+    ),
+    (
+        Key::ServiceEditNoEncoder,
+        "L’encodeur n’a pas pu réencoder les images.",
+    ),
+    (
+        Key::ServiceEditHdr,
+        "Une vidéo HDR ne peut être coupée qu’à une image clé.",
+    ),
+    (
+        Key::ServiceEditAlreadyTall,
+        "Cette vidéo est déjà verticale.",
+    ),
+    (
+        Key::ServiceEditOtherPictures,
+        "Les images de cette vidéo n’ont pas pu être lues une par une.",
+    ),
+    (
         Key::ServiceThereIsNotEnoughFreeDiskSpaceTo,
         "Il n’y a pas assez d’espace disque libre pour convertir l’enregistrement.",
     ),
@@ -2169,6 +2193,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceClipOneCanvas,
         "Un seul des deux canevas a été enregistré. {reason}",
+    ),
+    (
+        Key::ServiceClipsNoDisk,
+        "Les clips ne peuvent pas être gardés sur le disque ici\u{a0}: ils restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsDiskFailed,
+        "Le fichier des clips n’a pas pu être créé\u{a0}: ils restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsDiskFull,
+        "Le disque est plein\u{a0}: les clips restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsNoFolder,
+        "Le dossier du délai instantané est inutilisable\u{a0}: les clips restent en mémoire. Choisissez-en un autre sur la page Délai instantané des paramètres.",
+    ),
+    (
+        Key::ServiceClipsNeedGbOnDisk,
+        "Les clips demandent {needed}\u{a0}Go sur le disque et {available}\u{a0}Go sont libres\u{a0}: ils restent en mémoire.",
     ),
     (
         Key::ServiceClipsNeedAnEncoder,

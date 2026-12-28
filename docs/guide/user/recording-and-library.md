@@ -164,7 +164,8 @@ that nothing is being kept: point at the button to read why. Open Record tries
 again every few seconds.
 
 - The sound of your recorded tracks is captured, a microphone included, and
-  everything in your scene when it is what clips show, a camera included. Nothing is written to the disk until you save a clip.
+  everything in your scene when it is what clips show, a camera included. Nothing is written to the disk
+  until you save a clip, unless you keep long clips on the disk.
 - The setting is kept, so clips are ready again at the next start. In safe
   mode they stay off.
 - It needs an H.264 encoder on the graphics card, which works for as long as
@@ -177,12 +178,17 @@ again every few seconds.
 - When a game or another program fills the screen in front, clips show it
   instead of your scene. Recordings and streams always show your scene, and so
   do clips while one runs. **Show the full-screen game** turns this off.
+- **Keep long clips on the disk** keeps the last moments in a file of the
+  Instant Delay folder instead of memory, so that **Replay length** is kept whole
+  up to 20 minutes whatever **Replay memory** says. The disk is written all the
+  while clips are on. The page shows the size of the file, or why the clips stay
+  in memory when the disk refuses.
 - **Canvas of clips** chooses the PC canvas, the Mobile one or both. With both,
   a clip makes two files, the second ending in `.mobile`, and clips take twice
   the memory and a second encoder. The Mobile canvas must be on in Settings >
   Video, and shows its scene, never the full-screen game.
 - **Audio tracks** chooses what a clip holds. Until you save one, every recorded
-  track stays in memory.
+  track is kept ready.
 - Shift+F8, Ctrl+F8 and Alt+F8 save the last 15, 30 and 60 seconds. You can
   change the lengths, but a clip is never longer than what is held.
 - A notice over the game and a short sound tell you whether a clip was saved.
@@ -248,6 +254,17 @@ out, whatever its name.
   new file with `.cut` in its name, and the first one stays as it is. Nothing
   is encoded again, so the part may start a few seconds before the place
   chosen.
+- **Save the exact part** starts and ends on the exact pictures. Only the few
+  pictures the cut needs are encoded again, with the encoder of your
+  recordings. When the video was made with another encoder or other settings,
+  or in HDR, the app says so and offers to save the part from a little
+  earlier instead. On Windows only for now.
+- **Vertical version** makes a 9:16 copy of a video for phones. A frame
+  appears over the picture: drag it, or move it with the arrow keys, Page Up,
+  Page Down, Home and End, then press **Save the vertical version**. It holds
+  the part you chose, or the whole video. The new file has `.vertical` in its
+  name, and the first one stays as it is. Every picture is encoded again, so
+  a long video takes time; **Cancel** stops it. On Windows only for now.
 - Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
   turn the wheel to move over it.
 - A replay you renamed is listed with the recordings.

@@ -841,6 +841,18 @@ keys! {
     ServiceTheConversionWasCancelled = "service.the_conversion_was_cancelled",
     ServiceTheRecordingChangedTryAgain = "service.the_recording_changed_try_again",
     ServiceTheConvertedFileCouldNotBe = "service.the_converted_file_could_not_be",
+    /// An exact cut: the encoder does not match the file.
+    ServiceEditOtherSettings = "service.edit_other_settings",
+    /// An edit: nothing encodes pictures here.
+    ServiceEditNotHere = "service.edit_not_here",
+    /// An edit: the encoder failed.
+    ServiceEditNoEncoder = "service.edit_no_encoder",
+    /// An exact cut of an HDR video.
+    ServiceEditHdr = "service.edit_hdr",
+    /// A tall version of a tall video.
+    ServiceEditAlreadyTall = "service.edit_already_tall",
+    /// An edit: the reader gave other pictures.
+    ServiceEditOtherPictures = "service.edit_other_pictures",
     ServiceThereIsNotEnoughFreeDiskSpaceTo = "service.there_is_not_enough_free_disk_space_to",
     ServiceFreeSpaceFellUnderTheStop = "service.free_space_fell_under_the_stop",
     ServiceThereIsNotEnoughFreeDiskSpaceToExport = "service.there_is_not_enough_free_disk_space_to_export",
@@ -1220,6 +1232,16 @@ keys! {
     ServiceClipsNeedMobile = "service.clips_need_mobile",
     /// One canvas of a clip was not saved.
     ServiceClipOneCanvas = "service.clip_one_canvas",
+    /// Nothing keeps clips on the disk on this system.
+    ServiceClipsNoDisk = "service.clips_no_disk",
+    /// The file of the clips failed.
+    ServiceClipsDiskFailed = "service.clips_disk_failed",
+    /// No room for the clips' file.
+    ServiceClipsDiskFull = "service.clips_disk_full",
+    /// The folder takes no file.
+    ServiceClipsNoFolder = "service.clips_no_folder",
+    /// Too little space for the clips' file.
+    ServiceClipsNeedGbOnDisk = "service.clips_need_gb_on_disk",
     ServiceClipsCouldNotStart = "service.clips_could_not_start",
 
     /// The language section's header.
@@ -1479,6 +1501,12 @@ keys! {
     ClipProgramsNotKept = "settings.recording.clips.programs.not_kept",
     /// The switch that limits the space of clips.
     ClipLimit = "settings.recording.clips.limit",
+    /// Keeps the content of clips on the disk.
+    ClipOnDisk = "settings.recording.clips.on_disk",
+    /// Help of the switch.
+    ClipOnDiskHelp = "settings.recording.clips.on_disk.help",
+    /// The size of the file.
+    ClipOnDiskNow = "settings.recording.clips.on_disk.now",
     /// Under it.
     ClipLimitHelp = "settings.recording.clips.limit.help",
     /// The field of the limit.
@@ -3459,6 +3487,44 @@ keys! {
     LibraryTrimCancelled = "library.trim.cancelled",
     /// The part was not saved.
     LibraryTrimNotSaved = "library.trim.not_saved",
+    /// Library: save the part from its exact frame.
+    LibraryTrimExact = "library.trim.exact",
+    /// Library: what the exact part does.
+    LibraryTrimExactHint = "library.trim.exact.hint",
+    /// Library: no picture can be encoded again here.
+    LibraryEditsUnavailable = "library.trim.edits_unavailable",
+    /// Library: the exact part could not be saved.
+    LibraryTrimOffer = "library.trim.offer",
+    /// Library: save the part from the keyframe before.
+    LibraryTrimOfferSave = "library.trim.offer.save",
+    /// Library: frame a vertical version of the video.
+    LibraryTall = "library.tall.open",
+    /// Library: what the vertical version is.
+    LibraryTallHint = "library.tall.open.hint",
+    /// Library: the video shows no picture yet.
+    LibraryTallNoPicture = "library.tall.no_picture",
+    /// Library: the video is not wider than a vertical one.
+    LibraryTallAlready = "library.tall.already",
+    /// Library: the frame over the picture, for a screen reader.
+    LibraryTallFrame = "library.tall.frame",
+    /// Library: where the frame is.
+    LibraryTallWhere = "library.tall.where",
+    /// Library: how to move the frame.
+    LibraryTallMove = "library.tall.move",
+    /// Library: save the vertical version.
+    LibraryTallSave = "library.tall.save",
+    /// Library: what saving it does.
+    LibraryTallSaveHint = "library.tall.save.hint",
+    /// Library: take the frame away.
+    LibraryTallCancelHint = "library.tall.cancel.hint",
+    /// Library: the vertical version was saved.
+    LibraryTallSaved = "library.tall.saved",
+    /// Library: the vertical version was cancelled.
+    LibraryTallCancelled = "library.tall.cancelled",
+    /// Library: the vertical version failed.
+    LibraryTallNotSaved = "library.tall.not_saved",
+    /// Library: a file is being written.
+    LibraryTrimSaving = "library.tall.saving",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

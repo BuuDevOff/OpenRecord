@@ -15,10 +15,31 @@ pub enum ClipState {
     Waiting(String),
 }
 
+/// Where the content of the clips waits (ADR-0404).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ClipStorage {
+    /// In memory.
+    #[default]
+    Memory,
+    /// In files on the disk.
+    Disk {
+        /// Their size.
+        bytes: u64,
+    },
+    /// In memory although the disk was chosen: why, in one sentence for the
+    /// user.
+    Refused(String),
+}
+
 /// Says where the clips stand.
 pub trait ClipStatus: Send + Sync {
     /// The state now, without waiting for the pipeline.
     fn state(&self) -> ClipState;
+
+    /// Where the content waits, without waiting for the pipeline.
+    fn storage(&self) -> ClipStorage {
+        ClipStorage::Memory
+    }
 
     /// The user turned the clips off: those a game started stop too, until
     /// that game closes.

@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use gpui::{Entity, Focusable, VisualTestContext};
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::clip_book::{ClipBook, KnownProgram};
-use openrecord_application::ports::clips::NoClips;
+use openrecord_application::ports::clips::{ClipState, ClipStatus, ClipStorage, NoClips};
 use openrecord_application::ports::preferences::{ClipCanvases, ClipPreferences, PreferencesStore};
 use openrecord_application::ports::system_start::{SystemStart, SystemStartError};
 use openrecord_application::stand_ins::InMemoryClipBook;
 
 use super::clip_background::{IN_BACKGROUND, WITH_SYSTEM};
 use super::clip_canvases::CANVASES;
+use super::clip_disk::{DISK_REFUSED, ON_DISK};
 use super::clip_games::{corrected, FORGET, GAME_FOLDERS, IS_GAME, WITH_GAMES};
 use super::clip_space::{parse_limit, FIRST_LIMIT, LIMIT, LIMIT_SAVE};
 use super::output_tests::{control, open_with, press, tab_to};
@@ -79,6 +80,12 @@ impl Page {
     fn drawn(&self, kind: &str) -> bool {
         self.view
             .read_with(&self.cx, |view, _| view.focus.existing(kind, 0).is_some())
+    }
+
+    /// Whether the text named `selector`, which takes no focus, is shown.
+    fn told(&mut self, selector: &'static str) -> bool {
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(selector).is_some()
     }
 
     /// Replace what `input` holds with `text`.
@@ -272,4 +279,52 @@ fn the_canvases_of_a_clip_are_chosen_from_the_keyboard() {
     assert_eq!(page.saved().canvases, ClipCanvases::Mobile);
     press(&mut page.cx, "right");
     assert_eq!(page.saved().canvases, ClipCanvases::Both);
+}
+
+/// Clips that run and wait where they are told to.
+struct Waiting(ClipStorage);
+
+impl ClipStatus for Waiting {
+    fn state(&self) -> ClipState {
+        ClipState::On
+    }
+
+    fn storage(&self) -> ClipStorage {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn long_clips_are_put_on_the_disk_from_the_keyboard_and_a_refusal_is_told() {
+    assert!(!open(false, &[]).drawn(ON_DISK), "no clips are kept here");
+
+    let refused = ClipStorage::Refused("The disk is full: clips stay in memory.".to_owned());
+    for (storage, told) in [
+        (ClipStorage::Disk { bytes: 1 << 31 }, false),
+        (refused, true),
+    ] {
+        let preferences = Arc::new(InMemoryPreferencesStore::default());
+        let (cx, view) = open_with(UiServices {
+            preferences: Arc::clone(&preferences) as _,
+            media: MediaServices {
+                replay: Some(FakeReplay::answering(Ok(PathBuf::from("clip.mkv")))),
+                clips: Some(Arc::new(Waiting(storage))),
+                ..MediaServices::none()
+            },
+            ..UiServices::in_memory()
+        });
+        let mut page = Page {
+            cx,
+            view,
+            preferences,
+            book: Arc::new(InMemoryClipBook::default()),
+        };
+        assert!(!page.told(DISK_REFUSED), "in memory by choice");
+        page.flip(ON_DISK);
+        assert!(page.saved().on_disk);
+        assert_eq!(page.told(DISK_REFUSED), told);
+        page.flip(ON_DISK);
+        assert!(!page.saved().on_disk);
+        assert!(!page.told(DISK_REFUSED));
+    }
 }

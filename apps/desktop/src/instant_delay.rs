@@ -28,13 +28,16 @@ use openrecord_application::ports::preferences::{
     DelayPolicyPreferences, DelayStorageMode, DiskSpaceLimits, PreferencesStore,
 };
 use openrecord_application::ports::volume_space::{SpaceThresholds, VolumeSpace, VolumeSpaceProbe};
+use openrecord_application::services::clip_storage::{ReplayMedia, CLIPS_DISK_FAILED};
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::disk_space_guard::StartDecision;
 use openrecord_application::services::live::delay::clip::ClipSaver;
 use openrecord_application::services::live::delay::{
     InstantDelay, SchedulerThread, SchedulerThreads,
 };
-use openrecord_application::services::packet_store::hook::{NamedThreads, WriterThreads};
+use openrecord_application::services::packet_store::hook::{
+    HookSettings, NamedThreads, StoreHook, WriterThreads,
+};
 use openrecord_application::services::packet_store::{MemoryMedium, StoreSettings};
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_media_core::MediaClock;
@@ -67,6 +70,13 @@ const MIB: u64 = 1024 * 1024;
 /// Why the folder cannot be named.
 const NO_FOLDER: &str =
     "No folder can hold the delay: choose one on the Instant Delay page of Settings.";
+
+/// Why the disk keeps no clips once it is full.
+const CLIPS_DISK_FULL: &str = "The disk is full: clips stay in memory.";
+
+/// Why the disk keeps no clips when the folder does not take files.
+const CLIPS_NO_FOLDER: &str = "The folder of Instant Delay cannot be used: clips stay in memory. \
+                               Choose another one on the Instant Delay page of Settings.";
 
 /// Why the storage settings cannot be read.
 const POLICY_UNREADABLE: &str = "The storage settings of the delay could not be read.";
@@ -104,7 +114,26 @@ fn words(error: &RingError) -> String {
     }
 }
 
-/// The Instant Delay's storage: a ring file in the folder of `folder`,
+/// `error`, for clips that stay in memory.
+fn clip_words(error: &RingError) -> String {
+    match error {
+        RingError::Space { needed, available } => {
+            #[allow(clippy::cast_precision_loss)] // shown to one decimal
+            let (needed, available) = (*needed as f64 / GIB, *available as f64 / GIB);
+            format!(
+                "Clips need {needed:.1} GB on disk and {available:.1} GB are free: they stay \
+                 in memory."
+            )
+        }
+        RingError::Full => CLIPS_DISK_FULL.to_owned(),
+        RingError::NotWritable | RingError::Unavailable | RingError::Unreadable => {
+            CLIPS_NO_FOLDER.to_owned()
+        }
+        RingError::Layout(_) => CLIPS_DISK_FAILED.to_owned(),
+    }
+}
+
+/// The Instant Delay's storage, and that of clips on the disk: a ring file in the folder of `folder`,
 /// checked against the free space and the disk space levels of the
 /// preferences.
 pub struct RingStorage {
@@ -320,6 +349,37 @@ impl DelayStorage for RingStorage {
         );
         Ok(active.medium)
     }
+
+    /// Always the disk, whatever the delay's own storage and budgets are:
+    /// the user asked for it on the page of clips.
+    fn open_clips(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let refused = |error: RingError| {
+            warn!(kind = ?error, "the clips' file could not be made");
+            MediumError::Failed(clip_words(&error))
+        };
+        let folder = self
+            .folder()
+            .map_err(|_| MediumError::Failed(CLIPS_NO_FOLDER.to_owned()))?;
+        let ring = estimate(
+            &rates(sizing),
+            sizing.delay,
+            StoreSettings::DEFAULT_GOP_MARGIN,
+            DEFAULT_BLOCK,
+            DEFAULT_READ_BLOCKS,
+            0,
+        )
+        .map_err(refused)?;
+        let active = self
+            .ring
+            .activate(&folder, &ring, self.space.as_ref(), self.thresholds(), 0)
+            .map_err(refused)?;
+        info!(
+            file_bytes = ring.file_bytes(),
+            low_space = active.low_space,
+            "the clips wait on the disk"
+        );
+        Ok(active.medium)
+    }
 }
 
 /// Remove the ring files a crash left in the chosen folder of
@@ -332,6 +392,34 @@ pub fn clear_stale_rings(preferences: &dyn PreferencesStore) -> u32 {
         info!(removed, "delay ring files a crash left were removed");
     }
     removed
+}
+
+/// A hook for the clips of a canvas beside the program (ADR-0404): its
+/// content waits in memory, or on the disk in the folder of the delay.
+pub fn clips_hook(preferences: &Arc<dyn PreferencesStore>) -> Arc<StoreHook> {
+    let space: Arc<dyn VolumeSpaceProbe> = Arc::new(FsVolumeSpace);
+    let storage = RingStorage::new(
+        folder_service(preferences, &space),
+        Arc::clone(preferences),
+        space,
+    );
+    Arc::new(StoreHook::new(
+        Arc::new(ReplayMedia::new(Arc::new(storage))),
+        HookSettings::default(),
+    ))
+}
+
+/// The folder of the rings, as `preferences` name it.
+fn folder_service(
+    preferences: &Arc<dyn PreferencesStore>,
+    space: &Arc<dyn VolumeSpaceProbe>,
+) -> Arc<DelayFolderService> {
+    Arc::new(DelayFolderService::new(
+        Arc::clone(preferences),
+        default_folder(),
+        Arc::new(FsFolderCheck),
+        Arc::clone(space),
+    ))
 }
 
 /// [`compose_with`] on named threads.
@@ -374,12 +462,7 @@ pub fn compose_with(
         .destination_service
         .keep_delays_in(Arc::clone(&preferences));
     let space: Arc<dyn VolumeSpaceProbe> = Arc::new(FsVolumeSpace);
-    let folder = Arc::new(DelayFolderService::new(
-        Arc::clone(&preferences),
-        default_folder(),
-        Arc::new(FsFolderCheck),
-        Arc::clone(&space),
-    ));
+    let folder = folder_service(&preferences, &space);
     services.delay_folder = Arc::clone(&folder) as _;
     let storage = Arc::new(RingStorage::new(folder, Arc::clone(&preferences), space));
     let delay = Arc::new(

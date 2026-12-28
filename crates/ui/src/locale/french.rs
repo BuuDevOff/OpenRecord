@@ -474,6 +474,18 @@ const TABLE: &[(Key, &str)] = &[
         "Limiter l’espace pris par les clips",
     ),
     (
+        Key::ClipOnDisk,
+        "Garder les longs clips sur le disque",
+    ),
+    (
+        Key::ClipOnDiskHelp,
+        "Les derniers instants attendent dans un fichier du dossier du délai instantané au lieu de la mémoire\u{a0}: une durée de plusieurs minutes est gardée en entier. Le disque est écrit tant que les clips sont actifs. Le fichier est supprimé quand Open Record se ferme.",
+    ),
+    (
+        Key::ClipOnDiskNow,
+        "Le fichier occupe {size}\u{a0}Go pour l’instant.",
+    ),
+    (
         Key::ClipLimitHelp,
         "Après un avertissement, les clips les plus anciens vont dans la Corbeille, où ils occupent le disque tant que vous ne la videz pas. Les favoris restent et ne comptent pas.",
     ),

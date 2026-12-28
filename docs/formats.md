@@ -10,11 +10,11 @@ the reason, before a single byte is written (ADR-0070, proposed).
 | Codec | Encoder in Open Record | MP4 | fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
 | AV1 | NVENC (Windows, GeForce RTX 40 and later), rav1e (software, every platform) | yes | yes | yes | yes | yes |
-| H.264 | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
-| HEVC | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| H.264 | NVENC (Windows, Linux, NVIDIA), Media Foundation (Windows), VA-API (Linux), VideoToolbox (macOS) | yes | yes | yes | yes | no (format) |
+| HEVC | NVENC (Windows, Linux, NVIDIA), Media Foundation (Windows), VA-API (Linux), VideoToolbox (macOS) | yes | yes | yes | yes | no (format) |
 | VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
 | VP9 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
-| AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| AAC | Media Foundation (Windows), AudioToolbox (macOS), Open Record (Linux, mono and stereo) | yes | yes | yes | yes | no (format) |
 | Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 | PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |

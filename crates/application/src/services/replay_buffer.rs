@@ -39,7 +39,8 @@
 //! A save reads the window out of the store without the buffer's lock,
 //! so pushes go on meanwhile, then writes it through the [`MuxingPort`]
 //! on the caller's thread or on a thread of its own ([`spawn_save`]). The
-//! saved file starts at zero on its first keyframe.
+//! saved file starts at zero on its first keyframe. A window the memory cap
+//! does not bound is written as it is read ([`ReplayBuffer::take`]).
 //!
 //! **On the program's pipeline** ([`ReplayBuffer::begin_shared`]) the store
 //! is the one the pipeline writes for Instant Delay too
@@ -48,13 +49,15 @@
 //! store awake, in memory of the cap's size while no delay runs, on the
 //! delay's own storage, long enough for both, while one does. What was
 //! said of the window holds; packets the store's hand-off had to leave out
-//! make the video go on at the next keyframe. Without such a store
+//! make the video go on at the next keyframe. The user may have the store on
+//! the disk without a delay too ([`ReplaySettings::on_disk`], ADR-0404).
+//! Without such a store
 //! ([`ReplayBuffer::begin`]) the buffer writes one of its own:
 //! [`ReplayBuffer::push`] is then its only writer.
 
+mod clip;
 mod session;
 
-use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -64,15 +67,19 @@ use openrecord_media_core::Timestamp;
 use thiserror::Error;
 
 use crate::ports::audio_engine::TapId;
+use crate::ports::clips::ClipStorage;
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig, TrackIndex,
 };
-use crate::ports::recorder::RecordedTracks;
+use crate::ports::preferences::PreferencesStore;
 use crate::services::audio_lead::AudioLead;
-use crate::services::packet_store::hook::{HookError, StoreHook};
+use crate::services::clip_storage::CLIPS_DISK_FAILED;
+use crate::services::packet_store::hook::{HookError, StoreHold, StoreHook};
 use crate::services::packet_store::{StoreError, StoredPacket, HEADER_LEN};
 
+pub use clip::ReplayClip;
+pub use session::StoredRates;
 use session::{Refused, Session, Shared, Visited};
 
 /// Name of a save's thread ([`spawn_save`]).
@@ -89,6 +96,7 @@ const MIB: u64 = 1024 * 1024;
 pub struct ReplaySettings {
     seconds: u32,
     max_bytes: u64,
+    on_disk: bool,
 }
 
 impl ReplaySettings {
@@ -119,7 +127,35 @@ impl ReplaySettings {
         if !(Self::MIN_BYTES..=Self::MAX_BYTES).contains(&max_bytes) {
             return Err(ReplayError::MaxBytes(max_bytes));
         }
-        Ok(Self { seconds, max_bytes })
+        Ok(Self {
+            seconds,
+            max_bytes,
+            on_disk: false,
+        })
+    }
+
+    /// Keep the content in a file on the disk, long enough for the whole
+    /// length, rather than in memory under the cap (ADR-0404). The memory
+    /// still takes over when the disk refuses.
+    #[must_use]
+    pub fn on_disk(mut self, on_disk: bool) -> Self {
+        self.on_disk = on_disk;
+        self
+    }
+
+    /// These settings, on the disk when the choices about clips of
+    /// `preferences` say so. Choices that cannot be read say memory.
+    #[must_use]
+    pub fn where_kept(self, preferences: &dyn PreferencesStore) -> Self {
+        let on_disk = preferences
+            .clip_preferences()
+            .is_ok_and(|clips| clips.on_disk);
+        self.on_disk(on_disk)
+    }
+
+    /// Whether the content is wanted on the disk.
+    pub fn is_on_disk(self) -> bool {
+        self.on_disk
     }
 
     /// The replay length in whole seconds.
@@ -143,6 +179,7 @@ impl Default for ReplaySettings {
         Self {
             seconds: Self::DEFAULT_SECONDS,
             max_bytes: Self::DEFAULT_MAX_BYTES,
+            on_disk: false,
         }
     }
 }
@@ -364,7 +401,7 @@ impl Feed {
     /// that size; a new length only moves the cursor.
     fn set_settings(&mut self, settings: ReplaySettings) {
         let old = std::mem::replace(&mut self.settings, settings);
-        if let Some(shared) = &self.shared {
+        if let Some(shared) = &mut self.shared {
             shared.set_settings(settings);
             return;
         }
@@ -417,6 +454,19 @@ impl Feed {
             }
         }
         self.session = Some(moved);
+    }
+
+    /// `rates` with the video's as the pipeline before turned out to need:
+    /// the next one encodes the same way.
+    fn learned(&self, rates: StoredRates) -> StoredRates {
+        let known = self
+            .shared
+            .as_ref()
+            .map_or(0, |shared| shared.rates().video_kbps);
+        StoredRates {
+            video_kbps: rates.video_kbps.max(known),
+            ..rates
+        }
     }
 
     fn view(&self) -> Option<session::View> {
@@ -496,6 +546,31 @@ impl ReplayBuffer {
         lock(&self.feed).set_settings(settings);
     }
 
+    /// Take `settings` if they changed, and give the disk's file more room
+    /// when it turned out too small for the length: the first size is only a
+    /// guess for an encoder that keeps a quality and no rate. Call it now
+    /// and then, off the pipeline's threads.
+    pub fn follow(&self, settings: ReplaySettings) {
+        let mut feed = lock(&self.feed);
+        if feed.settings != settings {
+            feed.set_settings(settings);
+        }
+        if let Some(shared) = &mut feed.shared {
+            shared.grow(settings);
+        }
+    }
+
+    /// Where the content is kept.
+    pub fn storage(&self) -> ClipStorage {
+        let feed = lock(&self.feed);
+        match &feed.shared {
+            _ if !feed.settings.on_disk => ClipStorage::Memory,
+            Some(shared) => shared.storage(),
+            None if feed.session.is_some() => ClipStorage::Refused(CLIPS_DISK_FAILED.to_owned()),
+            None => ClipStorage::Memory,
+        }
+    }
+
     /// Start holding packets of `tracks`: the video at index 0, then the
     /// audio tracks, as a save will write them, in a new store of the
     /// cap's size. Whatever was held before is let go, as it belongs to
@@ -523,10 +598,21 @@ impl ReplayBuffer {
         Ok(())
     }
 
+    /// Wake the store of `hook` for this buffer, before
+    /// [`Self::begin_shared`] takes it with a lock held: the first holder
+    /// makes the medium. `None` when it does not wake.
+    pub(crate) fn wake(&self, hook: &Arc<StoreHook>, rates: StoredRates) -> Option<StoreHold> {
+        let (settings, rates) = {
+            let feed = lock(&self.feed);
+            (feed.settings, feed.learned(rates))
+        };
+        hook.hold_replay(session::need(settings, rates)).ok()
+    }
+
     /// [`Self::begin`] over the store `hook` keeps for the program's
     /// pipeline: the replay's track `i` is the store's track `stored[i]`,
-    /// the video first. `extra_kbps` is the rate of the tracks stored for
-    /// the replay alone. [`Self::push`] does nothing then.
+    /// the video first, written at `rates`. [`Self::push`] does nothing
+    /// then.
     ///
     /// # Errors
     ///
@@ -538,7 +624,7 @@ impl ReplayBuffer {
         hook: &Arc<StoreHook>,
         tracks: Vec<TrackConfig>,
         stored: Vec<TrackIndex>,
-        extra_kbps: u32,
+        rates: StoredRates,
     ) -> Result<(), ReplayError> {
         let frame = frame_of(&tracks)?;
         if stored.len() != tracks.len() || stored.first() != Some(&0) {
@@ -546,8 +632,9 @@ impl ReplayBuffer {
         }
         let mut feed = lock(&self.feed);
         feed.session = None;
+        let rates = feed.learned(rates);
         // The store stays awake from one pipeline to the next.
-        let shared = Shared::new(hook, feed.settings, stored, extra_kbps)?;
+        let shared = Shared::new(hook, feed.settings, stored, rates)?;
         feed.shared = Some(shared);
         feed.frame = frame;
         feed.last_audio.clear();
@@ -638,6 +725,30 @@ impl ReplayBuffer {
         }
     }
 
+    /// Everything held now, to be saved. What may be larger than the memory
+    /// cap, on the disk or on a delay's storage, stays where it is and is
+    /// read as it is written, so a save of twenty minutes takes a few
+    /// seconds of it in memory (ADR-0404). The rest is a
+    /// [snapshot](Self::snapshot).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::snapshot`].
+    pub fn take(&self) -> Result<ReplayClip, ReplayError> {
+        {
+            let feed = lock(&self.feed);
+            if let (Some(tracks), Some(shared)) = (&feed.tracks, &feed.shared) {
+                if shared.outgrows(feed.settings) {
+                    let stored = shared
+                        .stored(feed.settings, feed.frame)?
+                        .ok_or(ReplayError::Empty)?;
+                    return ReplayClip::stored(tracks.clone(), feed.taps.clone(), stored);
+                }
+            }
+        }
+        self.snapshot()
+    }
+
     /// Everything held now, ready to write: from the window's keyframe,
     /// in decoding time order, with timestamps from zero. The window is
     /// read out of the store without the buffer's lock.
@@ -676,12 +787,7 @@ impl ReplayBuffer {
             .into_iter()
             .map(|(_, track, packet)| (track, rebased(packet, origin)))
             .collect();
-        Ok(ReplayClip {
-            tracks,
-            taps,
-            packets,
-            duration: window.span,
-        })
+        Ok(ReplayClip::held(tracks, taps, packets, window.span))
     }
 
     /// Write everything held now into `sink` as `container`, on this
@@ -696,7 +802,9 @@ impl ReplayBuffer {
         container: Container,
         sink: MuxSink,
     ) -> Result<MuxSummary, ReplayError> {
-        self.snapshot()?.write(muxing, container, sink)
+        self.take()?
+            .write(muxing, container, sink)
+            .map(|(summary, _)| summary)
     }
 }
 
@@ -742,148 +850,6 @@ fn rebased(mut packet: EncodedPacket, origin: Timestamp) -> EncodedPacket {
     packet
 }
 
-/// A snapshot of the replay buffer, ready to write.
-#[derive(Clone)]
-pub struct ReplayClip {
-    tracks: Vec<TrackConfig>,
-    /// The routing track of each audio track; see
-    /// [`ReplayBuffer::name_tracks`].
-    taps: Vec<TapId>,
-    packets: Vec<(TrackIndex, EncodedPacket)>,
-    duration: Duration,
-}
-
-impl fmt::Debug for ReplayClip {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReplayClip")
-            .field("tracks", &self.tracks.len())
-            .field("packets", &self.packets.len())
-            .field("duration", &self.duration)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ReplayClip {
-    /// The tracks, video first.
-    pub fn tracks(&self) -> &[TrackConfig] {
-        &self.tracks
-    }
-
-    /// Every packet with its track, in decoding time order, from zero.
-    pub fn packets(&self) -> &[(TrackIndex, EncodedPacket)] {
-        &self.packets
-    }
-
-    /// Video time from the first keyframe to the end of the last frame.
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    /// The clip with the audio tracks of `chosen` alone, its picture
-    /// untouched. A track nobody named goes with every track or with none
-    /// of a choice, so a choice never lets a sound through by mistake. The
-    /// first track kept is the default one when the usual default is left
-    /// out.
-    #[must_use]
-    pub fn keeping(mut self, chosen: &RecordedTracks) -> Self {
-        if chosen.is_all() {
-            return self;
-        }
-        let kept = chosen.kept_positions(&self.taps);
-        let mut places = vec![None; self.tracks.len()];
-        places[0] = Some(0);
-        for (at, old) in kept.iter().enumerate() {
-            if let Some(place) = places.get_mut(old + 1) {
-                *place = Some(at + 1);
-            }
-        }
-        let mut old = 0;
-        self.tracks.retain(|_| {
-            old += 1;
-            places[old - 1].is_some()
-        });
-        self.taps = kept.iter().map(|at| self.taps[*at]).collect();
-        self.packets.retain_mut(|(track, _)| {
-            let place = places.get(*track).copied().flatten();
-            if let Some(place) = place {
-                *track = place;
-            }
-            place.is_some()
-        });
-        let has_default = self
-            .tracks
-            .iter()
-            .any(|track| matches!(track, TrackConfig::Audio(audio) if audio.default));
-        if !has_default {
-            if let Some(TrackConfig::Audio(first)) = self.tracks.get_mut(1) {
-                first.default = true;
-            }
-        }
-        self
-    }
-
-    /// The last `length` of the clip, from the keyframe at or before that
-    /// moment, as a file starts on one; the whole clip when it is no
-    /// longer than that.
-    #[must_use]
-    pub fn last(mut self, length: Duration) -> Self {
-        let Some(from) = self
-            .duration
-            .checked_sub(length)
-            .filter(|from| !from.is_zero())
-        else {
-            return self;
-        };
-        let from = i64::try_from(from.as_nanos()).unwrap_or(i64::MAX);
-        let start = self.packets.iter().rposition(|(track, packet)| {
-            *track == 0 && packet.is_keyframe && packet.dts.as_nanos().is_ok_and(|at| at <= from)
-        });
-        let Some(key) = start.map(|at| self.packets[at].1.dts) else {
-            return self;
-        };
-        let Ok(cut) = key.as_nanos() else {
-            return self;
-        };
-        if cut <= 0 {
-            return self;
-        }
-        self.packets = std::mem::take(&mut self.packets)
-            .into_iter()
-            .filter(|(track, packet)| {
-                if *track == 0 {
-                    packet.dts.as_nanos().is_ok_and(|at| at >= cut)
-                } else {
-                    plays_from(packet, key)
-                }
-            })
-            .map(|(track, packet)| (track, rebased(packet, key)))
-            .collect();
-        self.duration = self
-            .duration
-            .saturating_sub(Duration::from_nanos(cut.unsigned_abs()));
-        self
-    }
-
-    /// Write the clip into `sink` as `container` through `muxing`.
-    ///
-    /// # Errors
-    ///
-    /// Why the muxer refused the tracks or a packet, or the sink failed;
-    /// the sink then holds a partial file.
-    pub fn write(
-        &self,
-        muxing: &dyn MuxingPort,
-        container: Container,
-        sink: MuxSink,
-    ) -> Result<MuxSummary, ReplayError> {
-        let mut writer = muxing.open(container, self.tracks.clone(), sink)?;
-        for (track, packet) in &self.packets {
-            writer.write_packet(*track, packet)?;
-        }
-        Ok(writer.finish()?)
-    }
-}
-
 /// Write `clip` into `sink` as `container` on a thread of its own named
 /// [`SAVE_THREAD`], so that neither the caller nor the pipeline waits on
 /// the disk.
@@ -899,9 +865,14 @@ pub fn spawn_save(
 ) -> std::io::Result<JoinHandle<Result<MuxSummary, ReplayError>>> {
     std::thread::Builder::new()
         .name(SAVE_THREAD.into())
-        .spawn(move || clip.write(muxing.as_ref(), container, sink))
+        .spawn(move || {
+            clip.write(muxing.as_ref(), container, sink)
+                .map(|(summary, _)| summary)
+        })
 }
 
+#[cfg(test)]
+mod disk_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]

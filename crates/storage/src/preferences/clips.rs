@@ -1,6 +1,6 @@
 //! What the preferences file keeps about clips (ADR-0364): the field
 //! `clips`, added in version 34. Version 35 added `with_games`,
-//! `game_folders`, `in_background` and `max_gib`, which read as off before
+//! `game_folders`, `in_background`, `on_disk` and `max_gib`, which read as off before
 //! it, and `canvases`, which reads as the program's.
 
 use openrecord_application::ports::preferences::{ClipCanvases, ClipPreferences, CLIP_LENGTHS};
@@ -39,6 +39,8 @@ pub(super) struct StoredClips {
     #[serde(default)]
     in_background: bool,
     #[serde(default)]
+    on_disk: bool,
+    #[serde(default)]
     max_gib: Option<u32>,
 }
 
@@ -61,6 +63,7 @@ pub(super) fn encode_clips(clips: &ClipPreferences) -> Option<StoredClips> {
         with_games: clips.with_games,
         game_folders: clips.game_folders,
         in_background: clips.in_background,
+        on_disk: clips.on_disk,
         max_gib: clips.max_gib,
     })
 }
@@ -87,6 +90,7 @@ pub(super) fn decode_clips(stored: Option<StoredClips>) -> Result<ClipPreference
         with_games: stored.with_games,
         game_folders: stored.game_folders,
         in_background: stored.in_background,
+        on_disk: stored.on_disk,
         max_gib: stored.max_gib,
     };
     if clips.is_valid() {
@@ -143,6 +147,7 @@ mod tests {
             with_games: true,
             game_folders: true,
             in_background: true,
+            on_disk: true,
             max_gib: Some(20),
         };
         store.save_clip_preferences(&chosen).unwrap();

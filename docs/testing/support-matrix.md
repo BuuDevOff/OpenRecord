@@ -3,9 +3,9 @@
 Every operating system and backend Open Record has code for, with the
 strongest evidence there is, for `TASK.md` 15.8. V1 is Windows first
 (owner decision, 2026-12-22): Linux and macOS are under "After V1" in
-`TASK.md` and block no V1 release.
+`TASK.md` and block no V1 release. They have sections of their own below.
 
-State on 2026-12-23. Update a row in the commit that changes its
+State on 2026-12-28. Update a row in the commit that changes its
 evidence. The commands are in the
 [hardware test plan](hardware-test-plan.md); the measured figures are in
 [`../benchmarks.md`](../benchmarks.md).
@@ -17,6 +17,9 @@ evidence. The commands are in the
 - **component**: the real Windows component ran in a test, without a
   device (WARP for Direct3D 11, Microsoft's software codecs, a loopback
   server).
+- **virtual**: ran for real, on a virtual screen, sound device or machine (a
+  container on this computer, GitHub's Ubuntu or GitHub's Mac), never on a
+  desktop someone uses.
 - **fakes**: only tested over stand-ins, or compiled and tested in CI.
 - **untested**: the code exists and no test runs it.
 - **none**: no code.
@@ -34,8 +37,8 @@ alpha, the beta or the stable of the gates in
 | Windows 10 x64 | untested: named by the release notes and handled in code (capture border, loopback capture below build 20348), never started | beta | one start, one recording and one Go Live on Windows 10 22H2, or Windows 10 removed from the release notes |
 | Windows N editions | untested: no Media Foundation until the Media Feature Pack is installed, so no AAC | no | stated in [the redistribution notes](../licensing/codec-patents-and-redistribution.md#media-foundation-on-windows-n-editions) |
 | Windows on Arm | untested: not built, only its dependencies' licences are checked | no | not offered |
-| Linux x64 (Wayland, X11) | fakes: builds, lints and passes the tests in CI; no window ever opened; no capture, audio device or recording | no (after V1) | `TASK.md` 3.1b and "After V1" |
-| macOS (Apple silicon, Intel) | fakes: the same, on Apple silicon runners only | no (after V1) | `TASK.md` 3.1c and "After V1" |
+| Linux x64 (Wayland, X11) | virtual: the app opened on an X11 screen in a container, recorded, played and exported; never on Wayland, GNOME or KDE | no (after V1) | one recording on a real desktop of each |
+| macOS (Apple silicon, Intel) | virtual: the app opened on GitHub's Mac (Apple silicon) and recorded its screen and sound; Intel is not built | no (after V1) | one recording on a physical Mac |
 
 ## Windows: capture
 
@@ -104,3 +107,55 @@ alpha, the beta or the stable of the gates in
 | Recycle Bin, notifications, background shortcuts | fakes | no | the owner's checks |
 | Installer and uninstaller | run in CI, on its Windows runner; never on a user's machine | alpha | the owner's install, start and uninstall |
 | Update from one published release to the next | untested: it needs two releases | beta | the update from the alpha |
+
+## Windows: clips
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| Telling the game in front, the icon near the clock, starting with Windows | fakes; none was tried by hand | no | the owner's check with a game |
+| Clips of the Mobile canvas | fakes: no real encoder | no | one clip of each canvas |
+| Clips kept on the disk | component: files on this computer with made-up packets; never 20 minutes, never a real encoder | no | a 20-minute clip |
+| Cut to the exact frame | run: NVENC H.264, two files of the app's own launcher included, the NVIDIA encoder through Media Foundation, Microsoft's H.264 and rav1e; not Matroska, a replay clip, or an AMD or Intel card | no | the owner's check on a clip |
+| Vertical version | run: the same encoders, from a generated H.264 file | no | the same |
+
+## Linux
+
+Containers ran on Windows through WSL2, so the graphics drivers are not the
+native Linux ones.
+
+| Backend | Evidence | What is left |
+|---|---|---|
+| Capture on X11, displays, windows and regions | virtual | a real desktop |
+| Capture on Wayland, portal and PipeWire | virtual: a stand-in for the desktop's portal | GNOME, KDE |
+| Cameras, V4L2 | virtual: a virtual camera | a real camera or capture card |
+| Sound, PulseAudio 16.1, PipeWire 0.3.65 and 1.4.2 | virtual devices | real devices. No ALSA alone, no JACK alone; 16 streams at most |
+| Vulkan compositor | component: lavapipe, a software driver | a graphics card |
+| NVENC H.264 and HEVC | RTX 3090 Ti through WSL2, from the app: 1080p60 with sound | the native driver; AV1 |
+| VA-API H.264 and HEVC | AMD and NVIDIA through Mesa 22.3.6 over WSL2 | the native Intel and AMD drivers |
+| AAC-LC in software, mono and stereo | decoded by FFmpeg and Media Foundation | a streaming platform |
+| Video and sound files | AV1 on the processor; H.264 and HEVC by VA-API through WSL2 | a native driver. No HLS, DASH, field-coded H.264 or 10-bit H.264 |
+| Web pages | Chromium, Chrome, Edge and Chromium's snap | Brave, Vivaldi. Flatpak browsers are not found |
+| Virtual camera, v4l2loopback | virtual: read back by FFmpeg on GitHub's Ubuntu | a meeting application |
+| Global shortcuts | virtual on X11; the Wayland portal over a stand-in | GNOME, KDE |
+| Notifications, trash, staying awake, one instance | virtual | a real desktop, a removable drive |
+| Update of an unpacked copy | component | an update between two published versions |
+| Streaming from the app's window | untested | one stream |
+
+## macOS
+
+Everything ran on GitHub's virtual Macs (Apple silicon, macOS 15 and 26).
+
+| Backend | Evidence | What is left |
+|---|---|---|
+| Capture of displays, windows and regions, ScreenCaptureKit | virtual, scale 1; a display recorded from the app | a physical Mac, a Retina display. A screen source fails until macOS is told yes and the app is opened again |
+| Cameras, AVFoundation | untested: these Macs have none | a camera |
+| The computer's sound, macOS 14.4 or later | virtual: recorded from the app | a physical Mac; one application alone |
+| Microphones and playback, Core Audio | virtual devices | real devices |
+| Metal compositor | virtual: Apple's paravirtual device | a real graphics card |
+| H.264, HEVC and AAC, VideoToolbox and AudioToolbox | virtual: 1080p60 H.264 with AAC recorded from the app | a physical Mac. Constant quality makes larger files than Apple's own setting |
+| Video and sound files | virtual | a physical Mac |
+| Web pages, WebKit | virtual, macOS 26 | macOS 13 to 15 |
+| Global shortcuts | virtual | a physical Mac |
+| Notifications | untested: sent, never seen shown | from the app bundle, on a physical Mac |
+| Virtual camera | none: it needs an extension signed with a paid Apple account | – |
+| Streaming from the app's window | untested | one stream |

@@ -317,6 +317,7 @@ const REPLAY: ReplayNeed = ReplayNeed {
     seconds: 15,
     max_bytes: REPLAY_BYTES,
     extra_kbps: 0,
+    disk: None,
 };
 
 #[test]

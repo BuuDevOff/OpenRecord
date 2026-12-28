@@ -3,7 +3,8 @@
 //! tracks a clip holds, and what tells the user a clip was saved. Its
 //! parts about games and about space (ADR-0389) are `clip_games.rs` and
 //! `clip_space.rs`, the one about clips without the window
-//! `clip_background.rs`, and the canvases of a clip `clip_canvases.rs`.
+//! `clip_background.rs`, the canvases of a clip `clip_canvases.rs`, and
+//! where the content waits `clip_disk.rs`.
 //!
 //! The choices come from the preferences port and are saved through it on
 //! the background executor, one save at a time: a switch as it is flipped,
@@ -323,6 +324,7 @@ impl SettingsView {
         };
         let canvases = self.clip_canvases(read.clips.canvases, palette, cx);
         let lengths = self.length_fields(&read.clips, palette, cx);
+        let disk = self.clip_disk(&read.clips, palette, cx);
         let tracks = self.clip_tracks(&read, palette, cx);
         let (game, notice, sound) = (read.clips.game, read.clips.notice, read.clips.sound);
         let game = self.selection_switch(
@@ -376,6 +378,7 @@ impl SettingsView {
                 .child(note(say(Key::ClipGameHelp), palette))
                 .children(games)
                 .child(lengths)
+                .children(disk)
                 .child(tracks)
                 .child(notice)
                 .child(note(say(Key::ClipNoticeHelp), palette))

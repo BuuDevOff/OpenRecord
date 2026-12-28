@@ -16,8 +16,58 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Right-click **Replay** or **Clips** in Production to set how long a clip is,
   from 15 seconds to 20 minutes, without opening Settings. A longer clip gets
   the memory it needs.
+- **Linux and macOS: the app captures, records and plays.** What ran, and
+  where, is in the [support matrix](docs/testing/support-matrix.md); none of it
+  has run on a Linux desktop or a Mac someone uses.
+  - Capture of displays, windows and regions: X11, Wayland through the
+    desktop's portal and PipeWire, and macOS 13 or later. Cameras and capture
+    cards too.
+  - The sound of the computer, microphones, one application alone, and
+    listening to the mix: PipeWire or PulseAudio on Linux, Core Audio on macOS.
+    The computer's sound needs macOS 14.4.
+  - H.264 and HEVC: NVENC (driver 570 or newer) and VA-API on Linux,
+    VideoToolbox on macOS. Without them, AV1 on the processor at a small size.
+    AAC sound on both.
+  - Scenes, transitions and previews on the graphics card (Vulkan, Metal), or
+    on the processor.
+  - Video files, sound files and videos over HTTP or HTTPS. On Linux, H.264 and
+    HEVC files need a graphics card that decodes them.
+  - Web pages as sources: with an installed Chromium, Chrome, Edge, Brave or
+    Vivaldi on Linux, with the system's WebKit on macOS.
+  - Global shortcuts, notifications, the trash, staying awake while recording,
+    and one Open Record at a time. Linux says when no Secret Service can keep
+    stream keys. An unpacked copy updates itself on Linux; on macOS the new
+    version's disk image is downloaded, checked and opened.
+- Clipping can start when a game starts and stop when it closes (off by
+  default), on Windows.
+- Clips are named and sorted by game, with a list you can correct and a folder
+  per game if wanted. The Library shows them by game, with favourites.
+- Clips of the PC canvas, the Mobile canvas or both, and a key for each of
+  several lengths.
+- Long clips can wait on the disk instead of in memory. If the disk refuses,
+  they stay in memory and the app says why.
+- A limit on the space clips take. It warns first, moves clips to the Recycle
+  Bin and never removes favourites (off by default).
+- Library: save a part of a video from a keyframe without encoding it again, or
+  **Save the exact part**, which encodes only the few pictures the cut needs.
+  The original is kept.
+- Library: **Vertical version** makes a 9:16 copy of a video, framed with the
+  mouse or the keyboard.
+- Windows: an icon near the clock, clips with the window closed, and start with
+  Windows (off by default).
+
+### Changed
+
+- A canvas that is captured several times opens one capture of a display.
 
 ### Fixed
+
+- The picture no longer stands still when drawing a scene takes longer than a
+  frame.
+- The preview no longer slows down after one long drawing.
+- No sound device is opened before the first page is answered.
+- A window protected by its program says so instead of staying black without a
+  word.
 
 - Recordings made with an AMD graphics card failed and left no file. They are
   whole now: tried on an AMD Radeon integrated GPU, in H.264.

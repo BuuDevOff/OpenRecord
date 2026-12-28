@@ -482,7 +482,11 @@ fn delete_after_the_question_removes_the_file_and_lists_again() {
     assert_eq!(ports.files.deleted(), vec![file("Clip.mp4")]);
     assert_eq!(
         message(&library, &mut cx).as_deref(),
-        Some("Moved Clip.mp4 to the Recycle Bin.")
+        Some(concat!(
+            "Moved Clip.mp4 to the ",
+            openrecord_application::recycle_bin_name!(),
+            "."
+        ))
     );
     let names: Vec<String> = library.read_with(&cx, |library, _| {
         library

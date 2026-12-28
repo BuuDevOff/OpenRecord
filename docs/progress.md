@@ -20,8 +20,8 @@ Use the template from the bottom of `TASK.md` for each entry.
 ## Current status
 
 State at `bcc56c22` (2026-12-23). **Alpha; `0.8.3-alpha.3` is the current release.** The
-app runs on Windows 11, in English and French; Linux and macOS build and
-test on CI only.
+app runs on Windows 11, in English and French; on Linux and macOS it has
+recorded on virtual machines only.
 
 - **Record and Go Live** compose the active scene, or the studio's
   Program, with Direct3D 11 on each enabled canvas: displays, windows, a
@@ -53,6 +53,43 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 "CI" in the entry on the rounds up to `bcc56c22`.
 
 ## Entries
+
+### 2026-12-28 — Open Record records on Linux and macOS
+
+- Task / milestone: `TASK.md` "After V1: Linux and macOS", asked by the owner
+  for the next alpha.
+- Linux, the app in a container with a virtual X11 screen, on this computer
+  through WSL2: with NVENC, 1080p60 H.264 and AAC, 482 pictures encoded, none
+  late, decoded by FFmpeg without an error, sound at -24.1 dB. With software
+  AV1 (640×360): recorded 8.3 s, listed in the Library with its thumbnail,
+  played to its end, six stems exported, converted to MP4.
+- macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
+  1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
+  them different, 75 late; decoded without an error. The computer's sound was
+  recorded without a click. The Library listed the file and opened its player;
+  Play was not pressed. The machine has no real graphics card, so the late
+  pictures are no measure of a Mac.
+- Found and fixed that way: several copies started at once hung on macOS; a
+  sound device was asked for before the first page was answered; the preview
+  slowed down after one long drawing; Command and Super were refused in
+  background shortcuts; texts named parts of Windows.
+- Tests and actual results: CI run 52287741545 passed on Windows, Linux and
+  macOS.
+- Platforms verified / not verified: no physical Mac, no Linux desktop someone
+  uses, no Wayland session of GNOME or KDE, no native Linux graphics driver, no
+  stream from either app.
+
+### 2026-12-28 — Clips: by game, on the disk, cut and vertical
+
+- Task / milestone: `TASK.md` 18.1b to 18.5b (ADR-0404, ADR-0405, ADR-0406).
+- Tests and actual results: 7 live tests cut a file at an exact frame and made
+  a vertical version with NVENC, Microsoft's H.264 encoder, the NVIDIA encoder
+  through Media Foundation and rav1e; FFmpeg found the right number of
+  pictures, the right first one and no error.
+- Known limitations: game detection, the icon near the clock and starting with
+  Windows were only tested over stand-ins; no clip of a real game (18.6); no
+  AMD or Intel card; an exact cut is refused for a file whose settings the
+  encoder cannot follow, and the app then offers the cut at a keyframe.
 
 ### 2026-12-28 — Encoders and pages tried on the owner's computer
 

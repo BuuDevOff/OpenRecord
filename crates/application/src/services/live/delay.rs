@@ -93,6 +93,7 @@ use crate::ports::preferences::{
     is_large_drop, DelayFailure, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
     PreferencesStore,
 };
+use crate::services::clip_storage::ReplayMedia;
 use crate::services::delay_cinema::run::Cinema;
 use crate::services::delay_controller::DelayMailbox;
 use crate::services::delay_flashback::director::DelayMarks;
@@ -104,7 +105,6 @@ use crate::services::packet_store::hook::{
     Holder, HookError, HookSettings, MoveProgress, NamedThreads, StoreHold, StoreHook,
     WriterThreads,
 };
-use crate::services::packet_store::MemoryMedium;
 
 /// Name of the thread that prepares the emergency slate when a stream is
 /// first delayed; it ends once it did.
@@ -224,6 +224,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct PlannedMedia {
     storage: Arc<dyn DelayStorage>,
     sizing: Mutex<Option<DelaySizing>>,
+    /// For the replay buffer alone.
+    replay: ReplayMedia,
 }
 
 impl PacketMediumSource for PlannedMedia {
@@ -235,13 +237,13 @@ impl PacketMediumSource for PlannedMedia {
     }
 
     /// The delay's storage while a delay is on, long enough for the replay
-    /// buffer too; memory for the replay buffer alone.
+    /// buffer too; for the replay buffer alone, memory or the clips' file.
     fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
         if !needs.delay {
             let replay = needs
                 .replay
                 .ok_or_else(|| MediumError::Failed("nothing holds the store".to_owned()))?;
-            return Ok(Box::new(MemoryMedium::new(replay.max_bytes.max(1))));
+            return self.replay.medium(&replay);
         }
         let mut sizing = (*lock(&self.sizing))
             .ok_or_else(|| MediumError::Failed("no delay is being started".to_owned()))?;
@@ -250,7 +252,13 @@ impl PacketMediumSource for PlannedMedia {
             sizing.delay = sizing.delay.max(replayed.unwrap_or(StreamDelay::OFF));
             sizing.audio_kbps = sizing.audio_kbps.saturating_add(replay.extra_kbps);
         }
-        self.storage.open(&sizing)
+        let medium = self.storage.open(&sizing)?;
+        self.replay.on_delay();
+        Ok(medium)
+    }
+
+    fn replay_in_memory(&self) -> Option<String> {
+        self.replay.replay_in_memory()
     }
 }
 
@@ -432,6 +440,7 @@ impl InstantDelay {
         threads: Arc<dyn SchedulerThreads>,
     ) -> Self {
         let media = Arc::new(PlannedMedia {
+            replay: ReplayMedia::new(Arc::clone(&storage)),
             storage,
             sizing: Mutex::new(None),
         });

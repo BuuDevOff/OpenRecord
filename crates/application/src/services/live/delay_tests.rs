@@ -699,6 +699,7 @@ fn what_is_left_when_the_stream_stops_is_handed_over_and_stays_readable() {
             seconds: 1,
             max_bytes: 100,
             extra_kbps: 0,
+            disk: None,
         })
         .expect("the replay");
     let capacity = || rig.delay.hook().status().store.expect("awake").capacity;
