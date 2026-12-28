@@ -63,6 +63,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The Screenshots tab of the Library is empty before the first recording,
+  instead of showing an error, and no error report is made of it.
 - On Linux, the preview stops while the session is locked or the screen saver
   covers the screen.
 - A screenshot has the size of the PC canvas, 1920 x 1080, instead of the size

@@ -11,7 +11,7 @@
 
 use std::cmp::Reverse;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::recording_library::{
@@ -35,10 +35,7 @@ impl RecordingLibrary for FsScreenshotLibrary {
     /// The screenshots of `folder`, newest first. One is written whole
     /// before it has its content, so none is ever in progress.
     fn list(&self, folder: &Path, _in_progress: &[PathBuf]) -> Result<Library, LibraryError> {
-        let entries = fs::read_dir(folder).map_err(|error| {
-            warn!(kind = ?error.kind(), "the screenshots could not be listed");
-            LibraryError::Scan(error.to_string())
-        })?;
+        let entries = fs::read_dir(folder).map_err(|error| not_listed(folder, &error))?;
         let mut library = Library {
             folder: folder.to_path_buf(),
             ..Library::default()
@@ -72,6 +69,33 @@ impl RecordingLibrary for FsScreenshotLibrary {
         );
         Ok(library)
     }
+}
+
+/// Why `folder`, which the system refused with `error`, is not listed: as
+/// for the recordings. Only a failure nothing on the screen explains is
+/// worth a warning, which may become an error report.
+fn not_listed(folder: &Path, error: &io::Error) -> LibraryError {
+    let gone = matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    );
+    let why = match error.kind() {
+        io::ErrorKind::PermissionDenied => LibraryError::Denied,
+        // A drive or a share that is away has no folder above either.
+        _ if gone && folder.ancestors().skip(1).any(is_folder) => LibraryError::Missing,
+        _ if gone || !is_folder(folder) => LibraryError::Unreachable,
+        _ => {
+            warn!(kind = ?error.kind(), "the screenshots could not be listed");
+            return LibraryError::Scan(error.to_string());
+        }
+    };
+    info!("the folder of the screenshots is not there to be listed");
+    why
+}
+
+/// Whether `folder` names a folder that is there.
+fn is_folder(folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && folder.is_dir()
 }
 
 /// `entry` as a file of the library, when it is a screenshot of Open
@@ -205,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_no_picture_is_left_out_and_a_missing_folder_is_an_error() {
+    fn a_file_that_is_no_picture_is_left_out() {
         let dir = TempDir::new("screenshots-damaged");
         let named = |name: &str| dir.path().join(name);
         fs::write(named("Screenshot 2026-12-22 14-03-05.png"), b"").unwrap();
@@ -218,6 +242,14 @@ mod tests {
         fs::create_dir(named("Screenshot 2026-12-22 14-03-08.png")).unwrap();
         let listed = FsScreenshotLibrary.list(dir.path(), &[]).unwrap();
         assert_eq!(listed.entries, []);
-        assert!(FsScreenshotLibrary.list(&named("gone"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_folder_not_made_yet_is_told_apart_from_a_place_out_of_reach() {
+        let dir = TempDir::new("screenshots-no-folder");
+        let refused = |folder: &Path| FsScreenshotLibrary.list(folder, &[]).unwrap_err();
+        // As before the first recording: nothing is wrong.
+        assert_eq!(refused(&dir.path().join("gone")), LibraryError::Missing);
+        assert_eq!(refused(Path::new("gone/below")), LibraryError::Unreachable);
     }
 }
