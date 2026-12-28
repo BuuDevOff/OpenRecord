@@ -42,6 +42,9 @@ mod mixer;
 mod panels;
 mod readout;
 mod record;
+mod replay_menu;
+#[cfg(test)]
+mod replay_menu_tests;
 mod sampling;
 mod scene_shortcuts;
 #[cfg(test)]
@@ -126,6 +129,9 @@ pub enum ProductionEvent {
     OpenDestinationSettings,
     /// Show the settings where the recordings folder is chosen.
     OpenRecordingSettings,
+    /// A choice of the Recording settings was saved from this tab: a page
+    /// that shows it reads it again.
+    RecordingChoicesChanged,
     /// Show this tab: a panel in its own window opens something over it.
     ShowProduction,
 }
@@ -295,6 +301,8 @@ pub struct ProductionView {
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
     transport: TransportFocus,
+    /// The menu of the clips' length, while it is open.
+    replay_menu: Option<replay_menu::ReplayMenu>,
     /// The pointer light on the glass panels, when it is on.
     light: PointerLight,
     /// Whether the window-dependent observers are installed.
@@ -422,6 +430,7 @@ impl ProductionView {
             stats,
             hint: None,
             transport: TransportFocus::new(cx),
+            replay_menu: None,
             light: PointerLight::default(),
             window_wired: false,
             subscriptions: vec![appearance, language, exposure, picks, asks],
@@ -592,8 +601,8 @@ impl ProductionView {
     /// from a tab where a control took it). A dialog that just opened
     /// gets it first, for its field, and gives it back as it closes: the
     /// field is no longer drawn, but it would keep the focus away from
-    /// the view's shortcuts. An open layout menu takes the focus before
-    /// it is first drawn, so it is left alone.
+    /// the view's shortcuts. An open menu of the layouts or of the clips'
+    /// length takes the focus before it is first drawn, so it is left alone.
     fn claim_focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(focus) = self
             .camera_setup
@@ -618,6 +627,7 @@ impl ProductionView {
             }
         }
         if self.workspace.menu.is_none()
+            && self.replay_menu.is_none()
             && !self.focus.contains_focused(window, cx)
             && !self
                 .outside_stops
@@ -939,15 +949,18 @@ impl ProductionView {
         }
     }
 
-    /// Escape closes the layout menu, else leaves preview only, else
-    /// closes the open drawer.
+    /// Escape closes the menu of the clips' length or of the layouts, else
+    /// leaves preview only, else closes the open drawer.
     fn on_close_drawer(
         &mut self,
         _: &CloseDrawer,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.close_layout_menu(window, cx) || self.leave_preview_only(cx) {
+        if self.close_replay_menu(window, cx)
+            || self.close_layout_menu(window, cx)
+            || self.leave_preview_only(cx)
+        {
             return;
         }
         if self.surfaces.close() {

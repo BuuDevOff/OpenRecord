@@ -11,6 +11,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ## [Unreleased]
 
+### Added
+
+- Right-click **Replay** or **Clips** in Production to set how long a clip is,
+  from 15 seconds to 20 minutes, without opening Settings. A longer clip gets
+  the memory it needs.
+
 ## [0.8.3-alpha.3] - 2026-12-28
 
 The third alpha again, with a new number so that every earlier version can

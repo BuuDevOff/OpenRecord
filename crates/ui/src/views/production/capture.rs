@@ -109,6 +109,14 @@ impl CaptureState {
         Some(self.notes)
     }
 
+    /// Say `said`. Returns the note's number, for [`Self::expire`].
+    fn tell(&mut self, said: Sentence) -> u64 {
+        self.follow_up = None;
+        self.note = Some(said);
+        self.notes += 1;
+        self.notes
+    }
+
     /// Drop what the last save said: a Record or Go Live press takes the
     /// line back. Returns whether something was shown.
     pub(super) fn clear(&mut self) -> bool {
@@ -300,6 +308,13 @@ impl ProductionView {
             .ok();
         })
         .detach();
+    }
+
+    /// Say `said` on the status line, for as long as what a save said.
+    pub(super) fn tell_on_status_line(&mut self, said: Sentence, cx: &mut Context<'_, Self>) {
+        let note = self.capture.tell(said);
+        self.request_redraw(cx);
+        Self::expire_note(note, cx);
     }
 
     /// Drop the note numbered `note` after [`NOTE_FOR`], unless a newer

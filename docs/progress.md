@@ -54,6 +54,19 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — The clip length, from a right click in Production
+
+- Task / milestone: `TASK.md` 18.1d, asked by the owner.
+- What it does: a right click on Replay or Clips, or Shift+F10 on them, opens
+  a menu of lengths from 15 seconds to 20 minutes. A longer length raises the
+  memory cap at the rate of the defaults, 64 MiB for 15 seconds, up to 4096 MiB;
+  it never lowers it. A Settings page already read is read again.
+- Tests and actual results: 2011 tests of `openrecord-ui` pass, seven of them
+  new, and clippy gives no warning on the workspace. They cover the pointer,
+  the keyboard, what is saved and the focus given back.
+- Platforms verified / not verified: Windows 11, headless tests only. The menu
+  was not looked at on screen.
+
 ### 2026-12-28 — Linux and macOS files in the releases
 
 - Task / milestone: the owner's choice, in place of the one of 2026-12-24

@@ -45,7 +45,7 @@ use super::live::OnAir;
 use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
-use super::{camera_setup, indicators, ProductionView};
+use super::{camera_setup, indicators, replay_menu, ProductionView};
 use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
@@ -126,6 +126,8 @@ pub(super) struct TransportFocus {
     pub(super) replay: FocusHandle,
     /// The switch of the clips.
     pub(super) clips: FocusHandle,
+    /// The menu of the clips' length: focused as it opens, no Tab stop.
+    pub(super) replay_menu: FocusHandle,
     pub(super) screenshot: FocusHandle,
     pub(super) follow_up: FocusHandle,
     pub(super) readout: FocusHandle,
@@ -146,6 +148,7 @@ impl TransportFocus {
             camera: stop(),
             replay: stop(),
             clips: stop(),
+            replay_menu: cx.focus_handle(),
             screenshot: stop(),
             follow_up: stop(),
             readout: stop(),
@@ -206,6 +209,8 @@ pub(super) fn render(
         cx,
     );
     let [replay_button, screenshot_button] = capture_buttons(&outputs, focus, palette, window, cx);
+    let replay_button = replay_menu::opens_menu(replay_button, cx)
+        .children(replay_menu::render(view, palette, window, cx));
     glass_panel(palette)
         .children(view.light.overlay(palette))
         .flex_none()
@@ -456,7 +461,7 @@ fn clips_switch(
         .child(say(Key::PanelClips))
         .debug_selector(|| "clips-switch".to_owned());
     Some(reachable(
-        element,
+        replay_menu::opens_menu(element, cx),
         &view.transport.clips,
         radius::SM,
         palette,

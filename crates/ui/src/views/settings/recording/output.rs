@@ -343,6 +343,14 @@ impl SettingsView {
         .detach();
     }
 
+    /// A choice was saved from elsewhere: a page that was read is read
+    /// again; the others are as they are shown.
+    pub(in crate::views) fn recording_choices_changed(&mut self, cx: &mut Context<'_, Self>) {
+        if self.recording.output.saved.is_some() {
+            self.read_output_choices(cx);
+        }
+    }
+
     /// New replay fields holding `replay`.
     fn make_replay_fields(&mut self, replay: ReplayPreferences, cx: &mut Context<'_, Self>) {
         let language = locale::language(cx);

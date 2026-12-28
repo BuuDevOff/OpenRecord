@@ -2356,6 +2356,20 @@ keys! {
     PanelClipsTurnOff = "production.panels.clips_turn_off",
     /// The switch could not be saved.
     PanelClipsNotSaved = "production.panels.clips_not_saved",
+    /// The menu of the clips' length: its name and heading.
+    PanelClipLength = "production.panels.clip_length",
+    /// A length under a minute, or not in whole minutes: `{n}` seconds.
+    PanelClipSeconds = "production.panels.clip_seconds",
+    /// A length of `{n}` whole minutes.
+    PanelClipMinutes = "production.panels.clip_minutes",
+    /// The most memory a length may take: `{size}` MB.
+    PanelClipMemory = "production.panels.clip_memory",
+    /// The entry that opens Settings > Recording.
+    PanelClipMore = "production.panels.clip_more",
+    /// The length was saved: `{length}`.
+    PanelClipLengthKept = "production.panels.clip_length_kept",
+    /// The length could not be saved.
+    PanelClipLengthNotKept = "production.panels.clip_length_not_kept",
     /// The notice over the game: a clip was saved.
     PanelClipSaved = "production.panels.clip_saved",
     /// The notice over the game: it was not.

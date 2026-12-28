@@ -308,6 +308,11 @@ impl Shell {
         let category = match event {
             ProductionEvent::OpenDestinationSettings => SettingsCategory::Destinations,
             ProductionEvent::OpenRecordingSettings => SettingsCategory::Recording,
+            ProductionEvent::RecordingChoicesChanged => {
+                return self
+                    .settings_view
+                    .update(cx, SettingsView::recording_choices_changed);
+            }
             ProductionEvent::ShowProduction => return self.select_tab(Tab::Production, cx),
         };
         self.settings_view.update(cx, |settings, cx| {

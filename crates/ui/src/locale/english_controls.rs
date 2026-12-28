@@ -45,7 +45,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelReplayHint,
-        "Save a clip of the last moments ({shortcut}).",
+        "Save a clip ({shortcut}). Right-click to set its length.",
     ),
     (
         Key::PanelClips,
@@ -68,6 +68,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The clips switch could not be saved.",
     ),
     (
+        Key::PanelClipLength,
+        "Clip length",
+    ),
+    (
+        Key::PanelClipSeconds,
+        "{n} s",
+    ),
+    (
+        Key::PanelClipMinutes,
+        "{n} min",
+    ),
+    (
+        Key::PanelClipMemory,
+        "Up to {size} MB",
+    ),
+    (
+        Key::PanelClipMore,
+        "More settings",
+    ),
+    (
+        Key::PanelClipLengthKept,
+        "Clips now last up to {length}.",
+    ),
+    (
+        Key::PanelClipLengthNotKept,
+        "The clip length could not be saved.",
+    ),
+    (
         Key::PanelClipSaved,
         "Clip saved",
     ),
@@ -77,7 +105,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelClipsOnHint,
-        "Clips are on: {shortcut} saves the last moments.",
+        "Clips are on: {shortcut} saves one. Right-click: length.",
     ),
     (
         Key::PanelClipsOn,

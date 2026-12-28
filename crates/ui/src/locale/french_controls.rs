@@ -58,7 +58,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelReplayHint,
-        "Enregistrer un clip des derniers instants ({shortcut}).",
+        "Enregistrer un clip ({shortcut}). Clic droit\u{a0}: sa durée.",
     ),
     (
         Key::PanelClips,
@@ -81,6 +81,34 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’interrupteur des clips n’a pas pu être enregistré.",
     ),
     (
+        Key::PanelClipLength,
+        "Durée des clips",
+    ),
+    (
+        Key::PanelClipSeconds,
+        "{n}\u{a0}s",
+    ),
+    (
+        Key::PanelClipMinutes,
+        "{n}\u{a0}min",
+    ),
+    (
+        Key::PanelClipMemory,
+        "Jusqu’à {size}\u{a0}Mo",
+    ),
+    (
+        Key::PanelClipMore,
+        "Autres réglages",
+    ),
+    (
+        Key::PanelClipLengthKept,
+        "Les clips durent maintenant jusqu’à {length}.",
+    ),
+    (
+        Key::PanelClipLengthNotKept,
+        "La durée des clips n’a pas pu être enregistrée.",
+    ),
+    (
         Key::PanelClipSaved,
         "Clip enregistré",
     ),
@@ -90,7 +118,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PanelClipsOnHint,
-        "Clips activés\u{a0}: {shortcut} enregistre les derniers instants.",
+        "Clips activés\u{a0}: {shortcut} en enregistre un. Clic droit\u{a0}: durée.",
     ),
     (
         Key::PanelClipsOn,

@@ -134,6 +134,12 @@ on NVENC hardware for this guide.
   the Mobile canvas recorded or streamed beside it, Replay says so and
   saves nothing. Turn the PC canvas off to keep the Mobile one.
   F8 does the same as the button: see [Hotkeys](hotkeys.md).
+- Right-click **Replay** or **Clips** to choose how long a clip is, from 15
+  seconds to 20 minutes. From the keyboard, press Shift+F10 on the button. The
+  menu says the most memory each length may take, and gives a longer clip the
+  memory it needs. It never lowers a limit you set yourself. **More settings**
+  opens Settings > Recording for another length. The change applies at once and
+  keeps the seconds already held.
 - **Screenshot** saves the picture of the PC canvas that is on air as a PNG
   in the recordings folder; in studio mode, the Program and never the
   Preview. It is taken from what the Production tab draws: the PNG has the
