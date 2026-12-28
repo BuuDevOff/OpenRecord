@@ -31,7 +31,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   - Scenes, transitions and previews on the graphics card (Vulkan, Metal), or
     on the processor.
   - Video files, sound files and videos over HTTP or HTTPS. On Linux, H.264 and
-    HEVC files need a graphics card that decodes them.
+    HEVC files need a graphics card that decodes them through VA-API, which
+    NVIDIA's driver does not offer: its own recordings cannot be played there yet.
   - Web pages as sources: with an installed Chromium, Chrome, Edge, Brave or
     Vivaldi on Linux, with the system's WebKit on macOS.
   - Global shortcuts, notifications, the trash, staying awake while recording,

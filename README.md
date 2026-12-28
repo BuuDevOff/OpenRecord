@@ -132,7 +132,7 @@ version is out.
 |---|---|
 | Windows 11 | Supported. NVIDIA cards use NVENC (driver 570 or later). AMD and Intel encoders are used through Windows: H.264 was tried on one AMD chip, Intel was not. |
 | Windows 10 | Not tested |
-| Linux (x86-64) | To try. Recorded and played on a virtual X11 screen with NVENC and with software AV1. No GNOME, KDE or native AMD or Intel driver was used. |
+| Linux (x86-64) | To try. Recorded on a virtual X11 screen with NVENC and with software AV1; only the AV1 file was played back in the app, which cannot read H.264 or HEVC files on an NVIDIA card yet. No GNOME, KDE or native AMD or Intel driver was used. |
 | macOS (Apple silicon) | To try. macOS 13 or later, 14.4 for the computer's sound. Recorded on a virtual Mac, never on a physical one. No virtual camera. |
 
 ## Build

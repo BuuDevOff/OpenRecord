@@ -37,7 +37,7 @@ alpha, the beta or the stable of the gates in
 | Windows 10 x64 | untested: named by the release notes and handled in code (capture border, loopback capture below build 20348), never started | beta | one start, one recording and one Go Live on Windows 10 22H2, or Windows 10 removed from the release notes |
 | Windows N editions | untested: no Media Foundation until the Media Feature Pack is installed, so no AAC | no | stated in [the redistribution notes](../licensing/codec-patents-and-redistribution.md#media-foundation-on-windows-n-editions) |
 | Windows on Arm | untested: not built, only its dependencies' licences are checked | no | not offered |
-| Linux x64 (Wayland, X11) | virtual: the app opened on an X11 screen in a container, recorded, played and exported; never on Wayland, GNOME or KDE | no (after V1) | one recording on a real desktop of each |
+| Linux x64 (Wayland, X11) | virtual: the app opened on an X11 screen in a container, recorded, and played and exported an AV1 file; H.264 and HEVC files cannot be read on an NVIDIA card yet; never on Wayland, GNOME or KDE | no (after V1) | one recording on a real desktop of each |
 | macOS (Apple silicon, Intel) | virtual: the app opened on GitHub's Mac (Apple silicon) and recorded its screen and sound; Intel is not built | no (after V1) | one recording on a physical Mac |
 
 ## Windows: capture
