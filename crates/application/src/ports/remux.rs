@@ -9,11 +9,15 @@
 //! [`RemuxService`](crate::services::remux::RemuxService), checks free
 //! space between [`Remuxer::plan`] and [`Remuxer::remux`].
 //!
+//! [`edit`] cuts to the exact frame and changes the shape of the picture,
+//! which encodes some pictures again.
+//!
 //! [`stems`] exports a recording's audio tracks as WAV files, the other
 //! kind of file the library makes from a recording.
 //!
 //! Paths reach the UI, never the logs.
 
+pub mod edit;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
@@ -110,6 +114,10 @@ pub enum RemuxError {
     /// The recording changed between the plan and the remux.
     #[error("The recording changed; try again.")]
     Changed,
+    /// The pictures encoded for an exact cut do not have the codec
+    /// configuration of the file's: they cannot follow one another.
+    #[error("This video was encoded with other settings than those of now.")]
+    Differs,
     /// The new file could not be written, for another reason.
     #[error("The converted file could not be written.")]
     Failed,
@@ -185,6 +193,7 @@ mod tests {
             RemuxError::NamesTaken,
             RemuxError::Cancelled,
             RemuxError::Changed,
+            RemuxError::Differs,
             RemuxError::Failed,
         ] {
             let sentence = error.to_string();

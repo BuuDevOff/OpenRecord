@@ -341,11 +341,25 @@ fn aac_frame_samples(config: &[u8]) -> Result<u32> {
 
 /// The track's colour, BT.709 SDR where it says nothing.
 fn color_space(track: &MatroskaTrack) -> ColorSpace {
-    let mut space = ColorSpace::BT709_SDR;
     let Some(colour) = track.colour else {
-        return space;
+        return ColorSpace::BT709_SDR;
     };
-    if let Some(primaries) = colour.primaries.and_then(|code| {
+    color_of(
+        [colour.primaries, colour.transfer, colour.matrix],
+        match colour.range {
+            Some(2) => Some(ColorRange::Full),
+            Some(1) => Some(ColorRange::Limited),
+            _ => None,
+        },
+    )
+}
+
+/// The colours of the H.273 codes of the primaries, the transfer and the
+/// matrix; BT.709 for a code that is missing or not known.
+pub(super) fn color_of(codes: [Option<u64>; 3], range: Option<ColorRange>) -> ColorSpace {
+    let mut space = ColorSpace::BT709_SDR;
+    let [primaries, transfer, matrix] = codes;
+    if let Some(primaries) = primaries.and_then(|code| {
         [
             ColorPrimaries::Bt709,
             ColorPrimaries::Bt601Pal,
@@ -358,7 +372,7 @@ fn color_space(track: &MatroskaTrack) -> ColorSpace {
     }) {
         space.primaries = primaries;
     }
-    if let Some(transfer) = colour.transfer.and_then(|code| {
+    if let Some(transfer) = transfer.and_then(|code| {
         [
             TransferFunction::Bt709,
             TransferFunction::Linear,
@@ -371,7 +385,7 @@ fn color_space(track: &MatroskaTrack) -> ColorSpace {
     }) {
         space.transfer = transfer;
     }
-    if let Some(matrix) = colour.matrix.and_then(|code| {
+    if let Some(matrix) = matrix.and_then(|code| {
         [
             MatrixCoefficients::Identity,
             MatrixCoefficients::Bt709,
@@ -383,11 +397,7 @@ fn color_space(track: &MatroskaTrack) -> ColorSpace {
     }) {
         space.matrix = matrix;
     }
-    match colour.range {
-        Some(2) => space.range = ColorRange::Full,
-        Some(1) => space.range = ColorRange::Limited,
-        _ => {}
-    }
+    space.range = range.unwrap_or(space.range);
     space
 }
 

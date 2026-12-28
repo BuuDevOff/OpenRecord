@@ -246,6 +246,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryTrimNotSaved,
         "No part of {name} was saved. {reason}",
     ),
+    (
+        Key::LibraryTrimExact,
+        "Save the exact part",
+    ),
+    (
+        Key::LibraryTrimExactHint,
+        "Writes a new file that starts and ends on the exact pictures. Only the few pictures the cut needs are encoded again.",
+    ),
+    (
+        Key::LibraryEditsUnavailable,
+        "Open Record cannot encode the pictures of a video again on this system yet.",
+    ),
+    (
+        Key::LibraryTrimOffer,
+        "The exact part could not be saved. It can start a little earlier instead, without encoding again.",
+    ),
+    (
+        Key::LibraryTrimOfferSave,
+        "Save it from a little earlier",
+    ),
     (Key::LibraryCloseFile, "Close"),
     (Key::LibraryPlayLater, "This file is being recorded. It can be played once the recording ends."),
     (Key::LibraryPlayer, "Video player"),

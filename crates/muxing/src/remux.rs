@@ -1236,6 +1236,11 @@ mod cut;
 
 pub use cut::{plan_cut, CutParts};
 
+#[path = "remux_edit.rs"]
+mod edit;
+
+pub(crate) use edit::{plan_edit, EditParts, Joined, Made};
+
 #[path = "finish.rs"]
 mod finish;
 

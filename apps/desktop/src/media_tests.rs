@@ -683,6 +683,19 @@ impl RecordingRemuxer for UntilCancelled {
     ) -> Result<Remuxed, RemuxFailure> {
         self.remux(source, Container::Mp4, cancel)
     }
+
+    fn edits(&self) -> bool {
+        true
+    }
+
+    fn cut_exact(
+        &self,
+        source: &Path,
+        _: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.remux(source, Container::Mp4, cancel)
+    }
 }
 
 impl RecordingStemExporter for UntilCancelled {

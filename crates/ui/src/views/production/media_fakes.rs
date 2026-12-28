@@ -4,7 +4,7 @@
 //! disk but the temporary file a test makes itself.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -218,6 +218,12 @@ pub struct FakeRemux {
     pub calls: Mutex<Vec<(PathBuf, Container)>>,
     /// The parts asked for.
     pub cuts: Mutex<Vec<(Duration, Duration)>>,
+    /// The exact parts asked for.
+    pub exact: Mutex<Vec<(Duration, Duration)>>,
+    /// Why edits fail; `None` makes them.
+    pub refuses: Mutex<Option<RemuxFailure>>,
+    /// Set on a system that encodes no picture again.
+    pub no_edits: AtomicBool,
 }
 
 impl FakeRemux {
@@ -264,6 +270,27 @@ impl RecordingRemuxer for FakeRemux {
             output: source.with_extension("cut.mp4"),
             bytes: 500,
         })
+    }
+
+    fn edits(&self) -> bool {
+        !self.no_edits.load(Ordering::SeqCst)
+    }
+
+    fn cut_exact(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        _: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.exact.lock().expect("the exact cuts").push(part);
+        match self.refuses.lock().expect("the refusal").clone() {
+            Some(failure) => Err(failure),
+            None => Ok(Remuxed {
+                source: source.to_path_buf(),
+                output: source.with_extension("cut.mp4"),
+                bytes: 400,
+            }),
+        }
     }
 }
 

@@ -694,6 +694,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le fichier converti n’a pas pu être écrit.",
     ),
     (
+        Key::ServiceEditOtherSettings,
+        "Cette vidéo a été encodée avec d’autres réglages que ceux d’aujourd’hui.",
+    ),
+    (
+        Key::ServiceEditNotHere,
+        "Les images ne peuvent pas encore être réencodées sur ce système.",
+    ),
+    (
+        Key::ServiceEditNoEncoder,
+        "L’encodeur n’a pas pu réencoder les images.",
+    ),
+    (
+        Key::ServiceEditHdr,
+        "Une vidéo HDR ne peut être coupée qu’à une image clé.",
+    ),
+    (
+        Key::ServiceEditAlreadyTall,
+        "Cette vidéo est déjà verticale.",
+    ),
+    (
+        Key::ServiceEditOtherPictures,
+        "Les images de cette vidéo n’ont pas pu être lues une par une.",
+    ),
+    (
         Key::ServiceThereIsNotEnoughFreeDiskSpaceTo,
         "Il n’y a pas assez d’espace disque libre pour convertir l’enregistrement.",
     ),

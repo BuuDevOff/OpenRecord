@@ -39,7 +39,7 @@
 //! one kind of file at a time ([`tab_list`]).
 
 mod clips;
-mod cut;
+pub(in crate::views) mod cut;
 mod follow;
 pub(in crate::views) mod glance;
 mod grid;
@@ -232,6 +232,8 @@ pub struct LibraryView {
     stops: Stops,
     /// Stops the conversion or stem export that runs.
     canceller: Option<Canceller>,
+    /// The part to save from a keyframe, when it could not be exact.
+    offer: Option<cut::Offer>,
     /// Where the stem export that runs puts its percent, read every
     /// [`PROGRESS_POLL`] while it runs.
     stem_percent: Option<Arc<AtomicU8>>,
@@ -265,6 +267,7 @@ impl LibraryView {
             model: LibraryModel::default(),
             stops: Stops::new(cx),
             canceller: None,
+            offer: None,
             stem_percent: None,
             focus_next: None,
             reading: false,

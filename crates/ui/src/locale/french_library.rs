@@ -270,6 +270,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryTrimNotSaved,
         "Aucune partie de {name} n’a été enregistrée. {reason}",
     ),
+    (
+        Key::LibraryTrimExact,
+        "Enregistrer la partie exacte",
+    ),
+    (
+        Key::LibraryTrimExactHint,
+        "Écrit un nouveau fichier qui commence et finit aux images exactes. Seules les quelques images nécessaires à la coupe sont réencodées.",
+    ),
+    (
+        Key::LibraryEditsUnavailable,
+        "Open Record ne peut pas encore réencoder les images d’une vidéo sur ce système.",
+    ),
+    (
+        Key::LibraryTrimOffer,
+        "La partie exacte n’a pas pu être enregistrée. Elle peut commencer un peu plus tôt, sans réencodage.",
+    ),
+    (
+        Key::LibraryTrimOfferSave,
+        "L’enregistrer d’un peu plus tôt",
+    ),
     (Key::LibraryCloseFile, "Fermer"),
     (Key::LibraryPlayLater, "Ce fichier est en cours d’enregistrement. Il pourra être lu une fois l’enregistrement terminé."),
     (Key::LibraryPlayer, "Lecteur vidéo"),

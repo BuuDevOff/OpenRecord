@@ -20,11 +20,15 @@
 //! [`AutoRemux`] is the optional automatic remux: off by default, or one
 //! container every finished recording is copied to.
 //!
+//! [`edit`] cuts to the exact frame and makes tall versions, which encode
+//! some pictures again (ADR-0405, ADR-0406).
+//!
 //! [`stems`] is the stem export use case, which checks free space the
 //! same way.
 //!
 //! Blocking: call it from a background thread. Logs never carry a path.
 
+pub mod edit;
 pub mod stems;
 
 use std::path::Path;
@@ -55,7 +59,7 @@ pub enum AutoRemux {
 pub enum RemuxFailure {
     /// The remuxer refused or failed.
     #[error("{0}")]
-    Remux(RemuxError),
+    Remux(#[from] RemuxError),
     /// The recording has no folder to write next to.
     #[error("The recording's folder is not known.")]
     NoFolder,
@@ -76,6 +80,38 @@ pub enum RemuxFailure {
         "Free space fell under the stop level, so the conversion stopped and its unfinished copy was removed; the recording is unchanged."
     )]
     SpaceRanOut,
+    /// Nothing decodes and encodes pictures here.
+    #[error("Pictures cannot be encoded again on this system yet.")]
+    NoEdits,
+    /// The pictures to encode could not be read, for this reason: one
+    /// sentence for the user.
+    #[error("{0}")]
+    Pictures(String),
+    /// No encoder took them.
+    #[error("The encoder could not encode the pictures again.")]
+    NoEncoder,
+    /// The pictures read of an HDR video are not HDR.
+    #[error("An HDR video can only be cut at a keyframe.")]
+    HighDynamicRange,
+    /// The video is not wider than a tall version of it.
+    #[error("This video is already vertical.")]
+    AlreadyTall,
+}
+
+impl RemuxFailure {
+    /// Whether a cut that failed this way to be exact can still be made at a
+    /// keyframe, which encodes nothing (ADR-0390).
+    #[must_use]
+    pub const fn leaves_keyframes(&self) -> bool {
+        matches!(
+            self,
+            Self::Remux(RemuxError::Differs)
+                | Self::NoEdits
+                | Self::Pictures(_)
+                | Self::NoEncoder
+                | Self::HighDynamicRange
+        )
+    }
 }
 
 /// Remuxes recordings after a free-space check.
@@ -85,6 +121,8 @@ pub struct RemuxService {
     headroom: u64,
     /// Watches free space while a copy is written.
     watch: Option<Arc<OutputSpaceWatch>>,
+    /// What encodes pictures again.
+    edits: Option<edit::EditPorts>,
 }
 
 impl std::fmt::Debug for RemuxService {
@@ -106,6 +144,7 @@ impl RemuxService {
             space,
             headroom: SpaceThresholds::DEFAULT.critical_floor,
             watch: None,
+            edits: None,
         }
     }
 
@@ -150,7 +189,7 @@ impl RemuxService {
             RemuxFailure::Remux(error)
         })?;
         let remuxed = self.write(source, plan.output_len, cancel, |token| {
-            self.remuxer.remux(&plan, token)
+            Ok(self.remuxer.remux(&plan, token)?)
         })?;
         info!(
             bytes = remuxed.bytes,
@@ -180,7 +219,7 @@ impl RemuxService {
             RemuxFailure::Remux(error)
         })?;
         let cut = self.write(source, plan.output_len, cancel, |token| {
-            self.remuxer.cut(&plan, token)
+            Ok(self.remuxer.cut(&plan, token)?)
         })?;
         info!(bytes = cut.bytes, "part of a file kept");
         Ok(cut)
@@ -193,7 +232,7 @@ impl RemuxService {
         source: &Path,
         output_len: u64,
         cancel: &CancellationToken,
-        write: impl FnOnce(&CancellationToken) -> Result<Remuxed, RemuxError>,
+        write: impl FnOnce(&CancellationToken) -> Result<Remuxed, RemuxFailure>,
     ) -> Result<Remuxed, RemuxFailure> {
         let folder = source
             .parent()
@@ -219,13 +258,16 @@ impl RemuxService {
             .map(WatchedOutput::finish)
             .is_some_and(|end| end.ran_out);
         remuxed.map_err(|error| {
-            let stopped = matches!(error, RemuxError::Cancelled | RemuxError::Full);
+            let stopped = matches!(
+                error,
+                RemuxFailure::Remux(RemuxError::Cancelled | RemuxError::Full)
+            );
             if ran_out && stopped && !cancel.is_cancelled() {
                 warn!("remux stopped: free space fell under the stop level");
                 return RemuxFailure::SpaceRanOut;
             }
             warn!(%error, "remux failed");
-            RemuxFailure::Remux(error)
+            error
         })
     }
 

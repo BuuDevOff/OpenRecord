@@ -103,6 +103,25 @@ pub trait RecordingRemuxer: Send + Sync {
         part: (Duration, Duration),
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure>;
+
+    /// Whether pictures can be encoded again here, for
+    /// [`Self::cut_exact`].
+    fn edits(&self) -> bool;
+
+    /// As [`Self::cut`], from the exact picture of the first time to the
+    /// exact one of the second: only the pictures that needs are encoded
+    /// (ADR-0405).
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written; [`RemuxFailure::leaves_keyframes`] says
+    /// whether [`Self::cut`] is still possible.
+    fn cut_exact(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure>;
 }
 
 impl RecordingRemuxer for RemuxService {
@@ -126,6 +145,19 @@ impl RecordingRemuxer for RemuxService {
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure> {
         RemuxService::cut(self, source, part, cancel)
+    }
+
+    fn edits(&self) -> bool {
+        RemuxService::edits(self)
+    }
+
+    fn cut_exact(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        RemuxService::cut_exact(self, source, part, cancel)
     }
 }
 
@@ -278,7 +310,7 @@ pub struct MediaServices {
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
-    /// The library's Convert to MP4 and Save this part.
+    /// The library's Convert to MP4, Save this part and Save the exact part.
     pub remux: Option<Arc<dyn RecordingRemuxer>>,
     /// The library's Export stems.
     pub stems: Option<Arc<dyn RecordingStemExporter>>,

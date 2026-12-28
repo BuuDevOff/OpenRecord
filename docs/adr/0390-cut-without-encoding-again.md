@@ -44,7 +44,7 @@ time, a graphics card that may be busy, and loses quality.
 
 - A part of a Matroska or WebM file is an MP4; a codec MP4 does not hold is
   refused.
-- A cut to the exact frame is not there yet.
+- A cut to the exact frame is another button (ADR-0405).
 - A classic file with several edits, such as one from an editor, is refused.
 
 ## Compliance and license notes

@@ -14,7 +14,7 @@
 //! Logs carry the kind of error only, never a path.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Read};
+use std::io::{self, BufWriter, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -124,15 +124,20 @@ fn write_new(
             bytes,
         }),
         Err(error) => {
-            for leftover in [&partial, &output] {
-                match fs::remove_file(leftover) {
-                    Err(removal) if removal.kind() != io::ErrorKind::NotFound => {
-                        warn!(kind = ?removal.kind(), "unfinished remux file not removed");
-                    }
-                    _ => {}
-                }
-            }
+            remove(&[&partial, &output]);
             Err(error)
+        }
+    }
+}
+
+/// Remove what an unfinished copy left.
+fn remove(leftovers: &[&Path]) {
+    for leftover in leftovers {
+        match fs::remove_file(leftover) {
+            Err(removal) if removal.kind() != io::ErrorKind::NotFound => {
+                warn!(kind = ?removal.kind(), "unfinished remux file not removed");
+            }
+            _ => {}
         }
     }
 }
@@ -241,6 +246,16 @@ fn write_partial(
     cancel: &CancellationToken,
 ) -> Result<u64, RemuxError> {
     let mut input = File::open(source).map_err(|_| RemuxError::Unreadable)?;
+    write_partial_of(&mut input, partial, plan, cancel)
+}
+
+/// Write `plan`, whose samples are in `input`, to the new file `partial`.
+fn write_partial_of<R: Read + Seek>(
+    input: &mut R,
+    partial: &Path,
+    plan: &Defragmented,
+    cancel: &CancellationToken,
+) -> Result<u64, RemuxError> {
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -250,11 +265,12 @@ fn write_partial(
             write_error(&error)
         })?;
     let mut output = BufWriter::with_capacity(1 << 20, file);
-    let written = write_defragmented(plan, &mut input, &mut output, &|| cancel.is_cancelled())
-        .map_err(|error| match error {
+    let written = write_defragmented(plan, input, &mut output, &|| cancel.is_cancelled()).map_err(
+        |error| match error {
             DefragmentError::Io(kind) => write_error(&io::Error::from(kind)),
             other => read_error(&other),
-        })?;
+        },
+    )?;
     let file = output
         .into_inner()
         .map_err(|error| write_error(error.error()))?;
@@ -264,6 +280,9 @@ fn write_partial(
     }
     Ok(written)
 }
+
+#[path = "remux_edit_file.rs"]
+mod edit_file;
 
 #[cfg(test)]
 mod tests {

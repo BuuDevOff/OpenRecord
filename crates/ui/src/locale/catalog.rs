@@ -837,6 +837,18 @@ keys! {
     ServiceTheConversionWasCancelled = "service.the_conversion_was_cancelled",
     ServiceTheRecordingChangedTryAgain = "service.the_recording_changed_try_again",
     ServiceTheConvertedFileCouldNotBe = "service.the_converted_file_could_not_be",
+    /// An exact cut: the encoder does not match the file.
+    ServiceEditOtherSettings = "service.edit_other_settings",
+    /// An edit: nothing encodes pictures here.
+    ServiceEditNotHere = "service.edit_not_here",
+    /// An edit: the encoder failed.
+    ServiceEditNoEncoder = "service.edit_no_encoder",
+    /// An exact cut of an HDR video.
+    ServiceEditHdr = "service.edit_hdr",
+    /// A tall version of a tall video.
+    ServiceEditAlreadyTall = "service.edit_already_tall",
+    /// An edit: the reader gave other pictures.
+    ServiceEditOtherPictures = "service.edit_other_pictures",
     ServiceThereIsNotEnoughFreeDiskSpaceTo = "service.there_is_not_enough_free_disk_space_to",
     ServiceFreeSpaceFellUnderTheStop = "service.free_space_fell_under_the_stop",
     ServiceThereIsNotEnoughFreeDiskSpaceToExport = "service.there_is_not_enough_free_disk_space_to_export",
@@ -3460,6 +3472,16 @@ keys! {
     LibraryTrimCancelled = "library.trim.cancelled",
     /// The part was not saved.
     LibraryTrimNotSaved = "library.trim.not_saved",
+    /// Library: save the part from its exact frame.
+    LibraryTrimExact = "library.trim.exact",
+    /// Library: what the exact part does.
+    LibraryTrimExactHint = "library.trim.exact.hint",
+    /// Library: no picture can be encoded again here.
+    LibraryEditsUnavailable = "library.trim.edits_unavailable",
+    /// Library: the exact part could not be saved.
+    LibraryTrimOffer = "library.trim.offer",
+    /// Library: save the part from the keyframe before.
+    LibraryTrimOfferSave = "library.trim.offer.save",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

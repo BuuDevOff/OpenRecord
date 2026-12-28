@@ -99,7 +99,7 @@ pub fn plan_cut<R: Read + Seek>(input: &mut R, start: Duration, end: Duration) -
 }
 
 /// Read `input` whatever its container is.
-fn read_parts<R: Read + Seek>(input: &mut R) -> Result<Parts> {
+pub(super) fn read_parts<R: Read + Seek>(input: &mut R) -> Result<Parts> {
     let len = input.seek(SeekFrom::End(0))?;
     input.seek(SeekFrom::Start(0))?;
     let mut magic = [0; 4];
@@ -123,7 +123,7 @@ fn read_parts<R: Read + Seek>(input: &mut R) -> Result<Parts> {
     Err(DefragmentError::Unsupported("a file without moov"))
 }
 
-fn is_video(track: &Track) -> bool {
+pub(super) fn is_video(track: &Track) -> bool {
     let handler = || {
         let boxes = children(&track.trak).ok()?;
         let mdia = children(find(&boxes, *b"mdia")?.payload).ok()?;
@@ -145,24 +145,24 @@ fn codec(track: &Track) -> Option<[u8; 4]> {
 }
 
 /// `time` in ticks of `timescale`, rounded to the nearest.
-fn ticks(time: Duration, timescale: u32) -> i64 {
+pub(super) fn ticks(time: Duration, timescale: u32) -> i64 {
     let ticks = (time.as_nanos() * u128::from(timescale) + 500_000_000) / 1_000_000_000;
     i64::try_from(ticks).unwrap_or(i64::MAX)
 }
 
 /// The first tick at or after `time`, but for a hundredth of a tick: a
 /// picture's time in nanoseconds is a rounded one.
-fn ticks_after(time: Duration, timescale: u32) -> i64 {
+pub(super) fn ticks_after(time: Duration, timescale: u32) -> i64 {
     let ticks = (time.as_nanos() * u128::from(timescale) + 990_000_000) / 1_000_000_000;
     i64::try_from(ticks).unwrap_or(i64::MAX)
 }
 
-fn time(ticks: i64, timescale: u32) -> Duration {
+pub(super) fn time(ticks: i64, timescale: u32) -> Duration {
     Duration::from_nanos(super::rescale(ticks, timescale, 1_000_000_000))
 }
 
 /// Each sample's decoding time on the recording's timeline.
-fn decoding_times(track: &Track) -> impl Iterator<Item = (i64, &Sample)> {
+pub(super) fn decoding_times(track: &Track) -> impl Iterator<Item = (i64, &Sample)> {
     let first = track.first_dts.unwrap_or(0);
     let mut next = i64::try_from(first).unwrap_or(i64::MAX);
     track.samples.iter().map(move |sample| {
@@ -173,7 +173,7 @@ fn decoding_times(track: &Track) -> impl Iterator<Item = (i64, &Sample)> {
 }
 
 /// Samples of a track, from the first to before the second.
-type Range = (usize, usize);
+pub(super) type Range = (usize, usize);
 
 /// What the track the cut follows keeps.
 struct Lead {
@@ -231,7 +231,7 @@ fn lead_range(track: &Track, start: Duration, end: Duration) -> Result<Lead> {
 
 /// The samples of `track` heard from `start` to `end`, with those its
 /// decoder needs before.
-fn range_within(track: &Track, start: Duration, end: Duration) -> Range {
+pub(super) fn range_within(track: &Track, start: Duration, end: Duration) -> Range {
     let from = ticks(start, track.timescale).saturating_add(track.edit);
     let to = ticks(end, track.timescale).saturating_add(track.edit);
     let codec = codec(track);
@@ -257,7 +257,7 @@ fn range_within(track: &Track, start: Duration, end: Duration) -> Range {
 
 /// Keep only the samples of `range`, the presentation now starting `start`
 /// after where it did.
-fn keep(track: &mut Track, range: Range, start: Duration) -> Result<()> {
+pub(super) fn keep(track: &mut Track, range: Range, start: Duration) -> Result<()> {
     let (first, last) = range;
     let times: Vec<i64> = decoding_times(track).map(|(at, _)| at).collect();
     track.first_dts = match times.get(first) {
@@ -279,7 +279,7 @@ fn keep(track: &mut Track, range: Range, start: Duration) -> Result<()> {
 }
 
 /// What `runs` hold of the samples of `ranges`, one range per track.
-fn cut_runs(tracks: &[Track], runs: &[Run], ranges: &[Range]) -> Vec<Run> {
+pub(super) fn cut_runs(tracks: &[Track], runs: &[Run], ranges: &[Range]) -> Vec<Run> {
     let mut next = vec![0_usize; tracks.len()];
     let mut cut = Vec::new();
     for run in runs {

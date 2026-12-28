@@ -3,6 +3,7 @@
 //! deletions, and all of it from the keyboard. Nothing is read from the disk and nothing is heard.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -15,7 +16,9 @@ use openrecord_application::ports::clip_player::{
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::PreviewFrame;
 use openrecord_application::ports::recording_library::{LibraryEntry, LibraryKind, LibraryState};
+use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::picture_fit::Fitted;
+use openrecord_application::services::remux::RemuxFailure;
 use openrecord_application::stand_ins::InMemoryClipBook;
 
 use super::photo::Zoom;
@@ -826,4 +829,60 @@ fn a_part_is_saved_between_the_two_places_chosen() {
         !opened.is_drawn("library-trim-save"),
         "a photo has no parts"
     );
+}
+
+/// Choose the part from 40 seconds to the end of the first file.
+fn a_part_chosen(opened: &mut Opened) -> (Duration, Duration) {
+    opened.click("library-line-0");
+    let clip = opened.tab.read_with(&opened.cx, |tab, _| tab.clip.clone());
+    opened.cx.update(|window, cx| {
+        clip.update(cx, |clip, cx| {
+            clip.seek(Duration::from_secs(40), window, cx);
+        });
+    });
+    frames(&mut opened.cx, 2);
+    opened.click("library-trim-start");
+    (Duration::from_secs(40), Duration::from_secs(600))
+}
+
+#[test]
+fn an_exact_part_that_cannot_be_is_offered_from_a_keyframe() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.click("library-trim-exact");
+    assert_eq!(opened.remux.exact.lock().unwrap().len(), 0, "no part yet");
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
+    assert_eq!(*opened.remux.exact.lock().unwrap(), [part]);
+    assert!(opened.is_drawn("library-message"));
+    assert!(!opened.is_drawn("library-trim-offer"));
+
+    // The keyframe cut is there for the keyboard too, once.
+    *opened.remux.refuses.lock().unwrap() = Some(RemuxFailure::Remux(RemuxError::Differs));
+    opened.click("library-trim-exact");
+    assert!(opened.is_drawn("library-trim-offer"));
+    assert_eq!(opened.cuts().len(), 0, "nothing is written unasked");
+    let offer = opened
+        .tab
+        .read_with(&opened.cx, |tab, _| tab.trim.offer_stop.clone());
+    opened.cx.update(|window, cx| window.focus(&offer, cx));
+    press(&mut opened.cx, "enter");
+    assert_eq!(opened.cuts(), [part]);
+    assert!(!opened.is_drawn("library-trim-offer"));
+
+    // A failure a keyframe does not help with offers nothing.
+    *opened.remux.refuses.lock().unwrap() = Some(RemuxFailure::Remux(RemuxError::Full));
+    opened.click("library-trim-exact");
+    assert!(!opened.is_drawn("library-trim-offer"));
+}
+
+#[test]
+fn a_system_that_encodes_no_picture_again_keeps_the_keyframe_cut() {
+    let mut opened = opened();
+    opened.remux.no_edits.store(true, Ordering::SeqCst);
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-trim-exact");
+    assert_eq!(opened.remux.exact.lock().unwrap().len(), 0);
+    opened.click("library-trim-save");
+    assert_eq!(opened.cuts(), [part]);
 }

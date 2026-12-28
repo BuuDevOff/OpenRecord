@@ -254,6 +254,11 @@ out, whatever its name.
   new file with `.cut` in its name, and the first one stays as it is. Nothing
   is encoded again, so the part may start a few seconds before the place
   chosen.
+- **Save the exact part** starts and ends on the exact pictures. Only the few
+  pictures the cut needs are encoded again, with the encoder of your
+  recordings. When the video was made with another encoder or other settings,
+  or in HDR, the app says so and offers to save the part from a little
+  earlier instead. On Windows only for now.
 - Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
   turn the wheel to move over it.
 - A replay you renamed is listed with the recordings.

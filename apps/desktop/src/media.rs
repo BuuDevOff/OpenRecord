@@ -55,6 +55,7 @@ use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::remux::edit::{EditEncoders, EditPorts};
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::ScreenshotService;
@@ -154,7 +155,9 @@ pub fn services(
         pictures: Some(Arc::new(pictures()) as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(Arc::new(LibraryJob {
-            inner: remux(headroom, Some(Arc::clone(&watch))),
+            inner: Arc::new(remux(headroom, Some(Arc::clone(&watch))).with_edits(edits(
+                program.edit_encoders(Arc::clone(&services.preferences)),
+            ))),
             jobs: Arc::clone(jobs),
         }) as _),
         stems: Some(Arc::new(LibraryJob {
@@ -367,12 +370,23 @@ fn library_at_run(settings: Persistence, data: Option<PathBuf>) -> Arc<FileRecor
 /// Remuxes the library asks for, leaving `headroom` bytes free, each
 /// watched by `watch` while it writes when there is one.
 #[must_use]
-pub fn remux(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> Arc<RemuxService> {
+pub fn remux(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> RemuxService {
     let service =
         RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace)).with_headroom(headroom);
-    Arc::new(match watch {
+    match watch {
         Some(watch) => service.with_space_watch(watch),
         None => service,
+    }
+}
+
+/// What the library's edits decode and encode pictures with (ADR-0405):
+/// `encoders`, and the player's own reader of videos; `None` on a system
+/// without one yet, where a cut to the exact frame says so.
+fn edits(encoders: Arc<dyn EditEncoders>) -> Option<EditPorts> {
+    Some(EditPorts {
+        files: Arc::new(FileRemuxer),
+        videos: crate::scene_inputs::video_files()?,
+        encoders,
     })
 }
 
@@ -421,6 +435,21 @@ impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {
     ) -> Result<Remuxed, RemuxFailure> {
         self.jobs
             .run(cancel, |cancel| self.inner.cut(source, part, cancel))
+            .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
+    }
+
+    fn edits(&self) -> bool {
+        self.inner.edits()
+    }
+
+    fn cut_exact(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.cut_exact(source, part, cancel))
             .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
     }
 }

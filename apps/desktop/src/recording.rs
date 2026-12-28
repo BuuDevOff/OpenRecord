@@ -41,6 +41,7 @@ mod auto_remux;
 pub mod canvases;
 #[cfg(all(test, windows))]
 mod canvases_live;
+mod clip_edit;
 #[cfg(all(test, windows))]
 mod composed_live_tests;
 #[cfg(test)]

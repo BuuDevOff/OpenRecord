@@ -810,6 +810,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The converted file could not be written.",
     ),
     (
+        Key::ServiceEditOtherSettings,
+        "This video was encoded with other settings than those of now.",
+    ),
+    (
+        Key::ServiceEditNotHere,
+        "Pictures cannot be encoded again on this system yet.",
+    ),
+    (
+        Key::ServiceEditNoEncoder,
+        "The encoder could not encode the pictures again.",
+    ),
+    (
+        Key::ServiceEditHdr,
+        "An HDR video can only be cut at a keyframe.",
+    ),
+    (
+        Key::ServiceEditAlreadyTall,
+        "This video is already vertical.",
+    ),
+    (
+        Key::ServiceEditOtherPictures,
+        "The pictures of this video could not be read one by one.",
+    ),
+    (
         Key::ServiceThereIsNotEnoughFreeDiskSpaceTo,
         "There is not enough free disk space to convert the recording.",
     ),
