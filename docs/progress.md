@@ -66,7 +66,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   could not be read back at first, as NVIDIA's driver has no VA-API; its own
   decoder is used since (ADR-0407). The Library then played such a file and cut
   it from an exact picture (221 pictures, 40 of them encoded again), and FFmpeg
-  decoded the part without an error.
+  decoded the part without an error. The VA-API reading tests passed again on
+  the RTX 3090 Ti; on the integrated AMD GPU three of four did. The fourth fails
+  on H.264 with 8×8 scaling matrices, where FFmpeg through the same driver gets
+  59 of 60 pictures wrong too.
 - macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
   1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
   them different, 75 late; decoded without an error. The computer's sound was
