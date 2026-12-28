@@ -77,7 +77,10 @@ canvas at 30 fps would open a source twice, which a camera refuses.
    opened once whatever their frame rates. In `SharedCaptures`, a video
    device is never reopened at a lower rate, and is closed before it is
    opened again faster (opened again at its former rate when that
-   fails).
+   fails). **Amended 2026-12-28:** a display source that keeps a region
+   (ADR-0196) goes through `CanvasRegionPort`, which does the same for
+   each region; before, every canvas captured the region for itself. The
+   previews share theirs through `SharedRegionPort`.
 7. **Recording another canvas.** The Record launcher records a canvas
    other than the primary one on that canvas's outputs (ADR-0191 already
    drives one file per canvas, so "both canvases" writes two files from
@@ -118,7 +121,25 @@ canvas at 30 fps would open a source twice, which a camera refuses.
 - The Stats panel's frame times are fed by every composing canvas
   together; they are not told apart per canvas yet.
 
+## Verified since
+
+On 2026-12-28, with NVENC on an RTX 3090 Ti, through the launcher the app
+makes and without sound (`apps/desktop/src/recording/canvases_live.rs`,
+run by hand in a debug build):
+
+- both canvases recorded at once at 1920 × 1080 and 1080 × 1920; ffmpeg
+  decoded every frame of both files;
+- one capture for the two, for a whole display, at two frame rates, and
+  for a region of it;
+- one encoder session and no extra picture composed when one canvas is
+  recorded, whichever it is, and two sessions for both, each closed once;
+- a fade, a wipe and a stinger on both canvases, decoded and compared with
+  the CPU reference.
+
 ## Not verified
+
+What follows was written before those runs.
+
 
 The second canvas on NVENC or any hardware encoder, frames of a real
 GPU capture shared between two compositions, a real camera, a real
