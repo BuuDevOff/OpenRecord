@@ -4,9 +4,9 @@
 //! The containers are read here ([`containers`]); so is the sound decoded
 //! ([`sound`]), with crates in Rust and libopus. AV1 pictures are decoded
 //! by the processor. H.264 and HEVC ones are by the system: the graphics
-//! card through VA-API on Linux, VideoToolbox on macOS, where AVFoundation
-//! also opens the files nothing here reads. What nothing decodes is refused
-//! in one sentence.
+//! card on Linux, through VA-API or NVIDIA's own library (ADR-0407),
+//! VideoToolbox on macOS, where AVFoundation also opens the files nothing
+//! here reads. What nothing decodes is refused in one sentence.
 //!
 //! One function gives each port, the same ones on both systems.
 
@@ -31,6 +31,8 @@ pub(crate) use video::yuv;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod apple;
+#[cfg(target_os = "linux")]
+mod nvdec;
 #[cfg(target_os = "linux")]
 mod vaapi;
 

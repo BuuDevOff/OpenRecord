@@ -45,6 +45,7 @@ them under their own terms.
 |---|---|---|
 | Rust crates in the program | their authors; MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, one MPL-2.0 | [the matrix](dependency-license-matrix.md), and `THIRD-PARTY-NOTICES.html` in each package |
 | NVENC structure layouts in `crates/nvenc/src/sys.rs` | transcribed from the crate `nvenc` 0.1.0, copyright 2025 AlsoSylv, MIT | the notice in that file, and `NOTICE` |
+| NVDEC structure layouts in `crates/capture/src/system_files/nvdec/sys.rs` | transcribed from the crate `nvidia-video-codec-sdk` 0.4.0, copyright 2023 Viliam Vadocz, MIT | the notice in that file, and `NOTICE` |
 | The AppImage runtime in the Linux package | its authors, MIT, with libfuse under LGPL-2.1 | ADR-0035 |
 | Platform marks in `crates/ui/assets/platforms` | drawings from Simple Icons 16.40.0, CC0-1.0; the marks themselves are each platform's trademark, used only to name it | [their README](../../crates/ui/assets/platforms/README.md); the owner checks each platform's brand rules before a public release |
 | OBS Studio, FFmpeg, Zed | GPL or LGPL; behaviour studied, no code copied | `NOTICE`, `CONTRIBUTING.md` ground rule 3 |

@@ -52,8 +52,11 @@ their copyrights are acknowledged:
   under MIT. Upstream repository:
   https://github.com/ViliamVadocz/nvidia-video-codec-sdk . The sizes,
   field offsets and enum values in `crates/nvenc/src/sys.rs` were
-  checked against its generated bindings (ADR-0018). No code is copied
-  from it, and it is not a dependency.
+  checked against its generated bindings (ADR-0018). The NVDEC structure
+  layouts, values and signatures in
+  `crates/capture/src/system_files/nvdec/sys.rs` are transcribed from
+  them (ADR-0407); its MIT notice is kept in that file. It is not a
+  dependency.
 
 - ruaac — Copyright (c) 2026 Jack Geraghty, licensed under MIT. The
   values of the AAC Huffman codes in `crates/audio-codecs/src/aac/tables.rs`

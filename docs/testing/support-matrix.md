@@ -133,7 +133,7 @@ native Linux ones.
 | NVENC H.264 and HEVC | RTX 3090 Ti through WSL2, from the app: 1080p60 with sound | the native driver; AV1 |
 | VA-API H.264 and HEVC | AMD and NVIDIA through Mesa 22.3.6 over WSL2 | the native Intel and AMD drivers |
 | AAC-LC in software, mono and stereo | decoded by FFmpeg and Media Foundation | a streaming platform |
-| Video and sound files | AV1 on the processor; H.264 and HEVC by VA-API through WSL2 | a native driver. No HLS, DASH, field-coded H.264 or 10-bit H.264 |
+| Video and sound files | AV1 on the processor; H.264 and HEVC through WSL2, by VA-API and by NVIDIA's NVDEC (RTX 3090 Ti; files, seeks, cuts) | a native driver. No HLS, DASH, field-coded H.264 or 10-bit H.264 |
 | Web pages | Chromium, Chrome, Edge and Chromium's snap | Brave, Vivaldi. Flatpak browsers are not found |
 | Virtual camera, v4l2loopback | virtual: read back by FFmpeg on GitHub's Ubuntu | a meeting application |
 | Global shortcuts | virtual on X11; the Wayland portal over a stand-in | GNOME, KDE |

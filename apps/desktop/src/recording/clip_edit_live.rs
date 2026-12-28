@@ -218,12 +218,16 @@ fn nvenc_edits_a_file_live() {
     edits_on(VideoPath::NvencH264, "1920x1080");
 }
 
+// Media Foundation is of Windows alone.
+#[cfg(windows)]
 #[test]
 #[ignore = "encodes with the system's software encoder, and needs FFmpeg"]
 fn microsofts_encoder_edits_a_file_live() {
     edits_on(VideoPath::SystemH264 { hardware: false }, "1280x720");
 }
 
+// Media Foundation is of Windows alone.
+#[cfg(windows)]
 #[test]
 #[ignore = "encodes with the card's encoder through the system, and needs FFmpeg"]
 fn the_cards_encoder_edits_a_file_live() {

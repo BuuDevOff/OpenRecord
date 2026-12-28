@@ -85,7 +85,10 @@ pub(crate) fn open(track: &Track) -> Result<Box<dyn PictureDecoder>, String> {
             .map(|decoder| Box::new(decoder) as Box<dyn PictureDecoder>)
             .ok_or_else(none),
         #[cfg(target_os = "linux")]
-        Codec::H264 | Codec::Hevc => super::vaapi::open(track),
+        Codec::H264 | Codec::Hevc => {
+            // NVIDIA's driver has no VA-API.
+            super::vaapi::open(track).or_else(|_| super::nvdec::open(track))
+        }
         #[cfg(target_os = "macos")]
         Codec::H264 | Codec::Hevc => super::apple::video_toolbox::open(track),
         _ => Err(none()),
