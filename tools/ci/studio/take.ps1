@@ -1,7 +1,15 @@
-# Pictures of the Production tab with made-up data, on a CI runner.
+# Pictures of the app with made-up scenes, channels and sounds (cfg and art),
+# on a CI runner, for docs/assets/screenshots and the website. The app asks
+# for its reports to open in an alpha, so the settings allow them and the
+# project's server is put out of reach first: nothing of this is sent.
 param([string]$Program, [string]$Pictures)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'only a CI runner may run this: it opens windows' }
+Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 api.openrecord.studio"
+Clear-DnsClientCache
+$reached = $true
+try { $null = Invoke-WebRequest 'https://api.openrecord.studio/' -TimeoutSec 5 -SkipHttpErrorCheck } catch { $reached = $false }
+if ($reached) { throw 'the server can still be reached' }
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -43,12 +51,19 @@ function Take([string]$name) {
     $g.CopyFromScreen($r.L, $r.T, 0, 0, $p.Size); $p.Save("$Pictures\$name-screen.png")
     Write-Host "${name}: $($p.Size), dpi $([N]::GetDpiForWindow($script:w))"
 }
-function Open-App([string]$start) {
+function Open-App([int]$mixer = 180, [switch]$studio) {
     $cfg = Join-Path $env:RUNNER_TEMP "cfg-$(Get-Random)"; Copy-Item -Recurse "$PSScriptRoot\cfg" $cfg
     $f = "$cfg\scene-collections\collection-000001.json"
     [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('@ART@', $art.Replace('\', '\\')))
-    $env:OPENRECORD_CONFIG_DIR = $cfg; $env:OPENRECORD_RECORDINGS_DIR = "$cfg\rec"; $env:OPENRECORD_UI_START = $start
-    $script:run = Start-Process $Program -PassThru -RedirectStandardOutput "$Pictures\app-$start.log".Replace('/', '-').Replace('settings', 's') -RedirectStandardError "$Pictures\err.log"
+    $env:OPENRECORD_CONFIG_DIR = $cfg; $env:OPENRECORD_RECORDINGS_DIR = "$cfg\rec"
+    $f = "$cfg\workspace.json"
+    [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"mixer": 180', "`"mixer`": $mixer"))
+    if ($studio) {
+        # "Starting soon" waits in the Preview, "Gameplay" is in the Program.
+        $f = "$cfg\studio.json"
+        [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"enabled": false', '"enabled": true').Replace('"preview": null', '"preview": 11'))
+    }
+    $script:run = Start-Process $Program -PassThru -RedirectStandardOutput "$Pictures\app-$(Get-Random).log" -RedirectStandardError "$Pictures\err-$(Get-Random).log"
     $null = $run.Handle
     for ($i = 0; $i -lt 300 -and -not $run.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 200; $run.Refresh() }
     Start-Sleep -Seconds 10; $run.Refresh()
@@ -62,16 +77,25 @@ function Click([int]$x, [int]$y) {
     $null = [N]::SetCursorPos($r.L + $x, $r.T + $y); Start-Sleep 1
     [N]::mouse_event(2, 0, 0, 0, 0); [N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 3
 }
-# Places in the window of the first pictures, 1942 x 1102.
-Open-App ''
+# Places in the window, 1942 x 1102.
+Open-App
 Take 'production'
+Click 1355 100
+Take 'transition'
+Stop-Process -Id $run.Id -Force
+Open-App -studio
+Take 'studio-mode'
+Stop-Process -Id $run.Id -Force
+Open-App
 # Above the taskbar.
 $null = [N]::SetWindowPos($w, [IntPtr]::Zero, 0, -90, 0, 0, 5); Start-Sleep 2
 Click 242 1035
 Take 'delay'
 Stop-Process -Id $run.Id -Force
-Open-App ''
+Open-App -mixer 330
+Take 'mixer'
 Click 1522 35
+Take 'settings'
 Click 120 514
 Click 1110 100
 $null = [N]::SetCursorPos(900, 600)
