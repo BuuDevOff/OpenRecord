@@ -101,7 +101,7 @@ impl Layer {
         match self {
             Layer::Domain => Some(&["serde", "thiserror"]),
             Layer::MediaCore => Some(&["thiserror"]),
-            Layer::GpuInterop => Some(&["thiserror", "tracing", "windows"]),
+            Layer::GpuInterop => Some(&["pollster", "thiserror", "tracing", "wgpu", "windows"]),
             Layer::Application => Some(&[
                 "async-trait",
                 "bytes",
@@ -443,10 +443,10 @@ mod tests {
     #[test]
     fn gpu_interop_third_party_dependencies_are_allow_listed() {
         let mut workspace = valid_workspace();
-        workspace[GPU].dependencies.push(dep("wgpu"));
+        workspace[GPU].dependencies.push(dep("vulkano"));
         let found = reasons(&workspace);
         assert_eq!(found.len(), 1);
-        assert!(found[0].starts_with("openrecord-gpu -> wgpu: GpuInterop may only use"));
+        assert!(found[0].starts_with("openrecord-gpu -> vulkano: GpuInterop may only use"));
     }
 
     #[test]

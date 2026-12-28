@@ -631,7 +631,8 @@ impl ProgramPreviewService {
         };
         let sources = futures::executor::block_on(capture.enumerate()).map_err(|error| {
             warn!(%error, what, "listing capture sources failed");
-            format!("The {what} could not be listed.")
+            crate::ports::capture::desktop_problem(&error)
+                .map_or_else(|| format!("The {what} could not be listed."), str::to_owned)
         })?;
         Ok(sources
             .into_iter()

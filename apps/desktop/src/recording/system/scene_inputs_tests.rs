@@ -195,10 +195,8 @@ pub(super) fn absent() -> (&'static str, &'static str) {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let port = DisplayBackend::of_system().port(&clock, None);
     if cfg!(target_os = "linux") && block_on(port.enumerate()).is_err() {
-        return (
-            "The displays could not be listed.",
-            "The windows could not be listed.",
-        );
+        let why = "The screen cannot be captured: Open Record does not run in a desktop session.";
+        return (why, why);
     }
     ("This display is not connected.", "This window is not open.")
 }

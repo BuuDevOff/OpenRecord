@@ -1073,8 +1073,8 @@ struct CaptureKind {
 
 /// What to do about a refusal on macOS, which asks once and then leaves it
 /// to System Settings (ADR-0385).
-const SCREEN_RECORDING_REFUSED: &str = "macOS keeps Open Record from recording the screen. Allow \
-     it in System Settings, Privacy & Security, then open Open Record again.";
+const SCREEN_RECORDING_REFUSED: &str = "Open Record may not record the screen yet. Allow it in \
+     System Settings, Privacy & Security, then open it again.";
 
 const DISPLAY: CaptureKind = CaptureKind {
     kind: VideoSourceKind::Display,
@@ -1168,7 +1168,9 @@ fn start_capture(
     futures::executor::block_on(async {
         let sources = capture.enumerate().await.map_err(|error| {
             warn!(%error, noun, "listing capture sources for the preview failed");
-            what.not_listed.to_owned()
+            crate::ports::capture::desktop_problem(&error)
+                .unwrap_or(what.not_listed)
+                .to_owned()
         })?;
         // A window's key holds its handle, which a restart changes: the
         // same window is found again by its identity and title.

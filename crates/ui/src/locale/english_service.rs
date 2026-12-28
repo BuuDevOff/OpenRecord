@@ -1350,8 +1350,44 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The display could not be captured.",
     ),
     (
+        Key::ServicePortalChooseAScreen,
+        "Choose a screen…",
+    ),
+    (
+        Key::ServicePortalChooseAWindow,
+        "Choose a window…",
+    ),
+    (
+        Key::ServiceChosenScreen,
+        "Chosen screen {count}",
+    ),
+    (
+        Key::ServiceChosenWindow,
+        "Chosen window {count}",
+    ),
+    (
+        Key::ServiceNoDesktopSession,
+        "The screen cannot be captured: Open Record does not run in a desktop session.",
+    ),
+    (
+        Key::ServiceNoCapturePortal,
+        "The screen cannot be captured: this Wayland desktop has no screen capture portal. Install xdg-desktop-portal and the portal made for this desktop.",
+    ),
+    (
+        Key::ServiceNoPipeWire,
+        "The screen cannot be captured: PipeWire is not installed.",
+    ),
+    (
+        Key::ServiceNoXServer,
+        "The screen cannot be captured: the X server does not answer.",
+    ),
+    (
+        Key::ServiceXDesktopColours,
+        "The screen cannot be captured: this X11 desktop does not use 24-bit colours.",
+    ),
+    (
         Key::ServiceMacosKeepsFromRecordingTheScreen,
-        "macOS keeps Open Record from recording the screen. Allow it in System Settings, Privacy & Security, then open Open Record again.",
+        "Open Record may not record the screen yet. Allow it in System Settings, Privacy & Security, then open it again.",
     ),
     (
         Key::ServiceTheSystemDoesNotAllowDisplays,

@@ -30,6 +30,13 @@ fn say(key: Key) -> String {
     text(key, current()).to_owned()
 }
 
+/// The name of a display or a window as the system gives it; what stands
+/// for a choice still to make in the desktop's own dialog is said in the
+/// interface's language.
+pub(super) fn target_label(name: &str) -> String {
+    crate::locale::system_name(name).unwrap_or_else(|| name.to_owned())
+}
+
 /// The name of a kind of source, in the language of the moment.
 pub fn kind_label(tag: SourceKindTag) -> &'static str {
     let key = match tag {
@@ -274,7 +281,7 @@ pub fn source_caption(kind: &SourceKind) -> String {
     let detail = match kind {
         SourceKind::Display { target, .. } | SourceKind::Window { target, .. } => target
             .as_ref()
-            .map_or_else(not_chosen, |target| target.label.clone()),
+            .map_or_else(not_chosen, |target| target_label(&target.label)),
         SourceKind::VideoDevice { device, .. } => device
             .as_ref()
             .map_or_else(not_chosen, |device| device.label.clone()),

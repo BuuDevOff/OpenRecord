@@ -261,6 +261,19 @@ pub trait VideoCaptureSession: Send + std::fmt::Debug {
     }
 }
 
+/// Why nothing of this desktop can be captured, when `error`, a refusal to
+/// list the sources, says so in a sentence for the user: a Linux desktop
+/// without what a capture needs.
+#[must_use]
+pub fn desktop_problem(error: &ApplicationError) -> Option<&str> {
+    match error {
+        ApplicationError::Adapter(said) if said.starts_with("The screen cannot be captured: ") => {
+            Some(said)
+        }
+        _ => None,
+    }
+}
+
 /// Video capture factory port.
 #[async_trait]
 pub trait VideoCapturePort: Send + Sync {

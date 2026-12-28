@@ -141,6 +141,16 @@ pub fn service_sentence(said: &str, language: &str) -> Option<String> {
     service::translated(said, Language::from_tag(language)?)
 }
 
+/// What the capture of Linux calls a source the user chooses, or chose, in
+/// the desktop's dialog, in the language of the moment; `None` for every
+/// other name, which stays as it is.
+pub(crate) fn system_name(name: &str) -> Option<String> {
+    ["Choose a ", "Chosen screen ", "Chosen window "]
+        .iter()
+        .any(|start| name.starts_with(start))
+        .then(|| service::translated(name, current()))?
+}
+
 /// The text of `key` in the language of the moment ([`current`]).
 pub(crate) fn say(key: Key) -> &'static str {
     text(key, current())

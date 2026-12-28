@@ -426,7 +426,7 @@ fn target_label(target: &CaptureTarget) -> String {
     if target.key == GAME_SOURCE_ID {
         text(Key::SourceFullScreenGame, current()).to_owned()
     } else {
-        target.label.clone()
+        super::model::target_label(&target.label)
     }
 }
 

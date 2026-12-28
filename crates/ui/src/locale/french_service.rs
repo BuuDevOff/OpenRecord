@@ -1258,8 +1258,44 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’écran n’a pas pu être capturé.",
     ),
     (
+        Key::ServicePortalChooseAScreen,
+        "Choisir un écran…",
+    ),
+    (
+        Key::ServicePortalChooseAWindow,
+        "Choisir une fenêtre…",
+    ),
+    (
+        Key::ServiceChosenScreen,
+        "Écran choisi {count}",
+    ),
+    (
+        Key::ServiceChosenWindow,
+        "Fenêtre choisie {count}",
+    ),
+    (
+        Key::ServiceNoDesktopSession,
+        "L’écran ne peut pas être capturé\u{a0}: Open Record ne tourne pas dans une session de bureau.",
+    ),
+    (
+        Key::ServiceNoCapturePortal,
+        "L’écran ne peut pas être capturé\u{a0}: ce bureau Wayland n’a pas de portail de capture. Installez xdg-desktop-portal et le portail prévu pour ce bureau.",
+    ),
+    (
+        Key::ServiceNoPipeWire,
+        "L’écran ne peut pas être capturé\u{a0}: PipeWire n’est pas installé.",
+    ),
+    (
+        Key::ServiceNoXServer,
+        "L’écran ne peut pas être capturé\u{a0}: le serveur X ne répond pas.",
+    ),
+    (
+        Key::ServiceXDesktopColours,
+        "L’écran ne peut pas être capturé\u{a0}: ce bureau X11 n’utilise pas des couleurs sur 24 bits.",
+    ),
+    (
         Key::ServiceMacosKeepsFromRecordingTheScreen,
-        "macOS empêche Open Record d’enregistrer l’écran. Autorisez-le dans Réglages Système, Confidentialité et sécurité, puis rouvrez Open Record.",
+        "Open Record ne peut pas encore enregistrer l’écran. Autorisez-le dans Réglages Système, Confidentialité et sécurité, puis rouvrez-le.",
     ),
     (
         Key::ServiceTheSystemDoesNotAllowDisplays,

@@ -250,8 +250,8 @@ supersede an earlier one; we never edit history.
 | [0330](0330-a-graphics-cards-encoder-reads-the-composed-textures.md) | A graphics card's encoder reads the composed textures, and gives way with words | accepted |
 | [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | accepted |
 | [0332](0332-one-set-of-scene-inputs-for-every-canvas.md) | One set of scene inputs for every canvas | accepted |
-| [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | accepted |
 | [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | accepted |
+| [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | accepted |
 | [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | accepted |
 | [0341](0341-what-platforms-say-of-simultaneous-streams-and-titles-on-x.md) | What the platforms say of simultaneous streams, as information, and titles on X | accepted |
 | [0342](0342-the-sound-of-a-plugin-as-an-input-of-the-routing.md) | The sound of a plugin as an input of the routing | Proposed |
@@ -294,10 +294,10 @@ supersede an earlier one; we never edit history.
 | [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
 | [0382](0382-one-program-pipeline-on-every-system.md) | One program pipeline on every system | Proposed |
+| [0383](0383-linux-capture.md) | Linux capture: X11, the portal with PipeWire, and V4L2 | Proposed |
 | [0385](0385-macos-screen-and-camera-capture.md) | macOS captures with ScreenCaptureKit and AVFoundation | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
-| [0383](0383-linux-capture.md) | Linux capture: X11, the portal with PipeWire, and V4L2 | Proposed |
 
 ## Writing a new ADR
 
