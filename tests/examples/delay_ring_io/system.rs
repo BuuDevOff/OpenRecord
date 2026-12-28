@@ -8,8 +8,9 @@ use std::io;
 use std::path::Path;
 
 /// Open `path`, made new when `create`, with the system cache or without
-/// it (`FILE_FLAG_NO_BUFFERING`: offsets, lengths and buffer addresses
-/// must then be sector multiples).
+/// it (`FILE_FLAG_NO_BUFFERING` on Windows, `O_DIRECT` on Linux,
+/// `F_NOCACHE` on macOS: offsets, lengths and buffer addresses must then
+/// be sector multiples).
 pub fn open(path: &Path, create: bool, unbuffered: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
@@ -23,10 +24,21 @@ pub fn open(path: &Path, create: bool, unbuffered: bool) -> io::Result<File> {
             use windows::Win32::Storage::FileSystem::FILE_FLAG_NO_BUFFERING;
             options.custom_flags(FILE_FLAG_NO_BUFFERING.0);
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         return Err(io::ErrorKind::Unsupported.into());
     }
-    options.open(path)
+    let file = options.open(path)?;
+    if unbuffered {
+        // Set once the file is open, as the ring does.
+        #[cfg(target_os = "linux")]
+        rustix::fs::fcntl_setfl(
+            &file,
+            rustix::fs::fcntl_getfl(&file)? | rustix::fs::OFlags::DIRECT,
+        )?;
+        #[cfg(target_os = "macos")]
+        rustix::fs::fcntl_nocache(&file, true)?;
+    }
+    Ok(file)
 }
 
 /// Ask the system to give the I/O of `file`'s handle a low priority
@@ -64,8 +76,9 @@ pub fn low_priority(_file: &File) -> io::Result<()> {
 }
 
 /// Bytes of the system file cache: the standby list and the cache's
-/// working set (`PERFORMANCE_INFORMATION::SystemCache`). `None` where it
-/// is not read.
+/// working set (`PERFORMANCE_INFORMATION::SystemCache`) on Windows,
+/// `Cached` of `/proc/meminfo` on Linux, the file-backed pages of `vm_stat`
+/// on macOS. `None` where it is not read.
 #[cfg(windows)]
 pub fn system_cache_bytes() -> Option<u64> {
     use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
@@ -82,7 +95,38 @@ pub fn system_cache_bytes() -> Option<u64> {
     Some(pages.saturating_mul(page))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn system_cache_bytes() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib = text.lines().find_map(|line| line.strip_prefix("Cached:"))?;
+    let kib: u64 = kib.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+#[cfg(target_os = "macos")]
+pub fn system_cache_bytes() -> Option<u64> {
+    let output = std::process::Command::new("/usr/bin/vm_stat")
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let page: u64 = text
+        .split_once("page size of ")?
+        .1
+        .split_once(' ')?
+        .0
+        .parse()
+        .ok()?;
+    let pages: u64 = text
+        .lines()
+        .find_map(|line| line.strip_prefix("File-backed pages:"))?
+        .trim()
+        .trim_end_matches('.')
+        .parse()
+        .ok()?;
+    pages.checked_mul(page)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn system_cache_bytes() -> Option<u64> {
     None
 }

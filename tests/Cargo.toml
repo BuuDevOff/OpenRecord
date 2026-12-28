@@ -62,5 +62,10 @@ windows = { workspace = true, features = [
     "Win32_System_WindowsProgramming",
 ] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+# The delay ring I/O benchmark around the system cache, as the ring itself
+# goes (`O_DIRECT`, `F_NOCACHE`; `TASK.md` 17.3c).
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
 [lints]
 workspace = true
