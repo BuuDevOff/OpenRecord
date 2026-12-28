@@ -1,10 +1,11 @@
-//! `nvEncodeAPI64.dll`, loaded at run time (ADR-0018).
+//! The NVENC library of the NVIDIA driver, loaded at run time (ADR-0018,
+//! ADR-0401).
 //!
-//! The library ships with the NVIDIA display driver in System32. It is
-//! loaded on first use with `LoadLibraryExW` restricted to System32, never
-//! linked at build time, so a machine without an NVIDIA driver runs the
-//! rest of the application and gets a clear error here instead of a
-//! process that fails to start. The module is never freed: its entry
+//! It ships with the display driver: `nvEncodeAPI64.dll` in System32 on
+//! Windows, `libnvidia-encode.so.1` on Linux. It is loaded on first use and
+//! never linked at build time, so a machine without an NVIDIA driver runs
+//! the rest of the application and gets a clear error here instead of a
+//! process that fails to start. The library is never unloaded: its entry
 //! points stay valid for the life of the process.
 
 #![allow(unsafe_code)]
@@ -14,15 +15,28 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use openrecord_application::ports::encoding::EncoderError;
-use windows::core::PCWSTR;
-use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
-};
 
 use crate::error::{status, status_name};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(windows)]
+use windows as system;
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::Module;
+
 /// File name of the NVENC library of the NVIDIA driver.
-pub const LIBRARY_NAME: &str = "nvEncodeAPI64.dll";
+pub const LIBRARY_NAME: &str = if cfg!(windows) {
+    "nvEncodeAPI64.dll"
+} else {
+    "libnvidia-encode.so.1"
+};
 
 /// The NVENC API version this crate speaks: 13.0.
 pub const API_VERSION: ApiVersion = ApiVersion {
@@ -75,7 +89,7 @@ use crate::sys::CreateInstanceFn;
 /// Why NVENC cannot be used on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
-    /// The library is not in System32: no NVIDIA driver.
+    /// The library is not where the system keeps its own: no NVIDIA driver.
     NotFound {
         /// The library looked for.
         name: String,
@@ -98,8 +112,9 @@ impl fmt::Display for LoadError {
         match self {
             Self::NotFound { name, reason } => write!(
                 f,
-                "NVENC is not available: {name} was not found in System32 (an NVIDIA driver \
-                 {MINIMUM_DRIVER} or newer is required): {reason}"
+                "NVENC is not available: {name} was not found {} (an NVIDIA driver \
+                 {MINIMUM_DRIVER} or newer is required): {reason}",
+                system::WHERE
             ),
             Self::MissingEntryPoint(entry) => {
                 write!(f, "NVENC is not available: {LIBRARY_NAME} has no {entry}")
@@ -158,56 +173,37 @@ pub fn library() -> Result<&'static Library, LoadError> {
     Ok(LIBRARY.get_or_init(|| loaded))
 }
 
-/// Load `name`, a bare file name, from System32 and check its API version.
-/// [`library`] loads [`LIBRARY_NAME`]; other names are for tests. A path is
-/// refused: `LoadLibraryExW` ignores the System32 restriction for one.
+/// Load `name`, a bare file name, from where the system keeps its own
+/// libraries and check its API version. [`library`] loads [`LIBRARY_NAME`];
+/// other names are for tests. A path is refused: the system would load it
+/// from anywhere.
 pub(crate) fn load(name: &str) -> Result<Library, LoadError> {
+    let not_found = |reason: String| LoadError::NotFound {
+        name: name.to_owned(),
+        reason,
+    };
     if name.is_empty() || name.contains(['\\', '/', ':']) || name == "." || name == ".." {
-        return Err(LoadError::NotFound {
-            name: name.to_owned(),
-            reason: "only a bare file name is looked up in System32".into(),
-        });
+        return Err(not_found(format!(
+            "only a bare file name is looked up {}",
+            system::WHERE
+        )));
     }
-    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the
-    // call; the search is restricted to System32. The module is never
-    // freed, so the entry points below stay valid for the process.
-    let module =
-        unsafe { LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
-            .map_err(|error| LoadError::NotFound {
-                name: name.to_owned(),
-                reason: error.message(),
-            })?;
-    // SAFETY: `module` is a loaded module and the name is a NUL-terminated
-    // ANSI string.
-    let max_version = unsafe {
-        GetProcAddress(
-            module,
-            windows::core::s!("NvEncodeAPIGetMaxSupportedVersion"),
-        )
-    }
-    .ok_or(LoadError::MissingEntryPoint(
-        "NvEncodeAPIGetMaxSupportedVersion",
-    ))?;
-    // SAFETY: as above.
-    let create_instance =
-        unsafe { GetProcAddress(module, windows::core::s!("NvEncodeAPICreateInstance")) }
-            .ok_or(LoadError::MissingEntryPoint("NvEncodeAPICreateInstance"))?;
+    let module = system::Module::load(name).map_err(not_found)?;
     // SAFETY: both exports have exactly these signatures in the NVENC API
     // (`NVENCSTATUS NVENCAPI f(uint32_t*)` and `NVENCSTATUS NVENCAPI
-    // f(NV_ENCODE_API_FUNCTION_LIST*)`, where NVENCAPI is stdcall, the
-    // "system" ABI); casting between function pointer types of the same
-    // size is how GetProcAddress results are used.
+    // f(NV_ENCODE_API_FUNCTION_LIST*)`, where NVENCAPI is stdcall on
+    // Windows and nothing elsewhere: the "system" ABI).
     let (max_version, create_instance) = unsafe {
         (
-            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetMaxSupportedVersionFn>(
-                max_version,
-            ),
-            std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateInstanceFn>(
-                create_instance,
-            ),
+            module.entry::<GetMaxSupportedVersionFn>(c"NvEncodeAPIGetMaxSupportedVersion"),
+            module.entry::<CreateInstanceFn>(c"NvEncodeAPICreateInstance"),
         )
     };
+    let max_version = max_version.ok_or(LoadError::MissingEntryPoint(
+        "NvEncodeAPIGetMaxSupportedVersion",
+    ))?;
+    let create_instance =
+        create_instance.ok_or(LoadError::MissingEntryPoint("NvEncodeAPICreateInstance"))?;
     let mut packed = 0_u32;
     // SAFETY: `packed` is a valid out-parameter for the version.
     let code = unsafe { max_version(&raw mut packed) };
@@ -304,9 +300,8 @@ mod tests {
         assert!(
             message.starts_with(
                 "encoder init failed: NVENC is not available: \
-                 openrecord-no-such-nvenc-library.dll was not found in System32 (an NVIDIA \
-                 driver 570 or newer is required)"
-            ),
+                 openrecord-no-such-nvenc-library.dll was not found "
+            ) && message.contains("(an NVIDIA driver 570 or newer is required)"),
             "{message}"
         );
     }

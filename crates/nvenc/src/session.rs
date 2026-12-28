@@ -1,30 +1,56 @@
-//! One NVENC session on the shared Direct3D 11 device (ADR-0018).
+//! One NVENC session, on the shared Direct3D 11 device (ADR-0018) or, on
+//! Linux, on a CUDA context (ADR-0401).
 //!
 //! [`Session`] owns the encoder handle and everything made with it:
-//! bitstream buffers, registered textures and mapped inputs. Callers hold
-//! opaque handles; the session releases what is left, in the order the API
+//! bitstream buffers and inputs, which are registered textures on Windows and
+//! NVENC's own input buffers on Linux. Callers hold opaque handles; the session releases what is left, in the order the API
 //! requires, when it drops. Every call takes `&mut self`, so one session is
 //! never called from two threads at once.
 //!
-//! Calls that touch input textures (register, map, encode, unmap,
-//! unregister) take the device's [`ContextGuard`] as proof that no other
-//! thread is using the immediate context. Locking a bitstream waits for the
-//! GPU and runs without it.
+//! Calls that touch inputs take the device's [`Guard`]: on Windows, proof
+//! that no other thread is using the immediate context; on Linux, that the
+//! CUDA context is current. Locking a bitstream waits for the GPU and runs
+//! without the immediate context.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::{c_void, CStr};
 use std::fmt;
-use std::sync::Arc;
 
-use openrecord_gpu::d3d11::{ContextGuard, D3d11Device};
-use windows::core::{Interface, GUID};
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-
+use crate::device::{self, Attached, Guard};
 use crate::error::{status, Failure};
+use crate::guid::Guid;
 use crate::library::Library;
 use crate::sys::{self, Guarded, Plain};
+
+/// The entry point `$field` of a function table, or a [`Failure`] naming
+/// `$name` when the driver left it empty.
+macro_rules! entry {
+    ($api:expr, $field:ident, $name:literal) => {
+        match $api.$field {
+            Some(entry) => Ok((entry, $name)),
+            None => Err(Failure {
+                call: $name,
+                status: status::UNIMPLEMENTED,
+                detail: "the driver's function table has no such entry".into(),
+            }),
+        }
+    };
+}
+
+#[cfg(target_os = "linux")]
+#[path = "session/cuda.rs"]
+mod inputs;
+#[cfg(windows)]
+#[path = "session/direct3d.rs"]
+mod inputs;
+
+use inputs::Inputs;
+#[cfg(windows)]
+pub(crate) use inputs::{Input, Mapping, Registration};
+#[cfg(target_os = "linux")]
+pub(crate) use inputs::{Input, Nv12};
 
 /// Bytes reserved for the parameter sets `nvEncGetSequenceParams` writes.
 const SEQUENCE_BUFFER_BYTES: u32 = 1024;
@@ -42,14 +68,6 @@ unsafe impl Send for Handle {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Bitstream(Handle);
 
-/// A texture registered with a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Registration(Handle);
-
-/// A registered texture mapped as an encoder input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Mapping(Handle);
-
 /// What `nvEncEncodePicture` did with a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Submitted {
@@ -63,8 +81,10 @@ pub(crate) enum Submitted {
 /// One picture to encode.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Picture {
-    /// The mapped input.
-    pub input: Mapping,
+    /// The input.
+    pub input: Input,
+    /// `inputPitch`: bytes from one row of the input to the next.
+    pub pitch: u32,
     /// Where the driver writes its bitstream.
     pub output: Bitstream,
     /// Size of the input, pixels.
@@ -92,13 +112,10 @@ pub(crate) struct Readout {
 pub(crate) struct Session {
     api: Box<sys::FunctionList>,
     encoder: Handle,
-    device: Arc<D3d11Device>,
+    attached: Attached,
     guard_fill: u8,
     bitstreams: Vec<Bitstream>,
-    /// Registered textures, each with the COM reference that keeps its
-    /// address from being reused while it is registered.
-    registrations: Vec<(Registration, ID3D11Texture2D)>,
-    mappings: Vec<Mapping>,
+    inputs: Inputs,
     /// The parameters of `nvEncEncodePicture` and `nvEncLockBitstream`,
     /// allocated once and filled again for every call, so encoding a
     /// picture allocates nothing.
@@ -109,46 +126,30 @@ pub(crate) struct Session {
 // SAFETY: the function table holds code pointers of the loaded driver,
 // valid for the process and never written after `open`. The encoder handle
 // may be used from any thread as long as calls do not overlap, which `&mut
-// self` on every call ensures (`Session` is not `Sync`). The texture
-// interfaces are free-threaded COM objects.
+// self` on every call ensures (`Session` is not `Sync`). The textures kept
+// on Windows are free-threaded COM objects.
 unsafe impl Send for Session {}
 
 impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
             .field("encoder", &self.encoder.0)
-            .field("device", &self.device.id())
+            .field("attached", &self.attached)
             .field("bitstreams", &self.bitstreams.len())
-            .field("registrations", &self.registrations.len())
-            .field("mappings", &self.mappings.len())
+            .field("inputs", &self.inputs)
             .finish_non_exhaustive()
     }
 }
 
-/// The entry point `$field` of a function table, or a [`Failure`] naming
-/// `$name` when the driver left it empty.
-macro_rules! entry {
-    ($api:expr, $field:ident, $name:literal) => {
-        match $api.$field {
-            Some(entry) => Ok((entry, $name)),
-            None => Err(Failure {
-                call: $name,
-                status: status::UNIMPLEMENTED,
-                detail: "the driver's function table has no such entry".into(),
-            }),
-        }
-    };
-}
-
 impl Session {
-    /// Open a session on `device`.
+    /// Open a session on the device of `attached`.
     ///
     /// `guard_fill` is the byte written after every structure handed to the
     /// driver (see [`Guarded`]): 0 in production, a pattern in the smoke
     /// test so that writes of zeros past a structure show too.
     pub(crate) fn open(
         library: &Library,
-        device: Arc<D3d11Device>,
+        attached: Attached,
         guard_fill: u8,
     ) -> Result<Self, Failure> {
         let mut list = Box::new(Guarded::with_fill(sys::FunctionList::zeroed(), guard_fill));
@@ -170,22 +171,21 @@ impl Session {
         let (open, name) = entry!(api, open_encode_session_ex, "nvEncOpenEncodeSessionEx")?;
         let mut params = Guarded::with_fill(sys::OpenSessionParams::zeroed(), guard_fill);
         params.value.version = sys::version::OPEN_SESSION;
-        params.value.device_type = sys::DEVICE_TYPE_DIRECTX;
-        params.value.device = device.device().as_raw();
+        params.value.device_type = device::DEVICE_TYPE;
+        params.value.device = attached.raw();
         params.value.api_version = sys::API_VERSION;
         let mut encoder: sys::Encoder = std::ptr::null_mut();
         // SAFETY: the parameters are a valid, versioned structure naming a
-        // live `ID3D11Device` that `device` keeps alive for the session;
+        // live device that `attached` keeps alive for the session;
         // `encoder` is a valid out-parameter.
         let code = unsafe { open(params.as_mut_ptr(), &raw mut encoder) };
         let session = Self {
             api,
             encoder: Handle(encoder),
-            device,
+            attached,
             guard_fill,
             bitstreams: Vec::new(),
-            registrations: Vec::new(),
-            mappings: Vec::with_capacity(8),
+            inputs: Inputs::default(),
             pic_params: Box::new(Guarded::with_fill(sys::PicParams::zeroed(), guard_fill)),
             lock_params: Box::new(Guarded::with_fill(sys::LockBitstream::zeroed(), guard_fill)),
         };
@@ -208,8 +208,8 @@ impl Session {
     }
 
     /// The device the session encodes from.
-    pub(crate) fn device(&self) -> &Arc<D3d11Device> {
-        &self.device
+    pub(crate) fn attached(&self) -> &Attached {
+        &self.attached
     }
 
     /// The driver's text for the last failure of this session.
@@ -249,24 +249,16 @@ impl Session {
     }
 
     /// A [`Failure`] unless `guard` holds this session's device.
-    fn check_guard(&self, call: &'static str, guard: &ContextGuard<'_>) -> Result<(), Failure> {
-        if guard.device().id() == self.device.id() {
-            Ok(())
-        } else {
-            Err(Failure {
-                call,
-                status: status::INVALID_DEVICE,
-                detail: format!(
-                    "the context guard of {} was given for a session on {}",
-                    guard.device().id(),
-                    self.device.id()
-                ),
-            })
-        }
+    fn check_guard(&self, call: &'static str, guard: &Guard<'_>) -> Result<(), Failure> {
+        self.attached.check(guard).map_err(|detail| Failure {
+            call,
+            status: status::INVALID_DEVICE,
+            detail,
+        })
     }
 
     /// The codecs the GPU encodes.
-    pub(crate) fn codecs(&mut self) -> Result<Vec<GUID>, Failure> {
+    pub(crate) fn codecs(&mut self) -> Result<Vec<Guid>, Failure> {
         let (count_fn, count_name) =
             entry!(self.api, get_encode_guid_count, "nvEncGetEncodeGUIDCount")?;
         let (list_fn, list_name) = entry!(self.api, get_encode_guids, "nvEncGetEncodeGUIDs")?;
@@ -282,7 +274,7 @@ impl Session {
     }
 
     /// The profiles the GPU offers for `codec`.
-    pub(crate) fn profiles(&mut self, codec: GUID) -> Result<Vec<GUID>, Failure> {
+    pub(crate) fn profiles(&mut self, codec: Guid) -> Result<Vec<Guid>, Failure> {
         let (count_fn, count_name) = entry!(
             self.api,
             get_encode_profile_guid_count,
@@ -306,7 +298,7 @@ impl Session {
     }
 
     /// The presets the GPU offers for `codec`.
-    pub(crate) fn presets(&mut self, codec: GUID) -> Result<Vec<GUID>, Failure> {
+    pub(crate) fn presets(&mut self, codec: Guid) -> Result<Vec<Guid>, Failure> {
         let (count_fn, count_name) = entry!(
             self.api,
             get_encode_preset_count,
@@ -330,7 +322,7 @@ impl Session {
     }
 
     /// The input formats (`NV_ENC_BUFFER_FORMAT` values) for `codec`.
-    pub(crate) fn input_formats(&mut self, codec: GUID) -> Result<Vec<u32>, Failure> {
+    pub(crate) fn input_formats(&mut self, codec: Guid) -> Result<Vec<u32>, Failure> {
         let (count_fn, count_name) =
             entry!(self.api, get_input_format_count, "nvEncGetInputFormatCount")?;
         let (list_fn, list_name) = entry!(self.api, get_input_formats, "nvEncGetInputFormats")?;
@@ -363,7 +355,7 @@ impl Session {
     }
 
     /// One `NV_ENC_CAPS` value of `codec`.
-    pub(crate) fn cap(&mut self, codec: GUID, cap: u32) -> Result<i32, Failure> {
+    pub(crate) fn cap(&mut self, codec: Guid, cap: u32) -> Result<i32, Failure> {
         let (get, name) = entry!(self.api, get_encode_caps, "nvEncGetEncodeCaps")?;
         let mut param = Guarded::with_fill(sys::CapsParam::zeroed(), self.guard_fill);
         param.value.version = sys::version::CAPS_PARAM;
@@ -381,8 +373,8 @@ impl Session {
     /// adjust before [`initialize`](Self::initialize).
     pub(crate) fn preset_config(
         &mut self,
-        codec: GUID,
-        preset: GUID,
+        codec: Guid,
+        preset: Guid,
         tuning: u32,
     ) -> Result<sys::EncodeConfig, Failure> {
         let (get, name) = entry!(
@@ -512,136 +504,20 @@ impl Session {
         Ok(buffer)
     }
 
-    /// Register `texture`, an NV12 texture of the session's device of
-    /// `width` × `height` pixels, as an encoder input.
-    pub(crate) fn register(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        texture: &ID3D11Texture2D,
-        width: u32,
-        height: u32,
-    ) -> Result<Registration, Failure> {
-        let (register, name) = entry!(self.api, register_resource, "nvEncRegisterResource")?;
-        self.check_guard(name, guard)?;
-        let mut params = Guarded::with_fill(sys::RegisterResource::zeroed(), self.guard_fill);
-        params.value.version = sys::version::REGISTER_RESOURCE;
-        params.value.resource_type = sys::INPUT_RESOURCE_TYPE_DIRECTX;
-        params.value.width = width;
-        params.value.height = height;
-        params.value.resource_to_register = texture.as_raw();
-        params.value.buffer_format = sys::BUFFER_FORMAT_NV12;
-        params.value.buffer_usage = sys::BUFFER_USAGE_INPUT_IMAGE;
-        // SAFETY: live, initialized encoder; versioned structure followed by
-        // slack, naming a live texture kept alive below for as long as it is
-        // registered. The guard gives this thread the immediate context.
-        let code = unsafe { register(self.encoder.0, params.as_mut_ptr()) };
-        self.check(name, code)?;
-        guard_intact(name, &params)?;
-        let registration = Registration(Handle(params.value.registered_resource));
-        if registration.0 .0.is_null() {
-            return Err(null_handle(name));
-        }
-        self.registrations.push((registration, texture.clone()));
-        Ok(registration)
-    }
-
-    /// Unregister a texture. It must not be mapped.
-    pub(crate) fn unregister(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        registration: Registration,
-    ) -> Result<(), Failure> {
-        let (unregister, name) = entry!(self.api, unregister_resource, "nvEncUnregisterResource")?;
-        self.check_guard(name, guard)?;
-        let Some(position) = self
-            .registrations
-            .iter()
-            .position(|(known, _)| *known == registration)
-        else {
-            return Err(unknown_handle(name));
-        };
-        // SAFETY: live encoder; the handle was registered by this session
-        // and is not yet unregistered; the guard gives this thread the
-        // context.
-        let code = unsafe { unregister(self.encoder.0, registration.0 .0) };
-        // The driver forgets the registration either way.
-        self.registrations.swap_remove(position);
-        self.check(name, code)
-    }
-
-    /// Map a registered texture as the input of the next picture.
-    pub(crate) fn map(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        registration: Registration,
-    ) -> Result<Mapping, Failure> {
-        let (map, name) = entry!(self.api, map_input_resource, "nvEncMapInputResource")?;
-        self.check_guard(name, guard)?;
-        if !self
-            .registrations
-            .iter()
-            .any(|(known, _)| *known == registration)
-        {
-            return Err(unknown_handle(name));
-        }
-        let mut params = Guarded::with_fill(sys::MapInputResource::zeroed(), self.guard_fill);
-        params.value.version = sys::version::MAP_INPUT_RESOURCE;
-        params.value.registered_resource = registration.0 .0;
-        // SAFETY: live encoder; versioned structure followed by slack, naming
-        // a resource registered by this session; the guard gives this thread
-        // the context.
-        let code = unsafe { map(self.encoder.0, params.as_mut_ptr()) };
-        self.check(name, code)?;
-        guard_intact(name, &params)?;
-        let mapping = Mapping(Handle(params.value.mapped_resource));
-        if mapping.0 .0.is_null() {
-            return Err(null_handle(name));
-        }
-        self.mappings.push(mapping);
-        if params.value.mapped_buffer_fmt != sys::BUFFER_FORMAT_NV12 {
-            let format = params.value.mapped_buffer_fmt;
-            self.unmap(guard, mapping)?;
-            return Err(Failure {
-                call: name,
-                status: status::INVALID_PARAM,
-                detail: format!("the texture maps as buffer format {format}, not NV12"),
-            });
-        }
-        Ok(mapping)
-    }
-
-    /// Unmap an input once its picture is encoded.
-    pub(crate) fn unmap(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        mapping: Mapping,
-    ) -> Result<(), Failure> {
-        let (unmap, name) = entry!(self.api, unmap_input_resource, "nvEncUnmapInputResource")?;
-        self.check_guard(name, guard)?;
-        let Some(position) = self.mappings.iter().position(|known| *known == mapping) else {
-            return Err(unknown_handle(name));
-        };
-        // SAFETY: live encoder; the mapping was made by this session and is
-        // not yet unmapped; the guard gives this thread the context.
-        let code = unsafe { unmap(self.encoder.0, mapping.0 .0) };
-        self.mappings.swap_remove(position);
-        self.check(name, code)
-    }
-
     /// Encode one picture.
     pub(crate) fn encode(
         &mut self,
-        guard: &ContextGuard<'_>,
+        guard: &Guard<'_>,
         picture: Picture,
     ) -> Result<Submitted, Failure> {
-        if !self.mappings.contains(&picture.input) || !self.bitstreams.contains(&picture.output) {
+        if !self.inputs.holds(picture.input) || !self.bitstreams.contains(&picture.output) {
             return Err(unknown_handle("nvEncEncodePicture"));
         }
         *self.pic_params = Guarded::with_fill(sys::PicParams::zeroed(), self.guard_fill);
         let params = &mut self.pic_params.value;
         params.input_width = picture.width;
         params.input_height = picture.height;
-        params.input_pitch = picture.width;
+        params.input_pitch = picture.pitch;
         params.encode_pic_flags = picture.flags;
         params.frame_idx = picture.frame_idx;
         params.input_time_stamp = picture.timestamp;
@@ -653,19 +529,19 @@ impl Session {
     }
 
     /// Signal the end of the stream: every queued picture is encoded.
-    pub(crate) fn end_of_stream(&mut self, guard: &ContextGuard<'_>) -> Result<Submitted, Failure> {
+    pub(crate) fn end_of_stream(&mut self, guard: &Guard<'_>) -> Result<Submitted, Failure> {
         *self.pic_params = Guarded::with_fill(sys::PicParams::zeroed(), self.guard_fill);
         self.pic_params.value.encode_pic_flags = sys::pic_flag::EOS;
         self.submit(guard)
     }
 
     /// Call `nvEncEncodePicture` with the parameters in `pic_params`.
-    fn submit(&mut self, guard: &ContextGuard<'_>) -> Result<Submitted, Failure> {
+    fn submit(&mut self, guard: &Guard<'_>) -> Result<Submitted, Failure> {
         let (encode, name) = entry!(self.api, encode_picture, "nvEncEncodePicture")?;
         self.check_guard(name, guard)?;
         self.pic_params.value.version = sys::version::PIC_PARAMS;
         // SAFETY: live, initialized encoder; versioned structure followed by
-        // slack, whose input and output (when set) are a mapping and a
+        // slack, whose input and output (when set) are an input and a
         // bitstream of this session (checked by `encode`); the guard gives
         // this thread the context.
         let code = unsafe { encode(self.encoder.0, self.pic_params.as_mut_ptr()) };
@@ -695,6 +571,8 @@ impl Session {
         if !self.bitstreams.contains(&output) {
             return Err(unknown_handle(lock_name));
         }
+        let attached = self.attached.clone();
+        let _entered = attached.enter();
         *self.lock_params = Guarded::with_fill(sys::LockBitstream::zeroed(), self.guard_fill);
         self.lock_params.value.version = sys::version::LOCK_BITSTREAM;
         self.lock_params.value.output_bitstream = output.0 .0;
@@ -743,25 +621,9 @@ impl Drop for Session {
             return;
         }
         let encoder = self.encoder.0;
-        if !self.mappings.is_empty() || !self.registrations.is_empty() {
-            let guard = self.device.lock_context();
-            if let Some(unmap) = self.api.unmap_input_resource {
-                for mapping in self.mappings.drain(..) {
-                    // SAFETY: a mapping of this live session, released once;
-                    // the guard gives this thread the context.
-                    let _ = unsafe { unmap(encoder, mapping.0 .0) };
-                }
-            }
-            if let Some(unregister) = self.api.unregister_resource {
-                for (registration, _texture) in self.registrations.drain(..) {
-                    // SAFETY: a registration of this live session, released
-                    // once and after every mapping; the texture is released
-                    // after the call.
-                    let _ = unsafe { unregister(encoder, registration.0 .0) };
-                }
-            }
-            drop(guard);
-        }
+        let attached = self.attached.clone();
+        let _entered = attached.enter();
+        self.release_inputs(encoder);
         if let Some(destroy) = self.api.destroy_bitstream_buffer {
             for buffer in self.bitstreams.drain(..) {
                 // SAFETY: a bitstream buffer of this live session, released

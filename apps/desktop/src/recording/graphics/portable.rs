@@ -20,6 +20,12 @@ use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::{info, warn};
 
 #[cfg(target_os = "linux")]
+#[path = "portable/nvenc.rs"]
+mod nvenc_card;
+#[cfg(not(target_os = "linux"))]
+#[path = "portable/no_nvenc.rs"]
+mod nvenc_card;
+#[cfg(target_os = "linux")]
 mod vaapi;
 #[cfg(not(target_os = "linux"))]
 mod video_toolbox;
@@ -96,8 +102,8 @@ impl From<&card::AdapterInfo> for AdapterInfo {
 pub(in crate::recording) enum AdapterPreference {
     /// The system's first graphics card, or the processor without one.
     Default,
-    /// The first of this vendor, for an encoder of its own. None is reached
-    /// on these systems.
+    /// The first of this vendor, for an encoder of its own: NVIDIA's on
+    /// Linux.
     Vendor(u32),
     /// This one, for its video encoder.
     Video(i64),
@@ -120,6 +126,15 @@ pub(in crate::recording) fn enumerate_adapters() -> Result<Vec<AdapterInfo>, Gpu
     Ok(cards)
 }
 
+/// The cards of NVIDIA that Vulkan lists.
+fn nvidia_cards() -> impl Iterator<Item = AdapterInfo> {
+    let cards = card::enumerate_adapters();
+    cards
+        .into_iter()
+        .map(|card| AdapterInfo::from(&card))
+        .filter(|card| card.vendor_id == NVIDIA_VENDOR_ID && !card.software)
+}
+
 /// What a scene is composed on: a graphics card through Vulkan or Metal
 /// (ADR-0393), or the processor, which is never lost.
 #[derive(Debug)]
@@ -127,6 +142,8 @@ pub(in crate::recording) struct Device {
     id: DeviceId,
     adapter: AdapterInfo,
     card: Option<Arc<card::WgpuDevice>>,
+    /// The card NVENC encodes on, for a device made for it.
+    nvenc: Option<nvenc_card::Card>,
 }
 
 impl Device {
@@ -134,12 +151,15 @@ impl Device {
     ///
     /// # Errors
     ///
-    /// [`GpuError::NoAdapter`] for a card of a given vendor, and why a card
-    /// that was named cannot be used.
+    /// [`GpuError::NoAdapter`] for a vendor without an encoder of its own
+    /// here, and why a card that was named cannot be used.
     pub(in crate::recording) fn create(
         preference: AdapterPreference,
     ) -> Result<Arc<Self>, GpuError> {
         let card = match preference {
+            AdapterPreference::Vendor(NVIDIA_VENDOR_ID) => {
+                return Self::for_nvenc(nvenc_card::card(None)?);
+            }
             AdapterPreference::Vendor(vendor) => {
                 return Err(GpuError::NoAdapter(format!("vendor {vendor:#06x}")));
             }
@@ -166,6 +186,30 @@ impl Device {
         Ok(Arc::new(Self::of(card)))
     }
 
+    /// The device whose pictures NVENC encodes on `nvenc`: the same card
+    /// where Vulkan lists it, else what composes by default, as the frames
+    /// are in CPU memory in between.
+    fn for_nvenc(nvenc: nvenc_card::Card) -> Result<Arc<Self>, GpuError> {
+        let composer = nvidia_cards()
+            .next()
+            .map_or(AdapterPreference::Default, |card| {
+                AdapterPreference::Adapter(card.luid)
+            });
+        Self::create(composer)
+            .or_else(|error| {
+                info!(%error, "scenes are not composed on the card of NVENC");
+                Self::create(AdapterPreference::Default)
+            })
+            .map(|device| device.with_nvenc(nvenc))
+    }
+
+    fn with_nvenc(&self, nvenc: nvenc_card::Card) -> Arc<Self> {
+        Arc::new(Self {
+            nvenc: Some(nvenc),
+            ..Self::of(self.card.clone())
+        })
+    }
+
     fn of(card: Option<Arc<card::WgpuDevice>>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
@@ -174,6 +218,7 @@ impl Device {
                 .as_ref()
                 .map_or_else(AdapterInfo::processor, |card| card.adapter().into()),
             card,
+            nvenc: None,
         }
     }
 
@@ -337,20 +382,54 @@ impl TransitionComposer for Compositor {
     }
 }
 
-/// No path here asks for NVENC, which needs a device this module never
-/// makes ([`nvenc_h264_device`]); the port of the system's encoder stands
-/// in.
-pub(in crate::recording) fn nvenc(_device: &Arc<Device>) -> Box<dyn EncodingPort> {
-    Box::new(SystemEncoder::new())
+/// NVENC on the card `device` was made for; without one, the port of the
+/// system's encoder, which does not know NVENC and says so.
+pub(in crate::recording) fn nvenc(device: &Arc<Device>) -> Box<dyn EncodingPort> {
+    match &device.nvenc {
+        Some(card) => nvenc_card::port(card, device),
+        None => Box::new(SystemEncoder::new()),
+    }
 }
 
-/// NVENC is not reached on these systems yet.
+/// The device whose pictures NVENC encodes for `adapter`, and what NVENC
+/// offers there. No device is made when it offers nothing.
 ///
 /// # Errors
 ///
-/// Always [`PassedOver::NoNvidia`].
-pub(in crate::recording) const fn nvenc_h264_device(
-    _adapter: AdapterPreference,
+/// Why NVENC is not used.
+pub(in crate::recording) fn nvenc_h264_device(
+    adapter: AdapterPreference,
 ) -> Result<(Arc<Device>, EncoderControls), PassedOver> {
-    Err(PassedOver::NoNvidia)
+    let chosen = match adapter {
+        AdapterPreference::Adapter(id) => nvidia_cards().find(|card| card.luid == id),
+        _ => None,
+    };
+    let found = match &chosen {
+        // Vulkan and CUDA both give a card the driver's name for it.
+        Some(chosen) => {
+            nvenc_card::card(Some(&chosen.description)).or_else(|_| nvenc_card::card(None))
+        }
+        None => nvenc_card::card(None),
+    };
+    let card = found.map_err(|error| {
+        info!(%error, "NVENC does not encode the recordings");
+        if chosen.is_some() || nvidia_cards().next().is_some() {
+            PassedOver::NvencNotOffered
+        } else {
+            PassedOver::NoNvidia
+        }
+    })?;
+    let controls = nvenc_card::h264(&card)?;
+    let device = match &chosen {
+        Some(chosen) => Device::create(AdapterPreference::Adapter(chosen.luid))
+            .map(|device| device.with_nvenc(card)),
+        None => Device::for_nvenc(card),
+    };
+    match device {
+        Ok(device) => Ok((device, controls)),
+        Err(error) => {
+            info!(%error, "nothing composes the pictures of NVENC");
+            Err(PassedOver::NoNvidia)
+        }
+    }
 }

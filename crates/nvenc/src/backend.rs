@@ -11,10 +11,10 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::services::encoder_settings::output::{EncoderControls, PRESETS};
 use openrecord_application::services::encoder_settings::EncoderLimits;
 use openrecord_application::ApplicationError;
-use openrecord_gpu::d3d11::{D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::PixelFormat;
 
 use crate::config::{preset_number, Caps, Codec, Tuning};
+use crate::device::{self, Attached, Device};
 use crate::encoder::{
     bit_depths, codec_fields, codec_guid, preset_guid, profile_guid, read_caps, tuning_value,
     NvencEncoder,
@@ -139,11 +139,12 @@ fn probe_codec(session: &mut Session, codec: Codec) -> Result<CodecProbe, Failur
 
 /// Open a session on `device` and read what NVENC offers. `guard_fill` as
 /// in [`NvencBackend::with_guard_fill`].
-pub fn probe(device: &Arc<D3d11Device>, guard_fill: u8) -> Result<Probe, EncoderError> {
+pub fn probe(device: &Arc<Device>, guard_fill: u8) -> Result<Probe, EncoderError> {
     let library = library::library()?;
-    let error =
-        |failure: Failure| map_failure(&failure, Phase::Open, device.removed_reason().is_err());
-    let mut session = Session::open(library, Arc::clone(device), guard_fill).map_err(error)?;
+    let attached = Attached::new(device)?;
+    let _entered = attached.enter();
+    let error = |failure: Failure| map_failure(&failure, Phase::Open, attached.is_lost());
+    let mut session = Session::open(library, attached.clone(), guard_fill).map_err(error)?;
     let listed = session.codecs().map_err(error)?;
     let mut codecs = Vec::new();
     for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
@@ -161,7 +162,7 @@ pub fn probe(device: &Arc<D3d11Device>, guard_fill: u8) -> Result<Probe, Encoder
     }
     Ok(Probe {
         max_api_version: library.max_supported_version(),
-        adapter: device.adapter().description.clone(),
+        adapter: device::description(device).to_owned(),
         codecs,
         av1_listed: listed.contains(&sys::guid::CODEC_AV1),
     })
@@ -252,22 +253,24 @@ pub fn controls(probe: &Probe) -> Option<EncoderControls> {
     })
 }
 
-/// The NVENC encoder backend on the pipeline's Direct3D 11 device.
+/// The NVENC encoder backend, on the pipeline's Direct3D 11 device or, on
+/// Linux, on an NVIDIA card through CUDA (ADR-0401).
 ///
 /// [`describe_backends`](EncodingPort::describe_backends) returns no
 /// descriptor when NVENC is missing (no NVIDIA driver, an old driver, a
 /// device of another vendor), so callers fall back to the CPU path.
 #[derive(Debug)]
 pub struct NvencBackend {
-    device: Arc<D3d11Device>,
+    device: Arc<Device>,
     guard_fill: u8,
     probed: Mutex<Option<Probe>>,
 }
 
 impl NvencBackend {
-    /// A backend encoding textures of `device`.
+    /// A backend encoding on `device`: its textures on Windows, frames in
+    /// CPU memory on Linux.
     #[must_use]
-    pub fn new(device: Arc<D3d11Device>) -> Self {
+    pub fn new(device: Arc<Device>) -> Self {
         Self::with_guard_fill(device, 0)
     }
 
@@ -277,7 +280,7 @@ impl NvencBackend {
     /// its own reserved fields); tests use a pattern so that writes of
     /// zeros show too.
     #[must_use]
-    pub fn with_guard_fill(device: Arc<D3d11Device>, fill: u8) -> Self {
+    pub fn with_guard_fill(device: Arc<Device>, fill: u8) -> Self {
         Self {
             device,
             guard_fill: fill,
@@ -291,11 +294,8 @@ impl NvencBackend {
         if let Some(known) = probed.as_ref() {
             return Ok(known.clone());
         }
-        if self.device.adapter().vendor_id != NVIDIA_VENDOR_ID {
-            return Err(EncoderError::InitializationFailed(format!(
-                "NVENC needs an NVIDIA GPU; the device runs on {}",
-                self.device.adapter().description
-            )));
+        if let Some(refusal) = device::refusal(&self.device) {
+            return Err(EncoderError::InitializationFailed(refusal));
         }
         let found = probe(&self.device, self.guard_fill)?;
         *probed = Some(found.clone());

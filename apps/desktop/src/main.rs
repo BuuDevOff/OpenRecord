@@ -1021,7 +1021,7 @@ fn with_capabilities(services: UiServices) -> UiServices {
 
 /// The probes of this system: the operating system and the window's
 /// transparency, the GPU adapters and the capture APIs, and NVENC's
-/// driver library on Windows, which nothing looks for elsewhere.
+/// driver library on Windows and Linux; macOS has none.
 fn capability_service() -> CapabilityService {
     let platform = Arc::new(openrecord_platform::SystemPlatformCapabilities);
     #[cfg(windows)]
@@ -1034,14 +1034,19 @@ fn capability_service() -> CapabilityService {
     }
     #[cfg(not(windows))]
     {
-        let unknown = Arc::new(
-            openrecord_application::ports::system_capabilities::FixedCapabilities::unknown(),
-        );
         #[cfg(target_os = "linux")]
-        let capture = Arc::new(openrecord_capture::linux::LinuxCaptureCapabilities);
+        let (capture, encoder) = (
+            Arc::new(openrecord_capture::linux::LinuxCaptureCapabilities),
+            Arc::new(openrecord_nvenc::NvencDriverProbe),
+        );
         #[cfg(target_os = "macos")]
-        let capture = Arc::new(openrecord_capture::macos::MacOsCaptureCapabilities);
-        CapabilityService::new(platform, capture, unknown)
+        let (capture, encoder) = (
+            Arc::new(openrecord_capture::macos::MacOsCaptureCapabilities),
+            Arc::new(
+                openrecord_application::ports::system_capabilities::FixedCapabilities::unknown(),
+            ),
+        );
+        CapabilityService::new(platform, capture, encoder)
     }
 }
 

@@ -75,9 +75,16 @@ their copyrights are acknowledged:
   OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
   WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-- NVIDIA NVENC (`nvEncodeAPI64.dll`) — part of the NVIDIA display
-  driver, loaded from System32 at run time when present. Open Record
-  neither links against it at build time nor redistributes it.
+- cust_raw 0.11.3 — the Rust CUDA project, licensed under MIT or
+  Apache-2.0. Upstream repository:
+  https://github.com/Rust-GPU/Rust-CUDA . The signatures of the CUDA
+  driver functions in `crates/nvenc/src/cuda.rs` follow its documentation
+  (ADR-0401). It is not a dependency.
+
+- NVIDIA NVENC and CUDA driver libraries (`nvEncodeAPI64.dll` on Windows,
+  `libnvidia-encode.so.1` and `libcuda.so.1` on Linux) — parts of the
+  NVIDIA display driver, loaded at run time when present. Open Record
+  neither links against them at build time nor redistributes them.
 
 - rav1e — Copyright (c) the rav1e contributors, licensed under the
   BSD 2-Clause License. Upstream repository: https://github.com/xiph/rav1e .

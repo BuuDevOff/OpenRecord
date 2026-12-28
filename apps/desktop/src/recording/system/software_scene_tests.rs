@@ -596,3 +596,53 @@ fn a_recording_of_the_programs_scene_names_the_programs_encoder() {
     let beside = own.recording_scene_of(program);
     assert_eq!(beside.name(), VideoPath::SoftwareAv1.name());
 }
+
+/// What the app does on Linux with an NVIDIA card: its own probe picks
+/// NVENC, and its Record launcher records the scene with it.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs an NVIDIA card with its Linux driver, and ffmpeg"]
+fn the_launcher_records_the_scene_with_nvenc_live() {
+    const SIZE: (usize, usize) = (256, 144);
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let mut set = small_canvases();
+    // Narrower than NVENC takes.
+    set.set_enabled(set.canvases()[1].id(), false).unwrap();
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    store.save_canvas_set(Some(&set)).unwrap();
+    let program = Arc::new(
+        SystemProgram::new(EncoderChoice::Auto, None, Arc::clone(&clock))
+            .with_scene(white_corner())
+            .with_canvases(Arc::clone(&store) as Arc<dyn PreferencesStore>)
+            .sharing_captures(store as Arc<dyn PreferencesStore>),
+    );
+    assert_eq!(program.prepared().path, VideoPath::NvencH264);
+
+    let scratch = Scratch::new("nvenc");
+    let path = scratch.0.join("nvenc.mkv");
+    let run = record(&recorder(&program, &clock), &path, &set.canvases()[0]);
+    wait_recorded(run.as_ref(), Duration::from_secs(2));
+    assert_eq!(program.for_start().path, VideoPath::NvencH264);
+    assert!(run.stop().expect("it stops").complete);
+
+    let decoded = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&path)
+        .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .expect("ffmpeg runs");
+    assert!(decoded.status.success() && decoded.stderr.is_empty());
+    let (pictures, rest) = decoded.stdout.as_chunks::<{ SIZE.0 * SIZE.1 }>();
+    assert_eq!(rest, [0_u8; 0]);
+    println!("{} pictures recorded", pictures.len());
+    assert!(pictures.len() >= 9);
+    // 540 x 960 of 1920 x 1080: white up to 72 x 128.
+    let last = pictures[pictures.len() - 1];
+    let luma = |x: usize, y: usize| last[y * SIZE.0 + x];
+    for (x, y) in [(2, 2), (68, 2), (2, 124), (68, 124)] {
+        assert!(luma(x, y) > 225, "white at {x},{y}: {}", luma(x, y));
+    }
+    for (x, y) in [(76, 2), (2, 132), (253, 141)] {
+        assert!(luma(x, y) < 25, "black at {x},{y}: {}", luma(x, y));
+    }
+}

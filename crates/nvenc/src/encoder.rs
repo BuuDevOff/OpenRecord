@@ -1,11 +1,12 @@
 //! The NVENC video encoder: `VideoEncoder` over a [`Session`] (ADR-0018).
 //!
-//! Synchronous mode. `feed` maps the frame's texture and submits it under
-//! the device's context guard; `drain` waits for each encoded picture in
-//! submission order, outside the guard, and copies its packet into an
-//! arena. With B-frames, `nvEncEncodePicture` queues pictures until a
-//! reference arrives; their inputs stay mapped and their textures alive
-//! until then.
+//! Synchronous mode. `feed` gives the frame to the driver as an input and
+//! submits it under the device's guard; `drain` waits for each encoded
+//! picture in submission order, outside the guard, and copies its packet
+//! into an arena. With B-frames, `nvEncEncodePicture` queues pictures until
+//! a reference arrives; their inputs stay taken until then. An input is a
+//! mapped texture on Windows and a buffer the frame is copied into on Linux
+//! (ADR-0401); only the module `input` knows which.
 //!
 //! The hot path allocates nothing once warm (ADR-0050): the session reuses
 //! its call parameters, the timeline its lists, and packets are slices of
@@ -14,9 +15,9 @@
 //! codes into 4-byte NAL unit lengths, the form MP4 and FLV store, so the
 //! muxer and RTMP take packets as they are (ADR-0051); AV1's OBUs carry
 //! their sizes and are copied as they come (ADR-0360). The inputs of
-//! pictures read by `drain` are unmapped in the next guard section (`feed`
-//! or `flush`), so each frame takes the context guard once and `drain`
-//! never waits for it.
+//! pictures read by `drain` are released in the next guard section (`feed`
+//! or `flush`), so each frame takes the guard once and `drain` never waits
+//! for it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -30,26 +31,27 @@ use openrecord_application::ports::encoding::{
     BackendId, EncodedPacket, EncoderError, PacketFraming, RateControlMode, VideoEncoder,
     VideoEncoderConfig,
 };
-use openrecord_gpu::d3d11::{
-    copy_texture, ContextGuard, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, BACKEND,
-};
-use openrecord_gpu::GpuError;
-use openrecord_media_core::{FrameStorage, GpuTextureHandle, PixelFormat, VideoFrame};
-use windows::core::{Interface, GUID};
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use openrecord_media_core::{FrameStorage, Timestamp, VideoFrame};
 
 use crate::bitstream;
 use crate::config::{self, Caps, Codec, RateControl, Settings, Tuning, Vui};
+use crate::device::{self, Attached, Device, Guard};
 use crate::error::{map_failure, Failure, Phase};
+use crate::guid::Guid;
 use crate::library;
-use crate::session::{Bitstream, Mapping, Picture, Registration, Session, Submitted};
+use crate::session::{Bitstream, Picture, Session, Submitted};
 use crate::sys::{self, Plain};
 use crate::timing::Timeline;
 use crate::NVENC_BACKEND_ID;
 
-/// Registered textures kept before the oldest idle one is unregistered.
-/// The compositor's pool hands out a handful of textures again and again.
-const MAX_REGISTRATIONS: usize = 32;
+#[cfg(target_os = "linux")]
+#[path = "encoder/cuda.rs"]
+mod input;
+#[cfg(windows)]
+#[path = "encoder/direct3d.rs"]
+mod input;
+
+use input::{Held, Inputs};
 
 /// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
 /// `drain` by a picture or two.
@@ -59,15 +61,6 @@ const EXTRA_BITSTREAMS: usize = 2;
 /// pictures that can be in flight at once.
 fn bitstream_buffers(b_frames: u8) -> usize {
     1 + usize::from(b_frames) + EXTRA_BITSTREAMS
-}
-
-/// Encoder-owned NV12 textures for frames whose texture is still mapped,
-/// made on demand. On a still screen every picture is the same texture:
-/// all those queued but one are copies, and the copies of the pictures
-/// just read are released only after the next one is submitted, so there
-/// may be as many as pictures in flight.
-fn copy_textures(b_frames: u8) -> usize {
-    bitstream_buffers(b_frames)
 }
 
 /// Size of each packet arena: tens of packets at the bitrates of
@@ -158,7 +151,7 @@ const fn framing(codec: Codec) -> PacketFraming {
 }
 
 /// The GUID of `codec`.
-pub(crate) fn codec_guid(codec: Codec) -> GUID {
+pub(crate) fn codec_guid(codec: Codec) -> Guid {
     match codec {
         Codec::H264 => sys::guid::CODEC_H264,
         Codec::Hevc => sys::guid::CODEC_HEVC,
@@ -168,7 +161,7 @@ pub(crate) fn codec_guid(codec: Codec) -> GUID {
 
 /// The profile this backend encodes for `codec`: H.264 High, HEVC Main, AV1
 /// Main.
-pub(crate) fn profile_guid(codec: Codec) -> GUID {
+pub(crate) fn profile_guid(codec: Codec) -> Guid {
     match codec {
         Codec::H264 => sys::guid::H264_PROFILE_HIGH,
         Codec::Hevc => sys::guid::HEVC_PROFILE_MAIN,
@@ -186,13 +179,13 @@ pub(crate) fn tuning_value(tuning: Tuning) -> u32 {
 }
 
 /// The GUID of preset `number`, P1 to P7.
-pub(crate) fn preset_guid(number: u8) -> GUID {
+pub(crate) fn preset_guid(number: u8) -> Guid {
     let index = usize::from(number.clamp(1, 7) - 1);
     sys::guid::PRESETS[index]
 }
 
 /// What the driver reports for `codec`.
-pub(crate) fn read_caps(session: &mut Session, codec: GUID) -> Result<Caps, Failure> {
+pub(crate) fn read_caps(session: &mut Session, codec: Guid) -> Result<Caps, Failure> {
     let mut cap = |which| {
         session
             .cap(codec, which)
@@ -379,14 +372,11 @@ pub(crate) fn initialize_params(settings: &Settings) -> sys::InitializeParams {
 /// A submitted picture whose packet has not been read.
 struct Pending {
     output: Bitstream,
-    mapping: Mapping,
-    registration: Registration,
-    /// The frame's texture (or the encoder's copy), alive while mapped.
-    _texture: GpuTextureHandle,
+    input: Held,
 }
 
-/// An NVENC H.264, HEVC or AV1 encoder reading NV12 textures of one
-/// Direct3D 11 device.
+/// An NVENC H.264, HEVC or AV1 encoder of NV12 pictures: textures of one
+/// Direct3D 11 device on Windows, frames in CPU memory on Linux.
 pub struct NvencEncoder {
     session: Session,
     config: VideoEncoderConfig,
@@ -399,13 +389,10 @@ pub struct NvencEncoder {
     pending: VecDeque<Pending>,
     /// Leading entries of `pending` whose packets are ready.
     ready: usize,
-    /// Pictures whose packets were read and whose inputs are still mapped,
-    /// until the next guard section; their textures are released after it.
+    /// Pictures whose packets were read and whose inputs are still taken,
+    /// until the next guard section.
     done: Vec<Pending>,
-    /// Registered textures by address. The session holds a reference to
-    /// each, so an address is never reused while it is listed.
-    registered: Vec<(usize, Registration)>,
-    copies: TexturePool,
+    inputs: Inputs,
     arenas: Arenas,
     keyframe_requested: bool,
     frame_idx: u32,
@@ -419,7 +406,7 @@ impl fmt::Debug for NvencEncoder {
             .field("session", &self.session)
             .field("pending", &self.pending.len())
             .field("ready", &self.ready)
-            .field("registered", &self.registered.len())
+            .field("inputs", &self.inputs)
             .finish_non_exhaustive()
     }
 }
@@ -431,7 +418,7 @@ impl NvencEncoder {
     /// driver (0 in production; a pattern in tests, see
     /// [`NvencBackend::with_guard_fill`](crate::NvencBackend::with_guard_fill)).
     pub fn open(
-        device: &Arc<D3d11Device>,
+        device: &Arc<Device>,
         config: VideoEncoderConfig,
         guard_fill: u8,
     ) -> Result<Self, EncoderError> {
@@ -447,7 +434,7 @@ impl NvencEncoder {
     /// As [`open`](Self::open).
     #[doc(hidden)]
     pub fn open_adjusted(
-        device: &Arc<D3d11Device>,
+        device: &Arc<Device>,
         config: VideoEncoderConfig,
         guard_fill: u8,
         adjust: impl FnOnce(&mut Settings),
@@ -455,15 +442,16 @@ impl NvencEncoder {
         let mut settings = config::settings(&config)?;
         adjust(&mut settings);
         let library = library::library()?;
-        let open_error =
-            |failure: Failure| map_failure(&failure, Phase::Open, device.removed_reason().is_err());
+        let attached = Attached::new(device)?;
+        let _entered = attached.enter();
+        let open_error = |failure: Failure| map_failure(&failure, Phase::Open, attached.is_lost());
         let mut session =
-            Session::open(library, Arc::clone(device), guard_fill).map_err(open_error)?;
+            Session::open(library, attached.clone(), guard_fill).map_err(open_error)?;
         let codec = codec_guid(settings.codec);
         if !session.codecs().map_err(open_error)?.contains(&codec) {
             return Err(EncoderError::UnsupportedConfig(format!(
                 "this GPU ({}) does not encode {:?}",
-                device.adapter().description,
+                device::description(device),
                 settings.codec
             )));
         }
@@ -497,12 +485,7 @@ impl NvencEncoder {
             .map(|_| session.create_bitstream())
             .collect::<Result<Vec<_>, _>>()
             .map_err(open_error)?;
-        let copies = copy_textures(settings.b_frames);
-        let copies = TexturePool::new(
-            Arc::clone(device),
-            TexturePoolConfig::nv12_render_target(copies, copies),
-        )
-        .map_err(|error| EncoderError::InitializationFailed(error.to_string()))?;
+        let inputs = Inputs::open(&mut session, &settings, buffers)?;
         tracing::info!(
             codec = ?settings.codec,
             width = settings.width,
@@ -523,109 +506,28 @@ impl NvencEncoder {
             pending: VecDeque::with_capacity(buffers),
             ready: 0,
             done: Vec::with_capacity(buffers),
-            registered: Vec::with_capacity(MAX_REGISTRATIONS),
-            copies,
+            inputs,
             arenas: Arenas::new(),
             keyframe_requested: false,
             frame_idx: 0,
         })
     }
 
-    fn device(&self) -> Arc<D3d11Device> {
-        Arc::clone(self.session.device())
-    }
-
     fn encode_error(&self, failure: &Failure) -> EncoderError {
-        map_failure(
-            failure,
-            Phase::Encode,
-            self.session.device().removed_reason().is_err(),
-        )
+        map_failure(failure, Phase::Encode, self.session.attached().is_lost())
     }
 
-    fn gpu_error(error: &GpuError) -> EncoderError {
-        if error.is_device_lost() {
-            EncoderError::DeviceLost
-        } else {
-            EncoderError::BackendError {
-                backend: BackendId::new(NVENC_BACKEND_ID),
-                message: error.to_string(),
-            }
-        }
-    }
-
-    fn is_mapped(&self, key: usize) -> bool {
-        self.registered
-            .iter()
-            .find(|(known, _)| *known == key)
-            .is_some_and(|(_, registration)| {
-                self.pending
-                    .iter()
-                    .any(|pending| pending.registration == *registration)
-            })
-    }
-
-    /// The registration of `texture`, registering it if needed.
-    fn registration_for(
+    /// Submit `input`, whose rows are `pitch` bytes apart, as the picture
+    /// shown at `pts`, its packet written to `output`. A refused one is
+    /// released by the caller.
+    fn encode(
         &mut self,
-        guard: &ContextGuard<'_>,
-        texture: &ID3D11Texture2D,
-    ) -> Result<Registration, EncoderError> {
-        let key = texture.as_raw() as usize;
-        if let Some((_, registration)) = self.registered.iter().find(|(known, _)| *known == key) {
-            return Ok(*registration);
-        }
-        if self.registered.len() >= MAX_REGISTRATIONS {
-            let idle = self.registered.iter().position(|(_, registration)| {
-                !self
-                    .pending
-                    .iter()
-                    .any(|pending| pending.registration == *registration)
-            });
-            if let Some(position) = idle {
-                let (_, registration) = self.registered.remove(position);
-                self.session
-                    .unregister(guard, registration)
-                    .map_err(|failure| self.encode_error(&failure))?;
-            }
-        }
-        let registration = self
-            .session
-            .register(guard, texture, self.settings.width, self.settings.height)
-            .map_err(|failure| self.encode_error(&failure))?;
-        self.registered.push((key, registration));
-        Ok(registration)
-    }
-
-    /// Map and submit the frame's texture into `output`.
-    fn submit(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        texture: &PooledTexture,
-        handle: &GpuTextureHandle,
-        pts: openrecord_media_core::Timestamp,
+        guard: &Guard<'_>,
+        input: Held,
+        pitch: u32,
+        pts: Timestamp,
         output: Bitstream,
     ) -> Result<(), EncoderError> {
-        let (width, height) = (self.settings.width, self.settings.height);
-        let mut source = texture.texture().clone();
-        let mut keep = handle.clone();
-        if self.is_mapped(source.as_raw() as usize) {
-            // The canvas repeats a frame whose texture is still an input of
-            // a queued picture: encode a copy instead.
-            let copy = self
-                .copies
-                .acquire(width, height)
-                .map_err(|error| Self::gpu_error(&error))?;
-            copy_texture(guard, copy.texture(), &source)
-                .map_err(|error| Self::gpu_error(&error))?;
-            source = copy.texture().clone();
-            keep = copy.into_handle();
-        }
-        let registration = self.registration_for(guard, &source)?;
-        let mapping = self
-            .session
-            .map(guard, registration)
-            .map_err(|failure| self.encode_error(&failure))?;
         let timestamp = self.timeline.submit(pts);
         let flags = if self.keyframe_requested {
             sys::pic_flag::FORCEIDR | sys::pic_flag::OUTPUT_SPSPPS
@@ -633,10 +535,11 @@ impl NvencEncoder {
             0
         };
         let picture = Picture {
-            input: mapping,
+            input: input.input(),
+            pitch,
             output,
-            width,
-            height,
+            width: self.settings.width,
+            height: self.settings.height,
             flags,
             frame_idx: self.frame_idx,
             timestamp,
@@ -645,12 +548,7 @@ impl NvencEncoder {
             Ok(submitted) => {
                 self.frame_idx = self.frame_idx.wrapping_add(1);
                 self.keyframe_requested = false;
-                self.pending.push_back(Pending {
-                    output,
-                    mapping,
-                    registration,
-                    _texture: keep,
-                });
+                self.pending.push_back(Pending { output, input });
                 if submitted == Submitted::Ready {
                     self.ready = self.pending.len();
                 }
@@ -658,32 +556,12 @@ impl NvencEncoder {
             }
             Err(failure) => {
                 self.timeline.cancel(timestamp);
-                let error = self.encode_error(&failure);
-                if let Err(unmap) = self.session.unmap(guard, mapping) {
-                    tracing::warn!(error = %unmap.describe(), "unmapping a refused input failed");
-                }
-                Err(error)
+                Err(self.encode_error(&failure))
             }
         }
     }
 
-    /// Unmap the inputs of the pictures in `done`. Their textures stay
-    /// listed until the caller has released `guard` and clears the list:
-    /// returning a texture to its pool takes the pool's lock, which is
-    /// taken before the context guard elsewhere.
-    fn unmap_done(&mut self, guard: &ContextGuard<'_>) -> Result<(), EncoderError> {
-        let mut result = Ok(());
-        for entry in &self.done {
-            if let Err(failure) = self.session.unmap(guard, entry.mapping) {
-                if result.is_ok() {
-                    result = Err(self.encode_error(&failure));
-                }
-            }
-        }
-        result
-    }
-
-    /// The packet of the oldest ready picture. Its input is unmapped in the
+    /// The packet of the oldest ready picture. Its input is released in the
     /// next guard section.
     fn read_next(&mut self) -> Result<Option<EncodedPacket>, EncoderError> {
         if self.ready == 0 {
@@ -723,49 +601,20 @@ impl NvencEncoder {
 
 impl VideoEncoder for NvencEncoder {
     fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError> {
-        let VideoFrame::Gpu {
-            format,
-            width,
-            height,
-            handle,
-            pts,
-            ..
-        } = frame
-        else {
-            return Err(EncoderError::InvalidFrame(
-                "NVENC encodes Direct3D 11 textures, not CPU frames".into(),
-            ));
-        };
         let expected = (self.settings.width, self.settings.height);
-        if *format != PixelFormat::Nv12 || (*width, *height) != expected {
-            return Err(EncoderError::InvalidFrame(format!(
-                "a {width}x{height} {format:?} frame; this encoder takes {}x{} NV12",
-                expected.0, expected.1
-            )));
-        }
-        let device = self.device();
-        let texture = PooledTexture::from_handle(handle, &device)
-            .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?;
-        if texture.pixel_format() != Some(PixelFormat::Nv12) || texture.size() != expected {
-            return Err(EncoderError::InvalidFrame(format!(
-                "the frame's texture is {:?} {}x{}, not NV12 {}x{}",
-                texture.pixel_format(),
-                texture.size().0,
-                texture.size().1,
-                expected.0,
-                expected.1
-            )));
-        }
+        let attached = self.session.attached().clone();
+        let picture = input::check(frame, expected, attached.device())?;
+        let pts = frame.pts();
         self.timeline
-            .check(*pts)
+            .check(pts)
             .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?;
         let Some(output) = self.free.pop() else {
             return Err(EncoderError::EncoderBusy);
         };
-        let guard = device.lock_context();
+        let guard = attached.lock();
         let submitted = self
-            .unmap_done(&guard)
-            .and_then(|()| self.submit(&guard, texture, handle, *pts, output));
+            .release_done(&guard)
+            .and_then(|()| self.submit(&guard, &picture, pts, output));
         drop(guard);
         self.done.clear();
         if submitted.is_err() {
@@ -782,9 +631,9 @@ impl VideoEncoder for NvencEncoder {
     }
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        let device = self.device();
-        let guard = device.lock_context();
-        let ended = self.unmap_done(&guard).and_then(|()| {
+        let attached = self.session.attached().clone();
+        let guard = attached.lock();
+        let ended = self.release_done(&guard).and_then(|()| {
             self.session
                 .end_of_stream(&guard)
                 .map_err(|failure| self.encode_error(&failure))
@@ -794,11 +643,11 @@ impl VideoEncoder for NvencEncoder {
         ended?;
         self.ready = self.pending.len();
         let drained = self.drain(out);
-        let guard = device.lock_context();
-        let unmapped = self.unmap_done(&guard);
+        let guard = attached.lock();
+        let released = self.release_done(&guard);
         drop(guard);
         self.done.clear();
-        drained.and(unmapped)
+        drained.and(released)
     }
 
     fn request_keyframe(&mut self) {
@@ -821,13 +670,9 @@ impl VideoEncoder for NvencEncoder {
         let settings = config::settings(&wanted)?;
         config::check_caps(&settings, &self.caps)?;
         let settings = config::fit_caps(settings, &self.caps);
-        let failed = |session: &Session, failure: &Failure| {
-            map_failure(
-                failure,
-                Phase::Open,
-                session.device().removed_reason().is_err(),
-            )
-        };
+        let attached = self.session.attached().clone();
+        let _entered = attached.enter();
+        let failed = |failure: Failure| map_failure(&failure, Phase::Open, attached.is_lost());
         let mut encode_config = self
             .session
             .preset_config(
@@ -835,11 +680,11 @@ impl VideoEncoder for NvencEncoder {
                 preset_guid(settings.preset),
                 tuning_value(settings.tuning),
             )
-            .map_err(|failure| failed(&self.session, &failure))?;
+            .map_err(failed)?;
         apply(&settings, &mut encode_config);
         self.session
             .reconfigure(&initialize_params(&settings), &encode_config)
-            .map_err(|failure| failed(&self.session, &failure))?;
+            .map_err(failed)?;
         tracing::info!(rate = ?settings.rate_control, "NVENC rate switched");
         self.settings = settings;
         self.config = wanted;
@@ -852,7 +697,7 @@ impl VideoEncoder for NvencEncoder {
     }
 
     fn input_storage(&self) -> FrameStorage {
-        FrameStorage::Gpu { backend: BACKEND }
+        input::STORAGE
     }
 }
 
@@ -885,49 +730,6 @@ mod tests {
                 full_range: false,
             },
         }
-    }
-
-    /// The most copies alive at once while one texture is encoded again
-    /// and again: the bookkeeping of `feed`, `submit` and `drain`, without
-    /// a driver. Packets are read after every picture, or only once no
-    /// bitstream buffer is free.
-    fn most_copies_of_a_still_screen(b_frames: u8, read_when_busy: bool) -> usize {
-        let group = usize::from(b_frames) + 1;
-        // Whether each picture is a copy; the first `ready` can be read.
-        let (mut pending, mut done) = (Vec::<bool>::new(), Vec::<bool>::new());
-        let (mut ready, mut most) = (0, 0);
-        for picture in 0..10 * group {
-            if !read_when_busy || pending.len() == bitstream_buffers(b_frames) {
-                done.extend(pending.drain(..ready));
-                ready = 0;
-            }
-            assert!(pending.len() < bitstream_buffers(b_frames), "a free buffer");
-            let copy = pending.contains(&false);
-            let held = pending.iter().chain(&done).filter(|&&copy| copy).count();
-            most = most.max(held + usize::from(copy));
-            done.clear();
-            pending.push(copy);
-            if picture % group == 0 {
-                ready = pending.len();
-            }
-        }
-        most
-    }
-
-    #[test]
-    fn a_still_screen_never_runs_out_of_copies_whatever_the_b_frames() {
-        // The most the driver reports is 7, for H.264 (ADR-0018).
-        for b_frames in 0..=7 {
-            for read_when_busy in [false, true] {
-                let copies = most_copies_of_a_still_screen(b_frames, read_when_busy);
-                assert!(
-                    copies <= copy_textures(b_frames),
-                    "{copies} copies with {b_frames} B-frames, read when busy: {read_when_busy}"
-                );
-            }
-        }
-        // More than the four textures there once were.
-        assert_eq!(most_copies_of_a_still_screen(5, false), 5);
     }
 
     #[test]

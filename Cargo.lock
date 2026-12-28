@@ -4889,9 +4889,11 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures",
+ "libloading",
  "openrecord-application",
  "openrecord-gpu",
  "openrecord-media-core",
+ "openrecord-muxing",
  "tracing",
  "windows 0.101.0",
 ]
