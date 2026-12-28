@@ -86,6 +86,34 @@ windows = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# What the desktop shows and how it is set (ADR-0398). All already in
+# Cargo.lock.
+# Waits for the D-Bus answers of the desktop's settings, on a thread of its
+# own.
+futures.workspace = true
+# The local time and the time zone's offset (`localtime_r`).
+libc = "0.2"
+# Loads NVIDIA's management library when it is installed: Open Record starts
+# without it.
+libloading = "0.8"
+# Processor time of a thread, page faults and the user's number, without
+# `unsafe`.
+rustix = { version = "1", default-features = false, features = [
+    "event",
+    "process",
+    "std",
+    "time",
+] }
+# The displays, the compositor and the state of a window on X11: the
+# protocol in Rust, without libxcb.
+x11rb = { version = "0.13", default-features = false, features = ["randr"] }
+# The Settings portal: animations, contrast.
+zbus = { version = "6.9", default-features = false, features = [
+    "default-rt",
+    "proxy",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Both already in Cargo.lock through GPUI's macOS back-end. libc
 # (MIT OR Apache-2.0) for getrusage, sysctl and host statistics; mach2
@@ -93,6 +121,55 @@ windows = { version = "0.101", features = [
 # which libc deprecates in its favour (ADR-0015).
 libc = "0.2"
 mach2 = "0.6"
+# As on Linux (ADR-0398).
+rustix = { version = "1", default-features = false, features = [
+    "process",
+    "std",
+    "time",
+] }
+# Apple's frameworks (Zlib OR Apache-2.0 OR MIT), at the versions of
+# openrecord-capture (ADR-0398): the Trash, the preferred languages and the
+# system's version in Foundation, the accessibility settings and the
+# visibility of a window in AppKit, the displays in Core Graphics, the
+# power source and the graphics card's load through Core Foundation values.
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "NSAccessibility",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGDirectDisplay",
+    "CGError",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSError",
+    "NSFileManager",
+    "NSLocale",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSProcessInfo",
+    "NSString",
+    "NSURL",
+    "block2",
+] }
 
 [dev-dependencies]
 # Prints the monitor's debug log (adapter classification) in the live

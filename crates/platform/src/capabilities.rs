@@ -1,17 +1,22 @@
 //! The platform's capability facts (ADR-0167): the running system's
 //! version and whether its windows can be translucent.
 //!
-//! On Windows, [`SystemPlatformCapabilities`] reads the version with
-//! `RtlGetVersion` (the real one, whatever the manifest says) and asks the
-//! desktop window manager whether it composes windows. On Linux the
-//! version is the kernel's release, from `/proc/sys/kernel/osrelease`, and
-//! transparency is not probed. macOS is not probed yet: both answer
-//! unknown there.
+//! | | Version | Transparency |
+//! |---|---|---|
+//! | Windows | `RtlGetVersion` (the real one, whatever the manifest says) | whether the desktop window manager composes windows |
+//! | Linux | the kernel's release, `/proc/sys/kernel/osrelease` | always on Wayland; on X11, whether a compositor owns `_NET_WM_CM_S<screen>` |
+//! | macOS | `NSProcessInfo.operatingSystemVersion` | always: the window server composes every window |
+//!
+//! Without a session of either kind, Linux answers unknown (ADR-0398).
 
 use openrecord_application::ports::system_capabilities::{
     Availability, OsVersion, PlatformCapabilities,
 };
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod win32;
 
@@ -30,7 +35,11 @@ impl PlatformCapabilities for SystemPlatformCapabilities {
             let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
             parse_kernel_release(&release)
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        {
+            macos::os_version()
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             None
         }
@@ -41,7 +50,15 @@ impl PlatformCapabilities for SystemPlatformCapabilities {
         {
             win32::composition_enabled().map_or(Availability::Unknown, Availability::from_found)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            linux::composited().map_or(Availability::Unknown, Availability::from_found)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Availability::Available
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             Availability::Unknown
         }
@@ -106,7 +123,14 @@ mod tests {
             // may differ); asking twice gives the same answer.
             assert_eq!(probe.window_transparency(), probe.window_transparency());
         }
-        #[cfg(not(windows))]
-        assert_eq!(probe.window_transparency(), Availability::Unknown);
+        #[cfg(target_os = "linux")]
+        assert_eq!(version.expect("the kernel's").family, OsFamily::Linux);
+        #[cfg(target_os = "macos")]
+        {
+            let version = version.expect("macOS answers");
+            assert_eq!(version.family, OsFamily::Macos);
+            assert!(version.major >= 11, "{version}");
+            assert_eq!(probe.window_transparency(), Availability::Available);
+        }
     }
 }

@@ -68,6 +68,8 @@ pub mod recycle_bin;
 pub mod resources;
 pub mod single_instance;
 pub mod toast;
+#[cfg(target_os = "linux")]
+mod x11;
 
 pub use backdrop::SystemWindowBackdrop;
 pub use capabilities::SystemPlatformCapabilities;

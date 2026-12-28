@@ -1,16 +1,17 @@
 //! The display languages the user asked the system for (ADR-0118).
 //!
 //! On Windows, [`SystemDisplayLanguages`] reads the user's preferred UI
-//! languages (`GetUserPreferredUILanguages`), as BCP 47 tags. Elsewhere
-//! it reads the locale environment as gettext does: `LANGUAGE`, then the
-//! first of `LC_ALL`, `LC_MESSAGES` and `LANG`. A macOS app started from
-//! the Finder often has none of them set; the system's own language list
-//! (`CFLocaleCopyPreferredLanguages`) is not read yet, so it then reports
-//! no language and the interface speaks English. Linux and macOS were not
-//! compiled here.
+//! languages (`GetUserPreferredUILanguages`), as BCP 47 tags. On macOS it
+//! reads the list of Language & Region (`NSLocale.preferredLanguages`):
+//! an app started from the Finder has no locale in its environment. On
+//! Linux, and on macOS should that list be empty, it reads the locale
+//! environment as gettext does: `LANGUAGE`, then the first of `LC_ALL`,
+//! `LC_MESSAGES` and `LANG`.
 
 use openrecord_application::ports::system_languages::SystemLanguages;
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod win32;
 
@@ -23,6 +24,13 @@ impl SystemLanguages for SystemDisplayLanguages {
         #[cfg(windows)]
         {
             win32::preferred_ui_languages()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let listed = macos::preferred_languages();
+            if !listed.is_empty() {
+                return listed;
+            }
         }
         #[cfg(not(windows))]
         {
@@ -123,5 +131,10 @@ mod tests {
             assert_eq!(tag.trim(), tag);
             assert!(!tag.contains('\0'));
         }
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_lists_at_least_one_language() {
+        assert_ne!(macos::preferred_languages(), Vec::<String>::new());
     }
 }

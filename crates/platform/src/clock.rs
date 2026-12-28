@@ -3,29 +3,35 @@
 //!
 //! On Windows, [`local_time`] is the system's local time (`GetLocalTime`)
 //! and [`utc_offset_minutes`] the system time zone's offset at a given
-//! instant (`SystemTimeToTzSpecificLocalTime`). Elsewhere no time zone is
-//! read yet: the time is UTC and the offset unknown; recording is not
-//! available on those systems so far, and this path has not been run.
+//! instant (`SystemTimeToTzSpecificLocalTime`). On Linux and macOS both
+//! come from `localtime_r`: the time zone is `TZ` when it is set, the
+//! system's otherwise (ADR-0398).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openrecord_application::ports::recorder::LocalTime;
 
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod win32;
 
 /// Seconds in a day.
 const DAY: u64 = 86_400;
 
-/// The current date and time: local on Windows, UTC elsewhere (see the
-/// module documentation).
+/// The current local date and time; in UTC on a system whose time zone
+/// cannot be read.
 #[must_use]
 pub fn local_time() -> LocalTime {
     #[cfg(windows)]
     {
         win32::local_time()
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix::local_time().unwrap_or_else(|| utc_time(SystemTime::now()))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         utc_time(SystemTime::now())
     }
@@ -33,15 +39,18 @@ pub fn local_time() -> LocalTime {
 
 /// Minutes east of UTC of the system time zone at `unix_millis`
 /// milliseconds after the Unix epoch, daylight saving time included;
-/// `None` when the time zone is not known (outside Windows, or an instant
-/// Windows cannot convert).
+/// `None` when the system cannot convert that instant.
 #[must_use]
 pub fn utc_offset_minutes(unix_millis: i64) -> Option<i32> {
     #[cfg(windows)]
     {
         win32::utc_offset_minutes(unix_millis)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix::utc_offset_minutes(unix_millis)
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = unix_millis;
         None
@@ -146,7 +155,7 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     #[test]
     fn the_offset_is_a_real_time_zone_and_matches_the_local_time() {
         let before = SystemTime::now();
@@ -154,7 +163,7 @@ mod tests {
         let millis = before.duration_since(UNIX_EPOCH).map_or(0, |since| {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         });
-        let offset = utc_offset_minutes(millis).expect("Windows knows its time zone");
+        let offset = utc_offset_minutes(millis).expect("the system knows its time zone");
         // Real offsets run from UTC-12:00 to UTC+14:00.
         assert!((-12 * 60..=14 * 60).contains(&offset), "{offset}");
         // UTC moved by the offset is the wall clock read just after, to
@@ -167,9 +176,44 @@ mod tests {
         assert!(gap <= 1, "local {local:?}, shifted {shifted:?}");
     }
 
+    /// Linux and macOS convert every instant a `time_t` holds.
     #[cfg(windows)]
     #[test]
     fn an_instant_windows_cannot_convert_has_no_offset() {
         assert_eq!(utc_offset_minutes(i64::MIN), None);
+    }
+    /// The time zone is a setting of the whole process: another run of
+    /// this test binary has it, given as a rule so that no table of time
+    /// zones is needed.
+    #[cfg(unix)]
+    #[test]
+    fn the_time_zone_s_summer_and_winter_are_told_apart() {
+        const ASKED: &str = "OPENRECORD_TEST_CLOCK";
+        if std::env::var_os(ASKED).is_some() {
+            // 2026-01-15 and 2026-07-15, noon UTC.
+            assert_eq!(utc_offset_minutes(1_768_478_400_000), Some(60));
+            assert_eq!(utc_offset_minutes(1_784_116_800_000), Some(120));
+            // One second before and at the change of 2026-03-29.
+            assert_eq!(utc_offset_minutes(1_774_745_999_000), Some(60));
+            assert_eq!(utc_offset_minutes(1_774_746_000_000), Some(120));
+            // Before 1970, and between two seconds.
+            assert_eq!(utc_offset_minutes(-1), Some(60));
+            return;
+        }
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "clock::tests::the_time_zone_s_summer_and_winter_are_told_apart",
+            ])
+            .env(ASKED, "1")
+            .env("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+        assert!(String::from_utf8_lossy(&ran.stdout).contains("1 passed"));
     }
 }
