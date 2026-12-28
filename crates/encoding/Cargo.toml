@@ -32,6 +32,46 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's frameworks behind the VideoToolbox encoders (ADR-0386), from the
+# objc2 family (Zlib OR Apache-2.0 OR MIT) GPUI already brings in; only the
+# headers used. libc looks up the few names newer than macOS 11.
+libc = "0.2"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CMBlockBuffer",
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMTime",
+    "objc2-core-video",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVPixelBufferPool",
+    "CVReturn",
+] }
+objc2-video-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "VTCompressionProperties",
+    "VTCompressionSession",
+    "VTErrors",
+    "VTSession",
+    "VTVideoEncoderList",
+    "objc2-core-media",
+    "objc2-core-video",
+] }
+
 [dev-dependencies]
 # Block-on executor for async fixture tests, see crates/encoding/src/lib.rs.
 futures.workspace = true
