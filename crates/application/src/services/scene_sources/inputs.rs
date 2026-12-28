@@ -1071,13 +1071,22 @@ struct CaptureKind {
     lost: &'static str,
 }
 
+/// What to do about a refusal on macOS, which asks once and then leaves it
+/// to System Settings (ADR-0385).
+const SCREEN_RECORDING_REFUSED: &str = "macOS keeps Open Record from recording the screen. Allow \
+     it in System Settings, Privacy & Security, then open Open Record again.";
+
 const DISPLAY: CaptureKind = CaptureKind {
     kind: VideoSourceKind::Display,
     noun: "display",
     not_listed: "The displays could not be listed.",
     missing: "This display is not connected.",
     failed: "The display could not be captured.",
-    refused: "The system does not allow displays to be captured.",
+    refused: if cfg!(target_os = "macos") {
+        SCREEN_RECORDING_REFUSED
+    } else {
+        "The system does not allow displays to be captured."
+    },
     lost: "The display is no longer available.",
 };
 
@@ -1087,13 +1096,21 @@ const WINDOW: CaptureKind = CaptureKind {
     not_listed: "The windows could not be listed.",
     missing: "This window is not open.",
     failed: "The window could not be captured.",
-    refused: "The system does not allow windows to be captured.",
+    refused: if cfg!(target_os = "macos") {
+        SCREEN_RECORDING_REFUSED
+    } else {
+        "The system does not allow windows to be captured."
+    },
     lost: "The window was closed.",
 };
 
-/// Why an open window is not captured: Windows makes no capture of it,
+/// Why an open window is not captured: the system makes no capture of it,
 /// though it does of others.
-const WINDOW_REFUSED: &str = "This version of Windows does not allow this window to be captured.";
+const WINDOW_REFUSED: &str = if cfg!(windows) {
+    "This version of Windows does not allow this window to be captured."
+} else {
+    WINDOW.failed
+};
 
 /// Why a display source with a region is not drawn without a region
 /// capture port: the whole display would show what the user left out.

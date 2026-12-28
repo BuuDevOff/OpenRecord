@@ -191,6 +191,10 @@ Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
 # Bundle identifier of Open Record.app (ADR-0035, proposed).
 BUNDLE_IDENTIFIER = "fr.buudevoff.openrecord"
 
+# The oldest macOS the capture was written for (ADR-0385). The release
+# workflow builds with the same MACOSX_DEPLOYMENT_TARGET.
+MACOS_MINIMUM = "13.0"
+
 
 def plist(version: str) -> str:
     """The Info.plist of Open Record.app.
@@ -210,6 +214,15 @@ def plist(version: str) -> str:
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": numbers,
         "CFBundleVersion": numbers,
+        "LSMinimumSystemVersion": MACOS_MINIMUM,
+        # Without the camera and microphone sentences macOS stops an app that
+        # asks for them (ADR-0385).
+        "NSCameraUsageDescription": "Open Record shows and records the camera you add to a scene.",
+        "NSMicrophoneUsageDescription": "Open Record records and streams the microphone you choose.",
+        "NSScreenCaptureUsageDescription": "Open Record records and streams the screen or the window"
+        " you choose.",
+        "NSAudioCaptureUsageDescription": "Open Record records and streams the sound of the computer"
+        " or of an app you choose.",
         "NSHumanReadableCopyright": "Copyright (c) 2026 BuuDevOff",
     }
     lines = [

@@ -1350,6 +1350,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The display could not be captured.",
     ),
     (
+        Key::ServiceMacosKeepsFromRecordingTheScreen,
+        "macOS keeps Open Record from recording the screen. Allow it in System Settings, Privacy & Security, then open Open Record again.",
+    ),
+    (
         Key::ServiceTheSystemDoesNotAllowDisplays,
         "The system does not allow displays to be captured.",
     ),

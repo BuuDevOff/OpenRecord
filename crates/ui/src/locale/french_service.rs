@@ -1258,6 +1258,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "L’écran n’a pas pu être capturé.",
     ),
     (
+        Key::ServiceMacosKeepsFromRecordingTheScreen,
+        "macOS empêche Open Record d’enregistrer l’écran. Autorisez-le dans Réglages Système, Confidentialité et sécurité, puis rouvrez Open Record.",
+    ),
+    (
         Key::ServiceTheSystemDoesNotAllowDisplays,
         "Le système n’autorise pas la capture des écrans.",
     ),

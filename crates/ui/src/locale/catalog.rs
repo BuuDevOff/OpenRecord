@@ -981,6 +981,7 @@ keys! {
     ServiceTheDisplaysCouldNotBeListed = "service.the_displays_could_not_be_listed",
     ServiceThisDisplayIsNotConnected = "service.this_display_is_not_connected",
     ServiceTheDisplayCouldNotBeCaptured = "service.the_display_could_not_be_captured",
+    ServiceMacosKeepsFromRecordingTheScreen = "service.macos_keeps_from_recording_the_screen",
     ServiceTheSystemDoesNotAllowDisplays = "service.the_system_does_not_allow_displays",
     ServiceTheDisplayIsNoLongerAvailable = "service.the_display_is_no_longer_available",
     ServiceTheWindowsCouldNotBeListed = "service.the_windows_could_not_be_listed",
