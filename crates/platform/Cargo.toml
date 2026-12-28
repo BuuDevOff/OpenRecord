@@ -190,5 +190,18 @@ windows = { version = "0.101", features = [
 # The desktop portal the settings test stands in for.
 zbus = { version = "6.9", default-features = false, features = ["service"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The windows of the exposure probe.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSGraphics",
+    "NSRunningApplication",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "NSDate",
+    "NSGeometry",
+    "NSRunLoop",
+] }
+
 [lints]
 workspace = true
