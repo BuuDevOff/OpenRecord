@@ -121,7 +121,9 @@ fn the_region_picker_places_the_displays_through_the_capture_ports() {
             "at most one primary display"
         );
     } else {
-        assert_eq!(placed, unwired);
+        // A machine with no desktop session places nothing, but the ports
+        // are asked and say why.
+        assert_ne!(placed, unwired, "the capture ports are wired");
     }
 }
 

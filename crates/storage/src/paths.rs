@@ -113,7 +113,7 @@ fn resolve_data_dir(
 }
 
 /// The folder recordings go to, [`RECORDINGS_FOLDER`] inside the user's
-/// Videos folder, or `None` when the system names no Videos folder.
+/// Videos folder, or `None` when there is neither a Videos nor a home folder.
 ///
 /// The Videos folder is [`dirs::video_dir`]:
 ///
@@ -121,18 +121,23 @@ fn resolve_data_dir(
 /// | ------- | ----------------------------------------------- |
 /// | Windows | `FOLDERID_Videos` (`SHGetKnownFolderPath`)      |
 /// | macOS   | `~/Movies`                                      |
-/// | Linux   | `XDG_VIDEOS_DIR` from `user-dirs.dirs`, if set  |
+/// | Linux   | `XDG_VIDEOS_DIR` from `user-dirs.dirs`          |
+///
+/// A Linux system may name none, as a light desktop does: the folder is then
+/// `~/Videos`, which is where `xdg-user-dirs` puts it.
 ///
 /// The folder is not created here; the recorder creates it when a
 /// recording starts.
 #[must_use]
 pub fn recordings_dir() -> Option<PathBuf> {
-    resolve_recordings_dir(dirs::video_dir())
+    resolve_recordings_dir(dirs::video_dir(), dirs::home_dir())
 }
 
-/// [`recordings_dir`] with the Videos folder passed in.
-fn resolve_recordings_dir(videos: Option<PathBuf>) -> Option<PathBuf> {
-    videos.map(|videos| videos.join(RECORDINGS_FOLDER))
+/// [`recordings_dir`] with the Videos and the home folder passed in.
+fn resolve_recordings_dir(videos: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    videos
+        .or_else(|| home.map(|home| home.join("Videos")))
+        .map(|videos| videos.join(RECORDINGS_FOLDER))
 }
 
 #[cfg(test)]
@@ -189,10 +194,14 @@ mod tests {
     #[test]
     fn recordings_go_to_a_folder_of_their_own_in_videos() {
         assert_eq!(
-            resolve_recordings_dir(Some(PathBuf::from("Videos"))),
+            resolve_recordings_dir(Some(PathBuf::from("Videos")), Some(PathBuf::from("home"))),
             Some(PathBuf::from("Videos").join("Open Record"))
         );
-        assert_eq!(resolve_recordings_dir(None), None);
+        assert_eq!(
+            resolve_recordings_dir(None, Some(PathBuf::from("home"))),
+            Some(PathBuf::from("home").join("Videos").join(RECORDINGS_FOLDER))
+        );
+        assert_eq!(resolve_recordings_dir(None, None), None);
     }
 
     #[test]

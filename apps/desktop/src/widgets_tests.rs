@@ -320,12 +320,7 @@ fn every_canvas_of_the_app_holds_the_chat_and_the_alerts_of_the_views() {
         sound::NoSound::NoDevices,
         sound::AudioEncoders::platform(),
     ));
-    // The canvases are composed on Windows only so far.
-    let held = if cfg!(windows) {
-        (alone.0 + 1, alone.1 + 1)
-    } else {
-        alone
-    };
+    let held = (alone.0 + 1, alone.1 + 1);
 
     // Record, Go Live and the canvases beside them.
     let program = crate::program_and_canvases(&services, &clock, &audio, &images);
