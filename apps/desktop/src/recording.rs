@@ -40,6 +40,8 @@
 mod auto_remux;
 pub mod canvases;
 #[cfg(all(test, windows))]
+mod canvases_live;
+#[cfg(all(test, windows))]
 mod composed_live_tests;
 #[cfg(test)]
 mod composed_record_tests;
@@ -51,6 +53,8 @@ mod launch;
 mod links;
 #[cfg(test)]
 mod live;
+#[cfg(test)]
+mod log_counts;
 mod plan;
 #[cfg(test)]
 mod program_live;
