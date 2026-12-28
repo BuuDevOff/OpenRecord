@@ -43,7 +43,11 @@ use openrecord_media_core::{AudioFrame, Timestamp};
 
 use crate::pcm::{PcmError, PcmTimeline, I24};
 
-pub mod decode;
+/// The decoder, which every media crate shares.
+pub use openrecord_media_core::flac as decode;
+pub use openrecord_media_core::flac::StreamInfo;
+
+use openrecord_media_core::flac::{crc16, crc8};
 
 /// Samples per channel in each frame but the last.
 pub const FLAC_BLOCK_SAMPLES: u32 = 4096;
@@ -135,60 +139,6 @@ pub fn validate_flac(config: &AudioEncoderConfig) -> Result<(), EncoderError> {
         ));
     }
     Ok(())
-}
-
-/// The STREAMINFO metadata block of a FLAC stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StreamInfo {
-    /// Smallest block size, in samples per channel, the last block aside.
-    pub min_block_size: u16,
-    /// Largest block size, in samples per channel.
-    pub max_block_size: u16,
-    /// Smallest frame, in bytes; 0 when unknown.
-    pub min_frame_size: u32,
-    /// Largest frame, in bytes; 0 when unknown.
-    pub max_frame_size: u32,
-    /// Sample rate in hertz.
-    pub sample_rate: u32,
-    /// Channel count, 1 to 8.
-    pub channels: u8,
-    /// Bits per sample.
-    pub bits_per_sample: u8,
-    /// Samples per channel in the stream; 0 when unknown.
-    pub total_samples: u64,
-    /// MD5 signature of the unencoded audio; all zeros when not computed.
-    pub md5: [u8; 16],
-}
-
-impl StreamInfo {
-    /// The 34-byte body of the block.
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; 34] {
-        let mut out = [0_u8; 34];
-        out[0..2].copy_from_slice(&self.min_block_size.to_be_bytes());
-        out[2..4].copy_from_slice(&self.max_block_size.to_be_bytes());
-        out[4..7].copy_from_slice(&self.min_frame_size.to_be_bytes()[1..]);
-        out[7..10].copy_from_slice(&self.max_frame_size.to_be_bytes()[1..]);
-        let packed = (u64::from(self.sample_rate & 0xF_FFFF) << 44)
-            | (u64::from(self.channels.saturating_sub(1) & 0x7) << 41)
-            | (u64::from(self.bits_per_sample.saturating_sub(1) & 0x1F) << 36)
-            | (self.total_samples & 0xF_FFFF_FFFF);
-        out[10..18].copy_from_slice(&packed.to_be_bytes());
-        out[18..34].copy_from_slice(&self.md5);
-        out
-    }
-
-    /// The start of a `.flac` file: the `fLaC` marker and this block as
-    /// the last metadata block.
-    #[must_use]
-    pub fn to_flac_header(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(42);
-        out.extend_from_slice(b"fLaC");
-        // Last-metadata-block flag, block type 0 (STREAMINFO), length 34.
-        out.extend_from_slice(&[0x80, 0, 0, 34]);
-        out.extend_from_slice(&self.to_bytes());
-        out
-    }
 }
 
 /// A FLAC encoder session.
@@ -437,54 +387,6 @@ impl BitWriter {
             self.put(0, 8 - self.pending);
         }
     }
-}
-
-/// CRC-8 of a frame header: polynomial x^8 + x^2 + x + 1, initial 0.
-fn crc8(bytes: &[u8]) -> u8 {
-    let mut crc = 0_u8;
-    for &byte in bytes {
-        crc ^= byte;
-        for _ in 0..8 {
-            crc = if crc & 0x80 != 0 {
-                (crc << 1) ^ 0x07
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
-}
-
-/// Table of the CRC-16 of a frame: polynomial x^16 + x^15 + x^2 + 1.
-const CRC16_TABLE: [u16; 256] = {
-    let mut table = [0_u16; 256];
-    let mut index = 0;
-    while index < 256 {
-        // `index` is below 256.
-        #[allow(clippy::cast_possible_truncation)]
-        let mut crc = (index as u16) << 8;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 0x8000 != 0 {
-                (crc << 1) ^ 0x8005
-            } else {
-                crc << 1
-            };
-            bit += 1;
-        }
-        table[index] = crc;
-        index += 1;
-    }
-    table
-};
-
-/// CRC-16 of a frame, initial 0.
-// `crc >> 8` fits in a byte.
-#[allow(clippy::cast_possible_truncation)]
-fn crc16(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0_u16, |crc, &byte| {
-        (crc << 8) ^ CRC16_TABLE[usize::from((crc >> 8) as u8 ^ byte)]
-    })
 }
 
 // ---------------------------------------------------------------------------
