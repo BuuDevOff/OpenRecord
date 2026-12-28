@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::Context;
+use gpui::{App, Context};
 use openrecord_application::ports::clip_notice::ClipNews;
 use openrecord_application::ports::clips::ClipState;
 use openrecord_application::ports::preferences::ClipLength;
@@ -282,6 +282,13 @@ impl ProductionView {
     }
 
     #[allow(clippy::unused_self)] // A listener of the view, as its other switches.
+    /// Whether clips are kept ready without a recording, `None` where this
+    /// build keeps none.
+    pub(super) fn clips_kept(&self, cx: &App) -> Option<bool> {
+        cx.try_global::<UiServices>()?.media.clips.as_ref()?;
+        Some(self.capture.clips != ClipState::Off)
+    }
+
     /// Turn the clips on or off as Settings > Recording does. Their state
     /// follows once the keeper read the choice.
     pub(super) fn switch_clips(&mut self, on: bool, cx: &mut Context<'_, Self>) {

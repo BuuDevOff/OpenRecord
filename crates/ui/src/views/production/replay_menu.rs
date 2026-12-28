@@ -4,7 +4,8 @@
 //! It offers the usual lengths, and the one kept when it is another. Each
 //! says the most memory it may take: a length chosen here raises the
 //! memory cap to what it needs and never lowers it, so nobody has to know
-//! that the two go together. The last entry opens Settings > Recording for
+//! that the two go together. Below them, Keep clips ready is the switch the
+//! bar only has room for in a wide window. The last entry opens Settings > Recording for
 //! an exact length or another cap. The choice is kept as Settings keeps
 //! it; the buffer follows within a second and keeps what it holds.
 //!
@@ -41,6 +42,8 @@ const WINDOW_MARGIN: f32 = 8.0;
 pub(super) struct ReplayMenu {
     /// What was kept as it opened.
     kept: ReplayPreferences,
+    /// Whether clips are kept ready, where this build keeps them.
+    clips: Option<bool>,
     /// The entry under the pointer or the keyboard.
     highlighted: usize,
     /// What had the focus, to give it back.
@@ -52,13 +55,16 @@ pub(super) struct ReplayMenu {
 enum Entry {
     /// Clips of this many seconds.
     Length(u32),
+    /// Clips kept ready without a recording, turned on or off from what
+    /// this says.
+    Clips(bool),
     /// Settings > Recording.
     Settings,
 }
 
 /// The entries for `kept`: the usual lengths with the kept one among
-/// them, then Settings.
-fn entries(kept: ReplayPreferences) -> Vec<Entry> {
+/// them, then the switch at `clips` where there is one, then Settings.
+fn entries(kept: ReplayPreferences, clips: Option<bool>) -> Vec<Entry> {
     let mut lengths = LENGTHS.to_vec();
     if let Err(at) = lengths.binary_search(&kept.seconds) {
         lengths.insert(at, kept.seconds);
@@ -66,6 +72,7 @@ fn entries(kept: ReplayPreferences) -> Vec<Entry> {
     lengths
         .into_iter()
         .map(Entry::Length)
+        .chain(clips.map(Entry::Clips))
         .chain([Entry::Settings])
         .collect()
 }
@@ -161,7 +168,8 @@ impl ProductionView {
                 .spawn(async move { read(preferences.as_ref()) })
                 .await;
             this.update_in(cx, |view, window, cx| {
-                let highlighted = entries(kept)
+                let clips = view.clips_kept(cx);
+                let highlighted = entries(kept, clips)
                     .iter()
                     .position(|entry| *entry == Entry::Length(kept.seconds))
                     .unwrap_or(0);
@@ -171,6 +179,7 @@ impl ProductionView {
                 };
                 view.replay_menu = Some(ReplayMenu {
                     kept,
+                    clips,
                     highlighted,
                     before,
                 });
@@ -214,7 +223,7 @@ impl ProductionView {
         let Some(menu) = self.replay_menu.as_mut() else {
             return false;
         };
-        let entries = entries(menu.kept);
+        let entries = entries(menu.kept, menu.clips);
         match key {
             "escape" | "tab" => {
                 self.close_replay_menu(window, cx);
@@ -243,6 +252,7 @@ impl ProductionView {
         self.close_replay_menu(window, cx);
         match entry {
             Entry::Length(seconds) => self.keep_clip_length(seconds, cx),
+            Entry::Clips(on) => self.switch_clips(!on, cx),
             Entry::Settings => cx.emit(ProductionEvent::OpenRecordingSettings),
         }
     }
@@ -308,8 +318,8 @@ pub(super) fn render(
             view.close_replay_menu(window, cx);
         }))
         .child(menu_section(say(Key::PanelClipLength), palette));
-    for (index, entry) in entries(menu.kept).into_iter().enumerate() {
-        let (label, memory) = match entry {
+    for (index, entry) in entries(menu.kept, menu.clips).into_iter().enumerate() {
+        let (label, aside) = match entry {
             Entry::Length(seconds) => (
                 length_label(seconds),
                 Some(say_with(
@@ -317,11 +327,22 @@ pub(super) fn render(
                     &[("size", &with_length(menu.kept, seconds).max_mib.to_string())],
                 )),
             ),
+            Entry::Clips(on) => {
+                let now = if on {
+                    Key::PanelClipsAreOn
+                } else {
+                    Key::PanelClipsAreOff
+                };
+                (
+                    say(Key::PanelClipsName).to_owned(),
+                    Some(say(now).to_owned()),
+                )
+            }
             Entry::Settings => (say(Key::PanelClipMore).to_owned(), None),
         };
         let look = MenuItemLook {
             label: label.into(),
-            shortcut: memory.clone().map(Into::into),
+            shortcut: aside.clone().map(Into::into),
             disabled: None,
             highlighted: menu.highlighted == index,
         };
@@ -346,14 +367,25 @@ pub(super) fn render(
                     } else {
                         Toggled::False
                     })
-                    .aria_description(memory.unwrap_or_default());
+                    .aria_description(aside.unwrap_or_default());
                 if seconds == menu.kept.seconds {
                     item = item
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(palette.text);
                 }
             }
-            Entry::Settings => panel = panel.child(menu_separator(palette)),
+            Entry::Clips(on) => {
+                panel = panel.child(menu_separator(palette));
+                item = item.role(Role::MenuItemCheckBox).aria_toggled(if on {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            }
+            Entry::Settings if menu.clips.is_none() => {
+                panel = panel.child(menu_separator(palette));
+            }
+            Entry::Settings => {}
         }
         panel = panel.child(item);
     }
@@ -381,11 +413,12 @@ mod tests {
 
     #[test]
     fn the_kept_length_is_always_among_the_entries() {
-        let usual = entries(ReplayPreferences::DEFAULT);
+        let usual = entries(ReplayPreferences::DEFAULT, None);
         assert_eq!(usual.len(), LENGTHS.len() + 1);
         assert_eq!(usual.last(), Some(&Entry::Settings));
-        let other = entries(kept(45, 200));
+        let other = entries(kept(45, 200), Some(true));
         assert_eq!(other[1..4], [30, 45, 60].map(Entry::Length));
+        assert_eq!(other[8..], [Entry::Clips(true), Entry::Settings]);
     }
 
     #[test]

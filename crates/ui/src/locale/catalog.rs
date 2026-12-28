@@ -2356,6 +2356,10 @@ keys! {
     PanelClipsTurnOff = "production.panels.clips_turn_off",
     /// The switch could not be saved.
     PanelClipsNotSaved = "production.panels.clips_not_saved",
+    /// The switch in the menu: clips are kept ready.
+    PanelClipsAreOn = "production.panels.clips_are_on",
+    /// The switch in the menu: they are not.
+    PanelClipsAreOff = "production.panels.clips_are_off",
     /// The menu of the clips' length: its name and heading.
     PanelClipLength = "production.panels.clip_length",
     /// A length under a minute, or not in whole minutes: `{n}` seconds.

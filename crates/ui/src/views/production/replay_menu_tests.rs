@@ -2,6 +2,7 @@
 //! window: what is kept, the keyboard, and what closes it.
 
 use gpui::{Modifiers, MouseButton, VisualTestContext};
+use openrecord_application::ports::clips::{ClipState, ClipStatus};
 use openrecord_application::ports::preferences::ReplayPreferences;
 
 use super::media_fakes::{file, frames, open, press, FakeReplay, Opened};
@@ -101,4 +102,37 @@ fn a_press_elsewhere_closes_it_and_no_replay_means_no_menu() {
     let Opened { mut cx, .. } = open(MediaServices::none(), None);
     click(&mut cx, "replay", MouseButton::Right);
     assert!(!is_open(&mut cx));
+}
+
+/// Clips that are off, whatever the switch says.
+struct ClipsOff;
+
+impl ClipStatus for ClipsOff {
+    fn state(&self) -> ClipState {
+        ClipState::Off
+    }
+}
+
+#[test]
+fn the_menu_keeps_clips_ready_where_the_bar_has_no_room_for_the_switch() {
+    let Opened { mut cx, .. } = open(
+        MediaServices {
+            replay: Some(FakeReplay::answering(Ok(file("Replay.mp4"))) as _),
+            clips: Some(std::sync::Arc::new(ClipsOff)),
+            ..MediaServices::none()
+        },
+        None,
+    );
+    let kept = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<UiServices>().preferences.clipping())
+            .expect("the switch is read")
+    };
+    assert!(!kept(&mut cx));
+    // After the seven usual lengths, on and then off again.
+    for on in [true, false] {
+        click(&mut cx, "replay", MouseButton::Right);
+        click(&mut cx, "replay-menu-item-7", MouseButton::Left);
+        assert!(!is_open(&mut cx));
+        assert_eq!(kept(&mut cx), on);
+    }
 }
