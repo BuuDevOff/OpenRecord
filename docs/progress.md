@@ -62,7 +62,11 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   through WSL2: with NVENC, 1080p60 H.264 and AAC, 482 pictures encoded, none
   late, decoded by FFmpeg without an error, sound at -24.1 dB. With software
   AV1 (640×360): recorded 8.3 s, listed in the Library with its thumbnail,
-  played to its end, six stems exported, converted to MP4.
+  played to its end, six stems exported, converted to MP4. What NVENC recorded
+  could not be read back at first, as NVIDIA's driver has no VA-API; its own
+  decoder is used since (ADR-0407). The Library then played such a file and cut
+  it from an exact picture (221 pictures, 40 of them encoded again), and FFmpeg
+  decoded the part without an error.
 - macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
   1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
   them different, 75 late; decoded without an error. The computer's sound was
