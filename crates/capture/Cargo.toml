@@ -59,6 +59,93 @@ windows = { workspace = true, features = [
 # `#[implement]` expands to `::windows_core` paths.
 windows-core = "0.101"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's frameworks through the objc2 family (Zlib OR Apache-2.0 OR MIT,
+# ADR-0385): ScreenCaptureKit for displays and windows, AVFoundation for
+# cameras and capture cards, Core Graphics for the Screen Recording
+# permission, the displays and the list of windows, Metal for the names of
+# the graphics cards.
+block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AVCaptureDevice",
+    "AVCaptureInput",
+    "AVCaptureOutputBase",
+    "AVCaptureSession",
+    "AVCaptureVideoDataOutput",
+    "AVError",
+    "AVMediaFormat",
+    "block2",
+    "dispatch2",
+    "objc2-core-media",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFCGTypes",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFUUID",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGColorSpace",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
+    "CGGeometry",
+    "CGWindow",
+    "libc",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMSync",
+    "CMTime",
+    "objc2",
+    "objc2-core-video",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+    "bitflags",
+    "objc2",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSObject",
+    "NSString",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SCError",
+    "SCShareableContent",
+    "SCStream",
+    "block2",
+    "dispatch2",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-media",
+] }
+
 [dev-dependencies]
 futures.workspace = true
 # A stinger folder decoded here and drawn by the CPU reference
@@ -70,6 +157,25 @@ openrecord-compositor.workspace = true
 windows = { workspace = true, features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",
+] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The window of another process the live test captures, resizes and closes
+# (examples/mac_window.rs).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSColor",
+    "NSGraphics",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSDate",
+    "NSRunLoop",
 ] }
 
 [lints]
