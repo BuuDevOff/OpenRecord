@@ -308,6 +308,23 @@ fn one_mebibyte_blocks_wrap_on_a_real_file() {
     assert_eq!(report.blocks_written, (head - 1) / layout.payload());
 }
 
+/// Whether this process has a file of `folder` open with `O_DIRECT`.
+#[cfg(target_os = "linux")]
+fn a_file_goes_around_the_cache(folder: &std::path::Path) -> bool {
+    let folder = folder.canonicalize().unwrap();
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .filter(|open| std::fs::read_link(open.path()).is_ok_and(|to| to.starts_with(&folder)))
+        .any(|open| {
+            let info = std::path::Path::new("/proc/self/fdinfo").join(open.file_name());
+            let info = std::fs::read_to_string(info).unwrap();
+            let flags = info.lines().find_map(|line| line.strip_prefix("flags:"));
+            let flags = u32::from_str_radix(flags.unwrap().trim(), 8).unwrap();
+            flags & rustix::fs::OFlags::DIRECT.bits() != 0
+        })
+}
+
 #[test]
 fn unbuffered_and_cached_rings_on_a_real_file_read_back_the_same() {
     use super::super::{FsDelayRing, RingIo, RingLayout};
@@ -317,8 +334,14 @@ fn unbuffered_and_cached_rings_on_a_real_file_read_back_the_same() {
         let rings = FsDelayRing::new(io);
         assert_eq!(rings.io(), io);
         let ring = rings.create(dir.path(), layout, 2).unwrap();
-        // Around the cache on Windows; Linux and macOS are 17.3c.
-        assert_eq!(ring.unbuffered(), io == RingIo::Unbuffered && cfg!(windows));
+        if io == RingIo::Cached || cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(ring.unbuffered(), io == RingIo::Unbuffered);
+        }
+        // Linux: some file systems refuse it (an older tmpfs), so what the
+        // ring says is compared with the flags of its file.
+        #[cfg(target_os = "linux")]
+        assert_eq!(ring.unbuffered(), a_file_goes_around_the_cache(dir.path()));
+        println!("{io:?}: unbuffered {}", ring.unbuffered());
         assert!(format!("{ring:?}").contains("unbuffered"));
         let written = against_memory(&ring, seed, 1500);
         assert!(written > 50 * ring.capacity(), "{written} bytes, wraps");

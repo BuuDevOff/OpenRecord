@@ -11,7 +11,7 @@
 //! account name.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::volume_space::{
     VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
@@ -67,9 +67,32 @@ pub(crate) fn space_error(folder: &Path, error: &io::Error) -> VolumeSpaceError 
     }
 }
 
-/// Whether the root of `folder` (`D:\`, `\\server\share\`, `/`) exists.
+/// Whether the root of `folder` (`D:\`, `\\server\share\`, `/`) exists. On
+/// Linux and macOS every volume is under `/`: for a folder where the system
+/// mounts drives, the drive's own folder must be there too. It goes when the
+/// drive is unplugged, and making it again would write to the system disk.
 pub(crate) fn root_exists(folder: &Path) -> bool {
     folder.ancestors().last().is_some_and(Path::exists)
+        && drive_folder(folder).is_none_or(|drive| drive.exists())
+}
+
+/// The folder a drive that holds `folder` is mounted on, where the system
+/// mounts drives by itself.
+fn drive_folder(folder: &Path) -> Option<PathBuf> {
+    // The folder the drives are in, and how many names tell one there: the
+    // user's, then the drive's.
+    const MOUNTS: &[(&str, usize)] = if cfg!(target_os = "macos") {
+        &[("/Volumes", 1)]
+    } else if cfg!(target_os = "linux") {
+        &[("/run/media", 2), ("/media", 2), ("/mnt", 1)]
+    } else {
+        &[]
+    };
+    MOUNTS.iter().find_map(|(mounts, names)| {
+        let inside = folder.strip_prefix(mounts).ok()?;
+        let drive: PathBuf = inside.components().take(*names).collect();
+        (drive.components().count() == *names).then(|| Path::new(mounts).join(drive))
+    })
 }
 
 #[cfg(test)]
@@ -83,6 +106,30 @@ mod tests {
         let space = FsVolumeSpace.space(dir.path()).unwrap();
         assert!(space.available > 0);
         assert!(space.total >= space.available);
+    }
+
+    #[test]
+    fn the_root_of_an_existing_folder_exists() {
+        let dir = TempDir::new("volume-root");
+        assert!(root_exists(dir.path()));
+        assert!(!root_exists(Path::new("")));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_drive_that_is_not_mounted_is_not_there() {
+        let gone = if cfg!(target_os = "macos") {
+            "/Volumes/No such drive"
+        } else {
+            "/run/media/nobody/No such drive"
+        };
+        let folder = Path::new(gone).join("Videos/Open Record");
+        assert_eq!(drive_folder(&folder).as_deref(), Some(Path::new(gone)));
+        assert!(!root_exists(&folder));
+        // The folder of the drives, and any other, are the system's own.
+        assert_eq!(drive_folder(Path::new("/Volumes")), None);
+        assert_eq!(drive_folder(Path::new("/media/user")), None);
+        assert!(root_exists(Path::new("/home/user/Videos")));
     }
 
     #[test]

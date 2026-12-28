@@ -27,15 +27,16 @@
 //!
 //! I/O is the standard library's positioned reads and writes, of whole
 //! blocks from sector-aligned buffers, on the threads that call the
-//! medium: the store's writer and the cursors. On Windows the file is
-//! opened around the system cache by default ([`RingIo::Unbuffered`],
-//! `FILE_FLAG_NO_BUFFERING`), so a 20-minute ring does not fill the cache
+//! medium: the store's writer and the cursors. The file goes
+//! around the system cache by default ([`RingIo::Unbuffered`]:
+//! `FILE_FLAG_NO_BUFFERING` on Windows, `O_DIRECT` on Linux, `F_NOCACHE` on
+//! macOS), so a 20-minute ring does not fill the cache
 //! with gigabytes; [`RingIo::Cached`] keeps it in the cache, and a volume
 //! that refuses unbuffered writes falls back to it. No low I/O priority:
 //! measured, it left block writes waiting up to a second behind another
 //! reader of the disk. The choice and its figures: ADR-0242 and
-//! `docs/benchmarks/delay-ring-io.md` (17.3b); Linux and macOS stay
-//! cached until 17.3c. The sector size is not queried (that needs a system
+//! `docs/benchmarks/delay-ring-io.md` (17.3b), measured on Windows; Linux
+//! and macOS follow the same choice (ADR-0398). The sector size is not queried (that needs a system
 //! call this crate's `forbid(unsafe_code)` rules out): blocks are
 //! multiples of 4096 bytes, which covers 512-byte and 4K sectors.
 //!
@@ -105,10 +106,10 @@ const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum RingIo {
     /// Around the system file cache (`FILE_FLAG_NO_BUFFERING` on
-    /// Windows): the file's pages never fill the cache, every read of an
+    /// Windows, `O_DIRECT` on Linux, `F_NOCACHE` on macOS): the file's pages never fill the cache, every read of an
     /// older block goes to the disk. Where the system or the volume
-    /// refuses it, and on Linux and macOS until 17.3c, the ring falls back
-    /// to [`Self::Cached`] ([`RingFile::unbuffered`] tells which).
+    /// refuses it, as some Linux file systems do, the ring falls back to
+    /// [`Self::Cached`] ([`RingFile::unbuffered`] tells which).
     #[default]
     Unbuffered,
     /// Through the system file cache: a block read back soon after it was
@@ -461,10 +462,10 @@ impl FsDelayRing {
         layout: RingLayout,
         read_blocks: u32,
     ) -> Result<RingFile, RingError> {
-        let unbuffered = self.io == RingIo::Unbuffered && cfg!(windows);
+        let wanted = self.io == RingIo::Unbuffered;
         for _ in 0..RING_ATTEMPTS {
             let path = folder.join(ring_name());
-            let file = match new_file(&path, unbuffered) {
+            let file = match new_file(&path, wanted) {
                 Ok(file) => file,
                 // Never touched: another name is tried.
                 Err(error) if error.kind() == stdio::ErrorKind::AlreadyExists => continue,
@@ -474,6 +475,7 @@ impl FsDelayRing {
                 }
             };
             let remove = RemoveOnDrop(path);
+            let unbuffered = wanted && around_the_cache(&file);
             let prepared = match file.try_lock() {
                 Ok(()) => (self.allocate)(&file, layout.file_bytes()),
                 Err(TryLockError::WouldBlock) => Err(stdio::ErrorKind::WouldBlock.into()),
@@ -595,8 +597,8 @@ impl FsDelayRing {
 }
 
 /// Create the file at `path`, never opening one that exists; readable by
-/// its owner only on Unix; around the system cache when `unbuffered`
-/// (Windows only).
+/// its owner only on Unix; around the system cache when `unbuffered` on
+/// Windows, where only opening a file can say so.
 fn new_file(path: &Path, unbuffered: bool) -> stdio::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
@@ -609,6 +611,32 @@ fn new_file(path: &Path, unbuffered: bool) -> stdio::Result<File> {
     #[cfg(not(windows))]
     let _ = unbuffered;
     options.open(path)
+}
+
+/// Whether `file`, just made to go around the system cache, does. Linux and
+/// macOS are asked here, once it is made: Linux may refuse the flag after
+/// having made the file. A refusal leaves the file in the cache.
+fn around_the_cache(file: &File) -> bool {
+    #[cfg(windows)]
+    let set = {
+        let _ = file; // opened with the flag
+        true
+    };
+    #[cfg(target_os = "linux")]
+    let set = rustix::fs::fcntl_getfl(file)
+        .and_then(|flags| rustix::fs::fcntl_setfl(file, flags | rustix::fs::OFlags::DIRECT))
+        .is_ok();
+    #[cfg(target_os = "macos")]
+    let set = rustix::fs::fcntl_nocache(file, true).is_ok();
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let set = {
+        let _ = file;
+        false
+    };
+    if !set {
+        warn!("the delay ring's volume has no unbuffered writes; the system cache is used");
+    }
+    set
 }
 
 /// Remove the ring file at `path` if no process holds it. Opens it

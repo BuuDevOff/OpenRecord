@@ -30,6 +30,11 @@ keyring-core = "1"
 # `std::fs::File`.
 fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 
+# The delay ring around the system cache (`O_DIRECT`, `F_NOCACHE`) without
+# `unsafe` here (ADR-0398). Already in the build through many crates.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
 # Windows Credential Manager. The default `search` feature (regex based)
 # is not used.
 [target.'cfg(windows)'.dependencies]
