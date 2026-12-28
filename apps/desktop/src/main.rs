@@ -176,6 +176,7 @@ use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::adaptive_policy::AdaptiveLoop;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
+use openrecord_application::services::clip_canvases::ClipsBeside;
 use openrecord_application::services::clip_keeper::ClipKeeper;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::live::relay::UploadService;
@@ -1672,7 +1673,10 @@ fn keep_clips(
     }
     let keeper = ClipKeeper::start(
         Arc::clone(&program.outputs),
-        canvases.map(recording::canvases::Canvases::outputs),
+        canvases.map(|canvases| ClipsBeside {
+            canvases: canvases.outputs(),
+            hook: Some(instant_delay::clips_hook(&services.preferences)),
+        }),
         Arc::clone(&services.preferences),
         shelf.games(),
         run.open(),

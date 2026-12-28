@@ -2138,6 +2138,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Un seul des deux canevas a été enregistré. {reason}",
     ),
     (
+        Key::ServiceClipsNoDisk,
+        "Les clips ne peuvent pas être gardés sur le disque ici\u{a0}: ils restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsDiskFailed,
+        "Le fichier des clips n’a pas pu être créé\u{a0}: ils restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsDiskFull,
+        "Le disque est plein\u{a0}: les clips restent en mémoire.",
+    ),
+    (
+        Key::ServiceClipsNoFolder,
+        "Le dossier du délai instantané est inutilisable\u{a0}: les clips restent en mémoire. Choisissez-en un autre sur la page Délai instantané des paramètres.",
+    ),
+    (
+        Key::ServiceClipsNeedGbOnDisk,
+        "Les clips demandent {needed}\u{a0}Go sur le disque et {available}\u{a0}Go sont libres\u{a0}: ils restent en mémoire.",
+    ),
+    (
         Key::ServiceClipsNeedAnEncoder,
         "Les clips sans enregistrement demandent un encodeur H.264 sur la carte graphique.",
     ),

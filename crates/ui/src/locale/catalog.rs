@@ -1209,6 +1209,16 @@ keys! {
     ServiceClipsNeedMobile = "service.clips_need_mobile",
     /// One canvas of a clip was not saved.
     ServiceClipOneCanvas = "service.clip_one_canvas",
+    /// Nothing keeps clips on the disk on this system.
+    ServiceClipsNoDisk = "service.clips_no_disk",
+    /// The file of the clips failed.
+    ServiceClipsDiskFailed = "service.clips_disk_failed",
+    /// No room for the clips' file.
+    ServiceClipsDiskFull = "service.clips_disk_full",
+    /// The folder takes no file.
+    ServiceClipsNoFolder = "service.clips_no_folder",
+    /// Too little space for the clips' file.
+    ServiceClipsNeedGbOnDisk = "service.clips_need_gb_on_disk",
     ServiceClipsCouldNotStart = "service.clips_could_not_start",
 
     /// The language section's header.
@@ -1468,6 +1478,12 @@ keys! {
     ClipProgramsNotKept = "settings.recording.clips.programs.not_kept",
     /// The switch that limits the space of clips.
     ClipLimit = "settings.recording.clips.limit",
+    /// Keeps the content of clips on the disk.
+    ClipOnDisk = "settings.recording.clips.on_disk",
+    /// Help of the switch.
+    ClipOnDiskHelp = "settings.recording.clips.on_disk.help",
+    /// The size of the file.
+    ClipOnDiskNow = "settings.recording.clips.on_disk.now",
     /// Under it.
     ClipLimitHelp = "settings.recording.clips.limit.help",
     /// The field of the limit.

@@ -22,12 +22,11 @@ use std::time::{Duration, Instant};
 use openrecord_domain::canvas::CanvasSet;
 use tracing::warn;
 
-use crate::ports::clips::{ClipState, ClipStatus};
+use crate::ports::clips::{ClipState, ClipStatus, ClipStorage};
 use crate::ports::preferences::{ClipCanvases, PreferencesStore};
-use crate::services::clip_canvases::{feed_replay, ClippedCanvases, NO_MOBILE_CANVAS};
+use crate::services::clip_canvases::{feed_replay, ClippedCanvases, ClipsBeside, NO_MOBILE_CANVAS};
 use crate::services::clip_games::GameWatch;
 use crate::services::encoder_settings::output::OutputVideoSettings;
-use crate::services::multi_canvas::CanvasOutputs;
 use crate::services::program_output::{OutputError, ProgramOutputs};
 
 /// How long after a failure the clips are tried again.
@@ -122,13 +121,14 @@ struct Turns {
     /// The clips of the Mobile canvas, while they are asked for.
     mobile: Option<Kept>,
     /// The canvases beside the program.
-    canvases: Option<Arc<dyn CanvasOutputs>>,
+    beside: Option<ClipsBeside>,
     preferences: Arc<dyn PreferencesStore>,
     /// The game that is played, to start with it.
     games: Option<Arc<GameWatch>>,
     /// Whether the app may be used at all.
     open: Box<dyn Fn() -> bool + Send>,
     state: Arc<Mutex<ClipState>>,
+    storage: Arc<Mutex<ClipStorage>>,
     retry: Duration,
 }
 
@@ -163,7 +163,8 @@ impl Turns {
             .map_or((false, ClipCanvases::Program), |clips| {
                 (clips.game, clips.canvases)
             });
-        let clipped = ClippedCanvases::of(chosen, self.canvases.as_ref());
+        let canvases = self.beside.as_ref().map(|beside| &beside.canvases);
+        let clipped = ClippedCanvases::of(chosen, canvases);
         // Fed by a recording or a stream of that canvas too, as the
         // program's buffer is.
         self.follow_mobile(clipped.mobile);
@@ -207,8 +208,13 @@ impl Turns {
             if let Some(mut former) = self.mobile.take() {
                 former.stop();
                 former.outputs.set_replay(None);
+                former.outputs.set_store_hook(None);
             }
-            self.mobile = outputs.map(Kept::new);
+            let hook = self.beside.as_ref().and_then(|beside| beside.hook.clone());
+            self.mobile = outputs.map(|outputs| {
+                outputs.set_store_hook(hook);
+                Kept::new(outputs)
+            });
         }
         if let Some(kept) = &self.mobile {
             feed_replay(&kept.outputs, self.preferences.as_ref());
@@ -219,6 +225,39 @@ impl Turns {
         self.program.stop();
         if let Some(mobile) = &mut self.mobile {
             mobile.stop();
+        }
+    }
+
+    /// Say where the content waits, of every canvas together: one the disk
+    /// refused is told first.
+    fn say_storage(&self) {
+        let kept = std::iter::once(&self.program).chain(&self.mobile);
+        let storage =
+            kept.filter(|kept| kept.on)
+                .filter_map(|kept| kept.outputs.replay())
+                .map(|replay| replay.storage())
+                .fold(ClipStorage::Memory, |all, one| match (all, one) {
+                    (refused @ ClipStorage::Refused(_), _)
+                    | (_, refused @ ClipStorage::Refused(_)) => refused,
+                    (ClipStorage::Disk { bytes }, ClipStorage::Disk { bytes: more }) => {
+                        ClipStorage::Disk {
+                            bytes: bytes.saturating_add(more),
+                        }
+                    }
+                    (disk @ ClipStorage::Disk { .. }, _) | (_, disk) => disk,
+                });
+        *self.storage.lock().unwrap_or_else(PoisonError::into_inner) = storage;
+    }
+
+    /// The app ends: what waits on the disk goes with its file.
+    fn end(&mut self) {
+        self.stop();
+        for kept in std::iter::once(&self.program).chain(&self.mobile) {
+            if let Some(replay) = kept.outputs.replay() {
+                if replay.settings().is_on_disk() {
+                    replay.end();
+                }
+            }
         }
     }
 
@@ -249,6 +288,7 @@ fn sentence(error: &OutputError) -> String {
 pub struct ClipKeeper {
     games: Option<Arc<GameWatch>>,
     state: Arc<Mutex<ClipState>>,
+    storage: Arc<Mutex<ClipStorage>>,
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -263,12 +303,20 @@ impl fmt::Debug for ClipKeeper {
 #[derive(Debug, Clone)]
 pub struct KeptClips {
     state: Arc<Mutex<ClipState>>,
+    storage: Arc<Mutex<ClipStorage>>,
     games: Option<Arc<GameWatch>>,
 }
 
 impl ClipStatus for KeptClips {
     fn state(&self) -> ClipState {
         self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn storage(&self) -> ClipStorage {
+        self.storage
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -286,24 +334,24 @@ impl ClipKeeper {
     /// and only while `open` says that the app may be used. `games` tells
     /// when a game is open, for the user who has clips kept only then.
     ///
-    /// `canvases` are the ones beside the program, whose Mobile one may be
-    /// clipped too.
+    /// `beside` holds the canvases beside the program, whose Mobile one may
+    /// be clipped too.
     #[must_use]
     pub fn start(
         outputs: Arc<ProgramOutputs>,
-        canvases: Option<Arc<dyn CanvasOutputs>>,
+        beside: Option<ClipsBeside>,
         preferences: Arc<dyn PreferencesStore>,
         games: Option<Arc<GameWatch>>,
         open: impl Fn() -> bool + Send + 'static,
         every: Duration,
     ) -> Self {
-        Self::retrying(outputs, canvases, preferences, games, open, every, RETRY)
+        Self::retrying(outputs, beside, preferences, games, open, every, RETRY)
     }
 
     /// [`Self::start`], trying again `retry` after a failure.
     pub(crate) fn retrying(
         outputs: Arc<ProgramOutputs>,
-        canvases: Option<Arc<dyn CanvasOutputs>>,
+        beside: Option<ClipsBeside>,
         preferences: Arc<dyn PreferencesStore>,
         games: Option<Arc<GameWatch>>,
         open: impl Fn() -> bool + Send + 'static,
@@ -311,16 +359,18 @@ impl ClipKeeper {
         retry: Duration,
     ) -> Self {
         let state = Arc::<Mutex<ClipState>>::default();
+        let storage = Arc::<Mutex<ClipStorage>>::default();
         let followed = games.clone();
         let (stop, stopped) = mpsc::channel::<()>();
         let mut turns = Turns {
             program: Kept::new(outputs),
             mobile: None,
-            canvases,
+            beside,
             preferences,
             games,
             open: Box::new(open),
             state: Arc::clone(&state),
+            storage: Arc::clone(&storage),
             retry,
         };
         let thread = std::thread::Builder::new()
@@ -328,18 +378,20 @@ impl ClipKeeper {
             .spawn(move || {
                 loop {
                     turns.turn();
+                    turns.say_storage();
                     match stopped.recv_timeout(every) {
                         Err(RecvTimeoutError::Timeout) => {}
                         Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                turns.stop();
+                turns.end();
             })
             .inspect_err(|error| warn!(%error, "the clips cannot be kept"))
             .ok();
         Self {
             games: followed,
             state,
+            storage,
             stop: Some(stop),
             thread,
         }
@@ -350,6 +402,7 @@ impl ClipKeeper {
     pub fn status(&self) -> KeptClips {
         KeptClips {
             state: Arc::clone(&self.state),
+            storage: Arc::clone(&self.storage),
             games: self.games.clone(),
         }
     }

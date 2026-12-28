@@ -19,6 +19,7 @@ pub mod clip_games;
 pub mod clip_keeper;
 pub mod clip_player;
 pub mod clip_space;
+pub mod clip_storage;
 pub mod copies_folder;
 pub mod delay_cinema;
 pub mod delay_controller;

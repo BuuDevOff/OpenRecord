@@ -2197,6 +2197,26 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Only one of the two canvases was saved. {reason}",
     ),
     (
+        Key::ServiceClipsNoDisk,
+        "Clips cannot be kept on the disk here: they stay in memory.",
+    ),
+    (
+        Key::ServiceClipsDiskFailed,
+        "The file of the clips could not be made: they stay in memory.",
+    ),
+    (
+        Key::ServiceClipsDiskFull,
+        "The disk is full: clips stay in memory.",
+    ),
+    (
+        Key::ServiceClipsNoFolder,
+        "The folder of Instant Delay cannot be used: clips stay in memory. Choose another one on the Instant Delay page of Settings.",
+    ),
+    (
+        Key::ServiceClipsNeedGbOnDisk,
+        "Clips need {needed} GB on disk and {available} GB are free: they stay in memory.",
+    ),
+    (
         Key::ServiceClipsNeedAnEncoder,
         "Clips without a recording need an H.264 encoder on the graphics card.",
     ),

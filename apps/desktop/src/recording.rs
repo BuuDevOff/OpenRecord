@@ -617,8 +617,9 @@ impl Program {
             .name("replay-settings".to_owned())
             .spawn(move || loop {
                 let kept = kept_replay_settings(preferences.as_ref());
-                if replay.settings() != kept {
-                    replay.set_settings(kept);
+                let changed = replay.settings() != kept;
+                replay.follow(kept);
+                if changed {
                     tracing::info!(
                         seconds = kept.seconds(),
                         max_bytes = kept.max_bytes(),
@@ -656,6 +657,7 @@ fn kept_replay_settings(preferences: &dyn PreferencesStore) -> ReplaySettings {
         .flatten()
         .and_then(|kept| kept.settings())
         .unwrap_or_default()
+        .where_kept(preferences)
 }
 
 /// Follows the replay settings for [`Program::follow_replay_settings`]

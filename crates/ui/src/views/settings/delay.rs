@@ -35,6 +35,7 @@ mod preset_keys;
 mod presets;
 mod slider;
 mod storage;
+pub(in crate::views::settings) use storage::gigabytes;
 #[cfg(test)]
 mod tests;
 

@@ -92,6 +92,21 @@ pub struct ReplayNeed {
     /// The recorded audio tracks the stream does not carry, together, in
     /// kilobits per second.
     pub extra_kbps: u32,
+    /// Keep the content on the disk while the replay is the only holder,
+    /// rather than in memory (ADR-0404).
+    pub disk: Option<ReplayDisk>,
+}
+
+/// What a replay buffer on the disk asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayDisk {
+    /// The video's rate, in kilobits per second.
+    pub video_kbps: u32,
+    /// Video frames per second, rounded up.
+    pub frames_per_second: u32,
+    /// Whether memory takes over when the disk refuses. Otherwise the
+    /// refusal is the answer, and the store stays where it is.
+    pub or_memory: bool,
 }
 
 /// Where the packet store's medium comes from when the store wakes up
@@ -120,6 +135,12 @@ pub trait PacketMediumSource: Send + Sync + fmt::Debug {
     fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
         let _ = needs;
         self.open()
+    }
+
+    /// Why the last medium for a replay buffer wanted on the disk is
+    /// memory, as a sentence for the user; `None` when it is not.
+    fn replay_in_memory(&self) -> Option<String> {
+        None
     }
 }
 
@@ -184,4 +205,19 @@ pub trait DelayStorage: Send + Sync + fmt::Debug {
     ///
     /// [`MediumError::Failed`] with why, in words.
     fn open(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError>;
+
+    /// A new, empty file on the disk for clips of `sizing`, whatever the
+    /// delay's own storage is (ADR-0404). Dropping it deletes the file.
+    /// Refused where this storage has no disk.
+    ///
+    /// # Errors
+    ///
+    /// [`MediumError::Failed`] with why, in words about clips.
+    fn open_clips(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let _ = sizing;
+        Err(MediumError::Failed(CLIPS_NO_DISK.to_owned()))
+    }
 }
+
+/// Why clips are not kept on the disk where nothing can.
+pub const CLIPS_NO_DISK: &str = "Clips cannot be kept on the disk here: they stay in memory.";

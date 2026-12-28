@@ -60,6 +60,10 @@ pub struct ClipPreferences {
     /// Keep clipping once the main window is closed: it hides, and the icon
     /// in the notification area brings it back (ADR-0391). Off by default.
     pub in_background: bool,
+    /// Keep the content of clips in a file on the disk rather than in
+    /// memory, for long lengths (ADR-0404). Off by default: the disk is
+    /// written all the while.
+    pub on_disk: bool,
     /// The most space the clips that are no favourites take, in GiB:
     /// past it the oldest go to the recycle bin, after a warning. `None`
     /// removes none.
@@ -110,6 +114,7 @@ impl Default for ClipPreferences {
             with_games: false,
             game_folders: false,
             in_background: false,
+            on_disk: false,
             max_gib: None,
         }
     }

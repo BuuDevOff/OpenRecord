@@ -195,7 +195,7 @@ impl PolicyRow {
 
 /// `bytes` in GB of 2^30 bytes, as Windows counts them, to one decimal
 /// written as `language` writes it.
-fn gigabytes(bytes: u64, language: Language) -> String {
+pub(in crate::views::settings) fn gigabytes(bytes: u64, language: Language) -> String {
     #[allow(clippy::cast_precision_loss)] // shown to one decimal
     let written = format!("{:.1}", bytes as f64 / f64::from(1_u32 << 30));
     match language {

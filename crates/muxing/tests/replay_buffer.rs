@@ -161,7 +161,7 @@ fn a_replay_saved_as_fragmented_mp4_reads_back_whole() {
     assert_eq!(count(&clip, 0), usize::try_from(3 * GOP).unwrap());
 
     let file = TempFile::new("mp4");
-    let summary = clip
+    let (summary, _) = clip
         .write(&Muxer::default(), Container::FMp4, file.sink())
         .unwrap();
     let data = file.read();

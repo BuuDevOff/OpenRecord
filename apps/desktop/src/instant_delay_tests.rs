@@ -14,8 +14,11 @@ use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, Vide
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
-use openrecord_application::ports::muxing::{TrackConfig, VideoTrackConfig};
-use openrecord_application::ports::packet_store::{DelaySizing, DelayStorage};
+use openrecord_application::ports::muxing::{
+    Checkpoint, Container, ContainerWriter, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig,
+    VideoTrackConfig,
+};
+use openrecord_application::ports::packet_store::{DelaySizing, DelayStorage, MediumError};
 use openrecord_application::ports::preferences::{
     DelayPlanPreferences, DelayPolicyPreferences, DelayProfile, DelayStorageMode,
     DestinationDelaySetting, PreferencesStore,
@@ -25,6 +28,7 @@ use openrecord_application::ports::streaming::StreamPacket;
 use openrecord_application::ports::volume_space::{
     VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
 };
+use openrecord_application::services::clip_storage::ReplayMedia;
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::delay_multistream::Exposure;
 use openrecord_application::services::delay_timeline::feed::FedLane;
@@ -32,10 +36,13 @@ use openrecord_application::services::live::delay::clip::{ClipSaver, ClipSpan};
 use openrecord_application::services::live::delay::plan::StreamedDestination;
 use openrecord_application::services::live::delay::pumps::PlannedLane;
 use openrecord_application::services::live::delay::{InstantDelay, SchedulerThreads, StreamShape};
-use openrecord_application::services::packet_store::hook::{StoreTap, WriterThreads};
+use openrecord_application::services::packet_store::hook::{
+    HookSettings, StoreHook, StoreTap, WriterThreads,
+};
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramRate,
 };
+use openrecord_application::services::replay_buffer::{ReplayBuffer, ReplaySettings, StoredRates};
 use openrecord_domain::stream::delay::state::OutputState;
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{
@@ -741,4 +748,148 @@ fn the_ring_file_stays_out_of_the_recordings_and_the_crash_reports() {
     assert!(!report.contains("openrecord-delay-private"), "{report}");
     delay.end();
     assert_eq!(folder.files(), ["take.mp4"]);
+}
+
+#[test]
+fn clips_on_the_disk_take_a_file_of_the_delay_s_folder_whatever_the_delay_does() {
+    let folder = Scratch::new("clips");
+    let preferences = preferences_in(&folder.0);
+    preferences
+        .save_delay_policy(policy(DelayStorageMode::Memory, 64, None))
+        .expect("saved");
+    let ring = storage(&preferences, 100 * GIB);
+    let first = ring.open_clips(&sizing(5)).expect("made");
+    // The other canvas has a file of its own: neither removes the other's.
+    let second = ring.open_clips(&sizing(5)).expect("made");
+    assert!(first.capacity() >= 5 * 2_160_000 / 8);
+    assert_eq!(folder.files().len(), 2);
+    drop(first);
+    assert_eq!(folder.files().len(), 1);
+    drop(second);
+    assert_eq!(folder.files(), Vec::<String>::new());
+}
+
+#[test]
+fn a_disk_without_room_for_the_clips_says_so_about_clips_and_without_a_path() {
+    let folder = Scratch::new("clips-full");
+    let preferences = preferences_in(&folder.0);
+    let refused = storage(&preferences, GIB)
+        .open_clips(&sizing(600))
+        .expect_err("too little space");
+    let MediumError::Failed(words) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(words.starts_with("Clips need "), "{words}");
+    assert!(words.ends_with("they stay in memory."), "{words}");
+    assert!(!words.contains(&*folder.0.to_string_lossy()), "{words}");
+    assert_eq!(folder.files(), Vec::<String>::new());
+}
+
+/// A muxer that keeps the number each picture starts with.
+#[derive(Debug, Default, Clone)]
+struct Frames(Arc<std::sync::Mutex<Vec<i64>>>);
+
+impl MuxingPort for Frames {
+    fn supported_containers(&self) -> Vec<Container> {
+        vec![Container::FMp4]
+    }
+
+    fn open(
+        &self,
+        _container: Container,
+        _tracks: Vec<TrackConfig>,
+        _sink: MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl ContainerWriter for Frames {
+    fn write_packet(&mut self, _track: usize, packet: &EncodedPacket) -> Result<(), MuxError> {
+        let number = packet.data[..8].try_into().unwrap();
+        self.0.lock().unwrap().push(i64::from_le_bytes(number));
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        Ok(MuxSummary::default())
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            committed: MuxSummary::default(),
+            keyframe_aligned: true,
+        }
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_clip_is_saved_from_a_real_file_longer_than_the_memory_would_hold() {
+    let folder = Scratch::new("clips-saved");
+    let preferences = preferences_in(&folder.0);
+    let hook = Arc::new(StoreHook::new(
+        Arc::new(ReplayMedia::new(storage(&preferences, 100 * GIB))),
+        HookSettings::default(),
+    ));
+    let settings = ReplaySettings::new(8, 1024 * 1024).unwrap().on_disk(true);
+    let replay = ReplayBuffer::new(settings);
+    let rates = StoredRates {
+        video_kbps: 5_000,
+        frames_per_second: 30,
+        extra_kbps: 0,
+    };
+    replay
+        .begin_shared(&hook, vec![picture_track()], vec![0], rates)
+        .expect("begins");
+    assert_eq!(folder.files().len(), 1);
+    let clock = Arc::new(ManualMediaClock::new());
+    let mut tap = StoreTap::new(
+        Arc::clone(&hook),
+        vec![picture_track()],
+        Arc::clone(&clock) as Arc<dyn MediaClock>,
+    );
+    for frame in 0..400_i64 {
+        let at = FrameRate::FPS_30.pts(frame);
+        clock.set(at).unwrap();
+        let mut data = frame.to_le_bytes().to_vec();
+        data.resize(20_000, 7);
+        tap.offer_video(&EncodedPacket {
+            video_codec: Some(VideoCodec::H264),
+            framing: PacketFraming::AnnexB,
+            data: data.into(),
+            pts: at,
+            dts: at,
+            is_keyframe: frame % 30 == 0,
+        });
+        wait_until("the store to take the frame", || {
+            hook.status()
+                .store
+                .is_some_and(|stats| stats.packets > frame.unsigned_abs())
+        });
+    }
+    let clip = replay.take().expect("held");
+    let copy = replay.snapshot().expect("held");
+    assert!(clip.packets().is_empty(), "read as it is written");
+    // Eight seconds, and at most a group of frames more: five times the cap.
+    let held: usize = copy.packets().iter().map(|(_, held)| held.data.len()).sum();
+    assert!(held > 4_800_000, "{held}");
+    replay.end();
+    let muxer = Frames::default();
+    let (_, duration) = clip
+        .write(&muxer, Container::FMp4, Box::<Vec<u8>>::default())
+        .expect("written");
+    assert_eq!(duration, copy.duration());
+    let frame = |data: &[u8]| i64::from_le_bytes(data[..8].try_into().unwrap());
+    let copied: Vec<i64> = copy
+        .packets()
+        .iter()
+        .map(|(_, packet)| frame(&packet.data))
+        .collect();
+    assert_eq!(*muxer.0.lock().unwrap(), copied);
+    drop(clip);
+    assert_eq!(folder.files(), Vec::<String>::new(), "the file went");
 }

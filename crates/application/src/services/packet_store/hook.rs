@@ -439,6 +439,35 @@ impl StoreHook {
         Ok(())
     }
 
+    /// Keep the store as it is held now, on the medium it is held for, for
+    /// a reader that goes on after its holders left. Nothing while dormant.
+    #[must_use]
+    pub fn hold_as_held(self: &Arc<Self>) -> Vec<StoreHold> {
+        let mut state = lock(&self.state);
+        if state.awake.is_none() {
+            return Vec::new();
+        }
+        let mut holds = Vec::new();
+        for holder in [Holder::Delay, Holder::Replay] {
+            let count = state.count(holder);
+            if *count > 0 {
+                *count += 1;
+                holds.push(StoreHold {
+                    hook: Arc::clone(self),
+                    holder,
+                });
+            }
+        }
+        holds
+    }
+
+    /// Why a replay buffer wanted on the disk is in memory; `None` when it
+    /// is not.
+    #[must_use]
+    pub fn replay_in_memory(&self) -> Option<String> {
+        self.media.replay_in_memory()
+    }
+
     /// Where the last move asked for ([`Self::refit`], or a holder that
     /// joined or left) is. Never waits, not even while a medium is made.
     #[must_use]

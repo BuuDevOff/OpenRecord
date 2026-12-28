@@ -195,7 +195,7 @@ struct Beside {
     mobile: Arc<ProgramOutputs>,
 }
 
-impl CanvasOutputs for Beside {
+impl crate::services::multi_canvas::CanvasOutputs for Beside {
     fn canvas_set(&self) -> Option<CanvasSet> {
         Some(self.set.lock().unwrap().clone())
     }
@@ -237,7 +237,10 @@ fn the_canvases_chosen_are_kept_each_on_its_own_pipeline() {
     };
     let keeper = ClipKeeper::retrying(
         outputs_of(program),
-        Some(Arc::clone(&beside) as _),
+        Some(ClipsBeside {
+            canvases: Arc::clone(&beside) as _,
+            hook: None,
+        }),
         Arc::clone(&preferences) as _,
         None,
         || true,

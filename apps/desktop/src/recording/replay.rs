@@ -5,8 +5,8 @@
 //!
 //! [`ReplaySaver::save`], in order:
 //!
-//! 1. takes a snapshot of the buffer: nothing is saved while it holds
-//!    nothing;
+//! 1. takes what the buffer holds, a copy or, on the disk, the place of it
+//!    (ADR-0404): nothing is saved while it holds nothing;
 //! 2. checks that the container chosen for recordings (ADR-0123) takes
 //!    the replay's codecs, and refuses by name when it does not;
 //! 3. asks the recordings folder where files go and reads its free space,
@@ -61,7 +61,7 @@ use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
-    ReplayBuffer, ReplayClip, ReplayError, ReplaySettings, PACKET_OVERHEAD,
+    ReplayBuffer, ReplayClip, ReplayError, ReplaySettings,
 };
 use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
@@ -179,7 +179,7 @@ pub fn replay_buffer() -> Arc<ReplayBuffer> {
 /// kept, they are out of bounds or they cannot be read.
 #[must_use]
 pub fn replay_settings(preferences: &dyn PreferencesStore) -> ReplaySettings {
-    match preferences.replay_preferences() {
+    let kept = match preferences.replay_preferences() {
         Ok(Some(kept)) => kept.settings().unwrap_or_else(|| {
             warn!("the saved replay settings are out of bounds; using the defaults");
             ReplaySettings::default()
@@ -189,7 +189,8 @@ pub fn replay_settings(preferences: &dyn PreferencesStore) -> ReplaySettings {
             warn!(%error, "the replay settings could not be read; using the defaults");
             ReplaySettings::default()
         }
-    }
+    };
+    kept.where_kept(preferences)
 }
 
 /// Saves what the program's replay buffer holds.
@@ -430,7 +431,7 @@ impl ReplaySaver {
         empty: impl FnOnce() -> ReplaySaveError,
     ) -> Result<ReplayClip, ReplaySaveError> {
         let replay = outputs.replay().ok_or(ReplaySaveError::Off)?;
-        replay.snapshot().map_err(|error| match error {
+        replay.take().map_err(|error| match error {
             ReplayError::Empty => empty(),
             other => {
                 warn!(error = %other, "the replay could not be taken");
@@ -455,11 +456,6 @@ impl ReplaySaver {
         .keeping(&choices.tracks);
         let container = self.folder.recording_container();
         check_container(container, clip.tracks())?;
-        let estimate = clip
-            .packets()
-            .iter()
-            .map(|(_, packet)| packet.data.len() as u64 + PACKET_OVERHEAD)
-            .sum::<u64>();
         let named = Named {
             stem: replay_stem(self.folder.local_time()),
             game: self
@@ -470,9 +466,8 @@ impl ReplaySaver {
             own_folder: choices.game_folders,
             tag,
         };
-        self.write_new(&named, container, estimate, |sink| {
+        self.write_new(&named, container, clip.estimate(), |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
-                .map(|summary| (summary, clip.duration()))
                 .map_err(|error| Unwritten {
                     full: matches!(
                         &error,

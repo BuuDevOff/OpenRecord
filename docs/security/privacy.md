@@ -159,6 +159,7 @@ user's Videos folder.
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
 | The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
 | Replay buffer; chat history | Memory only | Open Record closes, or the buffer is emptied |
+| The last moments of clips, not encrypted, only with Keep long clips on the disk (ADR-0404) | A file for each canvas in the folder shown on the Instant Delay page | The switch is turned off or Open Record quits; the next start after a crash |
 | The delayed stream of Instant Delay | A file in the folder shown on the Instant Delay page, by default Open Record's cache folder | The delay stops |
 | Logs | Standard output only; no log file. A Windows release build has no console, so they are not shown | The terminal that shows them is closed |
 
