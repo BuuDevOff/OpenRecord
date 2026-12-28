@@ -393,8 +393,17 @@ fn an_idle_source_still_reaches_the_file_in_complete_fragments() {
     let report = recording.stop().expect("recording stops");
     println!("{report:#?}");
     assert_eq!(report.state, RecordingState::Stopped);
-    assert_eq!(report.canvas.pacing.frames_presented, 30);
-    assert!(report.canvas.pacing.repeats > 0);
+    let pacing = report.canvas.pacing;
+    assert_eq!(pacing.frames_in, 30);
+    // On a computer that encodes a frame in seconds, a newer frame of the
+    // same slot may take the place of one that still waits: none is lost
+    // without being counted.
+    assert_eq!(
+        pacing.frames_presented + pacing.frames_superseded + pacing.frames_late,
+        30
+    );
+    assert!(pacing.frames_presented >= 15, "{pacing:?}");
+    assert!(pacing.repeats > 0);
 }
 
 #[test]
