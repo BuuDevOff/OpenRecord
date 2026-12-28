@@ -39,6 +39,10 @@ use openrecord_application::ports::recordings_folder::{
     RecordingsFolderState,
 };
 
+mod clip_games;
+#[cfg(test)]
+mod clip_games_tests;
+mod clip_space;
 mod clips;
 #[cfg(test)]
 mod clips_tests;
@@ -158,6 +162,10 @@ pub(super) struct RecordingPage {
     selection: selection::SelectionSection,
     /// The Saved clips section.
     clips: clips::ClipsSection,
+    /// Its part about games.
+    games: clip_games::GamesPart,
+    /// Its part about space.
+    limit: clip_space::LimitPart,
 }
 
 impl RecordingPage {
@@ -166,6 +174,7 @@ impl RecordingPage {
     pub(super) fn leave(&mut self) {
         self.selection.leave();
         self.clips.leave();
+        self.games.leave();
     }
 
     /// The format the next recording is written in, as the Output section

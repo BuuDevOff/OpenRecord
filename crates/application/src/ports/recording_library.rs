@@ -107,6 +107,44 @@ impl LibraryEntry {
             LibraryKind::Recording
         }
     }
+
+    /// The game a clip is of, as its name says (ADR-0389), with what file
+    /// systems refuse left out.
+    #[must_use]
+    pub fn game(&self) -> Option<&str> {
+        if self.pixels.is_some() {
+            return None;
+        }
+        game_in_name(&self.name)
+    }
+}
+
+/// What Open Record adds to the name of a file made from another one,
+/// before its extension: a repaired copy, a cut, a tall version.
+pub const MADE_FROM: [&str; 3] = [".recovered", ".cut", ".vertical"];
+
+/// The game in the name of a clip: what follows its time, and its number
+/// when several have the same one, up to its extension, as in
+/// `Replay 2026-12-22 14-03-05 Hades II.mp4`.
+#[must_use]
+pub fn game_in_name(name: &str) -> Option<&str> {
+    let rest = named_at_a_time(name, REPLAY_PREFIXES[0])?;
+    let rest = match rest.strip_prefix('-') {
+        Some(numbered) => numbered.trim_start_matches(|digit: char| digit.is_ascii_digit()),
+        None => rest,
+    };
+    let (mut game, _extension) = rest.strip_prefix(' ')?.rsplit_once('.')?;
+    // `.cut-2` too: the number of a second one.
+    while let Some((kept, tag)) = game.rsplit_once('.') {
+        let tag = tag
+            .trim_end_matches(|digit: char| digit.is_ascii_digit())
+            .trim_end_matches('-');
+        if !MADE_FROM.iter().any(|made| &made[1..] == tag) {
+            break;
+        }
+        game = kept;
+    }
+    (!game.is_empty()).then_some(game)
 }
 
 /// What the names of replays start with, before their time: the replay
@@ -241,6 +279,35 @@ mod tests {
             named("holiday.png", Some((1920, 1080))).kind(),
             LibraryKind::Screenshot
         );
+    }
+
+    #[test]
+    fn a_clip_says_its_game_in_its_name() {
+        for (name, game) in [
+            ("Replay 2026-12-22 14-03-05 Hades II.mp4", Some("Hades II")),
+            (
+                "Replay 2026-12-22 14-03-05-2 Portal-2.mkv",
+                Some("Portal-2"),
+            ),
+            ("Replay 2026-12-22 14-03-05 Ori.cut-2.mp4", Some("Ori")),
+            (
+                "Replay 2026-12-22 14-03-05 Ori.cut.vertical.mp4",
+                Some("Ori"),
+            ),
+            (
+                "Replay 2026-12-22 14-03-05 F.E.A.R.recovered.mp4",
+                Some("F.E.A.R"),
+            ),
+            ("Replay 2026-12-22 14-03-05.mp4", None),
+            ("Replay 2026-12-22 14-03-05-2.mp4", None),
+            ("Replay 2026-12-22 14-03-05.cut.mp4", None),
+            ("Delayed 2026-12-22 14-03-05 Hades II.mp4", None),
+            ("Open Record 2026-12-22 14-03-05 Hades II.mp4", None),
+        ] {
+            assert_eq!(named(name, None).game(), game, "{name}");
+        }
+        let screenshot = named("Replay 2026-12-22 14-03-05 Ori.png", Some((1, 1)));
+        assert_eq!(screenshot.game(), None);
     }
 
     #[test]

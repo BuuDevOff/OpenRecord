@@ -5,6 +5,10 @@
 //! its own, and renews it when the settings of the picture changed while
 //! nothing else ran on it. What failed is tried again after [`RETRY`], and
 //! said meanwhile.
+//!
+//! With a [`GameWatch`], each turn also looks at the program in full screen
+//! while the clips run or may start with a game (ADR-0389): the user can
+//! have clips kept while a game is open, and only then.
 
 use std::fmt;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -17,6 +21,7 @@ use tracing::warn;
 
 use crate::ports::clips::{ClipState, ClipStatus};
 use crate::ports::preferences::PreferencesStore;
+use crate::services::clip_games::GameWatch;
 use crate::services::encoder_settings::output::OutputVideoSettings;
 use crate::services::program_output::{OutputError, ProgramOutputs};
 
@@ -51,6 +56,8 @@ impl Picture {
 struct Turns {
     outputs: Arc<ProgramOutputs>,
     preferences: Arc<dyn PreferencesStore>,
+    /// The game that is played, to start with it.
+    games: Option<Arc<GameWatch>>,
     /// Whether the app may be used at all.
     open: Box<dyn Fn() -> bool + Send>,
     state: Arc<Mutex<ClipState>>,
@@ -62,10 +69,29 @@ struct Turns {
 }
 
 impl Turns {
+    /// Whether clips are to be kept now. What cannot be read is off:
+    /// nothing is captured then.
+    fn wanted(&self) -> bool {
+        if !(self.open)() {
+            return false;
+        }
+        let always = self.preferences.clipping().unwrap_or(false);
+        let Some(games) = &self.games else {
+            return always;
+        };
+        let with_games = self
+            .preferences
+            .clip_preferences()
+            .is_ok_and(|clips| clips.with_games);
+        if always || with_games {
+            games.look();
+        }
+        always || (with_games && games.is_playing())
+    }
+
     /// Bring the clips to what the preferences say.
     fn turn(&mut self) {
-        // A switch that cannot be read is off: nothing is captured then.
-        if !self.preferences.clipping().unwrap_or(false) || !(self.open)() {
+        if !self.wanted() {
             if self.on || self.not_before.is_some() {
                 self.outputs.stop_clipping();
                 self.on = false;
@@ -133,6 +159,7 @@ fn sentence(error: &OutputError) -> String {
 /// Keeps the clips until dropped, which turns them off and waits for their
 /// pipeline to stop.
 pub struct ClipKeeper {
+    games: Option<Arc<GameWatch>>,
     state: Arc<Mutex<ClipState>>,
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -146,43 +173,57 @@ impl fmt::Debug for ClipKeeper {
 
 /// Reads where a [`ClipKeeper`]'s clips stand.
 #[derive(Debug, Clone)]
-pub struct KeptClips(Arc<Mutex<ClipState>>);
+pub struct KeptClips {
+    state: Arc<Mutex<ClipState>>,
+    games: Option<Arc<GameWatch>>,
+}
 
 impl ClipStatus for KeptClips {
     fn state(&self) -> ClipState {
-        self.0
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn skip_game(&self) {
+        if let Some(games) = &self.games {
+            games.skip();
+        }
     }
 }
 
 impl ClipKeeper {
     /// Keep the clips of `outputs` as `preferences` say, read each `every`,
-    /// and only while `open` says that the app may be used.
+    /// and only while `open` says that the app may be used. `games` tells
+    /// when a game is open, for the user who has clips kept only then.
     #[must_use]
     pub fn start(
         outputs: Arc<ProgramOutputs>,
         preferences: Arc<dyn PreferencesStore>,
+        games: Option<Arc<GameWatch>>,
         open: impl Fn() -> bool + Send + 'static,
         every: Duration,
     ) -> Self {
-        Self::retrying(outputs, preferences, open, every, RETRY)
+        Self::retrying(outputs, preferences, games, open, every, RETRY)
     }
 
     /// [`Self::start`], trying again `retry` after a failure.
     pub(crate) fn retrying(
         outputs: Arc<ProgramOutputs>,
         preferences: Arc<dyn PreferencesStore>,
+        games: Option<Arc<GameWatch>>,
         open: impl Fn() -> bool + Send + 'static,
         every: Duration,
         retry: Duration,
     ) -> Self {
         let state = Arc::<Mutex<ClipState>>::default();
+        let followed = games.clone();
         let (stop, stopped) = mpsc::channel::<()>();
         let mut turns = Turns {
             outputs,
             preferences,
+            games,
             open: Box::new(open),
             state: Arc::clone(&state),
             on: false,
@@ -205,6 +246,7 @@ impl ClipKeeper {
             .inspect_err(|error| warn!(%error, "the clips cannot be kept"))
             .ok();
         Self {
+            games: followed,
             state,
             stop: Some(stop),
             thread,
@@ -214,7 +256,10 @@ impl ClipKeeper {
     /// Where the clips stand, for the window.
     #[must_use]
     pub fn status(&self) -> KeptClips {
-        KeptClips(Arc::clone(&self.state))
+        KeptClips {
+            state: Arc::clone(&self.state),
+            games: self.games.clone(),
+        }
     }
 }
 

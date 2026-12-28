@@ -357,6 +357,78 @@ const TABLE: &[(Key, &str)] = &[
         "Silent while you record or stream. A clip saved just after can hold it.",
     ),
     (
+        Key::ClipGames,
+        "Games",
+    ),
+    (
+        Key::ClipWithGames,
+        "Keep clips ready while a game is open",
+    ),
+    (
+        Key::ClipWithGamesHelp,
+        "Clips start when a game fills the screen and stop when it closes. Turning them off in Production lasts until that game closes.",
+    ),
+    (
+        Key::ClipGameFolders,
+        "One folder per game",
+    ),
+    (
+        Key::ClipGameFoldersHelp,
+        "Clips take the name of their game. This also puts them in a folder of that name.",
+    ),
+    (
+        Key::ClipPrograms,
+        "Programs seen in full screen",
+    ),
+    (
+        Key::ClipProgramsHelp,
+        "Correct a name, or turn off what is no game. The list stays on this computer.",
+    ),
+    (
+        Key::ClipProgramsNone,
+        "None yet. They show here once clips are on.",
+    ),
+    (
+        Key::ClipProgramName,
+        "Name of {program}",
+    ),
+    (
+        Key::ClipProgramGame,
+        "{program} is a game",
+    ),
+    (
+        Key::ClipProgramForget,
+        "Forget",
+    ),
+    (
+        Key::ClipProgramForgetName,
+        "Forget {program}",
+    ),
+    (
+        Key::ClipProgramsNotKept,
+        "The list could not be saved.",
+    ),
+    (
+        Key::ClipLimit,
+        "Limit the space clips take",
+    ),
+    (
+        Key::ClipLimitHelp,
+        "After a warning, the oldest clips go to the Recycle Bin, where they use the disk until you empty it. Favorites stay and do not count.",
+    ),
+    (
+        Key::ClipLimitField,
+        "Space for clips, in GB",
+    ),
+    (
+        Key::ClipLimitFieldHelp,
+        "Clips saved before this version do not count.",
+    ),
+    (
+        Key::ClipLimitRange,
+        "Type a whole number from 1 to 100,000.",
+    ),
+    (
         Key::ClipsLabel,
         "Keep clips ready",
     ),

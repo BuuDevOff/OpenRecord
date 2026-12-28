@@ -73,6 +73,7 @@ use openrecord_ui::{MediaServices, Persistence, UiServices};
 use tracing::warn;
 
 use crate::clip_feedback::ClipTold;
+use crate::clip_shelf::ClipShelf;
 use crate::recording::RemuxJobs;
 
 /// The extension of the marker a dismissal writes next to a recording
@@ -95,13 +96,15 @@ const LARGEST_PICTURE: u64 = 256 * 1024 * 1024;
 /// (`Program::follow_replay_settings`). The replay's saver comes with
 /// them: it also saves what the viewers of a delayed stream did not see
 /// (ADR-0300), and says when only one of `canvases` runs, whose picture
-/// the replay does not keep.
+/// the replay does not keep. `shelf` names a clip after its game,
+/// remembers it and keeps the clips within the user's limit (ADR-0389).
 #[must_use]
 pub fn services(
     services: &UiServices,
     folder: &Arc<RecordingsFolderService>,
     outputs: &Arc<crate::recovery::OutputsInUse>,
     program: &crate::recording::Program,
+    shelf: &ClipShelf,
     jobs: &Arc<RemuxJobs>,
     canvases: Option<&crate::recording::canvases::Canvases>,
 ) -> (MediaServices, Arc<crate::recording::ReplaySaver>) {
@@ -113,14 +116,17 @@ pub fn services(
             .with_space_watch(Arc::clone(&watch))
             .with_outputs_in_use(Arc::clone(outputs))
             .with_clip_choices(Arc::clone(&services.preferences))
+            .with_games(shelf.games())
             .with_canvases(canvases.map(crate::recording::canvases::Canvases::outputs)),
     );
     let replay = Arc::clone(&saver);
+    let trash = Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _));
+    let kept = shelf.kept(Arc::clone(&trash), Arc::clone(&services.preferences));
     let media = MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move |length| {
             replay
                 .save_length(length)
-                .map(|saved| saved.path)
+                .map(|saved| kept(saved.path))
                 .map_err(|error| error.to_string())
         })) as _),
         feedback: Some(Arc::new(ClipTold::new(
@@ -147,7 +153,9 @@ pub fn services(
             inner: stems(headroom, Some(watch)),
             jobs: Arc::clone(jobs),
         }) as _),
-        files: Some(Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _)) as _),
+        files: Some(trash as _),
+        book: Some(shelf.book()),
+        knows_games: shelf.games().is_some(),
         ..MediaServices::none()
     };
     (media, saver)

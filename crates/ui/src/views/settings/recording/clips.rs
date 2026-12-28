@@ -1,6 +1,8 @@
 //! The Saved clips section of the Recording page (`TASK.md` 18.1,
 //! ADR-0364): the three shorter lengths and their shortcuts, the audio
-//! tracks a clip holds, and what tells the user a clip was saved.
+//! tracks a clip holds, and what tells the user a clip was saved. Its
+//! parts about games and about space (ADR-0389) are `clip_games.rs` and
+//! `clip_space.rs`.
 //!
 //! The choices come from the preferences port and are saved through it on
 //! the background executor, one save at a time: a switch as it is flipped,
@@ -256,7 +258,7 @@ impl SettingsView {
     }
 
     /// Save the choices with `change` made to them.
-    fn save_clips(
+    pub(super) fn save_clips(
         &mut self,
         change: impl FnOnce(&mut ClipPreferences),
         cx: &mut Context<'_, Self>,
@@ -348,6 +350,8 @@ impl SettingsView {
             cx,
             move |view, cx| view.save_clips(move |clips| clips.sound = !sound, cx),
         );
+        let games = self.clip_games(&read.clips, palette, cx);
+        let limit = self.clip_limit(&read.clips, palette, cx);
         let outcome = self
             .recording
             .clips
@@ -366,12 +370,14 @@ impl SettingsView {
             panel
                 .child(game)
                 .child(note(say(Key::ClipGameHelp), palette))
+                .children(games)
                 .child(lengths)
                 .child(tracks)
                 .child(notice)
                 .child(note(say(Key::ClipNoticeHelp), palette))
                 .child(sound)
                 .child(note(say(Key::ClipSoundHelp), palette))
+                .children(limit)
                 .children(outcome),
         )
     }

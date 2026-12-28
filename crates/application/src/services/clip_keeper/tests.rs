@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use super::*;
 use crate::in_memory::InMemoryPreferencesStore;
+use crate::ports::clip_book::ClipBook;
 use crate::ports::encoding::{QualityPreset, RateControlModeKind, VideoCodec};
 use crate::ports::muxing::MuxingPort;
+use crate::ports::preferences::ClipPreferences;
 use crate::services::program_output::fakes::{wait_until, FakeLauncher, KeepingMuxing};
 use crate::services::program_output::{ProgramLauncher, CLIPS_NEED_H264};
+use crate::stand_ins::{InMemoryClipBook, InMemoryFrontPrograms};
 
 const EVERY: Duration = Duration::from_millis(5);
 
@@ -23,13 +26,28 @@ fn keeping_while(
     launcher: FakeLauncher,
     open: impl Fn() -> bool + Send + 'static,
 ) -> (Arc<FakeLauncher>, Arc<InMemoryPreferencesStore>, ClipKeeper) {
+    keeping_with(launcher, None, open)
+}
+
+fn keeping_with(
+    launcher: FakeLauncher,
+    games: Option<Arc<GameWatch>>,
+    open: impl Fn() -> bool + Send + 'static,
+) -> (Arc<FakeLauncher>, Arc<InMemoryPreferencesStore>, ClipKeeper) {
     let launcher = Arc::new(launcher);
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
         Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>,
     ));
     let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let keeper = ClipKeeper::retrying(outputs, Arc::clone(&preferences) as _, open, EVERY, EVERY);
+    let keeper = ClipKeeper::retrying(
+        outputs,
+        Arc::clone(&preferences) as _,
+        games,
+        open,
+        EVERY,
+        EVERY,
+    );
     (launcher, preferences, keeper)
 }
 
@@ -47,6 +65,58 @@ fn the_switch_turns_the_clips_on_and_off_and_nothing_runs_before_it() {
     preferences.save_clipping(false).unwrap();
     wait_until("the clips to stop", || status.state() == ClipState::Off);
     assert_eq!(launcher.capture.feed(1), 0, "the capture stopped");
+}
+
+#[test]
+fn a_game_starts_the_clips_and_closing_it_stops_them_when_asked() {
+    let front = Arc::new(InMemoryFrontPrograms::default());
+    let book = Arc::new(InMemoryClipBook::default());
+    let games = GameWatch::new(Arc::clone(&front) as _, Arc::clone(&book) as _);
+    let (launcher, preferences, keeper) = keeping_with(
+        FakeLauncher::new(VideoCodec::H264),
+        Some(Arc::new(games)),
+        || true,
+    );
+    let status = keeper.status();
+    front.show("hades2.exe");
+    std::thread::sleep(EVERY * 6);
+    assert_eq!(status.state(), ClipState::Off, "off by default");
+    assert_eq!(book.programs().len(), 0, "nobody asked to look");
+
+    let with_games = |on| {
+        preferences
+            .save_clip_preferences(&ClipPreferences {
+                with_games: on,
+                ..ClipPreferences::default()
+            })
+            .unwrap();
+    };
+    with_games(true);
+    wait_until("the clips to run", || status.state() == ClipState::On);
+    front.leave();
+    std::thread::sleep(EVERY * 6);
+    assert_eq!(status.state(), ClipState::On, "the game is still open");
+    front.close();
+    wait_until("the clips to stop", || status.state() == ClipState::Off);
+    front.show("vlc.exe");
+    std::thread::sleep(EVERY * 6);
+    assert_eq!(status.state(), ClipState::Off, "no game");
+    assert_eq!(launcher.launches().len(), 1);
+
+    // The user turns the clips of this game off.
+    front.show("hades2.exe");
+    wait_until("the clips to run", || status.state() == ClipState::On);
+    status.skip_game();
+    wait_until("the clips to stop", || status.state() == ClipState::Off);
+    std::thread::sleep(EVERY * 6);
+    assert_eq!(status.state(), ClipState::Off, "until it closes");
+
+    // The switch keeps them whatever is open.
+    preferences.save_clipping(true).unwrap();
+    wait_until("the clips to run", || status.state() == ClipState::On);
+    with_games(false);
+    std::thread::sleep(EVERY * 6);
+    assert_eq!(status.state(), ClipState::On);
 }
 
 #[test]

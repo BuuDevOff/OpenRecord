@@ -7,6 +7,7 @@
 //! composition root may use them until the real adapters exist. None of
 //! them touches the disk, the operating system or a plugin.
 
+mod clip_book;
 mod emergency_reserve;
 mod platform;
 mod plugin_host;
@@ -15,6 +16,7 @@ mod recording_library;
 mod settings_archive;
 mod volume_space;
 
+pub use clip_book::{InMemoryClipBook, InMemoryClipFiles, InMemoryFrontPrograms};
 pub use emergency_reserve::InMemoryEmergencyReserve;
 pub use platform::{
     InMemoryGlobalHotkeys, InMemoryKeepAwake, InMemoryNotifier, InMemorySystemPermissions,

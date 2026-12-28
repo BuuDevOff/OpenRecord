@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::clip_book::ClipBook;
 use openrecord_application::ports::clip_notice::ClipFeedback;
 use openrecord_application::ports::clip_player::ClipPlayer;
 use openrecord_application::ports::clips::ClipStatus;
@@ -259,6 +260,10 @@ pub struct MediaServices {
     pub stems: Option<Arc<dyn RecordingStemExporter>>,
     /// The library's Delete.
     pub files: Option<Arc<dyn RecordingFiles>>,
+    /// The favourites, the clips and the programs remembered (ADR-0389).
+    pub book: Option<Arc<dyn ClipBook>>,
+    /// Whether this build tells which game is in full screen.
+    pub knows_games: bool,
     /// The library's Open folder and Show in folder.
     pub opener: Arc<dyn FolderOpener>,
 }
@@ -281,6 +286,8 @@ impl MediaServices {
             remux: None,
             stems: None,
             files: None,
+            book: None,
+            knows_games: false,
             opener: Arc::new(SystemFolderOpener),
         }
     }
@@ -307,6 +314,8 @@ impl std::fmt::Debug for MediaServices {
             .field("remux", &self.remux.is_some())
             .field("stems", &self.stems.is_some())
             .field("files", &self.files.is_some())
+            .field("book", &self.book.is_some())
+            .field("knows_games", &self.knows_games)
             .finish_non_exhaustive()
     }
 }

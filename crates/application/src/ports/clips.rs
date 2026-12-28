@@ -19,6 +19,10 @@ pub enum ClipState {
 pub trait ClipStatus: Send + Sync {
     /// The state now, without waiting for the pipeline.
     fn state(&self) -> ClipState;
+
+    /// The user turned the clips off: those a game started stop too, until
+    /// that game closes.
+    fn skip_game(&self) {}
 }
 
 /// A build that keeps no clips.

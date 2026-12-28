@@ -1,5 +1,6 @@
 //! What the preferences file keeps about clips (ADR-0364): the field
-//! `clips`, added in version 34.
+//! `clips`, added in version 34. Version 35 added `with_games`,
+//! `game_folders` and `max_gib`, which read as off before it.
 
 use openrecord_application::ports::preferences::{ClipPreferences, CLIP_LENGTHS};
 use openrecord_application::ports::recorder::RecordedTracks;
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::DecodeError;
 
 /// [`ClipPreferences`] as stored.
+#[allow(clippy::struct_excessive_bools)] // One switch each.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct StoredClips {
     /// The tracks a clip holds, `null` for every recorded one.
@@ -17,6 +19,12 @@ pub(super) struct StoredClips {
     game: bool,
     notice: bool,
     sound: bool,
+    #[serde(default)]
+    with_games: bool,
+    #[serde(default)]
+    game_folders: bool,
+    #[serde(default)]
+    max_gib: Option<u32>,
 }
 
 /// `clips` as stored, `None` while nothing was changed.
@@ -30,6 +38,9 @@ pub(super) fn encode_clips(clips: &ClipPreferences) -> Option<StoredClips> {
         game: clips.game,
         notice: clips.notice,
         sound: clips.sound,
+        with_games: clips.with_games,
+        game_folders: clips.game_folders,
+        max_gib: clips.max_gib,
     })
 }
 
@@ -47,6 +58,9 @@ pub(super) fn decode_clips(stored: Option<StoredClips>) -> Result<ClipPreference
         game: stored.game,
         notice: stored.notice,
         sound: stored.sound,
+        with_games: stored.with_games,
+        game_folders: stored.game_folders,
+        max_gib: stored.max_gib,
     };
     if clips.is_valid() {
         Ok(clips)
@@ -96,6 +110,9 @@ mod tests {
             game: false,
             notice: true,
             sound: false,
+            with_games: true,
+            game_folders: true,
+            max_gib: Some(20),
         };
         store.save_clip_preferences(&chosen).unwrap();
         drop(store);
@@ -122,12 +139,25 @@ mod tests {
     }
 
     #[test]
+    fn a_version_34_file_starts_no_clip_with_a_game_and_removes_none() {
+        let text = r#"{"format":"openrecord.preferences","version":34,"clips":{"tracks":null,"lengths":[10,30,60],"game":true,"notice":true,"sound":true}}"#;
+        let clips = decode(text.as_bytes()).unwrap().clips;
+        let expected = ClipPreferences {
+            lengths: [10, 30, 60],
+            ..ClipPreferences::default()
+        };
+        assert_eq!(clips, expected);
+        assert!(!clips.with_games && !clips.game_folders && clips.max_gib.is_none());
+    }
+
+    #[test]
     fn choices_out_of_bounds_make_the_file_corrupt() {
         for clips in [
             r#"{"tracks":null,"lengths":[0,30,60],"game":true,"notice":true,"sound":true}"#,
             r#"{"tracks":null,"lengths":[15,30,1201],"game":true,"notice":true,"sound":true}"#,
             r#"{"tracks":null,"lengths":[15,30],"game":true,"notice":true,"sound":true}"#,
             r#"{"tracks":[2,1],"lengths":[15,30,60],"game":true,"notice":true,"sound":true}"#,
+            r#"{"tracks":null,"lengths":[15,30,60],"game":true,"notice":true,"sound":true,"max_gib":0}"#,
             r#"{"tracks":[1,1],"lengths":[15,30,60],"game":true,"notice":true,"sound":true}"#,
         ] {
             let text =

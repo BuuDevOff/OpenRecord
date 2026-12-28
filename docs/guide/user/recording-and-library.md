@@ -189,6 +189,23 @@ again every few seconds.
   exclusive full screen may hide the notice, and may not be captured: use its
   borderless mode.
 
+Games, on Windows:
+
+- A clip takes the name of the game that fills the screen, as in
+  `Replay 2026-12-22 14-03-05 Hades II.mp4`. **One folder per game** also puts
+  it in a folder of that name.
+- Open Record tells the game from the file name of its program. **Programs
+  seen in full screen**, in Settings > Recording, lists them: correct a name,
+  or turn off what is no game. The list stays on this computer.
+- **Keep clips ready while a game is open**, off at first, starts clips when a
+  game fills the screen and stops them when it closes. Turning clips off in
+  Production then lasts until that game closes.
+
+**Limit the space clips take**, off at first, moves the oldest clips to the
+Recycle Bin when a new one is saved past the limit, after a warning. It leaves
+out favorites, clips you moved or changed, and clips saved before this
+setting existed. The Recycle Bin still uses the disk until you empty it.
+
 ## The Library tab
 
 **Library**, between Production and Settings, shows what Open Record made
@@ -196,6 +213,9 @@ in the recordings folder and nothing else, in three lists: **Recordings**,
 **Replays** and **Screenshots**. A file that another program made is left
 out, whatever its name.
 
+- In **Replays**, **Game** shows the clips of one game, or your **Favorites**.
+  **Add to favorites**, beside a clip, marks it with a star: a favorite is
+  never removed to make room.
 - The files are cards in a grid. The arrow keys, Page Up, Page Down, Home and
   End move from card to card, and Enter plays the one chosen.
 - **Search by name** finds the files whose name holds every word typed. The

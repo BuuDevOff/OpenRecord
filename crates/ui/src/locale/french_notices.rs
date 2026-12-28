@@ -216,6 +216,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Il n’a pas pu être écrit. Vérifiez le dossier des enregistrements et l’espace disque.",
     ),
     (
+        Key::SystemNoticeClipsNear,
+        "Les clips approchent de leur limite",
+    ),
+    (
+        Key::SystemNoticeClipsNearBody,
+        "Les prochains mettront les plus anciens dans la Corbeille, sauf les favoris. La limite est dans Paramètres.",
+    ),
+    (
+        Key::SystemNoticeClipsRemoved,
+        "Anciens clips déplacés",
+    ),
+    (
+        Key::SystemNoticeClipsRemovedBody,
+        "Les clips dépassaient leur limite. Les plus anciens sont dans la Corbeille.",
+    ),
+    (
+        Key::SystemNoticeClipsNotRemoved,
+        "Les clips dépassent leur limite",
+    ),
+    (
+        Key::SystemNoticeClipsNotRemovedBody,
+        "Aucun n’a pu être mis dans la Corbeille. Supprimez-en dans la Bibliothèque, ou changez la limite.",
+    ),
+    (
         Key::NotifyTitleNotSet,
         "Titre non défini\u{a0}: {channel} ({platform})",
     ),

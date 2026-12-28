@@ -281,7 +281,6 @@ impl ProductionView {
         .detach();
     }
 
-    #[allow(clippy::unused_self)] // A listener of the view, as its other switches.
     /// Whether clips are kept ready without a recording, `None` where this
     /// build keeps none.
     pub(super) fn clips_kept(&self, cx: &App) -> Option<bool> {
@@ -289,14 +288,23 @@ impl ProductionView {
         Some(self.capture.clips != ClipState::Off)
     }
 
+    #[allow(clippy::unused_self)] // A listener of the view, as its other switches.
     /// Turn the clips on or off as Settings > Recording does. Their state
     /// follows once the keeper read the choice.
     pub(super) fn switch_clips(&mut self, on: bool, cx: &mut Context<'_, Self>) {
-        let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
+        let services = cx.global::<UiServices>();
+        let preferences = Arc::clone(&services.preferences);
+        let clips = services.media.clips.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { preferences.save_clipping(on) })
+                .spawn(async move {
+                    // Those a game started stop too.
+                    if let Some(clips) = clips.filter(|_| !on) {
+                        clips.skip_game();
+                    }
+                    preferences.save_clipping(on)
+                })
                 .await;
             this.update(cx, |view, cx| match result {
                 Ok(()) => {

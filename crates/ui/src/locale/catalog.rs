@@ -1426,6 +1426,42 @@ keys! {
     ClipSound = "settings.recording.clips.sound",
     /// When the sound plays.
     ClipSoundHelp = "settings.recording.clips.sound_help",
+    /// The part about games.
+    ClipGames = "settings.recording.clips.games",
+    /// The switch that keeps clips while a game is open.
+    ClipWithGames = "settings.recording.clips.with_games",
+    /// Under it.
+    ClipWithGamesHelp = "settings.recording.clips.with_games.help",
+    /// The switch that gives each game its folder.
+    ClipGameFolders = "settings.recording.clips.game_folders",
+    /// Under it.
+    ClipGameFoldersHelp = "settings.recording.clips.game_folders.help",
+    /// The list of the programs seen.
+    ClipPrograms = "settings.recording.clips.programs",
+    /// Under it.
+    ClipProgramsHelp = "settings.recording.clips.programs.help",
+    /// No program was seen.
+    ClipProgramsNone = "settings.recording.clips.programs.none",
+    /// The field of a program's name.
+    ClipProgramName = "settings.recording.clips.programs.name",
+    /// The switch that says a program is a game.
+    ClipProgramGame = "settings.recording.clips.programs.game",
+    /// The button that forgets a program.
+    ClipProgramForget = "settings.recording.clips.programs.forget",
+    /// Its accessible name.
+    ClipProgramForgetName = "settings.recording.clips.programs.forget.name",
+    /// The list could not be written.
+    ClipProgramsNotKept = "settings.recording.clips.programs.not_kept",
+    /// The switch that limits the space of clips.
+    ClipLimit = "settings.recording.clips.limit",
+    /// Under it.
+    ClipLimitHelp = "settings.recording.clips.limit.help",
+    /// The field of the limit.
+    ClipLimitField = "settings.recording.clips.limit.field",
+    /// Under it.
+    ClipLimitFieldHelp = "settings.recording.clips.limit.field.help",
+    /// A limit that cannot be used.
+    ClipLimitRange = "settings.recording.clips.limit.range",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.
@@ -2746,6 +2782,18 @@ keys! {
     SystemNoticeDelayClipFailed = "notifications.system.delay_clip_failed",
     /// Its body.
     SystemNoticeDelayClipFailedBody = "notifications.system.delay_clip_failed_body",
+    /// The clips are near their limit.
+    SystemNoticeClipsNear = "notifications.system.clips_near",
+    /// What the next clips do.
+    SystemNoticeClipsNearBody = "notifications.system.clips_near_body",
+    /// The oldest clips went to the recycle bin.
+    SystemNoticeClipsRemoved = "notifications.system.clips_removed",
+    /// Why and where.
+    SystemNoticeClipsRemovedBody = "notifications.system.clips_removed_body",
+    /// The clips are past their limit.
+    SystemNoticeClipsNotRemoved = "notifications.system.clips_not_removed",
+    /// Nothing could go.
+    SystemNoticeClipsNotRemovedBody = "notifications.system.clips_not_removed_body",
     /// The General page's Notifications section header.
     GeneralNotifications = "settings.general.notifications",
     /// The Hotkeys page refuses `{keys}`: they open the notifications.

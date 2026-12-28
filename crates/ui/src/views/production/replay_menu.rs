@@ -291,6 +291,31 @@ impl ProductionView {
     }
 }
 
+/// What `entry` says, and what it says at its end.
+fn said(entry: Entry, kept: ReplayPreferences) -> (String, Option<String>) {
+    match entry {
+        Entry::Length(seconds) => (
+            length_label(seconds),
+            Some(say_with(
+                Key::PanelClipMemory,
+                &[("size", &with_length(kept, seconds).max_mib.to_string())],
+            )),
+        ),
+        Entry::Clips(on) => {
+            let now = if on {
+                Key::PanelClipsAreOn
+            } else {
+                Key::PanelClipsAreOff
+            };
+            (
+                say(Key::PanelClipsName).to_owned(),
+                Some(say(now).to_owned()),
+            )
+        }
+        Entry::Settings => (say(Key::PanelClipMore).to_owned(), None),
+    }
+}
+
 /// The open menu, to place as a child of Replay's `relative()` area.
 pub(super) fn render(
     view: &ProductionView,
@@ -319,27 +344,7 @@ pub(super) fn render(
         }))
         .child(menu_section(say(Key::PanelClipLength), palette));
     for (index, entry) in entries(menu.kept, menu.clips).into_iter().enumerate() {
-        let (label, aside) = match entry {
-            Entry::Length(seconds) => (
-                length_label(seconds),
-                Some(say_with(
-                    Key::PanelClipMemory,
-                    &[("size", &with_length(menu.kept, seconds).max_mib.to_string())],
-                )),
-            ),
-            Entry::Clips(on) => {
-                let now = if on {
-                    Key::PanelClipsAreOn
-                } else {
-                    Key::PanelClipsAreOff
-                };
-                (
-                    say(Key::PanelClipsName).to_owned(),
-                    Some(say(now).to_owned()),
-                )
-            }
-            Entry::Settings => (say(Key::PanelClipMore).to_owned(), None),
-        };
+        let (label, aside) = said(entry, menu.kept);
         let look = MenuItemLook {
             label: label.into(),
             shortcut: aside.clone().map(Into::into),

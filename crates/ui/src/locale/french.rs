@@ -418,6 +418,78 @@ const TABLE: &[(Key, &str)] = &[
         "Muet pendant un enregistrement ou un live. Un clip enregistré juste après peut le contenir.",
     ),
     (
+        Key::ClipGames,
+        "Jeux",
+    ),
+    (
+        Key::ClipWithGames,
+        "Garder des clips prêts tant qu’un jeu est ouvert",
+    ),
+    (
+        Key::ClipWithGamesHelp,
+        "Les clips démarrent quand un jeu remplit l’écran et s’arrêtent quand il se ferme. Les couper dans Production vaut jusqu’à la fermeture de ce jeu.",
+    ),
+    (
+        Key::ClipGameFolders,
+        "Un dossier par jeu",
+    ),
+    (
+        Key::ClipGameFoldersHelp,
+        "Les clips prennent le nom de leur jeu. Ce choix les range aussi dans un dossier à ce nom.",
+    ),
+    (
+        Key::ClipPrograms,
+        "Programmes vus en plein écran",
+    ),
+    (
+        Key::ClipProgramsHelp,
+        "Corrigez un nom, ou coupez ce qui n’est pas un jeu. La liste reste sur cet ordinateur.",
+    ),
+    (
+        Key::ClipProgramsNone,
+        "Aucun pour l’instant. Ils apparaissent ici quand les clips sont activés.",
+    ),
+    (
+        Key::ClipProgramName,
+        "Nom de {program}",
+    ),
+    (
+        Key::ClipProgramGame,
+        "{program} est un jeu",
+    ),
+    (
+        Key::ClipProgramForget,
+        "Oublier",
+    ),
+    (
+        Key::ClipProgramForgetName,
+        "Oublier {program}",
+    ),
+    (
+        Key::ClipProgramsNotKept,
+        "La liste n’a pas pu être enregistrée.",
+    ),
+    (
+        Key::ClipLimit,
+        "Limiter l’espace pris par les clips",
+    ),
+    (
+        Key::ClipLimitHelp,
+        "Après un avertissement, les clips les plus anciens vont dans la Corbeille, où ils occupent le disque tant que vous ne la videz pas. Les favoris restent et ne comptent pas.",
+    ),
+    (
+        Key::ClipLimitField,
+        "Espace pour les clips, en Go",
+    ),
+    (
+        Key::ClipLimitFieldHelp,
+        "Les clips enregistrés avant cette version ne comptent pas.",
+    ),
+    (
+        Key::ClipLimitRange,
+        "Saisissez un nombre entier de 1 à 100\u{a0}000.",
+    ),
+    (
         Key::ClipsLabel,
         "Garder des clips prêts",
     ),

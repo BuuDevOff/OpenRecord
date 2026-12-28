@@ -28,6 +28,10 @@
 //! as classic MP4 or MOV is known for a recording. While it is written the
 //! file is listed in progress ([`ReplaySaver::with_outputs_in_use`]).
 //!
+//! With [`ReplaySaver::with_games`] a clip takes the name of the game it
+//! shows after its time (ADR-0389), and goes in a folder of that name when
+//! the user asked for one per game.
+//!
 //! Blocking: call it from a background executor. Logs never carry the
 //! folder or the file name.
 
@@ -46,6 +50,7 @@ use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
+use openrecord_application::services::clip_games::{file_words, GameWatch};
 use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
 use openrecord_application::services::multi_canvas::CanvasOutputs;
 use openrecord_application::services::program_output::ProgramOutputs;
@@ -178,6 +183,8 @@ pub struct ReplaySaver {
     in_use: Arc<OutputsInUse>,
     /// Where the choices about clips are read at each save.
     preferences: Option<Arc<dyn PreferencesStore>>,
+    /// The game a clip shows, for its name.
+    games: Option<Arc<GameWatch>>,
     /// The canvases beside the program, which feed no replay.
     canvases: Option<Arc<dyn CanvasOutputs>>,
     /// Tests: the volume the replay's file is written on.
@@ -213,6 +220,7 @@ impl ReplaySaver {
             watch: None,
             in_use: Arc::default(),
             preferences: None,
+            games: None,
             canvases: None,
             #[cfg(test)]
             volume: None,
@@ -241,6 +249,13 @@ impl ReplaySaver {
     #[must_use]
     pub fn with_clip_choices(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
         self.preferences = Some(preferences);
+        self
+    }
+
+    /// Name each clip after the game `games` saw in it.
+    #[must_use]
+    pub fn with_games(mut self, games: Option<Arc<GameWatch>>) -> Self {
+        self.games = games;
         self
     }
 
@@ -348,8 +363,16 @@ impl ReplaySaver {
             .iter()
             .map(|(_, packet)| packet.data.len() as u64 + PACKET_OVERHEAD)
             .sum::<u64>();
-        let stem = replay_stem(self.folder.local_time());
-        self.write_new(&stem, container, estimate, |sink| {
+        let named = Named {
+            stem: replay_stem(self.folder.local_time()),
+            game: self
+                .games
+                .as_ref()
+                .and_then(|games| games.game_within(clip.duration()))
+                .and_then(|game| file_words(&game)),
+            own_folder: choices.game_folders,
+        };
+        self.write_new(&named, container, estimate, |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
                 .map(|summary| (summary, clip.duration()))
                 .map_err(|error| Unwritten {
@@ -380,8 +403,12 @@ impl ReplaySaver {
             check_container(RecordingContainer::FragmentedMp4, clip.tracks())?;
             RecordingContainer::FragmentedMp4
         };
-        let stem = delayed_stem(self.folder.local_time());
-        self.write_new(&stem, container, clip.estimate(), |sink| {
+        let named = Named {
+            stem: delayed_stem(self.folder.local_time()),
+            game: None,
+            own_folder: false,
+        };
+        self.write_new(&named, container, clip.estimate(), |sink| {
             clip.write(self.muxing.as_ref(), container.container(), sink)
                 .map_err(|error| Unwritten {
                     full: matches!(
@@ -393,12 +420,12 @@ impl ReplaySaver {
         })
     }
 
-    /// A new file `stem` in the recordings folder as `container`, written
+    /// A new file `named` in the recordings folder as `container`, written
     /// by `write`, about `estimate` bytes long: steps 3 and 4 of the
     /// module documentation.
     fn write_new(
         &self,
-        stem: &str,
+        named: &Named,
         container: RecordingContainer,
         estimate: u64,
         write: impl FnOnce(MuxSink) -> Result<(MuxSummary, Duration), Unwritten>,
@@ -414,12 +441,13 @@ impl ReplaySaver {
             warn!(available, needed, "replay refused: not enough free space");
             return Err(ReplaySaveError::NotEnoughSpace { available, needed });
         }
+        let directory = named.folder_in(directory);
         let NewReplay {
             path,
             file,
             journal,
             _in_use,
-        } = create_new(&directory, stem, container, &self.in_use)?;
+        } = create_new(&directory, named, container, &self.in_use)?;
         let synced = file.sync_handle();
         let watched = self
             .watch
@@ -544,6 +572,50 @@ pub fn replay_stem(time: LocalTime) -> String {
     )
 }
 
+/// How a new file is named.
+struct Named {
+    /// What it is and when, as [`replay_stem`].
+    stem: String,
+    /// The game it shows, as file names take it.
+    game: Option<String>,
+    /// Whether it goes in the folder of its game.
+    own_folder: bool,
+}
+
+impl Named {
+    /// The name tried at `attempt`, from 1. The number comes before the
+    /// game: a game may end in one.
+    fn file(&self, attempt: u32, extension: &str) -> String {
+        use std::fmt::Write as _;
+
+        let mut name = self.stem.clone();
+        if attempt > 1 {
+            let _ = write!(name, "-{attempt}");
+        }
+        if let Some(game) = &self.game {
+            let _ = write!(name, " {game}");
+        }
+        let _ = write!(name, ".{extension}");
+        name
+    }
+
+    /// Where it goes in `directory`, made when it is missing. A folder
+    /// that cannot be made costs no clip: it goes in `directory`.
+    fn folder_in(&self, directory: PathBuf) -> PathBuf {
+        let Some(game) = self.game.as_ref().filter(|_| self.own_folder) else {
+            return directory;
+        };
+        let own = directory.join(game);
+        match fs::create_dir_all(&own) {
+            Ok(()) => own,
+            Err(error) => {
+                warn!(kind = ?error.kind(), "the folder of a game could not be made");
+                directory
+            }
+        }
+    }
+}
+
 /// A replay about to be written.
 struct NewReplay {
     path: PathBuf,
@@ -553,22 +625,18 @@ struct NewReplay {
     _in_use: InUse,
 }
 
-/// A new file `stem.extension` in `directory` and its journal, or
-/// `stem-2` up to `stem-99`: an existing file is never opened, and a
+/// A new file `named` in `directory` and its journal, with `-2` up to
+/// `-99` after its time when there is one already: an existing file is never opened, and a
 /// journal left alone keeps its name taken.
 fn create_new(
     directory: &Path,
-    stem: &str,
+    named: &Named,
     container: RecordingContainer,
     outputs: &Arc<OutputsInUse>,
 ) -> Result<NewReplay, ReplaySaveError> {
     let extension = container.extension();
     for attempt in 1..=MAX_NAMES {
-        let media = if attempt == 1 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem}-{attempt}.{extension}")
-        };
+        let media = named.file(attempt, extension);
         let path = directory.join(&media);
         if path.exists() || journal_path_for(&path).exists() {
             continue;
@@ -1481,6 +1549,9 @@ mod tests {
         }
         assert_eq!(replay_stem(TIME), "Replay 2026-12-22 14-03-05");
     }
+
+    /// Clips named and sorted by game (ADR-0389).
+    mod games;
 
     /// A save under its free-space watch (ADR-0261).
     mod space;

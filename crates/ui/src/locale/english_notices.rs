@@ -217,6 +217,30 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeDelayClipFailedBody,
         "It could not be written. Check the recordings folder and the free disk space.",
     ),
+    (
+        Key::SystemNoticeClipsNear,
+        "Clips are near their limit",
+    ),
+    (
+        Key::SystemNoticeClipsNearBody,
+        "The next clips move the oldest to the Recycle Bin. Favorites stay. The limit is in Settings.",
+    ),
+    (
+        Key::SystemNoticeClipsRemoved,
+        "Oldest clips moved",
+    ),
+    (
+        Key::SystemNoticeClipsRemovedBody,
+        "Clips took more than their limit. The oldest are in the Recycle Bin.",
+    ),
+    (
+        Key::SystemNoticeClipsNotRemoved,
+        "Clips are over their limit",
+    ),
+    (
+        Key::SystemNoticeClipsNotRemovedBody,
+        "None could be moved to the Recycle Bin. Delete some in the Library, or change the limit.",
+    ),
     // The window names the channel (ADR-0348).
     (
         Key::NotifyTitleNotSet,
