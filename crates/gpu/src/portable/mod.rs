@@ -18,6 +18,7 @@
 
 mod device;
 mod engine;
+mod layout;
 mod passes;
 mod upload;
 
