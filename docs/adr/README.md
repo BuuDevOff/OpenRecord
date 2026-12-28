@@ -294,6 +294,7 @@ supersede an earlier one; we never edit history.
 | [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
 | [0386](0386-apples-encoders-through-videotoolbox-and-audiotoolbox.md) | Apple's encoders through VideoToolbox and AudioToolbox | Proposed |
+| [0387](0387-core-audio-devices-and-process-taps.md) | Core Audio devices and process taps | Proposed |
 
 ## Writing a new ADR
 

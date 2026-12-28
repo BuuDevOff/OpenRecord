@@ -3,10 +3,10 @@
 //! This crate implements the device side of the audio ports declared in
 //! `openrecord_application::ports::audio`: endpoint enumeration, capture
 //! and loopback streams, device notifications and real-time thread
-//! promotion. Today the Windows backend (WASAPI) is the only real one;
-//! PipeWire (Linux) and Core Audio (macOS) will live in their own
-//! per-OS modules. Elsewhere [`unsupported::UnsupportedBackend`] reports
-//! that audio devices are not available.
+//! promotion. Windows has WASAPI and macOS Core Audio (ADR-0387);
+//! PipeWire (Linux) will live in its own per-OS module. Elsewhere
+//! [`unsupported::UnsupportedBackend`] reports that audio devices are not
+//! available.
 //!
 //! Unsafe code is denied at the crate root and allowed only inside the
 //! per-OS FFI modules, where every `unsafe` block states why it is sound.
@@ -22,8 +22,11 @@ use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
 use openrecord_media_core::MediaClock;
 
 pub mod app_audio;
+#[cfg(target_os = "macos")]
+pub mod coreaudio;
 pub mod details;
 pub mod format;
+pub mod mac_audio;
 pub mod period;
 pub mod unsupported;
 #[cfg(windows)]
@@ -37,7 +40,11 @@ pub fn default_backend(clock: Arc<dyn MediaClock>) -> Arc<dyn AudioDeviceBackend
     {
         Arc::new(wasapi::WasapiBackend::new(clock, default_realtime()))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(coreaudio::CoreAudioBackend::new(clock))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         // No backend reads the clock here yet.
         drop(clock);
@@ -45,15 +52,19 @@ pub fn default_backend(clock: Arc<dyn MediaClock>) -> Arc<dyn AudioDeviceBackend
     }
 }
 
-/// The real-time thread service of this platform: MMCSS on Windows, none
-/// elsewhere yet.
+/// The real-time thread service of this platform: MMCSS on Windows, the
+/// time-constraint policy on macOS, none elsewhere yet.
 #[must_use]
 pub fn default_realtime() -> Arc<dyn RealtimeThreads> {
     #[cfg(windows)]
     {
         Arc::new(wasapi::MmcssThreads)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(coreaudio::TimeConstraintThreads)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Arc::new(openrecord_application::ports::audio::NoRealtimeThreads)
     }
