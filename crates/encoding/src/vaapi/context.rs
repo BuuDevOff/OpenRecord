@@ -57,6 +57,8 @@ pub struct Context {
     size: (u32, u32),
     /// Whether the driver sets the status of a coded buffer.
     status: bool,
+    /// Whether pictures are written into the surfaces' own memory.
+    direct: bool,
 }
 
 impl Context {
@@ -81,6 +83,7 @@ impl Context {
             // Mesa up to version 22 at least leaves the field as the
             // memory was (`vlVaMapBuffer`).
             status: !entry.is_mesa(),
+            direct: entry.shows_surfaces(),
         };
         let va = Arc::clone(&this.display.va);
         let handle = this.display.handle;
@@ -190,14 +193,13 @@ impl Context {
     /// Copy `picture` into the surface of `slot`, its last column and row
     /// repeated up to whole macroblocks.
     ///
-    /// Straight into the surface's memory where the driver shows it, as
-    /// most applications do; Mesa's Direct3D 12 driver 22.3 also encodes
-    /// old luma after `vaPutImage`. Through an image of ours elsewhere.
+    /// Straight into the surface's memory where that is safe
+    /// ([`VaEntry::shows_surfaces`]), through an image of ours elsewhere.
     pub fn upload(&mut self, slot: usize, picture: Nv12<'_>) -> Result<(), EncoderError> {
         let surface = self.input(slot);
         let va = Arc::clone(&self.display.va);
         let handle = self.display.handle;
-        if self.image.is_none() {
+        if self.direct {
             let mut image = sys::VAImage::zeroed();
             // SAFETY: a surface of this display that no picture in flight
             // uses.
@@ -212,10 +214,12 @@ impl Context {
                 }
             }
             tracing::debug!("the driver does not show its surfaces; copying through an image");
-            self.image = Some(self.nv12_image()?);
+            self.direct = false;
         }
-        let Some(image) = self.image else {
-            return Err(backend_error("no way to copy a picture".to_owned()));
+        let image = if let Some(image) = self.image {
+            image
+        } else {
+            *self.image.insert(self.nv12_image()?)
         };
         self.fill(&image, Layout::of(&image, self.size)?, picture)?;
         let (width, height) = self.size;

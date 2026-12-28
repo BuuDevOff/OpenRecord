@@ -65,6 +65,18 @@ impl VaEntry {
     pub fn is_mesa(&self) -> bool {
         self.driver.contains("Mesa")
     }
+
+    /// Whether pictures may be written straight into the memory of the
+    /// driver's surfaces (`vaDeriveImage`).
+    ///
+    /// Not with Mesa: up to version 22 at least it describes both planes and
+    /// maps the first one only, unless the card keeps them in one piece, and
+    /// nothing in its answer says which. Its Direct3D 12 driver is the
+    /// exception, and has to be: it encodes old luma after `vaPutImage`.
+    #[must_use]
+    pub fn shows_surfaces(&self) -> bool {
+        !self.is_mesa() || self.driver.contains("D3D12")
+    }
 }
 
 /// Why a render node, or the whole computer, encodes nothing here.
@@ -353,6 +365,21 @@ mod tests {
             amd.preset_parameters(QualityPreset::Balanced),
             "quality level 3"
         );
+    }
+
+    #[test]
+    fn only_a_driver_known_to_map_both_planes_is_written_to() {
+        for (driver, shown) in [
+            (
+                "Intel iHD driver for Intel(R) Gen Graphics - 23.1.1 ()",
+                true,
+            ),
+            ("Mesa Gallium driver 22.3.6 for AMD Radeon RX 6600", false),
+            ("Mesa Gallium driver 22.3.6 for D3D12 (AMD Radeon)", true),
+        ] {
+            let entry = entry(VideoCodec::H264, "a", driver);
+            assert_eq!(entry.shows_surfaces(), shown, "{driver}");
+        }
     }
 
     #[test]

@@ -56,13 +56,13 @@ const INTEL: Driver = Driver {
     fails: 0,
 };
 
-/// As Mesa's: no header asked for, no quality mode, surfaces not shown.
+/// As Mesa's: no header asked for, no quality mode, and surfaces it shows
+/// although only their first plane can be written.
 const MESA: Driver = Driver {
     name: "Mesa Gallium driver for a test",
     packed: 0,
     rates: RATE_CBR | RATE_VBR | RATE_CQP,
     levels: 1,
-    derives: false,
     status: 0x7FFF_FFFF,
     ..INTEL
 };
@@ -306,9 +306,10 @@ fn a_driver_that_writes_no_parameter_sets_gets_ours_in_the_packets() {
         "luma=1 seq(120x68,crop0,4,level42) rate(6000000,100%,q0,reset0) hrd(6000000) fps(60/1) \
          pic(I,num0,poc0,qp26) slice(2,n8160,qp+0)"
     );
-    // Its surfaces are not shown: one image serves every picture.
-    let images = fake.text(b"fake_log").matches("image 1920x1088").count();
-    assert_eq!(images, 1);
+    // One image serves every picture, and no surface is written to.
+    let log = fake.text(b"fake_log");
+    assert_eq!(log.matches("image 1920x1088").count(), 1);
+    assert_eq!(log.matches("derive").count(), 0);
     drop(encoder);
     fake.finish();
 }
@@ -351,6 +352,27 @@ fn a_new_bitrate_goes_to_the_running_encoder_and_a_new_mode_to_another() {
         cbr(2_000),
     );
     assert!(trial.is_ok(), "{trial:?}");
+    fake.finish();
+}
+
+#[test]
+fn a_driver_that_does_not_show_its_surfaces_gets_an_image() {
+    let driver = Driver {
+        derives: false,
+        ..INTEL
+    };
+    let Some(fake) = Fake::build("image", driver) else {
+        return;
+    };
+    let mut encoder = fake.backend().open(config(VideoCodec::H264, CBR)).unwrap();
+    let mut packets = feed(&mut encoder, 1..4);
+    encoder.flush(&mut packets).unwrap();
+    let pictures = fake.pictures();
+    assert!(pictures[3].starts_with("luma=3 "), "{}", pictures[3]);
+    let log = fake.text(b"fake_log");
+    assert_eq!(log.matches("derive").count(), 1, "asked once");
+    assert_eq!(log.matches("image 1920x1088").count(), 1);
+    drop(encoder);
     fake.finish();
 }
 

@@ -36,8 +36,13 @@ and no patented codec shipped by the project.
    them.
 7. **A new bitrate goes to the running encoder.** Another rate control opens a
    second one, refused if its record differs from the running stream's.
-8. **Pictures go straight into the surface's memory** (`vaDeriveImage`), and
-   through `vaPutImage` only where a driver refuses.
+8. **Pictures go straight into the surface's memory** (`vaDeriveImage`), or
+   through an image (`vaPutImage`) where a driver refuses. With Mesa always
+   through an image: version 22 describes both planes and may map only the
+   first. Its Direct3D 12 driver is written to directly, because it encoded
+   old luma after `vaPutImage`.
+9. **Mesa's status of a coded buffer is not read**: version 22 leaves it as
+   the memory was.
 
 ## Consequences
 
@@ -49,7 +54,10 @@ and no patented codec shipped by the project.
   memory. The caller keeps the answer.
 - `vaSyncSurface` has no time limit: a card that hangs holds the encoder
   thread.
-- A frame is copied once by the processor. Reading GPU surfaces is later work.
+- A constant bitrate is held as the driver holds it. The Radeon tried gave
+  half the H.264 bitrate for four seconds, then all of it; ffmpeg gets the
+  same from it.
+- A frame is copied by the processor. Reading GPU surfaces is later work.
 
 ## Alternatives considered
 
@@ -71,7 +79,12 @@ and no patented codec shipped by the project.
   the calls, the references and that nothing is left.
 - `vaapi_live` ran on Mesa 22.3.6's Direct3D 12 driver in a container over
   WSL2, on an AMD Radeon and an NVIDIA RTX 3090 Ti: H.264 and HEVC, four rate
-  controls, 1920x1080 and 1000x562, changes of rate, decoded by ffmpeg.
-- Not run: any native Linux driver (Intel's `iHD`, AMD's `radeonsi`), the
-  low power entry point, the ICQ mode. H.264 headers written for a driver only
-  met the libva without a card.
+  controls, 1920x1080 and 1000x562, changes of rate, decoded by ffmpeg. There,
+  Microsoft's `libd3d12core.so` crashed the process when a thread that had
+  used it ended after the display was closed. The runs passed with that
+  library loaded beforehand (`LD_PRELOAD`). Not seen elsewhere, nor looked for
+  on a native driver.
+- Not run: any native Linux driver (Intel's `iHD`, AMD's `radeonsi`), so
+  neither the copy through an image on a card, the low power entry point, the
+  ICQ mode, nor HEVC predicted from both lists. H.264 headers written for a
+  driver only met the libva without a card.

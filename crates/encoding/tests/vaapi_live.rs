@@ -8,6 +8,10 @@
 //! `OPENRECORD_VAAPI_DEVICE=/dev/dri/renderD129` picks a card,
 //! `OPENRECORD_VAAPI_KEEP=<folder>` keeps the streams. It opens no window
 //! and encodes a few seconds of a drawn picture.
+//!
+//! In a container over WSL2 (`LIBVA_DRIVER_NAME=d3d12`), Microsoft's library
+//! crashes when a test's thread ends unless it is loaded beforehand:
+//! `LD_PRELOAD=libd3d12core.so`.
 #![cfg(target_os = "linux")]
 
 use std::path::PathBuf;

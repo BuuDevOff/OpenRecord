@@ -206,6 +206,7 @@ VAStatus vaCreateImage(VADisplay d, VAImageFormat *f, int w, int h, VAImage *ima
 VAStatus vaDeriveImage(VADisplay d, VASurfaceID id, VAImage *image) {
     struct object *surface = get(id, SURFACE);
     CHECK(!surface->in_flight);
+    LOG("derive\n");
     if (!derives) return VA_STATUS_ERROR_OPERATION_FAILED;
     nv12(image, surface->size & 0xFFFF, surface->size >> 16, id);
     return VA_STATUS_SUCCESS;
