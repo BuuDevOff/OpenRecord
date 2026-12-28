@@ -1134,6 +1134,7 @@ keys! {
     ServiceTheSignInHasExpiredOr = "service.the_sign_in_has_expired_or",
     ServiceThePlatformGaveNoWayTo = "service.the_platform_gave_no_way_to",
     ServiceSecureCredentialStorageFailed = "service.secure_credential_storage_failed",
+    ServiceNoSecretService = "service.no_secret_service",
     ServiceTheSystemRandomSourceFailed = "service.the_system_random_source_failed",
     ServiceTheFileIsAnObsCollection = "service.the_file_is_an_obs_collection",
     ServiceARecordingIsRunningStopIt = "service.a_recording_is_running_stop_it",

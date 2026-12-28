@@ -131,6 +131,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::ServiceTheSignInHasExpiredOr,
     Key::ServiceThePlatformGaveNoWayTo,
     Key::ServiceSecureCredentialStorageFailed,
+    Key::ServiceNoSecretService,
     Key::ServiceTheSystemRandomSourceFailed,
     Key::ServiceARecordingIsRunningStopIt,
     Key::ServiceAStreamIsRunningEndIt,
@@ -1867,6 +1868,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceSecureCredentialStorageFailed,
         "secure credential storage failed",
+    ),
+    (
+        Key::ServiceNoSecretService,
+        "secure credential storage is unavailable: no Secret Service, such as GNOME Keyring or KWallet, answers in this session",
     ),
     (
         Key::ServiceTheSystemRandomSourceFailed,

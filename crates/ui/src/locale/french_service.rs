@@ -1807,6 +1807,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "le coffre d’identifiants du système n’a pas répondu",
     ),
     (
+        Key::ServiceNoSecretService,
+        "le coffre d’identifiants du système est introuvable : ni GNOME Keyring ni KWallet ne répond dans cette session",
+    ),
+    (
         Key::ServiceTheSystemRandomSourceFailed,
         "la source de hasard du système n’a pas répondu",
     ),

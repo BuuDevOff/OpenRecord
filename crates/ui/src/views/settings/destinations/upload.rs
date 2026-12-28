@@ -24,13 +24,15 @@ use openrecord_application::ports::live::upload::{RelaySettings, MAX_UPLOAD_KBPS
 use openrecord_application::services::destinations::{
     StreamKeyChange, MAX_INGEST_URL_BYTES, MAX_STREAM_KEY_BYTES,
 };
-use openrecord_application::services::live::relay::{validate_relay_url, UploadService};
+use openrecord_application::services::live::relay::{
+    validate_relay_url, RelayError, UploadService,
+};
 
 use crate::components::{
     button, field, toggle, ButtonKind, FieldMessage, FieldState, TextInput, TextInputEvent,
     SWITCH_RADIUS,
 };
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -45,6 +47,15 @@ const SPEED_BYTES: usize = 16;
 const URL_BYTES: usize = 2 * MAX_INGEST_URL_BYTES;
 /// Room in the key field, for the same reason.
 const KEY_BYTES: usize = 2 * MAX_STREAM_KEY_BYTES;
+
+/// Why the service failed or refused: what a store said comes without the
+/// layers it went through.
+fn why(error: &RelayError) -> Reason {
+    match error {
+        RelayError::Storage(error) => Reason::from(error),
+        refused => Reason::of(refused),
+    }
+}
 
 /// The speed typed as `typed`: `None` when the field is empty, or why
 /// it cannot be saved.
@@ -88,7 +99,7 @@ pub(super) enum Notice {
     Saved,
     /// It was not, for a reason in the service's words, which never
     /// repeat a URL or a key.
-    NotSaved(String),
+    NotSaved(Reason),
 }
 
 /// The three fields and their subscriptions, which live and die with
@@ -119,7 +130,7 @@ enum Change {
 #[derive(Debug, Default)]
 pub(in crate::views::settings) struct UploadSection {
     /// The last read; `None` until the first answer.
-    pub(super) read: Option<Result<Saved, String>>,
+    pub(super) read: Option<Result<Saved, Reason>>,
     /// Reads and writes started: a read's answer is taken only if
     /// nothing started after it.
     issued: u64,
@@ -189,7 +200,11 @@ impl SettingsView {
             Some(Err(reason)) => {
                 return panel.child(error_note(
                     "upload-read-error",
-                    fill(Key::UploadReadFailed, language, &[("reason", reason)]),
+                    fill(
+                        Key::UploadReadFailed,
+                        language,
+                        &[("reason", &reason.said_in(language))],
+                    ),
                     palette,
                 ));
             }
@@ -217,7 +232,11 @@ impl SettingsView {
                     .into_any_element(),
                 Notice::NotSaved(reason) => error_note(
                     "upload-not-saved",
-                    fill(Key::UploadNotSaved, language, &[("reason", reason)]),
+                    fill(
+                        Key::UploadNotSaved,
+                        language,
+                        &[("reason", &reason.said_in(language))],
+                    ),
                     palette,
                 )
                 .debug_selector(|| "upload-not-saved".to_owned())
@@ -481,7 +500,7 @@ impl SettingsView {
                         Change::Enabled(on) => service.set_relay_enabled(on),
                         Change::Remove => service.remove_relay(),
                     }
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| why(&error))
                 })
                 .await;
             view.update(cx, |view, cx| {
@@ -523,11 +542,7 @@ impl SettingsView {
                     })
                 })
                 .await
-                .map_err(
-                    |error: openrecord_application::services::live::relay::RelayError| {
-                        error.to_string()
-                    },
-                );
+                .map_err(|error: RelayError| why(&error));
             view.update(cx, |view, cx| {
                 if view.destinations.upload.issued != sequence {
                     return;

@@ -17,7 +17,7 @@ use openrecord_domain::stream::profile::{
 use openrecord_domain::stream::simultaneous::Terms;
 
 use super::form::protocol_label;
-use crate::locale::{say, Key, Reason, Sentence};
+use crate::locale::{say, Key, Language, Reason, Sentence};
 
 /// The key of what `platform` asks for, if the catalog of strings has it.
 fn restrictions_key(platform: &str) -> Option<Key> {
@@ -249,7 +249,13 @@ pub(super) fn refusal(error: &DestinationError) -> Reason {
             Sentence::new(Key::DestWhyStorage).with_reason("error", error)
         }
     };
-    Reason::new(error, said)
+    let mut own = error.to_string();
+    if let DestinationError::Storage(stored) = error {
+        // What a store said, without the layer it came from.
+        let words = Reason::from(stored).said_in(Language::English);
+        own = own.replacen(&stored.to_string(), &words, 1);
+    }
+    Reason::new(own, said)
 }
 
 #[cfg(test)]
@@ -260,7 +266,7 @@ mod tests {
     use openrecord_domain::stream::simultaneous::DOCUMENTED;
 
     use super::*;
-    use crate::locale::{text, Language};
+    use crate::locale::text;
 
     #[test]
     fn every_platform_note_is_in_both_languages_and_its_english_is_the_catalog_s() {
@@ -317,6 +323,10 @@ mod tests {
             );
         }
         let stored = DestinationError::Storage(ApplicationError::Adapter("disk full".to_owned()));
+        assert_eq!(
+            refusal(&stored).said_in(Language::English),
+            "storage failed: disk full"
+        );
         assert_eq!(
             refusal(&stored).said_in(Language::French),
             "l’enregistrement a échoué\u{a0}: le disque est plein"

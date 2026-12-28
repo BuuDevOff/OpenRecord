@@ -274,10 +274,25 @@ fn a_relay_key_that_cannot_be_stored_is_said_without_the_key() {
     let Some(Notice::NotSaved(reason)) = notice(&view, &cx) else {
         panic!("the save failed: {:?}", notice(&view, &cx));
     };
+    let reason = reason.to_string();
     assert!(!reason.contains(KEY) && !reason.contains(URL), "{reason}");
     assert!(cx.debug_bounds("upload-not-saved").is_some());
     // The settings were put back: no relay without its key.
     assert_eq!(upload.settings().expect("readable").relay, None);
+}
+
+#[test]
+fn a_linux_session_without_a_keyring_is_told_so_plainly() {
+    let store = "secure credential storage is unavailable: no Secret Service, such as GNOME \
+                 Keyring or KWallet, answers in this session";
+    let reason = why(&RelayError::Storage(ApplicationError::Adapter(
+        store.to_owned(),
+    )));
+    assert_eq!(reason.said_in(Language::English), store);
+    let french = reason.said_in(Language::French);
+    assert!(french.contains("ni GNOME Keyring ni KWallet"), "{french}");
+    let refused = why(&RelayError::NoRelay);
+    assert_ne!(refused.said_in(Language::French), refused.to_string());
 }
 
 #[test]
