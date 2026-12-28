@@ -53,6 +53,11 @@ program of the computer can drive it. The protocol is our own code; `serde_json`
   before the page and looks at what comes back.
 - With no browser, the source names the ones that can be installed.
 
+Run on 2026-12-28 with Chromium 156 and Edge 159 of their packages in Debian
+12, and with Chrome 159, a Chromium build and Chromium's snap on GitHub's
+Ubuntu 26.04. Edge refused to start its sandbox there, whose files that image
+changes, and no page was drawn. Brave and Vivaldi were not run.
+
 ### macOS
 
 The page's process holds a `WKWebView` with a data store in memory. WebKit
