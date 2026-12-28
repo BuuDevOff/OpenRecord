@@ -16,6 +16,7 @@ use openrecord_application::ports::clip_player::{
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::PreviewFrame;
 use openrecord_application::ports::recording_library::{LibraryEntry, LibraryKind, LibraryState};
+use openrecord_application::ports::remux::edit::TallFrame;
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::picture_fit::Fitted;
 use openrecord_application::services::remux::RemuxFailure;
@@ -106,9 +107,9 @@ impl ClipPlayer for FakePlayer {
     fn picture(&self) -> Option<Arc<PreviewFrame>> {
         (self.state.lock().unwrap().phase == ClipPhase::Ready).then(|| {
             Arc::new(PreviewFrame {
-                width: 4,
-                height: 2,
-                bgra: Arc::from(vec![128; 32]),
+                width: 64,
+                height: 36,
+                bgra: Arc::from(vec![128; 64 * 36 * 4]),
                 sequence: 1,
             })
         })
@@ -885,4 +886,67 @@ fn a_system_that_encodes_no_picture_again_keeps_the_keyframe_cut() {
     assert_eq!(opened.remux.exact.lock().unwrap().len(), 0);
     opened.click("library-trim-save");
     assert_eq!(opened.cuts(), [part]);
+}
+
+#[test]
+fn a_vertical_version_is_framed_over_the_picture_and_saved() {
+    let mut opened = opened();
+    opened.click("library-line-0");
+    opened.click("library-tall-open");
+    assert!(opened.is_drawn("library-tall-frame"));
+    let place = |opened: &mut Opened, id| opened.cx.debug_bounds(id).expect("it is drawn");
+    let frame = place(&mut opened, "library-tall-frame");
+    let shape = f32::from(frame.size.width) / f32::from(frame.size.height);
+    assert!((shape - 9.0 / 16.0).abs() < 0.01, "{shape}");
+    let picture = place(&mut opened, "library-tall");
+    let middle = |place: gpui::Bounds<gpui::Pixels>| f32::from(place.center().x);
+    assert!((middle(frame) - middle(picture)).abs() < 1.0);
+
+    // The frame has the focus: the keyboard moves it, then saves.
+    press(&mut opened.cx, "end");
+    let right = place(&mut opened, "library-tall-frame");
+    assert!(f32::from((right.right() - picture.right()).abs()) < 1.0);
+    press(&mut opened.cx, "left");
+    opened.asked();
+    opened.click("library-tall-save");
+    assert_eq!(
+        *opened.remux.tall.lock().unwrap(),
+        [(
+            (Duration::ZERO, Duration::from_secs(601)),
+            TallFrame::new(980)
+        )],
+        "the whole video when no part is chosen"
+    );
+    assert!(!opened.is_drawn("library-tall-frame"));
+    assert!(opened.is_drawn("library-message"));
+
+    // Of the part chosen; a press moves the frame and does not play.
+    let part = a_part_chosen(&mut opened);
+    opened.click("library-tall-open");
+    opened.asked();
+    opened.click("library-tall");
+    assert_eq!(opened.asked(), [""; 0]);
+    opened.click("library-tall-save");
+    let last = opened.remux.tall.lock().unwrap().last().copied();
+    assert_eq!(last, Some((part, TallFrame::MIDDLE)));
+
+    // Escape takes the frame away, and only then closes the file.
+    opened.click("library-tall-open");
+    press(&mut opened.cx, "escape");
+    assert!(!opened.is_drawn("library-tall-frame"));
+    assert!(opened.is_drawn("library-panel"));
+    // The first one hides the tooltip of the button that has the focus.
+    press(&mut opened.cx, "escape");
+    press(&mut opened.cx, "escape");
+    assert!(!opened.is_drawn("library-panel"));
+    assert_eq!(opened.remux.tall.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn no_vertical_version_is_framed_where_nothing_encodes_it() {
+    let mut opened = opened();
+    opened.remux.no_edits.store(true, Ordering::SeqCst);
+    opened.click("library-line-0");
+    opened.click("library-tall-open");
+    assert!(!opened.is_drawn("library-tall-frame"));
 }

@@ -3482,6 +3482,34 @@ keys! {
     LibraryTrimOffer = "library.trim.offer",
     /// Library: save the part from the keyframe before.
     LibraryTrimOfferSave = "library.trim.offer.save",
+    /// Library: frame a vertical version of the video.
+    LibraryTall = "library.tall.open",
+    /// Library: what the vertical version is.
+    LibraryTallHint = "library.tall.open.hint",
+    /// Library: the video shows no picture yet.
+    LibraryTallNoPicture = "library.tall.no_picture",
+    /// Library: the video is not wider than a vertical one.
+    LibraryTallAlready = "library.tall.already",
+    /// Library: the frame over the picture, for a screen reader.
+    LibraryTallFrame = "library.tall.frame",
+    /// Library: where the frame is.
+    LibraryTallWhere = "library.tall.where",
+    /// Library: how to move the frame.
+    LibraryTallMove = "library.tall.move",
+    /// Library: save the vertical version.
+    LibraryTallSave = "library.tall.save",
+    /// Library: what saving it does.
+    LibraryTallSaveHint = "library.tall.save.hint",
+    /// Library: take the frame away.
+    LibraryTallCancelHint = "library.tall.cancel.hint",
+    /// Library: the vertical version was saved.
+    LibraryTallSaved = "library.tall.saved",
+    /// Library: the vertical version was cancelled.
+    LibraryTallCancelled = "library.tall.cancelled",
+    /// Library: the vertical version failed.
+    LibraryTallNotSaved = "library.tall.not_saved",
+    /// Library: a file is being written.
+    LibraryTrimSaving = "library.tall.saving",
     LibraryCloseFile = "library.close_file",
     LibraryPlayLater = "library.play_later",
     LibraryPlayer = "library.player",

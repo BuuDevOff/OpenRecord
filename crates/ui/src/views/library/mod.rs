@@ -9,7 +9,8 @@
 //! deletes in one place. The grid takes the whole tab until a file is
 //! chosen: a panel beside it then shows the file in the [`clip`] player or
 //! the [`photo`] viewer, with what can be done with it. Close, or Escape,
-//! gives the room back to the grid.
+//! gives the room back to the grid. A vertical version is framed over the
+//! player's picture ([`framing`]).
 //!
 //! No file stays open for nothing: the player closes its file when the tab
 //! is left or the panel closed, when another list is shown and before a
@@ -17,8 +18,10 @@
 //! that plays on a card under the pointer.
 
 mod clip;
+mod framing;
 mod photo;
 mod scrub;
+mod tall;
 #[cfg(test)]
 mod tests;
 mod trim;
@@ -452,9 +455,10 @@ impl LibraryTab {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
             "escape" => {
-                let dropped = self.list.update(cx, |list, cx| {
-                    list.drop_question(window, cx) || list.choose_none(window, cx)
-                });
+                let dropped = self.drop_frame(window, cx)
+                    || self.list.update(cx, |list, cx| {
+                        list.drop_question(window, cx) || list.choose_none(window, cx)
+                    });
                 if !dropped {
                     return;
                 }

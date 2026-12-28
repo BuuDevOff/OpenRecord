@@ -696,6 +696,16 @@ impl RecordingRemuxer for UntilCancelled {
     ) -> Result<Remuxed, RemuxFailure> {
         self.remux(source, Container::Mp4, cancel)
     }
+
+    fn tall(
+        &self,
+        source: &Path,
+        _: (Duration, Duration),
+        _: TallFrame,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.remux(source, Container::Mp4, cancel)
+    }
 }
 
 impl RecordingStemExporter for UntilCancelled {
@@ -758,6 +768,14 @@ fn the_exit_cancels_a_library_conversion_and_a_stem_export_and_waits_for_them() 
         assert!(export_ends.join().unwrap().is_err());
     });
     // Nothing starts once the exit has begun.
+    let part = (Duration::ZERO, Duration::from_secs(1));
+    let clip = Path::new("clip.mp4");
+    let cancelled = Err(RemuxFailure::Remux(RemuxError::Cancelled));
+    assert_eq!(remux.cut_exact(clip, part, &cancel), cancelled);
+    assert_eq!(
+        remux.tall(clip, part, TallFrame::MIDDLE, &cancel),
+        cancelled
+    );
     assert_eq!(
         remux.remux(Path::new("clip.mp4"), Container::Mp4, &cancel),
         Err(RemuxFailure::Remux(RemuxError::Cancelled))

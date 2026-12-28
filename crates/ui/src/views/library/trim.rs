@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, Context, Div, FocusHandle, Role, SharedString, Window};
 
+use super::tall::TallStops;
 use super::{reachable, LibraryTab};
 use crate::components::{ghost_button, tooltip};
 use crate::locale::{fill, text, Key, Language};
@@ -28,6 +29,17 @@ pub(super) struct Trim {
     save_stop: FocusHandle,
     exact_stop: FocusHandle,
     pub(super) offer_stop: FocusHandle,
+    pub(super) tall: TallStops,
+}
+
+/// A button of the row: what it is called, says and may do.
+pub(super) struct Step {
+    pub(super) id: &'static str,
+    /// The tooltip's.
+    pub(super) tip: &'static str,
+    pub(super) label: Key,
+    pub(super) hint: Key,
+    pub(super) allowed: Allowed,
 }
 
 impl Trim {
@@ -40,6 +52,7 @@ impl Trim {
             save_stop: stop(),
             exact_stop: stop(),
             offer_stop: stop(),
+            tall: TallStops::new(stop),
         }
     }
 
@@ -50,7 +63,7 @@ impl Trim {
     }
 
     /// The part, in a file `length` long.
-    fn part(&self, length: Duration) -> (Duration, Duration) {
+    pub(super) fn part(&self, length: Duration) -> (Duration, Duration) {
         (
             self.start.unwrap_or_default(),
             self.end.unwrap_or(length).min(length),
@@ -58,7 +71,7 @@ impl Trim {
     }
 
     /// Whether the part can be saved, as far as the choice goes.
-    fn chosen(&self, length: Duration) -> Allowed {
+    pub(super) fn chosen(&self, length: Duration) -> Allowed {
         let (start, end) = self.part(length);
         if self.start.is_none() && self.end.is_none() {
             Allowed::No(Key::LibraryTrimNothing)
@@ -83,14 +96,17 @@ impl LibraryTab {
         let list = self.list.read(cx);
         let ready = list.cut(path)?;
         let cutting = list.is_cutting(path);
+        if let Some(row) = self.tall_row(path, ready, language, palette, window, cx) {
+            return Some(row);
+        }
         let length = self.clip.read(cx).length();
         let (start, end) = self.trim.part(length);
-        let said: SharedString = fill(
-            Key::LibraryTrimPart,
-            language,
-            &[("start", &clock(start)), ("end", &clock(end))],
-        )
-        .into();
+        let said: SharedString = if cutting {
+            text(Key::LibraryTrimSaving, language).into()
+        } else {
+            let part = [("start", &*clock(start)), ("end", &*clock(end))];
+            fill(Key::LibraryTrimPart, language, &part).into()
+        };
         let shown = &*window;
         let mark = |id: &'static str, label, focus, first: bool| {
             let label = text(label, language);
@@ -135,6 +151,7 @@ impl LibraryTab {
         let save = self.save_button(cutting, allowed, language, palette, window, cx);
         // While a part is saved, the only thing to do is cancel it.
         let exact = (!cutting).then(|| self.exact_button(allowed, language, palette, window, cx));
+        let tall = (!cutting).then(|| self.tall_button(ready, language, palette, window, cx));
         let offer = self.offer_row(path, ready, language, palette, window, cx);
         let row = div()
             .flex()
@@ -154,7 +171,8 @@ impl LibraryTab {
                     .child(said),
             )
             .child(save)
-            .children(exact);
+            .children(exact)
+            .children(tall);
         Some(
             div()
                 .flex()
@@ -175,38 +193,58 @@ impl LibraryTab {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> gpui::Stateful<Div> {
-        let label = text(Key::LibraryTrimExact, language);
-        let allowed = if LibraryView::cuts_exactly(cx) {
-            allowed
-        } else {
-            Allowed::No(Key::LibraryEditsUnavailable)
+        let step = Step {
+            id: "library-trim-exact",
+            tip: "library-trim-exact-tip",
+            label: Key::LibraryTrimExact,
+            hint: Key::LibraryTrimExactHint,
+            allowed: if LibraryView::encodes_again(cx) {
+                allowed
+            } else {
+                Allowed::No(Key::LibraryEditsUnavailable)
+            },
         };
-        let hint = allowed.reason().unwrap_or(Key::LibraryTrimExactHint);
-        let hint = text(hint, language);
-        let disabled = allowed != Allowed::Yes;
+        let focus = &self.trim.exact_stop;
+        Self::step_button(
+            &step,
+            focus,
+            (language, palette),
+            window,
+            cx,
+            |tab, _, cx| {
+                tab.save_part(Keep::Exactly, cx);
+            },
+        )
+    }
+
+    /// The button of `step`, which does `act`; disabled, it says why.
+    pub(super) fn step_button(
+        step: &Step,
+        focus: &FocusHandle,
+        (language, palette): (Language, &Palette),
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let id = step.id;
+        let label = text(step.label, language);
+        let hint = text(step.allowed.reason().unwrap_or(step.hint), language);
+        let disabled = step.allowed != Allowed::Yes;
         let button = reachable(
-            ghost_button("library-trim-exact", false, disabled, palette)
+            ghost_button(id, false, disabled, palette)
                 .role(Role::Button)
                 .aria_label(label)
                 .aria_description(hint)
                 .child(label),
-            &self.trim.exact_stop,
+            focus,
             palette,
             window,
         )
         .when(!disabled, |button| {
-            button.on_click(cx.listener(|tab, _, _, cx| tab.save_part(Keep::Exactly, cx)))
+            button.on_click(cx.listener(move |tab, _, window, cx| act(tab, window, cx)))
         })
-        .debug_selector(|| "library-trim-exact".to_owned());
-        tooltip(
-            button,
-            "library-trim-exact-tip",
-            hint,
-            &self.trim.exact_stop,
-            palette,
-            window,
-            cx,
-        )
+        .debug_selector(move || id.to_owned());
+        tooltip(button, step.tip, hint, focus, palette, window, cx)
     }
 
     /// After a part that could not be exact: the same one from a keyframe.

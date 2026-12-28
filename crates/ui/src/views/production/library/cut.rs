@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui::Context;
 use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::ports::remux::edit::TallFrame;
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::services::remux::RemuxFailure;
 
@@ -23,6 +24,9 @@ pub(in crate::views) enum Keep {
     FromKeyframe,
     /// From its exact frame: what that needs is encoded again.
     Exactly,
+    /// Every picture encoded again, cut to this frame: a vertical version
+    /// (`TASK.md` 18.4c, ADR-0406).
+    Tall(TallFrame),
 }
 
 /// A part that could not start on its exact frame, and can still be saved
@@ -38,18 +42,21 @@ pub(super) struct Offer {
 fn cut_said(
     path: &Path,
     result: Result<Remuxed, RemuxFailure>,
+    keep: Keep,
     language: Language,
 ) -> (Outcome, Option<Notification>) {
+    let tall = matches!(keep, Keep::Tall(_));
     match result {
         Ok(cut) => {
             let name = name_of(&cut.output);
-            (Outcome::PartSaved { name }, None)
+            (Outcome::PartSaved { name, tall }, None)
         }
-        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (Outcome::PartCancelled, None),
+        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (Outcome::PartCancelled { tall }, None),
         Err(failure) => {
             let outcome = Outcome::PartNotSaved {
                 name: name_of(path),
                 failure: failure.to_string(),
+                tall,
             };
             let told = Notification::new(NotificationTone::Failure, outcome.say(language))
                 .with_details(failure.to_string());
@@ -70,8 +77,8 @@ impl LibraryView {
         self.model.is_cutting(path)
     }
 
-    /// Whether a part can start on its exact frame here.
-    pub(in crate::views) fn cuts_exactly(cx: &gpui::App) -> bool {
+    /// Whether the pictures of a video can be encoded again here.
+    pub(in crate::views) fn encodes_again(cx: &gpui::App) -> bool {
         cx.try_global::<UiServices>()
             .and_then(|services| services.media.remux.as_ref())
             .is_some_and(|remux| remux.edits())
@@ -111,10 +118,11 @@ impl LibraryView {
                     let result = match keep {
                         Keep::FromKeyframe => remux.cut(&path, part, &token),
                         Keep::Exactly => remux.cut_exact(&path, part, &token),
+                        Keep::Tall(frame) => remux.tall(&path, part, frame, &token),
                     };
                     let offer = matches!(&result, Err(failure) if keep == Keep::Exactly
                         && failure.leaves_keyframes());
-                    let (message, told) = cut_said(&path, result, language);
+                    let (message, told) = cut_said(&path, result, keep, language);
                     (message, told, offer.then_some(Offer { path, part }))
                 })
                 .await;

@@ -21,7 +21,9 @@ use gpui::{
 use openrecord_application::ports::clip_player::{
     ClipPhase, ClipPlayer, ClipSoundState, ClipState,
 };
+use openrecord_application::ports::remux::edit::TallFrame;
 
+use super::framing::frame_over;
 use super::scrub::{position_for_key, scrub};
 use crate::components::{icon_button, slider, tooltip, IconName, OnChange};
 use crate::exposure::Exposed;
@@ -67,6 +69,11 @@ pub(super) struct ClipView {
     scrub: FocusHandle,
     mute: FocusHandle,
     loudness: FocusHandle,
+    /// The frame of a vertical version, while one is framed.
+    framing: Option<TallFrame>,
+    pub(super) framing_stop: FocusHandle,
+    /// The room for the picture, in the window's pixels, as last laid out.
+    laid_out: Rc<Cell<(f32, f32)>>,
 }
 
 impl std::fmt::Debug for ClipView {
@@ -113,6 +120,9 @@ impl ClipView {
             scrub: stop(),
             mute: stop(),
             loudness: stop(),
+            framing: None,
+            framing_stop: stop(),
+            laid_out: Rc::default(),
         }
     }
 
@@ -131,6 +141,7 @@ impl ClipView {
         }
         self.file = file;
         self.left_at = None;
+        self.framing = None;
         self.open(window, cx);
     }
 
@@ -342,6 +353,35 @@ impl ClipView {
         self.state.position
     }
 
+    /// Width and height of the picture shown, which has the shape of the
+    /// video's.
+    pub(super) fn picture_size(&self) -> Option<(u32, u32)> {
+        let shown = self.picture.as_ref()?.1.size(0);
+        let pixels = |side: gpui::DevicePixels| u32::try_from(side.0).ok();
+        Some((pixels(shown.width)?, pixels(shown.height)?))
+    }
+
+    /// The frame of a vertical version, while one is framed.
+    pub(super) fn framing(&self) -> Option<TallFrame> {
+        self.framing
+    }
+
+    /// Frame a vertical version, from the middle, or no longer.
+    pub(super) fn frame(&mut self, on: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.framing = on.then_some(TallFrame::MIDDLE);
+        if on {
+            window.focus(&self.framing_stop, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn move_frame(&mut self, to: TallFrame, cx: &mut Context<'_, Self>) {
+        if self.framing.is_some_and(|at| at != to) {
+            self.framing = Some(to);
+            cx.notify();
+        }
+    }
+
     /// How long the file is: what it says, else what the list read in it (a
     /// fragmented MP4 says nothing at its start), and never less than where
     /// it was played to.
@@ -491,6 +531,55 @@ impl ClipView {
         )
     }
 
+    /// The frame of a vertical version, laid over the picture.
+    fn framed(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        self.framing
+            .zip(self.picture_size())
+            .and_then(|(at, picture)| {
+                let place = (picture, self.laid_out.get());
+                frame_over(
+                    at,
+                    place,
+                    &self.framing_stop,
+                    (language, palette),
+                    window,
+                    cx,
+                )
+            })
+    }
+
+    /// Measures the room for the picture where it is laid out.
+    fn measure(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        let room = Rc::clone(&self.room);
+        let laid_out = Rc::clone(&self.laid_out);
+        let view = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, _| {
+                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if laid_out.replace(size) != size {
+                    // The frame over the picture is laid out from this.
+                    window.on_next_frame(move |_, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            if view.framing.is_some() {
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+                room.set(super::physical(size, window.scale_factor()));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     #[cfg(test)]
     pub(super) fn state(&self) -> &ClipState {
         &self.state
@@ -510,16 +599,8 @@ impl Render for ClipView {
                 .object_fit(ObjectFit::Contain)
                 .debug_selector(|| "library-picture".to_owned())
         });
-        let room = Rc::clone(&self.room);
-        let measure = canvas(
-            move |bounds, window, _| {
-                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                room.set(super::physical(size, window.scale_factor()));
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
+        let tall = self.framed(language, &palette, window, cx);
+        let measure = self.measure(cx);
         let stage = div()
             .id("library-stage")
             .track_focus(&self.stage)
@@ -538,13 +619,15 @@ impl Render for ClipView {
             .on_key_down(cx.listener(Self::on_stage_key))
             .on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
                 // Space and Enter are the keys' above.
-                if !event.is_keyboard() {
+                // A press on the picture moves the frame while there is one.
+                if !event.is_keyboard() && view.framing.is_none() {
                     view.toggle(window, cx);
                 }
             }))
             .debug_selector(|| "library-stage".to_owned())
             .child(measure)
             .children(picture)
+            .children(tall)
             .children(said.map(|said| {
                 div()
                     .id("library-player-says")

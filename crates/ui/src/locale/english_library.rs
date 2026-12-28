@@ -266,6 +266,62 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryTrimOfferSave,
         "Save it from a little earlier",
     ),
+    (
+        Key::LibraryTall,
+        "Vertical version",
+    ),
+    (
+        Key::LibraryTallHint,
+        "Makes a 9:16 copy for phones. You choose which part of the picture it shows.",
+    ),
+    (
+        Key::LibraryTallNoPicture,
+        "The video has to show a picture first.",
+    ),
+    (
+        Key::LibraryTallAlready,
+        "This video is already vertical.",
+    ),
+    (
+        Key::LibraryTallFrame,
+        "Vertical frame",
+    ),
+    (
+        Key::LibraryTallWhere,
+        "{percent}% from left to right",
+    ),
+    (
+        Key::LibraryTallMove,
+        "Drag the frame, or move it with the arrow keys.",
+    ),
+    (
+        Key::LibraryTallSave,
+        "Save the vertical version",
+    ),
+    (
+        Key::LibraryTallSaveHint,
+        "Writes a new file and keeps this one. Every picture is encoded again, so a long video takes time.",
+    ),
+    (
+        Key::LibraryTallCancelHint,
+        "Goes back without saving anything.",
+    ),
+    (
+        Key::LibraryTallSaved,
+        "Vertical version saved as {name}.",
+    ),
+    (
+        Key::LibraryTallCancelled,
+        "The vertical version was not saved: cancelled.",
+    ),
+    (
+        Key::LibraryTallNotSaved,
+        "No vertical version of {name} was saved. {reason}",
+    ),
+    (
+        Key::LibraryTrimSaving,
+        "Saving…",
+    ),
     (Key::LibraryCloseFile, "Close"),
     (Key::LibraryPlayLater, "This file is being recorded. It can be played once the recording ends."),
     (Key::LibraryPlayer, "Video player"),

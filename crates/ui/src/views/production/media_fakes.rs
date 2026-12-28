@@ -24,6 +24,7 @@ use openrecord_application::ports::recording_library::{
 use openrecord_application::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
 };
+use openrecord_application::ports::remux::edit::TallFrame;
 use openrecord_application::ports::remux::stems::{
     StemError, StemProgress, StemRefusal, StemsExported,
 };
@@ -220,6 +221,8 @@ pub struct FakeRemux {
     pub cuts: Mutex<Vec<(Duration, Duration)>>,
     /// The exact parts asked for.
     pub exact: Mutex<Vec<(Duration, Duration)>>,
+    /// The vertical versions asked for: their part and frame.
+    pub tall: Mutex<Vec<((Duration, Duration), TallFrame)>>,
     /// Why edits fail; `None` makes them.
     pub refuses: Mutex<Option<RemuxFailure>>,
     /// Set on a system that encodes no picture again.
@@ -289,6 +292,24 @@ impl RecordingRemuxer for FakeRemux {
                 source: source.to_path_buf(),
                 output: source.with_extension("cut.mp4"),
                 bytes: 400,
+            }),
+        }
+    }
+
+    fn tall(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        frame: TallFrame,
+        _: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.tall.lock().expect("the tall ones").push((part, frame));
+        match self.refuses.lock().expect("the refusal").clone() {
+            Some(failure) => Err(failure),
+            None => Ok(Remuxed {
+                source: source.to_path_buf(),
+                output: source.with_extension("vertical.mp4"),
+                bytes: 300,
             }),
         }
     }

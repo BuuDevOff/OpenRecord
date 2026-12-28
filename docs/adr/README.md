@@ -311,6 +311,7 @@ supersede an earlier one; we never edit history.
 | [0403](0403-late-frames-take-the-next-slot.md) | A frame that comes late takes the next free slot | Proposed |
 | [0404](0404-clips-on-the-disk.md) | Long clips wait on the disk | Proposed |
 | [0405](0405-cut-to-the-exact-frame.md) | Cut a video to the exact frame | Proposed |
+| [0406](0406-vertical-version-of-a-video.md) | A vertical version of a video | Proposed |
 
 ## Writing a new ADR
 

@@ -290,6 +290,62 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryTrimOfferSave,
         "L’enregistrer d’un peu plus tôt",
     ),
+    (
+        Key::LibraryTall,
+        "Version verticale",
+    ),
+    (
+        Key::LibraryTallHint,
+        "Crée une copie 9:16 pour les téléphones. Vous choisissez la zone de l’image qu’elle montre.",
+    ),
+    (
+        Key::LibraryTallNoPicture,
+        "La vidéo doit d’abord afficher une image.",
+    ),
+    (
+        Key::LibraryTallAlready,
+        "Cette vidéo est déjà verticale.",
+    ),
+    (
+        Key::LibraryTallFrame,
+        "Cadre vertical",
+    ),
+    (
+        Key::LibraryTallWhere,
+        "{percent}\u{a0}% de gauche à droite",
+    ),
+    (
+        Key::LibraryTallMove,
+        "Faites glisser le cadre, ou déplacez-le avec les flèches.",
+    ),
+    (
+        Key::LibraryTallSave,
+        "Enregistrer la version verticale",
+    ),
+    (
+        Key::LibraryTallSaveHint,
+        "Écrit un nouveau fichier et garde celui-ci. Chaque image est réencodée\u{a0}: une longue vidéo prend du temps.",
+    ),
+    (
+        Key::LibraryTallCancelHint,
+        "Revient en arrière sans rien enregistrer.",
+    ),
+    (
+        Key::LibraryTallSaved,
+        "Version verticale enregistrée dans {name}.",
+    ),
+    (
+        Key::LibraryTallCancelled,
+        "La version verticale n’a pas été enregistrée\u{a0}: annulé.",
+    ),
+    (
+        Key::LibraryTallNotSaved,
+        "Aucune version verticale de {name} n’a été enregistrée. {reason}",
+    ),
+    (
+        Key::LibraryTrimSaving,
+        "Enregistrement…",
+    ),
     (Key::LibraryCloseFile, "Fermer"),
     (Key::LibraryPlayLater, "Ce fichier est en cours d’enregistrement. Il pourra être lu une fois l’enregistrement terminé."),
     (Key::LibraryPlayer, "Lecteur vidéo"),

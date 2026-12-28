@@ -259,6 +259,12 @@ out, whatever its name.
   recordings. When the video was made with another encoder or other settings,
   or in HDR, the app says so and offers to save the part from a little
   earlier instead. On Windows only for now.
+- **Vertical version** makes a 9:16 copy of a video for phones. A frame
+  appears over the picture: drag it, or move it with the arrow keys, Page Up,
+  Page Down, Home and End, then press **Save the vertical version**. It holds
+  the part you chose, or the whole video. The new file has `.vertical` in its
+  name, and the first one stays as it is. Every picture is encoded again, so
+  a long video takes time; **Cancel** stops it. On Windows only for now.
 - Choose a screenshot to see it whole, or at 100, 200 or 400 %. Drag it or
   turn the wheel to move over it.
 - A replay you renamed is listed with the recordings.

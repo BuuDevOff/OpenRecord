@@ -166,15 +166,22 @@ pub enum Outcome {
     PartSaved {
         /// The new file's name.
         name: String,
+        /// Whether it is a vertical version.
+        tall: bool,
     },
     /// The saving of a part was cancelled.
-    PartCancelled,
+    PartCancelled {
+        /// Whether it is a vertical version.
+        tall: bool,
+    },
     /// No part of the file `name` was saved.
     PartNotSaved {
         /// The file's name.
         name: String,
         /// Why, in the port's words.
         failure: String,
+        /// Whether it is a vertical version.
+        tall: bool,
     },
     /// The mark of the clip `name` could not be kept.
     NotMarked {
@@ -234,10 +241,22 @@ impl Outcome {
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
             Self::FolderMissing => text(Key::LibraryFolderMissing, language).to_owned(),
             Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
-            Self::PartSaved { name } => fill(Key::LibraryTrimSaved, language, &[("name", name)]),
-            Self::PartCancelled => text(Key::LibraryTrimCancelled, language).to_owned(),
-            Self::PartNotSaved { name, failure } => fill(
-                Key::LibraryTrimNotSaved,
+            Self::PartSaved { name, tall } => fill(
+                either(*tall, Key::LibraryTallSaved, Key::LibraryTrimSaved),
+                language,
+                &[("name", name)],
+            ),
+            Self::PartCancelled { tall } => text(
+                either(*tall, Key::LibraryTallCancelled, Key::LibraryTrimCancelled),
+                language,
+            )
+            .to_owned(),
+            Self::PartNotSaved {
+                name,
+                failure,
+                tall,
+            } => fill(
+                either(*tall, Key::LibraryTallNotSaved, Key::LibraryTrimNotSaved),
                 language,
                 &[("name", name), ("reason", failure)],
             ),
@@ -301,6 +320,15 @@ pub struct Row {
     pub pixels: Option<(u32, u32)>,
     /// How long it plays, when its samples were read.
     pub duration: Option<Duration>,
+}
+
+/// `tall` or `part`, for the outcome of one or the other.
+const fn either(is_tall: bool, tall: Key, part: Key) -> Key {
+    if is_tall {
+        tall
+    } else {
+        part
+    }
 }
 
 /// The step that runs on a file.

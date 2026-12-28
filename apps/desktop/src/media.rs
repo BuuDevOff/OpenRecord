@@ -45,6 +45,7 @@ use openrecord_application::ports::preferences::{ClipLength, DiskSpaceLimits, Pr
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::recycle_bin::RecycleBin;
+use openrecord_application::ports::remux::edit::TallFrame;
 use openrecord_application::ports::remux::stems::{StemError, StemProgress, StemsExported};
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
@@ -450,6 +451,20 @@ impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {
     ) -> Result<Remuxed, RemuxFailure> {
         self.jobs
             .run(cancel, |cancel| self.inner.cut_exact(source, part, cancel))
+            .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
+    }
+
+    fn tall(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        frame: TallFrame,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.jobs
+            .run(cancel, |cancel| {
+                self.inner.tall(source, part, frame, cancel)
+            })
             .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
     }
 }

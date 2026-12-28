@@ -28,6 +28,7 @@ use openrecord_application::ports::clips::ClipStatus;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::ClipLength;
 use openrecord_application::ports::recording_library::RecordingLibrary;
+use openrecord_application::ports::remux::edit::TallFrame;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
@@ -105,7 +106,7 @@ pub trait RecordingRemuxer: Send + Sync {
     ) -> Result<Remuxed, RemuxFailure>;
 
     /// Whether pictures can be encoded again here, for
-    /// [`Self::cut_exact`].
+    /// [`Self::cut_exact`] and [`Self::tall`].
     fn edits(&self) -> bool;
 
     /// As [`Self::cut`], from the exact picture of the first time to the
@@ -120,6 +121,21 @@ pub trait RecordingRemuxer: Send + Sync {
         &self,
         source: &Path,
         part: (Duration, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure>;
+
+    /// Write a vertical version, 9:16, of the part of `source` between the
+    /// two times: what `frame` shows of each picture, encoded again
+    /// (ADR-0406).
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    fn tall(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        frame: TallFrame,
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure>;
 }
@@ -158,6 +174,16 @@ impl RecordingRemuxer for RemuxService {
         cancel: &CancellationToken,
     ) -> Result<Remuxed, RemuxFailure> {
         RemuxService::cut_exact(self, source, part, cancel)
+    }
+
+    fn tall(
+        &self,
+        source: &Path,
+        part: (Duration, Duration),
+        frame: TallFrame,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        RemuxService::tall(self, source, part, frame, cancel)
     }
 }
 
@@ -310,7 +336,7 @@ pub struct MediaServices {
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
-    /// The library's Convert to MP4, Save this part and Save the exact part.
+    /// The library's Convert to MP4, its parts and its vertical versions.
     pub remux: Option<Arc<dyn RecordingRemuxer>>,
     /// The library's Export stems.
     pub stems: Option<Arc<dyn RecordingStemExporter>>,
