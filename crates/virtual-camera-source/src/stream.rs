@@ -271,7 +271,7 @@ impl MediaStream {
         }
         self.join_pacing();
         self.halt()?;
-        let feed = Feed::new(format).ok_or_else(unexpected)?;
+        let feed = Feed::new(format, now_100ns()).ok_or_else(unexpected)?;
         let stop = Arc::new(StopSignal::new()?);
         let sleeper = Sleeper::new()?;
         self.shared.lock()?.running = true;

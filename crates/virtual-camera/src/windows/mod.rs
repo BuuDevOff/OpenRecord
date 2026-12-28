@@ -52,8 +52,10 @@ pub use shared_memory::RingMapping;
 pub use token::current_user_sid;
 
 use crate::convert::{check_frame, Converter, Source};
+use crate::shared::formats::MediaFormat;
 use crate::shared::formats::MEDIA_FORMATS;
 use crate::shared::ids;
+use crate::shared::placeholder;
 use crate::shared::ring::{Layout, RingWriter};
 use crate::shared::security::Sid;
 use crate::worker::{FrameSink, FrameWorker};
@@ -176,6 +178,12 @@ impl RingLink {
         });
         match opened {
             Ok(Some(writer)) => {
+                // The ring may hold the last picture of an earlier use: the
+                // Open Record picture replaces it before the camera source
+                // reads any (ADR-0412).
+                if let Some(format) = writer.requested_format(&MEDIA_FORMATS) {
+                    stand_by(&writer, &format);
+                }
                 writer.set_running(true, std::process::id(), system::now_100ns());
                 info!("virtual camera connected to the frame ring");
                 let writer = Arc::new(writer);
@@ -199,11 +207,48 @@ impl RingLink {
     }
 }
 
-/// Converts frames to the requested format and publishes them.
+/// Publish the Open Record picture in `format`.
+fn stand_by(writer: &RingWriter<RingMapping>, format: &MediaFormat) -> bool {
+    let Some(len) = format.frame_len() else {
+        return false;
+    };
+    let mut picture = vec![0; len];
+    placeholder::fill(format, &mut picture)
+        && writer
+            .publish(format, &picture, system::now_100ns())
+            .inspect_err(|error| debug!("virtual camera: {error}"))
+            .is_ok()
+}
+
+/// Converts frames to the requested format and publishes them. While no
+/// application watches the camera, and until the first program picture
+/// for the one that does, the ring holds the Open Record picture
+/// (ADR-0412).
 struct RingSink {
     link: Arc<RingLink>,
     converter: Converter,
     buffer: Vec<u8>,
+    latest: Latest,
+}
+
+/// What the ring's latest frame is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Latest {
+    /// Not known, or a program picture.
+    Program,
+    /// The Open Record picture, in this format.
+    StandBy(MediaFormat),
+}
+
+impl RingSink {
+    fn new(link: Arc<RingLink>) -> Self {
+        Self {
+            link,
+            converter: Converter::default(),
+            buffer: Vec::new(),
+            latest: Latest::Program,
+        }
+    }
 }
 
 impl FrameSink for RingSink {
@@ -213,6 +258,11 @@ impl FrameSink for RingSink {
         };
         let now = system::now_100ns();
         writer.heartbeat(now);
+        // The last pictures made for an application that left would be the
+        // first the next one sees.
+        if !writer.reader_streaming(now) {
+            return;
+        }
         let Some(format) = writer.requested_format(&MEDIA_FORMATS) else {
             return;
         };
@@ -229,14 +279,28 @@ impl FrameSink for RingSink {
             debug!("virtual camera: {error}");
             return;
         }
-        if let Err(error) = writer.publish(&format, &self.buffer, now) {
-            debug!("virtual camera: {error}");
+        match writer.publish(&format, &self.buffer, now) {
+            Ok(_) => self.latest = Latest::Program,
+            Err(error) => debug!("virtual camera: {error}"),
         }
     }
 
     fn idle(&mut self) {
-        if let Some(writer) = self.link.writer() {
-            writer.heartbeat(system::now_100ns());
+        let Some(writer) = self.link.writer() else {
+            return;
+        };
+        let now = system::now_100ns();
+        writer.heartbeat(now);
+        let Some(format) = writer.requested_format(&MEDIA_FORMATS) else {
+            return;
+        };
+        let stands_by = match self.latest {
+            Latest::StandBy(shown) => shown != format,
+            // A canvas being made again keeps its last picture meanwhile.
+            Latest::Program => !writer.reader_streaming(now),
+        };
+        if stands_by && stand_by(&writer, &format) {
+            self.latest = Latest::StandBy(format);
         }
     }
 
@@ -419,11 +483,7 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
         };
         let session = self.media_foundation.start_camera(&request)?;
         let link = Arc::new(RingLink::new(self.names.ring.clone(), self.layout));
-        let sink = RingSink {
-            link: Arc::clone(&link),
-            converter: Converter::default(),
-            buffer: Vec::new(),
-        };
+        let sink = RingSink::new(Arc::clone(&link));
         let worker = match FrameWorker::spawn("virtual camera writer", sink) {
             Ok(worker) => worker,
             Err(error) => {

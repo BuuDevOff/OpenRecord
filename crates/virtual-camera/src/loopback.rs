@@ -32,8 +32,9 @@ use openrecord_media_core::VideoFrame;
 use tracing::{info, warn};
 
 use crate::convert::{check_frame, Converter, Source};
-use crate::shared::formats::Fourcc;
+use crate::shared::formats::{Fourcc, MediaFormat};
 use crate::shared::ids::LINUX_CARD_LABEL;
+use crate::shared::placeholder;
 use crate::v4l2_abi::{
     self, Capability, Format, CAP_READWRITE, CAP_VIDEO_OUTPUT, LOOPBACK_DRIVER, PIX_FMT_YUYV,
 };
@@ -186,7 +187,38 @@ impl<D: OutputDevice> LoopbackSink<D> {
     }
 }
 
+impl<D: OutputDevice> LoopbackSink<D> {
+    /// Write the Open Record picture at the size of the device, until the
+    /// first program picture (ADR-0412).
+    fn stand_by(&mut self) {
+        let (width, height) = self.size;
+        let format = MediaFormat::new(width, height, Fourcc::Yuy2, 30, 1);
+        self.buffer.resize(format.frame_len().unwrap_or(0), 0);
+        if placeholder::fill(&format, &mut self.buffer) {
+            self.write();
+        }
+    }
+
+    /// Write the buffer to the device.
+    fn write(&mut self) {
+        if let Err(error) = self.device.write_frame(&self.buffer) {
+            if self.write_errors == 0 {
+                warn!(node = %self.node.display(), "virtual camera write failed: {error}");
+            }
+            self.write_errors += 1;
+        }
+    }
+}
+
 impl<D: OutputDevice> FrameSink for LoopbackSink<D> {
+    /// Before the first program picture, the Open Record one is written
+    /// again: a program that opens the camera waits for the next write.
+    fn idle(&mut self) {
+        if !self.fitted {
+            self.stand_by();
+        }
+    }
+
     fn deliver(&mut self, frame: &VideoFrame) {
         let Ok(source) = Source::new(frame) else {
             return;
@@ -207,15 +239,12 @@ impl<D: OutputDevice> FrameSink for LoopbackSink<D> {
             warn!("virtual camera: {error}");
             return;
         }
-        if let Err(error) = self.device.write_frame(&self.buffer) {
-            if self.write_errors == 0 {
-                warn!(node = %self.node.display(), "virtual camera write failed: {error}");
-            }
-            self.write_errors += 1;
-        }
+        self.write();
     }
 
+    /// What a program that watches the camera keeps, once nothing writes.
     fn finish(&mut self) {
+        self.stand_by();
         if self.write_errors > 0 {
             warn!(
                 errors = self.write_errors,
@@ -323,6 +352,7 @@ impl<O: DeviceOpener> VirtualCameraPort for LoopbackCamera<O> {
                 device.node.display()
             ))
         })?;
+        sink.stand_by();
         *worker = Some(FrameWorker::spawn("virtual camera writer", sink)?);
         info!(node = %device.node.display(), name = %device.name, "virtual camera started");
         Ok(())
@@ -356,6 +386,7 @@ mod tests {
     use openrecord_media_core::{ColorSpace, GpuTextureHandle, PixelFormat, Timestamp};
 
     use super::*;
+    use crate::shared::placeholder::BACKGROUND_LUMA;
 
     /// A temporary sysfs tree, removed on drop.
     struct FakeSys(PathBuf);
@@ -431,6 +462,8 @@ mod tests {
     struct DeviceLog {
         formats: Vec<(u32, u32)>,
         writes: Vec<usize>,
+        /// The last write.
+        shown: Vec<u8>,
     }
 
     struct FakeDevice {
@@ -453,7 +486,9 @@ mod tests {
         }
 
         fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
-            self.log.lock().unwrap().writes.push(frame.len());
+            let mut log = self.log.lock().unwrap();
+            log.writes.push(frame.len());
+            log.shown = frame.to_vec();
             Ok(())
         }
     }
@@ -510,9 +545,13 @@ mod tests {
         }
     }
 
-    fn wait_for(log: &Mutex<DeviceLog>, writes: usize) {
+    /// Wait for a write of `len` bytes that is not the Open Record picture.
+    fn wait_for_program(log: &Mutex<DeviceLog>, len: usize) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while log.lock().unwrap().writes.len() < writes {
+        while !{
+            let log = log.lock().unwrap();
+            log.shown.len() == len && log.shown[0] != BACKGROUND_LUMA
+        } {
             assert!(Instant::now() < deadline, "timed out waiting for writes");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -528,17 +567,29 @@ mod tests {
         camera.start(&CameraName::default()).unwrap();
         assert_eq!(camera.status(), VirtualCameraStatus::Running);
 
+        // Before the program has a picture, the camera shows Open Record's.
+        let card = |width, height| {
+            let format = MediaFormat::new(width, height, Fourcc::Yuy2, 30, 1);
+            let mut card = vec![0; format.frame_len().unwrap()];
+            assert!(placeholder::fill(&format, &mut card));
+            card
+        };
+        assert!(log.lock().unwrap().shown == card(1920, 1080));
+
         camera.push_frame(&bgra(2400, 1200)).unwrap();
-        wait_for(&log, 1);
+        wait_for_program(&log, 1920 * 960 * 2);
         camera.push_frame(&bgra(64, 36)).unwrap();
-        wait_for(&log, 2);
         camera.stop().unwrap();
         camera.stop().unwrap();
         assert_eq!(camera.status(), VirtualCameraStatus::Ready);
 
         let log = log.lock().unwrap();
         assert_eq!(log.formats, [(1920, 1080), (1920, 960)]);
-        assert_eq!(log.writes, [1920 * 960 * 2, 1920 * 960 * 2]);
+        let of_the_first = log.writes.iter().skip_while(|len| **len == 1920 * 1080 * 2);
+        assert!(of_the_first.clone().count() >= 2);
+        assert!(of_the_first.clone().all(|len| *len == 1920 * 960 * 2));
+        // And it is what a program that still watches keeps.
+        assert!(log.shown == card(1920, 960));
     }
 
     #[test]

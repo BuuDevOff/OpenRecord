@@ -580,6 +580,13 @@ impl<M: AsRef<[AtomicU64]>> RingReader<M> {
         )
     }
 
+    /// Whether the writer said that it stopped, or none ever ran: it did
+    /// not merely fall silent.
+    #[must_use]
+    pub fn writer_stopped(&self) -> bool {
+        load(self.words(), word::WRITER_STATE, Ordering::SeqCst) != STATE_ACTIVE
+    }
+
     /// Sequence number of the latest published frame, 0 if none.
     #[must_use]
     pub fn latest(&self) -> u64 {

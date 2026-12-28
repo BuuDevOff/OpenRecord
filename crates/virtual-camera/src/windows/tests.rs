@@ -428,6 +428,40 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// The Open Record picture in `format`.
+fn placeholder_of(format: &MediaFormat) -> Vec<u8> {
+    let mut picture = vec![0u8; format.frame_len().unwrap()];
+    assert!(crate::shared::placeholder::fill(format, &mut picture));
+    picture
+}
+
+/// The ring outlives Open Record while an application keeps the camera
+/// open: what the next Open Record finds in it is replaced before it says
+/// that it runs, so that no camera source shows it.
+#[test]
+fn the_last_picture_of_an_earlier_open_record_is_replaced_before_it_runs() {
+    let names = test_names("earlier");
+    let layout = small_layout();
+    let created = RingMapping::create_for_test(&names.ring, &layout).unwrap();
+    let mut reader = RingReader::create(&created, layout).unwrap();
+    let format = MediaFormat::new(640, 360, Fourcc::Nv12, 30, 1);
+    reader.request(&format, 1);
+    reader.set_streaming(true, system::now_100ns());
+    let earlier = RingWriter::attach(&created, layout).unwrap();
+    let old = vec![200; format.frame_len().unwrap()];
+    earlier.publish(&format, &old, system::now_100ns()).unwrap();
+
+    let camera =
+        WindowsVirtualCamera::new(FakeEnvironment::ready(), FakeMf::working(), names, layout);
+    camera.start(&CameraName::default()).unwrap();
+    wait_until("the writer", || reader.writer_alive(system::now_100ns()));
+    let mut out = vec![0u8; format.frame_len().unwrap()];
+    let read = reader.read_latest(&format, &mut out);
+    assert!(matches!(read, ReadOutcome::Frame { .. }), "{read:?}");
+    assert!(out == placeholder_of(&format));
+    camera.stop().unwrap();
+}
+
 #[test]
 fn frames_reach_a_streaming_reader_in_the_format_it_requested() {
     let names = test_names("data");
@@ -449,13 +483,17 @@ fn frames_reach_a_streaming_reader_in_the_format_it_requested() {
         reader.writer_alive(system::now_100ns())
     });
 
-    // No streaming reader: nothing is published.
+    // No streaming reader: no program picture is published, and the ring
+    // holds the Open Record one for the next reader.
     camera.push_frame(&bgra(64, 36, [255, 255, 255])).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(reader.latest(), 0);
+    let mut out = vec![0u8; format.frame_len().unwrap()];
+    let stands_by = |reader: &RingReader<_>, out: &mut [u8]| {
+        let read = reader.read_latest(&format, out);
+        matches!(read, ReadOutcome::Frame { .. }) && out == placeholder_of(&format)
+    };
+    wait_until("the Open Record picture", || stands_by(&reader, &mut out));
 
     reader.set_streaming(true, system::now_100ns());
-    let mut out = vec![0u8; format.frame_len().unwrap()];
     wait_until("a published frame", || {
         reader.heartbeat(system::now_100ns());
         camera.push_frame(&bgra(64, 36, [255, 255, 255])).unwrap();
@@ -463,12 +501,19 @@ fn frames_reach_a_streaming_reader_in_the_format_it_requested() {
         matches!(
             reader.read_latest(&format, &mut out),
             ReadOutcome::Frame { .. }
-        )
+        ) && out[0] == 235
     });
     // A white 16:9 frame fills the 16:9 target: luma 235, neutral chroma.
-    assert_eq!(out[0], 235);
     assert_eq!(out[640 * 360 - 1], 235);
     assert!(out[640 * 360..].iter().all(|&c| c == 128));
+
+    // The application closes the camera: the next one does not find the
+    // last picture of this one (ADR-0412).
+    reader.set_streaming(false, system::now_100ns());
+    wait_until("the Open Record picture again", || {
+        stands_by(&reader, &mut out)
+    });
+    reader.set_streaming(true, system::now_100ns());
 
     // The reader switches to YUY2: the writer follows.
     let yuy2 = MediaFormat::new(640, 360, Fourcc::Yuy2, 30, 1);
@@ -685,7 +730,7 @@ fn the_program_feed_reaches_the_ring_at_the_format_the_reader_asked_for() {
         matches!(
             reader.read_latest(&format, &mut out),
             ReadOutcome::Frame { .. }
-        )
+        ) && out[0] == 200
     });
     let wanted = CameraFeedFormat {
         width: 640,

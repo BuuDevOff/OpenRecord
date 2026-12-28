@@ -647,14 +647,29 @@ fn the_media_source_runs_in_process() {
     );
 
     // A writer that stops beating: its last frame is held, then after 2 s
-    // the placeholder returns.
-    writer.set_running(false, std::process::id(), now_100ns());
-    let stopped = Instant::now();
+    // the Open Record picture returns.
+    let silent = Instant::now();
+    std::thread::sleep(Duration::from_millis(1_100));
     assert!(sample_bytes(&request(&stream)) == frame, "held frame");
-    std::thread::sleep(Duration::from_millis(2_300).saturating_sub(stopped.elapsed()));
+    std::thread::sleep(Duration::from_millis(3_300).saturating_sub(silent.elapsed()));
     assert!(
         sample_bytes(&request(&stream)) == placeholder_of(&nv12),
         "placeholder after 2 s"
+    );
+    // One that comes back shows what it publishes, not its older frame,
+    // and the picture returns at once when it says that it stops.
+    writer.set_running(true, std::process::id(), now_100ns());
+    assert!(
+        sample_bytes(&request(&stream)) == placeholder_of(&nv12),
+        "the older frame is not shown"
+    );
+    writer.set_running(true, std::process::id(), now_100ns());
+    writer.publish(&nv12, &frame, now_100ns()).unwrap();
+    assert!(sample_bytes(&request(&stream)) == frame, "a new frame");
+    writer.set_running(false, std::process::id(), now_100ns());
+    assert!(
+        sample_bytes(&request(&stream)) == placeholder_of(&nv12),
+        "placeholder at once"
     );
 
     // Stop: both queues report it, and requests are refused.
