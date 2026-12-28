@@ -633,7 +633,7 @@ fn the_launcher_records_the_scene_with_nvenc_live() {
         .expect("ffmpeg runs");
     assert!(decoded.status.success() && decoded.stderr.is_empty());
     let (pictures, rest) = decoded.stdout.as_chunks::<{ SIZE.0 * SIZE.1 }>();
-    assert_eq!(rest, []);
+    assert_eq!(rest, [0_u8; 0]);
     println!("{} pictures recorded", pictures.len());
     assert!(pictures.len() >= 9);
     // 540 x 960 of 1920 x 1080: white up to 72 x 128.
