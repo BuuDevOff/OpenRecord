@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use block2::DynBlock;
 use objc2::rc::Retained;
@@ -53,12 +54,17 @@ fn may_go(target: &str, own: bool) -> bool {
     may_load(target, false) || (own && target.starts_with(FOLDER))
 }
 
+/// How long after WebKit asked to go somewhere it may ask for the file.
+const GOING: Duration = Duration::from_secs(5);
+
 pub(super) struct Kept {
     shared: Rc<Shared>,
     folder: Option<LocalFolder>,
     /// The addresses of the folder a document was allowed to go to, whose
     /// files WebKit asks for next.
-    going: RefCell<Vec<String>>,
+    going: RefCell<Vec<(String, Instant)>>,
+    /// The address the app loads.
+    page: String,
 }
 
 define_class!(
@@ -189,11 +195,13 @@ impl Delegate {
         main: MainThreadMarker,
         shared: Rc<Shared>,
         folder: Option<LocalFolder>,
+        page: String,
     ) -> Retained<Self> {
         let this = Self::alloc(main).set_ivars(Kept {
             shared,
             folder,
             going: RefCell::default(),
+            page,
         });
         // SAFETY: NSObject's own initialiser.
         unsafe { msg_send![super(this), init] }
@@ -214,14 +222,18 @@ impl Delegate {
         let Some(frame) = frame else {
             return false;
         };
+        let address = address_of(&request);
         // What the app loads itself comes from no document, and is the page.
         // SAFETY: a plain getter of a live object, on the main thread.
-        let by_app = from.is_empty() && unsafe { frame.isMainFrame() };
+        let by_app =
+            from.is_empty() && address == self.ivars().page && unsafe { frame.isMainFrame() };
         let own = self.ivars().folder.is_some() && (by_app || from == SCHEME);
-        let address = address_of(&request);
         let goes = may_go(&address, own);
         if goes && address.starts_with(FOLDER) {
-            self.ivars().going.borrow_mut().push(address);
+            self.ivars()
+                .going
+                .borrow_mut()
+                .push((address, Instant::now()));
         }
         goes
     }
@@ -264,7 +276,8 @@ impl Delegate {
             return false;
         }
         let mut going = self.ivars().going.borrow_mut();
-        if let Some(at) = going.iter().position(|going| going == address) {
+        going.retain(|(_, since)| since.elapsed() < GOING);
+        if let Some(at) = going.iter().position(|(going, _)| going == address) {
             going.swap_remove(at);
             return true;
         }

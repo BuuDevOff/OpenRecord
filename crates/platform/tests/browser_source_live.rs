@@ -542,6 +542,28 @@ mod linux {
         }
     }
 
+    /// A page's process killed without a word takes its browser with it.
+    #[test]
+    #[ignore = "starts the computer's browser"]
+    fn a_browser_ends_with_a_killed_process_live() {
+        let place = Place::new("killed");
+        let page = place.file("page.html", &plain("rgb(0, 255, 0)"));
+        let page = place.open(page, Size::new(64, 64), 30, "");
+        page.wait("the page", 10, 10, [0, 255, 0, 255]);
+        let before = started();
+        let (host, _) = before
+            .iter()
+            .find(|(_, line)| line.contains("--browser-source-host"))
+            .unwrap();
+        assert!(std::process::Command::new("kill")
+            .args(["-9", &host.to_string()])
+            .status()
+            .unwrap()
+            .success());
+        all_ended(&before);
+        page.close(&place);
+    }
+
     /// A page whose process ended is opened again by itself.
     #[test]
     #[ignore = "starts the computer's browser"]

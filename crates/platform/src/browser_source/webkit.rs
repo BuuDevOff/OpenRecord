@@ -140,7 +140,7 @@ impl WebKitPage {
         folder: Option<LocalFolder>,
     ) -> Option<Self> {
         let shared = Rc::new(Shared::default());
-        let delegate = Delegate::new(main, Rc::clone(&shared), folder);
+        let delegate = Delegate::new(main, Rc::clone(&shared), folder, address.clone());
         let size = CGSize::new(f64::from(opening.width), f64::from(opening.height));
         let view = make_view(main, size, &opening.css, &delegate)?;
         let window = make_window(main, size, &view);
