@@ -143,7 +143,14 @@ jobs:
       # ffprobe validates the files our muxers write (ADR-0010).
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
-        run: bash tools/ci/linux-deps.sh ffmpeg
+        run: bash tools/ci/linux-deps.sh ffmpeg mesa-vulkan-drivers
+
+      # The Vulkan and Metal tests skip themselves on a computer without a
+      # driver. Both hosted runners have one, so a skip there is a failure
+      # (ADR-0393): Mesa's software one on Linux, Apple's own on macOS.
+      - name: Hold the graphics tests to run
+        if: runner.os != 'Windows'
+        run: echo "OPENRECORD_GPU_REQUIRED=1" >> "$GITHUB_ENV"
 
       # The crates.io crates as this group builds them, without ours, which
       # every commit rebuilds. Saved by runs on main only, which every
