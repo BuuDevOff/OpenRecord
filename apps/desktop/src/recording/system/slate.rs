@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use futures::executor::block_on;
 use openrecord_application::ports::encoding::{
-    AudioCodec, AudioEncoderConfig, BackendId, EncodingPort, VideoEncoderConfig,
+    AudioCodec, AudioEncoderConfig, EncodingPort, VideoEncoderConfig,
 };
 use openrecord_application::services::delay_protection::slate::{EmergencySlate, SlateError};
 use openrecord_application::services::program_output::{ProgramRate, ProgramSound};
-use openrecord_audio_codecs::{AudioCodecRegistry, MF_AAC_BACKEND};
+use openrecord_audio_codecs::AudioCodecRegistry;
 
 use super::super::plan::VideoPath;
 use super::clips::{canvas_of, converter};
@@ -75,7 +75,7 @@ impl SlatePlan {
         let encoding = self.path.encoding(device);
         let mut video = block_on(encoding.open_video_encoder(&backend, self.video.clone()))?;
         let registry = AudioCodecRegistry::new();
-        let aac = BackendId::new(MF_AAC_BACKEND);
+        let aac = AudioCodecRegistry::aac_backend();
         let mut audio = block_on(registry.open_audio_encoder(&aac, self.audio))?;
         EmergencySlate::prepare_through(video.as_mut(), converter.as_mut(), audio.as_mut())
     }

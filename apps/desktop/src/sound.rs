@@ -162,17 +162,14 @@ impl std::fmt::Debug for AudioEncoders {
 }
 
 impl AudioEncoders {
-    /// Media Foundation AAC when Windows has it (ADR-0022).
+    /// Media Foundation's AAC when Windows has it (ADR-0022), Open Record's
+    /// own otherwise.
     #[must_use]
     pub fn platform() -> Self {
-        use openrecord_audio_codecs::{AudioCodecRegistry, MF_AAC_BACKEND};
-        let aac = AudioCodecRegistry::mf_aac_descriptor().map(|_| BackendId::new(MF_AAC_BACKEND));
-        if aac.is_none() {
-            warn!("no AAC encoder: AAC tracks and streams have no sound");
-        }
+        use openrecord_audio_codecs::AudioCodecRegistry;
         Self {
             port: Arc::new(AudioCodecRegistry::new()),
-            aac,
+            aac: Some(AudioCodecRegistry::aac_backend()),
         }
     }
 }

@@ -7,6 +7,7 @@ use openrecord_application::ports::encoding::{BackendDescriptor, EncodingPort, V
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 pub(in crate::recording) use openrecord_compositor::D3d11Compositor as Compositor;
+pub(in crate::recording) use openrecord_encoding::media_foundation::controls;
 pub(in crate::recording) use openrecord_encoding::MediaFoundationBackend as SystemEncoder;
 use openrecord_encoding::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 pub(in crate::recording) use openrecord_gpu::d3d11::{

@@ -1,10 +1,8 @@
 //! Linux and macOS: scenes are composed on the graphics card through Vulkan
 //! or Metal (ADR-0393), or by the reference compositor on the processor
-//! where there is no card, and no encoder of the system is offered yet.
+//! where there is no card. The encoder of the system is VA-API's on Linux
+//! ([`vaapi`], ADR-0388); macOS has none yet ([`none`]).
 
-use std::future::{ready, Future};
-use std::num::NonZeroU8;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -12,26 +10,31 @@ use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, LayerFilter, ProgramTransition, Scene,
     SceneComposer, SceneFilterer, TransitionComposer,
 };
-use openrecord_application::ports::encoding::{
-    AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError, EncodingPort,
-    RateControlMode, VideoEncoder, VideoEncoderConfig,
-};
+use openrecord_application::ports::encoding::EncodingPort;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
-use openrecord_application::ApplicationError;
 use openrecord_compositor::{CpuConverter, CpuSceneCompositor, CpuSceneFilterer, WgpuCompositor};
 use openrecord_gpu::{portable as card, GpuError, TransferStats};
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::{info, warn};
+
+#[cfg(not(target_os = "linux"))]
+mod none;
+#[cfg(target_os = "linux")]
+mod vaapi;
+
+#[cfg(not(target_os = "linux"))]
+use none as encoder;
+#[cfg(target_os = "linux")]
+use vaapi as encoder;
+
+pub(in crate::recording) use encoder::{controls, listed, SystemEncoder, HARDWARE_ENCODER_ID};
 
 /// The PCI vendor id of NVIDIA.
 pub(in crate::recording) const NVIDIA_VENDOR_ID: u32 = 0x10DE;
 
 /// The storage of frames kept on a device; none is here.
 pub(in crate::recording) const BACKEND: &str = "none";
-
-/// The encoder of a graphics card, reached through the system.
-pub(in crate::recording) const HARDWARE_ENCODER_ID: &str = "system.hardware";
 
 /// The encoder of the system that runs on the processor.
 pub(in crate::recording) const SOFTWARE_ENCODER_ID: &str = "system.software";
@@ -104,11 +107,17 @@ pub(in crate::recording) enum AdapterPreference {
     Warp,
 }
 
-/// The graphics cards of this computer.
+/// The graphics cards of this computer: those that draw, then those that
+/// only encode here, too old for the graphics API or without its driver.
 #[allow(clippy::unnecessary_wraps)] // As on Windows, where listing fails.
 pub(in crate::recording) fn enumerate_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
-    let cards = card::enumerate_adapters();
-    Ok(cards.iter().map(AdapterInfo::from).collect())
+    let mut cards: Vec<AdapterInfo> = card::enumerate_adapters()
+        .iter()
+        .map(AdapterInfo::from)
+        .collect();
+    let unseen = encoder::cards_unseen(&cards);
+    cards.extend(unseen);
+    Ok(cards)
 }
 
 /// What a scene is composed on: a graphics card through Vulkan or Metal
@@ -140,9 +149,19 @@ impl Device {
                     .inspect_err(|error| info!(%error, "scenes are composed on the processor"))
                     .ok()
             }
-            AdapterPreference::Video(id) | AdapterPreference::Adapter(id) => Some(
-                card::WgpuDevice::create(card::AdapterPreference::Adapter(id))?,
-            ),
+            AdapterPreference::Video(id) | AdapterPreference::Adapter(id) => {
+                if let Some(encoding) = encoder::card_unseen(id) {
+                    // It encodes what another card, or the processor, draws.
+                    let drawing = Self::create(AdapterPreference::Default)?;
+                    return Ok(Arc::new(Self {
+                        adapter: encoding,
+                        ..Self::of(drawing.card.clone())
+                    }));
+                }
+                Some(card::WgpuDevice::create(card::AdapterPreference::Adapter(
+                    id,
+                ))?)
+            }
         };
         Ok(Arc::new(Self::of(card)))
     }
@@ -315,101 +334,6 @@ impl TransitionComposer for Compositor {
                 TransitionComposer::compose_transition(scenes, frame, sources, pts)
             }
         }
-    }
-}
-
-/// The H.264 encoder of the system. None is offered yet.
-#[derive(Debug, Clone, Copy, Default)]
-pub(in crate::recording) struct SystemEncoder;
-
-impl SystemEncoder {
-    pub(in crate::recording) const fn new() -> Self {
-        Self
-    }
-
-    /// The encoders of the adapter with this identifier.
-    pub(in crate::recording) const fn on_adapter(_adapter: i64) -> Self {
-        Self
-    }
-
-    /// Run the system's software encoder on this many threads.
-    #[must_use]
-    pub(in crate::recording) const fn with_software_threads(
-        self,
-        _threads: Option<NonZeroU8>,
-    ) -> Self {
-        self
-    }
-
-    /// Whether `backend` encodes `config` here and can switch to `then`.
-    ///
-    /// # Errors
-    ///
-    /// Always, as no encoder is offered.
-    #[allow(
-        clippy::unused_self,
-        clippy::needless_pass_by_value,
-        clippy::trivially_copy_pass_by_ref
-    )] // As on Windows.
-    pub(in crate::recording) fn trial(
-        &self,
-        backend: &BackendId,
-        _config: VideoEncoderConfig,
-        _then: RateControlMode,
-    ) -> Result<(), EncoderError> {
-        Err(not_offered(backend))
-    }
-}
-
-fn not_offered(backend: &BackendId) -> EncoderError {
-    EncoderError::UnsupportedConfig(format!("{backend} is not offered on this system"))
-}
-
-/// The encoders `backend` lists.
-#[allow(clippy::trivially_copy_pass_by_ref)] // As on Windows.
-pub(in crate::recording) const fn listed(_backend: &SystemEncoder) -> Vec<BackendDescriptor> {
-    Vec::new()
-}
-
-/// What an async method of the port returns.
-type Reply<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-// `async_trait` written out: the app does not depend on the macro.
-impl EncodingPort for SystemEncoder {
-    fn describe_backends<'port, 'reply>(
-        &'port self,
-    ) -> Reply<'reply, Result<Vec<BackendDescriptor>, ApplicationError>>
-    where
-        'port: 'reply,
-        Self: 'reply,
-    {
-        Box::pin(ready(Ok(listed(self))))
-    }
-
-    fn open_video_encoder<'port, 'id, 'reply>(
-        &'port self,
-        backend: &'id BackendId,
-        _config: VideoEncoderConfig,
-    ) -> Reply<'reply, Result<Box<dyn VideoEncoder + Send>, EncoderError>>
-    where
-        'port: 'reply,
-        'id: 'reply,
-        Self: 'reply,
-    {
-        Box::pin(ready(Err(not_offered(backend))))
-    }
-
-    fn open_audio_encoder<'port, 'id, 'reply>(
-        &'port self,
-        backend: &'id BackendId,
-        _config: AudioEncoderConfig,
-    ) -> Reply<'reply, Result<Box<dyn AudioEncoder + Send>, EncoderError>>
-    where
-        'port: 'reply,
-        'id: 'reply,
-        Self: 'reply,
-    {
-        Box::pin(ready(Err(not_offered(backend))))
     }
 }
 

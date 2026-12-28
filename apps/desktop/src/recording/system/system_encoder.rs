@@ -25,7 +25,6 @@ use openrecord_application::ports::graphics_cards::CardChoice;
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_output::ProgramRate;
-use openrecord_encoding::media_foundation::controls;
 use tracing::info;
 
 use super::super::plan::VideoPath;
@@ -33,7 +32,7 @@ use super::encoder_retry::Asked;
 use super::prepared::{device_or_warp, SceneDevice};
 use super::{processing, Prepared};
 use crate::recording::graphics::{
-    enumerate_adapters, listed, AdapterInfo, AdapterPreference, Device, SystemEncoder,
+    controls, enumerate_adapters, listed, AdapterInfo, AdapterPreference, Device, SystemEncoder,
     HARDWARE_ENCODER_ID,
 };
 
