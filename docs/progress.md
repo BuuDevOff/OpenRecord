@@ -86,6 +86,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   added with its key, and a 13 s stream sent to FFmpeg there: 793 pictures
   sent, 793 received, none dropped, with AAC. Clips were turned on and a
   10.2 s replay saved and listed in the Library. No platform was reached.
+- macOS, the same on GitHub's virtual Mac, the stream key kept in the login
+  keychain: a 12.6 s stream, 758 pictures sent and 758 received, none dropped,
+  with sound. The canvas was late for 203 of 680 captured pictures, on a
+  machine without a real graphics card.
 - macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
   1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
   them different, 75 late; decoded without an error. The computer's sound was
