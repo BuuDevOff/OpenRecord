@@ -159,4 +159,5 @@ Everything ran on GitHub's virtual Macs (Apple silicon, macOS 15 and 26).
 | Global shortcuts | virtual | a physical Mac |
 | Notifications | untested: sent, never seen shown | from the app bundle, on a physical Mac |
 | Virtual camera | none: it needs an extension signed with a paid Apple account | – |
-| Streaming from the app's window | untested | one stream |
+| Streaming from the app's window | virtual: RTMP to FFmpeg on the same Mac, 758 pictures sent and received, with sound | a physical Mac; a platform |
+| Replays | virtual: 8.2 s saved while recording, decoded by FFmpeg | a physical Mac; clips in a game |

@@ -283,6 +283,10 @@ impl ProgramPreview for OnAirPicture {
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
         self.on_air().latest()
     }
+
+    fn picture(&self) -> Option<Arc<PreviewFrame>> {
+        self.on_air().picture()
+    }
 }
 
 /// Screenshots of `preview` into `folder`, leaving `headroom` bytes free.

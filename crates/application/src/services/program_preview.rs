@@ -142,6 +142,9 @@ struct Shared {
     sequence: u64,
     /// Woken with every frame published.
     subscribers: Vec<mpsc::Sender<()>>,
+    /// Who waits for a picture at the size of the canvas
+    /// ([`ProgramPreview::picture`]).
+    pictures: Vec<Sender<Arc<PreviewFrame>>>,
 }
 
 impl Shared {
@@ -165,6 +168,10 @@ struct Worker {
 /// than a frame at 120 a second, so the end of a wait is slept instead,
 /// which Windows times precisely.
 const LATE_WAKE: Duration = Duration::from_millis(16);
+
+/// Longest a picture at the size of the canvas is waited for before the
+/// newest frame is given instead.
+const PICTURE_WAIT: Duration = Duration::from_secs(1);
 
 /// How often a running preview draws, and when next.
 struct Pace {
@@ -292,6 +299,7 @@ impl ProgramPreviewService {
                     refresh: None,
                     sequence: 0,
                     subscribers: Vec::new(),
+                    pictures: Vec::new(),
                 }),
             }),
             worker: Mutex::new(None),
@@ -576,6 +584,7 @@ impl ProgramPreview for ProgramPreviewService {
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
         shared.drawn = None;
+        shared.pictures.clear();
         shared.other_formats.clear();
         drop(shared);
         drop(worker);
@@ -587,6 +596,23 @@ impl ProgramPreview for ProgramPreviewService {
             .drawn
             .as_ref()
             .map(|drawn| Arc::clone(&drawn.frame))
+    }
+
+    fn picture(&self) -> Option<Arc<PreviewFrame>> {
+        let full = self.inner.full_size();
+        let (sender, drawn) = crossbeam_channel::bounded(1);
+        {
+            let mut shared = self.inner.shared();
+            let latest = Arc::clone(&shared.drawn.as_ref()?.frame);
+            if (latest.width, latest.height) == (full.width, full.height) {
+                return Some(latest);
+            }
+            shared.pictures.push(sender);
+        }
+        drawn
+            .recv_timeout(PICTURE_WAIT)
+            .ok()
+            .or_else(|| self.latest())
     }
 
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
@@ -682,6 +708,44 @@ struct Drawn {
 impl Inner {
     fn shared(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The size of a picture kept as an image: the canvas's.
+    fn full_size(&self) -> Size {
+        fit(self.config.canvas, self.config.max_size)
+    }
+
+    /// The size to draw at now, and who waits for a picture: with someone
+    /// waiting, the canvas's for this one frame; the next is drawn at the
+    /// size of the view again.
+    fn next_size(&self) -> (Size, Vec<Sender<Arc<PreviewFrame>>>) {
+        let mut shared = self.shared();
+        let pictures = std::mem::take(&mut shared.pictures);
+        let size = if pictures.is_empty() {
+            shared.size
+        } else {
+            self.full_size()
+        };
+        (size, pictures)
+    }
+
+    /// Give the newest frame to those who wait for a picture; when it
+    /// could not be drawn, they take the newest there is.
+    fn hand_pictures(&self, pictures: Vec<Sender<Arc<PreviewFrame>>>) {
+        if pictures.is_empty() {
+            return;
+        }
+        let Some(frame) = self
+            .shared()
+            .drawn
+            .as_ref()
+            .map(|drawn| Arc::clone(&drawn.frame))
+        else {
+            return;
+        };
+        for waiting in pictures {
+            let _ = waiting.send(Arc::clone(&frame));
+        }
     }
 
     /// The inputs of a preview starting, none opened yet.
@@ -847,9 +911,10 @@ impl Inner {
                 .as_ref()
                 .map_or(0, |program| program.studio.revision());
             let (shot, collection) = self.shown(track.as_mut());
+            let (size, pictures) = self.next_size();
             let wanted = Drawn {
                 revision,
-                size: self.shared().size,
+                size,
                 generation: inputs.generation(),
                 masks: masks.generation(),
                 scene: shot.scene,
@@ -883,6 +948,7 @@ impl Inner {
                     });
                 }
             }
+            self.hand_pictures(pictures);
             if !self.wait(&mut pace, &mut inputs, stop, &woken) {
                 break;
             }

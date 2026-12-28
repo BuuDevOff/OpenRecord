@@ -178,6 +178,15 @@ pub trait ProgramPreview: Send + Sync {
     /// The newest frame, if one was drawn since the last start.
     fn latest(&self) -> Option<Arc<PreviewFrame>>;
 
+    /// What the preview shows now, drawn once at the size of the canvas
+    /// rather than of the view, to be kept as an image. `None` when it
+    /// draws nothing. May block for about a frame, and falls back to the
+    /// newest frame: call it from a background executor. The newest frame
+    /// by default.
+    fn picture(&self) -> Option<Arc<PreviewFrame>> {
+        self.latest()
+    }
+
     /// The size, in pixels, of every source the newest frame was laid out
     /// with. Empty until a frame is drawn, and by default.
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {

@@ -99,6 +99,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   FFmpeg decoded each without an error. The sound of the player was not
   checked. The machine has no real graphics card, so the late pictures are no
   measure of a Mac.
+- macOS, a replay saved while recording: 8.2 s, 496 pictures of 1080p H.264,
+  decoded by FFmpeg without an error and listed under Replays. The screenshot
+  taken in the same run was 330×185, the size of the preview: fixed since
+  (ADR-0408), and covered by a test; the fix has not run on a Mac.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in

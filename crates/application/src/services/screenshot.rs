@@ -3,8 +3,9 @@
 //!
 //! [`ScreenshotService::take`], in order:
 //!
-//! 1. takes the latest frame the program preview drew; nothing is saved
-//!    when there is none, or when its bytes do not match its size;
+//! 1. has the program preview draw a frame at the size of the canvas,
+//!    whatever the size it is shown at; nothing is saved when there is
+//!    none, or when its bytes do not match its size;
 //! 2. asks the recordings folder where files go (it is made when
 //!    missing, as for a recording);
 //! 3. reads the free space on that volume and refuses when the image, at
@@ -129,7 +130,7 @@ impl ScreenshotService {
     ///
     /// Why nothing was saved; nothing is left on disk then.
     pub fn take(&self) -> Result<Screenshot, ScreenshotError> {
-        let frame = self.preview.latest().ok_or(ScreenshotError::NoFrame)?;
+        let frame = self.preview.picture().ok_or(ScreenshotError::NoFrame)?;
         let image = BgraImage {
             width: frame.width,
             height: frame.height,

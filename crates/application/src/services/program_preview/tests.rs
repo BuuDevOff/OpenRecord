@@ -302,6 +302,34 @@ fn the_sizes_sources_were_drawn_at_are_published_until_stop() {
 }
 
 #[test]
+fn a_picture_is_drawn_once_at_the_size_of_the_canvas() {
+    let f = fixture();
+    assert!(f.preview.picture().is_none(), "nothing is drawn yet");
+    f.preview.start(330, 185);
+    wait_for("a frame", || f.preview.latest().is_some());
+
+    let picture = f.preview.picture().expect("a picture");
+    assert_eq!((picture.width, picture.height), (1920, 1080));
+    // The view goes back to its own size by itself, and stays there.
+    wait_for("a frame of the view", || {
+        f.preview
+            .latest()
+            .is_some_and(|frame| (frame.width, frame.height) == (330, 185))
+    });
+    let full = f
+        .renderer
+        .scenes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, width, _)| *width == 1920)
+        .count();
+    assert_eq!(full, 1);
+    f.preview.stop();
+    assert!(f.preview.picture().is_none());
+}
+
+#[test]
 fn a_frame_tells_the_scenes_it_was_drawn_from() {
     let f = fixture();
     assert!(f.preview.drawn().is_none());
