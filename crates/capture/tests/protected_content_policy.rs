@@ -52,6 +52,13 @@ const FORBIDDEN: &[(&str, &str)] = &[
     ("CAP_SYS_ADMIN", "asks for privileges a capture never needs"),
 ];
 
+/// Files that may name one of [`FORBIDDEN`], and which: a test that protects
+/// a window of its own to see what is captured of it (ADR-0132).
+const ALLOWED: &[(&str, &str)] = &[(
+    "crates/capture/tests/window_affinity.rs",
+    "SetWindowDisplayAffinity",
+)];
+
 /// Top-level folders of the workspace that hold code or manifests.
 const ROOTS: &[&str] = &["apps", "crates", "tests", "tools", "xtask"];
 
@@ -109,8 +116,11 @@ fn no_source_works_around_capture_protection_or_permissions() {
             continue;
         };
         for (name, why) in FORBIDDEN {
-            if text.contains(name) {
-                let relative = file.strip_prefix(&root).unwrap_or(file);
+            let relative = file.strip_prefix(&root).unwrap_or(file);
+            let allowed = ALLOWED
+                .iter()
+                .any(|(file, allowed)| relative == Path::new(file) && allowed == name);
+            if text.contains(name) && !allowed {
                 offences.push(format!("{}: `{name}` {why}", relative.display()));
             }
         }
