@@ -373,10 +373,15 @@ fn a_graphics_card_encodes_hevc() {
         writer.write_packet(0, packet).unwrap();
     }
     writer.finish().unwrap();
+    check_pictures(&path, &given, FRAMES as usize);
+}
 
+/// ffmpeg decodes the file at `path` to the pictures `given`, `frames` of
+/// them in NV12 without padding.
+fn check_pictures(path: &std::path::Path, given: &[u8], frames: usize) {
     let decoded = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-xerror", "-i"])
-        .arg(&path)
+        .arg(path)
         .args(["-fps_mode", "passthrough", "-pix_fmt", "nv12"])
         .args(["-f", "rawvideo", "-"])
         .output()
@@ -399,7 +404,7 @@ fn a_graphics_card_encodes_hevc() {
         mean
     };
     // The next picture, as what a wrong order would look like.
-    let (same, next) = (away(0), away(given.len() / FRAMES as usize));
+    let (same, next) = (away(0), away(given.len() / frames));
     println!("mean difference of a sample: {same:.2}, with the next picture {next:.2}");
     assert!(same < 6.0 && same * 3.0 < next, "{same} and {next}");
 }

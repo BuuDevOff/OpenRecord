@@ -81,8 +81,8 @@ fn protected_during(
     Some(seen[before..].to_vec())
 }
 
-fn is_black(bgr: &[u8; 3]) -> bool {
-    *bgr == [0, 0, 0]
+fn is_black(bgr: [u8; 3]) -> bool {
+    bgr == [0, 0, 0]
 }
 
 #[test]
@@ -104,7 +104,10 @@ fn a_window_protected_before_its_capture_is_never_seen_and_is_said_so() {
             return;
         };
         println!("{said:?} before: {} pictures", seen.len());
-        assert!(seen.iter().all(is_black), "{said:?}: {seen:02x?}");
+        assert!(
+            seen.iter().all(|bgr| is_black(*bgr)),
+            "{said:?}: {seen:02x?}"
+        );
     }
 }
 
@@ -120,8 +123,11 @@ fn a_window_protected_during_its_capture_is_not_seen_any_more_and_is_said_so() {
             return;
         };
         println!("{said:?} during: {} pictures", seen.len());
-        let shown = seen.iter().take_while(|bgr| !is_black(bgr)).count();
+        let shown = seen.iter().take_while(|bgr| !is_black(**bgr)).count();
         assert!(shown <= ON_THEIR_WAY, "{said:?}: {seen:02x?}");
-        assert!(seen[shown..].iter().all(is_black), "{said:?}: {seen:02x?}");
+        assert!(
+            seen[shown..].iter().all(|bgr| is_black(*bgr)),
+            "{said:?}: {seen:02x?}"
+        );
     }
 }
