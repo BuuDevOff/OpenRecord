@@ -60,8 +60,9 @@ not keep the app from starting.
   included. Damaged files are part of the tests; that is no proof.
 - `to_method`, a small crate rav1d uses, is CC0-1.0. deny.toml allows that
   licence; it is for the owner to confirm.
-- Without its assembly, AV1 took 14 to 16 ms for each 1080p picture on the two
-  computers measured, against 17 ms available at 60 pictures a second.
+- Without its assembly, AV1 took 14 ms for each 1080p picture on a PC of 16
+  threads and 16 to 22 ms on GitHub's macOS machine. At 60 pictures a second
+  there are 17 ms: a small computer does not follow.
 - The AV1 decoder is, until its next release, a package someone other than its
   authors publishes.
 
