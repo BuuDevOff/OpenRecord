@@ -23,10 +23,13 @@ type Namespaces = HashMap<String, HashMap<String, OwnedVariant>>;
 #[derive(Clone, Default)]
 struct Portal(Arc<Mutex<(bool, u32)>>);
 
+#[allow(clippy::needless_pass_by_value, clippy::unnecessary_wraps)] // the shape of a D-Bus method
 #[zbus::interface(name = "org.freedesktop.portal.Settings")]
 impl Portal {
     fn read_all(&self, namespaces: Vec<String>) -> fdo::Result<Namespaces> {
-        assert!(namespaces.iter().any(|name| name == "org.freedesktop.appearance"));
+        assert!(namespaces
+            .iter()
+            .any(|name| name == "org.freedesktop.appearance"));
         let (still, contrast) = *self.0.lock().unwrap();
         let own = |value: Variant<'static>| OwnedVariant::try_from(value).unwrap();
         Ok(HashMap::from([
@@ -69,8 +72,7 @@ fn the_settings_of_the_portal_are_read_and_followed_live() {
 
     *portal.0.lock().unwrap() = (true, 1);
     zbus::block_on(async {
-        let emitter =
-            SignalEmitter::new(&connection, "/org/freedesktop/portal/desktop").unwrap();
+        let emitter = SignalEmitter::new(&connection, "/org/freedesktop/portal/desktop").unwrap();
         Portal::setting_changed(
             &emitter,
             "org.freedesktop.appearance",
