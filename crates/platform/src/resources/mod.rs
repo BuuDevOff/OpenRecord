@@ -8,8 +8,15 @@
 //! | process memory | `PrivateUsage` (commit charge) | `RssAnon + VmSwap` | `phys_footprint` |
 //! | system memory used | total − available physical | `MemTotal − MemAvailable` | app + wired + compressed |
 //! | system memory total | installed (SMBIOS) | `MemTotal` (usable, not installed) | `hw.memsize` |
-//! | GPU busy % | PDH `GPU Engine` counters | none | none |
-//! | process VRAM | DXGI local usage, discrete adapters known to PDH | none | none |
+//! | process GPU % | PDH `GPU Engine` counters | DRM `fdinfo`; NVML | none |
+//! | system GPU % | PDH `GPU Engine` counters | `gpu_busy_percent` (AMD); NVML | `IOAccelerator` statistics |
+//! | process VRAM | DXGI local usage, discrete adapters known to PDH | DRM `fdinfo`; NVML | none |
+//! | page faults | `PageFaultCount` | `/proc/self/stat` | `getrusage` |
+//!
+//! "None" is what the system tells no program without a privilege. On Linux
+//! the kernel tells a process its own work on AMD, Intel and the open
+//! drivers, and NVIDIA's driver tells it through its library, which is
+//! loaded only once this process uses the card (ADR-0398).
 //!
 //! The meaning of "process memory" differs by OS: Windows counts committed
 //! memory even if never touched, Linux only touched anonymous memory, and
@@ -18,7 +25,7 @@
 //!
 //! [`SystemResourceMonitor::working_set_bytes`] reads the pages of the
 //! process resident in memory (`WorkingSetSize` on Windows, `VmRSS` on
-//! Linux, none on macOS yet), for the benchmark harness (ADR-0221).
+//! Linux, `resident_size` on macOS), for the benchmark harness (ADR-0221).
 //!
 //! [`SystemResourceMonitor::open_handles`] counts what the process holds
 //! open: kernel object handles on Windows (`GetProcessHandleCount`), file
@@ -33,6 +40,9 @@
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod cpu;
+#[cfg(any(target_os = "linux", test))]
+mod drm;
+mod engines;
 #[cfg(any(windows, test))]
 mod gpu_engines;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -42,8 +52,12 @@ mod procfs;
 
 #[cfg(any(target_os = "linux", test))]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_gpu;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod nvml;
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod unsupported;
 #[cfg(windows)]
@@ -65,8 +79,7 @@ use self::windows::{Backend, Target};
 #[cfg(windows)]
 use std::sync::Arc;
 
-#[cfg(windows)]
-pub use self::gpu_engines::ProcessEngines;
+pub use self::engines::ProcessEngines;
 
 /// Measures this process and the machine with the operating system's own
 /// counters. See the module documentation for the source of each field.
@@ -129,18 +142,40 @@ impl SystemResourceMonitor {
 
     /// The process's busiest GPU engine of each type at the last
     /// [`sample`](ResourceMonitor::sample); `None` before the second
-    /// sample and whenever its GPU figure is.
+    /// sample and whenever its GPU figure is, so always on macOS, which
+    /// does not tell a process its own part.
     #[must_use]
-    #[cfg(windows)]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(clippy::unused_self))]
     pub fn gpu_engines(&self) -> Option<ProcessEngines> {
-        self.backend
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .engines()
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.backend
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .engines()
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            None
+        }
     }
-}
 
-impl SystemResourceMonitor {
+    /// Pages of memory brought in for this process since it began, from the
+    /// disk or not. Windows counts them in 32 bits, so the count starts
+    /// again past four billion; it is cut to the same everywhere.
+    #[must_use]
+    #[cfg_attr(not(windows), allow(clippy::unused_self))] // a reading of this process
+    pub fn page_faults(&self) -> Option<u32> {
+        #[cfg(windows)]
+        {
+            self::windows::page_faults(&self.target)
+        }
+        #[cfg(not(windows))]
+        {
+            page_faults()
+        }
+    }
+
     /// How many handles (Windows) or file descriptors (Linux, macOS) this
     /// process holds open now, or `None` where the system does not say.
     /// Cheap: one system call or one small directory listing, without the
@@ -160,7 +195,7 @@ impl SystemResourceMonitor {
 
     /// The working set of this process: its pages resident in physical
     /// memory, shared ones included, in bytes. `WorkingSetSize` on
-    /// Windows, `VmRSS` on Linux; `None` on macOS and elsewhere. Unlike
+    /// Windows, `VmRSS` on Linux, `resident_size` on macOS. Unlike
     /// the process memory of [`ResourceSnapshot`], it leaves out memory
     /// committed but never touched or paged out. One system call or one
     /// small file read, without the monitor's lock; the benchmark
@@ -179,15 +214,27 @@ impl SystemResourceMonitor {
     }
 }
 
-#[cfg(windows)]
-impl SystemResourceMonitor {
-    /// Pages of memory brought in for this process since it began, from the
-    /// disk or not (`PageFaultCount`). Windows counts them in 32 bits, so
-    /// the count starts again past four billion.
-    #[must_use]
-    pub fn page_faults(&self) -> Option<u32> {
-        self::windows::page_faults(&self.target)
-    }
+#[cfg(target_os = "linux")]
+fn page_faults() -> Option<u32> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    procfs::self_stat_page_faults(&stat).map(cut)
+}
+
+#[cfg(target_os = "macos")]
+fn page_faults() -> Option<u32> {
+    macos::page_faults().map(cut)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn page_faults() -> Option<u32> {
+    None
+}
+
+/// The low 32 bits, as Windows counts.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(clippy::cast_possible_truncation)] // what it is for
+fn cut(count: u64) -> u32 {
+    count as u32
 }
 
 #[cfg(target_os = "linux")]
@@ -196,7 +243,12 @@ fn working_set_bytes() -> Option<u64> {
     procfs::status_resident_bytes(&status)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn working_set_bytes() -> Option<u64> {
+    macos::resident_bytes()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn working_set_bytes() -> Option<u64> {
     None
 }
@@ -298,7 +350,23 @@ mod tests {
         }
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn page_faults_follow_pages_touched() {
+        let monitor = SystemResourceMonitor::new();
+        let before = monitor.page_faults().expect("a count");
+        // New pages from the system, each touched once. Large pages may
+        // serve several at a time.
+        let mut buffer = vec![0_u8; 64 * 1024 * 1024];
+        for index in (0..buffer.len()).step_by(4096) {
+            buffer[index] = 1;
+        }
+        std::hint::black_box(&buffer);
+        let after = monitor.page_faults().expect("a count");
+        assert!(after.wrapping_sub(before) >= 16, "{before} then {after}");
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn working_set_grows_with_pages_touched() {
         let monitor = SystemResourceMonitor::new();

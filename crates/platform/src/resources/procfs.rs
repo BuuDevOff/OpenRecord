@@ -22,6 +22,17 @@ pub(crate) fn self_stat_cpu_ticks(stat: &str) -> Option<u64> {
     utime.checked_add(stime)
 }
 
+/// Page faults of the process, with and without a read from the disk:
+/// `minflt + majflt`, fields 10 and 12 of `/proc/self/stat`.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn self_stat_page_faults(stat: &str) -> Option<u64> {
+    let after_comm = &stat[stat.rfind(')')? + 1..];
+    let mut fields = after_comm.split_ascii_whitespace().skip(10 - 3);
+    let minor: u64 = fields.next()?.parse().ok()?;
+    let major: u64 = fields.nth(1)?.parse().ok()?;
+    minor.checked_add(major)
+}
+
 /// Aggregate CPU time of `/proc/stat`, in clock ticks (USER_HZ).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StatCpu {
@@ -110,6 +121,13 @@ fn kib_field(text: &str, key: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_faults_are_both_kinds_of_this_process_only() {
+        let stat = "77 (a) prog) R 1 77 77 0 -1 0 1200 9 34 8 5 6 0 0 20 0 1 0 1 1 1";
+        assert_eq!(self_stat_page_faults(stat), Some(1234));
+        assert_eq!(self_stat_page_faults("77 (prog) R 1"), None);
+    }
 
     #[test]
     fn self_stat_survives_a_comm_with_spaces_and_parentheses() {

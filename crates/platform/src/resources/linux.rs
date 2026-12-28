@@ -9,10 +9,10 @@
 //! - **Process memory**: `RssAnon + VmSwap` of `/proc/self/status`.
 //! - **System memory**: `MemTotal − MemAvailable` and `MemTotal` of
 //!   `/proc/meminfo`. `MemTotal` is usable RAM, not installed RAM.
-//! - **GPU**: not measured. DRM fdinfo usage stats
-//!   (<https://docs.kernel.org/gpu/drm-usage-stats.html>) are deferred:
-//!   NVIDIA's proprietary driver does not provide them and no Linux GPU
-//!   machine was available to verify them.
+//! - **GPU** (ADR-0398): what the kernel keeps of this process's work for
+//!   every driver that tells it (`drm.rs`: AMD, Intel and the open ones),
+//!   and NVIDIA's own library for its driver (`nvml.rs`). The whole card is
+//!   known for AMD and NVIDIA only: Intel's counters need a privilege.
 //!
 //! The backend is compiled for tests on every platform: it reads through
 //! a closure, so its two-sample arithmetic is checked on fixtures.
@@ -55,6 +55,8 @@ pub(in crate::resources) struct Backend {
     system_cpu: Previous<StatCpu>,
     /// Reused read buffer.
     text: String,
+    #[cfg(target_os = "linux")]
+    gpu: super::linux_gpu::Gpu,
 }
 
 impl Backend {
@@ -63,19 +65,36 @@ impl Backend {
             process_cpu: Previous::default(),
             system_cpu: Previous::default(),
             text: String::new(),
+            #[cfg(target_os = "linux")]
+            gpu: super::linux_gpu::Gpu::default(),
         }
+    }
+
+    /// The engines this process used between the last two samples.
+    #[cfg(target_os = "linux")]
+    pub(in crate::resources) fn engines(&self) -> Option<super::ProcessEngines> {
+        self.gpu.engines()
     }
 
     #[cfg(target_os = "linux")]
     pub(in crate::resources) fn sample(&mut self) -> ResourceSnapshot {
         use std::io::Read;
 
-        self.sample_with(|file, text| {
+        let snapshot = self.sample_with(|file, text| {
             text.clear();
             std::fs::File::open(file.path())
                 .and_then(|mut handle| handle.read_to_string(text))
                 .is_ok()
-        })
+        });
+        let gpu = self.gpu.sample();
+        ResourceSnapshot {
+            process_gpu_percent: gpu.engines.map(super::ProcessEngines::most),
+            process_gpu_engine: gpu.engines.and_then(super::ProcessEngines::busiest),
+            system_gpu_percent: gpu.system,
+            process_gpu_memory_bytes: gpu.memory,
+            video_encode_percent: gpu.encode,
+            ..snapshot
+        }
     }
 
     /// One sample, reading each file into the buffer with `read`, which

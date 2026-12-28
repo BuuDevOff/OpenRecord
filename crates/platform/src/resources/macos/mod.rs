@@ -10,7 +10,10 @@
 //!   pages) × page size, Activity Monitor's "Memory Used" breakdown (a
 //!   documented choice of formula, not an Apple definition); total =
 //!   `hw.memsize`.
-//! - **GPU**: not measured.
+//! - **Resident memory**: `task_vm_info.resident_size`.
+//! - **GPU**: the whole card's load, from the statistics its driver keeps in
+//!   the I/O registry (ADR-0398). What this process takes of it, engine by
+//!   engine, and its video memory are told to no program.
 //!
 //! Compiled and tested only on CI (macos-latest): no macOS machine or
 //! cross toolchain is available where this was written.
@@ -21,7 +24,7 @@ use std::time::Instant;
 
 use openrecord_application::ports::resources::ResourceSnapshot;
 
-use super::cpu::{process_share, ratio_step, wrapping_delta_u32, Previous, Step};
+use super::cpu::{clamp_percent, process_share, ratio_step, wrapping_delta_u32, Previous, Step};
 use super::memory::apple_used_bytes;
 
 /// Values that do not change while the process runs, read once.
@@ -44,6 +47,16 @@ const CPU_STATE_USER: usize = 0;
 const CPU_STATE_SYSTEM: usize = 1;
 const CPU_STATE_IDLE: usize = 2;
 const CPU_STATE_NICE: usize = 3;
+
+/// The pages of this process in physical memory, in bytes.
+pub(in crate::resources) fn resident_bytes() -> Option<u64> {
+    ffi::task_memory().map(|memory| memory.resident)
+}
+
+/// Page faults of this process since it began.
+pub(in crate::resources) fn page_faults() -> Option<u64> {
+    ffi::page_faults()
+}
 
 pub(in crate::resources) struct Backend {
     host: Option<ffi::HostPort>,
@@ -122,16 +135,17 @@ impl Backend {
                 )
             });
 
+        let memory = ffi::task_memory();
         ResourceSnapshot {
             process_cpu_percent,
             system_cpu_percent,
-            process_memory_bytes: ffi::phys_footprint(),
-            process_resident_bytes: None,
+            process_memory_bytes: memory.map(|memory| memory.footprint),
+            process_resident_bytes: memory.map(|memory| memory.resident),
             system_memory_used_bytes,
             system_memory_total_bytes: constants.installed_memory,
             process_gpu_percent: None,
             process_gpu_engine: None,
-            system_gpu_percent: None,
+            system_gpu_percent: ffi::gpu_percent().and_then(clamp_percent),
             process_gpu_memory_bytes: None,
             video_encode_percent: None,
         }
