@@ -239,12 +239,15 @@ fn a_display_is_captured_live() {
     assert_eq!(Some(picture.size()), display.native_resolution);
 
     let mut stamps = vec![first.capture_pts.ticks];
+    // How far behind its reception each picture is stamped.
+    let mut behind = Vec::new();
     let until = Instant::now() + Duration::from_secs(2);
     while let Ok(frame) = opened
         .frames
         .recv_timeout(until.saturating_duration_since(Instant::now()))
     {
         stamps.push(frame.capture_pts.ticks);
+        behind.push(clock.now().as_nanos().unwrap() - frame.capture_pts.ticks);
     }
     opened.session.stop().expect("stopping");
     let now = clock.now().as_nanos().unwrap();
@@ -252,6 +255,11 @@ fn a_display_is_captured_live() {
         "{} frame(s) in 2 s, {:?}",
         stamps.len(),
         opened.session.metrics()
+    );
+    println!(
+        "stamped {:?} to {:?} us before reception",
+        behind.iter().min().map(|nanos| nanos / 1_000),
+        behind.iter().max().map(|nanos| nanos / 1_000)
     );
     assert!(stamps.len() > 1, "the window changes ten times a second");
     assert!(stamps.is_sorted(), "times go forward: {stamps:?}");
