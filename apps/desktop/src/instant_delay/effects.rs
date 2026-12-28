@@ -41,35 +41,24 @@ pub fn ports(scenes: Arc<SceneService>) -> EffectPorts {
 
 type Files = (Arc<dyn VideoFileReader>, Option<Arc<dyn AudioFileDecoder>>);
 
-/// Video files and their sound through Media Foundation.
+/// Video files and their sound, read as the scenes' are.
 #[cfg(windows)]
 fn files() -> Files {
-    use openrecord_capture::audio_file::MediaFoundationAudioFiles;
     use openrecord_capture::video_file::MediaFoundationVideoFiles;
 
     (
         Arc::new(MediaFoundationVideoFiles::new()),
-        Some(Arc::new(MediaFoundationAudioFiles::new())),
+        Some(crate::scene_inputs::sound_files()),
     )
 }
 
-/// No video file is read on this system yet: a picture or a scene can fill
-/// a delay.
+/// The same with the readers of this system.
 #[cfg(not(windows))]
 fn files() -> Files {
-    use std::path::Path;
-
-    use openrecord_application::ports::program::VideoFileStream;
-
-    struct NoVideos;
-
-    impl VideoFileReader for NoVideos {
-        fn open(&self, _path: &Path) -> Result<Box<dyn VideoFileStream>, String> {
-            Err("Video files cannot be read on this system yet.".to_owned())
-        }
-    }
-
-    (Arc::new(NoVideos), None)
+    (
+        openrecord_capture::system_files::video_files(),
+        Some(crate::scene_inputs::sound_files()),
+    )
 }
 
 type Decoders = (
@@ -89,9 +78,13 @@ fn decoders() -> Decoders {
     )
 }
 
-/// No decoder of the stream is written for this system: replays and
-/// catch-ups play stored packets.
+/// The decoders of this system (ADR-0394).
 #[cfg(not(windows))]
 fn decoders() -> Decoders {
-    (None, None)
+    use openrecord_capture::system_files;
+
+    (
+        Some(system_files::video_decoding()),
+        Some(system_files::audio_decoding()),
+    )
 }

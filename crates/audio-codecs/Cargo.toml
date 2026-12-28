@@ -41,5 +41,10 @@ objc2-core-audio-types = { version = "0.3.2", default-features = false, features
     "CoreAudioBaseTypes",
 ] }
 
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+# AAC decoder in Rust (MIT) where the system has none: the one that reads the
+# sound of files there (ADR-0394).
+oxideav-aac = "0.2.0"
+
 [lints]
 workspace = true

@@ -168,6 +168,18 @@ fn white_bmp() -> Vec<u8> {
     data
 }
 
+/// A short video this system decodes: H.264 on Linux needs a graphics card
+/// for it, AV1 does not; Windows may be without its AV1 extension.
+fn clip() -> String {
+    let file = if cfg!(target_os = "linux") {
+        "audio/six_track_av1_aac.mp4"
+    } else {
+        "nvenc/h264_256x144_10f.mp4"
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    text_of(&fixtures.join(file))
+}
+
 /// The sources of `tag` to show, each named: one per way the kind is
 /// drawn.
 fn sources(
@@ -180,10 +192,7 @@ fn sources(
             label: "Not there".into(),
         })
     };
-    let clip = text_of(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/nvenc/h264_256x144_10f.mp4"),
-    );
+    let clip = clip();
     let slideshow = |slides| {
         SourceKind::Slideshow(Slideshow {
             slides,

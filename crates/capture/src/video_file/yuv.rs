@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 /// `bytes` bytes of white, opaque BGRA, to be written over in the memory
 /// the picture then keeps: a picture made apart would be copied there.
-pub(super) fn opaque(bytes: usize) -> Arc<[u8]> {
+pub(crate) fn opaque(bytes: usize) -> Arc<[u8]> {
     std::iter::repeat_n(u8::MAX, bytes).collect()
 }
 
@@ -73,7 +73,7 @@ pub(crate) struct Area {
 }
 
 /// Fixed-point coefficients, 16 fractional bits.
-pub(super) struct Coefficients {
+pub(crate) struct Coefficients {
     luma: i32,
     luma_offset: i32,
     red_cr: i32,
@@ -84,7 +84,7 @@ pub(super) struct Coefficients {
 
 impl Coefficients {
     #[allow(clippy::cast_possible_truncation)]
-    pub(super) fn new(matrix: YuvMatrix, full_range: bool) -> Self {
+    pub(crate) fn new(matrix: YuvMatrix, full_range: bool) -> Self {
         let (kr, kb) = matrix.weights();
         let kg = 1.0 - kr - kb;
         let (luma_scale, chroma_scale, luma_offset) = if full_range {
@@ -104,7 +104,7 @@ impl Coefficients {
     }
 
     /// What the Cb Cr pair of each pixel adds to its blue, green and red.
-    pub(super) fn tint(&self, first: usize, chroma: &[u8], tint: &mut Tint) {
+    pub(crate) fn tint(&self, first: usize, chroma: &[u8], tint: &mut Tint) {
         let pixels = tint.blue.iter_mut().zip(&mut tint.green);
         for (column, ((blue, green), red)) in pixels.zip(&mut tint.red).enumerate() {
             let at = ((first & 1) + column) & !1;
@@ -117,7 +117,7 @@ impl Coefficients {
     }
 
     /// A row of BGRA `pixels` from its luma and what its colour adds.
-    pub(super) fn row(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
+    pub(crate) fn row(&self, pixels: &mut [u8], luma: &[u8], tint: &Tint) {
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: this processor has AVX2, which is all it asks.
@@ -155,7 +155,7 @@ impl Coefficients {
 
 /// What the colour of each pixel of a row adds to its channels, the same
 /// for two rows.
-pub(super) struct Tint {
+pub(crate) struct Tint {
     blue: Vec<i32>,
     green: Vec<i32>,
     red: Vec<i32>,
@@ -163,7 +163,7 @@ pub(super) struct Tint {
 
 impl Tint {
     /// Room for the pixels of a row of `width`.
-    pub(super) fn of_width(width: usize) -> Self {
+    pub(crate) fn of_width(width: usize) -> Self {
         Self {
             blue: vec![0; width],
             green: vec![0; width],

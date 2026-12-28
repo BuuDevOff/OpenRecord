@@ -164,7 +164,6 @@ impl KeptSources {
 }
 
 /// The codecs of a track mixed as `config` encodes.
-#[cfg(any(windows, target_os = "macos"))]
 pub fn codecs(
     config: openrecord_application::ports::encoding::AudioEncoderConfig,
 ) -> openrecord_application::services::delay_live_audio::kept_lane::LiveCodecs {
@@ -173,20 +172,6 @@ pub fn codecs(
 
     Arc::new(move |record: &[u8]| {
         AacMixCodecs::new(config, record).map(|codecs| Box::new(codecs) as Box<dyn LiveMixCodecs>)
-    })
-}
-
-/// No AAC decoder on Linux: nothing is mixed in.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn codecs(
-    _config: openrecord_application::ports::encoding::AudioEncoderConfig,
-) -> openrecord_application::services::delay_live_audio::kept_lane::LiveCodecs {
-    use openrecord_application::ports::live_audio::LiveAudioError;
-
-    Arc::new(|_: &[u8]| {
-        Err(LiveAudioError::Open(
-            "no AAC codec on this system".to_owned(),
-        ))
     })
 }
 

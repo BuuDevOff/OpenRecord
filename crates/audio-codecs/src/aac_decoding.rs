@@ -1,4 +1,4 @@
-//! The system's AAC decoder behind the decoding port (Windows and macOS,
+//! The AAC decoder behind the decoding port (the system's on Windows and macOS,
 //! `TASK.md` 17.7d, ADR-0301, ADR-0386): it reads back the stream's own sound, for
 //! content of Instant Delay played at another speed.
 //!
@@ -13,7 +13,8 @@ use openrecord_application::ports::live_audio::{AudioDecoder, LiveAudioError};
 
 use crate::AacDecoder;
 
-/// Opens the system's AAC decoders: Media Foundation's or AudioToolbox's.
+/// Opens the AAC decoders: Media Foundation's, AudioToolbox's, or the one in
+/// Rust where the system has none.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AacDecoding;
 

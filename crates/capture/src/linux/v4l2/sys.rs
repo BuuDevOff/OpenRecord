@@ -579,7 +579,7 @@ mod tests {
         let three = listed(|index| if index < 3 { Ok(index) } else { Err(end()) });
         assert_eq!(three.unwrap(), [0, 1, 2]);
         let none = listed::<u32>(|_| Err(io::Error::from_raw_os_error(libc::ENOTTY)));
-        assert_eq!(none.unwrap(), []);
+        assert_eq!(none.unwrap(), [] as [u32; 0]);
         let gone = listed::<u32>(|_| Err(io::Error::from_raw_os_error(libc::ENODEV)));
         assert_eq!(gone.unwrap_err().raw_os_error(), Some(libc::ENODEV));
     }

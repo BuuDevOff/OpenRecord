@@ -310,7 +310,10 @@ pub fn library() -> Arc<FileRecordingLibrary> {
 #[must_use]
 pub fn player() -> Option<Arc<dyn ClipPlayer>> {
     let videos = crate::scene_inputs::video_files()?;
-    Some(Arc::new(ClipPlayerService::new(videos, clip_sounds())))
+    Some(Arc::new(ClipPlayerService::new(
+        videos,
+        Some(clip_sounds()),
+    )))
 }
 
 /// A second player, for the video under the pointer: it has no sound to
@@ -322,24 +325,14 @@ fn glance() -> Option<Arc<dyn ClipPlayer>> {
 
 /// The sound of the videos played, on the default listening device, apart
 /// from the audio engine: it enters no mix and no track.
-#[cfg(windows)]
-#[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
-fn clip_sounds() -> Option<Arc<dyn ClipSounds>> {
-    use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
-
+fn clip_sounds() -> Arc<dyn ClipSounds> {
     // The device tells how much it played; the clock only stamps blocks,
     // which nothing here reads.
     let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
-    Some(Arc::new(openrecord_audio::ClipSoundPlayer::new(
-        Arc::new(WasapiBackend::new(clock, Arc::new(MmcssThreads))),
-        Arc::new(openrecord_capture::audio_file::MediaFoundationAudioFiles::new()),
-    )))
-}
-
-/// No reader of compressed sound outside Windows yet.
-#[cfg(not(windows))]
-fn clip_sounds() -> Option<Arc<dyn ClipSounds>> {
-    None
+    Arc::new(openrecord_audio::ClipSoundPlayer::new(
+        openrecord_audio_devices::default_backend(clock),
+        crate::scene_inputs::sound_files(),
+    ))
 }
 
 /// The pictures of the Library tab: screenshots and thumbnails.

@@ -348,7 +348,7 @@ mod tests {
         let (_keep, cancel) = cancellation_pair();
         let refusing = Arc::new(Fake {
             len: 10,
-            plan_error: Some(StemError::NothingDecodable(StemRefusal::NeedsWindows {
+            plan_error: Some(StemError::NothingDecodable(StemRefusal::NoDecoder {
                 codec: "AAC".into(),
             })),
             calls: Mutex::new(Vec::new()),
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(
             refused.as_ref().map_err(ToString::to_string),
             Err(
-                "No audio track can be exported: AAC tracks can be exported on Windows only."
+                "No audio track can be exported: Open Record cannot decode AAC tracks yet."
                     .to_owned()
             )
         );

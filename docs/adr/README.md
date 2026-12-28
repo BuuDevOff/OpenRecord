@@ -305,6 +305,7 @@ supersede an earlier one; we never edit history.
 | [0391](0391-open-record-without-its-window.md) | Open Record without its window | Proposed |
 | [0392](0392-clips-of-the-mobile-canvas.md) | Clips of the Mobile canvas | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
+| [0394](0394-files-and-streams-played-off-windows.md) | Files and network videos played off Windows | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
 | [0397](0397-system-adapters-on-linux-and-macos.md) | Notifications, shortcuts, staying awake and one instance on Linux and macOS | Proposed |
 | [0398](0398-system-features-on-linux-and-macos.md) | System features on Linux and macOS | Proposed |

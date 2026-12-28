@@ -1,5 +1,5 @@
 //! The codecs of a track that mixes sources kept live into the delayed
-//! part (`TASK.md` 17.9b, ADR-0243): the system's AAC-LC decoder for
+//! part (`TASK.md` 17.9b, ADR-0243): the AAC-LC decoder for
 //! the stored part, and its encoder, with the connection's settings, for
 //! the sum. The mixing lane opens a pair for each segment of the output.
 
@@ -25,8 +25,12 @@ impl AacMixCodecs {
     ///
     /// [`LiveAudioError::Open`] when `config` is not one the encoder takes.
     pub fn new(config: AudioEncoderConfig, stored: &[u8]) -> Result<Self, LiveAudioError> {
-        crate::validate_system_aac(&config)
-            .map_err(|error| LiveAudioError::Open(error.to_string()))?;
+        let valid = if cfg!(any(windows, target_os = "macos")) {
+            crate::validate_system_aac(&config)
+        } else {
+            crate::aac::validate_software_aac(&config)
+        };
+        valid.map_err(|error| LiveAudioError::Open(error.to_string()))?;
         Ok(Self {
             config,
             stored: stored.to_vec(),

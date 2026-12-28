@@ -10,10 +10,9 @@
 mod convert;
 mod devices;
 mod sys;
-// The conversion video files and cameras use on Windows.
-#[path = "../../video_file/yuv.rs"]
-#[allow(unsafe_code)]
-mod yuv;
+
+// The conversion of video files.
+use crate::system_files::yuv;
 
 use std::io::{self, ErrorKind};
 use std::time::Duration;

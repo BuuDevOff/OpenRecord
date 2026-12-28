@@ -144,9 +144,10 @@ fn the_previews_read_video_files_and_slideshow_folders() {
         !said.iter().any(|reason| reason == NO_FOLDER_READER),
         "{said:?}"
     );
-    // Media Foundation reads video files on Windows only.
-    let video_read = !said.iter().any(|reason| reason == NO_VIDEO_READER);
-    assert_eq!(video_read, cfg!(windows), "{said:?}");
+    assert!(
+        !said.iter().any(|reason| reason == NO_VIDEO_READER),
+        "{said:?}"
+    );
 }
 
 #[cfg(windows)]

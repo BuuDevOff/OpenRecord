@@ -20,6 +20,25 @@ tracing.workspace = true
 # Image sources (ADR-0028): the formats the image source accepts.
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 
+[target.'cfg(not(windows))'.dependencies]
+# Video files, sound files and network streams off Windows (ADR-0394).
+# AV1 decoder (BSD-2-Clause), dav1d in Rust. rav1d 1.1.0, the last release,
+# ends the whole process on a damaged picture (rav1d#1497): this is its main
+# branch, where that is fixed, published under another name. Go back to
+# `rav1d` at its next release. Default features off: `asm` needs nasm at
+# build time.
+rav1d = { package = "glycin-ng-rav1d", version = "=1.1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# AAC decoder in Rust (MIT), LC and HE; written from the ISO texts.
+oxideav-aac = "0.2.0"
+oxideav-core = "0.1"
+# MP3 decoder in Rust (MIT OR Apache-2.0).
+nanomp3 = "0.2"
+opus2.workspace = true
+bytes.workspace = true
+# The videos of the network, with the TLS stack of the update check.
+ureq.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 [target.'cfg(windows)'.dependencies]
 # The shared Direct3D 11 device and texture pools of the zero-copy path
 # (ADR-0017).
@@ -76,8 +95,9 @@ ashpd = { version = "0.14", default-features = false, features = [
     "screencast",
 ] }
 futures.workspace = true
-# Loads libpipewire when a Wayland capture starts, so the app also starts
-# where it is not installed.
+# Loads libpipewire when a Wayland capture starts, and libva when a video
+# needs the graphics card's decoder (ADR-0394), so the app also starts where
+# they are not installed.
 libloading = "0.8"
 # Shared memory with the X server, and the ioctls of video devices.
 libc = "0.2"
@@ -87,13 +107,18 @@ libc = "0.2"
 # ADR-0385): ScreenCaptureKit for displays and windows, AVFoundation for
 # cameras and capture cards, Core Graphics for the Screen Recording
 # permission, the displays and the list of windows, Metal for the names of
-# the graphics cards.
+# the graphics cards. VideoToolbox decodes the H.264 and HEVC of video files,
+# and AVFoundation opens the files nothing else here reads (ADR-0394).
 block2 = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
 libc = "0.2"
 objc2 = "0.6.5"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "AVAsset",
+    "AVAssetReader",
+    "AVAssetReaderOutput",
+    "AVAssetTrack",
     "AVCaptureDevice",
     "AVCaptureInput",
     "AVCaptureOutputBase",
@@ -103,6 +128,7 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
     "AVMediaFormat",
     "block2",
     "dispatch2",
+    "objc2-core-foundation",
     "objc2-core-media",
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
@@ -113,6 +139,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFNumber",
     "CFString",
     "CFUUID",
+    "objc2",
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -126,10 +153,12 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CMBlockBuffer",
     "CMFormatDescription",
     "CMSampleBuffer",
     "CMSync",
     "CMTime",
+    "CMTimeRange",
     "objc2",
     "objc2-core-video",
 ] }
@@ -152,6 +181,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSError",
     "NSObject",
     "NSString",
+    "NSURL",
     "NSValue",
     "objc2-core-foundation",
 ] }
@@ -168,9 +198,29 @@ objc2-screen-capture-kit = { version = "0.3.2", default-features = false, featur
     "objc2-core-graphics",
     "objc2-core-media",
 ] }
+objc2-video-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "VTDecompressionSession",
+    "VTErrors",
+    "objc2-core-media",
+    "objc2-core-video",
+] }
 
 [dev-dependencies]
 futures.workspace = true
+# The readers of the other systems are tested on Windows too (ADR-0394),
+# on files our own encoders and muxers write.
+rav1d = { package = "glycin-ng-rav1d", version = "=1.1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+oxideav-aac = "0.2.0"
+oxideav-core = "0.1"
+nanomp3 = "0.2"
+opus2.workspace = true
+bytes.workspace = true
+ureq.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+openrecord-audio-codecs.workspace = true
+openrecord-encoding.workspace = true
+openrecord-muxing.workspace = true
 # A stinger folder decoded here and drawn by the CPU reference
 # compositor, end to end (ADR-0141).
 openrecord-compositor.workspace = true

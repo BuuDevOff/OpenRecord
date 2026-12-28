@@ -38,13 +38,13 @@
 #![deny(missing_docs)]
 
 pub mod aac;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
+mod aac_decoder;
 mod aac_decoding;
 pub mod asc;
 #[cfg(target_os = "macos")]
 mod audio_toolbox;
 pub mod flac;
-#[cfg(any(windows, target_os = "macos"))]
 pub mod live_mix;
 pub mod lpcm;
 #[cfg(windows)]
@@ -66,7 +66,8 @@ use crate::flac::{FlacDepth, FlacEncoder};
 use crate::lpcm::{PcmEncoder, PcmFormat};
 use crate::opus::{OpusEncoder, OPUS_BACKEND, OPUS_FRAME_SAMPLES};
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use aac_decoder::SoftwareAacDecoder;
 pub use aac_decoding::AacDecoding;
 #[cfg(windows)]
 pub use aac_decoding::AacDecoding as MfAacDecoding;
@@ -81,12 +82,18 @@ pub type AacEncoder = AtAacEncoder;
 /// The system's AAC-LC encoder.
 #[cfg(windows)]
 pub type AacEncoder = MfAacEncoder;
+/// The AAC-LC encoder of a system without its own.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub type AacEncoder = aac::SoftwareAacEncoder;
 /// The system's AAC-LC decoder.
 #[cfg(target_os = "macos")]
 pub type AacDecoder = AtAacDecoder;
 /// The system's AAC-LC decoder.
 #[cfg(windows)]
 pub type AacDecoder = MfAacDecoder;
+/// The AAC-LC decoder of a system without its own.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub type AacDecoder = SoftwareAacDecoder;
 
 /// Backend identifier of the Media Foundation AAC encoder.
 pub const MF_AAC_BACKEND: &str = "windows.mf.aac";

@@ -712,10 +712,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          fichiers inachevés ont été supprimés\u{a0}; l’enregistrement est inchangé.",
     ),
     (
-        Key::ServiceTracksCanBeExportedOnWindows,
-        "Les pistes {codec} ne peuvent être exportées que sous Windows.",
-    ),
-    (
         Key::ServiceOpenRecordCannotDecodeTracksYet,
         "Open Record ne sait pas encore décoder les pistes {codec}.",
     ),
@@ -1446,6 +1442,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Windows ne peut pas lire ce type de fichier.",
     ),
     (
+        Key::ServiceThisComputerCannotReadThisKindOf,
+        "Cet ordinateur ne peut pas lire ce type de fichier.",
+    ),
+    (
         Key::ServiceTheVideoFileCouldNotBe,
         "Le fichier vidéo n’a pas pu être ouvert.",
     ),
@@ -1454,8 +1454,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Windows n’a pas de décodeur pour le format de cette vidéo ({name}).",
     ),
     (
+        Key::ServiceThisComputerHasNoDecoderForThis,
+        "Cet ordinateur n’a pas de décodeur pour le format de cette vidéo ({name}).",
+    ),
+    (
         Key::ServiceWindowsHasNoDecoderForThisVideo,
         "Windows n’a pas de décodeur pour le format de cette vidéo.",
+    ),
+    (
+        Key::ServiceThisComputerHasNoDecoderForThisVideo,
+        "Cet ordinateur n’a pas de décodeur pour le format de cette vidéo.",
     ),
     (
         Key::ServiceThisFileHasNoVideo,
@@ -1948,6 +1956,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceWindowsCannotReadWhatThis,
         "Windows ne sait pas lire ce que cette adresse envoie.",
+    ),
+    (
+        Key::ServiceThisComputerCannotReadWhatThisAddress,
+        "Cet ordinateur ne sait pas lire ce que cette adresse envoie.",
     ),
     (
         Key::ServiceChooseTheSlideshowImages,

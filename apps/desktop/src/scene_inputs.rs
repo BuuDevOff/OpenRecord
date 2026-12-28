@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::audio_engine::AudioFileDecoder;
 use openrecord_application::ports::capture::RegionCapturePort;
 use openrecord_application::ports::network_video::NetworkVideoReader;
 use openrecord_application::ports::plugin_pictures::PluginPictures;
@@ -188,43 +189,37 @@ macro_rules! scene_view {
 scene_view!(ProgramPreviewService, on_preview);
 scene_view!(ProgramCanvas, on_canvas);
 
-/// The video file reader of this system: Media Foundation.
-#[cfg(windows)]
-#[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
+/// The video file reader of this system.
+#[allow(clippy::unnecessary_wraps)] // A canvas can be without one.
 pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
     #[cfg(test)]
     if let Some(videos) = stand_ins::videos() {
         return Some(videos);
     }
-    Some(Arc::new(
-        openrecord_capture::video_file::MediaFoundationVideoFiles::new(),
-    ))
+    #[cfg(windows)]
+    let videos = Arc::new(openrecord_capture::video_file::MediaFoundationVideoFiles::new());
+    #[cfg(not(windows))]
+    let videos = openrecord_capture::system_files::video_files();
+    Some(videos)
 }
 
-/// No video file reader outside Windows yet: such a source says so.
-#[cfg(not(windows))]
-pub fn video_files() -> Option<Arc<dyn VideoFileReader>> {
-    #[cfg(test)]
-    if let Some(videos) = stand_ins::videos() {
-        return Some(videos);
-    }
-    None
-}
-
-/// The reader of network streams of this system: Media Foundation. It
-/// connects to nothing until a running canvas shows a network source.
-#[cfg(windows)]
-#[allow(clippy::unnecessary_wraps)] // `None` elsewhere.
+/// The reader of network streams of this system. It connects to nothing
+/// until a running canvas shows a network source.
+#[allow(clippy::unnecessary_wraps)] // A canvas can be without one.
 fn network_videos() -> Option<Arc<dyn NetworkVideoReader>> {
-    Some(Arc::new(
-        openrecord_capture::network_video::MediaFoundationNetworkVideos::new(),
-    ))
+    #[cfg(windows)]
+    let videos = Arc::new(openrecord_capture::network_video::MediaFoundationNetworkVideos::new());
+    #[cfg(not(windows))]
+    let videos = openrecord_capture::system_files::network_videos();
+    Some(videos)
 }
 
-/// No reader of the network outside Windows yet: such a source says so.
-#[cfg(not(windows))]
-fn network_videos() -> Option<Arc<dyn NetworkVideoReader>> {
-    None
+/// The decoder of sound files and of the sound of videos of this system.
+pub fn sound_files() -> Arc<dyn AudioFileDecoder> {
+    #[cfg(windows)]
+    return Arc::new(openrecord_capture::audio_file::MediaFoundationAudioFiles::new());
+    #[cfg(not(windows))]
+    openrecord_capture::system_files::audio_files()
 }
 
 /// Fakes for what a test must not open or must hold back, given to the

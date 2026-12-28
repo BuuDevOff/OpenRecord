@@ -110,12 +110,6 @@ impl StemCodec {
 /// screen and holds no path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StemRefusal {
-    /// The codec is decoded by a Windows component, and this is not
-    /// Windows.
-    NeedsWindows {
-        /// The codec's name.
-        codec: String,
-    },
     /// Open Record has no decoder for the codec.
     NoDecoder {
         /// The codec's name.
@@ -133,9 +127,6 @@ pub enum StemRefusal {
 impl fmt::Display for StemRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NeedsWindows { codec } => {
-                write!(f, "{codec} tracks can be exported on Windows only.")
-            }
             Self::NoDecoder { codec } => {
                 write!(f, "Open Record cannot decode {codec} tracks yet.")
             }
@@ -372,7 +363,7 @@ mod tests {
     #[test]
     fn every_sentence_is_one_sentence_without_a_path() {
         let refusals = [
-            StemRefusal::NeedsWindows {
+            StemRefusal::NoDecoder {
                 codec: "AAC".into(),
             },
             StemRefusal::NoDecoder {
@@ -410,7 +401,7 @@ mod tests {
         }
         assert_eq!(
             refusals[0].to_string(),
-            "AAC tracks can be exported on Windows only."
+            "Open Record cannot decode AAC tracks yet."
         );
         assert_eq!(
             StemError::NothingDecodable(refusals[1].clone()).to_string(),

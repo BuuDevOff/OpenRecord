@@ -12,6 +12,7 @@
 
 pub mod bitstream;
 mod color;
+pub mod flac;
 mod format;
 mod frame;
 pub mod hdr;

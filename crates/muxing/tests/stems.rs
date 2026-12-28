@@ -689,7 +689,7 @@ struct NoAac;
 impl StemDecoders for NoAac {
     fn output(&self, codec: &StemCodec, channels: u16) -> Result<StemSample, StemRefusal> {
         match codec {
-            StemCodec::Aac { .. } => Err(StemRefusal::NeedsWindows {
+            StemCodec::Aac { .. } => Err(StemRefusal::NoDecoder {
                 codec: "AAC".into(),
             }),
             other => StemCodecs::new().output(other, channels),
@@ -715,7 +715,7 @@ fn a_track_the_decoders_refuse_is_named_and_the_others_are_exported() {
         let only_aac = write(container, &dir.0, "Aac", false, &[fake_aac(2, "Game")]);
         assert_eq!(
             exporter.plan(&only_aac),
-            Err(StemError::NothingDecodable(StemRefusal::NeedsWindows {
+            Err(StemError::NothingDecodable(StemRefusal::NoDecoder {
                 codec: "AAC".into()
             })),
             "{container:?}"
@@ -741,7 +741,7 @@ fn a_track_the_decoders_refuse_is_named_and_the_others_are_exported() {
         done.skipped,
         [(
             "Game".to_owned(),
-            StemRefusal::NeedsWindows {
+            StemRefusal::NoDecoder {
                 codec: "AAC".into()
             }
         )]
@@ -926,41 +926,18 @@ fn time_left_out_while_the_computer_slept_is_silence() {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-#[test]
-fn aac_is_refused_by_name_without_a_decoder_of_the_system() {
-    let dir = Scratch::new("aac-elsewhere");
-    for container in [Container::FMp4, Container::Mkv] {
-        let source = write(container, &dir.0, "Clip", false, &[fake_aac(2, "Game")]);
-        assert_eq!(
-            exporter().plan(&source),
-            Err(StemError::NothingDecodable(StemRefusal::NeedsWindows {
-                codec: "AAC".into()
-            })),
-            "{container:?}"
-        );
-    }
-}
-
-/// An AAC track encoded by the system.
-#[cfg(any(windows, target_os = "macos"))]
+/// An AAC track encoded as this system does.
 fn aac(samples: &[f32], channels: u8, first: i64, name: &str) -> Audio {
-    #[cfg(target_os = "macos")]
-    use openrecord_audio_codecs::AtAacEncoder as SystemEncoder;
-    #[cfg(windows)]
-    use openrecord_audio_codecs::MfAacEncoder as SystemEncoder;
-
-    let encoder = SystemEncoder::open(AudioEncoderConfig {
+    let encoder = openrecord_audio_codecs::AacEncoder::open(AudioEncoderConfig {
         codec: AudioCodec::Aac,
         sample_rate: RATE,
         channels,
         bitrate_kbps: if channels == 1 { 96 } else { 160 },
     })
-    .expect("the AAC encoder of the system");
+    .expect("an AAC encoder");
     encode(Box::new(encoder), 1024, samples, first, name)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 #[test]
 #[allow(clippy::too_many_lines)]
 fn aac_tracks_decode_to_their_own_tones_in_every_container_that_takes_aac() {
