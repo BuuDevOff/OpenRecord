@@ -33,6 +33,7 @@ x11rb::atom_manager! {
 }
 
 /// Which optional extensions the server has.
+#[allow(clippy::struct_excessive_bools)] // Four answers of the server.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Extensions {
     /// Lists of monitors (RandR 1.5).
@@ -62,7 +63,7 @@ impl Server {
             .map_err(|error| CaptureError::InitializationFailed(error.to_string()))?;
         let atoms = Atoms::new(&conn)
             .map_err(ReplyError::from)
-            .and_then(|cookie| cookie.reply())
+            .and_then(AtomsCookie::reply)
             .map_err(|error| backend_error(&error))?;
         let extensions = extensions(&conn).map_err(|error| backend_error(&error))?;
         let root = &conn.setup().roots[screen];

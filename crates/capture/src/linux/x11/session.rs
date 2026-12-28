@@ -65,7 +65,7 @@ impl Worker {
         let mut last: Option<Last> = None;
         let mut failures = 0;
         // Whether the session said it has no picture.
-        let mut lost = false;
+        let mut no_signal = false;
         let mut missing_since = None;
         let mut idle = false;
         loop {
@@ -89,7 +89,7 @@ impl Worker {
                     match self.picture(size, now, &mut last) {
                         Ok(true) => {
                             failures = 0;
-                            if std::mem::take(&mut lost) {
+                            if std::mem::take(&mut no_signal) {
                                 self.output.emit(CaptureEvent::SignalRestored);
                             }
                         }
@@ -99,7 +99,7 @@ impl Worker {
                             self.grabber.look_again();
                             failures += 1;
                             if failures == UNREADABLE {
-                                self.lose(&mut lost, &mut last);
+                                self.lose(&mut no_signal, &mut last);
                             }
                         }
                         Err(error) => return self.broken(&error),
@@ -113,7 +113,7 @@ impl Worker {
                     if now.saturating_sub(since) >= grace {
                         return self.closed();
                     }
-                    self.lose(&mut lost, &mut last);
+                    self.lose(&mut no_signal, &mut last);
                 }
                 Look::Closed => return self.closed(),
             }
@@ -185,10 +185,10 @@ impl Worker {
         Ok(true)
     }
 
-    fn lose(&self, lost: &mut bool, last: &mut Option<Last>) {
+    fn lose(&self, no_signal: &mut bool, last: &mut Option<Last>) {
         // What comes back is handed over even when it is the same.
         *last = None;
-        if !std::mem::replace(lost, true) {
+        if !std::mem::replace(no_signal, true) {
             self.output.emit(CaptureEvent::SignalLost);
         }
     }
