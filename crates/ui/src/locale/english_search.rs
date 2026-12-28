@@ -47,6 +47,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::SearchWordsSelection, "Tracks, canvases, recorded"),
     (
+        Key::SearchWordsClips,
+        "Replay, last moments, game, length, sound, startup",
+    ),
+    (
+        Key::SearchWordsEncoder,
+        "Codec, bitrate, quality, H.264, HEVC, AV1, graphics card",
+    ),
+    (
         Key::SearchWordsDevices,
         "Microphone, input, buffer, latency",
     ),

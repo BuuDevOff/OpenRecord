@@ -3,6 +3,7 @@
 //! and every entry of the index opened and marked on its page. Nothing
 //! on screen.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
@@ -12,11 +13,13 @@ use gpui::{
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 
-use super::search::{Kind, ENTRIES};
+use super::search::{find, Kind, Text, ENTRIES};
 use super::{SettingsCategory, SettingsView};
-use crate::locale::{self, Language, LanguageChoice};
+use crate::locale::{self, Key, Language, LanguageChoice};
+use crate::media::MediaServices;
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::media_fakes::FakeReplay;
 
 /// The smallest window's room for the tab (960 x 600 less the title bar).
 const WIDTH: f32 = 926.0;
@@ -28,8 +31,8 @@ fn open() -> (Entity<SettingsView>, VisualTestContext) {
     open_with(UiServices::in_memory())
 }
 
-/// The in-memory services with an audio routing kept in memory, so the
-/// Audio page draws its sections.
+/// The in-memory services with an audio routing kept in memory and clips
+/// to save, so the Audio and Recording pages draw their sections.
 fn with_audio() -> UiServices {
     let routing = AudioRoutingService::open(
         Arc::new(InMemoryAudioRoutingRepository::default()),
@@ -40,6 +43,10 @@ fn with_audio() -> UiServices {
     audio.routing = Some(Arc::new(routing));
     UiServices {
         audio,
+        media: MediaServices {
+            replay: Some(FakeReplay::answering(Ok(PathBuf::from("clip.mkv")))),
+            ..MediaServices::none()
+        },
         upkeep: super::upkeep::tests::services(),
         ..UiServices::in_memory()
     }
@@ -274,6 +281,24 @@ fn every_section_and_setting_of_the_index_is_marked_on_its_page() {
         assert_eq!(category(&view, &mut cx), entry.category, "{name}");
         let bounds = mark(&mut cx).unwrap_or_else(|| panic!("{name} is not marked"));
         assert!(in_view(bounds), "{name} is out of view: {bounds:?}");
+    }
+}
+
+#[test]
+fn clips_and_replay_find_the_saved_clips() {
+    for (language, queries) in [
+        (Language::English, ["clips", "replay"]),
+        (Language::French, ["clips", "replay"]),
+    ] {
+        for query in queries {
+            let found = find(query, language);
+            assert!(
+                found
+                    .iter()
+                    .any(|entry| entry.label == Text::Key(Key::ClipsSection)),
+                "{query} in {language:?}"
+            );
+        }
     }
 }
 

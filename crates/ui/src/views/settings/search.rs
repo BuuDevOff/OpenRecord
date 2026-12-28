@@ -280,6 +280,13 @@ pub(super) const ENTRIES: &[Entry] = &[
         Text::Key(Key::UploadSection),
         Some(Key::SearchWordsUpload),
     ),
+    section(C::Destinations, Text::Key(Key::DestYours), None),
+    // Output.
+    section(
+        C::Output,
+        Text::Key(Key::OutputEncoderSection),
+        Some(Key::SearchWordsEncoder),
+    ),
     // Recording.
     section(C::Recording, Text::Key(Key::FolderSection), None),
     section(C::Recording, Text::Key(Key::NamesSection), None),
@@ -290,6 +297,11 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     section(C::Recording, Text::Key(Key::OutputSection), None),
     section(C::Recording, Text::Key(Key::SplitSection), None),
+    section(
+        C::Recording,
+        Text::Key(Key::ClipsSection),
+        Some(Key::SearchWordsClips),
+    ),
     section(C::Recording, Text::Key(Key::SpaceSection), None),
     // Instant Delay.
     section(
@@ -315,6 +327,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         Some(Key::SearchWordsSources),
     ),
     section(C::Audio, Text::Key(Key::AudioRoutingTitle), None),
+    section(C::Audio, Text::Key(Key::AudioOutputsTitle), None),
+    section(C::Audio, Text::Key(Key::MonitorDeviceTitle), None),
     section(
         C::Audio,
         Text::Key(super::audio_devices::TITLE),
@@ -333,6 +347,11 @@ pub(super) const ENTRIES: &[Entry] = &[
         ("hotkey-background", super::hotkeys::FIRST_BACKGROUND_ROW),
     ),
     // Recovery.
+    section(
+        C::Recovery,
+        Text::Key(Key::RecoverySettingsScanSection),
+        None,
+    ),
     section(
         C::Recovery,
         Text::Key(Key::CopiesSection),

@@ -76,6 +76,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Canevas et pistes, pistes enregistrées",
     ),
     (
+        Key::SearchWordsClips,
+        "Replay, derniers instants, jeu, durée, son, démarrage",
+    ),
+    (
+        Key::SearchWordsEncoder,
+        "Encodeur, codec, débit, qualité, H.264, HEVC, AV1, carte graphique",
+    ),
+    (
         Key::SearchWordsDevices,
         "Appareils, micro, entrée, tampon, latence",
     ),

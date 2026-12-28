@@ -63,6 +63,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The search of the Settings finds the saved clips, the video encoder, your
+  destinations, the audio outputs, the listening device and unfinished
+  recordings.
 - The picture no longer stands still when drawing a scene takes longer than a
   frame.
 - The preview no longer slows down after one long drawing.

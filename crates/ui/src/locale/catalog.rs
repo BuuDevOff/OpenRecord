@@ -3274,6 +3274,10 @@ keys! {
     SearchWordsLayout = "settings.search.words.layout",
     /// Keywords of the Recording page's Canvases and tracks section.
     SearchWordsSelection = "settings.search.words.selection",
+    /// Keywords of the Recording page's Saved clips section.
+    SearchWordsClips = "settings.search.words.clips",
+    /// Keywords of the Output page's Video encoder section.
+    SearchWordsEncoder = "settings.search.words.encoder",
     /// Keywords of the Audio page's Devices section.
     SearchWordsDevices = "settings.search.words.devices",
     /// Words that find the audio sources.
