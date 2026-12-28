@@ -11,8 +11,11 @@
 //! has no temporal noise shaping, noise substitution or intensity stereo.
 //!
 //! A decoder outputs [`AAC_FRAME_SAMPLES`] samples before the first one given
-//! ([`AudioEncoder::delay_samples`]). As with [`crate::opus`], an end mark
-//! ([`EncodedPacket::audio_end`]) goes before the last packet.
+//! ([`AudioEncoder::delay_samples`]). The last packet is filled up with
+//! silence and, as with the encoders of the systems, nothing says how much:
+//! the containers take an end mark ([`EncodedPacket::audio_end`]) for Opus
+//! only, and would write this one as an empty packet, which older players
+//! refuse.
 
 mod coding;
 mod frame;
@@ -497,12 +500,11 @@ impl SoftwareAacEncoder {
         self.input.clear();
     }
 
-    /// Encode what is left, filled up with silence to whole packets, the end
-    /// mark before the last one.
+    /// Encode what is left, filled up with silence to whole packets.
     fn encode_rest(&mut self) {
-        let Some(end) = self.timeline.next() else {
+        if self.timeline.next().is_none() {
             return;
-        };
+        }
         let frame = i64::from(AAC_FRAME_SAMPLES);
         let packets = (self.timeline.taken() + 2 * frame - 1) / frame;
         let left = usize::try_from(packets - self.packets).unwrap_or(0);
@@ -512,16 +514,7 @@ impl SoftwareAacEncoder {
         for channel in &mut self.channels {
             channel.samples.resize((left + 1) * LONG + AHEAD, 0.0);
         }
-        let before = self.pending.len();
         self.encode_whole();
-        let last_at = self.timeline.packet_time(packets - 1);
-        if last_at + frame > end {
-            let rate = self.config.sample_rate;
-            let mark =
-                EncodedPacket::audio_end(Timestamp::new(last_at, rate), Timestamp::new(end, rate));
-            let last = self.pending.len().saturating_sub(1).max(before);
-            self.pending.insert(last, mark);
-        }
     }
 }
 

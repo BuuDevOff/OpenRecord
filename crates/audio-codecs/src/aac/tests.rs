@@ -454,21 +454,17 @@ fn media_foundation_decodes_it_too() {
 }
 
 #[test]
-fn the_sound_comes_back_a_frame_late_with_its_end_marked() {
+fn the_sound_comes_back_a_frame_late_and_no_packet_is_empty() {
     let given = music(48_000, 1);
     let given = &given[..2 * 20_000];
     let packets = encode(config(48_000, 2, 160), given, 5_000);
-    let sounds: Vec<&EncodedPacket> = packets
-        .iter()
-        .filter(|packet| packet.audio_end_at().is_none())
-        .collect();
     // 20 000 samples and a frame of delay.
-    assert_eq!(sounds.len(), 21);
-    for (packet, at) in sounds.iter().zip((3_976..).step_by(FRAME)) {
+    assert_eq!(packets.len(), 21);
+    // An MP4 with an empty packet is refused whole by ffmpeg 6.
+    assert!(packets.iter().all(|packet| !packet.data.is_empty()));
+    for (packet, at) in packets.iter().zip((3_976..).step_by(FRAME)) {
         assert_eq!((packet.pts.ticks, packet.dts.ticks), (at, at));
     }
-    let mark = &packets[packets.len() - 2];
-    assert_eq!(mark.audio_end_at(), Some(Timestamp::new(25_000, 48_000)));
     if !ffmpeg_available() {
         return;
     }
