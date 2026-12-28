@@ -81,11 +81,13 @@ their copyrights are acknowledged:
 - cust_raw 0.11.3 — the Rust CUDA project, licensed under MIT or
   Apache-2.0. Upstream repository:
   https://github.com/Rust-GPU/Rust-CUDA . The signatures of the CUDA
-  driver functions in `crates/nvenc/src/cuda.rs` follow its documentation
-  (ADR-0401). It is not a dependency.
+  driver functions in `crates/nvenc/src/cuda.rs` (ADR-0401) and
+  `crates/capture/src/system_files/nvdec/` (ADR-0407) follow its
+  documentation. It is not a dependency.
 
-- NVIDIA NVENC and CUDA driver libraries (`nvEncodeAPI64.dll` on Windows,
-  `libnvidia-encode.so.1` and `libcuda.so.1` on Linux) — parts of the
+- NVIDIA NVENC, NVDEC and CUDA driver libraries (`nvEncodeAPI64.dll` on
+  Windows, `libnvidia-encode.so.1`, `libnvcuvid.so.1` and `libcuda.so.1`
+  on Linux) — parts of the
   NVIDIA display driver, loaded at run time when present. Open Record
   neither links against them at build time nor redistributes them.
 

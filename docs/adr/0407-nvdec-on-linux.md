@@ -62,11 +62,14 @@ Not cross-checked:
 - CUDA's `cuMemcpyDtoH_v2` and `CUdeviceptr`: `cust_raw` alone.
 - The numbers of the codecs and formats: `nvidia-video-codec-sdk` alone.
 - What no declaration says was found by comparing pictures with FFmpeg's: the
-  colour plane follows an even number of rows; the sequence callback answers
-  with the count of places; a parser starts again from the headers after the
-  end of a stream.
-- That a driver older than the count of places leaves its field at 0. 17 are
-  then taken. No such driver was tried.
+  colour plane follows the rows shown, not those stored; the sequence callback
+  answers with the count of places; a parser starts again from the headers
+  after the end of a stream.
+- That a driver older than the count of places leaves its field at 0, and
+  takes the answer of the sequence callback. 17 places, and the two more, are
+  then asked for. No such driver was tried.
+- That a picture may be read on one thread while its decoder decodes on
+  another. Nothing here does it.
 
 ## Options considered
 
@@ -99,7 +102,8 @@ Not cross-checked:
   - The size changed three times inside a stream.
   - A 1080p picture took 4.0 ms in H.264 and 3.9 ms in HEVC, conversion to BGRA
     included, in a release build. The memory used on the card rose by about
-    300 MiB meanwhile, the CUDA context included.
+    300 MiB meanwhile, the CUDA context included: one reading of the whole
+    card, on a desktop in use.
   - A tall version and exact cuts of files encoded by NVENC and rav1e, and cuts
     of two recordings of the app, are whole for FFmpeg and start at the frame
     asked for.

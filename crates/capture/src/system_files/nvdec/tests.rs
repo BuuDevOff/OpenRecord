@@ -221,6 +221,44 @@ fn a_file_cut_short_is_survived_live() {
     }
 }
 
+/// Packets cut in half reach the driver, which cannot tell: with start codes
+/// nothing says how long they were. It goes on, and the next whole pictures
+/// come.
+#[test]
+#[ignore = "needs a graphics card that decodes H.264 and HEVC through NVDEC"]
+fn packets_cut_short_are_survived_by_the_driver_live() {
+    let folder = Folder::new("nvdec-halves");
+    let path = folder.0.join("a.ts");
+    for codec in ["libx264", "libx265"] {
+        assert!(drawn(&path, "642x362", codec, &["-g", "20", "-bf", "2"]));
+        let mut container = cards::container(&path);
+        let mut decoder = open(&container.tracks()[0].clone()).unwrap();
+        let (mut faults, mut pictures, mut last) = (0, 0, 0);
+        let mut number = 0;
+        while let Some(mut packet) = container.next(0).unwrap() {
+            // The keyframes too: 0 and 20 are, 40 is whole.
+            if number < 40 && number % 4 == 0 {
+                packet.data.truncate(packet.data.len() / 2);
+            }
+            number += 1;
+            faults += u32::from(decoder.send(&packet).is_err());
+            while let Some(picture) = decoder.receive().unwrap() {
+                assert_eq!(samples(&picture).len(), 642 * 362 * 3 / 2);
+                pictures += 1;
+                last = last.max(picture.at);
+            }
+        }
+        faults += u32::from(decoder.finish().is_err());
+        while let Some(picture) = decoder.receive().unwrap() {
+            pictures += 1;
+            last = last.max(picture.at);
+        }
+        println!("{codec}: {pictures} pictures of {number}, {faults} faults, the last at {last}");
+        assert_eq!(number, 60);
+        assert!(pictures >= 20);
+    }
+}
+
 /// Opened and closed on several threads, again and again: a context is
 /// left current on none.
 #[test]
