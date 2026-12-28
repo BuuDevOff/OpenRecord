@@ -59,6 +59,29 @@ windows = { workspace = true, features = [
 # `#[implement]` expands to `::windows_core` paths.
 windows-core = "0.101"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# X11 capture (ADR-0383): the protocol in Rust, without libxcb. Already in
+# the build through GPUI, as are the next two.
+x11rb = { version = "0.13", default-features = false, features = [
+    "composite",
+    "randr",
+    "shm",
+    "xfixes",
+] }
+# The ScreenCast portal of Wayland desktops. zbus's own runtime
+# (`async-io`): callers wait for an open on threads without tokio. The
+# `pipewire` feature stays off, it links libpipewire.
+ashpd = { version = "0.14", default-features = false, features = [
+    "async-io",
+    "screencast",
+] }
+futures.workspace = true
+# Loads libpipewire when a Wayland capture starts, so the app also starts
+# where it is not installed.
+libloading = "0.8"
+# Shared memory with the X server, and the ioctls of video devices.
+libc = "0.2"
+
 [dev-dependencies]
 futures.workspace = true
 # A stinger folder decoded here and drawn by the CPU reference
