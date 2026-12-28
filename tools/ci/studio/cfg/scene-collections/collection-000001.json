@@ -1,0 +1,389 @@
+{
+ "format": "openrecord.scenes",
+ "version": 17,
+ "next_id": 60,
+ "active_scene": 10,
+ "collection": {
+  "name": "Demo",
+  "sources": [
+   {
+    "id": 1,
+    "name": "Gameplay",
+    "kind": {
+     "type": "image",
+     "file": "@ART@\\gameplay.png"
+    },
+    "region": null
+   },
+   {
+    "id": 2,
+    "name": "Logo",
+    "kind": {
+     "type": "image",
+     "file": "@ART@\\logo.png"
+    },
+    "region": null
+   },
+   {
+    "id": 3,
+    "name": "Title",
+    "kind": {
+     "type": "text",
+     "text": "Open Record",
+     "size_px": 84,
+     "rgba": "#ffffffff",
+     "align": "center",
+     "outline": {
+      "width_px": 4,
+      "rgba": "#000000c0"
+     }
+    },
+    "region": null
+   },
+   {
+    "id": 4,
+    "name": "Starting text",
+    "kind": {
+     "type": "text",
+     "text": "Starting soon",
+     "size_px": 150,
+     "rgba": "#ffffffff",
+     "align": "center",
+     "outline": {
+      "width_px": 4,
+      "rgba": "#000000c0"
+     }
+    },
+    "region": null
+   },
+   {
+    "id": 5,
+    "name": "Break text",
+    "kind": {
+     "type": "text",
+     "text": "Back in a moment",
+     "size_px": 130,
+     "rgba": "#ffffffff",
+     "align": "center",
+     "outline": {
+      "width_px": 4,
+      "rgba": "#000000c0"
+     }
+    },
+    "region": null
+   },
+   {
+    "id": 6,
+    "name": "Backdrop",
+    "kind": {
+     "type": "color",
+     "rgba": "#1b1030ff",
+     "width": 1920,
+     "height": 1080
+    },
+    "region": null
+   }
+  ],
+  "scenes": [
+   {
+    "id": 10,
+    "name": "Gameplay",
+    "items": [
+     {
+      "id": 20,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 0.0,
+        "y": 0.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": {
+        "width": 1920.0,
+        "height": 1920.0,
+        "fit": "cover",
+        "align": "center"
+       }
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 1
+      }
+     },
+     {
+      "id": 21,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 60.0,
+        "y": 820.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": {
+        "width": 200.0,
+        "height": 200.0,
+        "fit": "contain",
+        "align": "center"
+       }
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 2
+      }
+     },
+     {
+      "id": 22,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 290.0,
+        "y": 875.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": null
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 3
+      }
+     }
+    ]
+   },
+   {
+    "id": 11,
+    "name": "Starting soon",
+    "items": [
+     {
+      "id": 23,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 0.0,
+        "y": 0.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": {
+        "width": 1920.0,
+        "height": 1080.0,
+        "fit": "cover",
+        "align": "center"
+       }
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 6
+      }
+     },
+     {
+      "id": 24,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 780.0,
+        "y": 180.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": {
+        "width": 360.0,
+        "height": 360.0,
+        "fit": "contain",
+        "align": "center"
+       }
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 2
+      }
+     },
+     {
+      "id": 25,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 960.0,
+        "y": 700.0
+       },
+       "alignment": "center",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": null
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 4
+      }
+     }
+    ]
+   },
+   {
+    "id": 12,
+    "name": "Break",
+    "items": [
+     {
+      "id": 26,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 0.0,
+        "y": 0.0
+       },
+       "alignment": "top_left",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": {
+        "width": 1920.0,
+        "height": 1080.0,
+        "fit": "cover",
+        "align": "center"
+       }
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 6
+      }
+     },
+     {
+      "id": 27,
+      "name": null,
+      "visible": true,
+      "locked": false,
+      "transform": {
+       "position": {
+        "x": 960.0,
+        "y": 540.0
+       },
+       "alignment": "center",
+       "scale": {
+        "x": 1.0,
+        "y": 1.0
+       },
+       "rotation_deg": 0.0,
+       "crop": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+       },
+       "bounds": null
+      },
+      "blend": "normal",
+      "scale_filter": "automatic",
+      "filters": [],
+      "content": {
+       "type": "source",
+       "source": 5
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

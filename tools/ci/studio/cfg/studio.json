@@ -1,0 +1,24 @@
+{
+  "format": "openrecord.studio",
+  "version": 2,
+  "collection": "collection-000001",
+  "enabled": false,
+  "pc": {
+    "program": 10,
+    "preview": null,
+    "transition": {
+      "kind": "fade",
+      "duration_ms": 300
+    },
+    "preview_on": true
+  },
+  "mobile": {
+    "program": 10,
+    "preview": null,
+    "transition": {
+      "kind": "fade",
+      "duration_ms": 300
+    },
+    "preview_on": true
+  }
+}

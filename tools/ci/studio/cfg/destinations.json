@@ -1,0 +1,55 @@
+{
+ "format": "openrecord.destinations",
+ "version": 3,
+ "profile": "d3a0d3a0d3a0d3a0",
+ "destinations": [
+  {
+   "id": 1,
+   "platform": "twitch",
+   "channel": "demo_channel",
+   "protocol": "rtmps",
+   "ingest_url": null,
+   "enabled": true,
+   "stream": {
+    "audio_channels": 2,
+    "audio_kbps": 160,
+    "canvas": 1,
+    "codec": "h264",
+    "frame_rate": 60,
+    "video_kbps": 6000
+   }
+  },
+  {
+   "id": 2,
+   "platform": "youtube",
+   "channel": "Demo Channel",
+   "protocol": "rtmps",
+   "ingest_url": null,
+   "enabled": true,
+   "stream": {
+    "audio_channels": 2,
+    "audio_kbps": 160,
+    "canvas": 1,
+    "codec": "h264",
+    "frame_rate": 60,
+    "video_kbps": 9000
+   }
+  },
+  {
+   "id": 3,
+   "platform": "tiktok",
+   "channel": "demo.vertical",
+   "protocol": "rtmps",
+   "ingest_url": null,
+   "enabled": true,
+   "stream": {
+    "audio_channels": 2,
+    "audio_kbps": 160,
+    "canvas": 2,
+    "codec": "h264",
+    "frame_rate": 30,
+    "video_kbps": 4500
+   }
+  }
+ ]
+}
