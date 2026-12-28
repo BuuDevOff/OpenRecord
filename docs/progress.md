@@ -66,9 +66,12 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 - macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
   1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
   them different, 75 late; decoded without an error. The computer's sound was
-  recorded without a click. The Library listed the file and opened its player;
-  Play was not pressed. The machine has no real graphics card, so the late
-  pictures are no measure of a Mac.
+  recorded without a click. In a later run the Library played such a file and
+  paused it, saved its second half from the exact picture (348 pictures, 60 of
+  them encoded again) and a 606×1080 vertical version of it (348 pictures);
+  FFmpeg decoded each without an error. The sound of the player was not
+  checked. The machine has no real graphics card, so the late pictures are no
+  measure of a Mac.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in

@@ -154,6 +154,7 @@ Everything ran on GitHub's virtual Macs (Apple silicon, macOS 15 and 26).
 | Metal compositor | virtual: Apple's paravirtual device | a real graphics card |
 | H.264, HEVC and AAC, VideoToolbox and AudioToolbox | virtual: 1080p60 H.264 with AAC recorded from the app | a physical Mac. Constant quality makes larger files than Apple's own setting |
 | Video and sound files | virtual | a physical Mac |
+| Cut to the exact frame, vertical version | virtual: both saved from the Library of a file the app had recorded, decoded by FFmpeg | a physical Mac |
 | Web pages, WebKit | virtual, macOS 26 | macOS 13 to 15 |
 | Global shortcuts | virtual | a physical Mac |
 | Notifications | untested: sent, never seen shown | from the app bundle, on a physical Mac |
