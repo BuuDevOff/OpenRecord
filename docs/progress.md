@@ -70,6 +70,10 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   the RTX 3090 Ti; on the integrated AMD GPU three of four did. The fourth fails
   on H.264 with 8×8 scaling matrices, where FFmpeg through the same driver gets
   59 of 60 pictures wrong too.
+- Linux, the same app with a keyring in the container: a custom RTMP server was
+  added with its key, and a 13 s stream sent to FFmpeg there: 793 pictures
+  sent, 793 received, none dropped, with AAC. Clips were turned on and a
+  10.2 s replay saved and listed in the Library. No platform was reached.
 - macOS, the app on GitHub's virtual Mac: a display recorded for 10.4 s in
   1080p60 H.264 and AAC through VideoToolbox. 625 pictures encoded, 243 of
   them different, 75 late; decoded without an error. The computer's sound was
