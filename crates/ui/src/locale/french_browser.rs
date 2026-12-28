@@ -76,6 +76,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          ne l’installe pas.",
     ),
     (
+        Key::PageBrowserMissing,
+        "Aucun navigateur capable d’afficher des pages web n’a été trouvé. Installez Chromium, \
+         Google Chrome, Microsoft Edge, Brave ou Vivaldi, puis rechargez la page.",
+    ),
+    (
         Key::PageNotLoaded,
         "La page n’a pas pu être chargée. Un nouvel essai a lieu de temps en temps.",
     ),

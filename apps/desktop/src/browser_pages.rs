@@ -4,10 +4,10 @@
 //! streamed program, every other canvas and the virtual camera subscribe
 //! to the same [`BrowserPages`] through
 //! [`SceneInputs`](crate::scene_inputs) (ADR-0332), so a page shown in
-//! several of them is one process. On Windows that process is this program
-//! started again through the plugins' launcher, in a job object with its
-//! limits; the page is drawn by the system's WebView2 runtime. Elsewhere
-//! the sources say this build cannot draw web pages.
+//! several of them is one process: this program started again. On Windows
+//! it is in a job object with its limits and the page is drawn by the
+//! system's WebView2 runtime; on macOS by the system's WebKit; on Linux by
+//! the Chromium, Chrome, Edge, Brave or Vivaldi of the computer (ADR-0399).
 //!
 //! Building the table reads the switch file and nothing else: no process,
 //! no browser and no profile folder exists until a running view shows a
@@ -15,7 +15,7 @@
 //! on. The exit closes the pages and waits for their profile folders to be
 //! removed ([`closed_at_exit`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -98,27 +98,46 @@ fn for_run(
     }
 }
 
-/// Pages drawn by this program started again, their profiles under the
-/// system's temporary folder, away from the app's own files.
-#[cfg(windows)]
+/// Pages drawn by this program started again, their profiles in a folder
+/// away from the app's own files.
 fn engine() -> Option<Arc<dyn BrowserPageEngine>> {
     use openrecord_platform::browser_source::BrowserPageProcesses;
-    use openrecord_platform::SystemPluginLauncher;
+    #[cfg(unix)]
+    use openrecord_platform::browser_source::PageProcessLauncher as Launcher;
+    #[cfg(windows)]
+    use openrecord_platform::SystemPluginLauncher as Launcher;
     let program = std::env::current_exe()
         .inspect_err(|error| {
             tracing::warn!(kind = ?error.kind(), "this program's path is unknown: no browser source");
         })
         .ok()?;
     Some(Arc::new(BrowserPageProcesses::new(
-        Arc::new(SystemPluginLauncher),
+        Arc::new(Launcher),
         program,
-        std::env::temp_dir().join("OpenRecord-browser-source"),
+        profiles(),
     )))
 }
 
-#[cfg(not(windows))]
-fn engine() -> Option<Arc<dyn BrowserPageEngine>> {
-    None
+/// The folder of the pages' profiles, under the system's temporary folder,
+/// which is the user's own there.
+#[cfg(not(target_os = "linux"))]
+fn profiles() -> PathBuf {
+    std::env::temp_dir().join("OpenRecord-browser-source")
+}
+
+/// The folder of the pages' profiles, in the user's cache: every user of
+/// the computer shares the temporary folder.
+#[cfg(target_os = "linux")]
+fn profiles() -> PathBuf {
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+    };
+    absolute("XDG_CACHE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("openrecord-browser-source")
 }
 
 #[cfg(test)]

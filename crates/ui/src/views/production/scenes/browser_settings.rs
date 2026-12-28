@@ -175,6 +175,7 @@ pub(super) fn page_reason(reason: &str) -> Option<&'static str> {
         PageProblem::NoPage => Key::PageNoPage,
         PageProblem::NotInThisBuild => Key::PageNotInThisBuild,
         PageProblem::TurnedOff => Key::PageTurnedOff,
+        PageProblem::RuntimeMissing if cfg!(target_os = "linux") => Key::PageBrowserMissing,
         PageProblem::RuntimeMissing => Key::PageRuntimeMissing,
         PageProblem::NotLoaded => Key::PageNotLoaded,
         PageProblem::FileMissing => Key::PageFileMissing,

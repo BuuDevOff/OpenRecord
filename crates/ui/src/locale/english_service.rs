@@ -5,6 +5,7 @@ use super::Key;
 /// The keys that are clauses joined into a sentence.
 #[cfg(test)]
 pub(super) const FRAGMENTS: &[Key] = &[
+    Key::ServiceThisAccountMayNotWriteTo,
     Key::ServiceThisCannotBeDoneHere,
     Key::ServiceNotImplementedOnThisPlatform,
     Key::ServiceStorageFailed,
@@ -2069,6 +2070,25 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::ServiceOnLinuxTheCameraIsA,
         "On Linux the camera is a v4l2loopback device, which is loaded outside Open Record.",
+    ),
+    (
+        Key::ServiceV4l2loopbackIsNotLoaded,
+        "The v4l2loopback module is not loaded. Install v4l2loopback, then load it with: sudo \
+         modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"",
+    ),
+    (
+        Key::ServiceV4l2loopbackHasNoDevice,
+        "v4l2loopback is loaded but has no device. Unload it with: sudo modprobe -r v4l2loopback, \
+         then load it with: sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Open Record\"",
+    ),
+    (
+        Key::ServiceThisAccountMayNotWriteTo,
+        "this account may not write to {name}: add it to the group video, then sign in again",
+    ),
+    (
+        Key::ServiceMacosTakesASignedCamera,
+        "Open Record has no virtual camera on macOS: macOS accepts one only from an app signed \
+         with a paid Apple developer account, which Open Record does not have.",
     ),
     (
         Key::ServiceTheVirtualCameraNeedsWindows11,
