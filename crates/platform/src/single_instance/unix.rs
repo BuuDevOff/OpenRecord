@@ -185,8 +185,15 @@ impl Names {
         let mut told = false;
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            if left.is_zero() {
                 return Answer::None;
+            }
+            match stream.set_read_timeout(Some(left)) {
+                Ok(()) => {}
+                // macOS refuses it once the other end has closed. The read
+                // then waits for nothing: it gives what was said before.
+                Err(error) if error.kind() == ErrorKind::InvalidInput => {}
+                Err(_) => return Answer::None,
             }
             let mut answer = [0];
             match stream.read(&mut answer) {

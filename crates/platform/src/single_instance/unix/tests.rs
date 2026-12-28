@@ -108,6 +108,35 @@ fn more_starts_than_the_window_holds_are_all_answered() {
     assert!(starts.into_iter().all(|start| start.join().unwrap()));
 }
 
+/// macOS refuses a time limit on a connection the other end has closed: an
+/// answer given just before is read all the same, and a close without one is
+/// not an instance that hangs, which a start would go on beside.
+#[test]
+fn an_instance_that_closes_at_once_is_heard() {
+    let names = Names::new(&Folder::open().unwrap(), &name("closes"), 0);
+    let listener = UnixListener::bind(&names.socket).unwrap();
+    let rounds = 200;
+    let instance = std::thread::spawn(move || {
+        for round in 0..rounds {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut [0]).unwrap();
+            if round % 2 == 0 {
+                stream.write_all(&[SHOWN]).unwrap();
+            }
+        }
+    });
+    for round in 0..rounds {
+        let answer = names.ask(false, PATIENT, &mut None);
+        if round % 2 == 0 {
+            assert!(matches!(answer, Answer::Shown), "round {round}");
+        } else {
+            assert!(matches!(answer, Answer::Gone), "round {round}");
+        }
+    }
+    instance.join().unwrap();
+    remove(&names.socket);
+}
+
 #[test]
 fn a_stranger_that_connects_is_not_a_start() {
     let name = name("stranger");
