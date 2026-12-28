@@ -54,6 +54,29 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
 
 ## Entries
 
+### 2026-12-28 — Pictures composed a little late are kept (ADR-0418)
+
+- **Reports read:** 21 performance sessions of 0.8.3-alpha.3 and
+  0.1.0-alpha.3, from an i7-7700 with an Intel HD 630, an i7-9700F with an RTX
+  3060 and a 7800X3D with an RTX 3090 Ti. None is of 0.9.0-alpha.4 and none of an
+  RTX 40, so the hardware checklist and the benchmarks did not change.
+- **Found:** about as many pictures replaced as repeated on the HD 630 (3,337
+  and 3,367 of 19,300 in one session); 88,816 of about 197,000 composed pictures
+  replaced at 180 fps on the RTX 3060. Pictures were stamped with the time their
+  round began, so two rounds close together shared a slot.
+- **Fixed:** a picture has the time of its slot, and the wait for a slot ends on
+  time. A test on a simulated clock with a 15.6 ms timer kept 560 of 600
+  pictures before, and keeps 600.
+- **Measured** on GitHub's Windows (`desktop-session`, run 52403920281): a wait
+  of 5 ms ended 10.3 ms late on a channel and 0.27 ms late slept (medians). The
+  canvas, with a composer that draws nothing, gave every picture at 30, 60, 120,
+  180 and 240 fps, none replaced or repeated. It was not measured there before
+  the fix.
+- **Not known yet:** how much smoother it is on those computers, until they
+  send a session of a version with the fix; why the HD 630 computer encoded on
+  its processor, which a report does not say; whether memory that rose during
+  some sessions (489 to 628 MiB in 25 minutes on the RTX 3060) goes on rising.
+
 ### 2026-12-28 — A protected window in the capture of its display
 
 - **0.9.0-alpha.4 is published** (commit abac00d9): Windows, Linux and macOS
