@@ -56,6 +56,7 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v32.json` | 32 | the code of `3b7c6267`, unchanged until version 33: version 31's file opened and given the AV1 recording codec through the port |
 | preferences | `v33.json` | 33 | the code of `6fd451cb`, unchanged until version 34: version 32's file opened and clips switched on through the port |
 | preferences | `v34.json` | 34 | the code of `a16965c5`, unchanged until version 35: version 33's file opened and other choices about clips saved through the port |
+| preferences | `v35.json` | 35 | the code of `27c53097`, unchanged until version 36: version 34's file opened and its delay policy saved again through the port |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |

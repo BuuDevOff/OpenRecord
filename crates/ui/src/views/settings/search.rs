@@ -313,6 +313,13 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::InstantDelay, Text::Key(Key::DelayDropSection), None),
     section(C::InstantDelay, Text::Key(Key::DelayPlanSection), None),
     section(C::InstantDelay, Text::Key(Key::DelayStorageSection), None),
+    setting(
+        C::InstantDelay,
+        Text::Key(Key::DelayStorageSection),
+        Text::Key(Key::DelayPerformance),
+        Key::SearchWordsDelayPerformance,
+        ("delay-performance", 0),
+    ),
     section(C::InstantDelay, Text::Key(Key::DelayEffectsSection), None),
     section(C::InstantDelay, Text::Key(Key::DelayLiveSection), None),
     // Video.

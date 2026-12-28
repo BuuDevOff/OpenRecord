@@ -321,6 +321,8 @@ supersede an earlier one; we never edit history.
 | [0410](0410-screen-capture-comes-back-with-the-display-on-macos.md) | Screen capture comes back with the display on macOS | Proposed |
 | [0411](0411-no-stream-without-a-scene-and-an-empty-scene-is-black.md) | No stream without a scene, and an empty scene is black | Proposed |
 | [0412](0412-the-virtual-camera-shows-the-open-record-picture.md) | The virtual camera shows the Open Record picture | Proposed |
+| [0413](0413-end-live-asks-and-lets-a-delayed-stream-finish.md) | End Live asks first and lets a delayed stream finish | Proposed |
+| [0414](0414-performance-mode-for-the-delay-file.md) | Performance mode, a choice of how the delay's file uses the system cache | Proposed |
 
 ## Writing a new ADR
 

@@ -354,4 +354,41 @@ starts one.
 - Frame times of the app or of a game (the idle loop is a proxy),
   overlapped I/O on a hard disk or with a competing reader, overlapped
   reads, a low priority on a cached handle or without a
-  competitor, an idle machine, other disks, Linux and macOS (17.3c).
+  competitor, an idle machine, other disks.
+
+## Linux and macOS (17.3c, 2026-12-28)
+
+The same harness, on two virtual machines of GitHub: Ubuntu (Linux
+7.0.0-1024-azure, 4 processors, 15 GB, ext4) and macOS 26.7.3 (virtual Apple
+M1, 3 processors, 7.5 GB, APFS). `unbuffered` is `O_DIRECT` on Linux and
+`F_NOCACHE` on macOS. Raw results:
+[`delay-ring-io-2026-12-28/`](delay-ring-io-2026-12-28/).
+
+**They compare the two ways on one machine, not disks.** A virtual machine's
+disk is not a computer's. On the Mac the idle 60 Hz loop was late by over
+100 ms at its p99 without any file, so nothing here says what a frame time
+would be there.
+
+Medians of the trials (5 at 100 Mbit/s, 3 for the others):
+
+| | Linux, cached | Linux, unbuffered | macOS, cached | macOS, unbuffered |
+|---|---|---|---|---|
+| Block write p50, 100 Mbit/s | 195 µs | 753 µs | 257 µs | 681 µs |
+| Block write p99, 100 Mbit/s | 337 µs | 9,636 µs | 660 µs | 2,239 µs |
+| Block write p50, disk read by another | 196 µs | 5,241 µs | 136 µs | 364 µs |
+| Block read p50, 100 Mbit/s | 174 µs | 1,127 µs | 218 µs | 606 µs |
+| Block write p50, 800 Mbit/s | 157 µs | 746 µs | 348 µs | 771 µs |
+| Cache growth, 2 GiB file at 800 Mbit/s | 2,048 MiB | 0 MiB | 1,844 MiB | 10 MiB |
+
+- As on Windows, going around the cache leaves it free and costs time on each
+  block. The store's writer thread pays it, not the pipeline.
+- At 100 Mbit/s a block fills in 84 ms, so the slowest usual write (p99) stays
+  well below it on both.
+- At 800 Mbit/s, far above any stream, Linux unbuffered no longer keeps up with
+  each frame (p99 of the writer's work 40 ms), without ever running out of
+  buffers.
+- An I/O thread shortens the writer's own work here too, and changes nothing in
+  the writes. Not taken, for the reasons above.
+
+The app keeps unbuffered as the default on the three systems and lets the user
+choose (ADR-0414).

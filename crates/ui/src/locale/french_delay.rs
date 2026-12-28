@@ -18,6 +18,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SearchWordsInstantDelay,
         "Délai de diffusion, retard, différé, sniping, latence, protection",
     ),
+    (Key::SearchWordsDelayPerformance, "Cache, disque, écriture, lecture, vitesse, mémoire"),
     (
         Key::DelayNotRunning,
         "Ces réglages sont gardés pour le délai instantané\u{a0}; cette version ne retarde pas encore la diffusion.",
@@ -190,6 +191,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayStorageHybrid, "Sur le disque et en mémoire"),
     (Key::DelayStorageMemory, "En mémoire seulement"),
     (Key::DelayStorageDiskHelp, "Tout délai, avec quelques Mo de mémoire."),
+    (Key::DelayPerformance, "Mode performance"),
+    (Key::DelayPerformanceOnHelp, "Écrit directement sur le disque, le cache reste libre."),
+    (Key::DelayPerformanceOffHelp, "Passe par le cache\u{a0}: plus rapide, mais il peut grossir."),
+    (Key::DelayPerformanceWhere, "Utilisé par le prochain délai et par les clips gardés sur le disque. Un disque qui refuse l’écriture directe utilise le cache. Les enregistrements ne changent pas."),
     (Key::DelayStorageHybridHelp, "Lit la partie la plus récente en mémoire. Tout est quand même écrit sur le disque."),
     (Key::DelayStorageMemoryHelp, "Pour les délais courts\u{a0}: rien n’est écrit sur le disque."),
     (Key::DelayMemoryLimitLabel, "Limite de mémoire en Mo"),

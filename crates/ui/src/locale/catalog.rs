@@ -4454,6 +4454,7 @@ keys! {
     CategoryInstantDelaySummary = "settings.category.instant_delay_summary",
     /// The words that find the Instant Delay page.
     SearchWordsInstantDelay = "settings.search.words.instant_delay",
+    SearchWordsDelayPerformance = "settings.search.words.delay_performance",
     /// The line saying no controller applies the settings yet.
     DelayNotRunning = "settings.delay.not_running",
     /// The page's line when the app delays the stream: when the saved
@@ -4627,6 +4628,11 @@ keys! {
     DelayStorageMemory = "settings.delay.storage.mode.memory",
     /// What the disk alone does.
     DelayStorageDiskHelp = "settings.delay.storage.mode.disk_help",
+    /// The switch of performance mode (ADR-0414), and what it does.
+    DelayPerformance = "settings.delay.performance",
+    DelayPerformanceOnHelp = "settings.delay.performance.on_help",
+    DelayPerformanceOffHelp = "settings.delay.performance.off_help",
+    DelayPerformanceWhere = "settings.delay.performance.where",
     /// What the disk and memory do.
     DelayStorageHybridHelp = "settings.delay.storage.mode.hybrid_help",
     /// What memory alone does.

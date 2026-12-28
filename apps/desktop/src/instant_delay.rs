@@ -43,7 +43,7 @@ use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_media_core::MediaClock;
 use openrecord_storage::delay_ring::{
     default_folder, estimate, ring_folders, space_decision, FsDelayRing, RingError, RingEstimate,
-    StreamRates, DEFAULT_BLOCK, DEFAULT_READ_BLOCKS,
+    RingIo, StreamRates, DEFAULT_BLOCK, DEFAULT_READ_BLOCKS,
 };
 use openrecord_storage::{FsFolderCheck, FsVolumeSpace};
 use openrecord_ui::UiServices;
@@ -140,7 +140,6 @@ pub struct RingStorage {
     folder: Arc<DelayFolderService>,
     preferences: Arc<dyn PreferencesStore>,
     space: Arc<dyn VolumeSpaceProbe>,
-    ring: FsDelayRing,
 }
 
 impl std::fmt::Debug for RingStorage {
@@ -163,7 +162,6 @@ impl RingStorage {
             folder,
             preferences,
             space,
-            ring: FsDelayRing::default(),
         }
     }
 
@@ -217,6 +215,16 @@ impl RingStorage {
             ring
         };
         Ok(Planned { policy, mode, ring })
+    }
+}
+
+/// How a ring file made now goes to the disk (ADR-0414): one that is open
+/// keeps the way it was made.
+fn ring_io(policy: &DelayPolicyPreferences) -> RingIo {
+    if policy.performance {
+        RingIo::Unbuffered
+    } else {
+        RingIo::Cached
     }
 }
 
@@ -324,8 +332,7 @@ impl DelayStorage for RingStorage {
             return Ok(Box::new(MemoryMedium::new(planned.memory())));
         }
         let folder = self.folder().map_err(MediumError::Failed)?;
-        let active = self
-            .ring
+        let active = FsDelayRing::new(ring_io(&planned.policy))
             .activate(
                 &folder,
                 &estimate,
@@ -369,13 +376,15 @@ impl DelayStorage for RingStorage {
             0,
         )
         .map_err(refused)?;
-        let active = self
-            .ring
+        // Not worth refusing the clips when it cannot be read.
+        let policy = self.policy().unwrap_or_default();
+        let active = FsDelayRing::new(ring_io(&policy))
             .activate(&folder, &ring, self.space.as_ref(), self.thresholds(), 0)
             .map_err(refused)?;
         info!(
             file_bytes = ring.file_bytes(),
             low_space = active.low_space,
+            unbuffered = active.unbuffered,
             "the clips wait on the disk"
         );
         Ok(active.medium)

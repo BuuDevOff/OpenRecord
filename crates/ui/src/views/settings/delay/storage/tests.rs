@@ -18,7 +18,7 @@ use openrecord_application::ports::preferences::{
 };
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
-use super::{estimate_lines, Limit, FAILURE, LOWERING, PROFILE, STORAGE};
+use super::{estimate_lines, Limit, FAILURE, LOWERING, PERFORMANCE, PROFILE, STORAGE};
 use crate::locale::{Language, Locale};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -228,9 +228,9 @@ fn how_a_delay_goes_down_and_what_a_fault_does_are_saved_as_they_are_chosen() {
     let saved = || preferences.delay_policy().unwrap().unwrap_or_default();
     press(&view, &mut cx, FAILURE, "right");
     assert_eq!(saved().failure, DelayFailure::Stop);
-    let switch = |view: &Entity<SettingsView>, cx: &mut VisualTestContext, id| {
+    let switch = |view: &Entity<SettingsView>, cx: &mut VisualTestContext, (name, id)| {
         let focus = view
-            .read_with(cx, |view, _| view.focus.existing(LOWERING, id))
+            .read_with(cx, |view, _| view.focus.existing(name, id))
             .expect("the switch is drawn");
         cx.update(|window, cx| window.focus(&focus, cx));
         frame(cx);
@@ -243,11 +243,14 @@ fn how_a_delay_goes_down_and_what_a_fault_does_are_saved_as_they_are_chosen() {
         cx.simulate_event(KeyUpEvent { keystroke });
         frame(cx);
     };
-    switch(&view, &mut cx, 0);
+    assert!(saved().performance, "on until it is turned off");
+    switch(&view, &mut cx, (PERFORMANCE, 0));
+    assert!(!saved().performance);
+    switch(&view, &mut cx, (LOWERING, 0));
     assert!(saved().gradual && !saved().save_skipped);
-    switch(&view, &mut cx, 1);
+    switch(&view, &mut cx, (LOWERING, 1));
     assert!(saved().gradual && saved().save_skipped);
-    switch(&view, &mut cx, 0);
-    assert!(!saved().gradual);
+    switch(&view, &mut cx, (LOWERING, 0));
+    assert!(!saved().gradual && !saved().performance);
     assert_eq!(saved().failure, DelayFailure::Stop, "the others are kept");
 }

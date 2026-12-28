@@ -49,6 +49,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   they stay in memory and the app says why.
 - A limit on the space clips take. It warns first, moves clips to the Recycle
   Bin and never removes favourites (off by default).
+- **Performance mode** on the Instant Delay page. On, the file of the delay and
+  of clips kept on the disk is written straight to the disk and leaves the
+  system cache free, as before. Off, it goes through the cache: quicker, and the
+  cache can grow by the size of the file. Recordings do not change.
 - Library: save a part of a video from a keyframe without encoding it again, or
   **Save the exact part**, which encodes only the few pictures the cut needs.
   The original is kept.

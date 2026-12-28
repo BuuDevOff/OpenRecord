@@ -15,7 +15,10 @@
 use crate::views::settings::page::{section_title, settings_panel};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, SharedString, Subscription};
+use gpui::{
+    div, prelude::*, App, Context, Div, Entity, FontWeight, Role, SharedString, Subscription,
+    Toggled,
+};
 use openrecord_application::ports::instant_delay::InstantDelayControl;
 use openrecord_application::ports::packet_store::StorageEstimate;
 use openrecord_application::ports::preferences::{
@@ -24,12 +27,13 @@ use openrecord_application::ports::preferences::{
 };
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 
-use super::super::page::{error_note, note};
+use super::super::page::{error_note, note, row};
 use super::super::SettingsView;
 use super::draft::shown;
 use super::note_saved;
 use crate::components::{
-    choice, field, FieldMessage, FieldState, OnChange, TextInput, TextInputEvent,
+    choice, field, toggle, FieldMessage, FieldState, OnChange, TextInput, TextInputEvent,
+    SWITCH_RADIUS,
 };
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -48,6 +52,8 @@ pub(super) const FAILURE: &str = "delay-failure";
 /// The focus handles of the switches for a lower delay: gradual, then
 /// saving what a skip jumps over.
 pub(super) const LOWERING: &str = "delay-lowering";
+/// The focus handle of the performance mode's switch.
+pub(super) const PERFORMANCE: &str = "delay-performance";
 
 /// The profiles the page offers, the least work first.
 const OFFERED: [(DelayProfile, Key); 3] = [
@@ -364,6 +370,42 @@ impl SettingsView {
         }
         if mode != DelayStorageMode::Memory {
             limits = limits.children(self.delay_limit_field(Limit::Disk, language, palette));
+        }
+        if mode != DelayStorageMode::Memory {
+            let title = text(Key::DelayPerformance, language);
+            let about = if policy.performance {
+                Key::DelayPerformanceOnHelp
+            } else {
+                Key::DelayPerformanceOffHelp
+            };
+            let focus = self.focus.get(PERFORMANCE, 0, cx);
+            let switch = self
+                .focusable(
+                    toggle((PERFORMANCE, 0u64), policy.performance, palette)
+                        .role(Role::Switch)
+                        .aria_label(title)
+                        .aria_toggled(if policy.performance {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        }),
+                    &focus,
+                    SWITCH_RADIUS,
+                    palette,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.edit_delay_policy(
+                        |policy| DelayPolicyPreferences {
+                            performance: !policy.performance,
+                            ..policy
+                        },
+                        cx,
+                    );
+                }))
+                .into_any_element();
+            panel = panel
+                .child(row(title, text(about, language), Some(switch), palette))
+                .child(note(text(Key::DelayPerformanceWhere, language), palette));
         }
         panel
             .child(limits)

@@ -35,8 +35,9 @@
 //! that refuses unbuffered writes falls back to it. No low I/O priority:
 //! measured, it left block writes waiting up to a second behind another
 //! reader of the disk. The choice and its figures: ADR-0242 and
-//! `docs/benchmarks/delay-ring-io.md` (17.3b), measured on Windows; Linux
-//! and macOS follow the same choice (ADR-0398). The sector size is not queried (that needs a system
+//! `docs/benchmarks/delay-ring-io.md`, measured on Windows (17.3b), then on
+//! Linux and macOS (17.3c); the user may choose the cache (ADR-0414). The
+//! sector size is not queried (that needs a system
 //! call this crate's `forbid(unsafe_code)` rules out): blocks are
 //! multiples of 4096 bytes, which covers 512-byte and 4K sectors.
 //!
@@ -106,8 +107,8 @@ const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum RingIo {
     /// Around the system file cache (`FILE_FLAG_NO_BUFFERING` on
-    /// Windows, `O_DIRECT` on Linux, `F_NOCACHE` on macOS): the file's pages never fill the cache, every read of an
-    /// older block goes to the disk. Where the system or the volume
+    /// Windows, `O_DIRECT` on Linux, `F_NOCACHE` on macOS): the file's pages
+    /// never fill the cache, every read of an older block goes to the disk. Where the system or the volume
     /// refuses it, as some Linux file systems do, the ring falls back to
     /// [`Self::Cached`] ([`RingFile::unbuffered`] tells which).
     #[default]

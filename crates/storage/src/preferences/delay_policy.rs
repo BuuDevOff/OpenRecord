@@ -24,6 +24,9 @@ pub(super) struct StoredDelayPolicy {
     save_skipped: bool,
     #[serde(default)]
     failure: Option<String>,
+    /// Missing before version 36: on, as every version before wrote.
+    #[serde(default)]
+    performance: Option<bool>,
 }
 
 const FAILURES: [(DelayFailure, &str); 2] =
@@ -51,6 +54,7 @@ pub(super) fn encode_delay_policy(policy: DelayPolicyPreferences) -> StoredDelay
         gradual: policy.gradual,
         save_skipped: policy.save_skipped,
         failure: Some(name_of(&FAILURES, policy.failure).to_owned()),
+        performance: Some(policy.performance),
     }
 }
 
@@ -74,6 +78,7 @@ pub(super) fn decode_delay_policy(
             None => DelayFailure::Fill,
             Some(name) => value_of(&FAILURES, name)?,
         },
+        performance: stored.performance.unwrap_or(true),
     };
     if policy.is_valid() {
         Ok(Some(policy))
@@ -110,6 +115,7 @@ mod tests {
         gradual: true,
         save_skipped: true,
         failure: DelayFailure::Stop,
+        performance: false,
     };
 
     #[test]

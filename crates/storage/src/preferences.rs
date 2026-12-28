@@ -140,7 +140,8 @@
 //!     "disk_gib": 4,
 //!     "gradual": false,
 //!     "save_skipped": false,
-//!     "failure": "fill"
+//!     "failure": "fill",
+//!     "performance": true
 //!   },
 //!   "delay_effects": {
 //!     "filler": { "kind": "scene", "id": 5, "collection": "stream" },
@@ -244,6 +245,8 @@
 //! out of bounds makes the file corrupt. Version 24 is the same without
 //! it, which then reads as `null`, and without the `keys` of a preset of
 //! `instant_delay`, which then reads as `null`: no shortcut.
+//! `performance` says whether the ring file goes around the system cache
+//! (ADR-0414); version 35 is the same without it, which then reads as `true`.
 //!
 //! `delay_plan` says which delay each destination plays (ADR-0282):
 //! one delay for all (the `instant_delay` target) or one each, the
@@ -448,7 +451,7 @@ use upkeep::{decode_upkeep, encode_upkeep, StoredUpkeep, Upkeep};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 35;
+const VERSION: u64 = 36;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -1343,7 +1346,8 @@ struct Envelope {
 /// versions 1 to 29 no `processing`, versions 1 to 30 no
 /// `recording_codec`, versions 1 to 32 no `clipping`,
 /// versions 1 to 33 no `clips`, version 34 none of its last three
-/// fields.
+/// fields, and version 35 no `performance` in
+/// `delay_policy`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -2223,7 +2227,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 35";
+    const CURRENT_VERSION: &str = "\"version\": 36";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

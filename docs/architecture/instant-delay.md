@@ -1227,7 +1227,7 @@ to 17.7c), slow motion and time-stretch (17.7d), live audio exceptions
 shortcuts (17.10d), and the long-session and cross-platform validation
 (17.11b, 17.11c).
 
-Of the later list, the app has all but the Linux and macOS I/O (17.3c) and
+Of the later list, the app has all but
 what is left of the validation (17.11b, 17.11c): see
 [the user guide](../guide/instant-delay.md), ADR-0301 and ADR-0302.
 

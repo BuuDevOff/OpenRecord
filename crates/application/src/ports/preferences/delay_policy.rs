@@ -115,12 +115,18 @@ pub struct DelayPolicyPreferences {
     pub save_skipped: bool,
     /// What a channel does when its delayed content cannot be used.
     pub failure: DelayFailure,
+    /// Performance mode (ADR-0414): the file of the delay, and of clips
+    /// kept on the disk, is written and read around the system cache. Off,
+    /// it goes through the cache, quicker, and the cache may grow by the
+    /// size of the file. It applies in every profile.
+    pub performance: bool,
 }
 
 impl DelayPolicyPreferences {
     /// Competitive, on the disk, 256 MiB of memory when a mode uses it,
     /// no disk limit but the free space; a lower delay reached at once with
-    /// nothing saved, and content in place of what cannot be used.
+    /// nothing saved, content in place of what cannot be used, and
+    /// performance mode on.
     pub const DEFAULT: Self = Self {
         profile: DelayProfile::Competitive,
         storage: DelayStorageMode::Disk,
@@ -129,6 +135,7 @@ impl DelayPolicyPreferences {
         gradual: false,
         save_skipped: false,
         failure: DelayFailure::Fill,
+        performance: true,
     };
 
     /// Whether the budgets are within their bounds.

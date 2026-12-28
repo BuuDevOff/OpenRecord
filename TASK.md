@@ -548,7 +548,7 @@ _V1 is Windows first (owner decision, 2026-12-22). These items keep their number
 - [ ] 13.1b The resource monitor run on a Linux and a macOS desktop; its `/proc` and Mach readings are tested on CI only.
 - [ ] 13.2e Display off and locked session told apart on Linux and macOS. Written (2026-12-28; ADR-0409): on a virtual Mac both were told and stopped the preview; on Linux the lock and the screen saver were followed over a test D-Bus, and the X11 display power was only compiled. Left: a real Linux desktop.
 - [ ] 14.6b Flatpak or distribution packages; permissions and dependencies validated on real systems.
-- [ ] 17.3c Linux and macOS I/O chosen by benchmark (io_uring or a thread with `O_DIRECT`; `F_NOCACHE` on macOS); no new dependency without a licence check and owner approval.
+- [x] 17.3c Linux and macOS I/O chosen by benchmark (io_uring or a thread with `O_DIRECT`; `F_NOCACHE` on macOS); no new dependency without a licence check and owner approval. Done (2026-12-28): the store's writer thread with `O_DIRECT` and `F_NOCACHE`, measured against the cache on GitHub's Linux and Mac; `io_uring` was not measured. **Performance mode** lets the user choose the cache (ADR-0414).
 
 ## Task completion evidence template
 

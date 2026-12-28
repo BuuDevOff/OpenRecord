@@ -61,6 +61,12 @@ the quick control changes the delay. The page keeps:
   1 to 64 GB (0 for none but the free space). The page says what your
   longest delay takes at most, and warns when it does not fit: Go Live
   then refuses to start, with the reason.
+- **Performance mode**, on by default, writes the file of the delay straight
+  to the disk and leaves the system cache free. Off, the file goes through
+  the cache: it is written and read back sooner, but the cache can grow by
+  the size of the file. It is used by the next delay, and by clips kept on
+  the disk. A drive that refuses direct writes uses the cache. Recordings do
+  not change.
 - **While the delay builds and when it shrinks**: what your viewers see
   beside the delayed stream. The profile above decides what is offered.
   - **Competitive** replays the last moments your viewers saw. The delay

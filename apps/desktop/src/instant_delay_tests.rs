@@ -53,7 +53,7 @@ use openrecord_storage::{FsFolderCheck, JsonPreferencesStore};
 use openrecord_telemetry::{CrashReport, Redactor};
 use openrecord_ui::UiServices;
 
-use super::{compose_with, RingStorage};
+use super::{compose_with, ring_io, RingIo, RingStorage};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -892,4 +892,24 @@ fn a_clip_is_saved_from_a_real_file_longer_than_the_memory_would_hold() {
     assert_eq!(*muxer.0.lock().unwrap(), copied);
     drop(clip);
     assert_eq!(folder.files(), Vec::<String>::new(), "the file went");
+}
+
+#[test]
+fn performance_mode_chooses_how_the_next_file_goes_to_the_disk() {
+    let folder = Scratch::new("performance");
+    let preferences = preferences_in(&folder.0);
+    let ring = storage(&preferences, 100 * GIB);
+    assert_eq!(ring_io(&ring.policy().unwrap()), RingIo::Unbuffered);
+    for (performance, io) in [(false, RingIo::Cached), (true, RingIo::Unbuffered)] {
+        preferences
+            .save_delay_policy(DelayPolicyPreferences {
+                performance,
+                ..DelayPolicyPreferences::DEFAULT
+            })
+            .expect("saved");
+        assert_eq!(ring_io(&ring.policy().unwrap()), io, "read at each file");
+        assert!(ring.open(&sizing(5)).is_ok());
+        assert!(ring.open_clips(&sizing(5)).is_ok());
+    }
+    assert_eq!(folder.files(), Vec::<String>::new());
 }

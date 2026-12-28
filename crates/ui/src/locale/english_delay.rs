@@ -16,6 +16,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SearchWordsInstantDelay,
         "Stream delay, broadcast delay, sniping, latency, protection",
     ),
+    (Key::SearchWordsDelayPerformance, "Cache, disk, write, read, speed, memory"),
     (
         Key::DelayNotRunning,
         "These settings are kept for Instant Delay; this build does not delay the stream yet.",
@@ -179,6 +180,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayStorageHybrid, "On disk and in memory"),
     (Key::DelayStorageMemory, "In memory only"),
     (Key::DelayStorageDiskHelp, "Any delay, with a few MB of memory."),
+    (Key::DelayPerformance, "Performance mode"),
+    (Key::DelayPerformanceOnHelp, "Writes straight to the disk and leaves the cache free."),
+    (Key::DelayPerformanceOffHelp, "Goes through the system cache: quicker, but it can grow."),
+    (Key::DelayPerformanceWhere, "Used by the next delay and by clips kept on the disk. A drive that refuses direct writes uses the cache. Recordings do not change."),
     (Key::DelayStorageHybridHelp, "Reads the newest part from memory. Everything is still written to the disk."),
     (Key::DelayStorageMemoryHelp, "For short delays: nothing is written to the disk."),
     (Key::DelayMemoryLimitLabel, "Memory limit in MB"),

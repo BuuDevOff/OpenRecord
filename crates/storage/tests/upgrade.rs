@@ -71,7 +71,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v21.json", "v22.json", "v23.json", "v24.json", "v25.json",
     "v26.json", "v27.json", "v28.json", "v29.json", "v30.json", "v31.json",
     "v32.json",
-    "v33.json", "v34.json",
+    "v33.json", "v34.json", "v35.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -493,6 +493,10 @@ fn the_preferences_fields_since_version_20_read_into_the_model() {
     assert_eq!(v33.clip_preferences().unwrap(), ClipPreferences::default());
     // Before version 35, no clips started by a game, no folder per game and
     // no limit on their space.
+    // Version 36 adds performance mode, on as before it (ADR-0414).
+    let v35 = open("preferences/v35.json");
+    assert!(v35.delay_policy().unwrap().unwrap().performance);
+
     let v34 = open("preferences/v34.json");
     let clips = v34.clip_preferences().unwrap();
     assert_eq!(clips.lengths, [10, 45, 90]);
