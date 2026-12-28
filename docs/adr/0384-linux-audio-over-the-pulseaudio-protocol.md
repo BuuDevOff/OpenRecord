@@ -43,12 +43,17 @@ server when it comes. No LGPL code may be linked in.
 3. **Endpoints are outputs and inputs**, `sink:<name>` and `source:<name>`. A
    monitor is not listed as an input: it is the loopback of its output.
 4. **Streams are 32-bit floats at the rate of the device**, may not be moved to
-   another device, and end with it. Their volume is 100 % whatever a volume
-   control remembered; no volume, default or format of the system is changed.
+   another device, and end with it. PipeWire 1.4 keeps the streams of a device
+   that is gone, so each stream also listens for the removal of its own. The
+   default period is 512 frames at the usual rates: PipeWire runs its graph at
+   the power of two below what is asked, and 10 ms would double its work. Their
+   volume is 100 % whatever a volume control remembered; no volume, default or
+   format of the system is changed.
 5. **Capture times come from the latency the server reports**, asked right
-   after sound came in, averaged, and read on the media clock. A stop of the
-   device is counted in the position of the next packet, which is marked as a
-   discontinuity.
+   after sound came in, averaged, and read on the media clock. Answers far from
+   the average move the times only once they agreed for 400 ms, because a busy
+   server gives late figures. A stop of the device is counted in the position of
+   the next packet, which is marked as a discontinuity.
 6. **An application is the streams its process plays**, and those of the
    processes it started. Each is recorded alone (`direct_on_input`) and they are
    mixed on one timeline, 48 kHz stereo, with silence while nothing plays. The
