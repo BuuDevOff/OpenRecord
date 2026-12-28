@@ -289,7 +289,7 @@ fn a_chord_is_heard_in_the_second_of_two_layouts_live() {
         server.run(
             "xdotool",
             &["keydown", "ctrl", "key", "38", "keyup", "ctrl"],
-        )
+        );
     };
     press();
     assert_eq!(next(&registration), Some(1));
