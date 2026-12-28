@@ -406,9 +406,9 @@ impl PictureDecoder for Decoder {
         }
         self.order.before(packet.from);
         // Settings change where decoding can start alone; a session that
-        // was lost is made again there too.
-        // So it is after a seek to a picture that is not a real start: a
-        // session predicts from those it decoded before the seek.
+        // was lost is made again there too. So it is after a seek to a
+        // picture that is not a real start: a session predicts from those
+        // it decoded before the seek.
         let elsewhere = self.first.is_none() && !start;
         if self.sets != before || (packet.key && (self.session.is_none() || elsewhere)) {
             self.renew()?;
@@ -422,22 +422,25 @@ impl PictureDecoder for Decoder {
         };
         let (first, whole) = *self.first.get_or_insert((packet.at, start));
         // Those shown before a first picture that is not a real start are
-        // made from others that were not read.
-        let left_out = !whole && packet.at < first;
+        // made from others that were not read. VideoToolbox is not given
+        // them: it does not refuse them all, and those after can be wrong.
+        if !whole && packet.at < first {
+            return Ok(());
+        }
         let pixels = match session.decode(&data, packet.at) {
-            Err(_) if left_out => return Ok(()),
             Err(status) => {
                 tracing::debug!(status, "VideoToolbox did not decode a picture");
                 // A session that is gone, as after the computer slept, or
                 // that broke: the next key picture gets another.
                 if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr {
                     self.session = None;
+                    self.first = None;
                 }
                 return Err("VideoToolbox refused a picture");
             }
             Ok(pixels) => pixels,
         };
-        let Some(pixels) = pixels.filter(|_| !left_out) else {
+        let Some(pixels) = pixels else {
             return Ok(());
         };
         if start {
