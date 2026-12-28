@@ -189,6 +189,20 @@ fn reasons(shown: &CanvasShown) -> Vec<&str> {
         .collect()
 }
 
+/// What is said of a display and of a window that are not there. A computer
+/// without a desktop session, as CI's Linux is, has none to list.
+pub(super) fn absent() -> (&'static str, &'static str) {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let port = DisplayBackend::of_system().port(&clock, None);
+    if cfg!(target_os = "linux") && block_on(port.enumerate()).is_err() {
+        return (
+            "The displays could not be listed.",
+            "The windows could not be listed.",
+        );
+    }
+    ("This display is not connected.", "This window is not open.")
+}
+
 #[test]
 fn the_canvases_capture_a_display_region_through_the_display_backend() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
@@ -208,7 +222,7 @@ fn the_canvases_capture_a_display_region_through_the_display_backend() {
 
     let wired = canvas(&scene, Arc::clone(&capture), &clock, true);
     let shown = run_until(&wired, |shown| !shown.not_drawn.is_empty());
-    assert_eq!(reasons(&shown), ["This display is not connected."]);
+    assert_eq!(reasons(&shown), [absent().0]);
 
     // Without the wiring the canvas refuses the region instead.
     let bare = canvas(&scene, capture, &clock, false);

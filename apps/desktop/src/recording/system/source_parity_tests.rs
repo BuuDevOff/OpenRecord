@@ -79,8 +79,8 @@ enum Shows {
 /// A new kind of source does not compile until it is said here.
 fn shows(tag: SourceKindTag) -> Shows {
     match tag {
-        SourceKindTag::Display => Shows::Absent("This display is not connected."),
-        SourceKindTag::Window => Shows::Absent("This window is not open."),
+        SourceKindTag::Display => Shows::Absent(super::scene_inputs_tests::absent().0),
+        SourceKindTag::Window => Shows::Absent(super::scene_inputs_tests::absent().1),
         SourceKindTag::VideoDevice => Shows::Absent(DeviceProblem::NotConnected.reason()),
         SourceKindTag::Image
         | SourceKindTag::Color

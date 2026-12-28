@@ -259,16 +259,13 @@ fn the_app_shows_cameras_through_one_table_that_opens_nothing_at_startup() {
     let scenes = camera_scene();
     let _preview = app_preview(&scenes, &Arc::new(SourceReconnects::new()));
     let feeds = super::devices::video_device_feeds();
-    // Media Foundation opens cameras on Windows only.
-    assert_eq!(feeds.is_some(), cfg!(windows));
-    if let Some(feeds) = feeds {
-        assert_eq!(feeds.capture_backend(), "media-foundation");
-        // Built, wired into both previews, and nothing listed or opened
-        // while no preview runs.
-        assert_eq!(feeds.open_sessions(), 0);
-        let again = super::devices::video_device_feeds().unwrap();
-        assert!(Arc::ptr_eq(&feeds, &again), "every view shares one table");
-    }
+    let feeds = feeds.expect("every system has a camera capture");
+    assert_eq!(feeds.capture_backend(), super::devices::BACKEND);
+    // Built, wired into both previews, and nothing listed or opened while
+    // no preview runs.
+    assert_eq!(feeds.open_sessions(), 0);
+    let again = super::devices::video_device_feeds().unwrap();
+    assert!(Arc::ptr_eq(&feeds, &again), "every view shares one table");
     assert_eq!(services.preview.status(), PreviewStatus::Stopped);
 }
 

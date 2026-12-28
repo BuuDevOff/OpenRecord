@@ -15,6 +15,16 @@ use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCa
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
 
+/// The name of this system's camera capture.
+#[cfg(test)]
+pub(crate) const BACKEND: &str = if cfg!(windows) {
+    "media-foundation"
+} else if cfg!(target_os = "macos") {
+    "avfoundation"
+} else {
+    "v4l2"
+};
+
 /// The app's video device sessions; `None` where this build has no
 /// camera capture.
 pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
