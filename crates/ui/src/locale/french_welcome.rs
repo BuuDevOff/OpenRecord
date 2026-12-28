@@ -26,7 +26,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::WelcomeKeysHelp, "Collez la clé de stream que donne chaque plateforme. Vos clés restent sur cet ordinateur."),
     (Key::WelcomeAsk, "Envoyer des rapports de plantage et des statistiques\u{a0}?"),
     (Key::WelcomeAskHelp, "Ils nous aident à corriger les bugs et à améliorer l’application. Rien n’est envoyé sans votre accord."),
-    (Key::WelcomeAskReports, "L’erreur et son endroit dans le programme, les dernières lignes du journal, vos versions de l’application et de Windows."),
+    (Key::WelcomeAskReports, "L’erreur et son endroit dans le programme, les dernières lignes du journal, vos versions de l’application et du système."),
     (Key::WelcomeAskStatistics, "Le déroulement de chaque enregistrement ou live\u{a0}: composants de l’ordinateur, réglages vidéo, types de sources et de plateformes, pertes."),
     (Key::WelcomeAskUsage, "Combien de fois et combien de temps vous utilisez l’application, au fil de l’utilisation, avec sa langue et son thème."),
     (Key::WelcomeAskChange, "Vous pouvez choisir chacun, et changer d’avis, dans Paramètres > Confidentialité."),

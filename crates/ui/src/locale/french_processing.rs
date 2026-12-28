@@ -18,7 +18,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ProcessingCardGone, "La carte choisie, absente"),
     (Key::ProcessingCardGoneHelp, "La carte graphique choisie n’est pas dans cet ordinateur actuellement. Le choix automatique sert jusqu’à son retour."),
     (Key::ProcessingOneCard, "Cet ordinateur a une seule carte graphique\u{a0}: {name}. Il n’y a rien à choisir."),
-    (Key::ProcessingNoCard, "Windows n’indique aucune carte graphique\u{a0}: la scène est composée par le processeur."),
+    (Key::ProcessingNoCard, "Aucune carte graphique n’a été trouvée\u{a0}: la scène est composée par le processeur."),
     (Key::ProcessingCardsNotListed, "Impossible de lister les cartes graphiques\u{a0}: {reason}"),
     (Key::ProcessingThreads, "Threads de l’encodeur logiciel"),
     (Key::ProcessingThreadsHelp, "Seulement quand le processeur encode. Moins de threads en laissent plus à votre jeu, mais peuvent faire perdre des images."),
