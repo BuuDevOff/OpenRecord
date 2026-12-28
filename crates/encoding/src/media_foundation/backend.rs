@@ -232,7 +232,7 @@ impl MediaFoundationBackend {
             let same = self.clone();
             encoder.set_rate_switch(RateSwitch {
                 descriptor,
-                reopen: Box::new(move |config| in_mta(|| same.open_mft(backend, &chosen, config))),
+                reopen: Box::new(move |config| in_mta(|| same.session(backend, &chosen, config))),
             });
             Ok(encoder)
         })
@@ -246,37 +246,45 @@ impl MediaFoundationBackend {
         chosen: &MftEntry,
         config: VideoEncoderConfig,
     ) -> Result<MfVideoEncoder, EncoderError> {
-        let session = |config: VideoEncoderConfig| {
-            let runtime = MfRuntime::acquire()
-                .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
-            let item = self
-                .listed(config.codec)
-                .map_err(|e| backend_error(backend, "list encoder MFTs", &e))?
-                .into_iter()
-                .find(|item| item.entry == *chosen)
-                .ok_or_else(|| {
-                    EncoderError::InitializationFailed(format!(
-                        "{backend}: the chosen encoder MFT is no longer listed"
-                    ))
-                })?;
-            let threads = self.threads.filter(|_| !item.entry.hardware);
-            MfVideoEncoder::open(
-                backend,
-                item,
-                config,
-                self.textures.clone(),
-                threads,
-                runtime,
-            )
-        };
-        let mut encoder = session(config.clone())?;
+        let mut encoder = self.session(backend, chosen, config.clone())?;
         if has_record(config.codec) && encoder.codec_config().is_none() {
             // No sequence header at open: a throwaway session of the same MFT
             // and config encodes one frame to give the record that consumers
             // read before the first packet.
-            encoder.adopt_record(session(config)?.probe_record()?);
+            encoder.adopt_record(self.session(backend, chosen, config)?.probe_record()?);
         }
         Ok(encoder)
+    }
+
+    /// A session of the listed MFT `chosen`, with a configuration record
+    /// only when the MFT announces one.
+    fn session(
+        &self,
+        backend: &'static str,
+        chosen: &MftEntry,
+        config: VideoEncoderConfig,
+    ) -> Result<MfVideoEncoder, EncoderError> {
+        let runtime = MfRuntime::acquire()
+            .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
+        let item = self
+            .listed(config.codec)
+            .map_err(|e| backend_error(backend, "list encoder MFTs", &e))?
+            .into_iter()
+            .find(|item| item.entry == *chosen)
+            .ok_or_else(|| {
+                EncoderError::InitializationFailed(format!(
+                    "{backend}: the chosen encoder MFT is no longer listed"
+                ))
+            })?;
+        let threads = self.threads.filter(|_| !item.entry.hardware);
+        MfVideoEncoder::open(
+            backend,
+            item,
+            config,
+            self.textures.clone(),
+            threads,
+            runtime,
+        )
     }
 }
 

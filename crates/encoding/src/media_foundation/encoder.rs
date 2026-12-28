@@ -430,11 +430,7 @@ impl MfVideoEncoder {
                 .SetInputType(0, &input, 0)
                 .map_err(error("set the NV12 input type"))?;
         }
-        // Only the parameter sets of the header: an MFT may put other
-        // NAL units (SEI) there, which no configuration record holds.
-        let codec_config = sequence_header(&transform)
-            .and_then(|header| parameter_sets(config.codec, &header))
-            .and_then(|sets| record(config.codec, &sets));
+        let codec_config = announced_record(&transform, config.codec, asynchronous);
         if codec_config.is_none() && has_record(config.codec) {
             tracing::debug!(
                 backend,
@@ -726,9 +722,21 @@ impl MfVideoEncoder {
                     backend: BackendId::new(self.backend),
                     message: error.to_string(),
                 })?;
-        if clean && self.codec_config.is_none() {
-            self.codec_config = parameter_sets(self.config.codec, &data)
+        if clean {
+            let written = parameter_sets(self.config.codec, &data)
                 .and_then(|sets| record(self.config.codec, &sets));
+            match (&self.codec_config, written) {
+                (None, written) => self.codec_config = written,
+                // What a file or a stream was opened with no longer reads
+                // these pictures.
+                (Some(known), Some(written)) if *known != written => {
+                    return Err(EncoderError::BackendError {
+                        backend: BackendId::new(self.backend),
+                        message: "a keyframe carries other parameter sets than the stream's".into(),
+                    });
+                }
+                _ => {}
+            }
         }
         self.pending.push(EncodedPacket {
             video_codec: Some(self.config.codec),
@@ -847,6 +855,11 @@ impl MfVideoEncoder {
             self.retarget(&self.plan);
         }
         let mut next = (switch.reopen)(wanted)?;
+        // A session that announces nothing is held to the running stream's
+        // record at its first keyframe, which the trial before a recording
+        // has seen at both rates: asking a third session now would cost
+        // the program some pictures.
+        next.adopt_record(self.codec_config.clone());
         if next.codec_config != self.codec_config {
             return Err(EncoderError::UnsupportedConfig(
                 "this rate writes other parameter sets than the running stream's".into(),
@@ -1022,6 +1035,26 @@ fn apply(backend: &str, codec_api: &ICodecAPI, plan: &EncodePlan) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// The configuration record of the header an MFT announces: of its
+/// parameter sets alone, as it may put other NAL units (SEI) there, which
+/// no record holds.
+///
+/// The header of an asynchronous MFT, a graphics card's, is not taken:
+/// AMD's announces another colour description than its keyframes carry,
+/// and a file opened with it is refused at its first keyframe. The
+/// keyframes say what the stream holds.
+fn announced_record(
+    transform: &IMFTransform,
+    codec: VideoCodec,
+    asynchronous: bool,
+) -> Option<Bytes> {
+    if asynchronous {
+        return None;
+    }
+    let sets = parameter_sets(codec, &sequence_header(transform)?)?;
+    record(codec, &sets)
 }
 
 /// `MF_MT_MPEG_SEQUENCE_HEADER` of the current output type, when set.

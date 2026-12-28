@@ -575,6 +575,30 @@ fn encode(encoder: &mut MfVideoEncoder, count: u32) -> Vec<EncodedPacket> {
     packets
 }
 
+/// A session held to another stream's record, as after a change of rate,
+/// says so at its first keyframe instead of writing pictures the stream
+/// cannot read.
+#[test]
+fn a_keyframe_with_other_parameter_sets_than_the_stream_is_refused() {
+    let Some((mut encoder, _)) = session(true, config(0)) else {
+        return;
+    };
+    encoder.adopt_record(Some(bytes::Bytes::from_static(&[1, 100, 0, 31])));
+    let mut packets = Vec::new();
+    let refused = (0..45).any(|index| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match encoder.feed(&frame(index)) {
+                Ok(()) => return encoder.drain(&mut packets).is_err(),
+                Err(EncoderError::EncoderBusy) if Instant::now() < deadline => {}
+                Err(_) => return true,
+            }
+        }
+    });
+    assert!(refused);
+    assert!(packets.is_empty());
+}
+
 /// Driven by its events, the encoder writes what it writes without them:
 /// no frame lost, repeated or out of its time, with and without B-frames.
 #[test]
@@ -584,9 +608,11 @@ fn an_asynchronous_mft_writes_the_stream_of_the_synchronous_one() {
             return;
         };
         let (mut driven, shared) = session(true, config(b_frames)).expect("the same encoder");
-        assert_eq!(driven.codec_config(), plain.codec_config());
+        // What a graphics card's encoder announces is not taken.
+        assert_eq!(driven.codec_config(), None);
         let expected = encode(&mut plain, 45);
         let packets = encode(&mut driven, 45);
+        assert_eq!(driven.codec_config(), plain.codec_config());
         assert_eq!(packets.len(), 45);
         for (packet, wanted) in packets.iter().zip(&expected) {
             assert_eq!((packet.pts, packet.dts), (wanted.pts, wanted.dts));
