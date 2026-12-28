@@ -10,7 +10,6 @@
 
 use std::sync::{Arc, OnceLock};
 
-#[cfg(windows)]
 use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
 #[cfg(test)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
@@ -24,24 +23,13 @@ pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
     if let Some(feeds) = crate::scene_inputs::stand_ins::devices() {
         return Some(feeds);
     }
-    FEEDS
-        .get_or_init(|| {
-            // No camera capture outside Windows yet: video device sources
-            // say so.
-            #[cfg(windows)]
-            let feeds = Some(Arc::new(system_feeds()));
-            #[cfg(not(windows))]
-            let feeds = None;
-            feeds
-        })
-        .clone()
+    FEEDS.get_or_init(|| Some(Arc::new(system_feeds()))).clone()
 }
 
 /// The cameras and capture cards the settings of a source list, with
 /// their modes. They come through the app's sessions, so a device that
 /// runs is not opened a second time to list its modes (ADR-0296).
 /// Nothing is listed or opened until a menu asks.
-#[cfg(windows)]
 pub(crate) fn video_device_catalog() -> Arc<dyn VideoDeviceCatalog> {
     match video_device_feeds() {
         Some(feeds) => feeds,
@@ -59,16 +47,28 @@ pub(crate) fn on_canvas(
     crate::scene_inputs::SceneInputs::of_system(None, feeds, None, None).apply(canvas)
 }
 
-/// Cameras and capture cards through Media Foundation: listed by their
-/// attributes, opened with a source reader.
-#[cfg(windows)]
+/// The cameras and capture cards of this system: through Media Foundation
+/// on Windows, Video4Linux on Linux, AVFoundation on macOS. Listing them
+/// opens none.
 fn system_feeds() -> VideoDeviceFeeds {
     use openrecord_application::ports::video_devices::capture::VideoDeviceCapture;
-    use openrecord_capture::windows::device_capture::MediaFoundationVideoCapture;
-    use openrecord_capture::windows::video_devices::MediaFoundationVideoDevices;
+    #[cfg(target_os = "linux")]
+    use openrecord_capture::linux::v4l2::{
+        V4l2VideoCapture as Sessions, V4l2VideoDevices as Devices,
+    };
+    #[cfg(target_os = "macos")]
+    use openrecord_capture::macos::{
+        device_capture::AvFoundationVideoCapture as Sessions,
+        video_devices::AvFoundationVideoDevices as Devices,
+    };
+    #[cfg(windows)]
+    use openrecord_capture::windows::{
+        device_capture::MediaFoundationVideoCapture as Sessions,
+        video_devices::MediaFoundationVideoDevices as Devices,
+    };
     VideoDeviceFeeds::new(
-        Arc::new(MediaFoundationVideoDevices::new()) as Arc<dyn VideoDeviceCatalog>,
-        Arc::new(MediaFoundationVideoCapture::new()) as Arc<dyn VideoDeviceCapture>,
+        Arc::new(Devices::new()) as Arc<dyn VideoDeviceCatalog>,
+        Arc::new(Sessions::new()) as Arc<dyn VideoDeviceCapture>,
     )
 }
 

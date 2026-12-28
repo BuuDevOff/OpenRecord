@@ -35,8 +35,8 @@ use openrecord_encoding::media_foundation::controls;
 #[cfg(windows)]
 use openrecord_encoding::media_foundation::MediaFoundationDecoding;
 #[cfg(windows)]
-use openrecord_media_core::ColorSpace;
-use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock, VideoFrame};
+use openrecord_media_core::{ColorSpace, VideoFrame};
+use openrecord_media_core::{FrameRate, MediaClock, SystemMediaClock};
 use openrecord_tests::{fmp4, mkv};
 
 use super::super::plan::VideoPath;

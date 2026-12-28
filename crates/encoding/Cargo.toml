@@ -16,9 +16,15 @@ async-trait.workspace = true
 bytes.workspace = true
 tracing.workspace = true
 # Pure-Rust AV1 encoder (BSD-2-Clause), the cross-platform software
-# fallback (ADR-0009). Default features off: `asm` needs nasm at build
-# time and `binaries` pulls the command-line tool.
+# fallback (ADR-0009). Default features off: `binaries` pulls the
+# command-line tool, and `asm` needs nasm at build time (below).
 rav1e = { version = "0.8.1", default-features = false, features = ["threading"] }
+
+# Its assembly encodes about six times as fast (ADR-0396). On x86-64 it
+# needs nasm, which tools/ci/linux-deps.sh installs; on Arm the C compiler
+# is enough. Windows does without: a graphics card encodes there.
+[target.'cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+rav1e = { version = "0.8.1", default-features = false, features = ["asm", "threading"] }
 
 [target.'cfg(windows)'.dependencies]
 # Official Microsoft bindings (MIT OR Apache-2.0), already in the

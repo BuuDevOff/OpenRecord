@@ -295,6 +295,7 @@ supersede an earlier one; we never edit history.
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
 | [0382](0382-one-program-pipeline-on-every-system.md) | One program pipeline on every system | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
+| [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
 
 ## Writing a new ADR
 

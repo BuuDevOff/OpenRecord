@@ -4,7 +4,8 @@
 #   bash tools/ci/linux-deps.sh [more packages]
 #
 # GPUI's Linux back-end links against fontconfig, Wayland, XCB and
-# xkbcommon. Mirrors zed-industries/gpui .github/actions/linux-deps, minus
+# xkbcommon, and the software AV1 encoder's assembly needs nasm (ADR-0396).
+# Mirrors zed-industries/gpui .github/actions/linux-deps, minus
 # the runtime Vulkan driver: the workflow builds and tests, it does not
 # open windows. release.yml installs the same list.
 set -euo pipefail
@@ -30,5 +31,6 @@ sudo apt-get install -y --no-install-recommends \
   libxcb-xfixes0-dev \
   libxkbcommon-dev \
   libxkbcommon-x11-dev \
+  nasm \
   pkg-config \
   "$@"

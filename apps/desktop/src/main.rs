@@ -1017,8 +1017,7 @@ fn with_capabilities(services: UiServices) -> UiServices {
 
 /// The probes of this system: the operating system and the window's
 /// transparency, the GPU adapters and the capture APIs, and NVENC's
-/// driver library on Windows; elsewhere only the operating system is
-/// asked, and the rest says it is not known.
+/// driver library on Windows, which nothing looks for elsewhere.
 fn capability_service() -> CapabilityService {
     let platform = Arc::new(openrecord_platform::SystemPlatformCapabilities);
     #[cfg(windows)]
@@ -1034,7 +1033,11 @@ fn capability_service() -> CapabilityService {
         let unknown = Arc::new(
             openrecord_application::ports::system_capabilities::FixedCapabilities::unknown(),
         );
-        CapabilityService::new(platform, Arc::clone(&unknown) as _, unknown)
+        #[cfg(target_os = "linux")]
+        let capture = Arc::new(openrecord_capture::linux::LinuxCaptureCapabilities);
+        #[cfg(target_os = "macos")]
+        let capture = Arc::new(openrecord_capture::macos::MacOsCaptureCapabilities);
+        CapabilityService::new(platform, capture, unknown)
     }
 }
 
@@ -1534,8 +1537,8 @@ fn with_display_pictures(services: UiServices, clock: &Arc<dyn MediaClock>) -> U
 /// How the system shows a window to capture, so the source tree and the
 /// inspector say when a window hides itself from capture (ADR-0132,
 /// ADR-0197): the window's display affinity on Windows, read about once
-/// a second per window source shown. Elsewhere every window is said
-/// visible.
+/// a second per window source shown. Elsewhere windows do not say it,
+/// and every window is said visible.
 #[cfg(windows)]
 fn with_content_protection(services: UiServices) -> UiServices {
     UiServices {
@@ -1544,28 +1547,19 @@ fn with_content_protection(services: UiServices) -> UiServices {
     }
 }
 
-/// No window capture outside Windows yet.
+/// Neither X11, the portal nor ScreenCaptureKit tells it.
 #[cfg(not(windows))]
 fn with_content_protection(services: UiServices) -> UiServices {
     services
 }
 
 /// The cameras and capture cards the source menu lists, with their modes
-/// (ADR-0164): Media Foundation on Windows, read from the devices'
-/// attributes, no stream started. Elsewhere the menu says they are not
-/// supported on this system yet.
-#[cfg(windows)]
+/// (ADR-0164), read from the devices' attributes, no stream started.
 fn with_video_devices(services: UiServices) -> UiServices {
     UiServices {
         video_devices: preview_media::devices::video_device_catalog(),
         ..services
     }
-}
-
-/// No video device backend outside Windows yet.
-#[cfg(not(windows))]
-fn with_video_devices(services: UiServices) -> UiServices {
-    services
 }
 
 /// How often a preview of `canvas` draws: as often as the canvas of

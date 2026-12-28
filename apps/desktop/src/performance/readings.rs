@@ -390,10 +390,20 @@ fn with_graphics_card(machine: Machine) -> Machine {
     }
 }
 
-/// No graphics card is read outside Windows yet.
+/// The same through Vulkan or Metal, which do not tell the card's memory.
 #[cfg(not(windows))]
 fn with_graphics_card(machine: Machine) -> Machine {
-    machine
+    let mut cards = openrecord_gpu::portable::enumerate_adapters();
+    cards.retain(|card| !card.software);
+    let Some(first) = cards.first() else {
+        return machine;
+    };
+    Machine {
+        gpu: Some(first.description.clone()),
+        driver: (!first.driver.is_empty()).then(|| first.driver.clone()),
+        gpus: u32::try_from(cards.len()).ok(),
+        ..machine
+    }
 }
 
 #[cfg(test)]

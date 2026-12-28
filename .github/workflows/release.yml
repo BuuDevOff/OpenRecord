@@ -157,6 +157,7 @@ jobs:
             libxcb-xfixes0-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
+            nasm \
             pkg-config
 
       # Downloaded crates only: ci.yml caches debug builds, and a

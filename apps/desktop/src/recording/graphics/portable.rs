@@ -1,5 +1,6 @@
-//! Linux and macOS: scenes are composed in CPU memory by the reference
-//! compositor, and no encoder of the system is offered yet.
+//! Linux and macOS: scenes are composed on the graphics card through Vulkan
+//! or Metal (ADR-0393), or by the reference compositor on the processor
+//! where there is no card, and no encoder of the system is offered yet.
 
 use std::future::{ready, Future};
 use std::num::NonZeroU8;
@@ -18,9 +19,10 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::ApplicationError;
-use openrecord_compositor::{CpuConverter, CpuSceneCompositor, CpuSceneFilterer};
-use openrecord_gpu::{GpuError, TransferStats};
+use openrecord_compositor::{CpuConverter, CpuSceneCompositor, CpuSceneFilterer, WgpuCompositor};
+use openrecord_gpu::{portable as card, GpuError, TransferStats};
 use openrecord_media_core::{Timestamp, VideoFrame};
+use tracing::{info, warn};
 
 /// The PCI vendor id of NVIDIA.
 pub(in crate::recording) const NVIDIA_VENDOR_ID: u32 = 0x10DE;
@@ -47,25 +49,52 @@ pub(in crate::recording) struct DeviceId(u64);
 pub(in crate::recording) struct AdapterInfo {
     /// Its name.
     pub description: String,
-    /// PCI vendor id, 0 for the processor.
+    /// PCI vendor id, 0 for the processor and where the system does not
+    /// tell it.
     pub vendor_id: u32,
-    /// PCI device id, 0 for the processor.
+    /// PCI device id, 0 as the vendor's.
     pub device_id: u32,
     /// Its identifier on this computer.
     pub luid: i64,
-    /// Memory of its own, in bytes.
+    /// Memory of its own, in bytes; 0, as Vulkan and Metal do not tell it.
     pub dedicated_video_memory: u64,
     /// Whether it draws on the processor.
     pub software: bool,
 }
 
-/// Which adapter a device is made on. The processor stands for all but an
-/// NVIDIA card asked for by its vendor.
+impl AdapterInfo {
+    fn processor() -> Self {
+        Self {
+            description: "Processor".to_owned(),
+            vendor_id: 0,
+            device_id: 0,
+            luid: 0,
+            dedicated_video_memory: 0,
+            software: true,
+        }
+    }
+}
+
+impl From<&card::AdapterInfo> for AdapterInfo {
+    fn from(card: &card::AdapterInfo) -> Self {
+        Self {
+            description: card.description.clone(),
+            vendor_id: card.vendor_id,
+            device_id: card.device_id,
+            luid: card.id,
+            dedicated_video_memory: 0,
+            software: card.software,
+        }
+    }
+}
+
+/// Which adapter a device is made on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::recording) enum AdapterPreference {
-    /// The system's first.
+    /// The system's first graphics card, or the processor without one.
     Default,
-    /// The first of this vendor.
+    /// The first of this vendor, for an encoder of its own. None is reached
+    /// on these systems.
     Vendor(u32),
     /// This one, for its video encoder.
     Video(i64),
@@ -75,18 +104,20 @@ pub(in crate::recording) enum AdapterPreference {
     Warp,
 }
 
-/// No graphics card is listed on these systems yet.
+/// The graphics cards of this computer.
 #[allow(clippy::unnecessary_wraps)] // As on Windows, where listing fails.
 pub(in crate::recording) fn enumerate_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
-    Ok(Vec::new())
+    let cards = card::enumerate_adapters();
+    Ok(cards.iter().map(AdapterInfo::from).collect())
 }
 
-/// The processor, standing for the device a scene is composed on. It is
-/// never lost.
+/// What a scene is composed on: a graphics card through Vulkan or Metal
+/// (ADR-0393), or the processor, which is never lost.
 #[derive(Debug)]
 pub(in crate::recording) struct Device {
     id: DeviceId,
     adapter: AdapterInfo,
+    card: Option<Arc<card::WgpuDevice>>,
 }
 
 impl Device {
@@ -94,25 +125,37 @@ impl Device {
     ///
     /// # Errors
     ///
-    /// [`GpuError::NoAdapter`] for a card of a given vendor.
+    /// [`GpuError::NoAdapter`] for a card of a given vendor, and why a card
+    /// that was named cannot be used.
     pub(in crate::recording) fn create(
         preference: AdapterPreference,
     ) -> Result<Arc<Self>, GpuError> {
+        let card = match preference {
+            AdapterPreference::Vendor(vendor) => {
+                return Err(GpuError::NoAdapter(format!("vendor {vendor:#06x}")));
+            }
+            AdapterPreference::Warp => None,
+            AdapterPreference::Default => {
+                card::WgpuDevice::create(card::AdapterPreference::Default)
+                    .inspect_err(|error| info!(%error, "scenes are composed on the processor"))
+                    .ok()
+            }
+            AdapterPreference::Video(id) | AdapterPreference::Adapter(id) => Some(
+                card::WgpuDevice::create(card::AdapterPreference::Adapter(id))?,
+            ),
+        };
+        Ok(Arc::new(Self::of(card)))
+    }
+
+    fn of(card: Option<Arc<card::WgpuDevice>>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        if let AdapterPreference::Vendor(vendor) = preference {
-            return Err(GpuError::NoAdapter(format!("vendor {vendor:#06x}")));
-        }
-        Ok(Arc::new(Self {
+        Self {
             id: DeviceId(NEXT.fetch_add(1, Ordering::Relaxed)),
-            adapter: AdapterInfo {
-                description: "Processor".to_owned(),
-                vendor_id: 0,
-                device_id: 0,
-                luid: 0,
-                dedicated_video_memory: 0,
-                software: true,
-            },
-        }))
+            adapter: card
+                .as_ref()
+                .map_or_else(AdapterInfo::processor, |card| card.adapter().into()),
+            card,
+        }
     }
 
     pub(in crate::recording) const fn id(&self) -> DeviceId {
@@ -123,23 +166,29 @@ impl Device {
         &self.adapter
     }
 
-    #[allow(clippy::unnecessary_wraps, clippy::unused_self)] // As on Windows.
-    pub(in crate::recording) const fn removed_reason(&self) -> Result<(), GpuError> {
-        Ok(())
+    /// Why the card was lost, if it was.
+    pub(in crate::recording) fn removed_reason(&self) -> Result<(), GpuError> {
+        self.card
+            .as_ref()
+            .map_or(Ok(()), |card| card.removed_reason())
     }
 
-    /// Nothing is kept between two pipelines.
-    #[allow(clippy::unused_self)] // As on Windows.
-    pub(in crate::recording) const fn trim(&self) {}
+    /// Give back the memory nothing uses between two pipelines.
+    pub(in crate::recording) fn trim(&self) {
+        if let Some(card) = &self.card {
+            card.trim();
+        }
+    }
 
-    /// Nothing leaves CPU memory.
-    #[allow(clippy::unused_self)] // As on Windows.
+    /// What was copied to and from the card.
     pub(in crate::recording) fn transfers(&self) -> TransferStats {
-        TransferStats::default()
+        self.card
+            .as_ref()
+            .map_or_else(TransferStats::default, |card| card.transfers())
     }
 }
 
-/// `frame`, in CPU memory as it was composed there.
+/// `frame`, which both engines give in CPU memory.
 #[allow(clippy::unnecessary_wraps)] // As on Windows, where reading fails.
 pub(in crate::recording) fn read_back(
     _device: &Device,
@@ -153,13 +202,23 @@ pub(in crate::recording) fn read_back(
 pub(in crate::recording) struct Compositor {
     device: Arc<Device>,
     canvas: CanvasFormat,
-    scenes: CpuSceneCompositor,
-    frames: CpuConverter,
-    filters: CpuSceneFilterer,
+    engine: Engine,
+}
+
+/// What draws the pictures.
+#[derive(Debug)]
+enum Engine {
+    Card(Box<WgpuCompositor>),
+    Processor {
+        scenes: CpuSceneCompositor,
+        frames: CpuConverter,
+        filters: CpuSceneFilterer,
+    },
 }
 
 impl Compositor {
-    /// The compositor of `canvas`.
+    /// The compositor of `canvas`, on the processor where the card does not
+    /// take that canvas.
     ///
     /// # Errors
     ///
@@ -168,12 +227,23 @@ impl Compositor {
         device: Arc<Device>,
         canvas: CanvasFormat,
     ) -> Result<Self, CompositorError> {
+        let card = device.card.as_ref().and_then(|card| {
+            WgpuCompositor::new(Arc::clone(card), canvas)
+                .inspect_err(|error| warn!(%error, "this canvas is composed on the processor"))
+                .ok()
+        });
+        let engine = match card {
+            Some(card) => Engine::Card(Box::new(card)),
+            None => Engine::Processor {
+                scenes: CpuSceneCompositor::new(canvas)?,
+                frames: CpuConverter::new(canvas)?,
+                filters: CpuSceneFilterer::new(),
+            },
+        };
         Ok(Self {
             device,
             canvas,
-            scenes: CpuSceneCompositor::new(canvas)?,
-            frames: CpuConverter::new(canvas)?,
-            filters: CpuSceneFilterer::new(),
+            engine,
         })
     }
 
@@ -192,7 +262,10 @@ impl Compositor {
         filters: &[Vec<LayerFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
-        self.filters.filter_scene(scene, filters, sources)
+        match &mut self.engine {
+            Engine::Card(card) => card.filter_scene(scene, filters, sources),
+            Engine::Processor { filters: cpu, .. } => cpu.filter_scene(scene, filters, sources),
+        }
     }
 }
 
@@ -202,7 +275,10 @@ impl FrameConverter for Compositor {
     }
 
     fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
-        self.frames.convert(frame)
+        match &mut self.engine {
+            Engine::Card(card) => card.convert(frame),
+            Engine::Processor { frames, .. } => frames.convert(frame),
+        }
     }
 }
 
@@ -217,7 +293,10 @@ impl SceneComposer for Compositor {
         sources: &[VideoFrame],
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
-        self.scenes.compose(scene, sources, pts)
+        match &mut self.engine {
+            Engine::Card(card) => card.compose(scene, sources, pts),
+            Engine::Processor { scenes, .. } => scenes.compose(scene, sources, pts),
+        }
     }
 }
 
@@ -228,7 +307,14 @@ impl TransitionComposer for Compositor {
         sources: &[VideoFrame],
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
-        TransitionComposer::compose_transition(&mut self.scenes, frame, sources, pts)
+        match &mut self.engine {
+            Engine::Card(card) => {
+                TransitionComposer::compose_transition(&mut **card, frame, sources, pts)
+            }
+            Engine::Processor { scenes, .. } => {
+                TransitionComposer::compose_transition(scenes, frame, sources, pts)
+            }
+        }
     }
 }
 

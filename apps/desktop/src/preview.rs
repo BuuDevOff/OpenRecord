@@ -41,6 +41,12 @@ pub(crate) const CARD: openrecord_gpu::d3d11::AdapterPreference =
 #[cfg(all(windows, test))]
 pub(crate) const CARD: openrecord_gpu::d3d11::AdapterPreference =
     openrecord_gpu::d3d11::AdapterPreference::Warp;
+#[cfg(all(not(windows), not(test)))]
+const CARD: openrecord_gpu::portable::AdapterPreference =
+    openrecord_gpu::portable::AdapterPreference::Default;
+#[cfg(all(not(windows), test))]
+const CARD: openrecord_gpu::portable::AdapterPreference =
+    openrecord_gpu::portable::AdapterPreference::Software;
 
 /// The renderer of the program preview, timed and throttled on `clock`,
 /// under the load of the app's program ([`pressure::program_load`]).
@@ -73,18 +79,12 @@ fn around(
 
 /// Draws the fades and wipes of the Program views (ADR-0195), as the
 /// previews draw their scenes: on the card, on the CPU without one.
-#[cfg(windows)]
 pub(crate) fn transitions(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewTransitionRenderer> {
     drawing_on(CARD, clock)
 }
 
-#[cfg(not(windows))]
-pub(crate) fn transitions(_clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewTransitionRenderer> {
-    Arc::new(openrecord_compositor::CpuPreviewRenderer::new())
-}
-
 /// The filters of a preview: on the card for a capture that is there, on
-/// the CPU otherwise.
+/// the CPU otherwise, as every capture is outside Windows.
 #[cfg(windows)]
 pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
     Arc::new(openrecord_compositor::SharedDeviceFilterer::new(CARD))
@@ -95,7 +95,6 @@ pub(crate) fn filters() -> Arc<dyn SceneFilterer> {
     Arc::new(openrecord_compositor::CpuSceneFilterer::new())
 }
 
-#[cfg(windows)]
 fn drawing(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
     drawing_on(CARD, clock)
 }
@@ -121,9 +120,25 @@ fn drawing_on(
     ))
 }
 
+/// Vulkan or Metal on the adapter `preference` picks (ADR-0393), recovered
+/// after a loss, with the CPU renderer as fallback.
 #[cfg(not(windows))]
-fn drawing(_clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
-    Arc::new(openrecord_compositor::CpuPreviewRenderer::new())
+fn drawing_on(
+    preference: openrecord_gpu::portable::AdapterPreference,
+    clock: Arc<dyn MediaClock>,
+) -> Arc<openrecord_compositor::RecoveringPreviewRenderer<openrecord_compositor::WgpuPreviewFactory>>
+{
+    use openrecord_compositor::{
+        CpuPreviewRenderer, RecoveringPreviewRenderer, WgpuPreviewFactory,
+    };
+    use openrecord_gpu::RecoveryPolicy;
+
+    Arc::new(RecoveringPreviewRenderer::new(
+        WgpuPreviewFactory { preference },
+        RecoveryPolicy::DEFAULT,
+        Box::new(CpuPreviewRenderer::new()),
+        clock,
+    ))
 }
 
 #[cfg(test)]
@@ -138,9 +153,9 @@ mod tests {
 
     #[test]
     fn draws_what_the_cpu_renderer_draws() {
-        // On WARP on Windows (never on the hardware adapter in tests), on
-        // the CPU elsewhere: either way the same pixels for a scene both
-        // draw exactly.
+        // On a software adapter, never the hardware one in tests, or on
+        // the CPU where the system has none: either way the same pixels
+        // for a scene both draw exactly.
         let source = VideoFrame::Cpu {
             format: PixelFormat::Bgra8,
             width: 2,
@@ -156,13 +171,7 @@ mod tests {
         };
         let sources = [source];
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-        #[cfg(windows)]
-        let drawing = drawing_on(
-            openrecord_gpu::d3d11::AdapterPreference::Warp,
-            Arc::clone(&clock),
-        );
-        #[cfg(not(windows))]
-        let drawing = super::drawing(Arc::clone(&clock));
+        let drawing = drawing_on(CARD, Arc::clone(&clock));
         let drawn = around(drawing, clock, &Arc::new(ProgramLoad::new()))
             .render(&scene, &sources, 5, 4)
             .unwrap();
