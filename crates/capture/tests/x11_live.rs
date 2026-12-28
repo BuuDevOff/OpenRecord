@@ -311,6 +311,49 @@ fn a_window_is_followed_through_sizes_minimizing_and_its_end_live() {
     ));
 }
 
+/// Window managers put a window in a frame, and may hide and show the
+/// frame alone: the window itself is told nothing.
+#[test]
+#[ignore = "needs an X server for itself; run with --ignored"]
+fn a_window_whose_frame_is_hidden_comes_back_live() {
+    let window = TestWindow::open("Framed", (80, 80), (200, 120), RED);
+    let frame = window.conn.generate_id().unwrap();
+    let unmanaged = CreateWindowAux::new().override_redirect(1);
+    let (class, visual) = (WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT);
+    window
+        .conn
+        .create_window(
+            0,
+            frame,
+            window.root,
+            50,
+            50,
+            300,
+            200,
+            0,
+            class,
+            visual,
+            &unmanaged,
+        )
+        .unwrap();
+    window.conn.reparent_window(window.id, frame, 0, 0).unwrap();
+    // The window manager lets it go.
+    window.settle();
+    window.conn.map_window(window.id).unwrap();
+    window.conn.map_window(frame).unwrap();
+    window.settle();
+    let opened = start(&window.source(), false);
+    wait_for(&opened, "the window", |frame| size(frame) == (200, 120));
+    window.conn.unmap_window(frame).unwrap();
+    window.settle();
+    window.conn.map_window(frame).unwrap();
+    window.settle();
+    window.fill((0, 0, 200, 120), BLUE);
+    wait_for(&opened, "the new colour", |frame| {
+        pixel(frame, 10, 10) == opaque(BLUE)
+    });
+}
+
 #[test]
 #[ignore = "needs an X server for itself; run with --ignored"]
 fn the_pointer_is_drawn_only_when_asked_live() {
@@ -502,4 +545,17 @@ fn monitors_are_told_apart_and_one_taken_away_closes_its_source_live() {
         .unwrap()
         .check()
         .unwrap();
+}
+
+#[test]
+#[ignore = "needs an X server; run with --ignored"]
+fn an_x11_desktop_is_captured_from_its_server_live() {
+    use openrecord_capture::linux::{
+        display_capture_port, DesktopSession, LinuxCaptureCapabilities, LinuxCapturePort,
+    };
+    let port = display_capture_port(Arc::new(SystemMediaClock::new())).unwrap();
+    assert!(matches!(port, LinuxCapturePort::X11(_)));
+    let facts = LinuxCaptureCapabilities.facts();
+    println!("{facts:?}");
+    assert_eq!(facts.session, DesktopSession::X11);
 }

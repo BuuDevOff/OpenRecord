@@ -1,29 +1,43 @@
 //! Live capture through a real portal and a real PipeWire.
 //!
-//! Needs a Wayland desktop whose portal answers without a dialog. That is
-//! sway without a screen, with `xdg-desktop-portal-wlr` told to take the
-//! output `HEADLESS-1`:
+//! Needs sway without a screen (`WLR_BACKENDS=headless`), and
+//! `xdg-desktop-portal-wlr` 0.9 with a user made of a script:
 //!
 //! ```text
+//! # ~/.config/xdg-desktop-portal-wlr/config
+//! [screencast]
+//! chooser_type=dmenu
+//! chooser_cmd=/tmp/chooser.sh
+//!
+//! # /tmp/chooser.sh: note the question, and take the line of the choice.
+//! #!/bin/sh
+//! echo asked >> "$OPENRECORD_CHOICE.asked"
+//! grep -m1 "^$(cat "$OPENRECORD_CHOICE")"
+//!
+//! # For the portal too, which otherwise never remembers a choice:
+//! export XDPW_PERSIST_MODE=permanent
+//! export OPENRECORD_CHOICE=/tmp/choice
 //! cargo test -p openrecord-capture --test portal_live -- --ignored --test-threads=1
 //! ```
 //!
-//! The background is painted by `swaybg`, the changes are made with
-//! `swaymsg`.
+//! `swaybg` paints the desktop, `foot` is the window, and the changes are
+//! made with `swaymsg`.
 
 #![cfg(target_os = "linux")]
 
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
-    CaptureEvent, CaptureRegion, CaptureSourceId, PermissionKind, PermissionState,
-    RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort,
-    VideoSourceKind,
+    open_with_consent, CaptureError, CaptureEvent, CaptureRegion, CaptureSourceId, PermissionKind,
+    PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use openrecord_application::services::window_keys::find_window_source;
 use openrecord_capture::linux::portal::{MemoryTokens, PortalTokens};
+use openrecord_capture::linux::x11::{X11CapturePort, X11Problem};
 use openrecord_capture::linux::{display_capture_port_with, LinuxCapturePort};
 use openrecord_media_core::{FrameRate, SystemMediaClock, VideoFrame};
 
@@ -38,16 +52,25 @@ fn port(tokens: &Arc<MemoryTokens>) -> LinuxCapturePort {
 }
 
 fn sway(command: &str) {
-    let done = Command::new("swaymsg").arg(command).status().unwrap();
+    let done = Command::new("swaymsg")
+        .args(["-q", command])
+        .status()
+        .unwrap();
     assert!(done.success(), "{command}");
 }
 
-/// A desktop of one colour, until dropped.
+fn swaybg(colour: &str) -> Command {
+    let mut command = Command::new("swaybg");
+    command.args(["-c", colour]).stderr(Stdio::null());
+    command
+}
+
+/// A desktop of one colour, or a window, until dropped.
 struct Background(Child);
 
 impl Background {
     fn paint(colour: &str) -> Self {
-        let child = Command::new("swaybg").args(["-c", colour]).spawn().unwrap();
+        let child = swaybg(colour).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(500));
         Self(child)
     }
@@ -60,14 +83,33 @@ impl Drop for Background {
     }
 }
 
-fn first_display(
-    port: &LinuxCapturePort,
-) -> openrecord_application::ports::capture::VideoCaptureSourceDescriptor {
+fn first(port: &LinuxCapturePort, kind: VideoSourceKind) -> VideoCaptureSourceDescriptor {
     block_on(port.enumerate())
         .unwrap()
         .into_iter()
-        .find(|source| source.kind == VideoSourceKind::Display)
+        .find(|source| source.kind == kind)
         .unwrap()
+}
+
+fn first_display(port: &LinuxCapturePort) -> VideoCaptureSourceDescriptor {
+    first(port, VideoSourceKind::Display)
+}
+
+fn choice_file(suffix: &str) -> String {
+    std::env::var("OPENRECORD_CHOICE").unwrap() + suffix
+}
+
+/// What the user picks from now on: the first line that starts so. Forgets
+/// the questions asked until now.
+fn choose(line: &str) {
+    std::fs::write(choice_file(""), line).unwrap();
+    std::fs::write(choice_file(".asked"), "").unwrap();
+}
+
+/// How many times the user was asked.
+fn asked() -> usize {
+    let asked = std::fs::read_to_string(choice_file(".asked"));
+    asked.unwrap().lines().count()
 }
 
 /// The first picture of `size` whose middle is `colour`, within five
@@ -99,6 +141,7 @@ fn wait_for(opened: &VideoCaptureOpenResult, size: (u32, u32), colour: [u8; 4]) 
 #[test]
 #[ignore = "needs a Wayland desktop with a portal and PipeWire; run with --ignored"]
 fn a_screen_is_captured_and_followed_through_the_portal_live() {
+    choose("Monitor:");
     sway("output HEADLESS-1 resolution 1280x720");
     let red = Background::paint("#ff0000");
     let tokens = Arc::new(MemoryTokens::default());
@@ -142,6 +185,8 @@ fn a_screen_is_captured_and_followed_through_the_portal_live() {
     wait_for(&cut, (320, 200), RED);
     println!("a second capture had a picture after {:?}", begun.elapsed());
 
+    assert_eq!(asked(), 1);
+
     // What changes on the screen is seen by both.
     let blue = Background::paint("#0000ff");
     wait_for(&opened, (1280, 720), BLUE);
@@ -160,6 +205,7 @@ fn a_screen_is_captured_and_followed_through_the_portal_live() {
 #[test]
 #[ignore = "needs a Wayland desktop with a portal and PipeWire; run with --ignored"]
 fn a_choice_is_kept_for_the_next_time_live() {
+    choose("Monitor:");
     sway("output HEADLESS-1 resolution 1280x720");
     let background = Background::paint("#ff0000");
     let tokens = Arc::new(MemoryTokens::default());
@@ -172,12 +218,14 @@ fn a_choice_is_kept_for_the_next_time_live() {
         wait_for(&opened, (1280, 720), RED);
     }
     assert_eq!(tokens.all().len(), 1);
+    assert_eq!(asked(), 1);
     drop(background);
 }
 
 #[test]
 #[ignore = "needs a Wayland desktop with a portal and PipeWire; run with --ignored"]
 fn frames_keep_the_asked_rate_live() {
+    choose("Monitor:");
     sway("output HEADLESS-1 resolution 1280x720");
     let port = port(&Arc::default());
     let config = VideoCaptureConfig {
@@ -192,7 +240,7 @@ fn frames_keep_the_asked_rate_live() {
     let mut painted = Vec::new();
     while Instant::now() < end {
         for colour in ["#102030", "#302010"] {
-            let child = Command::new("swaybg").args(["-c", colour]).spawn();
+            let child = swaybg(colour).spawn();
             painted.push(Background(child.unwrap()));
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -210,6 +258,66 @@ fn frames_keep_the_asked_rate_live() {
     assert!(shortest.unwrap() > 50_000_000, "{shortest:?}");
 }
 
+#[test]
+#[ignore = "needs a Wayland desktop with a portal and PipeWire; run with --ignored"]
+fn a_window_is_captured_until_it_closes_live() {
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    let foot = ["-o", "colors-dark.background=00ff00", "sleep", "60"];
+    let mut window = Background(Command::new("foot").args(foot).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    choose("Window:");
+    let port = port(&Arc::default());
+    let source = first(&port, VideoSourceKind::Window);
+    assert_eq!(source.id, CaptureSourceId::new("linux.portal.window:1"));
+    // As a scene opens it: found by its key alone, then with consent.
+    let listed = block_on(port.enumerate()).unwrap();
+    let found = find_window_source(&listed, source.id.as_str(), "an old title").unwrap();
+    assert_eq!(found.id, source.id);
+    let opening = open_with_consent(&port, found, VideoCaptureConfig::default());
+    let mut opened = block_on(opening).unwrap();
+    opened.session.start().unwrap();
+    assert_eq!(opened.events.recv().unwrap(), CaptureEvent::Started);
+    let size = first(&port, VideoSourceKind::Window).native_resolution;
+    println!("a window of {size:?}");
+    wait_for(&opened, size.unwrap(), GREEN);
+    window.0.kill().unwrap();
+    assert_eq!(
+        opened.events.recv_timeout(Duration::from_secs(5)),
+        Ok(CaptureEvent::SourceClosed)
+    );
+    opened.session.stop().unwrap();
+}
+
+#[test]
+#[ignore = "needs a Wayland desktop with a portal and PipeWire; run with --ignored"]
+fn a_refusal_is_for_those_who_waited_and_not_for_ever_live() {
+    choose("nothing");
+    let port = port(&Arc::default());
+    let source = first_display(&port);
+    let refused = std::thread::scope(|scope| {
+        let open = || block_on(port.open(&source, VideoCaptureConfig::default())).err();
+        let opens = [scope.spawn(open), scope.spawn(open)];
+        opens.map(|open| open.join().unwrap())
+    });
+    for error in refused {
+        assert!(
+            matches!(error, Some(CaptureError::PermissionDenied(_))),
+            "{error:?}"
+        );
+    }
+    println!("asked {} times for two captures", asked());
+    choose("Monitor:");
+    assert!(block_on(port.open(&source, VideoCaptureConfig::default())).is_ok());
+}
+
+/// The X server a Wayland desktop keeps for X11 programs shows nothing of
+/// the desktop.
+#[test]
+#[ignore = "needs a Wayland desktop with Xwayland; run with --ignored"]
+fn xwayland_is_not_taken_for_an_x11_desktop_live() {
+    assert_eq!(X11CapturePort::check(), Err(X11Problem::Xwayland));
+}
+
 /// Last by its name: it ends PipeWire.
 #[test]
 #[ignore = "ends the PipeWire server; run with --ignored in a container"]
@@ -217,6 +325,7 @@ fn z_a_server_that_ends_closes_the_source_live() {
     if std::env::var_os("OPENRECORD_MAY_END_PIPEWIRE").is_none() {
         return;
     }
+    choose("Monitor:");
     let port = port(&Arc::default());
     let mut opened =
         block_on(port.open(&first_display(&port), VideoCaptureConfig::default())).unwrap();

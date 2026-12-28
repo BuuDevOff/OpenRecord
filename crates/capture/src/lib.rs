@@ -1,18 +1,19 @@
 //! Open Record — capture adapters.
 //!
 //! This crate is the implementation side of the port declared in
-//! [`openrecord_application::ports::capture`]. It will host:
+//! [`openrecord_application::ports::capture`]:
 //!
-//! - Windows: WGC + DXGI output duplication, Media Foundation cameras.
-//! - Linux: PipeWire + `xdg-desktop-portal` (Wayland), X11 fallback,
-//!   V4L2 cameras.
-//! - macOS: ScreenCaptureKit, AVFoundation cameras.
+//! - Windows (`windows`): Windows.Graphics.Capture, desktop duplication,
+//!   Media Foundation cameras.
+//! - Linux (`linux`): X11, the ScreenCast portal with PipeWire on Wayland,
+//!   V4L2 cameras (ADR-0383).
+//! - macOS: ScreenCaptureKit, AVFoundation cameras, still to come.
 //!
-//! Today only the [`NullVideoCapturePort`] and [`NullAudioCapturePort`]
-//! fixtures compile. Each fixture is split in two halves that share
-//! state: the *session* (control side, returned as a trait object by
-//! the port) and the *pump* (device side), which tests drive to emit
-//! frames and lifecycle signals deterministically, without timers.
+//! The [`NullVideoCapturePort`] and [`NullAudioCapturePort`] fixtures
+//! compile everywhere. Each is split in two halves that share state: the
+//! *session* (control side, returned as a trait object by the port) and the
+//! *pump* (device side), which tests drive to emit frames and lifecycle
+//! signals deterministically, without timers.
 //! See `docs/adr/0006-capture-abstraction.md`.
 //!
 //! [`ImageFileLoader`] decodes the still images of image sources

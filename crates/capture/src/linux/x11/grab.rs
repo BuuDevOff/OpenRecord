@@ -21,8 +21,9 @@ use super::server::{backend_error, Server};
 use super::{monitors, windows};
 use crate::linux::pointer::PointerShape;
 
-/// How often the monitors are listed again without having been told of a
-/// change: a server does not tell of every one.
+/// How often the target is looked for again without having been told of a
+/// change. A server does not tell of every one: of some monitors, or of a
+/// window whose frame alone was hidden and shown, which has a new picture.
 const LIST_AGAIN: Duration = Duration::from_millis(500);
 
 /// What a session captures.
@@ -149,11 +150,9 @@ impl Grabber {
         while let Some(event) = self.server.conn.poll_for_event()? {
             self.stale |= concerns(&event, &self.target, self.server.atoms._GTK_FRAME_EXTENTS);
         }
-        if matches!(self.target, Target::Monitor(_)) && self.looked.elapsed() >= LIST_AGAIN {
-            self.stale = true;
-        }
-        // A monitor that is gone is looked for each time.
-        if self.stale || self.look == Look::Missing {
+        self.stale |= self.looked.elapsed() >= LIST_AGAIN;
+        // What is gone or hidden is looked for each time.
+        if self.stale || matches!(self.look, Look::Missing | Look::Hidden) {
             self.looked = Instant::now();
             self.release_pixmap();
             self.place = None;

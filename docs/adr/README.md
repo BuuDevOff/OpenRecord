@@ -297,6 +297,7 @@ supersede an earlier one; we never edit history.
 | [0385](0385-macos-screen-and-camera-capture.md) | macOS captures with ScreenCaptureKit and AVFoundation | Proposed |
 | [0393](0393-compose-on-vulkan-and-metal.md) | Scenes are composed on the graphics card on Linux and macOS | Proposed |
 | [0396](0396-assembly-of-the-software-av1-encoder.md) | Assembly of the software AV1 encoder | Proposed |
+| [0383](0383-linux-capture.md) | Linux capture: X11, the portal with PipeWire, and V4L2 | Proposed |
 
 ## Writing a new ADR
 
