@@ -293,6 +293,7 @@ supersede an earlier one; we never edit history.
 | [0379](0379-registrations-come-from-the-server.md) | The app's registrations come from its server | Proposed |
 | [0380](0380-an-alpha-needs-its-reports.md) | An alpha or a beta opens only while it may send its reports | Proposed |
 | [0381](0381-usage-totals-as-they-happen.md) | Usage totals are sent as things happen | Proposed |
+| [0384](0384-linux-audio-over-the-pulseaudio-protocol.md) | Linux audio over the PulseAudio protocol, spoken directly | Proposed |
 
 ## Writing a new ADR
 
