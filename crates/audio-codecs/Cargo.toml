@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-audio-codecs"
-description = "Audio codec adapters: Media Foundation AAC (ADR-0022), Opus (ADR-0310), FLAC and PCM."
+description = "Audio codec adapters: Media Foundation AAC (ADR-0022), AudioToolbox AAC (ADR-0386), Opus (ADR-0310), FLAC and PCM."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,6 +25,20 @@ windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's AAC encoder and decoder (ADR-0386): bindings of the objc2 family
+# the workspace already uses, only the converter's part.
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioCodec",
+    "AudioConverter",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CoreAudioBaseTypes",
 ] }
 
 [lints]

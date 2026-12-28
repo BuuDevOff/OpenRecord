@@ -1,5 +1,5 @@
-//! The Media Foundation AAC decoder behind the decoding port (Windows,
-//! `TASK.md` 17.7d, ADR-0301): it reads back the stream's own sound, for
+//! The system's AAC decoder behind the decoding port (Windows and macOS,
+//! `TASK.md` 17.7d, ADR-0301, ADR-0386): it reads back the stream's own sound, for
 //! content of Instant Delay played at another speed.
 //!
 //! The decoder gives 1024 samples per frame, those the frame's timestamp
@@ -11,13 +11,13 @@ use openrecord_application::ports::decoding::AudioDecoding;
 use openrecord_application::ports::encoding::{AudioCodec, AudioEncoderConfig};
 use openrecord_application::ports::live_audio::{AudioDecoder, LiveAudioError};
 
-use crate::MfAacDecoder;
+use crate::AacDecoder;
 
-/// Opens Media Foundation AAC decoders.
+/// Opens the system's AAC decoders: Media Foundation's or AudioToolbox's.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct MfAacDecoding;
+pub struct AacDecoding;
 
-impl AudioDecoding for MfAacDecoding {
+impl AudioDecoding for AacDecoding {
     fn open(
         &self,
         config: &AudioEncoderConfig,
@@ -25,20 +25,20 @@ impl AudioDecoding for MfAacDecoding {
     ) -> Result<Box<dyn AudioDecoder>, LiveAudioError> {
         if config.codec != AudioCodec::Aac {
             return Err(LiveAudioError::Open(format!(
-                "Windows decodes AAC here, not {:?}",
+                "the system decodes AAC here, not {:?}",
                 config.codec
             )));
         }
         let record = record
             .ok_or_else(|| LiveAudioError::Open("the track has no configuration".to_owned()))?;
-        MfAacDecoder::new(config.sample_rate, config.channels, record)
+        AacDecoder::new(config.sample_rate, config.channels, record)
             .map(|decoder| Box::new(Decoder(decoder)) as Box<dyn AudioDecoder>)
             .map_err(|error| LiveAudioError::Open(error.to_string()))
     }
 }
 
 #[derive(Debug)]
-struct Decoder(MfAacDecoder);
+struct Decoder(AacDecoder);
 
 impl AudioDecoder for Decoder {
     fn decode(&mut self, frame: &[u8], out: &mut Vec<f32>) -> Result<(), LiveAudioError> {

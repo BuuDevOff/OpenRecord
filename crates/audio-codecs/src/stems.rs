@@ -3,14 +3,12 @@
 //!
 //! - **PCM** is copied as it is: the WAV file keeps the track's sample
 //!   format bit for bit; big-endian samples are turned little-endian.
-//! - **AAC-LC** goes through the Media Foundation AAC decoder on Windows,
-//!   the one that checks the recordings' encoder ([`MfAacDecoder`]), and
-//!   comes out as 32-bit floats. Elsewhere an AAC track is refused by
-//!   name: no AAC decoder ships for Linux or macOS.
+//! - **AAC-LC** goes through the system's AAC decoder on Windows (Media
+//!   Foundation) and macOS (AudioToolbox), the one that checks the
+//!   recordings' encoder, and comes out as 32-bit floats. Elsewhere an
+//!   AAC track is refused by name.
 //! - **FLAC**, **Opus** and any other codec are refused by name: no
 //!   decoder for them is in the workspace.
-//!
-//! [`MfAacDecoder`]: crate::MfAacDecoder
 
 use openrecord_application::ports::remux::stems::{
     StemCodec, StemDecoder, StemDecoders, StemRefusal, StemSample,
@@ -70,7 +68,7 @@ impl StemDecoders for StemCodecs {
 }
 
 /// What an AAC track becomes, or why it is refused: AAC-LC with one to
-/// eight channels, on Windows.
+/// eight channels, on Windows and macOS.
 fn aac_output(config: &[u8], channels: u16) -> Result<StemSample, StemRefusal> {
     let unsupported = |what| StemRefusal::Unsupported {
         codec: "AAC".to_owned(),
@@ -84,7 +82,7 @@ fn aac_output(config: &[u8], channels: u16) -> Result<StemSample, StemRefusal> {
     if channels > 8 {
         return Err(unsupported("it has more than eight channels"));
     }
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         Ok(StemSample::F32)
     } else {
         Err(StemRefusal::NeedsWindows {
@@ -93,7 +91,7 @@ fn aac_output(config: &[u8], channels: u16) -> Result<StemSample, StemRefusal> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn open_aac(
     config: &[u8],
     sample_rate: u32,
@@ -103,7 +101,7 @@ fn open_aac(
         codec: "AAC".to_owned(),
         what: "it has more than eight channels",
     })?;
-    let decoder = crate::MfAacDecoder::new(sample_rate, channels, config).map_err(|error| {
+    let decoder = crate::AacDecoder::new(sample_rate, channels, config).map_err(|error| {
         tracing::warn!(%error, "the AAC decoder could not be opened");
         StemRefusal::Unsupported {
             codec: "AAC".to_owned(),
@@ -116,7 +114,7 @@ fn open_aac(
     }))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn open_aac(
     _config: &[u8],
     _sample_rate: u32,
@@ -158,14 +156,14 @@ impl StemDecoder for PcmCopy {
     }
 }
 
-/// AAC through Media Foundation, as little-endian 32-bit floats.
-#[cfg(windows)]
+/// AAC through the system's decoder, as little-endian 32-bit floats.
+#[cfg(any(windows, target_os = "macos"))]
 struct AacDecoder {
-    decoder: crate::MfAacDecoder,
+    decoder: crate::AacDecoder,
     floats: Vec<f32>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl AacDecoder {
     fn emit(&mut self, out: &mut Vec<u8>) {
         out.reserve(self.floats.len() * 4);
@@ -175,7 +173,7 @@ impl AacDecoder {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl StemDecoder for AacDecoder {
     fn decode(&mut self, packet: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
         self.decoder
@@ -254,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn only_aac_lc_is_taken_and_only_on_windows() {
+    fn only_aac_lc_is_taken_and_only_where_the_system_decodes_it() {
         let codecs = StemCodecs::new();
         let lc = StemCodec::Aac {
             config: crate::asc::aac_lc(48_000, 2).unwrap().to_vec(),
@@ -271,7 +269,7 @@ mod tests {
             codecs.output(&StemCodec::Aac { config: vec![] }, 2),
             Err(StemRefusal::Unsupported { .. })
         ));
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             assert_eq!(codecs.output(&lc, 2), Ok(StemSample::F32));
         } else {
             let refusal = StemRefusal::NeedsWindows {

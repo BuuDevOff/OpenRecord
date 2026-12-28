@@ -1,5 +1,9 @@
-//! AAC `AudioSpecificConfig` (ISO/IEC 14496-3 §1.6.2.1) and the way
-//! Media Foundation carries it.
+//! AAC `AudioSpecificConfig` (ISO/IEC 14496-3 §1.6.2.1) and the ways
+//! Media Foundation and AudioToolbox carry it.
+//!
+//! AudioToolbox calls it the magic cookie, and puts it in an elementary
+//! stream descriptor (ISO/IEC 14496-1 §7.2.6.5), the content of the `esds`
+//! box of an MP4 file.
 //!
 //! Media Foundation stores the configuration of an AAC stream in
 //! `MF_MT_USER_DATA` as the part of `HEAACWAVEINFO` that follows its
@@ -130,9 +134,101 @@ pub fn user_data(asc: &[u8], profile_level: u8) -> Vec<u8> {
     out
 }
 
+/// Tags of ISO/IEC 14496-1: `ES_Descriptor`, `DecoderConfigDescriptor`,
+/// `DecoderSpecificInfo` and `SLConfigDescriptor`.
+const ES: u8 = 3;
+const DECODER_CONFIG: u8 = 4;
+const DECODER_SPECIFIC: u8 = 5;
+const SL_CONFIG: u8 = 6;
+
+/// The content of the descriptor `tag` that `data` starts with.
+fn descriptor(data: &[u8], tag: u8) -> Option<&[u8]> {
+    let (&first, mut rest) = data.split_first()?;
+    if first != tag {
+        return None;
+    }
+    let mut len = 0_usize;
+    for _ in 0..4 {
+        let (&byte, after) = rest.split_first()?;
+        rest = after;
+        len = (len << 7) | usize::from(byte & 0x7F);
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    rest.get(..len)
+}
+
+/// The `AudioSpecificConfig` inside an AudioToolbox magic cookie: that of
+/// its elementary stream descriptor, or the cookie itself when it is no
+/// descriptor.
+pub fn from_cookie(cookie: &[u8]) -> Result<&[u8], AscError> {
+    let error = AscError("the magic cookie holds no AudioSpecificConfig");
+    let found = if cookie.first() == Some(&ES) {
+        let inside = descriptor(cookie, ES).ok_or(error)?;
+        // ES_ID, then flags that announce up to three optional fields.
+        let flags = *inside.get(2).ok_or(error)?;
+        let mut at = 3;
+        if flags & 0x80 != 0 {
+            at += 2;
+        }
+        if flags & 0x40 != 0 {
+            at += 1 + usize::from(*inside.get(at).ok_or(error)?);
+        }
+        if flags & 0x20 != 0 {
+            at += 2;
+        }
+        let config = inside
+            .get(at..)
+            .and_then(|rest| descriptor(rest, DECODER_CONFIG))
+            .ok_or(error)?;
+        config
+            .get(13..)
+            .and_then(|rest| descriptor(rest, DECODER_SPECIFIC))
+            .ok_or(error)?
+    } else {
+        cookie
+    };
+    parse(found).map(|_| found)
+}
+
+/// The magic cookie AudioToolbox decodes a stream with, for `asc`; `None`
+/// when it is longer than any real one.
+#[must_use]
+pub fn cookie(asc: &[u8]) -> Option<Vec<u8>> {
+    let len = u8::try_from(asc.len()).ok().filter(|&len| len <= 64)?;
+    let mut out = vec![ES, 3 + 2 + 13 + 2 + len + 3, 0, 0, 0];
+    out.extend([DECODER_CONFIG, 13 + 2 + len]);
+    // MPEG-4 audio, an audio stream, and no buffer size or bitrate said.
+    out.extend([0x40, 0x15]);
+    out.extend([0; 11]);
+    out.extend([DECODER_SPECIFIC, len]);
+    out.extend(asc);
+    out.extend([SL_CONFIG, 1, 2]);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magic_cookies_wrap_the_config() {
+        let made = cookie(&[0x11, 0x90]).unwrap();
+        assert_eq!(usize::from(made[1]) + 2, made.len());
+        assert_eq!(from_cookie(&made).unwrap(), [0x11, 0x90]);
+        // Four-byte lengths, as encoders write them, and optional fields.
+        let long = [
+            0x03, 0x80, 0x80, 0x80, 0x24, 0, 0, 0xA0, 1, 2, 3, 4, 0x04, 0x80, 0x80, 0x80, 0x14,
+            0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x80, 0x80, 0x80, 0x02, 0x11, 0xB0,
+            0x06, 0x80, 0x80, 0x80, 0x01, 0x02,
+        ];
+        assert_eq!(from_cookie(&long[..41]).unwrap(), [0x11, 0xB0]);
+        assert_eq!(from_cookie(&[0x12, 0x10]).unwrap(), [0x12, 0x10], "bare");
+        assert!(from_cookie(&long[..20]).is_err());
+        assert!(from_cookie(&[]).is_err());
+        assert!(cookie(&[0; 65]).is_none());
+    }
 
     #[test]
     fn standard_configurations_round_trip() {

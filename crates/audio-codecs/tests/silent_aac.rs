@@ -1,10 +1,10 @@
 //! Silent AAC frames for the emergency slate (`TASK.md` 17.6c, ADR-0224):
-//! prepared through the Media Foundation AAC encoder with the live
+//! prepared through the system's AAC encoder with the live
 //! stream's settings, then decoded back by the system decoder, looped,
 //! and their `AudioSpecificConfig` compared with a live session's.
 //!
-//! Skipped (with a printed note) when the AAC encoder MFT cannot be
-//! created, unless `OPENRECORD_REQUIRE_MF=1`. Off Windows the backend is
+//! Skipped (with a printed note) when the AAC encoder cannot be created,
+//! unless `OPENRECORD_REQUIRE_MF=1`. Off Windows and macOS the backend is
 //! refused by name.
 
 use std::future::Future;
@@ -14,7 +14,7 @@ use std::task::{Context, Poll, Waker};
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BackendId, EncoderError, EncodingPort,
 };
-use openrecord_audio_codecs::{AudioCodecRegistry, MF_AAC_BACKEND};
+use openrecord_audio_codecs::{AudioCodecRegistry, SYSTEM_AAC_BACKEND};
 
 /// The registry's futures are ready at once: poll one to its end.
 fn ready<T>(future: impl Future<Output = T>) -> T {
@@ -37,41 +37,41 @@ fn config(sample_rate: u32, channels: u8, bitrate_kbps: u32) -> AudioEncoderConf
 }
 
 fn open(config: AudioEncoderConfig) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-    ready(AudioCodecRegistry::new().open_audio_encoder(&BackendId::new(MF_AAC_BACKEND), config))
+    ready(AudioCodecRegistry::new().open_audio_encoder(&BackendId::new(SYSTEM_AAC_BACKEND), config))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
-fn the_media_foundation_backend_is_refused_by_name_off_windows() {
+fn the_aac_backend_is_refused_by_name_where_the_system_has_none() {
     let error = open(config(48_000, 2, 160)).unwrap_err();
-    assert!(error.to_string().contains(MF_AAC_BACKEND), "{error}");
+    assert!(error.to_string().contains(SYSTEM_AAC_BACKEND), "{error}");
 }
 
-#[cfg(windows)]
-mod windows {
+#[cfg(any(windows, target_os = "macos"))]
+mod system {
     use openrecord_application::services::delay_protection::slate::prepare_silent_audio;
-    use openrecord_audio_codecs::{asc, MfAacDecoder, AAC_FRAME_SAMPLES};
+    use openrecord_audio_codecs::{asc, AacDecoder, AAC_FRAME_SAMPLES};
 
     use super::{config, open, AudioCodecRegistry};
     use openrecord_application::ports::encoding::AudioEncoderConfig;
     use openrecord_media_core::Timestamp;
 
     fn available() -> bool {
-        if AudioCodecRegistry::mf_aac_descriptor().is_some() {
+        if AudioCodecRegistry::system_aac_descriptor().is_some() {
             return true;
         }
         assert!(
             std::env::var("OPENRECORD_REQUIRE_MF").as_deref() != Ok("1"),
-            "OPENRECORD_REQUIRE_MF=1 but the Media Foundation AAC encoder is missing"
+            "OPENRECORD_REQUIRE_MF=1 but the system's AAC encoder is missing"
         );
-        println!("SKIPPED: the Media Foundation AAC encoder is not available");
+        println!("SKIPPED: the system's AAC encoder is not available");
         false
     }
 
     /// Decode `loops` passes over `frames` with one decoder, as a lane
     /// looping the slate would send them.
     fn decode(config: AudioEncoderConfig, asc: &[u8], frames: &[&[u8]], loops: usize) -> Vec<f32> {
-        let mut decoder = MfAacDecoder::new(config.sample_rate, config.channels, asc).unwrap();
+        let mut decoder = AacDecoder::new(config.sample_rate, config.channels, asc).unwrap();
         let mut samples = Vec::new();
         for _ in 0..loops {
             for frame in frames {

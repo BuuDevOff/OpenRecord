@@ -17,28 +17,36 @@
 //! encoders need.
 //!
 //! [`stems::StemCodecs`] decodes the audio tracks of a recording for the
-//! stem export (ADR-0204): PCM copied as it is, AAC-LC through Media
-//! Foundation on Windows, any other codec refused by name.
+//! stem export (ADR-0204): PCM copied as it is, AAC-LC through the
+//! system's decoder on Windows and macOS, any other codec refused by name.
 //!
-//! `live_mix::AacMixCodecs` (Windows) gives the mixing lane of sources
+//! On macOS, AudioToolbox encodes and decodes AAC-LC (`AtAacEncoder`,
+//! backend [`AT_AAC_BACKEND`], ADR-0386). [`SYSTEM_AAC_BACKEND`],
+//! [`validate_system_aac`] and, on Windows and macOS, `AacEncoder`,
+//! `AacDecoder` and `AacDecoding` name the codec of the system the program
+//! was built for.
+//!
+//! `live_mix::AacMixCodecs` (Windows and macOS) gives the mixing lane of sources
 //! kept live past Instant Delay its decoder and encoder (ADR-0243).
 //!
 //! As in `openrecord-capture` and `openrecord-audio-devices`, unsafe
 //! code is denied at the crate root and allowed only inside the Windows
-//! FFI module, with a `// SAFETY:` comment on every block.
+//! and macOS FFI modules, with a `// SAFETY:` comment on every block.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(any(windows, target_os = "macos"))]
+mod aac_decoding;
 pub mod asc;
+#[cfg(target_os = "macos")]
+mod audio_toolbox;
 pub mod flac;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod live_mix;
 pub mod lpcm;
 #[cfg(windows)]
 mod mf;
-#[cfg(windows)]
-mod mf_decoding;
 pub mod opus;
 pub mod pcm;
 pub mod stems;
@@ -56,13 +64,41 @@ use crate::flac::{FlacDepth, FlacEncoder};
 use crate::lpcm::{PcmEncoder, PcmFormat};
 use crate::opus::{OpusEncoder, OPUS_BACKEND, OPUS_FRAME_SAMPLES};
 
+#[cfg(any(windows, target_os = "macos"))]
+pub use aac_decoding::AacDecoding;
+#[cfg(windows)]
+pub use aac_decoding::AacDecoding as MfAacDecoding;
+#[cfg(target_os = "macos")]
+pub use audio_toolbox::{AtAacDecoder, AtAacEncoder};
 #[cfg(windows)]
 pub use mf::{MfAacDecoder, MfAacEncoder};
+
+/// The system's AAC-LC encoder.
+#[cfg(target_os = "macos")]
+pub type AacEncoder = AtAacEncoder;
+/// The system's AAC-LC encoder.
 #[cfg(windows)]
-pub use mf_decoding::MfAacDecoding;
+pub type AacEncoder = MfAacEncoder;
+/// The system's AAC-LC decoder.
+#[cfg(target_os = "macos")]
+pub type AacDecoder = AtAacDecoder;
+/// The system's AAC-LC decoder.
+#[cfg(windows)]
+pub type AacDecoder = MfAacDecoder;
 
 /// Backend identifier of the Media Foundation AAC encoder.
 pub const MF_AAC_BACKEND: &str = "windows.mf.aac";
+
+/// Backend identifier of the AudioToolbox AAC encoder.
+pub const AT_AAC_BACKEND: &str = "macos.audiotoolbox.aac";
+
+/// Backend identifier of the system's AAC encoder: [`AT_AAC_BACKEND`] on
+/// macOS and [`MF_AAC_BACKEND`] elsewhere, which only Windows opens.
+pub const SYSTEM_AAC_BACKEND: &str = if cfg!(target_os = "macos") {
+    AT_AAC_BACKEND
+} else {
+    MF_AAC_BACKEND
+};
 
 /// Samples per channel in one AAC-LC frame (one packet).
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
@@ -124,6 +160,48 @@ pub fn validate_aac(config: &AudioEncoderConfig) -> Result<(), EncoderError> {
     Ok(())
 }
 
+/// Check `config` against what the AudioToolbox AAC encoder is opened
+/// with: AAC at 44.1 or 48 kHz, mono, stereo or 5.1, at a bitrate. The
+/// encoder itself says at open which bitrates it has: more than Media
+/// Foundation's, and others for each layout.
+pub fn validate_at_aac(config: &AudioEncoderConfig) -> Result<(), EncoderError> {
+    let refuse = |reason: String| Err(EncoderError::UnsupportedConfig(reason));
+    if config.codec != AudioCodec::Aac {
+        return refuse(format!(
+            "{AT_AAC_BACKEND} encodes AAC only, not {:?}",
+            config.codec
+        ));
+    }
+    if !matches!(config.sample_rate, 44_100 | 48_000) {
+        return refuse(format!(
+            "AAC through AudioToolbox takes 44100 or 48000 Hz, not {}",
+            config.sample_rate
+        ));
+    }
+    if !matches!(config.channels, 1 | 2 | 6) {
+        return refuse(format!(
+            "AAC through AudioToolbox takes 1, 2 or 6 channels, not {}",
+            config.channels
+        ));
+    }
+    if !(8..=2_000).contains(&config.bitrate_kbps) {
+        return refuse(format!(
+            "AAC through AudioToolbox does not take {} kbps",
+            config.bitrate_kbps
+        ));
+    }
+    Ok(())
+}
+
+/// Check `config` against the encoder of [`SYSTEM_AAC_BACKEND`].
+pub fn validate_system_aac(config: &AudioEncoderConfig) -> Result<(), EncoderError> {
+    if cfg!(target_os = "macos") {
+        validate_at_aac(config)
+    } else {
+        validate_aac(config)
+    }
+}
+
 /// The audio codec backends of this host, behind the encoding port.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AudioCodecRegistry;
@@ -140,23 +218,28 @@ impl AudioCodecRegistry {
     pub fn mf_aac_descriptor() -> Option<BackendDescriptor> {
         #[cfg(windows)]
         if mf::encoder_available() {
-            return Some(BackendDescriptor {
-                id: BackendId::new(MF_AAC_BACKEND),
-                display_name: "Media Foundation AAC".into(),
-                kind: BackendKind::Software,
-                supported_video_codecs: Vec::new(),
-                supported_audio_codecs: vec![AudioCodec::Aac],
-                supported_pixel_formats: Vec::new(),
-                rate_control_modes: Vec::new(),
-                max_width: 0,
-                max_height: 0,
-                max_fps_num: 0,
-                max_fps_den: 1,
-                supports_b_frames: false,
-                supports_hdr: false,
-            });
+            return Some(software_descriptor(
+                MF_AAC_BACKEND,
+                "Media Foundation AAC".into(),
+                AudioCodec::Aac,
+            ));
         }
         None
+    }
+
+    /// The system's AAC backend, when this host has it: Media Foundation's
+    /// on Windows, AudioToolbox's on macOS.
+    #[must_use]
+    pub fn system_aac_descriptor() -> Option<BackendDescriptor> {
+        #[cfg(target_os = "macos")]
+        if audio_toolbox::encoder_available() {
+            return Some(software_descriptor(
+                AT_AAC_BACKEND,
+                "AudioToolbox AAC".into(),
+                AudioCodec::Aac,
+            ));
+        }
+        Self::mf_aac_descriptor()
     }
 
     /// The backends present on every host: Opus, then FLAC at 16 and 24
@@ -248,7 +331,7 @@ fn software_descriptor(id: &str, display_name: String, codec: AudioCodec) -> Bac
 #[async_trait]
 impl EncodingPort for AudioCodecRegistry {
     async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
-        Ok(Self::mf_aac_descriptor()
+        Ok(Self::system_aac_descriptor()
             .into_iter()
             .chain(Self::software_descriptors())
             .collect())
@@ -277,6 +360,15 @@ impl EncodingPort for AudioCodecRegistry {
         }
         if let Some(format) = PcmFormat::from_backend_id(backend.as_str()) {
             return Ok(Box::new(PcmEncoder::open(config, format)?));
+        }
+        if backend.as_str() == AT_AAC_BACKEND {
+            validate_at_aac(&config)?;
+            #[cfg(target_os = "macos")]
+            return Ok(Box::new(AtAacEncoder::open(config)?));
+            #[cfg(not(target_os = "macos"))]
+            return Err(EncoderError::UnsupportedConfig(format!(
+                "{AT_AAC_BACKEND} needs macOS"
+            )));
         }
         if backend.as_str() != MF_AAC_BACKEND {
             return Err(EncoderError::UnsupportedConfig(format!(

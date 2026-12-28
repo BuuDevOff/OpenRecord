@@ -120,19 +120,17 @@ fn opus_goes_on_after_a_night() {
     check(&packets, OPUS_FRAME_SAMPLES, NIGHT);
 }
 
-/// The AAC encoder and decoder of Media Foundation: the sound that comes
+/// The AAC encoder and decoder of the system: the sound that comes
 /// back is heard where its packets say.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn aac_goes_on_after_a_night_at_the_right_time() {
-    use openrecord_audio_codecs::{
-        AudioCodecRegistry, MfAacDecoder, MfAacEncoder, AAC_FRAME_SAMPLES,
-    };
-    if AudioCodecRegistry::mf_aac_descriptor().is_none() {
-        println!("SKIPPED: the Media Foundation AAC encoder is not available");
+    use openrecord_audio_codecs::{AacDecoder, AacEncoder, AudioCodecRegistry, AAC_FRAME_SAMPLES};
+    if AudioCodecRegistry::system_aac_descriptor().is_none() {
+        println!("SKIPPED: the system's AAC encoder is not available");
         return;
     }
-    let mut encoder = MfAacEncoder::open(config(AudioCodec::Aac, 160)).unwrap();
+    let mut encoder = AacEncoder::open(config(AudioCodec::Aac, 160)).unwrap();
     let mut packets = Vec::new();
     let resumed = START + SOUND + NIGHT;
     // A tone, which AAC keeps: a constant level is filtered out.
@@ -157,7 +155,7 @@ fn aac_goes_on_after_a_night_at_the_right_time() {
     let first = check(&packets, AAC_FRAME_SAMPLES, NIGHT);
 
     let asc = encoder.codec_config().unwrap();
-    let mut decoder = MfAacDecoder::new(48_000, 2, &asc).unwrap();
+    let mut decoder = AacDecoder::new(48_000, 2, &asc).unwrap();
     let mut heard = Vec::new();
     for packet in &packets[first..] {
         decoder.decode(&packet.data, &mut heard).unwrap();

@@ -1,12 +1,12 @@
 //! The codecs of a track that mixes sources kept live into the delayed
-//! part (`TASK.md` 17.9b, ADR-0243): Media Foundation's AAC-LC decoder for
+//! part (`TASK.md` 17.9b, ADR-0243): the system's AAC-LC decoder for
 //! the stored part, and its encoder, with the connection's settings, for
 //! the sum. The mixing lane opens a pair for each segment of the output.
 
 use openrecord_application::ports::encoding::{AudioEncoder, AudioEncoderConfig};
 use openrecord_application::ports::live_audio::{AudioDecoder, LiveAudioError, LiveMixCodecs};
 
-use crate::{MfAacDecoder, MfAacEncoder};
+use crate::{AacDecoder, AacEncoder};
 
 /// Decoders of the stored part and encoders of the mixed track, both
 /// AAC-LC of one format.
@@ -25,7 +25,8 @@ impl AacMixCodecs {
     ///
     /// [`LiveAudioError::Open`] when `config` is not one the encoder takes.
     pub fn new(config: AudioEncoderConfig, stored: &[u8]) -> Result<Self, LiveAudioError> {
-        crate::validate_aac(&config).map_err(|error| LiveAudioError::Open(error.to_string()))?;
+        crate::validate_system_aac(&config)
+            .map_err(|error| LiveAudioError::Open(error.to_string()))?;
         Ok(Self {
             config,
             stored: stored.to_vec(),
@@ -33,9 +34,9 @@ impl AacMixCodecs {
     }
 }
 
-/// [`MfAacDecoder`] behind the port.
+/// [`AacDecoder`] behind the port.
 #[derive(Debug)]
-struct Decoder(MfAacDecoder);
+struct Decoder(AacDecoder);
 
 impl AudioDecoder for Decoder {
     fn decode(&mut self, frame: &[u8], out: &mut Vec<f32>) -> Result<(), LiveAudioError> {
@@ -47,13 +48,13 @@ impl AudioDecoder for Decoder {
 
 impl LiveMixCodecs for AacMixCodecs {
     fn open_decoder(&self) -> Result<Box<dyn AudioDecoder>, LiveAudioError> {
-        MfAacDecoder::new(self.config.sample_rate, self.config.channels, &self.stored)
+        AacDecoder::new(self.config.sample_rate, self.config.channels, &self.stored)
             .map(|decoder| Box::new(Decoder(decoder)) as _)
             .map_err(|error| LiveAudioError::Open(error.to_string()))
     }
 
     fn open_encoder(&self) -> Result<Box<dyn AudioEncoder>, LiveAudioError> {
-        MfAacEncoder::open(self.config)
+        AacEncoder::open(self.config)
             .map(|encoder| Box::new(encoder) as _)
             .map_err(|error| LiveAudioError::Open(error.to_string()))
     }
