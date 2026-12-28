@@ -164,6 +164,8 @@ Assert-Settings 'on the uninstall'
 # As crates/updates/src/installer.rs does it, from the older program.
 $old = Install-Previous
 $program = "$old\openrecord.exe"
+$own = $old -eq $ownDir
+$before = Get-Digest $program
 $running = Start-Process $program -PassThru
 Start-Sleep -Seconds 3
 Assert (-not $running.HasExited) 'the older Open Record did not stay open'
@@ -179,7 +181,10 @@ $start.CreateNoWindow = $true
 $start.UseShellExecute = $false
 $update = [Diagnostics.Process]::Start($start)
 Start-Sleep -Seconds 5
-Assert (-not $update.HasExited -and -not (Test-Path $entry)) 'the update did not wait for Open Record to close'
+Assert (-not $update.HasExited) 'the update ended while Open Record was open'
+# From 0.1.0-alpha.3 on, the older copy is in the same folder and list of programs.
+Assert ((Get-Digest $program) -eq $before) 'the update replaced Open Record while it was open'
+Assert ((Test-Path "$dir\openrecord.exe") -ne $own) 'the update installed while Open Record was open'
 # Said, not asserted: without a window the update goes on all the same.
 $window = Get-Process | Where-Object Path -eq $copy | Select-Object -ExpandProperty MainWindowTitle
 "The window of the update: '$window'."
