@@ -544,7 +544,7 @@ _V1 is Windows first (owner decision, 2026-12-22). These items keep their number
 - [x] 7.9e Linux v4l2loopback backend. Done (2026-12-28): read back by FFmpeg from a real v4l2loopback device on GitHub's Ubuntu.
 - [ ] 7.9f macOS virtual camera (Camera Extension; needs an app bundle, entitlements and signing).
 - [ ] 11.2c The glass, reduce transparency and high contrast on Linux (X11 and Wayland) and macOS.
-- [ ] 13.1d Linux GPU (for example DRM fdinfo) and macOS GPU figures. Written: DRM and NVIDIA's library on Linux, the graphics card's load on macOS. Left: compared with another tool on real cards.
+- [ ] 13.1d Linux GPU (for example DRM fdinfo) and macOS GPU figures. Written: DRM and NVIDIA's library on Linux, the graphics card's load on macOS. The whole load of an NVIDIA card agreed with `nvidia-smi` under WSL2 (2026-12-28). Left: Open Record's own share and memory, which WSL2 does not tell, and the other cards, beside another tool.
 - [ ] 13.1b The resource monitor run on a Linux and a macOS desktop; its `/proc` and Mach readings are tested on CI only.
 - [ ] 13.2e Display off and locked session told apart on Linux and macOS. Written (2026-12-28; ADR-0409): on a virtual Mac both were told and stopped the preview; on Linux the lock and the screen saver were followed over a test D-Bus, and the X11 display power was only compiled. Left: a real Linux desktop.
 - [ ] 14.6b Flatpak or distribution packages; permissions and dependencies validated on real systems.

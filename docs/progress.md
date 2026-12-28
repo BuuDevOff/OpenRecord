@@ -123,6 +123,11 @@ The last green `ci` run is on `d7bbd08a`; what the runs since say is under
   again: black for 9.5 s, as long as the capture was interrupted, then the
   screen, in one file of 33.5 s. Its 1817 pictures have gaps of up to 83 ms
   that this machine without a graphics card also makes without a sleep.
+- Linux, the load of an NVIDIA card beside `nvidia-smi` (`TASK.md` 13.1d), in
+  a container under WSL2: 25 % and 26 % at rest, 68 to 70 % and 68 % while
+  FFmpeg encoded with NVENC. The driver tells nothing of each program there:
+  Open Record's own load read 0 % and its memory nothing, so neither is
+  verified.
 - Found and fixed that way: several copies started at once hung on macOS; a
   sound device was asked for before the first page was answered; the preview
   slowed down after one long drawing; Command and Super were refused in
