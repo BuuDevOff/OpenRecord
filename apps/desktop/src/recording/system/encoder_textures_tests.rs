@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
@@ -14,6 +14,7 @@ use openrecord_application::ports::encoding::{
     VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ports::graphics_cards::CardChoice;
+use openrecord_application::ports::muxing::{Container, MuxingPort, TrackConfig, VideoTrackConfig};
 use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
 use openrecord_application::services::encoder_settings::encoder_choice::EncoderInUse;
 use openrecord_application::services::program_output::{
@@ -24,14 +25,16 @@ use openrecord_compositor::D3d11Compositor;
 use openrecord_encoding::media_foundation::{VENDOR_AMD, VENDOR_INTEL};
 use openrecord_encoding::{MediaFoundationBackend, MF_SOFTWARE_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameStorage, PixelFormat, Timestamp, VideoFrame};
+use openrecord_muxing::Muxer;
 
+use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
 use super::encoder_textures::reading;
 use super::readback::ReadBack;
 use super::system_encoder_tests::{check_file, program, wait_for, Never, Scratch, SOFTWARE};
-use crate::recording::graphics::{AdapterPreference, Device, BACKEND};
+use crate::recording::graphics::{enumerate_adapters, AdapterPreference, Device, BACKEND};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 360;
@@ -274,6 +277,131 @@ fn a_graphics_card_encodes_the_program() {
     if let Some((_, maker)) = asked {
         assert_eq!(choice.encoder, EncoderInUse::HardwareH264(maker));
     }
+}
+
+/// The HEVC encoder of the same card, through the same backend: two
+/// seconds of moving blocks composed on the card, encoded from their
+/// textures, written to a file, and decoded by ffmpeg to the pictures that
+/// were given. The app asks a card for HEVC for a stream of its own only
+/// (ADR-0321), at a constant bitrate, which is lowered halfway. AMD's
+/// writes other parameter sets for a recording's constant quality, so it
+/// could not change between the two while it runs; nothing asks it to.
+///
+/// `OPENRECORD_TEST_CARD` is `amd` (or `intel`), as above; `amd` without it.
+#[test]
+#[ignore = "opens the graphics card's HEVC encoder, and needs ffmpeg; run by hand on an AMD or Intel \
+            computer: cargo test -p openrecord-desktop -- --ignored --nocapture \
+            a_graphics_card_encodes_hevc"]
+fn a_graphics_card_encodes_hevc() {
+    const FRAMES: u32 = 60;
+    crate::recording::program_live::log();
+    let (vendors, _) = card_asked_for().unwrap_or((&VENDOR_AMD, BackendKind::HardwareAmd));
+    let card = enumerate_adapters()
+        .expect("the graphics cards are listed")
+        .into_iter()
+        .find(|card| vendors.iter().any(|&id| u32::from(id) == card.vendor_id))
+        .expect("a card of this maker");
+    let device = Device::create(AdapterPreference::Video(card.luid)).expect("a device on the card");
+    let (id, mut config) =
+        VideoPath::SystemH264 { hardware: true }.encoder(ProgramRate::Stream { max_kbps: None });
+    config.codec = VideoCodec::Hevc;
+    (config.width, config.height) = (WIDTH, HEIGHT);
+    let backend = super::system_encoder::backend(&device, true);
+    let mut encoder =
+        block_on(backend.open_video_encoder(&id, config.clone())).expect("the encoder opens");
+    println!("{} encodes HEVC as {id}", card.description);
+    let mut on_device = D3d11Compositor::new(Arc::clone(&device), canvas()).unwrap();
+    let mut read_back = ReadBack::new(&device, canvas()).unwrap();
+    let (mut packets, mut given) = (Vec::new(), Vec::new());
+    for index in 0..FRAMES {
+        if index == FRAMES / 2 {
+            let lower = RateControlMode::ConstantBitrate {
+                bitrate_kbps: 2_500,
+                buffer_ms: 1_000,
+            };
+            encoder
+                .switch_rate(lower, true)
+                .expect("the bitrate of a stream is lowered while it runs");
+        }
+        let picture = picture(index);
+        let texture = on_device.convert(&picture).unwrap();
+        let asked = Instant::now();
+        while let Err(error) = encoder.feed(&texture) {
+            assert!(matches!(error, EncoderError::EncoderBusy), "{error}");
+            assert!(asked.elapsed() < Duration::from_secs(10), "always busy");
+            encoder.drain(&mut packets).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        encoder.drain(&mut packets).unwrap();
+        let VideoFrame::Cpu {
+            data,
+            stride,
+            width,
+            ..
+        } = read_back.convert(&picture).unwrap()
+        else {
+            panic!("read back to the CPU");
+        };
+        for row in data.chunks(stride as usize).take(HEIGHT as usize * 3 / 2) {
+            given.extend_from_slice(&row[..width as usize]);
+        }
+    }
+    encoder.flush(&mut packets).unwrap();
+    assert_eq!(packets.len(), FRAMES as usize);
+    assert!(packets[0].is_keyframe, "the first picture stands alone");
+
+    let scratch = Scratch::new("card-hevc");
+    let path = scratch.0.join("card.mp4");
+    let track = VideoTrackConfig {
+        codec: config.codec,
+        width: WIDTH,
+        height: HEIGHT,
+        frame_rate: config.frame_rate,
+        timescale: 90_000,
+        codec_config: encoder.codec_config(),
+        color_space: config.color_space,
+    };
+    let file = std::fs::File::create(&path).unwrap();
+    let mut writer = Muxer::default()
+        .open(
+            Container::FMp4,
+            vec![TrackConfig::Video(track)],
+            Box::new(file),
+        )
+        .expect("a file of HEVC, with its configuration record");
+    for packet in &packets {
+        writer.write_packet(0, packet).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let decoded = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-xerror", "-i"])
+        .arg(&path)
+        .args(["-fps_mode", "passthrough", "-pix_fmt", "nv12"])
+        .args(["-f", "rawvideo", "-"])
+        .output()
+        .expect("this test needs ffmpeg");
+    let errors = String::from_utf8_lossy(&decoded.stderr);
+    assert!(
+        decoded.status.success() && errors.trim().is_empty(),
+        "{errors}"
+    );
+    assert_eq!(decoded.stdout.len(), given.len(), "every picture decodes");
+    let away = |shift: usize| {
+        let compared = given.len() - shift;
+        let sum: u64 = given[shift..]
+            .iter()
+            .zip(&decoded.stdout)
+            .map(|(given, decoded)| u64::from(given.abs_diff(*decoded)))
+            .sum();
+        #[allow(clippy::cast_precision_loss)]
+        let mean = sum as f64 / compared as f64;
+        mean
+    };
+    // The next picture, as what a wrong order would look like.
+    let (same, next) = (away(0), away(given.len() / FRAMES as usize));
+    println!("mean difference of a sample: {same:.2}, with the next picture {next:.2}");
+    assert!(same < 6.0 && same * 3.0 < next, "{same} and {next}");
 }
 
 /// The maker `OPENRECORD_TEST_CARD` names; `None` when it is not set.
