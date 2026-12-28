@@ -5,11 +5,12 @@
 //! Foundation AAC-LC encoder ([`MfAacEncoder`], backend
 //! [`MF_AAC_BACKEND`]) and offers its decoder ([`MfAacDecoder`]) to check
 //! encoded streams, with Opus through libopus ([`opus::OpusEncoder`],
-//! ADR-0310), and with two portable encoders written in Rust: FLAC
+//! ADR-0310), and with three portable encoders written in Rust: AAC-LC
+//! ([`aac::SoftwareAacEncoder`], mono or stereo), FLAC
 //! ([`flac::FlacEncoder`], 16 or 24 bits) and raw PCM
 //! ([`lpcm::PcmEncoder`], signed 16 or 24-bit or 32-bit float, little
-//! endian). Off Windows, [`AudioCodecRegistry`] reports the Opus, FLAC
-//! and PCM backends only.
+//! endian). Off Windows, [`AudioCodecRegistry`] reports the portable
+//! ones and Opus only.
 //!
 //! The pieces that do not touch the operating system are portable and
 //! public: [`asc`] reads and writes `AudioSpecificConfig` records and
@@ -30,6 +31,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod aac;
 pub mod asc;
 pub mod flac;
 #[cfg(windows)]
@@ -159,10 +161,22 @@ impl AudioCodecRegistry {
         None
     }
 
-    /// The backends present on every host: Opus, then FLAC at 16 and 24
+    /// The backend for AAC tracks and streams here: Media Foundation's when
+    /// this host has it, else [`aac::SOFTWARE_AAC_BACKEND`], which takes mono
+    /// and stereo only.
+    #[must_use]
+    pub fn aac_backend() -> BackendId {
+        Self::mf_aac_descriptor().map_or_else(
+            || BackendId::new(aac::SOFTWARE_AAC_BACKEND),
+            |descriptor| descriptor.id,
+        )
+    }
+
+    /// The backends present on every host: AAC-LC, Opus, then FLAC at 16 and 24
     /// bits, then PCM as signed 16-bit, signed 24-bit and 32-bit float.
     #[must_use]
     pub fn software_descriptors() -> Vec<BackendDescriptor> {
+        let aac = software_descriptor(aac::SOFTWARE_AAC_BACKEND, "AAC-LC".into(), AudioCodec::Aac);
         let opus = software_descriptor(OPUS_BACKEND, "Opus (libopus)".into(), AudioCodec::Opus);
         let flac = FlacDepth::ALL.into_iter().map(|depth| {
             software_descriptor(
@@ -183,7 +197,7 @@ impl AudioCodecRegistry {
                 AudioCodec::Pcm,
             )
         });
-        std::iter::once(opus).chain(flac).chain(pcm).collect()
+        [aac, opus].into_iter().chain(flac).chain(pcm).collect()
     }
 
     /// The backend that encodes `codec` (FLAC or PCM) in samples of
@@ -269,6 +283,9 @@ impl EncodingPort for AudioCodecRegistry {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        if backend.as_str() == aac::SOFTWARE_AAC_BACKEND {
+            return Ok(Box::new(aac::SoftwareAacEncoder::open(config)?));
+        }
         if backend.as_str() == OPUS_BACKEND {
             return Ok(Box::new(OpusEncoder::open(config)?));
         }
@@ -301,6 +318,7 @@ impl EncodingPort for AudioCodecRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aac::SOFTWARE_AAC_BACKEND;
 
     fn aac(sample_rate: u32, channels: u8, bitrate_kbps: u32) -> AudioEncoderConfig {
         AudioEncoderConfig {
@@ -357,11 +375,12 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_opens_opus_flac_and_pcm_everywhere() {
+    fn the_registry_opens_the_portable_encoders_everywhere() {
         let registry = AudioCodecRegistry::new();
         let described = block_on(registry.describe_backends()).unwrap();
         let ids: Vec<&str> = described.iter().map(|d| d.id.as_str()).collect();
         let software = [
+            SOFTWARE_AAC_BACKEND,
             OPUS_BACKEND,
             flac::FLAC_S16_BACKEND,
             flac::FLAC_S24_BACKEND,
@@ -370,7 +389,9 @@ mod tests {
             lpcm::PCM_F32LE_BACKEND,
         ];
         assert!(ids.ends_with(&software), "{ids:?}");
+        assert!(ids.contains(&AudioCodecRegistry::aac_backend().as_str()));
         for (id, codec) in [
+            (SOFTWARE_AAC_BACKEND, AudioCodec::Aac),
             (flac::FLAC_S24_BACKEND, AudioCodec::Flac),
             (lpcm::PCM_F32LE_BACKEND, AudioCodec::Pcm),
             (OPUS_BACKEND, AudioCodec::Opus),
@@ -384,7 +405,11 @@ mod tests {
             let encoder = block_on(registry.open_audio_encoder(&BackendId::new(id), config));
             assert_eq!(encoder.unwrap().config().codec, codec);
             let wrong = AudioEncoderConfig {
-                codec: AudioCodec::Aac,
+                codec: if codec == AudioCodec::Aac {
+                    AudioCodec::Opus
+                } else {
+                    AudioCodec::Aac
+                },
                 ..config
             };
             let refused = block_on(registry.open_audio_encoder(&BackendId::new(id), wrong));

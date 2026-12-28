@@ -4803,6 +4803,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures",
+ "libloading",
  "openrecord-application",
  "openrecord-media-core",
  "rav1e",
