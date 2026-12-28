@@ -32,6 +32,11 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Loads libva when an encoder is looked for, so the app starts without it
+# (ADR-0388). ISC, already in the lock file through GPUI.
+libloading = "0.8"
+
 [dev-dependencies]
 # Block-on executor for async fixture tests, see crates/encoding/src/lib.rs.
 futures.workspace = true

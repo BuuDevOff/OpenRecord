@@ -13,7 +13,9 @@
 //! Implemented today: the software AV1 encoder ([`Rav1eBackend`],
 //! ADR-0009), Media Foundation's H.264 and HEVC encoder MFTs on Windows
 //! ([`media_foundation`], ADR-0237; only its Windows modules use
-//! `unsafe`), and the [`NullBackendRegistry`] fixture. The fixture's
+//! `unsafe`), the graphics card's H.264 and HEVC encoders on Linux
+//! ([`vaapi`], ADR-0388; only its Linux modules use `unsafe`), and the
+//! [`NullBackendRegistry`] fixture. The fixture's
 //! encoders run no codec: each fed frame yields one synthetic packet
 //! whose payload is the frame's timestamp, with keyframes at the
 //! configured GOP interval. That is enough for integration tests and the
@@ -39,11 +41,15 @@ use tracing::info;
 
 pub mod media_foundation;
 mod software_av1;
+pub mod vaapi;
 
 #[cfg(windows)]
 pub use media_foundation::MediaFoundationBackend;
 pub use media_foundation::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, ThreadedRav1e, RAV1E_BACKEND_ID};
+#[cfg(target_os = "linux")]
+pub use vaapi::VaapiBackend;
+pub use vaapi::VAAPI_BACKEND_ID;
 
 /// Payload of a synthetic packet: the frame timestamp's ticks, little
 /// endian, so tests can check that packets map back to their frames.
